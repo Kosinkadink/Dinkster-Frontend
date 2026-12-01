@@ -19,7 +19,7 @@ import { createTransactionBuilder } from './contract.js'
 import { boundaryConditionScope, boundaryInnerInput, constructsAround, deriveBoundarySchema, familyStateAt, numberFieldRange, resolveBoundaryRoute } from '../schema/derive-boundary.js'
 import { inputsOf, type InputSpec } from '../schema/model.js'
 import { documentNodeResolver, documentResolver } from '../compile/compile.js'
-import { schemaResolverForCommand } from './command-support.js'
+import { newBoundaryDisplayName, schemaResolverForCommand } from './command-support.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface } from '../schema/elaborate.js'
 import { solveGraphTypes, typeProblemWords } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
@@ -287,8 +287,14 @@ const bindingFromParams = (params: JsonObject, side: Side): NodeBoundaryBinding 
  * the subgraph node shows it as a field instead of a pin.
  */
 const newBindingParams = (doc: WorkflowDocument, params: JsonObject, context: CommandExecutionContext): JsonObject => {
-  if (params.side !== 'inputs' || context.kind !== 'initial') return params
-  const binding = bindingFromParams(params, 'inputs')
+  if (!isSide(params.side) || context.kind !== 'initial') return params
+  const binding = bindingFromParams(params, params.side)
+  if (binding !== undefined && typeof params.graphId === 'string' && params.displayName === undefined) {
+    const label = newBoundaryDisplayName(doc, params.graphId, binding, params.side, context)
+    const base = binding.kind === 'widgetTap' ? binding.tap : binding.port
+    if (label !== undefined && label !== base) params = { ...params, displayName: label }
+  }
+  if (params.side !== 'inputs') return params
   const graph = typeof params.graphId === 'string' ? doc.graphs[params.graphId] : undefined
   const node = binding && graph?.nodes[binding.node]
   const resolve = context.schemaResolverFor?.(doc)
@@ -373,7 +379,7 @@ const boundaryAddItem: CommandDefinition = {
       return [err('boundary.duplicateBind', `boundary.addItem: inner input '${params.node}/${params.port}' is already bound by another boundary input`)]
     appendItem(tx, def, params.side, binding, {
       ...(typeof params.itemId === 'string' ? { itemId: params.itemId } : {}),
-      ...(typeof params.displayName === 'string' && params.displayName.length > 0 ? { displayName: params.displayName } : {}),
+      ...(typeof prepared.displayName === 'string' && prepared.displayName.length > 0 ? { displayName: prepared.displayName } : {}),
       ...(prepared.promoted === true ? { promoted: true } : {}),
     })
     return []

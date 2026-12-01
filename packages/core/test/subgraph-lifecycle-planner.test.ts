@@ -10,6 +10,8 @@ import { deriveBoundarySchema } from '../src/schema/derive-boundary.js'
 import { EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, expandLifecycleSelectionFromGroups, flattenSchemaPlanDigest, flattenShellRefusalDiagnostic, lifecycleCanonicalHash, lifecycleFlattenFingerprint, lifecycleSelectionFingerprint, planFreshSubgraphCreate, planBoundaryNames, planFlattenBoundaryRoutes, verifyLifecycleSelectionPlan, type LifecycleSelectionInput } from '../src/lifecycle/planner.js'
 import { effectiveOccurrenceTopology, planFlattenOccurrenceTopology } from '../src/compile/effective-topology.js'
 import { boundaryOf, boundaryItems, withBoundaryItems } from '../src/format/document.js'
+import { createTransactionBuilder } from '../src/commands/contract.js'
+import { inputsOf, outputsOf, type NodeSchema } from '../src/schema/model.js'
 
 type MutableDocument = Omit<WorkflowDocument, 'graphs' | 'view' | 'surfaces' | 'occurrenceTopologies'> & {
   graphs: Record<string, any>
@@ -499,6 +501,48 @@ describe('occurrence topology lifecycle guards', () => {
 })
 
 describe('subgraph.extract L3 command', () => {
+  it('captures drawn pin names without changing ids, typed names, saved pins, or shared replay', () => {
+    const image = { kind: 'concrete', name: 'IMAGE' } as const
+    const schema: NodeSchema = {
+      type: 'Node', displayName: 'Image node', category: '', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'source', displayName: 'source image', type: image, optional: false },
+        { kind: 'output', id: 'IMAGE', type: image, labelFormula: { formula: '"image"' } },
+      ],
+    }
+    const resolve = (type: string) => type === 'Node' ? schema : undefined
+    const initial = document(graph({ links: {
+      incoming: link('incoming', port('outside', 'IMAGE'), port('inside', 'source')),
+      outgoing: link('outgoing', port('inside', 'IMAGE'), port('inside2', 'source')),
+    } }))
+    const commands = coreCommandRegistry()
+    const session = createLocalSession(initial, commands, { schemaResolverFor: () => resolve })
+    const invocation = extractInvocation(initial, 'root', ['inside'])
+    expect(session.dispatch(invocation).ok).toBe(true)
+    const extracted = session.doc.graphs.g0!
+    const shown = deriveBoundarySchema(extracted, resolve).schema!
+    expect(inputsOf(shown).map((row) => row.displayName)).toEqual(['source image'])
+    expect(outputsOf(shown).map((row) => row.displayName)).toEqual(['image'])
+
+    const definition = commands.get('subgraph.extract')!
+    const prepared = definition.prepareForSharedReplay!(initial, invocation.params as Json, { kind: 'initial', schemaResolverFor: () => resolve }, undefined)!
+    expect(prepared.ok).toBe(true)
+    if (!prepared.ok) return
+    const replay = createTransactionBuilder(initial)
+    expect(definition.run(initial, prepared.params, replay, { kind: 'shared-replay' })).toEqual([])
+    expect(replay.current).toEqual(session.doc)
+
+    expect(session.dispatch({ command: 'boundary.renameItem', params: { graphId: 'g0', side: 'outputs', itemId: 'IMAGE', displayName: 'My IMAGE' } }).ok).toBe(true)
+    expect(session.dispatch({ command: 'boundary.addItem', params: { graphId: 'g0', side: 'outputs', node: 'n0', port: 'IMAGE' } }).ok).toBe(true)
+    expect(boundaryItems(session.doc.graphs.g0!.boundary, 'outputs').map((item) => [item.id, item.displayName])).toEqual([
+      ['IMAGE', 'My IMAGE'], ['IMAGE_2', 'image'],
+    ])
+    expect(outputsOf(deriveBoundarySchema(session.doc.graphs.g0!, resolve).schema!).map((row) => row.displayName)).toEqual(['My IMAGE', 'image'])
+    const loaded = loadDocument(JSON.parse(JSON.stringify(session.doc))).document!
+    expect(boundaryItems(loaded.graphs.g0!.boundary, 'outputs').map((item) => item.displayName)).toEqual(['My IMAGE', 'image'])
+    expect(boundaryItems(initial.graphs.root!.boundary, 'outputs')).toEqual([])
+  })
+
   it('extracts nodes, plain links, and named nets into exact parent and definition topology', () => {
     const initial = document(graph({
       nodes: {

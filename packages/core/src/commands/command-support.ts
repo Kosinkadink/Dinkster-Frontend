@@ -1,8 +1,10 @@
 import { diag, type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
-import type { Json, JsonObject, WorkflowDocument } from '../format/document.js'
+import type { Json, JsonObject, NodeBoundaryBinding, WorkflowDocument } from '../format/document.js'
 import type { NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import type { CommandExecutionContext, TransactionBuilder } from './contract.js'
+import { documentNodeResolver } from '../compile/compile.js'
+import { buildGraphConnectivity, elaborateInterface } from '../schema/elaborate.js'
 
 export const commandError = (code: string, message: string, refs?: readonly DiagnosticRef[]): Diagnostic =>
   diag('error', 'command', code, message, refs === undefined ? undefined : { refs })
@@ -55,6 +57,31 @@ export const commandSchemaOf = (
   context: CommandExecutionContext,
   resolve?: SchemaResolver,
 ): NodeSchema | undefined => schemaResolverForCommand(doc, context, resolve)?.(nodeType)
+
+/** Capture the elaborated name, including formulas and names typed on members. */
+export function newBoundaryDisplayName(
+  doc: WorkflowDocument,
+  graphId: string,
+  binding: NodeBoundaryBinding,
+  side: 'inputs' | 'outputs',
+  context: CommandExecutionContext,
+): string | undefined {
+  if (context.kind !== 'initial') return undefined
+  const graph = doc.graphs[graphId]
+  const node = graph?.nodes[binding.node]
+  const resolve = context.schemaResolverFor?.(doc)
+  const schema = node && resolve && documentNodeResolver(doc, resolve)(graphId, node)
+  if (!graph || !node || !schema) return undefined
+  const items = elaborateInterface(schema, node, buildGraphConnectivity(graph)(node.id)).items
+  if (binding.kind === 'construct') {
+    const box = items.find((item) => item.kind === 'box' && item.construct === binding.port)
+    return box?.kind === 'box' ? box.label : undefined
+  }
+  const kind = side === 'inputs' || binding.kind === 'widgetTap' ? 'input' : 'output'
+  const port = binding.kind === 'widgetTap' ? binding.tap : binding.port
+  const item = items.find((item) => item.kind === kind && item.spec.id === port)
+  return item?.kind === 'input' || item?.kind === 'output' ? item.spec.displayName ?? item.spec.id : undefined
+}
 
 export function ensureCommandViewGraph(tx: TransactionBuilder, graphId: string): void {
   if (!tx.current.view.graphs[graphId]) {
