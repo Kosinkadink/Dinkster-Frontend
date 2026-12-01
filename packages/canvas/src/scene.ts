@@ -1190,7 +1190,9 @@ export function buildScene(input: BuildSceneInput): Scene {
       if (diagnostic.code === 'elab.group.retainedOutputs') {
         const anchored = { ...diagnostic,
           refs: [{ graphId: input.graphId, nodeId: node.id }],
-          anchor: { occurrence: { instancePath: sourcePath ?? [], node: asNodeId(node.id) } },
+          ...(sourcePath === undefined ? {} : {
+            anchor: { occurrence: { instancePath: sourcePath, node: asNodeId(node.id) } },
+          }),
         }
         fieldDiagnostics.set(JSON.stringify(anchored), anchored)
         continue
