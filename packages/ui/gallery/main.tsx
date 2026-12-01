@@ -134,6 +134,7 @@ import { SettingsSectionGallery } from './settings-section.js'
 import { FieldAlignmentGallery, SelectGallery } from './select.js'
 import { TooltipsGallery } from './tooltips.js'
 import { ToastGallery } from './toasts.js'
+import { ResizeGallery } from './resize.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 
 const navigation = [
@@ -275,6 +276,8 @@ function Gallery() {
             ? 'Field alignment'
             : route() === '#tooltips'
             ? 'Tooltips'
+            : route() === '#resize'
+            ? 'Resize surfaces'
             : route() === '#toasts'
             ? 'Toast stack'
             : route() === '#signed-out'
@@ -696,6 +699,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#dropdowns'}>
               <SelectGallery />
+            </Match>
+            <Match when={route() === '#resize'}>
+              <ResizeGallery />
             </Match>
             <Match when={route() === '#tooltips'}>
               <TooltipsGallery />

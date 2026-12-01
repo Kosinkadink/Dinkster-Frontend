@@ -2862,6 +2862,12 @@ button.dinkster-row-main { cursor: pointer; }
 }
 .product-text-input { padding-left: var(--dinkster-field-value-padding-start); }
 .product-text-area { resize: vertical; }
+.dinkster-resize-handle { position: absolute; right: 0; bottom: 0; display: flex; touch-action: none; }
+.dinkster-resize-handle > .dinkster-button[data-icon-only] { width: var(--dinkster-space-24); height: var(--dinkster-space-24); min-height: 0; padding: var(--dinkster-space-4); cursor: nwse-resize; touch-action: none; }
+.dinkster-resize-handle[data-axis='vertical'] > .dinkster-button { cursor: ns-resize; }
+.dinkster-resize-example { position: relative; width: 100%; min-width: 0; }
+.dinkster-resize-example > textarea { width: 100%; height: 160px; min-height: 112px; max-height: 288px; field-sizing: fixed; padding-bottom: var(--dinkster-space-24); }
+.dinkster-resize-example-panel { width: 320px; max-width: 100%; min-width: 160px; height: 160px; min-height: 112px; max-height: 288px; padding: var(--dinkster-space-16) var(--dinkster-space-24) var(--dinkster-space-24) var(--dinkster-space-16); overflow: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }
 .product-text-input:where(:hover:not(:disabled)),
 .product-text-area:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
 .product-text-input:focus,
