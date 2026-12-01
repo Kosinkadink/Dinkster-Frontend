@@ -618,7 +618,7 @@ catalogTest('optional numeric bounds preserve zero, clear independently and show
   const field = page.locator('.widget-in-row-field input')
   await expect(field).toHaveValue('')
   const side = page.locator('.dinkster-canvas-field-side')
-  await expect.soft(side).not.toContainText('default')
+  await expect.soft(side).not.toContainText('Default')
   await page.screenshot({ path: testInfo.outputPath('bound-without-default.png') })
   await field.fill('0')
   await field.press('Enter')
@@ -641,7 +641,7 @@ catalogTest('optional numeric bounds preserve zero, clear independently and show
     await expect(field).toHaveCount(1)
   }
   await open('maximum')
-  await expect.soft(side).not.toContainText('default')
+  await expect.soft(side).not.toContainText('Default')
   await field.fill('10')
   await field.press('Enter')
   await expect(field).toHaveCount(0)
@@ -664,7 +664,7 @@ catalogTest('optional numeric bounds preserve zero, clear independently and show
   for (const [key, value] of [['step', '1'], ['default', '0']] as const) {
     await open(key)
     await expect(field).toHaveValue(value)
-    await expect(side).toContainText('default')
+    await expect(side).toContainText('Default')
     await field.press('Escape')
   }
 })
