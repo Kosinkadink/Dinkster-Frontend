@@ -3,6 +3,7 @@ import {
   allRowsOf,
   asNodeId,
   asPortId,
+  asRerouteId,
   boundaryItems,
   buildGraphConnectivity,
   catalogTypesCompatible,
@@ -44,6 +45,7 @@ import {
   type PortRef,
   type SchemaResolver,
   type TypeExpr,
+  type WidgetTapRef,
   type WorkflowDocument,
 } from '@dinkster/core'
 import { buildScene, defaultTokens, netDeliveryLinkId, sceneEndId, type Scene, type SceneLink, type SceneLinkEnd } from '@dinkster/canvas'
@@ -204,8 +206,11 @@ export function replacementSlotMappings(
   const occurrenceOwners = new Map<GraphDef, OccurrenceRef>()
   const occurrenceInputs = new Map<GraphDef, ReturnType<typeof projectedParentTypes>['constraints']>()
   const occurrenceInputTargets: PortRef[] = []
-  const occurrenceOutputs = new Map<GraphDef, readonly { readonly from: PortRef; readonly to: PortRef; readonly id: string }[]>()
-  const callerContexts = new Map<GraphDef, Pick<GraphDef, 'nodes' | 'links' | 'nets'>>()
+  const occurrenceOutputs = new Map<
+    GraphDef,
+    readonly { readonly from: PortRef | WidgetTapRef; readonly to: LinkEndpoint; readonly id: string }[]
+  >()
+  const callerContexts = new Map<GraphDef, Pick<GraphDef, 'nodes' | 'links' | 'nets' | 'reroutes'>>()
   const consumerSchemas = new Map<string, NodeSchema>()
   const fixedConsumerType = (type: TypeExpr): boolean => {
     if (type.kind === 'concrete' || type.kind === 'union' || type.kind === 'wildcard') return true
@@ -253,10 +258,11 @@ export function replacementSlotMappings(
       })
       const source = occurrenceGraphs[occurrenceGraphs.length - 1]!
       occurrenceOwners.set(source, topology.owner)
-      const outputs: { from: PortRef; to: PortRef; id: string }[] = []
+      const outputs: { from: PortRef | WidgetTapRef; to: LinkEndpoint; id: string }[] = []
       const callerNodes: Record<string, GraphDef['nodes'][string]> = {}
       const callerLinks: Record<string, GraphDef['links'][string]> = {}
       const callerNets: Record<string, GraphDef['nets'][string]> = {}
+      const callerReroutes: Record<string, GraphDef['reroutes'][string]> = {}
       for (const link of effective.projectedParentLinks) {
         if (link.from.graphId !== graph.id || link.to.graphId === graph.id) continue
         const caller = document.graphs[link.to.graphId]
@@ -278,17 +284,18 @@ export function replacementSlotMappings(
           caller?.id === document.root &&
           topology.owner.instancePath.length === 0 &&
           caller.nodes[topology.owner.node]?.region === undefined &&
-          to !== undefined &&
-          isPortEndpoint(link.from.endpoint)
+          (isPortEndpoint(link.from.endpoint) || isWidgetTapRef(link.from.endpoint))
         ) {
-          const members = new Set([to.node])
-          const pending = [to.node]
+          const entity = (end: LinkEndpoint) => JSON.stringify('node' in end ? ['node', end.node] : ['reroute', end.reroute])
+          const owner = JSON.stringify(['node', topology.owner.node])
+          const members = new Set([entity(link.to.endpoint)])
+          const pending = [...members]
           for (let index = 0; index < pending.length; index++) {
             const connect = (a: LinkEndpoint, b: LinkEndpoint) => {
-              if (!('node' in a) || !('node' in b)) return
-              if (a.node !== pending[index] || b.node === topology.owner.node || members.has(b.node)) return
-              members.add(b.node)
-              pending.push(b.node)
+              const next = entity(b)
+              if (entity(a) !== pending[index] || next === owner || members.has(next)) return
+              members.add(next)
+              pending.push(next)
             }
             for (const wire of Object.values(caller.links)) {
               connect(wire.from, wire.to)
@@ -300,62 +307,76 @@ export function replacementSlotMappings(
                 connect(sink, net.source)
               }
           }
+          const nodes = Object.values(caller.nodes).filter((node) => members.has(JSON.stringify(['node', node.id])))
+          const reroutes = Object.values(caller.reroutes).filter((reroute) => members.has(JSON.stringify(['reroute', reroute.id])))
           const supported =
-            [...members].every((id) => {
-              const item = resolve(caller.nodes[id]!.type)
+            nodes.length + reroutes.length === members.size &&
+            nodes.every((node) => {
+              const item = resolve(node.type)
               return (
                 item !== undefined &&
-                subgraphDefIdOf(caller.nodes[id]!.type) === undefined &&
-                caller.nodes[id]!.region === undefined &&
-                caller.nodes[id]!.mode !== 'bypassed' &&
+                subgraphDefIdOf(node.type) === undefined &&
+                node.region === undefined &&
+                node.mode !== 'bypassed' &&
                 !allRowsOf(item.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice')
               )
             }) &&
             Object.values(caller.links).every((wire) => {
-              const touches = [wire.from, wire.to].some((end) => 'node' in end && members.has(end.node))
+              const touches = [wire.from, wire.to].some((end) => members.has(entity(end)))
               return (
                 !touches ||
-                (isPortEndpoint(wire.from) &&
-                  isPortEndpoint(wire.to) &&
-                  !(members.has(wire.from.node) && wire.to.node === topology.owner.node))
+                ((isPortEndpoint(wire.from) || 'reroute' in wire.from) &&
+                  (isPortEndpoint(wire.to) || 'reroute' in wire.to) &&
+                  !(members.has(entity(wire.from)) && entity(wire.to) === owner))
               )
             }) &&
             Object.values(caller.nets).every(
-              (net) => !members.has(net.source.node) || !net.sinks.some((sink) => sink.node === topology.owner.node),
+              (net) => !members.has(entity(net.source)) || !net.sinks.some((sink) => sink.node === topology.owner.node),
             )
           if (supported) {
-            const idOf = (id: string) => {
-              let mapped = JSON.stringify(['replacement-caller', caller.id, id])
-              while (graph.nodes[mapped] !== undefined || graph.links[mapped] !== undefined) mapped += '-'
+            const idOf = (kind: 'node' | 'link' | 'net' | 'reroute', id: string) => {
+              let mapped = JSON.stringify(['replacement-caller', caller.id, kind, id])
+              while (
+                graph.nodes[mapped] !== undefined ||
+                graph.links[mapped] !== undefined ||
+                graph.nets[mapped] !== undefined ||
+                graph.reroutes[mapped] !== undefined
+              )
+                mapped += '-'
               return mapped
             }
-            const endpoint = (end: PortRef): PortRef => ({ ...end, node: asNodeId(idOf(end.node)) })
-            for (const id of members) callerNodes[idOf(id)] = { ...caller.nodes[id]!, id: asNodeId(idOf(id)) }
+            const port = (end: PortRef): PortRef => ({ ...end, node: asNodeId(idOf('node', end.node)) })
+            const endpoint = (end: LinkEndpoint): LinkEndpoint =>
+              'node' in end
+                ? { ...end, node: asNodeId(idOf('node', end.node)) }
+                : { ...end, reroute: asRerouteId(idOf('reroute', end.reroute)) }
+            for (const node of nodes) callerNodes[idOf('node', node.id)] = { ...node, id: asNodeId(idOf('node', node.id)) }
+            for (const reroute of reroutes)
+              callerReroutes[idOf('reroute', reroute.id)] = { ...reroute, id: asRerouteId(idOf('reroute', reroute.id)) }
             for (const wire of Object.values(caller.links)) {
-              if (!isPortEndpoint(wire.from) || !isPortEndpoint(wire.to) || !members.has(wire.from.node) || !members.has(wire.to.node))
-                continue
-              const id = idOf(wire.id)
+              if (!members.has(entity(wire.from)) || !members.has(entity(wire.to))) continue
+              const id = idOf('link', wire.id)
               callerLinks[id] = { ...wire, id: id as typeof wire.id, from: endpoint(wire.from), to: endpoint(wire.to) }
             }
             for (const net of Object.values(caller.nets)) {
-              if (!members.has(net.source.node)) continue
-              const id = idOf(net.id)
+              if (!members.has(entity(net.source))) continue
+              const id = idOf('net', net.id)
               callerNets[id] = {
                 ...net,
                 id: id as typeof net.id,
-                source: endpoint(net.source),
-                sinks: net.sinks.filter((sink) => members.has(sink.node)).map(endpoint),
+                source: port(net.source),
+                sinks: net.sinks.filter((sink) => members.has(entity(sink))).map(port),
               }
             }
             let id = `replacement-output-${outputs.length}`
             while (graph.links[id] !== undefined) id += '-'
-            outputs.push({ from: link.from.endpoint, to: endpoint(to), id })
+            outputs.push({ from: link.from.endpoint, to: endpoint(link.to.endpoint), id })
             continue
           }
         }
         if (pin !== undefined && !fixedConsumerType(pin.spec.type)) occurrenceStable = false
         if (
-          !isPortEndpoint(link.from.endpoint) ||
+          (!isPortEndpoint(link.from.endpoint) && !isWidgetTapRef(link.from.endpoint)) ||
           pin === undefined ||
           !fixedConsumerType(pin.spec.type) ||
           allRowsOf(consumer!.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice')
@@ -384,7 +405,7 @@ export function replacementSlotMappings(
         outputs.push({ from: link.from.endpoint, to: { node: asNodeId(id), port: asPortId('value') }, id })
       }
       occurrenceOutputs.set(source, outputs)
-      callerContexts.set(source, { nodes: callerNodes, links: callerLinks, nets: callerNets })
+      callerContexts.set(source, { nodes: callerNodes, links: callerLinks, nets: callerNets, reroutes: callerReroutes })
       const projection = projectedParentTypes(document, resolve, effective, graph.id)
       occurrenceInputs.set(occurrenceGraphs[occurrenceGraphs.length - 1]!, projection.constraints)
       occurrenceInputTargets.push(...projection.constraints.map((constraint) => constraint.to))
@@ -603,9 +624,10 @@ export function replacementSlotMappings(
     for (const wire of Object.values(source.links)) {
       connect('node' in wire.from ? wire.from.node : `@${wire.from.reroute}`, 'node' in wire.to ? wire.to.node : `@${wire.to.reroute}`)
     }
-    for (const output of occurrenceOutputs.get(source) ?? []) connect(output.from.node, output.to.node)
+    for (const output of occurrenceOutputs.get(source) ?? [])
+      connect(output.from.node, 'node' in output.to ? output.to.node : `@${output.to.reroute}`)
     for (const wire of Object.values(callerContexts.get(source)?.links ?? {})) {
-      if (isPortEndpoint(wire.from) && isPortEndpoint(wire.to)) connect(wire.from.node, wire.to.node)
+      connect('node' in wire.from ? wire.from.node : `@${wire.from.reroute}`, 'node' in wire.to ? wire.to.node : `@${wire.to.reroute}`)
     }
     for (const net of Object.values(callerContexts.get(source)?.nets ?? {})) {
       for (const sink of net.sinks) connect(net.source.node, sink.node)
@@ -661,9 +683,11 @@ export function replacementSlotMappings(
         [nodeId]: { id: nodeId, type: schema.type, values, dynamic: trialDynamic },
         ...callerContexts.get(source)?.nodes,
         ...Object.fromEntries(
-          (occurrenceOutputs.get(source) ?? [])
-            .filter(({ from, to }) => affected.has(from.node) && consumerSchemas.has(to.node))
-            .map(({ to }) => [to.node, { id: to.node, type: to.node, values: {} }]),
+          (occurrenceOutputs.get(source) ?? []).flatMap(({ from, to }) =>
+            affected.has(from.node) && isPortEndpoint(to) && consumerSchemas.has(to.node)
+              ? [[to.node, { id: to.node, type: to.node, values: {} }]]
+              : [],
+          ),
         ),
       },
       links: Object.fromEntries([
@@ -681,7 +705,11 @@ export function replacementSlotMappings(
         ...Object.entries(callerContexts.get(source)?.links ?? {}),
         ...(occurrenceOutputs.get(source) ?? []).flatMap(({ from, to, id }) => {
           if (!affected.has(from.node)) return []
-          const mapped = endpoint(from, 'output')
+          const mapped = isPortEndpoint(from)
+            ? endpoint(from, 'output')
+            : selection.has(from.node)
+              ? endpoint({ node: from.node, port: from.tap }, 'output')
+              : from
           return mapped === undefined ? [] : [[id, { id, from: mapped, to }]]
         }),
       ]),
@@ -700,6 +728,7 @@ export function replacementSlotMappings(
           }),
         ),
       },
+      reroutes: { ...source.reroutes, ...callerContexts.get(source)?.reroutes },
     }
   }
   const trialResolve: SchemaResolver = Object.assign(
@@ -1179,7 +1208,7 @@ export function replacementSlotMappings(
       stable &&
       occurrenceStable &&
       (!needsSolving || occurrenceSolvingStable) &&
-      (!typeDependent || !unresolvedProjectedOutputs) &&
+      !unresolvedProjectedOutputs &&
       !occurrenceInputTargets.some(
         (target) =>
           selection.has(target.node) &&

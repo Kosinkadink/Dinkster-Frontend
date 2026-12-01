@@ -1392,6 +1392,7 @@ describe('replace a node or selection', () => {
     { shared: true, consumer: 'ordinary' },
     { shared: true, consumer: 'subgraph' },
     { shared: true, consumer: 'region' },
+    { shared: true, consumer: 'routed-region' },
   ])('keeps record constraints together or refuses unmodeled callers, shared=$shared, consumer=$consumer', ({ shared, consumer }) => {
     const fields = [{ id: 'seed', name: 'seed', type: { kind: 'concrete' as const, name: 'INT' }, optional: false }]
     const old = schema(
@@ -1430,12 +1431,21 @@ describe('replace a node or selection', () => {
                 id: 'sink',
                 type: consumer === 'ordinary' ? 'sink' : '#consumer',
                 values: {},
-                ...(consumer === 'region' ? { region: { kind: 'map', elementPorts: ['a', 'b'] } } : {}),
+                ...(consumer.endsWith('region') ? { region: { kind: 'map', elementPorts: ['a', 'b'] } } : {}),
               },
             },
-            links: Object.fromEntries(['a', 'b'].map((id) => [id, link(id, 'instance', id, 'sink', id)])),
+            links: Object.fromEntries(
+              ['a', 'b'].flatMap<[string, { id: string; from: unknown; to: unknown }]>((id) =>
+                consumer === 'routed-region'
+                  ? [
+                      [id, { id, from: { node: 'instance', port: id }, to: { reroute: `r-${id}` } }],
+                      [`${id}-end`, { id: `${id}-end`, from: { reroute: `r-${id}` }, to: { node: 'sink', port: id } }],
+                    ]
+                  : [[id, link(id, 'instance', id, 'sink', id)]],
+              ),
+            ),
             nets: {},
-            reroutes: {},
+            reroutes: consumer === 'routed-region' ? { 'r-a': { id: 'r-a' }, 'r-b': { id: 'r-b' } } : {},
           },
           consumer: {
             id: 'consumer',
@@ -1476,10 +1486,14 @@ describe('replace a node or selection', () => {
   })
 
   it.each(
-    [false, true].flatMap((conflict) => [false, true].flatMap((net) => [false, true].map((sibling) => ({ conflict, net, sibling })))),
+    [false, true].flatMap((conflict) =>
+      [false, true].flatMap((net) =>
+        [false, true].flatMap((sibling) => [false, true].map((routed) => ({ conflict, net, sibling, routed }))),
+      ),
+    ),
   )(
-    'respects surviving caller wires sharing the consumer variable, conflict=$conflict, net=$net, sibling=$sibling',
-    ({ conflict, net, sibling }) => {
+    'respects surviving caller wires sharing the consumer variable, conflict=$conflict, net=$net, sibling=$sibling, routed=$routed',
+    ({ conflict, net, sibling, routed }) => {
       const variable = { kind: 'variable' as const, templateId: 'T' }
       const old = schema('old', [{ ...output('value', 'IMAGE'), type: { kind: 'wildcard' } }])
       const target = schema('target', [output('value', 'IMAGE')])
@@ -1489,13 +1503,34 @@ describe('replace a node or selection', () => {
       ])
       const sink = schema('sink', [input('value', conflict ? 'MASK' : 'IMAGE')])
       const fixed = schema('fixed', [output('value', conflict ? 'MASK' : 'IMAGE')])
+      const control = schema('control', [input('value', 'IMAGE')])
       const outgoing = link('outgoing', 'instance', 'value', 'consumer', 'in')
       const surviving = sibling
         ? link('surviving', 'instance', 'fixed', 'consumer', 'other')
         : link('surviving', 'consumer', 'out', 'sink', 'value')
       const survivingNet = { id: 'survivingNet', name: 'Surviving', source: surviving.from, sinks: [surviving.to] }
+      const routedLinks = (wire: ReturnType<typeof link>) => [
+        { ...wire, to: { reroute: `${wire.id}-head` } },
+        { id: `${wire.id}-middle`, from: { reroute: `${wire.id}-head` }, to: { reroute: `${wire.id}-tail` } },
+        { id: `${wire.id}-end`, from: { reroute: `${wire.id}-tail` }, to: wire.to },
+      ]
+      const parentLinks = Object.fromEntries(
+        (routed
+          ? [
+              ...(!net ? routedLinks(surviving) : []),
+              ...routedLinks(outgoing),
+              { id: 'fanout', from: { reroute: 'outgoing-head' }, to: { node: 'control', port: 'value' } },
+            ]
+          : net
+            ? []
+            : [surviving, outgoing]
+        ).map((wire) => [wire.id, wire]),
+      )
+      const parentReroutes = routed
+        ? Object.fromEntries(['surviving-head', 'surviving-tail', 'outgoing-head', 'outgoing-tail'].map((id) => [id, { id }]))
+        : {}
       const test = fixture(
-        [old, target, consumer, sink, fixed],
+        [old, target, consumer, sink, fixed, control],
         { old: 'old', ...(sibling ? { fixed: 'fixed' } : {}) },
         [],
         {
@@ -1517,10 +1552,16 @@ describe('replace a node or selection', () => {
                 instance: { id: 'instance', type: '#g0', values: {} },
                 consumer: { id: 'consumer', type: 'consumer', values: {} },
                 sink: { id: 'sink', type: 'sink', values: {} },
+                ...(routed ? { control: { id: 'control', type: 'control', values: {} } } : {}),
               },
-              links: net ? {} : { surviving, outgoing },
-              nets: net ? { survivingNet, delivery: { id: 'delivery', name: 'Result', source: outgoing.from, sinks: [outgoing.to] } } : {},
-              reroutes: {},
+              links: parentLinks,
+              nets: net
+                ? {
+                    survivingNet,
+                    ...(!routed ? { delivery: { id: 'delivery', name: 'Result', source: outgoing.from, sinks: [outgoing.to] } } : {}),
+                  }
+                : {},
+              reroutes: parentReroutes,
             },
           },
         },
@@ -1529,13 +1570,16 @@ describe('replace a node or selection', () => {
       const plan = test.replace(['old'], target)
       expect(plan.rowLosses).toEqual(conflict ? [{ side: 'outputs', itemId: 'value', label: 'value' }] : [])
       expect(plan.callerLosses).toHaveLength(conflict ? 1 : 0)
-      expect(test.store.doc.graphs.parent!.links).toEqual(net ? {} : { surviving, ...(!conflict ? { outgoing } : {}) })
+      expect(test.store.doc.graphs.parent!.links).toEqual(
+        Object.fromEntries(Object.entries(parentLinks).filter(([id]) => !conflict || id !== 'outgoing')),
+      )
+      expect(test.store.doc.graphs.parent!.reroutes).toEqual(parentReroutes)
       expect(test.store.doc.graphs.parent!.nets).toEqual(
-        net ? { survivingNet, ...(!conflict ? { delivery: test.document.graphs.parent!.nets.delivery } : {}) } : {},
+        net ? { survivingNet, ...(!routed && !conflict ? { delivery: test.document.graphs.parent!.nets.delivery } : {}) } : {},
       )
       const solved = solveGraphTypes(
         test.store.doc.graphs.parent!,
-        documentResolver(test.store.doc, (type) => [old, target, consumer, sink, fixed].find((item) => item.type === type)),
+        documentResolver(test.store.doc, (type) => [old, target, consumer, sink, fixed, control].find((item) => item.type === type)),
       )
       expect([...solved.linkVerdicts.values(), ...solved.netSinkVerdicts.values()]).not.toContain('mismatch')
       test.undo()
