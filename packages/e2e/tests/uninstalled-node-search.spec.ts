@@ -228,6 +228,9 @@ for (const timing of ['before-copy', 'during-copy'] as const) {
 test('installation review explains changed project needs without preparing or placing a node', async ({ page }, testInfo) => {
   let changed = false
   let preparations = 0
+  await page.route('**/api/principals', (route) => route.fulfill({ json: [
+    { principalId: 'test-person', kind: 'person', categories: {}, self: true },
+  ] }))
   await page.route('**/api/projects/default', (route) => route.fulfill({ json: { project: {
     id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film',
     created: '2026-01-01T00:00:00Z', revision: 1, deleted: false, packs: { extra: [] }, accountProject: null,

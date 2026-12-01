@@ -39,7 +39,6 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   await openRailPanel(page, 'Problems')
   await expect(page.getByTestId('problems-panel')).toContainText('registry could not be reached')
   await expect(page.getByTestId('problems-panel')).toContainText('MissingLegacy')
-  await page.getByTestId('problems-panel').locator('summary').filter({ hasText: 'registry could not be reached' }).click()
   const evidence = process.env['DINKSTER_IMPORT_PACK_EVIDENCE']
   if (evidence) {
     mkdirSync(evidence, { recursive: true })
