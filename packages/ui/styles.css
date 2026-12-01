@@ -615,7 +615,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-window-toolbar-host > .dinkster-window-toolbar { -webkit-app-region: drag; }
 .dinkster-window-toolbar > * > *, .dinkster-window-toolbar button { -webkit-app-region: no-drag; }
 .dinkster-window-toolbar { display: grid; grid-template-columns: auto minmax(var(--dinkster-control-compact-height), 1fr) auto auto auto auto; align-items: center; gap: var(--dinkster-space-4); width: 100%; min-width: 0; }
-.dinkster-window-toolbar .dinkster-button:not([data-role='remove']) { border-color: transparent; background: transparent; }
+.dinkster-window-toolbar .dinkster-button:not([data-role='remove']):not(:where(.dinkster-window-toolbar-brand > .dinkster-button)) { border-color: transparent; background: transparent; }
 .dinkster-window-toolbar .dinkster-button:not([data-role='remove']):is(:hover, [aria-expanded='true']) { background: var(--dinkster-interaction-hover); }
 .dinkster-window-toolbar .dinkster-button:not([data-role='remove']):active { background: var(--dinkster-interaction-pressed); }
 .dinkster-window-toolbar .dinkster-brand-mark { width: var(--dinkster-toolbar-brand-mark-size); height: var(--dinkster-toolbar-brand-mark-size); }

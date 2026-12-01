@@ -241,6 +241,8 @@ test('Projects Open restores only this person and project selection without losi
   await expect(page.locator('.tab.active')).toContainText('Untitled')
   await home(page)
   person = 'alice'
+  await page.reload()
+  await expect(page.getByTestId('projects-page')).toBeVisible()
   await openProject(page, projects[0]!.name)
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
   await home(page)
