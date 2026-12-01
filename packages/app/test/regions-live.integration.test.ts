@@ -4,10 +4,12 @@ import { DinksterConnection } from '@dinkster/client'
 import { AppState } from '../src/app-state.js'
 
 const LIVE_URL = process.env['DINKSTER_LIVE_URL']
+const nativeFetch = globalThis.fetch
 
 beforeEach(() => {
   vi.stubGlobal('location', new URL('http://localhost/'))
   vi.stubGlobal('localStorage', new Window().localStorage)
+  if (LIVE_URL) vi.stubGlobal('fetch', (url: string, init?: RequestInit) => nativeFetch(new URL(url, LIVE_URL), init))
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -21,7 +23,6 @@ describe.skipIf(!LIVE_URL)('live native regions', () => {
     { kind: 'while' as const, input: 7, outputId: 'state', expected: 7 },
   ])('authors, submits, and completes a $kind region through AppState', async ({ kind, input, outputId, expected }) => {
     const app = new AppState()
-    for (const backend of app.backends.get()) app.removeBackend(backend.id, false)
     const backend = app.addBackend(LIVE_URL!, undefined, false)!
     const connection = new DinksterConnection({ id: backend.id, baseUrl: LIVE_URL!, clientId: `regions-live-${kind}-${Date.now()}` })
     const registry = await connection.fetchSchemas()
