@@ -78,6 +78,9 @@ describe('ExecutedImageViewer', () => {
     mounted.root.querySelector<HTMLButtonElement>('[aria-label="Show all images"]')!.click()
     expect(mounted.root.querySelectorAll('[data-testid="output-viewer-grid"] button')).toHaveLength(2)
     expect(mounted.root.querySelectorAll('[data-testid="output-viewer-grid"] button')[1]?.getAttribute('aria-pressed')).toBe('true')
+    expect(mounted.root.querySelector('[role="toolbar"]')?.textContent).not.toContain('Previous')
+    expect(mounted.root.querySelector('[role="toolbar"]')?.textContent).not.toContain('Next')
+    expect(mounted.root.querySelector('[role="toolbar"]')?.textContent).not.toContain('of 2')
     mounted.root.querySelector<HTMLButtonElement>('[aria-label*="Image 1 of 2"]')!.click()
     expect(mounted.root.querySelector('[data-testid="output-viewer-position"]')?.textContent).toBe('1 / 2')
     mounted.root.querySelector<HTMLButtonElement>('[aria-label="100%"]')!.click()
@@ -108,7 +111,7 @@ describe('ExecutedImageViewer', () => {
   it('names the workflow and producing node without exposing technical identities or single-image paging', () => {
     const root = document.createElement('div')
     document.body.append(root)
-    const dispose = render(() => <ExecutedImageViewer images={[images[1]!]} initialIndex={0} provenance={provenance} onRequestClose={() => {}} />, root)
+    const dispose = render(() => <ExecutedImageViewer images={[images[1]!]} initialIndex={0} initialMode="grid" provenance={provenance} onRequestClose={() => {}} />, root)
     expect(root.querySelector('.dock-title')?.textContent).toBe('Picture')
     expect(root.querySelector('.output-viewer-details h3')?.textContent).toBe('Save image')
     expect(root.querySelector('.output-facts')?.textContent).toBe('TypePNGWritten pathmounts/output/ComfyUI_00001.png')
@@ -117,6 +120,28 @@ describe('ExecutedImageViewer', () => {
     expect(root.querySelector('[aria-label="Previous image"]')).toBeNull()
     expect(root.querySelector('[aria-label="Next image"]')).toBeNull()
     expect(root.querySelector('[data-testid="output-viewer-position"]')).toBeNull()
+    expect([...root.querySelectorAll('[role="toolbar"] button')].map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Fit image', '100%', 'Zoom out', 'Zoom in'])
+    dispose()
+  })
+
+  it('shows only usable grid directions and keeps picture order across pages', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const five = Array.from({ length: 5 }, (_, index) => ({ ...images[0]!, key: `picture-${index}`, name: `picture-${index}.png` }))
+    const dispose = render(() => <ExecutedImageViewer images={five} initialIndex={0} initialMode="grid" provenance={provenance} onRequestClose={() => {}} />, root)
+    const toolbar = root.querySelector('[role="toolbar"]')!
+    const button = (label: string) => [...toolbar.querySelectorAll<HTMLButtonElement>('button')].find((element) => element.textContent === label)
+    expect(button('Previous')).toBeUndefined()
+    expect(toolbar.textContent).toContain('1-4 of 5')
+    button('Next')!.click()
+    expect(button('Next')).toBeUndefined()
+    expect(toolbar.textContent).toContain('5-5 of 5')
+    expect(root.querySelector('[data-testid="output-viewer-grid"]')?.textContent).toContain('picture-4.png')
+    expect(root.querySelectorAll('[role="listitem"]')).toHaveLength(1)
+    button('Previous')!.click()
+    expect(button('Previous')).toBeUndefined()
+    expect(root.querySelectorAll('[role="listitem"]')).toHaveLength(4)
+    expect(root.querySelector('[data-testid="output-viewer-grid"]')?.textContent).not.toContain('picture-4.png')
     dispose()
   })
 
@@ -213,7 +238,7 @@ describe('ExecutedImageViewer', () => {
     await Promise.resolve(); await Promise.resolve()
     expect(root.querySelectorAll('[role="listitem"]')).toHaveLength(4)
     expect(requests.filter((request) => !request.signal.aborted)).toHaveLength(4)
-    const next = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Next grid page')!
+    const next = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Next')!
     next.click()
     await Promise.resolve(); await Promise.resolve()
     expect(requests.filter((request) => !request.signal.aborted).map((request) => request.index)).toEqual([4, 5, 6, 7])
