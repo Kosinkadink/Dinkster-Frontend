@@ -2444,8 +2444,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       <div
         classList={{
           'app-layout-mobile-placement': true,
-          dragging: mobileDragged()?.id === id(),
-          pending: mobileKeyboardGesture()?.id === id(),
+          dragging: id() !== undefined && mobileDragged()?.id === id(),
+          pending: id() !== undefined && mobileKeyboardGesture()?.id === id(),
         }}
         data-testid="app-layout-mobile-placement"
         role="listitem"
