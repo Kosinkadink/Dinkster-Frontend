@@ -584,7 +584,7 @@ export async function localMountScanAdapter(...args) {
         refuseEntries = true;
         await editor.getByTestId("logical-model-refresh").click();
         await expect(editor.getByRole("alert")).toHaveText(
-          "Could not load models Try again",
+          "Could not load files Try again",
         );
         await expect(editor).not.toContainText("No models yet");
         await capture("model-all-failed");
