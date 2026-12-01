@@ -11,7 +11,7 @@ import { applyOps, applyOwnedOps, getAtPath, invertOps, type PatchOp } from '../
 import { toWirePatch } from '../commands/session.js'
 import { jsonSameValue } from '../commands/store.js'
 import { loadBoard, type BoardDocument } from './model.js'
-import { BoardStore, boardUndoableOps, planBoardCommand, type BoardCommandInvocation, type BoardDispatchOutcome, type BoardSession } from './store.js'
+import { BoardStore, boardHistoryForward, boardUndoableOps, planBoardCommand, type BoardCommandInvocation, type BoardDispatchOutcome, type BoardHistoryEntry, type BoardSession } from './store.js'
 
 function ownedInvocation(invocation: BoardCommandInvocation): BoardCommandInvocation {
   const result = ownJson(invocation, { undefinedProps: 'reject' })
@@ -47,15 +47,11 @@ export function createLocalBoardSession(initial: BoardDocument, maxUndo?: number
   return new LocalBoardSession(initial, maxUndo)
 }
 
-interface HistoryEntry {
-  forward: readonly PatchOp[]
-  inverse: readonly PatchOp[]
-}
-
 interface PendingEntry {
   readonly intention: BoardCommandInvocation | 'undo' | 'redo'
   readonly origin: string
-  readonly history: HistoryEntry
+  readonly history: BoardHistoryEntry
+  target?: BoardHistoryEntry
   patch: readonly PatchOp[]
   attempt?: { readonly opId: string; readonly baseRevision: number; readonly patch: ReturnType<typeof toWirePatch> }
 }
@@ -119,10 +115,10 @@ export class SharedBoardSession implements BoardSession {
   private confirmed: BoardDocument
   private confirmedRevision: number
   private readonly pending: PendingEntry[] = []
-  private readonly confirmedUndoStack: HistoryEntry[] = []
-  private readonly confirmedRedoStack: HistoryEntry[] = []
-  private readonly undoStack: HistoryEntry[] = []
-  private readonly redoStack: HistoryEntry[] = []
+  private readonly confirmedUndoStack: BoardHistoryEntry[] = []
+  private readonly confirmedRedoStack: BoardHistoryEntry[] = []
+  private readonly undoStack: BoardHistoryEntry[] = []
+  private readonly redoStack: BoardHistoryEntry[] = []
   private readonly maxUndo: number
   private readonly nonce = uuidv4()
   private counter = 0
@@ -181,13 +177,12 @@ export class SharedBoardSession implements BoardSession {
         return { ok: true, document: this.doc, revision: this.revision, created: [] }
       const document = loaded(applyOwnedOps(this.doc as unknown as Json, plan.forward))
       const forward = boardUndoableOps(plan.forward)
-      const history = { forward, inverse: invertOps(forward) }
-      if (invocation.command !== 'board.run.add' || forward.length > 0) {
-        this.undoStack.push(history)
-        if (this.undoStack.length > this.maxUndo) this.undoStack.shift()
-        this.redoStack.length = 0
-      }
-      this.pending.push({ intention, origin: invocation.command, history, patch: plan.forward })
+      const history: BoardHistoryEntry = { forward, inverse: invertOps(forward) }
+      const previous = this.undoStack.at(-1)
+      if (invocation.command === 'board.card.fit' && previous !== undefined) history.previous = previous
+      const entry = { intention, origin: invocation.command, history, patch: plan.forward }
+      this.advanceHistory(entry, this.undoStack, this.redoStack)
+      this.pending.push(entry)
       this.documentSignal.set(document)
       this.pump()
       return { ok: true, document, revision: this.revision, created: plan.created }
@@ -200,16 +195,18 @@ export class SharedBoardSession implements BoardSession {
   private history(direction: 'undo' | 'redo'): boolean {
     const from = direction === 'undo' ? this.undoStack : this.redoStack
     const to = direction === 'undo' ? this.redoStack : this.undoStack
-    const history = from.at(-1)
-    if (history === undefined) return false
+    const target = from.at(-1)
+    if (target === undefined) return false
     try {
       this.assertEditable()
-      const patch = direction === 'undo' ? history.inverse : history.forward
+      const forward = boardHistoryForward(target)
+      const patch = direction === 'undo' ? invertOps(forward) : forward
       const replay = replayHistory(this.doc, patch)
+      const history = { forward, inverse: invertOps(forward) }
       from.pop()
       to.push(history)
       this.updateHistory(history, direction, replay.operations)
-      this.pending.push({ intention: direction, origin: `board.${direction}`, history, patch: replay.operations })
+      this.pending.push({ intention: direction, origin: `board.${direction}`, history, target, patch: replay.operations })
       this.documentSignal.set(replay.document)
       this.pump()
       return true
@@ -383,7 +380,8 @@ export class SharedBoardSession implements BoardSession {
       try {
         let document: BoardDocument
         if (typeof entry.intention === 'string') {
-          const replay = replayHistory(cursor, entry.intention === 'undo' ? entry.history.inverse : entry.history.forward)
+          const forward = boardHistoryForward(entry.target!)
+          const replay = replayHistory(cursor, entry.intention === 'undo' ? invertOps(forward) : forward)
           document = replay.document
           entry.patch = replay.operations
         } else {
@@ -406,12 +404,31 @@ export class SharedBoardSession implements BoardSession {
 
   private drop(entry: PendingEntry, error: unknown): void {
     this.pending.splice(this.pending.indexOf(entry), 1)
+    if (typeof entry.intention !== 'string' && entry.intention.command === 'board.card.fit') {
+      for (const pending of this.pending) {
+        if (pending.target === entry.history) {
+          if (entry.history.previous === undefined) delete pending.target
+          else pending.target = entry.history.previous
+        }
+        if (pending.history.previous === entry.history) {
+          if (entry.history.previous === undefined) delete pending.history.previous
+          else pending.history.previous = entry.history.previous
+        }
+      }
+    }
     this.conflict(entry.origin, error)
   }
 
-  private advanceHistory(entry: PendingEntry, undo: HistoryEntry[], redo: HistoryEntry[]): void {
+  private advanceHistory(entry: PendingEntry, undo: BoardHistoryEntry[], redo: BoardHistoryEntry[]): void {
     if (typeof entry.intention !== 'string') {
       if (entry.intention.command === 'board.run.add' && entry.history.forward.length === 0) return
+      if (entry.intention.command === 'board.card.fit') {
+        if (entry.history.previous === undefined) return
+        if (undo.at(-1) !== entry.history.previous) throw new Error('the edit measured by this card fit no longer applies')
+        undo.pop()
+        undo.push(entry.history)
+        return
+      }
       undo.push(entry.history)
       if (undo.length > this.maxUndo) undo.shift()
       redo.length = 0
@@ -419,12 +436,12 @@ export class SharedBoardSession implements BoardSession {
     }
     const from = entry.intention === 'undo' ? undo : redo
     const to = entry.intention === 'undo' ? redo : undo
-    if (from.at(-1) !== entry.history) throw new Error('Board history action no longer applies')
+    if (from.at(-1) !== entry.target) throw new Error('Board history action no longer applies')
     from.pop()
     to.push(entry.history)
   }
 
-  private updateHistory(history: HistoryEntry, intention: PendingEntry['intention'], patch: readonly PatchOp[]): void {
+  private updateHistory(history: BoardHistoryEntry, intention: PendingEntry['intention'], patch: readonly PatchOp[]): void {
     const operations = boardUndoableOps(patch)
     history.forward = intention === 'undo' ? invertOps(operations) : operations
     history.inverse = intention === 'undo' ? operations : invertOps(operations)

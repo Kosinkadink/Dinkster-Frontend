@@ -516,7 +516,7 @@ it('offers setup only after a failed installations read recovers to a known empt
 
 it('reads saved sandbox authority per installation and keeps unavailable prerequisites distinct from off', async () => {
   let available = false
-  let detail = 'bubblewrap is missing; Install bubblewrap, then check again.'
+  let detail = 'AppArmor restricts unprivileged user namespaces (Ubuntu 24.04+ default); Repair the sandbox tools, then check again.'
   const saved = new Map([[stable.root, false], [nightly.root, true]])
   let finishWrite: () => void = () => {}
   let writes = 0
@@ -546,8 +546,8 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(document.querySelector('[role="note"]')).toBeNull()
   expect(document.querySelector('details')?.open).toBe(false)
   expect(document.querySelector('summary')?.textContent).toBe('How to make it available')
-  expect(document.querySelector('details')?.textContent).toContain('Install bubblewrap, then check again.')
-  expect(document.querySelector('details')?.textContent).toContain('bubblewrap is missing')
+  expect(document.querySelector('details')?.textContent).toContain('Ubuntu blocks what the sandbox needs.')
+  expect(document.querySelector('details')?.textContent).toContain(detail)
   expect(document.body.textContent).not.toContain('This installation does not start until this is fixed or the sandbox is turned off.')
   available = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
@@ -566,15 +566,16 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(document.body.textContent).not.toContain('Changes apply when the engine restarts.')
   expect(document.body.textContent).not.toContain('Off: packs run with your own access')
   available = false
-  detail = 'bubblewrap is missing.'
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(toggle().disabled).toBe(false)
   expect(document.body.textContent).toContain('This installation does not start until this is fixed or the sandbox is turned off.')
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing.')
-  expect(document.body.textContent).not.toContain('Install bubblewrap, then check again.')
-  expect(document.querySelector('details')).toBeNull()
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs.')
+  expect(document.querySelector('details')?.open).toBe(false)
+  expect(document.querySelector('summary')?.textContent).toBe('Details')
+  expect(document.querySelector('details p')?.textContent).toBe(detail)
+  expect(document.body.textContent?.split(detail)).toHaveLength(2)
   toggle().click()
   expect(toggle()).toBeNull()
   finishWrite()

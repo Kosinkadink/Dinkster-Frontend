@@ -170,13 +170,27 @@ export function CanvasEditorNote(props: {
 }) {
   const [open, setOpen] = createSignal(false)
   const [keyboard, setKeyboard] = createSignal(false)
+  const [hideSummary, setHideSummary] = createSignal(false)
   const id = createUniqueId()
   let link!: HTMLButtonElement
+  let note!: HTMLDivElement
+  let summary!: HTMLSpanElement
+  onMount(() => {
+    if (props.details === undefined) return
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(note)
+      const icon = note.querySelector<SVGElement>('.dinkster-canvas-editor-note-icon')!
+      const available = note.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight)
+      setHideSummary(summary.scrollWidth + icon.clientWidth + link.offsetWidth + Number.parseFloat(style.columnGap) * 2 > available)
+    })
+    for (const element of [note, summary, link]) observer.observe(element)
+    onCleanup(() => observer.disconnect())
+  })
   return (
-    <div class="dinkster-canvas-editor-note" data-tone={props.tone} data-wrap={props.wrap === true ? 'true' : undefined}>
+    <div ref={note} class="dinkster-canvas-editor-note" data-tone={props.tone} data-wrap={props.wrap === true ? 'true' : undefined}>
       <Show when={props.details} fallback={props.children}>{(details) => <>
         <TriangleAlert class="dinkster-canvas-editor-note-icon" aria-hidden="true" />
-        <span class="dinkster-canvas-editor-note-summary">{props.children}</span>
+        <span ref={summary} class="dinkster-canvas-editor-note-summary" data-hidden={hideSummary() ? 'true' : undefined}>{props.children}</span>
         <CanvasSideLink ref={(element) => { link = element }} expanded={open()} controls={open() ? id : undefined}
           onClick={(event) => { setKeyboard(event.detail === 0); setOpen(!open()) }}>{details().label}</CanvasSideLink>
         <Show when={open()}>
