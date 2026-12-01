@@ -782,7 +782,7 @@ test('account values copy exactly, history expands by keyboard and signed-out sh
 }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.goto('/#account-data')
-  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(
     page.locator('.dinkster-toast').filter({ hasText: 'Copied.' }),
   ).toBeVisible()
@@ -833,7 +833,7 @@ test('copy retains focus while the clipboard is pending', async ({ page }) => {
   await page.goto('/#account-data')
   await page.evaluate(() => document.fonts.ready)
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
-  const copy = page.getByRole('button', { name: 'Copy', exact: true })
+  const copy = page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true })
   await copy.focus()
   await page.keyboard.press('Enter')
   await expect(copy).toBeFocused()
@@ -858,7 +858,7 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   })
   await page.setViewportSize({ width: 390, height: 900 })
   await page.goto('/#account-data')
-  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText(/Could not copy/)
   await expect(
     page.locator('.dinkster-toast').filter({ hasText: 'Copied.' }),
