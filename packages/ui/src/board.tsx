@@ -58,6 +58,8 @@ import { ProductPanelMessage, ProductProgress } from './messages.js'
 import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
 
+const boardKindIcons = { media: Images, workflow: Workflow, note: Type }
+
 export function ProductBoardPresence(props: {
   readonly people: readonly { readonly id: string; readonly name: string; readonly initial?: string }[]
   readonly summary: string
@@ -1433,15 +1435,18 @@ export function ProductBoard(props: ProductBoardProps) {
             <span class="dinkster-board-start-actions">
               <Show when={props.onAddMedia}>
                 <ProductButton intent="add" onClick={() => props.onAddMedia?.(center())}>
+                  <ProductIcon icon={boardKindIcons.media} />
                   {props.start?.media ?? 'Add media'}
                 </ProductButton>
               </Show>
               <Show when={props.onAddCard?.workflow}>
                 <ProductButton intent="add" onClick={() => void addCard('workflow')}>
+                  <ProductIcon icon={boardKindIcons.workflow} />
                   {props.start?.workflow ?? 'Add workflow'}
                 </ProductButton>
               </Show>
               <ProductButton intent="add" onClick={addNote}>
+                <ProductIcon icon={boardKindIcons.note} />
                 {props.start?.note ?? 'Add note'}
               </ProductButton>
             </span>
@@ -1462,7 +1467,7 @@ export function ProductBoard(props: ProductBoardProps) {
         />
         <ProductIconButton
           label="Add note"
-          icon={Type}
+          icon={boardKindIcons.note}
           aria-pressed={tool() === 'note'}
           onClick={() => setTool('note')}
         />
@@ -1488,7 +1493,7 @@ export function ProductBoard(props: ProductBoardProps) {
                 ? [
                     {
                       label: 'Media',
-                      icon: Images,
+                      icon: boardKindIcons.media,
                       onSelect: () => props.onAddMedia?.(center()),
                     },
                   ]
@@ -1497,7 +1502,7 @@ export function ProductBoard(props: ProductBoardProps) {
                 ? [
                     {
                       label: 'Workflow',
-                      icon: Workflow,
+                      icon: boardKindIcons.workflow,
                       onSelect: () => void addCard('workflow'),
                     },
                   ]

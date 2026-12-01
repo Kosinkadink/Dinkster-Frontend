@@ -12,6 +12,16 @@ test('empty board actions create editable notes and media and return after undo'
     'Drag pictures, video or sound onto the board',
   )
   await expect(
+    start
+      .getByRole('button', { name: 'Add media', exact: true })
+      .locator('svg.dinkster-icon.lucide-images'),
+  ).toBeVisible()
+  await expect(
+    start
+      .getByRole('button', { name: 'Add note', exact: true })
+      .locator('svg.dinkster-icon.lucide-type'),
+  ).toBeVisible()
+  await expect(
     start.getByRole('button', { name: 'Add workflow', exact: true }),
   ).toHaveCount(0)
   await start.getByRole('button', { name: 'Add note', exact: true }).click()
@@ -31,6 +41,18 @@ test('empty board actions create editable notes and media and return after undo'
   await expect(start).toHaveCount(0)
   await page.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(start).toBeVisible()
+  await page.goto('/#board-cards')
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  const workflow = start.getByRole('button', {
+    name: 'Add workflow',
+    exact: true,
+  })
+  await expect(
+    workflow.locator('svg.dinkster-icon.lucide-workflow'),
+  ).toBeVisible()
+  await workflow.click()
+  await expect(page.locator('[data-kind="workflow"]')).toHaveCount(1)
+  await expect(start).toHaveCount(0)
 })
 
 test('wheel zoom anchors the pointer, the shared mode pans, and Ctrl still zooms', async ({
