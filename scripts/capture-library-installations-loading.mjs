@@ -20,10 +20,14 @@ try {
       const errors = []
       page.on('pageerror', error => errors.push(error.message))
       await page.addInitScript(({ state, delay }) => {
+        let failed = state === 'failure'
+        window.recoverInstallations = () => { failed = false }
+        window.installationReads = 0
         window.dinksterLibrary = {
           installations: async () => {
+            window.installationReads++
             if (delay) await new Promise(resolve => setTimeout(resolve, delay))
-            if (state === 'failure') throw new Error('Private installation details')
+            if (failed) throw new Error('Private installation details')
             return state === 'empty' ? [] : [{ id: 'studio', name: 'Local studio' }, { id: 'archive', name: 'Archive tools' }]
           },
           projects: async () => ({ items: [], cursor: null }),
@@ -55,6 +59,34 @@ try {
       }
       expect(errors).toEqual([])
       await page.screenshot({ path: `${out}/${name}.png`, fullPage: true })
+      const heading = await page.getByRole('heading', { level: 1 }).elementHandle()
+      const headingBox = await heading.boundingBox()
+      if (state === 'failure') {
+        await page.evaluate(() => { window.recoverInstallations() })
+        await page.getByRole('button', { name: 'Try again', exact: true }).click()
+        await expect(page.getByRole('alert')).toHaveCount(0)
+        if (delay) {
+          await expect(page.getByRole('status').filter({ hasText: 'Loading installations' })).toBeVisible()
+          await expect(page.getByRole('button', { name: 'View projects', exact: true })).toHaveCount(0)
+        }
+        await expect(page.getByRole('button', { name: 'View projects', exact: true })).toHaveCount(2)
+        expect(await page.evaluate(() => window.installationReads)).toBe(2)
+        expect(await heading.boundingBox()).toEqual(headingBox)
+        await page.waitForTimeout(500)
+        await page.screenshot({ path: `${out}/${name}-recovered.png`, fullPage: true })
+      }
+      if (state !== 'empty') {
+        const reads = await page.evaluate(() => window.installationReads)
+        await page.getByRole('button', { name: 'View projects', exact: true }).first().click()
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText('Local studio')
+        await page.getByRole('button', { name: 'Installations', exact: true }).click()
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText('Installations')
+        await expect(page.getByRole('button', { name: 'View projects', exact: true })).toHaveCount(2)
+        expect(await page.evaluate(() => window.installationReads)).toBe(reads)
+        expect(await heading.evaluate(node => node === document.querySelector('h1'))).toBe(true)
+        expect(await heading.boundingBox()).toEqual(headingBox)
+      }
+      expect(errors).toEqual([])
       const video = page.video()
       await context.close()
       await video.saveAs(`${out}/${name}.webm`)
