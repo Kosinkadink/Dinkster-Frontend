@@ -208,12 +208,15 @@ test('Projects Open restores only this person and project selection without losi
   await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'))
   reachable = false
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await expect(page.getByTestId('status-connection')).toContainText('Dinkster is restarting')
+  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is restarting')
   await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
   await expect(page.locator('.tab')).toContainText(['Unsaved background', 'Unsaved selected'])
   await page.clock.setFixedTime(new Date('2026-12-01T12:01:01Z'))
   await expect(page.getByRole('alert')).toContainText('Dinkster is not answering')
   await expect(page.getByRole('alert').getByRole('button', { name: 'Try again' })).toBeVisible()
+  await page.getByRole('alert').getByRole('button', { name: 'Dismiss error' }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is not answering')
   reachable = true
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { retainedEditor: unknown }).retainedEditor === window.__dinksterTest!.app)).toBe(true)

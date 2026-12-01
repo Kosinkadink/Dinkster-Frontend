@@ -4,6 +4,8 @@ import { readHomeStatus, type HomeStatus, type ProjectInstallation } from './she
 export interface HomeRecovery {
   readonly state: Accessor<'ready' | 'restarting' | 'failed'>
   readonly revision: Accessor<number>
+  readonly bannerDismissed: Accessor<boolean>
+  dismissBanner(): void
   read<T>(work: () => Promise<T>): Promise<T>
   retry(): void
 }
@@ -15,6 +17,7 @@ const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 1000))
 export function createHomeRecovery(initial: HomeStatus, resume: (installation: ProjectInstallation) => Promise<void>): HomeRecovery {
   const [state, setState] = createSignal<'ready' | 'restarting' | 'failed'>('ready')
   const [revision, setRevision] = createSignal(0)
+  const [bannerDismissed, setBannerDismissed] = createSignal(false)
   let alive = true
   let since: number | undefined
   let wasReady = initial.state === 'ready'
@@ -42,6 +45,7 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
     if (since !== undefined) {
       since = undefined
       setState('ready')
+      setBannerDismissed(false)
       setRevision((value) => value + 1)
     }
     return true
@@ -56,6 +60,8 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
   return {
     state,
     revision,
+    bannerDismissed,
+    dismissBanner: () => setBannerDismissed(true),
     async read<T>(work: () => Promise<T>): Promise<T> {
       while (alive) {
         if (state() === 'ready') {
@@ -70,6 +76,7 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
     },
     retry() {
       since = Date.now()
+      setBannerDismissed(false)
       setState('restarting')
       void probe()
     },

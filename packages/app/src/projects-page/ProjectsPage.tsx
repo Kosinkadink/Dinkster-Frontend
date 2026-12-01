@@ -443,10 +443,10 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           </For>
         </IconBar>
         <div class="projects-page-body dinkster-root">
-          <Show when={props.shell.recovery?.state() === 'failed'}>
-            <ProductErrorBanner onDismiss={() => props.shell.recovery?.retry()}>
-              {message('shell.opening.notAnswering')}{' '}
-              <ProductTextButton label={message('common.tryAgain')} onClick={() => props.shell.recovery?.retry()} />
+          <Show when={props.shell.recovery?.state() === 'failed' && !props.shell.recovery.bannerDismissed()}>
+            <ProductErrorBanner onDismiss={() => props.shell.recovery?.dismissBanner()}
+              action={<ProductTextButton label={message('common.tryAgain')} onClick={() => props.shell.recovery?.retry()} />}>
+              {message('shell.status.notAnsweringSentence')}
             </ProductErrorBanner>
           </Show>
           <Switch>
@@ -461,13 +461,15 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
       </div>
       <footer class="statusbar statusbar-state" aria-label={message('shell.applicationStatus')}>
         <div class="status-items">
-          <span class="status-item status-connection projects-page-status" data-state={engineDot(engine().state)}>
+          <span class="status-item status-connection projects-page-status"
+            data-recovery={props.shell.recovery?.state() !== 'ready' ? props.shell.recovery?.state() : undefined}
+            data-state={props.shell.recovery && props.shell.recovery.state() !== 'ready' ? props.shell.recovery.state() : engineDot(engine().state)}>
             <span class="status-connection-dot" aria-hidden="true" />
             <span class="status-connection-name">{message('projects.status.local')}</span>
             <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && !openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
           </span>
-          <Show when={props.shell.recovery?.state() === 'restarting'}>
-            <span class="status-item" role="status">{message('shell.status.restarting')}</span>
+          <Show when={props.shell.recovery && props.shell.recovery.state() !== 'ready'}>
+            <span class="status-item" role="status">{message(props.shell.recovery?.state() === 'failed' ? 'shell.opening.notAnswering' : 'shell.status.restarting')}</span>
           </Show>
           <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && (openingLine() || (!setupStatus() && engine().state))}><span class="status-item" data-testid="projects-engine-status">
             {openingLine() ?? (engine().notSetUp ? message('shell.status.notSetUp')

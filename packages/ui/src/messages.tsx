@@ -92,9 +92,10 @@ export function ProductProgress(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 
 
 export function ProductErrorBanner(props: {
   children: JSX.Element
+  action?: JSX.Element
   onDismiss?: (() => void) | undefined
 }) {
-  return <ProductNotice tone="error" onDismiss={props.onDismiss}>{props.children}</ProductNotice>
+  return <ProductNotice tone="error" action={props.action} onDismiss={props.onDismiss}>{props.children}</ProductNotice>
 }
 
 export interface ProductToastNotification {

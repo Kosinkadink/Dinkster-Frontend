@@ -3669,11 +3669,11 @@ export function App(props: {
         )}
       </Show>
 
-      <Show when={homeRecovery?.state() === 'failed'}>
+      <Show when={homeRecovery?.state() === 'failed' && !homeRecovery.bannerDismissed()}>
         <div class="dinkster-root">
-          <ProductErrorBanner onDismiss={() => homeRecovery?.retry()}>
-            {message('shell.opening.notAnswering')}{' '}
-            <ProductTextButton label={message('common.tryAgain')} onClick={() => homeRecovery?.retry()} />
+          <ProductErrorBanner onDismiss={() => homeRecovery?.dismissBanner()}
+            action={<ProductTextButton label={message('common.tryAgain')} onClick={() => homeRecovery?.retry()} />}>
+            {message('shell.status.notAnsweringSentence')}
           </ProductErrorBanner>
         </div>
       </Show>
