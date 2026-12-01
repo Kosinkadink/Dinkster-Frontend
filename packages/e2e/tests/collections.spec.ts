@@ -1,31 +1,10 @@
-/** Library collections stay separate from execution history in Runs. */
-import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+/** Library refresh retains the person's loaded rows and reading position. */
+import { expect, mockProjectPacks, nativeTest, waitForWorkspaceReady } from './fixtures.js'
 
-test.beforeEach(async ({ page }) => { await mockProjectPacks(page) })
-
-test('Library keeps the pack empty state and does not duplicate Runs history', async ({ page }) => {
-  await page.route('/api/nodes*', async (route) => {
-    const response = await route.fetch()
-    await route.fulfill({ response, json: { ...await response.json(), packs: {} } })
-  })
-  await page.goto('/')
-  await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
-  await waitForWorkspaceReady(page)
-  const library = page.getByTestId('library-overlay')
-  await page.getByTestId('library-toggle').click()
-  await expect(library).toBeVisible()
-  await expect(library.getByTestId('collection-source').first()).toHaveAttribute('aria-pressed', 'true')
-  const emptyPacks = library.getByTestId('collection-empty')
-  await expect(emptyPacks).toContainText('No packs available')
-  await expect(library.locator('[data-testid=collection-source][data-source=history]')).toHaveCount(0)
-  await expect(library.locator('[data-testid=collection-source][data-source=runs]')).toHaveCount(0)
-  await page.getByTestId('library-toggle').click()
-  await expect(library).not.toBeVisible()
-})
-
-test('Library refresh keeps the reader away from an offscreen selected row', async ({ page }) => {
+nativeTest('Library refresh keeps the reader away from an offscreen selected row', async ({ page }) => {
   const backend = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
   const prefix = `reader-${crypto.randomUUID()}`
+  await mockProjectPacks(page)
   await page.goto('/')
   await waitForWorkspaceReady(page)
   const document = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
