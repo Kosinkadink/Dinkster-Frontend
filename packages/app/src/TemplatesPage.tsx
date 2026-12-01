@@ -348,7 +348,7 @@ export function TemplatesPage(props: {
         if (value.trim() !== '' && search().trim() === '') setGroup('all')
         setSearch(value)
       }}
-      leave={<ProductButton icon={Workflow} disabled={opening()} onClick={props.onBlank}>{message('templatesPage.blank')}</ProductButton>}
+      leave={<ProductButton icon={Workflow} intent="add" disabled={opening()} onClick={props.onBlank}>{message('templatesPage.blank')}</ProductButton>}
       templates={load().page.value() === undefined ? undefined : shown().map(tile)}
       selected={current()?.id}
       onSelect={(id) => { setSelected(id); setView('result') }}

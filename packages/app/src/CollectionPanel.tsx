@@ -598,10 +598,12 @@ export function CollectionPanel(props: {
   const Actions = (p: { entry: CollectionEntry }) => (
     <div class="collection-actions" data-testid="collection-actions">
       <For each={p.entry.actions ?? []}>
-        {(a) => <button
+        {(a) => <ProductButton
           class="collection-action"
+          size="compact"
           data-testid="collection-action"
           data-action={a.id}
+          variant={a.id === 'delete' || a.id === 'remove' ? 'danger' : 'accent'}
           data-tone={a.id === 'delete' || a.id === 'remove' ? 'danger' : 'accent'}
           onClick={(e) => {
             e.stopPropagation()
@@ -609,7 +611,7 @@ export function CollectionPanel(props: {
           }}
         >
           {a.label}
-        </button>}
+        </ProductButton>}
       </For>
     </div>
   )
@@ -672,7 +674,7 @@ export function CollectionPanel(props: {
         {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />, { sourceId, folder })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
-        <button
+        <ProductButton size="compact"
           type="button"
           class="collection-expand"
           data-testid="collection-expand"
@@ -685,7 +687,7 @@ export function CollectionPanel(props: {
           }}
         >
           {message(expandedIds().has(p.entry.id) ? 'collection.action.hideRuns' : 'collection.action.showRuns')}
-        </button>
+        </ProductButton>
       </Show>
       <Show when={props.entryContent === undefined && props.detailRail === undefined && p.entry.id === selectedId() && p.entry.description}>
         <p>{p.entry.description}</p>
@@ -860,10 +862,10 @@ export function CollectionPanel(props: {
         <Show when={activeFilters().length > 0}>
           <div class="collection-active-filters" data-testid="collection-active-filters" aria-label={message('collection.filter.active')}>
             <For each={activeFilters()}>{(filter) => (
-              <button type="button" class="collection-active-filter" aria-label={message('collection.action.removeFilter', { filter: filter.label })} onClick={() => clearFilter(filter.id)}>
+              <ProductButton size="compact" type="button" class="collection-active-filter" aria-label={message('collection.action.removeFilter', { filter: filter.label })} onClick={() => clearFilter(filter.id)}>
                 <span>{filter.label}: {filter.valueLabel}</span>
                 <Icon icon={X} />
-              </button>
+              </ProductButton>
             )}</For>
           </div>
         </Show>
@@ -899,18 +901,20 @@ export function CollectionPanel(props: {
         <Controls />
         <For each={(props.sourceActions ?? []).filter((a) => a.sourceId === sourceId())}>
           {(a) => (
-            <button
+            <ProductButton
               class="collection-source-action"
+              size="compact"
+              variant={a.id === 'clear' ? 'danger' : 'secondary'}
               data-testid="collection-source-action"
               data-action={a.id}
               disabled={loading() || disabledActions().includes(a.id)}
               onClick={() => props.onSourceAction?.(sourceId(), a.id, pageOwner())}
             >
               {a.label}
-            </button>
+            </ProductButton>
           )}
         </For>
-        <Show when={props.listOnly !== true && props.navigation === undefined}><button
+        <Show when={props.listOnly !== true && props.navigation === undefined}><ProductButton size="compact"
           class="collection-mode"
           data-testid="collection-mode"
           data-tooltip-label={message(mode() === 'list' ? 'collection.mode.grid' : 'collection.mode.list')}
@@ -920,7 +924,7 @@ export function CollectionPanel(props: {
           <Show when={mode() === 'list'} fallback={<Icon icon={List} />}>
             <Icon icon={Grid2X2} />
           </Show>
-        </button></Show>
+        </ProductButton></Show>
         {props.toolbarActions?.(sourceId())}
         </Show>
       </div>
@@ -1009,14 +1013,15 @@ export function CollectionPanel(props: {
           </span>
         </Show>
         <Show when={props.pagination !== 'scroll' && cursor() !== undefined}>
-          <button
+          <ProductButton
             class="collection-more"
+            size="compact"
             data-testid="collection-more"
             disabled={loading()}
             onClick={() => runPage(true)}
           >
             {message('collection.action.loadMore')}
-          </button>
+          </ProductButton>
         </Show>
       </div>
       </Show>

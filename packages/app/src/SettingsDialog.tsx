@@ -391,7 +391,7 @@ export function SettingsDialog(props: {
     if (id.startsWith('canvas.')) return { group: 'canvas', section: id.startsWith('canvas.minimap.') ? 'minimap' : 'view' }
     if (id.startsWith('execution.')) return { group: 'runs', section: 'previews' }
     if (id.startsWith('features.')) return { group: 'experimental', section: 'features' }
-    if (id === 'dinkster.locale' || id === 'dinkster.theme') return { group: 'general', section: 'appearance' }
+    if (id === 'dinkster.locale') return { group: 'general', section: 'appearance' }
     if (id.startsWith('shell.') || id === 'tooltips.delayMs') return { group: 'general', section: 'workspace' }
     if (id === 'diagnostics.frameRate') return { group: 'advanced', section: 'diagnostics' }
     if (id === 'search.registryUrl' || id === 'templates.registryUrl') return { group: 'advanced', section: 'registries' }

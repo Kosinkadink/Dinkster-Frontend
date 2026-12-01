@@ -30,8 +30,6 @@ export function StoragePanel(props: {
 }) {
   const message = useAppMessage()
   const backends = useSignal(props.app.backends)
-  const settingsTick = useSignal(props.app.settings.changed)
-  const theme = (): 'dark' | 'light' => (settingsTick(), props.app.settings.get('dinkster.theme'))
   const [selected, setSelected] = createSignal<string>()
   createEffect(() => setSelected(props.focusBackend?.id))
   const backend = createMemo(() => backends().find((row) => row.id === selected()) ?? props.activeBackend())
@@ -49,7 +47,7 @@ export function StoragePanel(props: {
         const [restartActive, setRestartActive] = createSignal(false)
         return <Show when={status() === 'connected' || restartActive()} fallback={<ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
           action={<ProductTextButton label={message('common.tryAgain')} onClick={() => void props.app.startBackend(native)} />} />}>
-        <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme={theme()}
+        <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark"
         onRestart={supervisor() && supervisor()?.state !== 'starting' ? () => props.app.restartEngine(native) : undefined}
         connected={status() === 'connected'} onRestartActivity={setRestartActive}
         restartFailed={supervisor()?.state === 'failed'}
