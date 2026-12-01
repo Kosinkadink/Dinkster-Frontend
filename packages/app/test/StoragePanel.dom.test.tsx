@@ -20,7 +20,7 @@ it('shows free room only beside the folder downloads land in and never invents u
   let release!: () => void
   let started!: () => void
   let gate: Promise<void> | undefined = new Promise<void>((resolve) => { release = resolve })
-  const reading = new Promise<void>((resolve) => { started = resolve })
+  let reading = new Promise<void>((resolve) => { started = resolve })
   const connection = new DinksterConnection({ id: asConnectionId('storage-free-room'), baseUrl: 'http://storage.test', clientId: 'browser',
     fetchFn: async (url) => {
       const path = new URL(url).pathname
@@ -45,7 +45,9 @@ it('shows free room only beside the folder downloads land in and never invents u
   expect(row('archive').textContent).not.toContain('free')
   const original = row('models')
   gate = new Promise<void>((resolve) => { release = resolve })
+  reading = new Promise<void>((resolve) => { started = resolve })
   destination = 'archive'; changed()
+  await reading
   expect(row('models')).toBe(original)
   expect(row('models').textContent).toContain('Downloads land here - 1 GB free')
   release(); gate = undefined
