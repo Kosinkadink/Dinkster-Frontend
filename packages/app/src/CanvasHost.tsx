@@ -3973,7 +3973,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         const nodeId = target.hit.node.id
         const badgeId = target.hit.badge.id
-        let tooltip: { summary: string; detail: readonly string[] } | undefined
+        let tooltip: { title?: string; summary: string; detail: readonly string[] } | undefined
         if (badgeId === 'core.error' || badgeId === 'core.error.lastRun') {
           const errors = nodeErrors(nodeId)
           tooltip = {
@@ -3984,7 +3984,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
         } else if (badgeId === 'core.subgraph') {
           const info = subgraphInfoFor(nodeId)
-          if (info) tooltip = { summary: message('canvas.hover.badge.subgraph', { name: info.name }), detail: [message('canvas.hover.badge.definition', { id: info.defId }), message('canvas.hover.badge.nodes', { count: String(info.nodeCount) })] }
+          if (info) tooltip = { title: message('canvas.hover.badge.subgraph', { name: info.name }), summary: message('canvas.hover.badge.open'), detail: [message('canvas.hover.badge.nodes', { count: info.nodeCount, amount: String(info.nodeCount) })] }
         } else if (badgeId === 'core.deprecated') {
           const info = deprecationInfoFor(nodeId)
           if (info) tooltip = {
