@@ -1671,6 +1671,13 @@ describe('occurrence region index pins', () => {
       return outcome
     } })
     const source = sceneOf().nodes.find((node) => entered ? node.id === 'check' : node.source?.nodeId === 'check')!
+    const geometry = () => sceneOf().nodes.map((node) => ({
+      id: node.id, x: node.x, y: node.y, width: node.layout.width, height: node.layout.height,
+      controls: node.layout.pins.filter((pin) => pin.repeatControl !== undefined).map((pin) => ({
+        id: pin.portId, x: pin.x, y: pin.y,
+      })),
+    }))
+    const originalGeometry = geometry()
     const untilPoint = () => {
       const scene = sceneOf()
       const node = entered ? scene.boundaryNodes.find((node) => node.side === 'outputs')! : scene.nodes.find((node) => node.id === 'loop')!
@@ -1690,6 +1697,7 @@ describe('occurrence region index pins', () => {
       ])
       expect(store.doc.graphs.body).toEqual(document.graphs.body)
       expect(store.doc.graphs.root!.nodes.other).toEqual(document.graphs.root!.nodes.other)
+      expect(geometry()).toEqual(originalGeometry)
       harness.replaceScene(sceneOf())
       const end = untilPoint()
       harness.fire('pointerdown', end.x, end.y)
@@ -1702,8 +1710,10 @@ describe('occurrence region index pins', () => {
       harness.fire('pointermove', 1000, 1000)
       harness.fire('pointerup', 1000, 1000)
       expect(Object.values(store.doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))).toEqual([])
+      expect(geometry()).toEqual(originalGeometry)
       expect(store.undo()).toBe(true)
       expect(Object.values(store.doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))).toHaveLength(1)
+      expect(geometry()).toEqual(originalGeometry)
       expect(store.undo()).toBe(true)
     }
     harness.controller.dispose()

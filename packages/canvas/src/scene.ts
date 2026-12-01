@@ -2509,7 +2509,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     })
     const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
     const pad = Math.max(input.tokens.padX * 2,
-      ...node.layout.pins.filter((pin) => pin.direction !== 'in' || pin.portId !== countPort)
+      ...node.layout.pins.filter((pin) => pin.portId !== countPort)
         .map((pin) => Math.min(input.tokens.nodeMinWidth, input.measure(pin.label ?? '', 'label')) + input.tokens.padX * 2))
     const wallWidth = node.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
     const edgePad = pad + wallWidth
