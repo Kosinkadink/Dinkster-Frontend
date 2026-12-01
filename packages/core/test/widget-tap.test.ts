@@ -160,7 +160,7 @@ const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> 
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
 
-it.each(['running', 'muted', 'bypassed', 'wired', 'unsupported', 'outside'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsupported', 'outside'] as const)('binds repeating seed taps at their origin: %s', (state) => {
   const child: GraphDef = {
     ...compileGraph({
       nodes: {
@@ -173,11 +173,12 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'unsupported', 'outside'] as c
         first: link('first', tap('source', 'value'), port('receiver', 'value')),
         chain: link('chain', tap('receiver', 'value'), port('plain', 'value')),
         ...(state === 'wired' ? { incoming: link('incoming', port('upstream', 'out0'), port('source', 'value')) } : {}),
+        ...(state === 'index' ? { incoming: link('incoming', port('$region', 'index'), port('source', 'value')) } : {}),
       },
     }),
     id: asGraphDefId('body'),
     boundary: boundaryOf(
-      [{ id: asPortId('item'), binds: { kind: 'port', ...port('upstream', 'value') } }],
+      [{ id: asPortId('item'), binds: { kind: 'port', ...port(state === 'boundary' ? 'source' : 'upstream', 'value') } }],
       [
         { id: asPortId('seed'), binds: { kind: 'port', ...port('receiver', 'out0') } },
         { id: asPortId('plain'), binds: { kind: 'port', ...port('plain', 'out0') } },
@@ -213,6 +214,8 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'unsupported', 'outside'] as c
   const body = frame.region.body
   const expected = state === 'wired'
     ? { $link: { node: 'upstream', output: 'out0' } }
+    : state === 'boundary' || state === 'index'
+      ? { $link: { node: '$region', output: state === 'boundary' ? 'item' : 'index' } }
     : { $link: { node: '$seeds', output: '["frame.source","value"]' } }
   for (const id of ['receiver', 'plain']) {
     const receiver = body.nodes[id]!
@@ -224,7 +227,7 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'unsupported', 'outside'] as c
     expect(source).toBeDefined()
     if (!isDinksterRegionEntry(source)) expect(source.inputs.value).toEqual(expected)
   }
-  expect(body.seedFields).toEqual(state === 'wired' ? undefined : {
+  expect(body.seedFields).toEqual(['wired', 'boundary', 'index'].includes(state) ? undefined : {
     '["frame.source","value"]': { node: 'source', nodeType: 'SeedSource', input: 'value', value: 7 },
   })
 })

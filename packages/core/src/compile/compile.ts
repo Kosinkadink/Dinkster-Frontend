@@ -595,6 +595,7 @@ function compileImpl(
     readonly region: RegionLowering
     readonly field: NonNullable<DinksterGraphWire['seedFields']>[string]
   }>()
+  const regionInputs = new Map<string, Map<string, Json>>()
   /** runtimeId -> inputId -> promoted-value override (first write wins: outer beats inner). */
   const overrides = new Map<string, Map<string, Json>>()
   interface ControllerSource {
@@ -1579,6 +1580,9 @@ function compileImpl(
             return { steps: [{ kind: 'terminal', terminal: { kind: 'value', value: tapped.value, typeId: tapped.typeId,
               ...(tapped.passedAutomatic !== undefined ? { passedAutomatic: tapped.passedAutomatic } : {}) } }] }
           }
+          if (endpoint.node === DINKSTER_REGION_PSEUDO_NODE && endpoint.port === 'index' && regionOfPath(at.path)) {
+            return { steps: [{ kind: 'terminal', terminal: { kind: 'value', value: { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: 'index' } }, typeId: 'INT' } }] }
+          }
           const resolved = resolveOutputPort(at.path, at.defId, endpoint, sink, delivery)
           if (resolved === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: lastMutedReason ?? `producer '${endpoint.node}' is muted or in an inactive occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
           if (resolved === 'absent') return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `output '${endpoint.node}.${endpoint.port}' is no longer part of its node`, absent: true } }] }
@@ -2129,6 +2133,8 @@ function compileImpl(
     const input = inputs[0]!
     const typeId = canonicalTypeIdOf(input.input.spec.type)
     if (typeId === undefined) return undefined
+    const regionInput = regionInputs.get(input.runtimeId)?.get(input.inputId)
+    if (regionInput !== undefined) return { value: regionInput, typeId }
     const bindSeed = (value: Json): Json => {
       const region = regionOfPath(path)
       if (input.input.spec.seed !== true || !region || queryingSources) return value
@@ -2185,6 +2191,32 @@ function compileImpl(
       ref: { graphId: defId, nodeId, valueKey: valueKeyOf(input.input), direction: 'input' },
     }
     return { value: bindSeed(fallback), typeId: assetSourceTypeOf(input.input, fallback) ?? typeId, ...(passedAutomatic !== undefined ? { passedAutomatic } : {}) }
+  }
+
+  for (const region of regions.values()) {
+    const child = graphOf(region.childId)
+    if (!child?.boundary) continue
+    for (const item of boundaryItems(child.boundary, 'inputs')) {
+      const targets = resolveInputPort(
+        region.occ.instancePath,
+        region.parentDefId,
+        { node: region.node.id, port: item.id as PortRef['port'] },
+        diags,
+        undefined,
+        [],
+        region.runtimeId,
+      )
+      const recovered = item.binds.kind === 'port'
+        ? tappedInputs(region.childPath, region.childId, item.binds.node, item.binds.port, [])
+        : undefined
+      const readers = targets && targets !== 'muted' && targets !== 'bypassed' ? targets
+        : recovered && recovered !== 'muted' ? recovered : []
+      for (const target of readers) {
+        let inputs = regionInputs.get(target.runtimeId)
+        if (!inputs) regionInputs.set(target.runtimeId, (inputs = new Map()))
+        inputs.set(target.inputId, { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: item.id } })
+      }
+    }
   }
 
   for (const { defId, path } of graphOccurrences) {
@@ -2434,7 +2466,7 @@ function compileImpl(
             { anchor: passed.anchor, refs: [passed.ref], data: { input: passed.ref.valueKey } }))
         }
         if (baked !== undefined) {
-          if (asDinksterLink(baked.value)?.node === DINKSTER_SEEDS_PSEUDO_NODE) {
+          if (asDinksterLink(baked.value) !== undefined) {
             consumer.inputs[dst.inputId] = baked.value
             consumer.linkedInputs.add(dst.inputId)
             recordSuccessfulDelivery(dst)
@@ -2503,33 +2535,14 @@ function compileImpl(
     }
   }
 
-  // Region boundary inputs are body-local reads from the reserved pseudo
-  // node. Resolve each boundary item through the same matcher and fan-out
-  // machinery as ordinary parent deliveries, but open only this region so a
-  // nested region remains an opaque entry in its enclosing body.
-  for (const region of regions.values()) {
-    const child = graphOf(region.childId)
-    if (!child?.boundary) continue
-    for (const item of boundaryItems(child.boundary, 'inputs')) {
-      const targets = resolveInputPort(
-        region.occ.instancePath,
-        region.parentDefId,
-        { node: region.node.id, port: item.id as PortRef['port'] },
-        diags,
-        undefined,
-        [],
-        region.runtimeId,
-      )
-      if (!targets || targets === 'muted' || targets === 'bypassed') continue
-      for (const target of targets) {
-        const bodyNode = flat.get(target.runtimeId)
-        if (!bodyNode) continue
-        bodyNode.inputs[target.inputId] = {
-          $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: item.id },
-        }
-        bodyNode.linkedInputs.add(target.inputId)
-        recordSuccessfulDelivery(target)
-      }
+  for (const [runtimeId, inputs] of regionInputs) {
+    const bodyNode = flat.get(runtimeId)
+    if (!bodyNode) continue
+    for (const [inputId, value] of inputs) {
+      bodyNode.inputs[inputId] = value
+      bodyNode.linkedInputs.add(inputId)
+      const input = bodyNode.elab.inputs.find((candidate) => candidate.spec.id === inputId)!
+      recordSuccessfulDelivery({ runtimeId, inputId, input })
     }
   }
 
@@ -3120,6 +3133,7 @@ function compileImpl(
     const port = typeof value === 'object' && value !== null && !Array.isArray(value)
       ? (value as { $link?: { node?: string; output?: string } }).$link
       : undefined
+    if (port?.node === DINKSTER_SEEDS_PSEUDO_NODE) return { kind: 'concrete', name: 'INT' }
     if (port?.node === DINKSTER_REGION_PSEUDO_NODE && port.output !== undefined) {
       if (port.output === 'index') return { kind: 'concrete', name: 'INT' }
       const owner = ownerRegionOf(fn)
