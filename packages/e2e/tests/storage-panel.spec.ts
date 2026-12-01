@@ -212,7 +212,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
     backend.connection.fetchMountSettings = async () => ({ mounts: [], mountChangesAllowed: true })
     backend.connection.fetchMountLocations = async () => ({ mounts: [] })
     backend.connection.fetchModelSettings = async () => ({ settings: { version: 1, locations: [], downloadLocation: null }, locations: [], revision: 'empty-fixture', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
-    backend.connection.status.set('connected')
+    ;(backend.connection.status as unknown as { set(value: string): void }).set('connected')
     return backend.id
   })
   await page.getByTestId('storage-sidebar-toggle').click()
