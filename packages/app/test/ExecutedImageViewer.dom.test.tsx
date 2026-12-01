@@ -26,7 +26,7 @@ const images: ExecutedImage[] = [
 
 const provenance = {
   backendId: 'backend-with-a-complete-identity', backendLabel: 'Removed render backend', backendAvailable: false,
-  executionId: 'execution-with-a-complete-identity', executionStatus: 'Completed',
+  workflowName: 'Picture', showBackend: false, nodeTitle: () => 'Save image',
 }
 
 describe('SavedOutputFiles', () => {
@@ -107,7 +107,7 @@ describe('ExecutedImageViewer', () => {
     image.dispatchEvent(new Event('load'))
     expect(image.style.width).toBe('640px')
     expect(image.style.height).toBe('480px')
-    expect(mounted.root.querySelector('.output-facts')?.textContent).toContain('Resolution640 x 480')
+    expect(mounted.root.querySelector('.output-facts')?.textContent).toContain('Size640 x 480')
     mounted.root.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click()
     expect(mounted.root.querySelector('[data-testid="output-viewer-image"]')?.getAttribute('data-scale')).toBe('125')
     expect(image.style.width).toBe('800px')
@@ -122,22 +122,22 @@ describe('ExecutedImageViewer', () => {
     mounted.root.querySelector('img')!.dispatchEvent(new Event('error'))
     expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('Image unavailable')
     expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('a.png')
-    expect(mounted.root.querySelector('.output-facts')?.textContent).toContain('Unavailable')
     mounted.dispose()
   })
 
-  it('shows complete execution and selected-output provenance without truncating identities', () => {
-    const mounted = mount()
-    expect(mounted.root.querySelector('[aria-label="Execution provenance"]')?.textContent).toContain(provenance.backendId)
-    expect(mounted.root.querySelector('[aria-label="Execution provenance"]')?.textContent).toContain(provenance.executionId)
-    expect(mounted.root.querySelector('[aria-label="Execution provenance"] [role="status"]')?.textContent).toContain('removed or disconnected')
-    const facts = mounted.root.querySelector('.output-facts')?.textContent ?? ''
-    expect(facts).toContain('node-1')
-    expect(facts).toContain('images')
-    expect(facts).toContain('long/output/path')
-    mounted.root.querySelector('img')!.dispatchEvent(new Event('load'))
-    expect(mounted.root.querySelector('.output-facts')?.textContent).toContain('Available')
-    mounted.dispose()
+  it('names the workflow and producing node without exposing technical identities or single-image paging', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ExecutedImageViewer images={[images[1]!]} initialIndex={0} provenance={provenance} onRequestClose={() => {}} />, root)
+    expect(root.querySelector('.dock-title')?.textContent).toBe('Picture')
+    expect(root.querySelector('.output-viewer-details h3')?.textContent).toBe('Save image')
+    expect(root.querySelector('.output-facts')?.textContent).toBe('TypePNGWritten pathmounts/output/ComfyUI_00001.png')
+    expect(root.textContent).not.toContain('blake3:')
+    expect(root.textContent).not.toContain(provenance.backendId)
+    expect(root.querySelector('[aria-label="Previous image"]')).toBeNull()
+    expect(root.querySelector('[aria-label="Next image"]')).toBeNull()
+    expect(root.querySelector('[data-testid="output-viewer-position"]')).toBeNull()
+    dispose()
   })
 
   it('reveals the saved output through its backend identity and reports native failure without leaking paths', async () => {

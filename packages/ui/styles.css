@@ -2142,6 +2142,7 @@ button.dinkster-row-main { cursor: pointer; }
 /* Secondary outlines brighten under the pointer and while pressed or open. Ghost buttons use fill alone. */
 .product-button[data-variant='secondary']:hover:not(:disabled) { border-color: var(--dinkster-border-hover); }
 .product-button[data-variant='secondary']:is(:active, [aria-expanded='true']:not(:where(.problems-models-toggle))):not(:disabled) { border-color: var(--dinkster-border-strong); }
+.product-button[data-variant='secondary'][aria-pressed='true']:not(:disabled) { color: var(--dinkster-text-primary); background: var(--dinkster-surface-selected); border-color: transparent; }
 .product-button[data-variant='ghost']:where([aria-haspopup]:not([aria-haspopup='false']))[aria-expanded='true']:not(:disabled) { background: var(--dinkster-interaction-pressed); }
 .product-button[data-variant='primary']:is(:hover, :active):not(:disabled) { color: var(--dinkster-action-primary-text); background: var(--dinkster-action-primary-bg); }
 .product-button:disabled { color: var(--dinkster-text-disabled); opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }

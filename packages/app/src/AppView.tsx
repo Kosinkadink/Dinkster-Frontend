@@ -2084,7 +2084,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       const selected = output()
       const tab = activeTab()
       const execution = tab === undefined ? undefined : props.app.executionForTab(tab)
-      if (selected !== undefined && execution !== undefined) setViewer({ output: selected, provenance: executionOutputProvenance(execution, props.app.backendFor(execution.ref.connection)) })
+      if (selected !== undefined && execution !== undefined) setViewer({ output: selected, provenance: executionOutputProvenance(execution, props.app.backendFor(execution.ref.connection), props.app.backends.get().length > 1) })
     }
     createEffect(() => {
       const current = viewer()

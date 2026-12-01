@@ -851,7 +851,7 @@ test('output pager cap retains focused, selected, and open-viewer roots without 
   await expect(page.getByTestId('output-viewer')).toBeVisible()
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection([]))
   await expect(pagerFor(29)).toHaveCount(1)
-  await page.getByRole('button', { name: 'Close Execution outputs' }).click()
+  await page.getByTestId('output-viewer').getByTestId('modal-close').click()
   await page.getByTestId('graph-canvas').focus()
   await expect(pagerFor(29)).toHaveCount(0)
   await expect(pagerFor(24)).toHaveCount(1)

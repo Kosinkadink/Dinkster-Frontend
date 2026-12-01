@@ -1388,7 +1388,7 @@ export function App(props: {
       ...(execution.startedAt === undefined ? [] : [{ label: message('runs.chosen.started'), text: formatCollectionDate(execution.startedAt) }]),
       ...(execution.startedAt === undefined || execution.endedAt === undefined ? [] : [{ label: message('runs.chosen.took'), text: tookText((execution.endedAt - execution.startedAt) / 1000) }]),
       ...(progress === undefined ? [] : [{ label: message('runs.chosen.nodes'), text: message('runs.chosen.nodesProgress', { done: progress.finished, total: progress.total }) }]),
-      ...(execution.status === 'completed' ? [{ label: message('runs.chosen.nodes'), text: message('runs.chosen.nodesText', {
+      ...(execution.status === 'completed' && nodes.length > 0 ? [{ label: message('runs.chosen.nodes'), text: message('runs.chosen.nodesText', {
         ran: nodes.filter((node) => node.state === 'done').length, cached: nodes.filter((node) => node.state === 'cached').length,
       }) }] : []),
       ...(execution.artifact?.scope.kind === 'partial' ? [{ label: message('runs.chosen.scope'), text: message('runs.chosen.partial') }] : []),
@@ -3987,7 +3987,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
   })
   const provenance = (): ExecutionOutputProvenance => {
     backendTick()
-    return executionOutputProvenance(props.execution, props.app.backendFor(props.execution.ref.connection))
+    return executionOutputProvenance(props.execution, props.app.backendFor(props.execution.ref.connection), props.app.backends.get().length > 1)
   }
   const markFailed = (key: string): void => {
     setFailed((current) => new Set(current).add(key))

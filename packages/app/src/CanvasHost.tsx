@@ -1783,7 +1783,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const tab = activeTab()
     const execution = tab === undefined ? undefined : props.app.executionForTab(tab)
     if (execution === undefined) return undefined
-    return executionOutputProvenance(execution, props.app.backendFor(execution.ref.connection))
+    return executionOutputProvenance(execution, props.app.backendFor(execution.ref.connection), props.app.backends.get().length > 1)
   }
   const outputViewer = createMemo(() => {
     const preview = outputViewerPreview()
