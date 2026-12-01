@@ -134,6 +134,7 @@ try {
             .map((animation) => animation.finished.catch(() => {})),
         ),
       )
+      assert.equal(await page.locator('#root').evaluate((root) => getComputedStyle(root).opacity), '1')
       const path = join(artifacts, `${name}-${width}.png`)
       await page.screenshot({ path, animations: 'disabled' })
       report.captures.push(path)
@@ -221,6 +222,36 @@ try {
       await expect(list.locator('.dinkster-row-main')).toContainText(model.name)
       await capture('library-shown')
       assert.equal(hidden, false)
+      await page.route('**/model-visibility-harness', (route) =>
+        route.fulfill({
+          contentType: 'text/html',
+          body: '<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Model visibility rail harness</title></head><body><div id="root"></div><script type="module" src="/test/fixtures/model-visibility-harness.tsx"></script></body></html>',
+        }),
+      )
+      await page.goto(`${frontend}/model-visibility-harness`)
+      const rail = page.getByTestId('asset-selection-summary')
+      await expect(rail).toContainText(model.name)
+      const railHide = rail.getByRole('button', {
+        name: 'Hide in this project',
+        exact: true,
+      })
+      await expect(railHide).toHaveAttribute('data-variant', 'secondary')
+      await capture('rail-harness-before-hide')
+      await railHide.click()
+      await expect(rail.locator('.dinkster-confirmation')).toHaveCount(0)
+      await expect(rail.locator('.dinkster-toast')).toContainText(
+        `Hidden from this project: ${model.name}`,
+      )
+      const railShow = rail.getByRole('button', { name: 'Show', exact: true })
+      await railShow.hover()
+      await capture('rail-harness-hidden-toast')
+      await railShow.click()
+      await expect(
+        rail.getByRole('button', { name: 'Hide in this project', exact: true }),
+      ).toBeVisible()
+      await expect(rail.locator('h3')).toContainText(model.name)
+      await capture('rail-harness-shown')
+      assert.equal(hidden, false)
     } catch (error) {
       await capture('failure').catch(() => {})
       throw error
@@ -229,8 +260,10 @@ try {
     }
   }
   assert.deepEqual(report.errors, [])
-  assert.equal(report.writes.length, 4)
-  console.log('Library hide, toast and Show passed at 1280 and 390')
+  assert.equal(report.writes.length, 8)
+  console.log(
+    'Library and labeled rail harness hide, toast and Show passed at 1280 and 390',
+  )
 } finally {
   await writeFile(
     join(artifacts, 'result.json'),
