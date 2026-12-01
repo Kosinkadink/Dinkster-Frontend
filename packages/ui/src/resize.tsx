@@ -1,13 +1,15 @@
-import { MoveDiagonal2, MoveVertical } from 'lucide-solid'
-import { ProductIconButton } from './controls.js'
+import { createEffect, createSignal, Show } from 'solid-js'
+import { useFieldFocus } from './field-focus.js'
 
-/** A product-drawn corner handle; the target's CSS still owns its size limits. */
+/** The target's CSS owns size limits; unavailable surfaces have no handle. */
 export function ProductResizeHandle(props: {
   readonly target: () => HTMLElement
   readonly label: string
   readonly axis?: 'vertical' | 'both'
   readonly disabled?: boolean
 }) {
+  useFieldFocus()
+  const [dragging, setDragging] = createSignal(false)
   let drag: {
     readonly pointer: number
     readonly target: HTMLElement
@@ -26,11 +28,18 @@ export function ProductResizeHandle(props: {
     if (props.axis !== 'vertical') target.style.width = `${Math.max(0, width)}px`
     target.style.height = `${Math.max(0, height)}px`
   }
-  return <span class="dinkster-resize-handle" data-axis={props.axis ?? 'both'}>
-    <ProductIconButton
-      label={props.label}
-      icon={props.axis === 'vertical' ? MoveVertical : MoveDiagonal2}
-      disabled={props.disabled}
+  const stopDragging = (): void => {
+    drag = undefined
+    setDragging(false)
+  }
+  createEffect(() => { if (props.disabled) stopDragging() })
+  return <Show when={!props.disabled}>
+    <button
+      type="button"
+      class="dinkster-resize-handle"
+      data-axis={props.axis ?? 'both'}
+      data-dragging={dragging() ? 'true' : undefined}
+      aria-label={props.label}
       onPointerDown={(event) => {
         if (props.disabled || event.button !== 0) return
         event.preventDefault()
@@ -39,6 +48,7 @@ export function ProductResizeHandle(props: {
         const rect = target.getBoundingClientRect()
         drag = { pointer: event.pointerId, target, x: event.clientX, y: event.clientY,
           ...dimensions(target), scaleX: rect.width / target.offsetWidth, scaleY: rect.height / target.offsetHeight }
+        setDragging(true)
         event.currentTarget.setPointerCapture(event.pointerId)
       }}
       onPointerMove={(event) => {
@@ -46,9 +56,9 @@ export function ProductResizeHandle(props: {
         resize(drag.target, drag.width + (event.clientX - drag.x) / drag.scaleX,
           drag.height + (event.clientY - drag.y) / drag.scaleY)
       }}
-      onPointerUp={(event) => { if (drag?.pointer === event.pointerId) drag = undefined }}
-      onPointerCancel={() => { drag = undefined }}
-      onLostPointerCapture={() => { drag = undefined }}
+      onPointerUp={(event) => { if (drag?.pointer === event.pointerId) stopDragging() }}
+      onPointerCancel={stopDragging}
+      onLostPointerCapture={stopDragging}
       onKeyDown={(event) => {
         if (props.disabled) return
         const dx = props.axis === 'vertical' ? 0 : event.key === 'ArrowRight' ? 16 : event.key === 'ArrowLeft' ? -16 : 0
@@ -59,6 +69,10 @@ export function ProductResizeHandle(props: {
         const size = dimensions(target)
         resize(target, size.width + dx, size.height + dy)
       }}
-    />
-  </span>
+    >
+      <Show when={props.axis !== 'vertical'}>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 12 12 4M8 12 12 8" /></svg>
+      </Show>
+    </button>
+  </Show>
 }
