@@ -409,7 +409,7 @@
   "frozen.refusal": "Frozen. {hint}",
   "frozen.openCopy": "Open as copy",
   "frozen.goLive": "Go to live",
-  "frozen.runTooltip": "Frozen run {id}, {state}",
+  "frozen.runTooltip": "Frozen run, {state}",
   "frozen.ran": "Ran {time}.",
   "frozen.running": "Running {percent}%.",
   "frozen.queued": "Queued.",
