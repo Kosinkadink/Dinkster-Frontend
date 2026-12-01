@@ -55,6 +55,7 @@ export interface ProblemsPanelProps {
   readonly importedNodes?: () => readonly ImportedNodePackResolution[]
   readonly selection?: ReturnType<typeof useSelectionContext>
   readonly fixes?: ProblemFixActions
+  readonly reveal?: Diagnostic | undefined
 }
 
 interface PackInstallReview {
@@ -170,6 +171,19 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     }
   }
   let panel!: HTMLElement
+  createEffect(() => {
+    const diagnostic = props.reveal
+    if (diagnostic === undefined) return
+    setSelectionOnly(false)
+    queueMicrotask(() => {
+      if (!panel.isConnected || props.reveal !== diagnostic) return
+      const key = problemBoxLineKey({ kind: diagnostic.severity === 'error' ? 'error' : 'warning', diagnostic })
+      const line = [...panel.querySelectorAll<HTMLElement>('[data-problem-key]')]
+        .find((element) => element.dataset['problemKey'] === key)
+      line?.scrollIntoView({ block: 'nearest' })
+      line?.focus({ preventScroll: true })
+    })
+  })
   const runFix = async (action: ProblemFixAction): Promise<void> => {
     const focused = document.activeElement
     const target = focused?.closest<HTMLElement>('.dinkster-context-menu') ?? panel

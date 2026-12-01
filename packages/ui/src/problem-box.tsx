@@ -151,6 +151,8 @@ export function ProblemLines(props: {
             ref={element}
             class="problem-box-line"
             data-testid="problem-box-line"
+            data-problem-key={key}
+            tabIndex={-1}
             data-kind={line().kind}
             aria-description={line().accessibleDescription}
             data-run={line().actions.some((action) => action.id === 'show-log') ? 'true' : undefined}
