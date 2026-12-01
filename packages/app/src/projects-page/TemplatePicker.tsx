@@ -112,6 +112,7 @@ export function TemplatePicker(props: {
     <Show when={error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
     <ProductTemplatesPage title={message('projects.new.chooseTemplate')} groups={groups()} group={group()} onGroup={setGroup}
       onCancel={props.onCancel} pending={pending()}
+      clearSearchLabel={message('common.clearSearch')}
       searchLabel={message('templatesPage.search')} search={search()} onSearch={(value) => { if (search().trim() === '' && value.trim() !== '') setGroup('all'); setSearch(value) }}
       leave={<ProductButton disabled={pending()} onClick={props.onCancel}>{message('projects.action.cancel')}</ProductButton>}
       templates={shown().map(tile)} selected={current()?.id} onSelect={(id) => { setSelected(id); setView('result') }}
