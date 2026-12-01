@@ -363,10 +363,11 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
     })).toEqual({ width: 0, height: 0 })
     for (const scale of [1, 0.31]) {
       await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 250 - 50 * scale, y: 120 - 450 * scale, scale }), scale)
-      await expect(play).toBeVisible()
+      if (state === 'failure') await expect(preview.getByRole('alert')).toBeVisible()
+      else await expect(play).toBeVisible()
       const overflow = await preview.evaluate((overlay) => {
         const bounds = overlay.getBoundingClientRect()
-        return Array.from(overlay.querySelectorAll('.audio-waveform, .audio-transport-row, button, [role="slider"], .dinkster-audio-time')).filter((node) => {
+        return Array.from(overlay.querySelectorAll('.audio-waveform, .dinkster-panel-message, .audio-transport-row, button, [role="slider"], .dinkster-audio-time')).filter((node) => {
           const rect = node.getBoundingClientRect()
           return rect.left < bounds.left - 0.5 || rect.right > bounds.right + 0.5 || rect.bottom > bounds.bottom + 0.5
         }).map((node) => node.className)
