@@ -487,7 +487,8 @@ export function CanvasRowFrame(
             // Let loaded alternatives measure before fixing the opening width.
             openingFrame = requestAnimationFrame(() => {
               opening = {
-                width: element.offsetWidth,
+                // Keep fractional CSS pixels so locking the width cannot wrap another line.
+                width: element.getBoundingClientRect().width,
                 height: element.scrollHeight + element.offsetHeight - element.clientHeight,
               }
               measure()
