@@ -8,8 +8,8 @@ export function schemaLoadFailure(error: unknown): { readonly reason: SchemaFail
   let reason: SchemaFailureReason = 'unreadable'
   if (error instanceof PackSnapshotError) reason = 'packs'
   else if (error instanceof SchemaVersionMismatchError) {
-    reason = error.serverVersion === undefined || typeof error.serverWire !== 'number' || !Number.isFinite(error.serverWire)
-      ? 'incompatible' : error.serverWire < error.clientWire ? 'older' : 'newer'
+    reason = !error.hasVersionHeader || typeof error.serverWire !== 'number' || !Number.isFinite(error.serverWire)
+      ? 'incompatible' : error.serverWire < error.clientWire ? 'older' : error.serverWire > error.clientWire ? 'newer' : 'incompatible'
   } else if (error instanceof RequestFailure) {
     reason = error.status === undefined ? 'unanswered' : error.status === 401 || error.status === 403 ? 'access' : 'server'
   } else if (error instanceof Error && error.name === 'TimeoutError') reason = 'unanswered'

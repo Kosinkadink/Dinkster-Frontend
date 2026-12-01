@@ -605,7 +605,7 @@ function decodeRuntimeSettingsError(status: number, value: unknown): RuntimeSett
 export class SchemaVersionMismatchError extends Error {
   readonly clientWire = DINKSTER_SCHEMA_WIRE_VERSION
 
-  constructor(readonly serverWire: unknown, readonly serverVersion?: string) {
+  constructor(readonly serverWire: unknown, readonly serverVersion?: string, readonly hasVersionHeader = true) {
     super(`schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(serverWire)}; engine version ${serverVersion ?? 'unknown'}`)
     this.name = 'SchemaVersionMismatchError'
   }
@@ -2489,7 +2489,7 @@ export class DinksterConnection {
       throw new Error('GET /api/nodes: malformed schema payload')
     }
     const payload = raw as DinksterNodesPayload
-    const header = payload.dinkster as { localUploadProof?: unknown; uploadLimitsPartial?: unknown } | undefined
+    const header = payload.dinkster as { localUploadProof?: unknown; uploadLimitsPartial?: unknown; schemaWire?: unknown; version?: unknown } | undefined
     this.localUploadSupported = header?.localUploadProof === true
     if (header?.uploadLimitsPartial !== true) this.localUploadCapability = undefined
     if (!localityAttempted && this.localUploadSupported) {
@@ -2501,7 +2501,8 @@ export class DinksterConnection {
     // carry the wire version top-level. Same resolution as parseDinksterNodes.
     const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
     if (wireVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
-      throw new SchemaVersionMismatchError(wireVersion, serverInfoFromDinksterWire(payload)?.version)
+      throw new SchemaVersionMismatchError(header?.schemaWire ?? wireVersion,
+        typeof header?.version === 'string' ? header.version : undefined, header?.schemaWire !== undefined)
     }
     if (typeof payload.nodes !== 'object' || payload.nodes === null || Array.isArray(payload.nodes)) {
       throw new Error('GET /api/nodes: malformed or unsupported schema payload')
@@ -2545,7 +2546,8 @@ export class DinksterConnection {
     )
     if (registry.diagnostics.some((entry) => entry.code === 'schema.dinkster.wireVersion')) {
       const selected = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
-      throw new SchemaVersionMismatchError(selected, serverInfoFromDinksterWire(payload)?.version)
+      throw new SchemaVersionMismatchError(header?.schemaWire ?? selected,
+        typeof header?.version === 'string' ? header.version : undefined, header?.schemaWire !== undefined)
     }
     signal.throwIfAborted()
     if (generation === this.schemaRequestGeneration) {
