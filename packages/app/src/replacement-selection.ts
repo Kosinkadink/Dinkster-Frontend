@@ -40,6 +40,7 @@ import {
   type DynamicPortState,
   type ElaboratedInput,
   type ElaboratedOutput,
+  type EffectiveLinkIdentity,
   type GraphDef,
   type Json,
   type LinkEndpoint,
@@ -817,6 +818,21 @@ export function replacementSlotMappings(
       callerLosses.length = 0
       const disconnected = createTransactionBuilder(document)
       const invalidBindings: { graphId: string; side: 'inputs' | 'outputs'; itemId: string; binding: NodeBoundaryBinding }[] = []
+      const mixedBindings: { graphId: string; itemId: string; binding: NodeBoundaryBinding; owner: OccurrenceRef }[] = []
+      const disconnect = (graphId: string, scene: Scene, wire: SceneLink, owner: OccurrenceRef, link: EffectiveLinkIdentity) => {
+        const planned = planOccurrenceLinkCommand(disconnected.current, documentResolver(disconnected.current, resolve), {
+          command: 'occurrence.link.disconnect', owner, bodyGraph: graphId, link,
+        })
+        if (
+          planned === undefined ||
+          executeCommand(registry.get(planned.invocation.command)!, disconnected.current,
+            planned.invocation.params, disconnected, { kind: 'initial' }).some((item) => item.severity === 'error')
+        ) {
+          occurrenceCleanupStable = false
+          return
+        }
+        callerLosses.push({ graphId, scene, wire, incoming: true, disconnect: planned.invocation })
+      }
       for (const caller of Object.values(document.graphs)) {
         for (const side of ['inputs', 'outputs'] as const) {
           for (const item of boundaryItems(caller.boundary, side)) {
@@ -832,6 +848,7 @@ export function replacementSlotMappings(
                   node,
                   side === 'inputs' ? 'input' : 'output',
                   binding.kind === 'widgetTap' ? { tap: binding.tap } : { port: binding.port },
+                  (owner) => mixedBindings.push({ graphId: caller.id, itemId: item.id, binding, owner }),
                 )
               )
                 invalidBindings.push({ graphId: caller.id, side, itemId: item.id, binding })
@@ -935,19 +952,34 @@ export function replacementSlotMappings(
               const link = wire.netId === undefined
                 ? { kind: 'definition' as const, graphId: caller.id, linkId: caller.links[wire.id]!.id }
                 : { kind: 'definitionNetSink' as const, graphId: caller.id, netId: caller.nets[wire.netId]!.id, to: delivery.to as PortRef }
-              const planned = planOccurrenceLinkCommand(disconnected.current, documentResolver(disconnected.current, resolve), {
-                command: 'occurrence.link.disconnect', owner, bodyGraph: caller.id, link,
-              })
-              if (
-                planned === undefined ||
-                executeCommand(registry.get(planned.invocation.command)!, disconnected.current,
-                  planned.invocation.params, disconnected, { kind: 'initial' }).some((item) => item.severity === 'error')
-              ) {
-                occurrenceCleanupStable = false
-                continue
-              }
-              callerLosses.push({ graphId: caller.id, scene: callerScene, wire, incoming: true, disconnect: planned.invocation })
+              disconnect(caller.id, callerScene, wire, owner, link)
             }
+          }
+        }
+        for (const { graphId, itemId, binding, owner } of mixedBindings) {
+          if (graphId !== caller.id) continue
+          const topology = effectiveOccurrenceTopology(document, previousResolve, owner)
+          if (topology.diagnostics.some((item) => item.severity === 'error')) {
+            occurrenceCleanupStable = false
+            continue
+          }
+          for (const delivery of topology.projectedParentLinks) {
+            if (delivery.identity.kind !== 'parentLeg') continue
+            const leg = delivery.identity.route.at(-1)
+            if (
+              leg?.graph !== graphId || leg.boundaryId !== itemId ||
+              canonicalJson(leg.binding as unknown as Json) !== canonicalJson(binding as unknown as Json)
+            ) continue
+            const wire = callerScene.links.find((wire) =>
+              wire.from.kind === 'boundary' && wire.from.side === 'inputs' && wire.from.item === itemId &&
+              ((wire.to.kind === 'port' && binding.kind === 'port' && wire.to.node === binding.node && wire.to.port === binding.port) ||
+               (wire.to.kind === 'reroute' && wire.to.reroute === binding.viaReroute)),
+            )
+            if (wire === undefined) {
+              occurrenceCleanupStable = false
+              continue
+            }
+            disconnect(graphId, callerScene, wire, owner, delivery.identity)
           }
         }
         for (const { graphId, side, itemId, binding } of unbinds.values()) {
