@@ -38,6 +38,14 @@ import { occurrenceDynamicView } from './occurrence-view.js'
 import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem } from './crossing.js'
 import { boundaryItems } from '../format/document.js'
 
+/** The stop wire is owned by one use of the body, never its shared definition. */
+export function regionUntilSource(document: WorkflowDocument, owner: OccurrenceRef): LinkEndpoint | undefined {
+  const link = Object.values(document.occurrenceTopologies?.[occurrenceKey(owner)]?.links ?? {}).find((link) =>
+    link.to.kind === 'body' && isPortEndpoint(link.to.endpoint) &&
+    link.to.endpoint.node === '$region' && link.to.endpoint.port === 'until')
+  return link?.from.kind === 'body' ? link.from.endpoint : undefined
+}
+
 export type EffectiveLinkIdentity =
   | { readonly kind: 'definition'; readonly graphId: GraphDefId; readonly linkId: LinkId }
   | { readonly kind: 'parent'; readonly graphId: GraphDefId; readonly linkId: LinkId }
@@ -225,9 +233,12 @@ function resolveOccurrenceEndpoint(
   const source = { kind: 'occurrence' as const, owner, endpoint }
   if (endpoint.kind === 'body') {
     if (isPortEndpoint(endpoint.endpoint) && endpoint.endpoint.node === '$region') {
-      if (side !== 'from' || endpoint.endpoint.port !== 'index' ||
-          resolveOwner(document, owner)?.node.region === undefined) {
-        diagnostics.push(diag('error', 'compile', 'occurrence.topology.regionIndex', "'$region.index' is a source only inside its immediate region occurrence"))
+      const region = resolveOwner(document, owner)?.node.region
+      const index = side === 'from' && endpoint.endpoint.port === 'index' && region !== undefined
+      const until = side === 'to' && endpoint.endpoint.port === 'until' && region?.kind === 'repeat' && region.untilOutput === undefined
+      if (!index && !until) {
+        diagnostics.push(diag('error', 'compile', endpoint.endpoint.port === 'until' ? 'occurrence.topology.regionUntil' : 'occurrence.topology.regionIndex',
+          'Region controls require their immediate region and declared direction'))
         return undefined
       }
     }
@@ -400,6 +411,11 @@ function buildEffectiveOccurrenceTopology(
     }
   }
   for (const link of Object.values(topology?.links ?? {})) {
+    if (link.to.kind === 'body' && isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === '$region' &&
+        link.to.endpoint.port === 'until' && link.from.kind !== 'body') {
+      diagnostics.push(diag('error', 'compile', 'occurrence.topology.regionUntil', 'Until accepts only a source inside its own body'))
+      continue
+    }
     const from = resolveOccurrenceEndpoint(document, resolver, owner, at.bodyGraph, link.from, 'from', diagnostics)
     const to = resolveOccurrenceEndpoint(document, resolver, owner, at.bodyGraph, link.to, 'to', diagnostics)
     if (!from || !to) continue
@@ -489,7 +505,8 @@ function buildEffectiveOccurrenceTopology(
     ])
     const validationLinks = Object.fromEntries(links.filter((link) =>
       !(isPortEndpoint(link.from.endpoint) && link.from.endpoint.node === '$region' &&
-        link.from.endpoint.port === 'index'),
+        link.from.endpoint.port === 'index') &&
+      !(isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === '$region' && link.to.endpoint.port === 'until'),
     ).map((link, index) => {
       let id = `__effective_validation_${index}`
       while (occupied.has(id)) id += '_'
@@ -562,6 +579,7 @@ function buildEffectiveOccurrenceTopology(
     const validatePort = (endpoint: ResolvedOccurrenceEndpoint, side: 'source' | 'target'): void => {
       if (!isPortEndpoint(endpoint.endpoint) || endpoint.graphId !== at.bodyGraph.id) return
       if (side === 'source' && endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index') return
+      if (side === 'target' && endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'until') return
       const key = portAddressKey(endpoint.endpoint.port)
       const available = portsFor(endpoint.endpoint.node)
       const expected = side === 'source' ? available.outputs : available.inputs

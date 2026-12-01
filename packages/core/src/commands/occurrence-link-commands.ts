@@ -150,6 +150,9 @@ const identityKey = (identity: EffectiveLinkIdentity): string => canonicalJson(i
 const isRegionIndexSource = (endpoint: OccurrenceLinkEndpoint): boolean =>
   endpoint.kind === 'body' && isPortEndpoint(endpoint.endpoint) &&
   endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'index'
+const isRegionUntilTarget = (endpoint: OccurrenceLinkEndpoint): boolean =>
+  endpoint.kind === 'body' && isPortEndpoint(endpoint.endpoint) &&
+  endpoint.endpoint.node === '$region' && endpoint.endpoint.port === 'until'
 const identityOwnedBy = (identity: EffectiveLinkIdentity, owner: OccurrenceRef): boolean =>
   identity.kind !== 'occurrence' || occurrenceKey(identity.owner) === occurrenceKey(owner)
 
@@ -385,6 +388,7 @@ function buildPlan(
   }
   const consultedDefinitionIds = new Set<string>([effective.bodyGraph.id])
   for (const delivery of deliveries) {
+    if (isRegionUntilTarget(delivery.to.authored) && delivery.from.authored.kind !== 'body') return undefined
     for (const endpoint of [delivery.from.authored, delivery.to.authored]) {
       if (endpoint.kind === 'boundary') for (const leg of endpoint.route) consultedDefinitionIds.add(leg.graph)
     }
@@ -647,7 +651,7 @@ function executeMutation(
       if (failure) return [failure]
     }
     if (unsuppressExactBodyDelivery(tx, owner, bodyGraph, from, to)) return []
-    if (from.kind === 'body' && to.kind === 'body' && !isRegionIndexSource(from))
+    if (from.kind === 'body' && to.kind === 'body' && !isRegionIndexSource(from) && !isRegionUntilTarget(to))
       return [err('occurrence.link.sharedDefinition', `${command}: definition-only connections use link.connect`)]
     addLocalLink(tx, owner, bodyGraph, from, to)
     return []

@@ -662,6 +662,104 @@ describe('region compile lowering', () => {
     expect(nodes.save!.inputs.in).toEqual({ $link: { node: 'p', output: 'FLOAT' } })
   })
 
+  it.each([false, true])('wires Until on one Repeat use without changing a shared body (each item: %s)', (each) => {
+    const document = structuredClone(documentWith(each
+      ? { kind: 'repeat', elementPorts: ['item'] } : { kind: 'repeat', countPort: '$times' }))
+    ;(document.graphs as Record<string, GraphDef>).body = { ...document.graphs.body!, boundary: boundaryOf(
+      boundaryItems(document.graphs.body!.boundary, 'inputs'),
+      boundaryItems(document.graphs.body!.boundary, 'outputs').filter((item) => item.id !== 'continue'),
+    ) }
+    ;(document.graphs.root!.nodes.n0 as { values: Record<string, Json> }).values = {
+      item: each ? [5, 13] : 5, state: 7, other: 11, $times: 3,
+    }
+    ;(document.graphs.root!.nodes as Record<string, unknown>).other = {
+      ...document.graphs.root!.nodes.n0, id: 'other',
+    }
+    ;(document.graphs.body!.nodes as Record<string, unknown>).next = {
+      id: 'next', type: 'Body', values: { in_item: 17, in_state: 19, in_other: 23 },
+    }
+    const owner = { instancePath: [], node: 'n0' as never }
+    const session = createLocalSession(document, coreCommandRegistry(), { schemaResolverFor: () => resolve })
+    const connect = planOccurrenceLinkCommand(session.doc, resolve, {
+      command: 'occurrence.link.connect', owner, bodyGraph: 'body',
+      from: { kind: 'body', endpoint: { node: 'n0' as never, port: 'out_continue' as never } },
+      to: { kind: 'body', endpoint: { node: '$region' as never, port: 'until' as never } },
+    })
+    expect(connect).toBeDefined()
+    if (!connect) return
+    const outcome = session.dispatch(connect.invocation)
+    expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+    expect(session.doc.graphs.body).toEqual(document.graphs.body)
+    expect(session.doc.graphs.root!.nodes.other).toEqual(document.graphs.root!.nodes.other)
+    const reopened = loadDocument(JSON.parse(JSON.stringify(session.doc)))
+    expect(reopened.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+    const run = (doc: WorkflowDocument) => compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('until'), schemaHash: 'until', graphFeatures: ['regions'] })
+    const result = run(reopened.document!)
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) return
+    expect(result.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: {
+      untilSource: { node: 'n0', output: 'out_continue' },
+    } })
+    expect(result.artifact.dinksterGraph!.nodes.other).toHaveProperty('region')
+    expect(result.artifact.dinksterGraph!.nodes.other).not.toHaveProperty('region.untilSource')
+    const rewire = planOccurrenceLinkCommand(session.doc, resolve, {
+      command: 'occurrence.link.rewireSource', owner, bodyGraph: 'body',
+      links: [{ kind: 'occurrence', owner, linkId: 'l0' as never }],
+      from: { kind: 'body', endpoint: { node: 'next' as never, port: 'out_continue' as never } },
+    })
+    expect(rewire).toBeDefined()
+    if (!rewire) return
+    expect(session.dispatch(rewire.invocation).ok).toBe(true)
+    const rewired = run(session.doc)
+    expect(rewired.ok, JSON.stringify(!rewired.ok && rewired.diagnostics)).toBe(true)
+    if (rewired.ok) expect(rewired.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: {
+      untilSource: { node: 'next', output: 'out_continue' },
+    } })
+    expect(session.undo()).toBe(true)
+    const outside = { kind: 'boundary' as const, occurrence: owner, address: { port: 'result' as never },
+      route: [{ graph: 'body' as never, boundaryId: 'result' as never,
+        binding: { kind: 'port' as const, node: 'n0' as never, port: 'out_state' as never } }] }
+    expect(planOccurrenceLinkCommand(session.doc, resolve, {
+      command: 'occurrence.link.rewireSource', owner, bodyGraph: 'body',
+      links: [{ kind: 'occurrence', owner, linkId: 'l0' as never }], from: outside,
+    })).toBeUndefined()
+    const invalidOutside = structuredClone(session.doc)
+    ;(invalidOutside.occurrenceTopologies!.n0!.links.l0 as { from: unknown }).from = outside
+    const invalid = run(invalidOutside)
+    expect(invalid.ok).toBe(false)
+    if (!invalid.ok) expect(invalid.diagnostics).toContainEqual(expect.objectContaining({ code: 'occurrence.topology.regionUntil' }))
+    const dualStop = structuredClone(session.doc)
+    ;(dualStop.graphs.root!.nodes.n0!.region as { untilOutput?: string }).untilOutput = 'result'
+    const duplicate = run(dualStop)
+    expect(duplicate.ok).toBe(false)
+    if (!duplicate.ok) expect(duplicate.diagnostics).toContainEqual(expect.objectContaining({ code: 'occurrence.topology.regionUntil' }))
+    if (!each) {
+      expect(documentNodeResolver(session.doc, resolve)('root', session.doc.graphs.root!.nodes.n0!)!.body[0])
+        .toMatchObject({ displayName: 'at most' })
+      const zero = structuredClone(session.doc)
+      ;(zero.graphs.root!.nodes.n0!.values as Record<string, Json>).$times = 0
+      expect(run(zero).ok).toBe(false)
+    }
+    const wrong = structuredClone(session.doc)
+    ;(wrong.occurrenceTopologies!.n0!.links.l0!.from as { endpoint: unknown }).endpoint = { node: 'n0', port: 'out_item' }
+    expect(run(wrong).ok).toBe(false)
+    const disconnect = planOccurrenceLinkCommand(session.doc, resolve, {
+      command: 'occurrence.link.disconnect', owner, bodyGraph: 'body',
+      link: { kind: 'occurrence', owner, linkId: 'l0' as never },
+    })
+    expect(disconnect).toBeDefined()
+    if (!disconnect) return
+    expect(session.dispatch(disconnect.invocation).ok).toBe(true)
+    const disconnected = run(session.doc)
+    expect(disconnected.ok, JSON.stringify(!disconnected.ok && disconnected.diagnostics)).toBe(true)
+    if (disconnected.ok) expect(disconnected.artifact.dinksterGraph!.nodes.n0).not.toHaveProperty('region.untilSource')
+    expect(session.undo()).toBe(true)
+    expect(session.dispatch({ command: 'region.setRepeat', params: { graphId: 'root', nodeId: 'n0', enabled: false } }).ok).toBe(true)
+    expect(session.doc.occurrenceTopologies!.n0!.links).toEqual({})
+    expect(session.doc.graphs.body).toEqual(document.graphs.body)
+  })
+
   it('authors the implicit immediate iteration index without a boundary port', () => {
     const document = documentWith({ kind: 'map', elementPorts: ['item'] })
     ;(document.graphs.body!.nodes as Record<string, unknown>).indexSink = { id: 'indexSink', type: 'IndexSink', values: {} }

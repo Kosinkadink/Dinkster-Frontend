@@ -665,6 +665,7 @@ export function deriveBoundarySchema(
   resolve: SchemaResolver,
   region?: RegionContract,
   resolveInnerNode: (node: NodeData) => NodeSchema | undefined = (node) => resolve(node.type),
+  untilConnected = false,
 ): DeriveResult {
   const schemas = new WeakMap<NodeData, NodeSchema | undefined>()
   const resolveNode = (node: NodeData): NodeSchema | undefined => {
@@ -1448,7 +1449,7 @@ export function deriveBoundarySchema(
       }
     }
     if (region.kind === 'repeat' && region.countPort !== undefined) {
-      projected.unshift({ kind: 'input', id: region.countPort, displayName: region.untilOutput === undefined ? 'times' : 'at most',
+      projected.unshift({ kind: 'input', id: region.countPort, displayName: region.untilOutput === undefined && !untilConnected ? 'times' : 'at most',
         type: { kind: 'concrete', name: 'INT' }, optional: false,
         widget: { widgetType: 'INT', default: 2, options: { min: 0, step: 1, precision: 0 } },
       })

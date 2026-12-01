@@ -131,7 +131,7 @@ import type {
   SelectorChoice,
 } from './artifact.js'
 import { semanticHashOf } from './hash.js'
-import { effectiveOccurrenceTopology, type EffectiveLinkIdentity } from './effective-topology.js'
+import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
 import { occurrenceTypeSolver } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
 
@@ -302,6 +302,7 @@ export function documentNodeResolver(
       definitionResolve,
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
+      node.region?.kind === 'repeat' && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
     )
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
     const effective = shape && resolvePrimitive(graphId, node, instancePath)
@@ -2262,6 +2263,7 @@ function compileImpl(
       // Would-run recording happens before exact lowering and uses the same
       // route engine. Hypothetical branches write no diagnostics.
       if (!isPortEndpoint(link.to)) continue
+      if (link.to.node === DINKSTER_REGION_PSEUDO_NODE && link.to.port === 'until') continue
       recordWouldRunConnection(link.from, link.to, link.delivery)
       if (queryingSources) continue
       connections.push({ from: link.from, to: link.to, what: link.what, ...(link.delivery ? { delivery: link.delivery } : {}) })
@@ -3039,19 +3041,22 @@ function compileImpl(
   const nativeInputs = (compiled: PromptNode, scopeRegion?: RegionLowering) =>
     Object.fromEntries(Object.entries(compiled.inputs)
       .map(([inputId, value]) => [inputId, wireInput(value, scopeRegion)]))
-  const sourceForBoundaryOutput = (
+  const sourceForRegionOutput = (
     region: RegionLowering,
     outputId: string,
+    endpoint?: LinkEndpoint,
   ): { readonly node: string; readonly output: string } | undefined => {
-    const source = resolveOutputPort(
-      region.occ.instancePath,
-      region.parentDefId,
-      { node: region.node.id, port: outputId as PortRef['port'] },
-      diags,
-      undefined,
-      [],
-      region.runtimeId,
-    )
+    const source = endpoint !== undefined
+      ? { structuralSource: { path: region.childPath, defId: region.childId, endpoint } }
+      : resolveOutputPort(
+          region.occ.instancePath,
+          region.parentDefId,
+          { node: region.node.id, port: outputId as PortRef['port'] },
+          diags,
+          undefined,
+          [],
+          region.runtimeId,
+        )
     const fail = (reason: string): undefined => {
       diags.push(diag('error', 'compile', 'compile.region.outputUnresolved', `region output '${outputId}' ${reason}`, { anchor: { occurrence: region.occ } }))
       return undefined
@@ -3107,7 +3112,7 @@ function compileImpl(
     let type: TypeExpr | undefined
     const region = regions.get(runtimeId)
     if (region) {
-      const source = sourceForBoundaryOutput(region, output.address.port)
+      const source = sourceForRegionOutput(region, output.address.port)
       const producer = source && [...flat.values()].find((candidate) => ownerRegionOf(candidate)?.runtimeId === runtimeId && localRuntimeId(candidate.runtimeId, region) === source.node)
       const producerIndex = producer?.elab.outputs.filter((item) => item.wireable !== false).findIndex((item) => nativeOutputId(producer.runtimeId, item) === source?.output)
       const inner = producer && producerIndex !== undefined && producerIndex >= 0 ? nativeOutputType(producer.runtimeId, producerIndex) : undefined
@@ -3228,7 +3233,7 @@ function compileImpl(
       const outputs: Record<string, DinksterRegionOutputWire> = {}
       for (const item of boundaryItems(child.boundary, 'outputs')) {
         if (item.id === contract.continueOutput || item.id === contract.untilOutput) continue
-        const source = sourceForBoundaryOutput(region, item.id)
+        const source = sourceForRegionOutput(region, item.id)
         if (!source) continue
         const role = contract.outputRoles?.[item.id]
         const outputId = region.stateOutputAliases.get(item.id) ?? item.id
@@ -3241,10 +3246,12 @@ function compileImpl(
       }
       const continueSource = contract.continueOutput === undefined
         ? undefined
-        : sourceForBoundaryOutput(region, contract.continueOutput)
-      const untilSource = contract.untilOutput === undefined
-        ? undefined
-        : sourceForBoundaryOutput(region, contract.untilOutput)
+        : sourceForRegionOutput(region, contract.continueOutput)
+      const untilEndpoint = contract.kind === 'repeat' ? regionUntilSource(doc, region.occ) : undefined
+      const untilSource = untilEndpoint !== undefined
+        ? sourceForRegionOutput(region, 'until', untilEndpoint)
+        : contract.untilOutput === undefined ? undefined
+        : sourceForRegionOutput(region, contract.untilOutput)
       nodes[nodeId] = {
         region: {
           kind: contract.kind,
