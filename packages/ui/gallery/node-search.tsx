@@ -104,6 +104,7 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
     return <ProductMenu
       fill="quiet"
       align="end"
+      fitTo={() => searchInput.closest<HTMLElement>('.dinkster-search') ?? undefined}
       label={direction}
       title={direction}
       filter={{ label: direction === 'Inputs' ? 'Filter input types' : 'Filter output types', placeholder: 'Find a type' }}
@@ -138,7 +139,7 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
           }),
         ]}
         filters={<>{typeMenu('Inputs')}{typeMenu('Outputs')}
-          <ProductMenu fill="quiet" align="end" label="Category" filter={{ label: 'Filter categories', placeholder: 'Find a category' }}
+          <ProductMenu fill="quiet" align="end" fitTo={() => searchInput.closest<HTMLElement>('.dinkster-search') ?? undefined} label="Category" filter={{ label: 'Filter categories', placeholder: 'Find a category' }}
             items={[
               { label: 'All categories', checked: category() === undefined, onSelect: () => { setCategory(undefined); setCurrent(undefined) } },
               ...[...new Set(ENTRIES.map((item) => item.category))].sort().map((name) => ({
