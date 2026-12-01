@@ -1,6 +1,7 @@
 export interface TooltipContent {
   readonly title?: string
   readonly lines: readonly string[]
+  readonly picture?: { readonly src: string; readonly width: number; readonly height: number }
   /** Secondary text shown directly below the indexed content line. */
   readonly lineDetails?: Readonly<Record<number, string>>
   /** Quiet provenance at the right end of the indexed content line. */
@@ -135,7 +136,7 @@ export class TooltipController {
   private emit(): void { for (const listener of this.listeners) listener() }
 }
 
-export interface DomTooltipTarget { readonly kind: 'dom'; readonly label: string; readonly detail?: readonly string[]; readonly shortcut?: string }
+export interface DomTooltipTarget { readonly kind: 'dom'; readonly label: string; readonly detail?: readonly string[]; readonly shortcut?: string; readonly element?: HTMLElement }
 
 /** Time a visible tooltip may bridge empty space inside one hover session. */
 export const DOM_TOOLTIP_SESSION_GRACE_MS = 300
@@ -205,9 +206,9 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
   const elementAt = (event: Event) => tooltipTargetOf(event.target)
   const focusedElement = () => document.activeElement === keyboardFocused ? keyboardFocused : undefined
   const hasOpenSurface = (element: HTMLElement) => element.matches('[aria-haspopup]:not([aria-haspopup="false"])[aria-expanded="true"]')
-  const hasVisibleLabel = (element: HTMLElement) => {
-    const label = element.matches('[data-tooltip-visible-label]') ? element : element.querySelector<HTMLElement>('[data-tooltip-visible-label]')
-    if (label === null || label.textContent?.trim() !== element.dataset['tooltipLabel']) return false
+  const visibleLabel = (element: HTMLElement) => element.matches('[data-tooltip-visible-label]') ? element : element.querySelector<HTMLElement>('[data-tooltip-visible-label]')
+  const labelFits = (label: HTMLElement | null) => {
+    if (label === null) return false
     // Compact window actions clip their label to a 1px box.
     const rect = label.getBoundingClientRect()
     const lineHeight = parseFloat(getComputedStyle(label).lineHeight)
@@ -216,18 +217,24 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
     return rect.width > 1 && rect.height > 1 && label.scrollWidth <= label.clientWidth &&
       (label.scrollHeight <= label.clientHeight || singleLineFits)
   }
+  const hasVisibleLabel = (element: HTMLElement) => visibleLabel(element)?.textContent?.trim() === element.dataset['tooltipLabel'] && labelFits(visibleLabel(element))
   const sessionOf = (element: Element | null | undefined) => element?.closest<HTMLElement>('[data-tooltip-session]') ?? undefined
+  const suppress = (element: HTMLElement) => hasOpenSurface(element) ||
+    hasVisibleLabel(element) && !element.hasAttribute('data-tooltip-picture')
   const domTargetOf = (element: HTMLElement) => {
     const rect = element.getBoundingClientRect()
     const detail = element.dataset['tooltipDetail']?.split('|').filter(Boolean)
     const shortcut = element.dataset['tooltipShortcut']
+    const title = visibleLabel(element)
+    const extraTitle = element.hasAttribute('data-tooltip-picture') && title !== null &&
+      title.textContent?.trim() !== element.dataset['tooltipLabel'] && !labelFits(title) ? `${title.textContent}\n` : ''
     return {
-      target: { kind: 'dom', label: element.dataset['tooltipLabel']!, ...(detail ? { detail } : {}), ...(shortcut ? { shortcut } : {}) },
+      target: { kind: 'dom', element, label: hasVisibleLabel(element) ? '' : extraTitle + element.dataset['tooltipLabel']!, ...(detail ? { detail } : {}), ...(shortcut ? { shortcut } : {}) },
       anchor: { x: rect.left + rect.width / 2, y: rect.bottom + 8, element },
     }
   }
   const showForElement = (element: HTMLElement, detailed?: boolean, immediate = false): void => {
-    if (hasOpenSurface(element) || hasVisibleLabel(element)) { hideNow(); return }
+    if (suppress(element)) { hideNow(); return }
     const { target, anchor } = domTargetOf(element)
     observeShown(element)
     controller.show(target, anchor, detailed, immediate)
@@ -235,7 +242,7 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
   const refreshShown = (): void => {
     const element = shown
     if (element === undefined) return
-    if (!element.isConnected || element.dataset['tooltipLabel'] === undefined || hasOpenSurface(element) || hasVisibleLabel(element)) { hideNow(); return }
+    if (!element.isConnected || element.dataset['tooltipLabel'] === undefined || suppress(element)) { hideNow(); return }
     if (hovered !== element && document.activeElement !== element) return
     const { target, anchor } = domTargetOf(element)
     controller.showInSession(target, anchor)
@@ -245,7 +252,7 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
     if (!element || (event.relatedTarget instanceof Node && element.contains(event.relatedTarget))) return
     hovered = element
     clearSessionGrace()
-    if (hasOpenSurface(element) || hasVisibleLabel(element)) { hideNow(); return }
+    if (suppress(element)) { hideNow(); return }
     const related = event.relatedTarget instanceof Element ? event.relatedTarget : undefined
     const session = sessionOf(element)
     const sharedSession = session !== undefined && session === sessionOf(related)
