@@ -3294,12 +3294,32 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     })
     const lifecycleSelection = () => {
       const surface = selectedSurface()
+      const tab = activeTab()
+      const frameId = surface?.nodes[0]?.source?.frameId ?? surface?.reroutes[0]?.source?.frameId ?? surface?.groups[0]?.source?.frameId
+      const frame = scene.nodes.find((node) => node.id === frameId)?.frame
+      const graphId = frame?.graphId ?? scene.graphId
+      const groupMembership = tab?.store.doc.view.graphs[graphId]?.groupMembership
+      const localScene = {
+        ...scene,
+        nodes: scene.nodes.filter((node) => node.source?.frameId === frameId).map((node) => ({ ...node,
+          id: node.source?.nodeId ?? node.id, x: node.x - (node.source?.offsetX ?? 0), y: node.y - (node.source?.offsetY ?? 0),
+        })),
+        reroutes: scene.reroutes.filter((point) => point.source?.frameId === frameId).map((point) => ({ ...point,
+          id: point.source?.id ?? point.id, x: point.x - (point.source?.offsetX ?? 0), y: point.y - (point.source?.offsetY ?? 0),
+        })),
+        groups: scene.groups.filter((group) => group.source?.frameId === frameId).map((group) => ({ ...group,
+          id: group.source?.id ?? group.id, x: group.x - (group.source?.offsetX ?? 0), y: group.y - (group.source?.offsetY ?? 0),
+        })),
+      }
       return {
-        nodeIds: surface?.nodes.map((node) => node.id) ?? [...controller.getSelection()].filter((id) => scene.nodes.some((node) => node.id === id)),
-        rerouteIds: surface?.reroutes.map((point) => point.id) ?? [...controller.getRerouteSelection()],
-        groupIds: surface?.groups.map((group) => group.id) ?? [...controller.getGroupSelection()],
-        geometry: geometryOfLifecycleScene(scene),
-        ...(scene.groupMembership !== undefined ? { groupMembership: scene.groupMembership } : {}),
+        graphId,
+        frameId,
+        instancePath: frame?.instancePath ?? (tab === undefined ? [] : viewInstancePath(tab) ?? []),
+        nodeIds: surface?.nodes.map((node) => node.source?.nodeId ?? node.id) ?? [...controller.getSelection()].filter((id) => scene.nodes.some((node) => node.id === id)),
+        rerouteIds: surface?.reroutes.map((point) => point.source?.id ?? point.id) ?? [...controller.getRerouteSelection()],
+        groupIds: surface?.groups.map((group) => group.source?.id ?? group.id) ?? [...controller.getGroupSelection()],
+        geometry: geometryOfLifecycleScene(localScene),
+        ...(groupMembership !== undefined ? { groupMembership } : {}),
       }
     }
     const canExtractSubgraph = (): boolean => {
@@ -3369,17 +3389,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         showGestureRefusal([diag('info', 'command', 'subgraph.extract.mixedSurfaces', message('canvas.subgraph.selectOneSurface'))])
         return false
       }
-      const graphId = currentGraphId(tab)
+      const selection = lifecycleSelection()
+      const graphId = selection.graphId
       const invocation = extractSubgraphInvocationThroughBridge({
         document: tab.store.doc,
         graphId,
-        instancePath: viewInstancePath(tab) ?? [],
-        selection: lifecycleSelection(),
+        instancePath: selection.instancePath,
+        selection,
         resolveSchema: reg.resolve,
         report: (diagnostic) => reportGestureRefusal([diagnostic]),
       })
       if (invocation === undefined) return false
-      const target = captureLifecycleTarget(tab, graphId)
+      const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
         const result = await commitExtract({
           invocation,
@@ -3391,7 +3412,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return outcome
           },
         })
-        if (result.status === 'committed') target.selectNodes(result.selectedNodeIds)
+        if (result.status === 'committed') target.selectNodes(selection.frameId === undefined ? result.selectedNodeIds
+          : renderer.getScene().nodes.filter((node) => node.source !== undefined && node.source.frameId === selection.frameId &&
+            result.selectedNodeIds.includes(node.source.nodeId)).map((node) => node.id))
         return result.status === 'committed'
       } finally {
         target.dispose()

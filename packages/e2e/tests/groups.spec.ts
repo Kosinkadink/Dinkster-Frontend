@@ -289,7 +289,7 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
       } },
       body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] },
         nodes: { nested: { id: 'nested', type: '#leaf', values: {} } } },
-      leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+      leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 1, links: {}, nets: {}, reroutes: { bend: { id: 'bend', position: { x: 150, y: 120 } } }, boundary: { body: [] }, nodes: {
         a: { id: 'a', type: '#atom', values: {} }, b: { id: 'b', type: '#atom', values: {} },
       } },
       atom: { id: 'atom', name: 'Amount', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {}, boundary: { body: [] } },
@@ -297,7 +297,8 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
       root: { nodes: { first: { position: { x: 100, y: 150 }, frame: { open: true } },
         second: { position: { x: 1000, y: 150 }, frame: { open: true } }, beside: { position: { x: 100, y: 850 } } } },
       body: { nodes: { nested: { position: { x: 30, y: 40 }, frame: { open: true } } } },
-      leaf: { nodes: { a: { position: { x: 30, y: 60 } }, b: { position: { x: 330, y: 160 } } } },
+      leaf: { nodes: { a: { position: { x: 30, y: 60 } }, b: { position: { x: 330, y: 160 } } },
+        reroutes: { bend: { position: { x: 150, y: 120 } } } },
     } },
   }, 'Group surfaces'))
   expect(diagnostics).toEqual([])
@@ -361,6 +362,23 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   expect(grouped.view.graphs.body!.groups).toBeUndefined()
   expect(grouped.graphs).toEqual(before.graphs)
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.length)).toBe(2)
+  const drawnGroup = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups[0]!.id)
+  await page.getByTestId('graph-canvas').click({ position: { x: 800, y: 700 } })
+  const groupHeader = await groupPoint(page, drawnGroup, 'header')
+  await page.mouse.click(groupHeader.x, groupHeader.y)
+  await page.mouse.click(groupHeader.x, groupHeader.y, { button: 'right' })
+  await extract.click()
+  await expect.poll(async () => Object.keys((await activeDoc(page)).graphs).length).toBe(Object.keys(before.graphs).length + 1)
+  const groupExtracted = await activeDoc(page)
+  expect(groupExtracted.graphs.root).toEqual(before.graphs.root)
+  expect(groupExtracted.graphs.leaf!.reroutes).toEqual({})
+  const groupReplacement = Object.values(groupExtracted.graphs.leaf!.nodes)[0]!
+  const groupDefinition = groupExtracted.graphs[groupReplacement.type.slice(1)]!
+  expect(Object.keys(groupDefinition.nodes)).toHaveLength(2)
+  expect(Object.keys(groupDefinition.reroutes)).toHaveLength(1)
+  expect(Object.keys(groupExtracted.view.graphs[groupDefinition.id]!.groups!)).toHaveLength(1)
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).view.graphs.leaf!.groups).toEqual(grouped.view.graphs.leaf!.groups)
   await page.keyboard.press('Control+z')
   expect((await activeDoc(page)).view.graphs.leaf!.groups ?? {}).toEqual({})
   // The selected outer frame covers its selected descendants at every depth.
@@ -372,12 +390,13 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   expect(parent.x + parent.width).toBeGreaterThanOrEqual(first.x + first.width + 20)
   expect((await activeDoc(page)).view.graphs.leaf!.groups ?? {}).toEqual({})
   await page.keyboard.press('Control+z')
+  const beforeParentExtraction = await activeDoc(page)
   await select([first.id, firstA.id, 'beside'])
   await extract.click()
   await expect(page.getByTestId('context-menu')).toBeHidden()
   await expect.poll(async () => Object.keys((await activeDoc(page)).graphs).length).toBe(Object.keys(before.graphs).length + 1)
   const extracted = await activeDoc(page)
-  expect(extracted.graphs.leaf).toEqual(before.graphs.leaf)
+  expect(extracted.graphs.leaf).toEqual(beforeParentExtraction.graphs.leaf)
   expect(extracted.graphs.root!.nodes.first).toBeUndefined()
   expect(extracted.graphs.root!.nodes.beside).toBeUndefined()
   expect(extracted.graphs.root!.nodes.second).toEqual(before.graphs.root!.nodes.second)
@@ -386,6 +405,36 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   expect(Object.keys(undone.graphs).sort()).toEqual(Object.keys(before.graphs).sort())
   for (const [id, graph] of Object.entries(before.graphs)) {
     const { actorCursors: _cursors, ...restored } = undone.graphs[id]!
+    expect(restored).toEqual(graph)
+  }
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
+  await page.screenshot({ path: test.info().outputPath('inner-surface-before-extraction.png'), animations: 'disabled' })
+  await select([firstA.id, firstB.id])
+  await expect(extract).toBeVisible()
+  await extract.click()
+  await expect.poll(async () => Object.keys((await activeDoc(page)).graphs).length).toBe(Object.keys(before.graphs).length + 1)
+  const innerExtracted = await activeDoc(page)
+  expect(innerExtracted.graphs.root).toEqual(undone.graphs.root)
+  expect(innerExtracted.graphs.body).toEqual(undone.graphs.body)
+  expect(innerExtracted.graphs.leaf!.nodes.a).toBeUndefined()
+  expect(innerExtracted.graphs.leaf!.nodes.b).toBeUndefined()
+  const [replacementId, replacement] = Object.entries(innerExtracted.graphs.leaf!.nodes)[0]!
+  const definition = innerExtracted.graphs[replacement.type.slice(1)]!
+  expect(Object.values(definition.nodes).map(node => ({ type: node.type, values: node.values }))).toEqual([
+    { type: '#atom', values: {} }, { type: '#atom', values: {} },
+  ])
+  const placement = innerExtracted.view.graphs.leaf!.nodes[replacementId]!.position!
+  expect(placement).toEqual({ x: 180 + firstB.width / 2, y: 110 + firstB.height / 2 })
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
+  const appearances = await page.evaluate((id) => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter(node => node.source?.nodeId === id).map(node => node.source!.instancePath[0]), replacementId)
+  expect(appearances.sort()).toEqual(['first', 'second'])
+  await page.screenshot({ path: test.info().outputPath('inner-surface-extraction.png'), animations: 'disabled' })
+  await page.keyboard.press('Control+z')
+  const innerUndone = await activeDoc(page)
+  for (const [id, graph] of Object.entries(before.graphs)) {
+    const { actorCursors: _cursors, ...restored } = innerUndone.graphs[id]!
     expect(restored).toEqual(graph)
   }
 })
