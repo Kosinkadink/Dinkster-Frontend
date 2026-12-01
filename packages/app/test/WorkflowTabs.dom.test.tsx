@@ -125,6 +125,19 @@ describe('workflow tabs', () => {
     view.root.querySelector('[data-tab-id="one"] svg')!
       .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     expect(view.root.querySelector('input')).toBeNull()
+    view.rename.mockReturnValue('A workflow with this name already exists.')
+    for (const leave of ['Escape', 'blur'] as const) {
+      input = await start()
+      input.value = 'Taken'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(document.querySelector('[role="alert"]')?.textContent).toBe('A workflow with this name already exists.')
+      if (leave === 'Escape') input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      else input.blur()
+      expect(view.root.querySelector('input')).toBeNull()
+      expect(document.querySelector('[role="alert"]')).toBeNull()
+      expect(view.root.querySelector('[data-tab-id="one"] .tab-title')?.textContent).toBe('One')
+    }
     view.dispose()
   })
 
