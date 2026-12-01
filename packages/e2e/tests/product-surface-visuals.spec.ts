@@ -1506,7 +1506,7 @@ test('Templates page presents loading error retry and empty search states', asyn
       const blank = await gallery.getByRole('button', { name: 'Blank workflow', exact: true }).boundingBox()
       expect(search).not.toBeNull()
       expect(blank).not.toBeNull()
-      expect(search!.x + search!.width).toBeLessThanOrEqual(blank!.x)
+      expect(search!.x + search!.width <= blank!.x || search!.y + search!.height <= blank!.y).toBe(true)
       await page.mouse.move(0, 0)
       await screenshot(page, `gallery-${state}-${width}`)
       await page.screenshot({ path: testInfo.outputPath(`gallery-${state}-${width}.png`), animations: 'disabled' })

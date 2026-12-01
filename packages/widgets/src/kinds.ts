@@ -772,6 +772,7 @@ export const buttonView: WidgetView<null> = {
       root: {
         kind: 'action', key: 'core.button',
         label: typeof options.display_name === 'string' ? options.display_name : 'Button',
+        ...(typeof options.icon === 'string' ? { icon: options.icon } : {}),
         command,
         payload: { value: data.value ?? null, target: data.target ?? null },
         disabled: options.disabled === true || typeof options.command !== 'string',

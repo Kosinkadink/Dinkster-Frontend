@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { formatByteSize } from '@dinkster/core'
+import { Mic, Save, Search, Square, Trash2 } from 'lucide-solid'
 import './audio-controls.css'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
@@ -124,7 +125,7 @@ export function AudioRecorder(props: {
       : message()}</p>
     <Show when={state() === 'recording'}><p data-testid="audio-recorded-bytes">{appMessage('audioRecorder.recorded', { bytes: formatByteSize(recordedBytes()) })}</p></Show>
     <Show when={state() !== 'ready' && state() !== 'saving'}>
-      <ProductButton type="button" disabled={!provider || !idle() || props.disabled} onClick={() => void discover()}>Find microphones</ProductButton>
+      <ProductButton icon={Search} type="button" disabled={!provider || !idle() || props.disabled} onClick={() => void discover()}>Find microphones</ProductButton>
       <label>Microphone <ProductSelect
         ariaLabel="Microphone"
         disabled={!idle() || props.disabled === true}
@@ -133,10 +134,10 @@ export function AudioRecorder(props: {
         onSelect={(option) => setDevice(option.value)}
       /></label>
       <label>Limit (s) <ProductNumberInput value={limit()} min={1} max={300} integer disabled={!idle() || props.disabled === true} onCommit={(value) => setLimit(Math.max(1, Math.min(300, Number(value) || 60)))} /></label>
-      <ProductButton type="button" variant="primary" disabled={!provider || !idle() || props.disabled} onClick={() => void record()}>Record microphone</ProductButton>
+      <ProductButton icon={Mic} type="button" variant="primary" disabled={!provider || !idle() || props.disabled} onClick={() => void record()}>Record microphone</ProductButton>
     </Show>
-    <Show when={state() === 'recording'}><ProductButton type="button" variant="danger" onClick={stop}>Stop recording</ProductButton></Show>
-    <Show when={state() !== 'idle'}><ProductButton type="button" variant="ghost" disabled={state() === 'saving'} onClick={cancel}>Discard recording</ProductButton></Show>
-    <Show when={state() === 'ready'}><ProductButton type="button" variant="primary" disabled={props.disabled} onClick={() => void save()}>Save recording</ProductButton></Show>
+    <Show when={state() === 'recording'}><ProductButton icon={Square} type="button" variant="danger" onClick={stop}>Stop recording</ProductButton></Show>
+    <Show when={state() !== 'idle'}><ProductButton icon={Trash2} type="button" variant="ghost" disabled={state() === 'saving'} onClick={cancel}>Discard recording</ProductButton></Show>
+    <Show when={state() === 'ready'}><ProductButton icon={Save} type="button" variant="primary" disabled={props.disabled} onClick={() => void save()}>Save recording</ProductButton></Show>
   </section>
 }
