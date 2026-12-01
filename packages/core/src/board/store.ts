@@ -285,9 +285,17 @@ function membershipOps(item: BoardItem, sectionId: string | undefined): PatchOp[
     : [{ op: 'replace', path, value: sectionId, oldValue: item.sectionId }]
 }
 
-interface HistoryEntry {
-  readonly forward: readonly PatchOp[]
-  readonly inverse: readonly PatchOp[]
+export interface BoardHistoryEntry {
+  forward: readonly PatchOp[]
+  inverse: readonly PatchOp[]
+  previous?: BoardHistoryEntry
+}
+
+/** Automatic fitting belongs to the edit whose rendered controls it measured. */
+export function boardHistoryForward(entry: BoardHistoryEntry): readonly PatchOp[] {
+  const steps: BoardHistoryEntry[] = []
+  for (let step: BoardHistoryEntry | undefined = entry; step !== undefined; step = step.previous) steps.push(step)
+  return steps.reverse().flatMap((step) => step.forward)
 }
 
 /** Delivery receipts survive undo; only the delivered items are editable history. */
@@ -298,8 +306,8 @@ export function boardUndoableOps(operations: readonly PatchOp[]): readonly Patch
 export class BoardStore implements BoardSession {
   private current: BoardDocument
   private currentRevision = 0
-  private readonly undoStack: HistoryEntry[] = []
-  private readonly redoStack: HistoryEntry[] = []
+  private readonly undoStack: BoardHistoryEntry[] = []
+  private readonly redoStack: BoardHistoryEntry[] = []
   private readonly listeners = new Set<(transaction: BoardTransaction) => void>()
   private readonly signal
 
@@ -324,7 +332,10 @@ export class BoardStore implements BoardSession {
     const next = this.apply(plan.forward)
     if (!next.ok) return next
     const forward = boardUndoableOps(plan.forward)
-    if (invocation.command !== 'board.run.add' || forward.length > 0) {
+    if (invocation.command === 'board.card.fit') {
+      const previous = this.undoStack.pop()
+      if (previous !== undefined) this.undoStack.push({ forward, inverse: invertOps(forward), previous })
+    } else if (invocation.command !== 'board.run.add' || forward.length > 0) {
       this.undoStack.push({ forward, inverse: invertOps(forward) })
       if (this.undoStack.length > this.maxUndo) this.undoStack.shift()
       this.redoStack.length = 0
@@ -336,11 +347,13 @@ export class BoardStore implements BoardSession {
   undo(): boolean {
     const entry = this.undoStack.at(-1)
     if (entry === undefined) return false
-    const next = this.apply(entry.inverse)
+    const forward = boardHistoryForward(entry)
+    const inverse = invertOps(forward)
+    const next = this.apply(inverse)
     if (!next.ok) return false
     this.undoStack.pop()
-    this.redoStack.push(entry)
-    this.commit(next.document, 'board.undo', entry.inverse)
+    this.redoStack.push({ forward, inverse })
+    this.commit(next.document, 'board.undo', inverse)
     return true
   }
 
