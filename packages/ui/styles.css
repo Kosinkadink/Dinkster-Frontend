@@ -2484,7 +2484,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-board-card-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--dinkster-weight-bold); }
 .dinkster-board-card-badge { flex: none; padding: 0 var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-quiet); color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); }
 .dinkster-board-card-inputs { min-height: 0; overflow: auto; }
-.dinkster-board-card-fields { display: grid; align-content: start; gap: var(--dinkster-space-4); }
+.dinkster-board-card-fields { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--dinkster-space-4); }
 .dinkster-board-card-header, .dinkster-board-card-footer { flex: none; }
 .dinkster-board-controller { display: flex; flex: none; align-items: center; }
 .dinkster-board-controller > button { min-width: 0; min-height: var(--dinkster-input-canvas-height); padding: 0; border: 0; color: var(--dinkster-text-secondary); }
