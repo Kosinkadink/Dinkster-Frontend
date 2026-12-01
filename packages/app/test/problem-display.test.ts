@@ -322,6 +322,42 @@ describe('deriveNodeProblems', () => {
     ])
   })
 
+  it('projects only the entered use\'s pin problems onto its boundary rows', () => {
+    const doc = subgraphDocument()
+    const inner = doc.graphs.inner!
+    const withBoundary: WorkflowDocument = { ...doc, graphs: { ...doc.graphs,
+      g0: { ...doc.graphs.g0!, nodes: { ...doc.graphs.g0!.nodes,
+        nested: { id: asNodeId('nested'), type: '#inner', values: {} },
+        outer: { id: asNodeId('outer'), type: '#container', values: {} },
+      } },
+      container: { ...inner, id: asGraphDefId('container'), nodes: {
+        instance: { id: asNodeId('instance'), type: '#inner', values: {} },
+      } },
+      inner: { ...inner, boundary: { body: [
+      { kind: 'input', id: 'start', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
+      { kind: 'output', id: 'next', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
+    ] } } } }
+    const onPin = (node: string, direction: 'input' | 'output') => diag('error', 'compile', 'pin.required', 'Value is required', {
+      anchor: { occurrence: { instancePath: [], node: asNodeId(node) } },
+      refs: [{ graphId: 'g0', nodeId: node, portId: direction === 'input' ? 'start' : 'next', direction }],
+    })
+    const diagnostics = [onPin('instance', 'input'), onPin('instance', 'output'), onPin('nested', 'output'),
+      diag('error', 'compile', 'frame.problem', 'Frame problem', { anchor: { occurrence: { instancePath: [], node: asNodeId('instance') } } })]
+    const projection = deriveProblemProjection({ document: withBoundary, graphId: 'inner', instancePath: ['instance'], diagnostics })
+    expect(projection.nodes).toEqual({})
+    expect(projection.rows).toEqual({ '@boundary:inputs': { start: 'error' }, '@boundary:outputs': { [outputRowKey('next')]: 'error' } })
+    expect(deriveProblemProjection({ document: withBoundary, graphId: 'inner', instancePath: ['nested'], diagnostics }).rows)
+      .toEqual({ '@boundary:outputs': { [outputRowKey('next')]: 'error' } })
+    const nestedProblem = diag('warning', 'compile', 'pin.warning', 'Nested value warning', {
+      anchor: { occurrence: { instancePath: [asNodeId('outer')], node: asNodeId('instance') } },
+      refs: [{ graphId: 'container', nodeId: 'instance', portId: 'next', direction: 'output' }],
+    })
+    expect(deriveProblemProjection({ document: withBoundary, graphId: 'inner', instancePath: ['outer', 'instance'],
+      diagnostics: [...diagnostics, nestedProblem] }).rows).toEqual({ '@boundary:outputs': { [outputRowKey('next')]: 'warning' } })
+    expect(deriveProblemProjection({ document: withBoundary, graphId: 'inner', instancePath: undefined, diagnostics }).rows).toEqual({})
+    expect(deriveProblemProjection({ document: withBoundary, graphId: 'inner', instancePath: ['instance'], diagnostics: [] }).rows).toEqual({})
+  })
+
   it('puts a problem on an output on the output row, apart from an input with the same id', () => {
     const viaRef = diag('warning', 'compile', 'out.ref', 'unused output', {
       refs: [{ graphId: 'g0', nodeId: 'n5-a1b2', portId: 'image', direction: 'output' }],

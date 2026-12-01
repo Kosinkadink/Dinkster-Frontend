@@ -3245,7 +3245,8 @@ export class CanvasRenderer {
               : node.layout.width - canvasPaintTokens.region.wallWidth / 2), y)
         }
         if (!contentDetail || pin.label === undefined || count) continue
-        ctx.fillStyle = t.colors.label
+        ctx.fillStyle = this.rowProblemColor(node.id, pin.direction === 'out' ? outputRowKey(pin.portId) : pin.portId)
+          ?? t.colors.label
         const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
         ctx.textAlign = left ? 'left' : 'right'
         ctx.fillText(fitText(ctx, pin.label, t.nodeMinWidth),
@@ -4852,8 +4853,9 @@ export class CanvasRenderer {
             this.paintRowProblem(ctx, sceneNode.id, key, widgetChromeRect(node.x + t.padX + (right && halves ? width : 0), rowY, width,
               row.height, t.rowGeometry.fieldInsetY))
           }
-          if (row.input !== undefined) outlineSide(row.input.portId, false)
-          if (row.output !== undefined) outlineSide(outputRowKey(row.output.portId), true)
+          // Boundary rows face inward; problem keys keep the containing node's direction.
+          if (row.input !== undefined) outlineSide(panel?.side === 'outputs' ? outputRowKey(row.input.portId) : row.input.portId, false)
+          if (row.output !== undefined) outlineSide(panel?.side === 'inputs' ? row.output.portId : outputRowKey(row.output.portId), true)
           if (row.input) {
             if (row.input.ghost) ctx.globalAlpha = rowAlpha * GHOST_ALPHA
             if (row.input.inactive) ctx.globalAlpha = rowAlpha * canvasPaintTokens.widget.inactiveOpacity
@@ -6017,6 +6019,9 @@ export class CanvasRenderer {
             rowY + row.height / 2)
         }
         if (face !== undefined) continue
+        if (slot !== undefined) this.paintRowProblem(ctx, boundarySceneId(bnode.side),
+          bnode.side === 'inputs' ? slot.portId : outputRowKey(slot.portId),
+          widgetChromeRect(x + t.padX, rowY, l.width - t.padX * 2, row.height, t.rowGeometry.fieldInsetY))
         const dim = slot?.ghost === true
         if (dim) ctx.globalAlpha = GHOST_ALPHA
         if (row.input) {

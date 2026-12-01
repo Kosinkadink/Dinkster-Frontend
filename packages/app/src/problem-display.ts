@@ -1,4 +1,6 @@
 import {
+  asNodeId,
+  boundaryItems,
   documentResolver,
   diag,
   diagnosticBlocksExecution,
@@ -12,7 +14,7 @@ import {
   type Occurrence,
   type WorkflowDocument,
 } from '@dinkster/core'
-import { outputRowKey, type ProblemKind, type RowProblemMap } from '@dinkster/canvas'
+import { boundarySceneId, outputRowKey, type ProblemKind, type RowProblemMap } from '@dinkster/canvas'
 import type { ExecutionState } from '@dinkster/client'
 
 export interface ProblemSchemaRegistry {
@@ -232,11 +234,18 @@ export function deriveProblemProjection(args: {
   readonly portSideOf?: PortSideOf
 }): ProblemProjection {
   const lines: Record<string, NodeProblemLine[]> = {}
+  const rows: Record<string, Record<string, NodeProblemKind>> = {}
+  const ownerId = args.instancePath?.at(-1)
+  const ownerPath = args.instancePath?.slice(0, -1) ?? []
+  const owner = args.document === undefined || ownerId === undefined ? undefined
+    : resolveNodeOccurrence(args.document, { node: asNodeId(ownerId), instancePath: ownerPath.map(asNodeId) })
+  const boundary = args.document?.graphs[args.graphId]?.boundary
   const seen = new Set<string>()
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
     const nodeIds = new Set<string>()
-    for (const target of diagnosticNodeTargets(diagnostic, args.document)) {
+    const targets = diagnosticNodeTargets(diagnostic, args.document)
+    for (const target of targets) {
       if (target.source === 'ref') {
         // Node ids are graph-local. A graph-less ref remains useful to
         // problemDisplay, but cannot soundly select a node in this view.
@@ -256,6 +265,23 @@ export function deriveProblemProjection(args: {
       }
     }
     const kind = problemKindOf(diagnostic)
+    if (owner !== undefined && ownerId !== undefined &&
+      subgraphDefIdOf(args.document!.graphs[owner.graphId]!.nodes[ownerId]!.type) === args.graphId &&
+      targets.some((target) => target.nodeId === ownerId && target.graphId === owner.graphId &&
+        (target.instancePath === undefined || target.instancePath.length === ownerPath.length &&
+          target.instancePath.every((id, index) => id === ownerPath[index])))) {
+      const row = diagnosticRow(diagnostic, ownerId, (_node, port) =>
+        boundaryItems(boundary, 'inputs').some((item) => item.id === port) ? 'input'
+          : boundaryItems(boundary, 'outputs').some((item) => item.id === port) ? 'output' : undefined)
+      for (const side of ['inputs', 'outputs'] as const) {
+        for (const item of boundaryItems(boundary, side)) {
+          const key = side === 'inputs' ? item.id : outputRowKey(item.id)
+          if (row !== key) continue
+          const marks = (rows[boundarySceneId(side)] ??= {})
+          if (marks[key] !== 'error') marks[key] = kind
+        }
+      }
+    }
     for (const nodeId of nodeIds) {
       const row = diagnosticRow(diagnostic, nodeId, args.portSideOf)
       // A failed node rule reaches the view from the editor and from compile,
@@ -270,7 +296,6 @@ export function deriveProblemProjection(args: {
     }
   }
   const nodes: Record<string, readonly NodeProblemLine[]> = {}
-  const rows: Record<string, Record<string, NodeProblemKind>> = {}
   for (const [nodeId, nodeLines] of Object.entries(lines)) {
     nodes[nodeId] = [...nodeLines.filter((line) => line.kind === 'error'), ...nodeLines.filter((line) => line.kind === 'warning')]
     for (const line of nodeLines) {

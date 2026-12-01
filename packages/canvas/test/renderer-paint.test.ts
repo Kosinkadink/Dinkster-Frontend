@@ -17,7 +17,7 @@ import { BYPASSED_BADGE, ERROR_BADGE, hitTestBadge, MUTED_BADGE, PROBLEM_ERROR_B
 import { hitTest, hitTestPin, hoveredNodeAt } from '../src/hit.js'
 import { commandForScene } from '../src/interaction.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasColorsForTheme, canvasPaintTokens, canvasTypePaintForTheme, defaultTokens, typeColor, type DesignTokens } from '../src/tokens.js'
-import { projectNodeLayoutHeight, TITLE_START, widgetChromeRect, withPreviewRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
+import { layoutBoundaryNode, projectNodeLayoutHeight, TITLE_START, widgetChromeRect, withPreviewRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import type { NodePreview } from '../src/previews.js'
 
 // Crisp edges center a side pin on the node's 1 px border, half a pixel
@@ -1957,6 +1957,32 @@ const nodeBorder = (calls: PaintCall[], node: SceneNode): PaintCall | undefined 
 const ERR = defaultTokens.colors.error
 
 describe('diagnostic paint on the live renderer', () => {
+  it.each([
+    ['error', ERR],
+    ['warning', PROBLEM_WARNING_BADGE.color],
+  ] as const)('a frame pin with a %s changes its name, not its dot or outline', (kind, color) => {
+    const base = nodeOf(fixtureScene('clean'), 'c1')
+    const frame: SceneNode = { ...base, frame: { graphId: 'body', instancePath: ['c1'], depth: 0,
+      offsetX: 0, offsetY: 0, stripHeight: 0, headerExtra: 0 }, layout: { ...base.layout, rows: [],
+      pins: [
+        { portId: 'value', address: { port: 'value' }, direction: 'in', type: typed('FLOAT'), label: 'Entering', y: 60 },
+        { portId: 'value', address: { port: 'value' }, direction: 'out', type: typed('FLOAT'), label: 'Leaving', y: 90 },
+      ] } }
+    const scene = emptyScene({ nodes: [frame] })
+    const ordinary = paint(scene)
+    const marked = paintWith(scene, (renderer) => renderer.setRowMarks({ c1: { [outputRowKey('value')]: kind } }))
+    expect(marked.find((call) => call.method === 'fillText' && call.args[0] === 'Leaving')?.fillStyle).toBe(color)
+    expect(marked.find((call) => call.method === 'fillText' && call.args[0] === 'Entering')?.fillStyle).toBe(defaultTokens.colors.label)
+    expect(marked.filter((call) => call.method === 'arc' || call.method === 'roundRect')).toEqual(
+      ordinary.filter((call) => call.method === 'arc' || call.method === 'roundRect'))
+    const cleared = paintWith(scene, (renderer) => {
+      renderer.setRowMarks({ c1: { [outputRowKey('value')]: kind } })
+      renderer.setRowMarks({})
+      renderer.setBadges({ c1: [PROBLEM_ERROR_BADGE] })
+    })
+    expect(cleared.find((call) => call.method === 'fillText' && call.args[0] === 'Leaving')?.fillStyle).toBe(defaultTokens.colors.label)
+  })
+
   it.each([false, true])('dims a disabled field once with its problem outline at full strength (read-only %s)', (readOnly) => {
     const base = nodeOf(fixtureScene('clean'), 'c1')
     const node: SceneNode = { ...base, node: { ...base.node, values: { radius: 12 } }, layout: {
@@ -2032,6 +2058,20 @@ describe('diagnostic paint on the live renderer', () => {
       call.method === 'roundRect' && call.args[0] === chrome.x && call.args[1] === chrome.y && call.args[2] === chrome.width)
     expect(outline).toBeGreaterThanOrEqual(0)
     expect(paintedAfter(calls, outline, 'stroke')?.strokeStyle).toBe(PROBLEM_WARNING_BADGE.color)
+    for (const side of ['inputs', 'outputs'] as const) {
+      const layout = layoutBoundaryNode(side, [{ id: 'value', label: 'Value', type: typed('FLOAT') }], defaultTokens, measure)
+      const boundary = { side, x: 200, y: 100, layout }
+      const rowKey = side === 'inputs' ? 'value' : outputRowKey('value')
+      const marked = paintWith(emptyScene({ boundaryNodes: [boundary] }), (renderer) => {
+        renderer.setRowMarks({ [`@boundary:${side}`]: { [rowKey]: 'error' } })
+      })
+      const chrome = widgetChromeRect(boundary.x + defaultTokens.padX, boundary.y + layout.rows[0]!.y,
+        layout.width - defaultTokens.padX * 2, layout.rows[0]!.height, defaultTokens.rowGeometry.fieldInsetY)
+      const outline = marked.findIndex((call) => call.method === 'roundRect' && call.args[0] === chrome.x &&
+        call.args[1] === chrome.y && call.args[2] === chrome.width && call.args[3] === chrome.height)
+      expect(outline).toBeGreaterThanOrEqual(0)
+      expect(paintedAfter(marked, outline, 'stroke')?.strokeStyle).toBe(ERR)
+    }
   })
 
   it.each([66, 300, 1200])('bounds panned drawing work for %i nodes without rebuilding link lookups', (count) => {
