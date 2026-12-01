@@ -523,7 +523,10 @@ for (const width of [1280, 390]) {
       await page.goto(`/#${section}`)
       await page.evaluate(() => document.fonts.ready)
       await expect(page.getByRole('main')).toBeVisible()
-      if (section === 'confirmations') expect(await page.evaluate(() => window.scrollY)).toBe(0)
+      if (section === 'confirmations') {
+        expect(await page.evaluate(() => window.scrollY)).toBe(0)
+        await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
+      }
       if (section === 'lists') {
         const heading = page.getByRole('list', { name: 'Storage model folders', exact: true }).locator('.dinkster-row-heading')
         const name = await heading.locator('strong').boundingBox()
@@ -1416,6 +1419,24 @@ test('forms retain edits after refusal and disable save after undo and successfu
   await page.getByText('Show my email on my profile', { exact: true }).click()
   await expect(page.getByLabel('Show my email on my profile')).not.toBeChecked()
   await expect(save).toBeDisabled()
+
+  await page.goto('/#form-actions')
+  const accountName = page.getByRole('textbox', { name: 'Account name', exact: true })
+  const undo = page.getByRole('button', { name: 'Undo changes', exact: true })
+  await expect(save).toHaveCount(0)
+  await expect(undo).toHaveCount(0)
+  await accountName.fill('Morgan')
+  await expect(save).toBeEnabled()
+  await undo.click()
+  await expect(accountName).toHaveValue('Alex Morgan')
+  await expect(save).toHaveCount(0)
+  await accountName.fill('Saved name')
+  await save.click()
+  await expect(save).toHaveCount(0)
+  await accountName.fill('Other name')
+  await undo.click()
+  await expect(accountName).toHaveValue('Saved name')
+  await expect(undo).toHaveCount(0)
 })
 
 test('toasts expire and can be dismissed; notices cannot be dismissed', async ({

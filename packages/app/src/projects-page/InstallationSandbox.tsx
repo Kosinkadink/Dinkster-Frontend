@@ -111,9 +111,6 @@ export function InstallationSandbox(props: {
         <ProductPageLoad page={readiness} read={readReadiness} loadingLabel={message('installations.sandbox.loading')}>
           {(status) => {
             const detail = status.detail.trim()
-            const boundary = /;\s+|\r?\n/.exec(detail)
-            const reason = (boundary ? detail.slice(0, boundary.index) : detail).replace(/[.\u3002]+$/u, '')
-            const explanation = boundary ? detail.slice(boundary.index + boundary[0].length).trim() : ''
             const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
             const switchAvailable = !(windows && !status.available) && (status.available || status.sandboxPacks)
             const optionalUnavailable = !windows && !status.available && !status.sandboxPacks
@@ -153,11 +150,9 @@ export function InstallationSandbox(props: {
               </ProductDisclosure>
             </Show>
             <Show when={!status.available && !windows && status.sandboxPacks}>
-              <ProductNotice tone="warning">{reason
-                ? message('installations.sandbox.unavailableReason', { reason })
-                : message('installations.sandbox.unavailable')}</ProductNotice>
+              <ProductNotice tone="warning">{message(`installations.sandbox.cause.${cause}`)}</ProductNotice>
               <Show when={status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.blocked')}</p></Show>
-              <Show when={explanation}><ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{explanation}</p></ProductDisclosure></Show>
+              <Show when={detail}><ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{detail}</p></ProductDisclosure></Show>
               <Show when={!changing() && !readiness.pending()}><ProductButton onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
             </Show>
             <Show when={status.sandboxPacks && !(windows && !status.available)}>
