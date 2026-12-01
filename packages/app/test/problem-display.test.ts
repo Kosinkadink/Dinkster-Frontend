@@ -325,6 +325,7 @@ describe('deriveNodeProblems', () => {
   it('puts a problem on an output on the output row, apart from an input with the same id', () => {
     const viaRef = diag('warning', 'compile', 'out.ref', 'unused output', {
       refs: [{ graphId: 'g0', nodeId: 'n5-a1b2', portId: 'image', direction: 'output' }],
+      anchor: { occurrence: { instancePath: [], node: asNodeId('n5-a1b2') }, port: { node: asNodeId('n5-a1b2'), port: asPortId('image') } },
     })
     const viaAnchor = diag('warning', 'compile', 'out.anchor', 'stale output', {
       anchor: { occurrence: { instancePath: [], node: asNodeId('n5-a1b2') }, port: { node: asNodeId('n5-a1b2'), port: asPortId('latent') } },
@@ -342,6 +343,7 @@ describe('deriveNodeProblems', () => {
     expect(projection.rows).toEqual({
       'n5-a1b2': { [outputRowKey('image')]: 'warning', [outputRowKey('latent')]: 'warning', image: 'error', field: 'warning' },
     })
+    expect(groupNodeProblems([viaRef], document(), 'g0', [])[0]?.lines[0]?.row).toBe(outputRowKey('image'))
     expect(problemBoxLines(projection.nodes['n5-a1b2']!, [{ key: 'field', name: 'Field', field: true }], (row) => row))
       .toContainEqual(expect.objectContaining({ row: 'field', actions: ['edit-field'], problem: { kind: 'warning', row: 'field', diagnostic: selection } }))
     const nested = deriveProblemProjection({

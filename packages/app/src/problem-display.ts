@@ -186,7 +186,9 @@ function diagnosticRow(diagnostic: Diagnostic, nodeId: string, portSideOf: PortS
     // A field can have a companion output but no input pin. Its declared
     // input identity takes precedence over the visible pin's direction.
     if (diagnostic.data?.['input'] === port.port) return port.port
-    return portSideOf?.(nodeId, port.port) === 'output' ? outputRowKey(port.port) : port.port
+    const direction = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.portId === port.port)?.direction
+      ?? portSideOf?.(nodeId, port.port)
+    return direction === 'output' ? outputRowKey(port.port) : port.port
   }
   for (const ref of diagnostic.refs ?? []) {
     if (ref.nodeId !== nodeId) continue

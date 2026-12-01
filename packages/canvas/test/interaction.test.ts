@@ -1713,6 +1713,7 @@ describe('occurrence region index pins', () => {
     expect(run.ok).toBe(false)
     expect(!run.ok && run.diagnostics).toContainEqual(expect.objectContaining({ code: 'compile.input.missing', blocksExecution: true,
       anchor: expect.objectContaining({ port: { node: 'loop', port: 'result' } }) }))
+    expect(!run.ok && run.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['compile.input.missing'])
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(paired)
     expect(store.undo()).toBe(true)
