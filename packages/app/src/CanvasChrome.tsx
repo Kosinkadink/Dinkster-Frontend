@@ -206,7 +206,7 @@ export function CanvasCornerControls(props: {
   createEffect(() => {
     props.size
     if (props.minimapEnabled === false) return
-    const stage = controls.closest<HTMLElement>('.canvas-stage')
+    const stage = controls.closest<HTMLElement>('.canvas-stage, .dinkster-board')
     if (!stage) return
     const toolbar = stage.querySelector('.canvas-stage-toolbar')
     const bar = controls.querySelector('.canvas-corner-bar')!

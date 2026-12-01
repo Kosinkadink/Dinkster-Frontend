@@ -40,6 +40,7 @@ import {
   clampScale,
   touchNavViewport,
   wheelNavigationViewport,
+  type Viewport,
   type WheelNavigationMode,
 } from '@dinkster/canvas'
 import {
@@ -310,6 +311,11 @@ export interface ProductBoardProps {
   readonly assetUrl: (asset: BoardAsset) => string
   readonly viewControls: (view: {
     readonly zoom: number
+    readonly viewport: Viewport
+    readonly width: number
+    readonly height: number
+    readonly items: readonly BoardItem[]
+    readonly onViewportChange: (viewport: Viewport) => void
     readonly onFit: () => void
     readonly onZoomBy: (factor: number) => void
     readonly onZoomTo: (scale: number) => void
@@ -1556,6 +1562,15 @@ export function ProductBoard(props: ProductBoardProps) {
         get zoom() {
           return camera().scale
         },
+        get viewport() { return camera() },
+        get width() { return gridBounds().width },
+        get height() { return gridBounds().height },
+        get items() {
+          const moving = preview()
+          return Object.values(document().items).map((item) =>
+            moving?.id === item.id ? { ...item, rect: moving.rect } : item)
+        },
+        onViewportChange: setCamera,
         onFit: fit,
         onZoomBy: zoom,
         onZoomTo: (scale) => zoom(scale / camera().scale),

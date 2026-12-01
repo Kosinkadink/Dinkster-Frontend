@@ -1,11 +1,12 @@
 import { BOARD_MAX_NAME, boardMediaKindOf, emptyBoard, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef } from '@dinkster/core'
-import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner } from '@dinkster/ui'
+import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner, type ProductBoardProps } from '@dinkster/ui'
 import Images from 'lucide-solid/icons/images'
 import Workflow from 'lucide-solid/icons/workflow'
-import { createEffect, createMemo, createSignal, onCleanup, Show, type Accessor } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor } from 'solid-js'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
-import { CanvasCornerControls, type CanvasCornerMenu } from './CanvasChrome.js'
+import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
+import { boardMinimapGraph, setupMinimapSurface } from './minimap.js'
 import { useSignal } from './solid-adapter.js'
 import { ASSET_DRAG_TYPE, readAssetDrag } from './asset-browser/drag.js'
 import { inspectBoardMedia } from './board-media.js'
@@ -23,9 +24,57 @@ import { BoardCard, boardCardStatusLabel } from './BoardCard.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { executionProgress } from './ExecutionActivityCard.js'
 import { LIBRARY_CARD_DRAG_TYPE, readLibraryCardDrag } from './library-card-drag.js'
-import type { WheelNavigationMode } from '@dinkster/canvas'
+import { defaultTokens, type WheelNavigationMode } from '@dinkster/canvas'
 
 type Continuation = NonNullable<Parameters<AppState['boards']['placeCard']>[4]>
+
+function BoardViewControls(props: {
+  app: AppState
+  view: Parameters<ProductBoardProps['viewControls']>[0]
+  menu: CanvasCornerMenu | undefined
+  onMenu: (menu: CanvasCornerMenu | undefined) => void
+  ref: (element: HTMLDivElement) => void
+}) {
+  const settingsTick = useSignal(props.app.settings.changed)
+  const setting = <T,>(id: string): T => (settingsTick(), props.app.settings.get<T>(`canvas.minimap.${id}`))
+  const switches = createMemo(() => Object.fromEntries([...MINIMAP_SWITCHES.map((item) => item.id), 'bookmarks']
+    .map((id) => [id, setting<boolean>(id)])))
+  const items = createMemo(() => props.view.items)
+  let canvas!: HTMLCanvasElement
+  let minimap: ReturnType<typeof setupMinimapSurface> | undefined
+  onMount(() => {
+    minimap = setupMinimapSurface({
+      canvas,
+      scene: items,
+      graph: (items) => ({ ...boardMinimapGraph(items), nodeColors: setting<boolean>('nodes'), linkColors: setting<boolean>('nodes') }),
+      viewport: () => ({ ...props.view.viewport, canvasWidth: props.view.width, canvasHeight: props.view.height }),
+      setViewport: (viewport) => props.view.onViewportChange(viewport),
+      tokens: () => defaultTokens,
+    })
+    onCleanup(() => minimap?.dispose())
+  })
+  createEffect(() => {
+    items(); settingsTick()
+    untrack(() => minimap?.paint())
+  })
+  createEffect(() => {
+    props.view.viewport; props.view.width; props.view.height
+    minimap?.refreshViewport()
+  })
+  return <CanvasCornerControls ref={props.ref}
+    minimapRef={(element) => { canvas = element }}
+    size={setting<string>('size')} minimapVisible={setting<boolean>('visible')} settings={switches()}
+    zoom={props.view.zoom} menu={props.menu}
+    onToggleMinimap={() => {
+      const visible = !setting<boolean>('visible')
+      props.app.settings.set('canvas.minimap.visible', visible)
+      if (!visible && props.menu === 'minimap') props.onMenu(undefined)
+    }}
+    onToggleSetting={(id) => props.app.settings.set(`canvas.minimap.${id}`, !setting<boolean>(id))}
+    onOpenMenu={props.onMenu} onCloseMenu={() => props.onMenu(undefined)}
+    onFit={props.view.onFit} onZoomBy={props.view.onZoomBy} onZoomTo={props.view.onZoomTo}
+  />
+}
 
 function BoardResultActions(props: {
   app: AppState; entry: BoardEntry; item: Accessor<BoardMediaItem>
@@ -378,13 +427,9 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       })()
     }}
     assetUrl={(asset) => `${props.entry.baseUrl}/api/assets/${encodeURIComponent(asset.digest)}`}
-    viewControls={(view) => <CanvasCornerControls
+    viewControls={(view) => <BoardViewControls app={props.app} view={view}
       ref={(element) => { corner = element }}
-      size="small" minimapEnabled={false} minimapVisible={false} settings={{}}
-      zoom={view.zoom} menu={menu()}
-      onToggleMinimap={() => undefined} onToggleSetting={() => undefined}
-      onOpenMenu={setMenu} onCloseMenu={() => setMenu(undefined)}
-      onFit={view.onFit} onZoomBy={view.onZoomBy} onZoomTo={view.onZoomTo}
+      menu={menu()} onMenu={setMenu}
     />}
   /></div>
     <Show when={picking()} keyed>{(request) => <ModalSurface title={t(request.kind === 'workflow' ? 'board.chooseWorkflow' : 'board.chooseBlueprint')}
