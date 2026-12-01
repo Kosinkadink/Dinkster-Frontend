@@ -368,6 +368,7 @@
 .gesture-refusal-toast button:hover { background: var(--dinkster-interaction-hover); }
 .gesture-refusal-toast button:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 .gesture-refusal-toast svg { width: 15px; height: 15px; }
+.gesture-refusal-toast + .context-menu-cascade { z-index: 31; }
 
 .gesture-refusal-toast[data-wire] {
   align-items: center;

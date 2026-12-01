@@ -118,6 +118,7 @@ import {
   occurrencesForView,
   autoConnectTarget,
   canonicalJson,
+  semanticDesignTokens,
   occurrenceKey,
   jsonSameValue,
   canonicalTypeIdOf,
@@ -8250,7 +8251,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 if (readerMenu() !== undefined) { closeReaderMenu(); return }
                 const anchor = event.currentTarget.getBoundingClientRect()
                 const canvas = canvasEl.getBoundingClientRect()
-                setReaderMenu({ x: anchor.left - canvas.left, y: anchor.bottom - canvas.top, worldX: 0, worldY: 0,
+                setReaderMenu({ x: anchor.left - canvas.left, y: anchor.bottom - canvas.top + semanticDesignTokens.space[4], worldX: 0, worldY: 0,
                   groups: [{ group: 'record-fields', items: choices.map((choice, index): MenuActionItem => ({
                     id: `record-field-${index}`, label: choice.label, action: { kind: 'command', invocation: choice.invocation },
                   })) }],
