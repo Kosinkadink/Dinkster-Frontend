@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildGraphConnectivity,
   coreCommandRegistry,
   deriveBoundarySchema,
   documentResolver,
@@ -2294,7 +2295,13 @@ describe('replace a node or selection', () => {
     ['b', 'b', 'direct'],
     ['b', undefined, 'enclosing'],
     ['b', undefined, 'dependent'],
+    ['a', undefined, 'dependent'],
+    ['b', 'a', 'dependent'],
+    ['b', undefined, 'dependent-net'],
+    ['b', undefined, 'dependent-boundary'],
+    ['b', undefined, 'dependent-reactivating'],
   ])('preserves effective choices when promoting option %s with caller pick %s and delivery %s', (survivor, callerPick, delivery) => {
+    const dependent = delivery?.startsWith('dependent') === true
     const choice: BodyRow = {
       kind: 'choice',
       id: 'mode',
@@ -2307,7 +2314,19 @@ describe('replace a node or selection', () => {
     }
     const old = schema('old', [
         choice,
-        ...(delivery === 'dependent' ? [{ ...choice, id: 'aux', leader: '"a" if linked(mode.gain) else "b"' }] : []),
+        ...(dependent
+          ? [
+              {
+                ...choice,
+                id: 'aux',
+                leader:
+                  delivery === 'dependent-reactivating'
+                    ? '"a" if linked(mode.gain) or not linked(aux2.gain) else "b"'
+                    : '"a" if linked(mode.gain) else "b"',
+              },
+            ]
+          : []),
+        ...(delivery === 'dependent-reactivating' ? [{ ...choice, id: 'aux2', leader: '"a" if linked(mode.gain) else "b"' }] : []),
       ]),
       target = schema('target', [])
     const source = schema('source', [output('value', 'FLOAT')])
@@ -2329,8 +2348,9 @@ describe('replace a node or selection', () => {
               binds: { kind: 'construct', node: 'primary', port: 'mode' },
               alsoBinds: [{ kind: 'construct', node: 'secondary', port: 'mode' }],
             },
-            ...(delivery === 'dependent'
-              ? [{ kind: 'input', id: 'publicAux', binds: { kind: 'construct', node: 'secondary', port: 'aux' } }]
+            ...(dependent ? [{ kind: 'input', id: 'publicAux', binds: { kind: 'construct', node: 'secondary', port: 'aux' } }] : []),
+            ...(delivery === 'dependent-reactivating'
+              ? [{ kind: 'input', id: 'publicAux2', binds: { kind: 'construct', node: 'secondary', port: 'aux2' } }]
               : []),
           ],
         },
@@ -2354,20 +2374,25 @@ describe('replace a node or selection', () => {
               source: { id: 'source', type: 'source', values: {} },
             },
             links:
-              delivery === 'direct' || delivery === 'enclosing' || delivery === 'dependent'
+              delivery === 'direct' || delivery === 'enclosing' || (dependent && delivery !== 'dependent-net')
                 ? {
                     caller: link('caller', 'source', 'value', 'instance', callerPort),
-                    ...(delivery === 'dependent' ? { aux: link('aux', 'source', 'value', 'instance', 'publicAux.gain') } : {}),
+                    ...(delivery === 'dependent' || delivery === 'dependent-reactivating'
+                      ? { aux: link('aux', 'source', 'value', 'instance', 'publicAux.gain') }
+                      : {}),
+                    ...(delivery === 'dependent-reactivating'
+                      ? { auxSecond: link('auxSecond', 'source', 'value', 'instance', 'publicAux2.gain') }
+                      : {}),
                   }
                 : {},
             nets:
-              delivery === 'net'
+              delivery === 'net' || delivery === 'dependent-net'
                 ? {
                     caller: {
                       id: 'caller',
                       name: 'Gain',
                       source: { node: 'source', port: 'value' },
-                      sinks: [{ node: 'instance', port: callerPort }],
+                      sinks: [{ node: 'instance', port: callerPort }, ...(dependent ? [{ node: 'instance', port: 'publicAux.gain' }] : [])],
                     },
                   }
                 : {},
@@ -2377,6 +2402,9 @@ describe('replace a node or selection', () => {
                 { kind: 'input', id: 'forwardedMode', binds: { kind: 'construct', node: 'instance', port: 'publicMode' } },
                 ...(delivery === 'boundary'
                   ? [{ kind: 'input', id: 'forwardedGain', binds: { kind: 'port', node: 'instance', port: callerPort } }]
+                  : []),
+                ...(delivery === 'dependent-boundary'
+                  ? [{ kind: 'input', id: 'forwardedGain', binds: { kind: 'port', node: 'instance', port: 'publicAux.gain' } }]
                   : []),
               ],
             },
@@ -2403,15 +2431,20 @@ describe('replace a node or selection', () => {
     )
     const resolve = (type: string) => [old, target, source].find((item) => item.type === type)
     const shown = (document: WorkflowDocument) =>
-      elaborateInterface(deriveBoundarySchema(document.graphs.g0!, resolve).schema!, document.graphs.parent!.nodes.instance!)
-    if (delivery === 'enclosing' || delivery === 'dependent') {
+      elaborateInterface(
+        deriveBoundarySchema(document.graphs.g0!, resolve).schema!,
+        document.graphs.parent!.nodes.instance!,
+        buildGraphConnectivity(document.graphs.parent!)(document.graphs.parent!.nodes.instance!.id),
+      )
+    if (delivery === 'enclosing' || delivery === 'dependent-reactivating') {
       const selection = new Set(['primary'])
       const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
       expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
       expect(test.store.doc).toEqual(test.document)
       return
     }
-    expect(shown(test.document).choices).toEqual({ publicMode: callerPick ?? 'a' })
+    expect(shown(test.document).choices?.publicMode).toBe(callerPick ?? 'a')
+    if (dependent) expect(shown(test.document).choices?.publicAux).toBe('a')
     const effectivePick = (document: WorkflowDocument, path = ['instance'], root: string = document.root) =>
       occurrenceDynamicView(document, resolve, path, root).dynamic.get('secondary')?.mode?.selected ??
       document.graphs.g0!.nodes.secondary!.dynamic?.mode?.selected
@@ -2419,23 +2452,31 @@ describe('replace a node or selection', () => {
     expect(effectivePick(test.document, ['inherited', 'instance'], 'outer')).toBe(callerPick ?? survivor)
     expect(effectivePick(test.document, ['overridden', 'instance'], 'outer')).toBe('b')
     const plan = test.replace(['primary'], target)
-    expect(shown(test.store.doc).choices).toEqual({ publicMode: callerPick ?? survivor })
+    expect(shown(test.store.doc).choices?.publicMode).toBe(callerPick ?? survivor)
+    if (dependent) expect(shown(test.store.doc).choices?.publicAux).toBe(survivor === 'b' && callerPick === undefined ? 'b' : 'a')
     const activeField = (callerPick ?? survivor) === 'b' ? 'publicMode.bias' : 'publicMode.gain'
     expect(shown(test.store.doc).items.some((item) => item.kind === 'input' && item.apiName === activeField)).toBe(true)
     expect(test.store.doc.graphs.parent!.nodes.instance!.values).toEqual({ 'publicMode.gain': 0.75 })
     const lost = survivor === 'b' && callerPick === undefined
-    expect(plan.callerLosses).toHaveLength(lost && (delivery === 'direct' || delivery === 'net') ? 1 : 0)
-    expect(test.store.doc.graphs.parent!.links).toEqual(lost && delivery === 'direct' ? {} : test.document.graphs.parent!.links)
+    expect(plan.callerLosses).toHaveLength(
+      lost ? (dependent ? (delivery === 'dependent-boundary' ? 1 : 2) : delivery === 'direct' || delivery === 'net' ? 1 : 0) : 0,
+    )
+    expect(test.store.doc.graphs.parent!.links).toEqual(
+      lost && (delivery === 'direct' || dependent) ? {} : test.document.graphs.parent!.links,
+    )
     expect(test.store.doc.graphs.parent!.nets.caller?.sinks ?? []).toEqual(
-      lost && delivery === 'net' ? [] : (test.document.graphs.parent!.nets.caller?.sinks ?? []),
+      lost && (delivery === 'net' || delivery === 'dependent-net') ? [] : (test.document.graphs.parent!.nets.caller?.sinks ?? []),
     )
     expect(test.store.doc.graphs.parent!.boundary!.body).toEqual(
       test.document.graphs.parent!.boundary!.body.filter(
-        (row) => !(lost && delivery === 'boundary' && row.kind === 'input' && row.id === 'forwardedGain'),
+        (row) =>
+          !(lost && (delivery === 'boundary' || delivery === 'dependent-boundary') && row.kind === 'input' && row.id === 'forwardedGain'),
       ),
     )
     expect(plan.rowLosses).toEqual(
-      lost && delivery === 'boundary' ? [{ graphId: 'parent', side: 'inputs', itemId: 'forwardedGain', label: 'forwardedGain' }] : [],
+      lost && (delivery === 'boundary' || delivery === 'dependent-boundary')
+        ? [{ graphId: 'parent', side: 'inputs', itemId: 'forwardedGain', label: 'forwardedGain' }]
+        : [],
     )
     expect(test.store.doc.graphs.g0!.nodes.secondary!.dynamic).toEqual({ mode: { selected: survivor } })
     expect(effectivePick(test.store.doc)).toBe(callerPick ?? survivor)
