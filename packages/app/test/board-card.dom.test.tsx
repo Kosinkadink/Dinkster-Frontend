@@ -117,8 +117,12 @@ it('commits an exposed editor and its writable companions atomically without cha
     body: [{ kind: 'input', id: 'clip', optional: false, type: { kind: 'concrete', name: 'VIDEO_EDIT' },
       widget: { widgetType: 'VIDEO_EDIT', options: {}, default: {},
         writes: { strict_duration: 'strict', locked: 'locked', wired: 'wired' } } },
-    { kind: 'input', id: 'curve', displayName: 'Curve', optional: false, type: { kind: 'concrete', name: 'CURVE' },
-      widget: { widgetType: 'CURVE', options: {}, default: { interpolation: 'linear', points: [{ position: 0, value: 0.2 }, { position: 1, value: 0.7 }] } } },
+    { kind: 'group', id: 'curves', keys: { kind: 'numbered', prefix: 'curve', start: 0, pad: 0 },
+      grows: 'link', minMembers: 1, maxMembers: 2, member: [
+        { kind: 'input', id: 'state', optional: false, type: { kind: 'concrete', name: 'CURVE' },
+          widget: { widgetType: 'CURVE', options: {}, default: { interpolation: 'linear', points: [{ position: 0, value: 0.2 }, { position: 1, value: 0.7 }] } } },
+        { kind: 'editor', id: 'edit', widget: { widgetType: 'CURVE', options: {}, writes: { state: 'state' } } },
+      ] },
     boolean('strict'), boolean('locked', true), boolean('wired'), boolean('unrelated')],
   }
   const producer: NodeSchema = { type: 'FlagSource', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
@@ -136,7 +140,9 @@ it('commits an exposed editor and its writable companions atomically without cha
       n0: { id: 'n0', type: schema.type, values: { strict: false, locked: false, wired: false, unrelated: false } },
       producer: { id: 'producer', type: producer.type, values: {} },
     }, links: { wire: { id: 'wire', from: { node: 'producer', port: 'flag' }, to: { node: 'n0', port: 'wired' } } },
-    nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} }, ext: { 'dinkster.exposed': [input('clip'), input('curve')] },
+    nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} }, ext: {
+      'dinkster.exposed': [input('clip'), { ...input('curves.curve0.edit'), label: 'Curve' }],
+    },
   }
   try {
     await app.openDocument(source, 'Saved source')
@@ -208,11 +214,16 @@ it('commits an exposed editor and its writable companions atomically without cha
       board.session.undo()
       expect((board.session.doc.items[card.id] as BoardCardItem).values).toEqual({})
       await editCurve()
-      expect((board.session.doc.items[card.id] as BoardCardItem).values[exposedKey(input('curve'))]).toEqual({
+      const curveValues = (board.session.doc.items[card.id] as BoardCardItem).values
+      expect(curveValues[exposedKey(input('curves.curve0.state'))]).toEqual({
         interpolation: 'linear', points: [{ position: 0, value: 0.2 }, { position: 1, value: 0.7 }],
       })
+      const projected = applyCardInputs(saved.store.doc, curveValues, app.registryForTab(saved)!.resolve).graphs['g0']!.nodes['n0']!
+      expect(projected.dynamic?.['curves']?.members).toEqual(['curve0'])
+      expect(projected.values['curves.curve0.state']).toEqual(curveValues[exposedKey(input('curves.curve0.state'))])
+      expect(projected.values['curves.curve0.edit']).toBeUndefined()
       board.session.undo()
-      expect((board.session.doc.items[card.id] as BoardCardItem).values[exposedKey(input('curve'))]).toMatchObject({ interpolation: 'step' })
+      expect((board.session.doc.items[card.id] as BoardCardItem).values[exposedKey(input('curves.curve0.state'))]).toMatchObject({ interpolation: 'step' })
       expect(JSON.stringify(saved.store.doc)).toBe(before)
       dispose()
       dispose = render(() => <AppView app={app} />, root)
@@ -221,9 +232,11 @@ it('commits an exposed editor and its writable companions atomically without cha
       saved.store.undo()
       expect(JSON.stringify(saved.store.doc)).toBe(before)
       await editCurve()
-      expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values['curve']).toMatchObject({ interpolation: 'linear' })
+      expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values['curves.curve0.state']).toMatchObject({ interpolation: 'linear' })
+      expect(saved.store.doc.graphs['g0']!.nodes['n0']!.dynamic?.['curves']?.members).toEqual(['curve0'])
+      expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values['curves.curve0.edit']).toBeUndefined()
       saved.store.undo()
-      expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values['curve']).toMatchObject({ interpolation: 'step' })
+      expect(saved.store.doc.graphs['g0']!.nodes['n0']!.values['curves.curve0.state']).toMatchObject({ interpolation: 'step' })
     } finally { dispose() }
   } finally { app.dispose() }
 })
@@ -234,16 +247,20 @@ it('edits a node choice and follows its branch on cards and in App View without 
   const schema: NodeSchema = { type: 'ChoiceCard', displayName: 'Choice', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'choice', id: 'mode', displayName: 'Shape', required: true, default: 'wide', shared: [],
       options: [{ key: 'wide', label: 'Wide', rows: [amount('width')] },
-        { key: 'tall', label: 'Tall', rows: [amount('height')] }] }],
+        { key: 'tall', label: 'Tall', rows: [amount('height'),
+          { kind: 'editor', id: 'camera', widget: { widgetType: 'CAMERA_ANGLE_VIEW', options: {}, writes: { vertical_angle: 'height' } } },
+        ] }] }],
   }
   const app = createWorkflowApp([schema])
   app.settings.set('features.appView.enabled', true)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const backend = app.backends.get()[0]!
   const input = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
   const source = { format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'choice-source', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'Choice', nodes: { n0: { id: 'n0', type: schema.type, values: {}, dynamic: { mode: { selected: 'wide' } } } },
       links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
-    ext: { 'dinkster.exposed': [input('mode.height'), input('mode'), input('mode.width')] },
+    ext: { 'dinkster.exposed': [input('mode.height'), input('mode'), input('mode.width'), input('mode.camera')] },
   }
   const before = JSON.stringify(source)
   vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'choice', scope: 'local', name: 'Choice',
@@ -268,9 +285,12 @@ it('edits a node choice and follows its branch on cards and in App View without 
   try {
     await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Wide'))
     expect(root.textContent).not.toContain('height')
+    expect(root.textContent).not.toContain('camera')
+    expect(root.querySelector('[data-testid="exposed-widget-editor"]')).toBeNull()
     await choose('Tall')
     await vi.waitFor(() => expect(root.textContent).toContain('height'))
     expect(root.textContent).not.toContain('width')
+    expect(root.querySelector('[data-testid="exposed-widget-editor"]')).not.toBeNull()
     const field = root.querySelector<HTMLInputElement>('[role="spinbutton"]')!
     field.value = '37'
     field.dispatchEvent(new Event('input', { bubbles: true }))
@@ -293,9 +313,11 @@ it('edits a node choice and follows its branch on cards and in App View without 
     await choose('Wide')
     await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.dynamic?.['mode']?.selected).toBe('wide'))
     expect(root.textContent).not.toContain('height')
+    expect(root.querySelector('[data-testid="exposed-widget-editor"]')).toBeNull()
     await app.dispatchTo(app.activeTab()!, { command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'n0', construct: 'mode', option: 'tall' } })
     await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Tall'))
     expect(root.querySelector<HTMLInputElement>('[role="spinbutton"]')?.value).toBe('37')
+    expect(root.querySelector('[data-testid="exposed-widget-editor"]')).not.toBeNull()
     app.activeTab()!.store.undo()
     await vi.waitFor(() => expect(root.querySelector('[role="combobox"]')?.textContent).toContain('Wide'))
   } finally { dispose(); app.dispose() }

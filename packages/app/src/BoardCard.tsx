@@ -294,12 +294,18 @@ export function BoardCard(props: {
       const next = { ...values }
       for (const patch of prepared.forward) {
         const path = patch.path
+        // Materialization is accepted only when replaying these card values reproduces it below.
+        if (path.length === 5 && path[0] === 'graphs' && path[1] === row.entry.graphId &&
+          path[2] === 'nodes' && path[3] === row.entry.nodeId && path[4] === 'dynamic' && patch.op !== 'remove') continue
         const input = path.length === 6 && path[0] === 'graphs' && path[1] === row.entry.graphId &&
           path[2] === 'nodes' && path[3] === row.entry.nodeId && path[4] === 'values' && typeof path[5] === 'string'
           ? allowed.get(path[5]) : undefined
         if (!input || patch.op === 'remove') return refused()
         next[exposedKey(input)] = prepared.document.graphs[row.entry.graphId]!.nodes[row.entry.nodeId]!.values[path[5] as string]!
       }
+      const replay = applyCardInputs(document, next, schemas.resolve, controllers)
+      if (!jsonSameValue(replay.graphs[row.entry.graphId]!.nodes[row.entry.nodeId]!.dynamic as unknown as Json,
+        prepared.document.graphs[row.entry.graphId]!.nodes[row.entry.nodeId]!.dynamic as unknown as Json)) return refused()
       if (!jsonSameValue(values, next)) {
         const result = props.entry.session.dispatch({ command: 'board.card.inputs', params: { id: cardId, values: next } })
         if (!result.ok) return { ok: false, diagnostics: result.diagnostics }

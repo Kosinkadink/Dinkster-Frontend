@@ -51,6 +51,8 @@ export function AppWidgetPreview(props: {
       rows: resolved.rows,
       spec,
       address: props.row.item.address,
+      ...(props.row.editor ? { editor: true, socketless: true } : {}),
+      ...(props.row.item.parts === undefined ? {} : { parts: props.row.item.parts }),
       ...(props.row.item.spec.optional ? { optional: true } : {}),
       ...(props.row.item.readOnly ? { readOnly: true } : {}),
       ...(props.row.item.disabled ? { disabled: true } : {}),

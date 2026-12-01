@@ -8,6 +8,7 @@ import { assetUploadPolicy, isCompatible } from './asset-browser/helpers.js'
 import { importAssetFile } from './asset-browser/import-file.js'
 import { buildParamRows, parameterValueCommand, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { assetGuessCandidateToRef } from './dialog-requests.js'
+import { widgetInputValueCommand } from './widget-editor-command.js'
 
 type BoardConnection = Pick<DinksterConnection, 'uploadMediaAsset' | 'checkAssetAvailability' |
   'uploadAsset' | 'createLibraryRecord' | 'patchLibraryRecord' | 'getLibraryRecord' | 'fetchAssetText' |
@@ -75,7 +76,7 @@ export function cardEditorWrites(row: Extract<ParamRow, { kind: 'live' }>, docum
 ) {
   const writes = new Map<string, typeof row.entry>()
   if (!parameterValueEditable(row) || row.derived) return writes
-  writes.set(row.valueKey, row.entry)
+  if (!row.editor) writes.set(row.valueKey, row.entry)
   const graph = document.graphs[row.entry.graphId]!
   const connectivity = buildGraphConnectivity(graph)(row.node.id)
   const schema = documentResolver(document, resolve)(row.node.type)
@@ -85,7 +86,7 @@ export function cardEditorWrites(row: Extract<ParamRow, { kind: 'live' }>, docum
     const input = inputs.find((candidate) => valueKeyOf(candidate) === valueKey)
     if (!input || input.derivedValue !== undefined || input.readOnly || input.disabled || input.inert ||
       input.kept !== undefined || connectivity.isInputConnected(input.address.port as string)) continue
-    if (!writes.has(valueKey)) writes.set(valueKey, { ...row.entry, inputId: valueKey })
+    if (!writes.has(valueKey)) writes.set(valueKey, { ...row.entry, inputId: input.spec.id })
   }
   return writes
 }
@@ -111,7 +112,15 @@ export function applyCardInputs(document: WorkflowDocument, values: Readonly<Rec
       if (companion) {
         const key = exposedKey(companion)
         pending.delete(key)
-        const result = store.dispatch({ command: 'node.setValue', params: { ...companion, value: values[key]! } })
+        const graph = store.doc.graphs[companion.graphId]!
+        const node = graph.nodes[companion.nodeId]!
+        const schema = documentResolver(store.doc, resolve)(node.type)!
+        const input = elabInputsOf(elaborateInterface(schema, node, buildGraphConnectivity(graph)(node.id)))
+          .find((candidate) => candidate.spec.id === companion.inputId)!
+        const result = store.dispatch(widgetInputValueCommand(companion.graphId, {
+          kind: 'input', nodeId: companion.nodeId, valueKey: valueKeyOf(input),
+          ...(input.materialize === undefined ? {} : { materialize: input.materialize }),
+        }, values[key]!))
         if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
         continue
       }
