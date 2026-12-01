@@ -73,6 +73,7 @@ function interactionHarness(
     getNodeBadgeLayout: (node: SceneNode) => layoutNodeBadges(node, badges[node.id] ?? [], { tokens: defaultTokens }),
     getLensCapabilities: () => lensCapabilities,
     getDesignTokens: () => defaultTokens,
+    widgetRowStepperZone: () => defaultTokens.rowGeometry.stepperZone,
     widgetContentWidth: (node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>) =>
       CanvasRenderer.prototype.widgetContentWidth.call({ tokens: defaultTokens, lensCapabilities } as unknown as CanvasRenderer, node, row),
     widgetPaintState: (node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>, driven?: { readonly value?: Json }) => ({

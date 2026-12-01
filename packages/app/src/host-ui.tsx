@@ -121,7 +121,7 @@ function HostUiNode(props: { readonly node: HostUiNodeV1; readonly commands: Com
           data-host-ui-key={node().key}
           disabled={disabled()}
           aria-describedby={disabled() && node().disabledReason ? reasonId() : undefined}
-          title={disabled() ? node().disabledReason : undefined}
+          data-tooltip-label={disabled() ? node().disabledReason : undefined}
           onClick={invoke}
         >{node().label}</ProductButton>
         <Show when={disabled() && node().disabledReason}><span id={reasonId()} class="host-ui-disabled-reason">{node().disabledReason}</span></Show>

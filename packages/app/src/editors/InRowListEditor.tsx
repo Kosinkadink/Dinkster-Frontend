@@ -416,10 +416,42 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     })
   })
 
+  const [inspection, setInspection] = createSignal<readonly CanvasListOption[]>([])
+  createEffect(() => {
+    const candidates = listed()
+    void bounds()
+    let disposed = false
+    const measure = (): void => {
+      if (disposed || !frame) return
+      const option = frame.querySelector<HTMLElement>('.dinkster-canvas-list-option')
+      const label = option?.querySelector<HTMLElement>('.dinkster-canvas-list-label')
+      if (!option || !label || option.clientWidth === 0) { setInspection([]); return }
+      const style = getComputedStyle(option)
+      const textStyle = getComputedStyle(label)
+      const context = document.createElement('canvas').getContext('2d')!
+      const labelFont = `${textStyle.fontWeight} ${textStyle.fontSize} ${textStyle.fontFamily}`
+      const detailFont = `${textStyle.fontWeight} ${style.getPropertyValue('--dinkster-type-metadata-size')} ${textStyle.fontFamily}`
+      const inset = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+      const glyph = parseFloat(style.getPropertyValue('--dinkster-space-12')) + parseFloat(style.gap)
+      setInspection(candidates.filter((candidate) => {
+        const width = option.clientWidth - inset - glyph * (Number(candidate.saved === true) + Number(candidate.kind === 'folder' || candidate.kind === 'back'))
+        context.font = labelFont
+        const name = context.measureText(candidate.label).width
+        context.font = detailFont
+        return Math.ceil(name + (candidate.suffix === undefined ? 0 : context.measureText(` ${candidate.suffix}`).width)) > width
+          || Math.ceil(context.measureText(candidate.detail ?? '').width) > width
+      }))
+    }
+    queueMicrotask(measure)
+    void document.fonts?.ready.then(measure)
+    onCleanup(() => { disposed = true })
+  })
+  const labels = createMemo(() => [...new Set(inspection().map((option) => option.label + (option.suffix === undefined ? '' : ` ${option.suffix}`)))])
+  const details = createMemo(() => [...new Set(inspection().flatMap((option) => option.detail === undefined ? [] : [option.detail]))])
   const side = createMemo(() => {
     const facts = [
-      ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label }]),
-      ...(cut()?.detail === undefined ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail! }]),
+      ...(labels().length === 0 && cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()?.label, alternatives: labels(), hidden: cut() === undefined }]),
+      ...(details().length === 0 && cut()?.detail === undefined ? [] : [{ key: message('choiceList.detail'), value: cut()?.detail, alternatives: details(), hidden: cut()?.detail === undefined }]),
       ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored) }] : []),
       ...(defaultValue === undefined ? [] : [{
         key: message('fieldSide.fieldDefault'),

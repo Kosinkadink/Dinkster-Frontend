@@ -2,6 +2,163 @@ import { expect, test } from '@playwright/test'
 
 test.use({ hasTouch: true })
 
+test('background crosses keep one device-pixel arms and uniform color after pan and zoom', async ({ browser }) => {
+  for (const density of [1, 1.25, 2]) {
+    const page = await browser.newPage({
+      baseURL: test.info().project.use.baseURL!,
+      viewport: { width: 1280, height: 900 },
+      deviceScaleFactor: density,
+    })
+    try {
+      await page.goto('/#board')
+      await page.getByRole('button', { name: 'Undo', exact: true }).click()
+      const surface = page.locator('.dinkster-board')
+      for (const zoom of [100, 67, 121, 10]) {
+        await page.getByTestId('canvas-zoom-level').click()
+        await page.getByTestId('canvas-zoom-row').getByRole('button', { name: /%/ }).click()
+        await page.getByTestId('canvas-zoom-input').fill(String(zoom))
+        await page.getByTestId('canvas-zoom-input').press('Enter')
+        await page.keyboard.press('Escape')
+        const bounds = (await surface.boundingBox())!
+        await page.mouse.move(bounds.x + 150, bounds.y + 100)
+        await page.mouse.down({ button: 'middle' })
+        await page.mouse.move(bounds.x + 215, bounds.y + 145)
+        await page.mouse.up({ button: 'middle' })
+        const image = await page.screenshot({ clip: { x: bounds.x + bounds.width - 220, y: bounds.y + 30, width: 180, height: 180 } })
+        const pixels = await page.evaluate(async (base64) => {
+          const image = new Image()
+          image.src = `data:image/png;base64,${base64}`
+          await image.decode()
+          const canvas = document.createElement('canvas')
+          canvas.width = image.width
+          canvas.height = image.height
+          const context = canvas.getContext('2d')!
+          context.drawImage(image, 0, 0)
+          const { data } = context.getImageData(0, 0, image.width, image.height)
+          const colors = new Set<string>()
+          const marked = new Set<number>()
+          for (let i = 0; i < data.length; i += 4) {
+            const color = `${data[i]},${data[i + 1]},${data[i + 2]}`
+            colors.add(color)
+            if (color !== '14,20,20') marked.add(i / 4)
+          }
+          const components: { width: number; height: number; area: number }[] = []
+          for (const first of marked) {
+            const pending = [first]
+            marked.delete(first)
+            let left = image.width, right = 0, top = image.height, bottom = 0, area = 0
+            while (pending.length) {
+              const i = pending.pop()!
+              const x = i % image.width, y = Math.floor(i / image.width)
+              left = Math.min(left, x); right = Math.max(right, x)
+              top = Math.min(top, y); bottom = Math.max(bottom, y)
+              area++
+              for (const next of [x > 0 ? i - 1 : -1, x + 1 < image.width ? i + 1 : -1, i - image.width, i + image.width]) {
+                if (marked.delete(next)) pending.push(next)
+              }
+            }
+            if (left > 0 && top > 0 && right < image.width - 1 && bottom < image.height - 1)
+              components.push({ width: right - left + 1, height: bottom - top + 1, area })
+          }
+          return { colors: [...colors].sort(), components }
+        }, image.toString('base64'))
+        expect(pixels.colors).toEqual(['14,20,20', '42,56,58'])
+        expect(pixels.components.length).toBeGreaterThan(4)
+        for (const cross of pixels.components) {
+          // A one-pixel plus has width + height - 1 pixels, including its intersection once.
+          expect(cross.area).toBe(cross.width + cross.height - 1)
+          expect(cross.width / density).toBeGreaterThanOrEqual(6 - 1 / density)
+          expect(cross.width / density).toBeLessThanOrEqual(Math.max(6, 8 * zoom / 100) + 1 / density)
+        }
+      }
+    } finally {
+      await page.close()
+    }
+  }
+})
+
+test('empty board actions create editable notes and media and return after undo', async ({
+  page,
+}) => {
+  await page.goto('/#board')
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  const start = page.locator('.dinkster-board-start')
+  await expect(start).toContainText(
+    'Drag pictures, video or sound onto the board',
+  )
+  await expect(
+    start.getByRole('button', { name: 'Add workflow', exact: true }),
+  ).toHaveCount(0)
+  await start.getByRole('button', { name: 'Add note', exact: true }).click()
+  const text = page.getByRole('textbox', { name: 'Note text', exact: true })
+  await expect(text).toBeFocused()
+  await text.fill('Try the wider shot')
+  await text.press('Tab')
+  await expect(page.locator('[data-kind="note"]')).toContainText(
+    'Try the wider shot',
+  )
+  await expect(start).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(start).toBeVisible()
+  await start.getByRole('button', { name: 'Add media', exact: true }).click()
+  await expect(page.locator('[data-kind="picture"]')).toHaveCount(1)
+  await expect(start).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(start).toBeVisible()
+})
+
+test('wheel zoom anchors the pointer, the shared mode pans, and Ctrl still zooms', async ({
+  page,
+}) => {
+  await page.goto('/#board')
+  const surface = page.locator('.dinkster-board')
+  const picture = page.locator('[data-board-item="picture-1"]')
+  const bounds = (await surface.boundingBox())!
+  const pointer = { x: bounds.x + bounds.width - 140, y: bounds.y + 230 }
+  const before = (await picture.boundingBox())!
+  await page.mouse.move(pointer.x, pointer.y)
+  await page.mouse.wheel(0, -160)
+  await expect
+    .poll(async () => (await picture.boundingBox())!.width)
+    .toBeGreaterThan(before.width)
+  const zoomed = (await picture.boundingBox())!
+  const factor = zoomed.width / before.width
+  expect(zoomed.x).toBeCloseTo(pointer.x + (before.x - pointer.x) * factor, 1)
+  expect(zoomed.y).toBeCloseTo(pointer.y + (before.y - pointer.y) * factor, 1)
+  await page.getByRole('combobox', { name: 'Canvas scroll behavior' }).click()
+  await page.getByRole('option', { name: 'Pan', exact: true }).click()
+  await page.mouse.move(pointer.x, pointer.y)
+  await page.mouse.wheel(35, 90)
+  await expect
+    .poll(async () => (await picture.boundingBox())!.y)
+    .toBeCloseTo(zoomed.y - 90, 1)
+  const panned = (await picture.boundingBox())!
+  expect(panned.width).toBeCloseTo(zoomed.width, 1)
+  expect(panned.x).toBeCloseTo(zoomed.x - 35, 1)
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -120)
+  await page.keyboard.up('Control')
+  await expect
+    .poll(async () => (await picture.boundingBox())!.width)
+    .toBeGreaterThan(panned.width)
+  await page.getByRole('combobox', { name: 'Canvas scroll behavior' }).click()
+  await page.getByRole('option', { name: 'Zoom', exact: true }).click()
+  await page.mouse.move(pointer.x, pointer.y)
+  const restored = (await picture.boundingBox())!
+  await page.mouse.wheel(0, 120)
+  await expect
+    .poll(async () => (await picture.boundingBox())!.width)
+    .toBeLessThan(restored.width)
+  await page.getByRole('button', { name: 'Add note', exact: true }).click()
+  await surface.click({ position: { x: bounds.width - 220, y: 300 } })
+  const note = surface.locator('textarea')
+  await expect(note).toBeVisible()
+  const stationary = (await picture.boundingBox())!
+  await note.dispatchEvent('wheel', { deltaY: -180 })
+  expect(await picture.boundingBox()).toEqual(stationary)
+})
+
 test('reserved results share progress and recorded history follows edits without leaving empty terminal frames', async ({
   page,
 }) => {
@@ -114,14 +271,18 @@ test('card controls edit without dragging, menus dismiss, and removal is undoabl
   await name.hover()
   await page.clock.fastForward(1000)
   await expect(tooltip).toHaveCount(0)
-  await name.evaluate((element) => { element.style.maxWidth = '80px' })
+  await name.evaluate((element) => {
+    element.style.maxWidth = '80px'
+  })
   await page.mouse.move(0, 0)
   await name.hover()
   await page.clock.fastForward(1000)
   await expect(tooltip).toHaveText('Diner establishing shot')
   await page.keyboard.press('Escape')
   await expect(tooltip).toHaveCount(0)
-  await name.evaluate((element) => { element.style.whiteSpace = 'normal' })
+  await name.evaluate((element) => {
+    element.style.whiteSpace = 'normal'
+  })
   await page.mouse.move(0, 0)
   await name.hover()
   await page.clock.fastForward(1000)

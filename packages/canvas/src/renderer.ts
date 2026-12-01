@@ -22,7 +22,7 @@ import {
   type ProblemKind,
   type RowProblemMap,
 } from './badges.js'
-import { controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
+import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
@@ -1711,6 +1711,18 @@ export class CanvasRenderer {
     const width = row.width ?? node.layout.width - row.inset * 2
     if (this.lensCapabilities.widgetRowAffordance?.(node, row) === undefined) return width
     return Math.max(0, widgetRowAffordanceRect(width, this.tokens.rowHeight).x - CONTROLLER_CHIP_TEXT_GAP)
+  }
+
+  /** Hidden steppers leave the whole automatic readout available for inspection. */
+  widgetRowStepperZone(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>, driven?: { readonly value?: Json }): number {
+    const display = this.widgetPaintState(node, row, driven)
+    if (display.companion !== undefined || row.automatic === undefined) return this.tokens.rowGeometry.stepperZone
+    const ctx = this.canvas.getContext('2d')!
+    ctx.save()
+    ctx.font = `${this.tokens.fontSize}px ${this.tokens.fontFamily}`
+    const layout = automaticNumberLayout(row, display.value, this.widgetContentWidth(node, row), this.tokens, ctx)
+    ctx.restore()
+    return layout?.stepperZone ?? this.tokens.rowGeometry.stepperZone
   }
 
   /** The value and wire state shared by field painting and label-mark hit testing. */
@@ -5312,7 +5324,8 @@ export class CanvasRenderer {
       paintSeedControllerIcon(ctx, row.controllerMode, x + (chip.width - icon) / 2, y + (chip.height - icon) / 2, icon, t.colors.label, isComboWidgetInput({ widget: row.spec }))
     }
     const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
-    if (numeric && row.derivedValue === undefined && !row.ghost && !row.readOnly && !row.disabled) {
+    if (numeric && row.derivedValue === undefined && !row.ghost && !row.readOnly && !row.disabled
+      && this.widgetRowStepperZone(sceneNode, row, driven) > 0) {
       // Edge glyphs reserve only the small bump zones; the broad center
       // remains the familiar editor activation target.
       const cy = rowY + t.rowHeight / 2 + (t.crispEdges ? canvasPaintTokens.widget.pixelCenter : 0)

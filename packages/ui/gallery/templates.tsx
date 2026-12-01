@@ -360,6 +360,7 @@ export function TemplatesGallery(props: {
           group={group()}
           onGroup={setGroup}
           searchLabel="Search templates"
+          clearSearchLabel="Clear template search"
           search={search()}
           onSearch={(value) => {
             // A search looks through every template; a group chosen afterwards narrows it.

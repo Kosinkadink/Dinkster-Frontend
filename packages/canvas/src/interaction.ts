@@ -3174,7 +3174,8 @@ export class InteractionController {
     const tokens = this.renderer.getDesignTokens()
     const display = this.renderer.widgetPaintState(hit.node, hit.row, hit.bnode?.fields?.wired[hit.row.valueKey])
     const arriving = display.companion !== undefined && !drawsPassedValueAsEditor(hit.row, display.companion, tokens)
-    const rect = subgraphMarkRect(hit.row, hit.width, tokens.rowHeight, tokens, arriving, isNumberRow(hit.row))
+    const rect = subgraphMarkRect(hit.row, hit.width, tokens.rowHeight, tokens, arriving, isNumberRow(hit.row),
+      this.renderer.widgetRowStepperZone(hit.node, hit.row, hit.bnode?.fields?.wired[hit.row.valueKey]))
     return hit.localX >= rect.x && hit.localX <= rect.x + rect.size && hit.localY >= rect.y && hit.localY <= rect.y + rect.size
   }
 
@@ -3787,8 +3788,8 @@ export class InteractionController {
             return
           }
           const numeric = isNumberRow(row)
-          const stepperZone = this.renderer.getDesignTokens().rowGeometry.stepperZone
-          const direction = g.hit.localX <= stepperZone
+          const stepperZone = this.renderer.widgetRowStepperZone(g.hit.node, row, g.hit.bnode?.fields?.wired[row.valueKey])
+          const direction = stepperZone === 0 ? 0 : g.hit.localX <= stepperZone
             ? -1
             : g.hit.localX >= g.hit.width - stepperZone ? 1 : 0
           if (numeric && row.derivedValue === undefined && !row.ghost && direction !== 0) {

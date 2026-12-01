@@ -342,7 +342,7 @@ describe('ExecutionLogPanel', () => {
     expect(rows[0]!.textContent).toContain('[FEHLER]')
     expect(rows[0]!.textContent).toContain('Title of sampler')
     expect(rows[0]!.textContent).toContain('raw diagnostic Nachricht')
-    expect(root.querySelector('[data-testid="execution-log-node"]')?.getAttribute('title'))
+    expect(root.querySelector('[data-testid="execution-log-node"]')?.getAttribute('data-tooltip-label'))
       .toBe('[Knoten Title of sampler auf Leinwand zeigen]')
     expect(onFocusNode).not.toHaveBeenCalled()
 

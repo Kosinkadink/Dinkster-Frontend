@@ -322,6 +322,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
           {(entry) => {
             const status = useSignal(entry.session.status)
             const remotes = 'presence' in entry ? useSignal(entry.presence.remotes) : () => undefined
+            const selfIdentity = 'presence' in entry ? useSignal(entry.presence.selfIdentity) : () => undefined
             const settingsRevision = useSignal(props.app.settings.changed)
             const [appliedProposals, setAppliedProposals] = createSignal<ReadonlySet<string>>(new Set())
             const [dismissedProposals, setDismissedProposals] = createSignal<ReadonlySet<string>>(new Set())
@@ -380,7 +381,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                   >
                     <li>
                       <span class="collab-swatch" style={{ background: actorColor(props.app.collabActorId) }} />
-                      <code>{actorLabel(props.app.collabActorId)}</code>
+                      <code>{actorLabel(props.app.collabActorId, selfIdentity(), message)}</code>
                       <span class="collab-you">You</span>
                     </li>
                     <For each={[...(remotes()?.values() ?? [])]}>
@@ -388,7 +389,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                         <li data-testid="collab-participant" data-actor-id={remote.actorId}>
                           <span class="collab-swatch" style={{ background: actorColor(remote.actorId) }} />
                           <span class="collab-participant-identity">
-                            <code>{remote.identity?.displayName ?? actorLabel(remote.actorId)}</code>
+                            <code>{actorLabel(remote.actorId, remote.identity, message)}</code>
                             <Show when={remote.activity}>{(activity) => (
                               <span class="collab-participant-identity" data-testid="agent-activity" aria-live="polite">
                                 <small>{message('collab.agentActivity.status', { tool: activity().tool, status: activity().status })}</small>
@@ -428,7 +429,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                             <li class="collab-proposal-card dinkster-list-row" data-testid="collab-proposal" data-proposal-id={proposal.id}>
                               <header>
                                 <span class="collab-proposal-agent">
-                                  <strong>{remote.identity?.displayName ?? actorLabel(remote.actorId)}</strong>
+                                  <strong>{actorLabel(remote.actorId, remote.identity, message)}</strong>
                                   <span class="collab-agent">agent</span>
                                 </span>
                                 <code>{proposal.settingId}</code>

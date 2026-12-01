@@ -9,7 +9,9 @@ import {
   type Accessor,
   type JSX,
 } from 'solid-js'
-import { ChevronRight, Menu, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Menu from 'lucide-solid/icons/menu'
 import components from '@dinkster/branding/components' with { type: 'json' }
 import symbolUrl from '../../../branding/svg/dinkster-symbol-color.svg?url'
 import wordmarkUrl from '../../../branding/svg/dinkster-wordmark-color-dark.svg?url'
