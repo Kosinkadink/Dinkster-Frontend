@@ -13,15 +13,17 @@ export interface MeaningToken {
   readonly border: string
   /** The foreground, faint over the panel: fills a message box so it does not read as an outlined button. */
   readonly fill: string
-  /** A coloured outline button's outline at rest: the foreground at 55%. */
+  /** A coloured button's translucent body over its containing surface. */
+  readonly buttonFill: string
+  /** A quiet coloured line, such as a canvas field or progress mark. */
   readonly restBorder: string
   /** A message's outline: the foreground at 38%. */
   readonly quietBorder: string
   /** A message's fill over the surface behind it: the foreground at 7%. */
   readonly quietBackground: string
-  /** A control outlined in this meaning, under the pointer: the foreground at 12%. */
+  /** A button under the pointer: the foreground at 24%. */
   readonly wash: string
-  /** The same control while pressed: the foreground at 20%. */
+  /** The same button while pressed: the foreground at 32%. */
   readonly washPressed: string
 }
 
@@ -152,6 +154,9 @@ export interface SemanticDesignTokens {
     readonly primaryBg: string
     readonly primaryText: string
     readonly removeText: string
+    readonly neutralBg: string
+    readonly neutralHover: string
+    readonly neutralPressed: string
   }
   readonly shape: {
     readonly small: number
@@ -200,11 +205,12 @@ export const semanticTokensForTheme = (
     background: colors.bg.surface,
     border: foreground,
     fill: mixHex(foreground, colors.bg.surface, DIM_FILL_SHARE),
+    buttonFill: withAlpha(foreground, DIM_FILL_SHARE),
     restBorder: withAlpha(foreground, 0.55),
     quietBorder: withAlpha(foreground, 0.38),
     quietBackground: withAlpha(foreground, 0.07),
-    wash: withAlpha(foreground, 0.12),
-    washPressed: withAlpha(foreground, 0.2),
+    wash: withAlpha(foreground, 0.24),
+    washPressed: withAlpha(foreground, 0.32),
   })
   return deepFreeze({
     space: components.space,
@@ -263,6 +269,9 @@ export const semanticTokensForTheme = (
       ...colors.action,
       removeText:
         theme === 'dark' ? colors.action.primaryText : colors.bg.surface,
+      neutralBg: withAlpha(colors.text.primary, 0.08),
+      neutralHover: withAlpha(colors.text.primary, 0.12),
+      neutralPressed: withAlpha(colors.text.primary, 0.16),
     },
     shape: components.shape,
     interaction: {
@@ -330,6 +339,9 @@ export const semanticCssVariablesForTheme = (
     '--dinkster-action-primary-bg': semanticDesignTokens.action.primaryBg,
     '--dinkster-action-primary-text': semanticDesignTokens.action.primaryText,
     '--dinkster-action-remove-text': semanticDesignTokens.action.removeText,
+    '--dinkster-action-neutral-bg': semanticDesignTokens.action.neutralBg,
+    '--dinkster-action-neutral-hover': semanticDesignTokens.action.neutralHover,
+    '--dinkster-action-neutral-pressed': semanticDesignTokens.action.neutralPressed,
     '--dinkster-border-width': px(components.layout.borderWidth),
     '--dinkster-canvas-attached-max-width': px(CANVAS_ATTACHED_MAX_WIDTH),
     '--dinkster-field-value-padding-start': px(
@@ -425,6 +437,7 @@ export const semanticCssVariablesForTheme = (
       semanticDesignTokens.meaning.accent.background,
     '--dinkster-accent-border': semanticDesignTokens.meaning.accent.border,
     '--dinkster-accent-fill': semanticDesignTokens.meaning.accent.fill,
+    '--dinkster-accent-button-fill': semanticDesignTokens.meaning.accent.buttonFill,
     '--dinkster-accent-rest-border':
       semanticDesignTokens.meaning.accent.restBorder,
     '--dinkster-accent-quiet-border':
@@ -441,6 +454,7 @@ export const semanticCssVariablesForTheme = (
       semanticDesignTokens.meaning.success.background,
     '--dinkster-success-border': semanticDesignTokens.meaning.success.border,
     '--dinkster-success-fill': semanticDesignTokens.meaning.success.fill,
+    '--dinkster-success-button-fill': semanticDesignTokens.meaning.success.buttonFill,
     '--dinkster-success-rest-border':
       semanticDesignTokens.meaning.success.restBorder,
     '--dinkster-success-quiet-border':
@@ -473,6 +487,7 @@ export const semanticCssVariablesForTheme = (
       semanticDesignTokens.meaning.danger.background,
     '--dinkster-danger-border': semanticDesignTokens.meaning.danger.border,
     '--dinkster-danger-fill': semanticDesignTokens.meaning.danger.fill,
+    '--dinkster-danger-button-fill': semanticDesignTokens.meaning.danger.buttonFill,
     '--dinkster-danger-rest-border':
       semanticDesignTokens.meaning.danger.restBorder,
     '--dinkster-danger-quiet-border':

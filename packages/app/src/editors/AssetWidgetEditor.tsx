@@ -729,9 +729,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         event.currentTarget.value = ''
         uploadFiles(files)
       }} />
-    <button type="button" onClick={abortAssetUploadAndClose}>Cancel</button>
+    <ProductButton onClick={abortAssetUploadAndClose}>Cancel</ProductButton>
     <Show when={assetSelection().length > 0 || hasInitialValue}>
-    <button type="button" class="primary" data-testid="asset-apply" disabled={assetUploading()}
+    <ProductButton size="compact" variant="accent" data-testid="asset-apply" disabled={assetUploading()}
       onClick={() => {
         if (!pickerContextCurrent()) { setAssetError(message('widgetEditor.commitRefused')); return }
         const selection = assetSelection()
@@ -744,7 +744,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       <Icon icon={Check} /> {assetSelection().length === 0 ? message('assets.picker.useNone') : assetMulti
         ? `Use ${assetSelection().length} ${assetSelection().length === 1 ? assetVocabulary().singular : assetVocabulary().plural}`
         : `Use ${assetVocabulary().singular}`}
-    </button>
+    </ProductButton>
     </Show>
   </ProductActionFooter>
   const destinationPicker = {

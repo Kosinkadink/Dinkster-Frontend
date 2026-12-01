@@ -744,6 +744,19 @@ function Gallery() {
                   Variant samples only. A real screen has at most one solid main
                   action; removals open a confirmation first.
                 </p>
+                <For each={['Page', 'Panel', 'Raised block', 'Dialog']}>
+                  {(surface) => (
+                    <div class="dinkster-button-surface" data-surface={surface}>
+                      <span>{surface}</span>
+                      <div class="dinkster-actions">
+                        <ProductButton intent="add" onClick={() => complete('Add chosen')}>Add media</ProductButton>
+                        <ProductButton onClick={() => complete('Check chosen')}>Check again</ProductButton>
+                        <ProductButton intent="remove" onClick={() => setDialog(true)}>Remove</ProductButton>
+                        <ProductButton fill="solid" onClick={() => complete('Set up chosen')}>Set up</ProductButton>
+                      </div>
+                    </div>
+                  )}
+                </For>
                 <For each={['add', 'remove', 'neutral'] as ProductRole[]}>
                   {(intent) => {
                     const label = intent[0]!.toUpperCase() + intent.slice(1)
@@ -751,9 +764,9 @@ function Gallery() {
                       <div class="dinkster-actions">
                         <ProductButton
                           intent={intent}
-                          onClick={() => complete(`${label} outline chosen`)}
+                          onClick={() => complete(`${label} dim chosen`)}
                         >
-                          {label} outline
+                          {label} dim
                         </ProductButton>
                         <ProductButton
                           intent={intent}
