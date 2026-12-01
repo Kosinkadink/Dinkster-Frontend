@@ -363,14 +363,14 @@ describe('ASSET widget modal integration', () => {
       depth(false)
       await vi.waitFor(() => expect(root.querySelector('[data-entry="mount:pictures:portraits"]')).not.toBeNull())
       root.querySelector<HTMLElement>('[data-entry="mount:pictures:portraits"]')!.click()
-      await vi.waitFor(() => expect(root.textContent).toContain('pictures/portraits, this folder only'))
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-scope"]')?.textContent).toBe('This folder only'))
       const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
       search.value = 'final'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
       await vi.waitFor(() => expect(root.textContent).toContain('No matching images'))
       depth(true)
       await vi.waitFor(() => expect(root.textContent).toContain('portraits/nested/final.png'))
       expect(search.value).toBe('final')
-      expect(root.textContent).toContain('pictures/portraits, with subfolders')
+      expect(root.querySelector('[data-testid="asset-scope"]')).toBeNull()
       const names = root.querySelector<HTMLInputElement>('[aria-label="File view"] input[value="list"]')!
       names.checked = true; names.dispatchEvent(new Event('change', { bubbles: true }))
       expect(root.querySelector<HTMLElement>('[data-testid="collection-items"]')?.dataset.mode).toBe('list')
