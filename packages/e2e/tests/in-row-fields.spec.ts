@@ -1216,6 +1216,40 @@ test('seed: the mode box sets the after-run mode; new seed fills the field', asy
   await expect.poll(() => value(page, 'seed')).toBe(Number(typed))
 })
 
+test('seed mode controls stay still and accept the first pointer click on either side', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
+  await openSampler(page)
+  for (const place of ['left', 'right'] as const) {
+    await page.evaluate((place) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+      const canvas = document.querySelector('[data-testid=graph-canvas]')!
+      renderer.setViewport({ x: place === 'left' ? canvas.clientWidth - node.x - node.layout.width - 4 : 40, y: 40, scale: 1 })
+    }, place)
+    const seed = await rowPoint(page, 'n1', 'seed')
+    await page.mouse.click(seed.x, seed.y)
+    const side = page.locator('.widget-in-row-field .dinkster-canvas-field-side')
+    await expect(side).toHaveAttribute('data-place', place)
+    const group = page.getByRole('group', { name: 'After each run' })
+    const original = await group.boundingBox()
+    const part = await side.boundingBox()
+    for (const mode of ['fixed', 'increment', 'decrement', 'randomize']) {
+      const button = group.getByRole('button', { name: mode, exact: true })
+      const box = (await button.boundingBox())!
+      // Use the first position seen, not a locator click that can chase a moving target.
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await expect(side.locator('.dinkster-canvas-side-current')).toContainText(`${mode}:`)
+      expect(await group.boundingBox()).toEqual(original)
+      expect(await side.boundingBox()).toEqual(part)
+      await page.mouse.down()
+      await page.mouse.up()
+      await expect(button).toHaveAttribute('aria-pressed', 'true')
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.controllers?.seed)).toBe(mode)
+    }
+    await page.keyboard.press('Escape')
+  }
+})
+
 test('text keeps its suggestion list: first Tab picks, next Tab moves; Escape closes only the list', async ({ page }) => {
   await openSampler(page)
   await page.evaluate(() => {
