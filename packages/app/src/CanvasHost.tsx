@@ -7920,6 +7920,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   const breadcrumbName = (graphId: string): string => {
     const tab = activeTab()
+    if (graphId === tab?.store.doc.root) return tab.title
     return tab?.store.doc.graphs[graphId]?.name?.trim() || message('canvas.path.unnamed')
   }
 

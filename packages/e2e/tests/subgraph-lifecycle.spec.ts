@@ -101,6 +101,7 @@ nativeTest('creates an empty subgraph from universal search and returns through 
   await page.getByTestId('universal-search-input').fill('> Create empty subgraph')
   await page.locator('[data-group="core.commands"] [role="option"]', { hasText: 'Create empty subgraph' }).click()
   await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()
+  await expect(page.getByTestId('graph-breadcrumb').getByRole('button', { name: 'Untitled', exact: true })).toBeVisible()
   await expect(page.getByTestId('graph-breadcrumb').locator('[aria-current="location"]')).toHaveText('New Subgraph')
   await expect(page.getByTestId('graph-breadcrumb').getByRole('button', { name: 'New Subgraph', exact: true })).toHaveCount(0)
   expect(await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)).toBeGreaterThan(1)

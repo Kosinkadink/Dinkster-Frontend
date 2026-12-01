@@ -367,6 +367,7 @@
 }
 .crumb-level[data-current] .crumb:hover { background: transparent; }
 .breadcrumb[data-truncate-current] .crumb-level[data-current] { flex-shrink: 1; }
+.breadcrumb[data-truncate-current] .crumb-level:not([data-current]) { flex: none; }
 .breadcrumb[data-truncate-current] .crumb-level:not([data-current]) .crumb-name { max-width: var(--dinkster-space-16); }
 .crumb-overflow { display: none; flex: none; }
 .breadcrumb[data-collapsed='true'] .crumb-overflow { display: flex; }
