@@ -7,7 +7,7 @@
 import type { TypeExpr } from '@dinkster/core'
 import type { LayoutLine, LayoutRow, MemberGrip, MemberRemoval, PinLayout } from './layout.js'
 import { canvasPaintTokens, defaultTokens, type CanvasDetailLevel } from './tokens.js'
-import { noteLookupRows } from './layout.js'
+import { noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   GROUP_HEADER_HEIGHT,
@@ -452,10 +452,8 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
       if (grip !== undefined) return { kind: 'grip', node, grip }
       for (const row of l.rows) {
         if (row.kind === 'note' && row.lookup?.retry !== undefined) {
-          // Try again is the note's last row.
-          const unit = row.height / noteLookupRows(row.lookup)
-          const ry = node.y + row.y + row.height - unit
-          if (wy >= ry && wy <= ry + unit && wx >= node.x + row.inset && wx <= node.x + row.inset + (row.width ?? l.width - row.inset * 2)) {
+          const retry = noteLookupRetryRect(row, l.width)!
+          if (wy >= node.y + retry.y && wy <= node.y + retry.y + retry.height && wx >= node.x + retry.x && wx <= node.x + retry.x + retry.width) {
             return { kind: 'lookupRetry', node, row }
           }
         }
@@ -495,10 +493,8 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
       if (grip !== undefined) return { kind: 'grip', node, grip }
       for (const row of l.rows) {
         if (row.kind === 'note' && row.lookup?.retry !== undefined) {
-          // Try again is the note's last row.
-          const unit = row.height / noteLookupRows(row.lookup)
-          const ry = node.y + row.y + row.height - unit
-          if (wy >= ry && wy <= ry + unit && wx >= node.x + row.inset && wx <= node.x + row.inset + (row.width ?? l.width - row.inset * 2)) {
+          const retry = noteLookupRetryRect(row, l.width)!
+          if (wy >= node.y + retry.y && wy <= node.y + retry.y + retry.height && wx >= node.x + retry.x && wx <= node.x + retry.x + retry.width) {
             return { kind: 'lookupRetry', node, row }
           }
         }

@@ -692,7 +692,7 @@ function StepGlyph(props: { path: string }) {
 export function CanvasSidePart(props: {
   result?: string
   note?: string
-  problem?: string
+  problem?: JSX.Element
   /** Id of the problem line, so the field can name it as its error. */
   problemId?: string
   children?: JSX.Element

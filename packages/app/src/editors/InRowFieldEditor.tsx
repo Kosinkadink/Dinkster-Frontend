@@ -290,8 +290,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           </CanvasSideLink>
         </span>
       )
-  // While the field is empty: the warning when the default is used, or one
-  // plain line saying why a lookup's answer is not fresh.
+  // While the field is empty, explain a fallback or a lookup's retained answer.
   const automaticWarning = (): string | undefined => automatic?.().state === 'default' && emptied()
     ? message('automaticField.warning', { field: ed.label, value: automaticText()! })
     : undefined
@@ -356,7 +355,13 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
                   onNewSeed={newSeed}
                 />
               )}
-              {noteLine === undefined ? null : <p class="dinkster-canvas-side-note">{noteLine}</p>}
+              {noteLine === undefined ? null : automatic?.().kept === 'stale'
+                ? <CanvasSidePart problem={<>
+                    {noteLine}{' '}
+                    {automatic()?.call === undefined || inRow.retryAutomatic === undefined ? null
+                      : <CanvasSideLink onClick={() => inRow.retryAutomatic!()}>{message('common.tryAgain')}</CanvasSideLink>}
+                  </>} />
+                : <p class="dinkster-canvas-side-note">{noteLine}</p>}
             </>
           ),
         })}

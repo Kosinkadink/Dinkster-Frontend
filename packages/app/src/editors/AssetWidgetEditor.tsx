@@ -705,19 +705,21 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
 
   props.setDismissBlocked(assetUploading)
   props.setRequestClose((finish) => { assetUploadAbort?.abort(); finish() })
-  const renderFooter = (summary?: () => JSX.Element, validFolder: () => boolean = () => true, available: () => boolean = connected) => <ProductActionFooter
+  const renderFooter = (summary?: () => JSX.Element, validFolder: () => boolean = () => true, available: () => boolean = connected, canUpload: () => boolean = available) => <ProductActionFooter
     status={<div class="asset-import-line">
       <Show when={available() && !usesLogicalModelSource()}>
+        <Show when={canUpload()}>
         <ProductTextButton data-testid="asset-upload-trigger" ref={(element) => { assetUploadTrigger = element }}
           label={assetUploading() ? 'Uploading...' : message(nativeImport() || policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}
           disabled={assetUploading() || !validFolder()} onClick={() => assetUploadInput?.click()} />
+        </Show>
         {summary?.()}
         <Show when={nativeImport() === false && policy.label}>{(label) => <span>{message('assets.quickList.limit', { size: label() })}</span>}</Show>
       </Show>
     </div>}>
     <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
       accept={Array.isArray(ed.spec?.options['accept']) ? (ed.spec!.options['accept'] as string[]).join(',') : ''}
-      disabled={assetUploading() || !available() || usesLogicalModelSource() || !validFolder()}
+      disabled={assetUploading() || !available() || !canUpload() || usesLogicalModelSource() || !validFolder()}
       onCancel={() => { setDestination(readUploadDestination(String(uploadBackend.id), project)); restoreAssetUploadFocus() }}
       onChange={(event) => {
         const files = Array.from(event.currentTarget.files ?? [])
