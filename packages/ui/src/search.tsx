@@ -365,27 +365,38 @@ export function ProductSearch(props: {
     })
   })
   /**
-   * The floating preview's top stays level with the top of the results, so
-   * it never moves while the current row changes. It narrows from 320 px to
-   * 240 px as the window narrows, and is hidden, never moved, when 240 px
-   * does not fit beside the list with 8 px clear of the window edge.
+   * Stay level with the results while the preview fits. Height can move it
+   * up or shrink its drawing, but only insufficient width hides it.
    */
   const placeFloating = () => {
     const panel = floating
     if (panel === undefined || list === undefined) return
     const box = root.getBoundingClientRect()
     const results = list.querySelector<HTMLElement>('.dinkster-search-group') ?? list
-    panel.style.top = `${results.getBoundingClientRect().top - box.top}px`
     const gap = parseFloat(getComputedStyle(panel).left) - box.width
     const room = document.documentElement.clientWidth - FLOATING_EDGE_GAP - (box.right + gap)
     panel.style.width = `${Math.min(FLOATING_WIDEST, Math.max(FLOATING_NARROWEST, room))}px`
     panel.dataset['fits'] = String(room >= FLOATING_NARROWEST)
+    const height = document.documentElement.clientHeight - FLOATING_EDGE_GAP * 2
+    const drawing = panel.querySelector<HTMLElement>('.dinkster-search-node-drawing')
+    if (drawing !== null) {
+      const words = panel.getBoundingClientRect().height - drawing.getBoundingClientRect().height
+      drawing.style.maxHeight = `${Math.max(1, Math.floor(height - words))}px`
+    }
+    const top = Math.max(FLOATING_EDGE_GAP, Math.min(
+      results.getBoundingClientRect().top,
+      document.documentElement.clientHeight - FLOATING_EDGE_GAP - panel.getBoundingClientRect().height,
+    ))
+    panel.style.top = `${top - box.top}px`
   }
+  let floatingObserver: ResizeObserver | undefined
   onMount(() => {
     if (props.autofocus) queueMicrotask(() => input.focus())
     if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(placeFloating)
+    floatingObserver = observer
     observer.observe(root)
+    if (floating !== undefined) observer.observe(floating)
     window.addEventListener('resize', placeFloating)
     onCleanup(() => {
       observer.disconnect()
@@ -696,6 +707,7 @@ export function ProductSearch(props: {
         <aside
           ref={(element) => {
             floating = element
+            floatingObserver?.observe(element)
             queueMicrotask(placeFloating)
           }}
           class="dinkster-search-preview"
