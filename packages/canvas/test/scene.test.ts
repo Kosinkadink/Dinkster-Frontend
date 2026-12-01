@@ -2584,12 +2584,12 @@ describe('boundary pseudo-nodes', () => {
     })
   }
 
-  it('shows and anchors the immediate region index only in a drilled region occurrence', () => {
+  it.each(['map', 'repeat'] as const)('shows the immediate round and preserves entered pin names for %s', (kind) => {
     const original = loadDocument(readJson('fixtures/workflows/exec-subgraph.json')).document as WorkflowDocument
     const document = structuredClone(original)
     ;(document.graphs.g0!.nodes as Record<string, unknown>).n0 = {
       ...document.graphs.g0!.nodes.n0!,
-      region: { kind: 'map', elementPorts: ['color'] },
+      region: { kind, elementPorts: ['color'] },
     }
     ;(document as any).occurrenceTopologies = {
       n0: {
@@ -2618,7 +2618,7 @@ describe('boundary pseudo-nodes', () => {
       type: { kind: 'concrete', name: 'INT' },
     })
     expect(drilled.boundaryNodes.find((node) => node.side === 'inputs')!.layout.rows).toContainEqual(expect.objectContaining({
-      output: expect.objectContaining({ portId: '@region:index', label: 'Index', regionIndex: true }),
+      output: expect.objectContaining({ portId: '@region:index', label: 'round', regionIndex: true }),
     }))
     expect(drilled.links).toContainEqual(expect.objectContaining({
       from: { kind: 'boundary', side: 'inputs', item: '@region:index' },
@@ -2636,6 +2636,12 @@ describe('boundary pseudo-nodes', () => {
       occurrence: { owner: { instancePath: [], node: asNodeId('n0') }, plannerAvailable: true },
     })
     expect(ordinary.boundaryNodes.flatMap((node) => node.layout.pins).some((pin) => pin.regionIndex)).toBe(false)
+    if (kind === 'repeat') {
+      const labels = (scene: Scene) => scene.boundaryNodes.flatMap((node) => node.layout.rows
+        .flatMap((row) => row.kind !== 'ports' ? [] : [row.input, row.output]
+          .flatMap((pin) => pin === undefined || pin.regionIndex ? [] : [[node.side, pin.portId, pin.label]])))
+      expect(labels(drilled)).toEqual(labels(ordinary))
+    }
     expect(sceneOf('exec-subgraph').boundaryNodes).toEqual([])
   })
 

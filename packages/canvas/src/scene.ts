@@ -2073,7 +2073,8 @@ export function buildScene(input: BuildSceneInput): Scene {
     const markLabels = new Map<string, string>()
     const slotsOf = (items: readonly BoundaryItem[], side: 'inputs' | 'outputs'): BoundarySlotInfo[] => {
       const defaults = defaultBoundaryLabels(items)
-      const roles = ownerNode?.region === undefined ? undefined : regionBoundaryLabels(items, ownerNode.region, side)
+      const roles = ownerNode?.region === undefined || ownerNode.region.kind === 'repeat'
+        ? undefined : regionBoundaryLabels(items, ownerNode.region, side)
       return items.map((item) => {
         const spec =
           side === 'inputs'
@@ -2108,7 +2109,7 @@ export function buildScene(input: BuildSceneInput): Scene {
 
     const regionIndexSlots: BoundarySlotInfo[] = ownerNode?.region === undefined ? [] : [{
       id: REGION_INDEX_SLOT,
-      label: 'Index',
+      label: 'round',
       type: { kind: 'concrete', name: 'INT' },
       regionIndex: true,
     }]
