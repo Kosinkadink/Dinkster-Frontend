@@ -6,6 +6,7 @@
  * (Dinkster issue #368).
  */
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
 import { ProductLogRow, ProductMiddleText, ProductProgress } from '@dinkster/ui'
@@ -388,6 +389,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
       </div>
       <Show when={!followsTail() && visibleRows().length > 0}>
         <ProductButton
+          icon={ArrowDownToLine}
           type="button"
           variant="secondary"
           size="compact"
