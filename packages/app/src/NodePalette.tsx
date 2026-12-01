@@ -342,7 +342,7 @@ export function NodePalette(props: {
       label={label()} title={label()}
       filter={{ label: message(direction === 'takes' ? 'palette.filter.inputTypes' : 'palette.filter.outputTypes'), placeholder: message('palette.filter.findType') }}
       items={options().map((type) => ({
-          label: `${label()} ${productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))}`,
+          label: message(direction === 'takes' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames)) }),
           accessibleDescription: type,
           labelContent: <ProductSearchTypeLabel label={productSearchTypeName(typeIdDisplayLabel(type, props.typeDisplayNames))} direction={direction} color={typeColor(defaultTokens, type)} shape={typeShape(type)} owner={owners().get(type)} pinAtEnd />,
           checked: selected(type),
@@ -395,7 +395,7 @@ export function NodePalette(props: {
         chips={[
           ...(props.anchor.linkDrop === undefined ? [] : [{
           label: typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames),
-          name: `${message(props.anchor.linkDrop.seeking === 'in' ? 'palette.filter.takes' : 'palette.filter.gives')} ${typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames)}${containsRecord(props.anchor.linkDrop.anchorType) || isRecordId(typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)) || typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames) === typeExprCanonicalLabel(props.anchor.linkDrop.anchorType) ? '' : ` (${typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)})`}`,
+          name: message(props.anchor.linkDrop.seeking === 'in' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: `${typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames)}${containsRecord(props.anchor.linkDrop.anchorType) || isRecordId(typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)) || typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames) === typeExprCanonicalLabel(props.anchor.linkDrop.anchorType) ? '' : ` (${typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)})`}` }),
           direction: props.anchor.linkDrop.seeking === 'in' ? 'takes' as const : 'gives' as const,
           color: presentedType(defaultTokens, props.anchor.linkDrop.anchorType).color,
           shape: cardinalityOf(props.anchor.linkDrop.anchorType) === 'list' ? 'diamond' as const : 'circle' as const,
@@ -403,7 +403,7 @@ export function NodePalette(props: {
           }]),
           ...requirements().map((item) => {
             const label = productSearchTypeName(typeIdDisplayLabel(item.type, props.typeDisplayNames))
-            const name = `${message(item.direction === 'takes' ? 'palette.filter.takes' : 'palette.filter.gives')} ${label}${isRecordId(item.type) || label === item.type ? '' : ` (${item.type})`}`
+            const name = message(item.direction === 'takes' ? 'palette.filter.inputType' : 'palette.filter.outputType', { type: `${label}${isRecordId(item.type) || label === item.type ? '' : ` (${item.type})`}` })
             return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), shape: typeShape(item.type),
               removeLabel: message('palette.filter.removeType', { type: name }),
               onRemove: () => { setRequirements((items) => items.filter((candidate) => candidate !== item)); setCurrent(undefined) } }
