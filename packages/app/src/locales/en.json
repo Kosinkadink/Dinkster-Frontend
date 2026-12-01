@@ -1567,7 +1567,6 @@
   "library.state.savedBoardsUnavailable.title": "Saved Boards unavailable",
   "library.state.savedWorkflowsUnavailable.detail": "Saved workflows require a native Dinkster backend.",
   "library.state.savedWorkflowsUnavailable.title": "Saved workflows unavailable",
-  "mediaInspector.fact.runtimeNode": "Runtime node",
   "outputs.pages.label": "Output image pages",
   "outputs.pages.previous": "Previous output page",
   "outputs.pages.next": "Next output page",

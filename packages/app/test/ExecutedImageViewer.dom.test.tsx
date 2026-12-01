@@ -1,6 +1,6 @@
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExecutedImageViewer, SavedOutputFiles, executionOutputProvenance } from '../src/ExecutedImageViewer.js'
+import { ExecutedImageViewer, executionOutputProvenance } from '../src/ExecutedImageViewer.js'
 import { type ExecutedImage } from '../src/executed-image-inventory.js'
 
 beforeEach(() => {
@@ -28,26 +28,6 @@ const provenance = {
   backendId: 'backend-with-a-complete-identity', backendLabel: 'Removed render backend', backendAvailable: false,
   workflowName: 'Picture', showBackend: false, nodeTitle: () => 'Save image',
 }
-
-describe('SavedOutputFiles', () => {
-  it('shows every written file without ASSET outputs, even when their bytes match', () => {
-    const root = document.createElement('div')
-    document.body.append(root)
-    const files = ['one.png', 'two.png', 'audio.flac'].map((name) => ({
-      nodeId: 'save', digest: `blake3:${'a'.repeat(64)}`, name, size: 12,
-      mediaType: name.endsWith('.png') ? 'image/png' : 'audio/flac', virtualPath: `mounts/renders/${name}`,
-    }))
-    const dispose = render(() => <SavedOutputFiles artifacts={[...files, files[0]!]} images={[]} />, root)
-    expect([...root.querySelectorAll('dl')].map((facts) =>
-      [...facts.querySelectorAll('dd')].map((value) => value.textContent))).toEqual([
-        ['save', 'image/png', 'mounts/renders/one.png'],
-        ['save', 'image/png', 'mounts/renders/two.png'],
-        ['save', 'audio/flac', 'mounts/renders/audio.flac'],
-      ])
-    dispose()
-  })
-
-})
 
 describe('executionOutputProvenance', () => {
   const execution = {

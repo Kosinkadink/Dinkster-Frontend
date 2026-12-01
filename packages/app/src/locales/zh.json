@@ -1585,7 +1585,6 @@
   "library.state.savedBoardsUnavailable.title": "保存的画板不可用",
   "library.state.savedWorkflowsUnavailable.detail": "保存的工作流需要原生Dinkster后端。",
   "library.state.savedWorkflowsUnavailable.title": "保存的工作流不可用",
-  "mediaInspector.fact.runtimeNode": "运行节点",
   "outputs.pages.label": "输出图像分页",
   "outputs.pages.previous": "上一页输出",
   "outputs.pages.next": "下一页输出",
