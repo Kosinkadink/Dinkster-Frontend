@@ -3285,7 +3285,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
-        const outcome = await props.app.dispatchEditTo(tab, commandForScene(renderer.getScene(), invocation), logGestureRefusal)
+        const outcome = await props.app.dispatchEditTo(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
         return outcome
       } finally {

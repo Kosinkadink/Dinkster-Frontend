@@ -45,6 +45,10 @@
 
 import {
   admittedInputType,
+  asNodeId,
+  asPortId,
+  boundaryButtons,
+  boundaryItems,
   canonicalTypeIdOf,
   cardinalityOf,
   catalogTypesCompatible,
@@ -61,6 +65,7 @@ import {
   type IntegerWidgetValue,
   typesCompatible,
   type CommandInvocation,
+  type BoundaryItem,
   type Json,
   type JsonObject,
   type MaterializeFrame,
@@ -70,6 +75,7 @@ import {
   type OccurrenceLinkEndpoint,
   type TypeExpr,
   type WidgetSpec,
+  type WorkflowDocument,
 } from '@dinkster/core'
 import { hitTestBadge, SUBGRAPH_BADGE, type BadgeHit, type BadgeRect, type NodeBadge } from './badges.js'
 import { controllerChipContains } from './controller-chip.js'
@@ -144,7 +150,7 @@ const rowValueCommand = (row: Extract<LayoutRow, { kind: 'widget' }>, graphId: s
   } })
 
 /** Resolve projected scene addresses before commands reach the document store. */
-export function commandForScene(scene: Scene, invocation: CommandInvocation): CommandInvocation {
+export function commandForScene(scene: Scene, invocation: CommandInvocation, document?: WorkflowDocument): CommandInvocation {
   if (!scene.nodes.some((node) => node.source !== undefined)) return invocation
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   const { command, params } = invocation
@@ -152,7 +158,7 @@ export function commandForScene(scene: Scene, invocation: CommandInvocation): Co
   if (command === 'batch' && Array.isArray(params.invocations)) {
     const invocations = params.invocations.flatMap((item) => {
       if (!object(item) || typeof item.command !== 'string') return [item]
-      const routed = commandForScene(scene, item as unknown as CommandInvocation)
+      const routed = commandForScene(scene, item as unknown as CommandInvocation, document)
       return routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
         ? routed.params.invocations : [routed as unknown as Json]
     })
@@ -168,6 +174,68 @@ export function commandForScene(scene: Scene, invocation: CommandInvocation): Co
       return { command, params: { ...params, graphId: from.graphId,
         from: { ...params.from, node: from.nodeId }, to: { ...params.to, node: to.nodeId },
       } }
+    }
+    if (document !== undefined && (from !== undefined || to !== undefined)) {
+      const ancestors = (frameId: string | undefined): string[] => {
+        const ids: string[] = []
+        while (frameId !== undefined) {
+          ids.push(frameId)
+          frameId = sourceOf(frameId)?.frameId
+        }
+        return ids
+      }
+      const fromFrames = ancestors(from?.frameId)
+      const toFrames = ancestors(to?.frameId)
+      const common = fromFrames.find((id) => toFrames.includes(id))
+      const invocations: CommandInvocation[] = []
+      const pending = new Map<string, BoundaryItem[]>()
+      const expose = (endpoint: JsonObject & { node: string }, source: typeof from, frames: string[], side: 'inputs' | 'outputs'): JsonObject => {
+        let end: JsonObject & { node: string } = { ...endpoint, node: source?.nodeId ?? endpoint.node }
+        for (const frameId of frames) {
+          if (frameId === common) break
+          const frame = scene.nodes.find((node) => node.id === frameId)!
+          const graphId = frame.frame!.graphId
+          const graph = document.graphs[graphId]!
+          const items = [...boundaryItems(graph.boundary, side), ...(pending.get(`${graphId}:${side}`) ?? [])]
+          let item = items.find((item) => [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
+            binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
+            binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap))
+          if (item === undefined || item.wireHidden === true) {
+            let id = item?.id
+            if (id === undefined) {
+              const base = String(end.port ?? end.tap).replaceAll('.', '_')
+              const taken = [...boundaryItems(graph.boundary, 'inputs'), ...boundaryItems(graph.boundary, 'outputs'),
+                ...(pending.get(`${graphId}:inputs`) ?? []), ...(pending.get(`${graphId}:outputs`) ?? []), ...boundaryButtons(graph.boundary)]
+              id = base
+              for (let suffix = 2; taken.some((entry) => entry.id === id); suffix++) id = `${base}_${suffix}`
+            }
+            if (side === 'inputs') {
+              for (const link of Object.values(graph.links)) {
+                if ('node' in link.to && link.to.node === end.node && 'port' in link.to && link.to.port === end.port)
+                  invocations.push({ command: 'link.disconnect', params: { graphId, linkId: link.id } })
+              }
+              if (Object.values(graph.nets).some((net) => net.sinks.some((sink) => sink.node === end.node && sink.port === end.port)))
+                invocations.push({ command: 'net.disconnectInput', params: { graphId, to: end } })
+            }
+            invocations.push({ command: 'boundary.addItem', params: { graphId, side, ...end,
+              ...(item?.wireHidden === true ? {} : { itemId: id }),
+            } })
+            if (item === undefined) {
+              item = { id: asPortId(id), binds: typeof end.tap === 'string'
+                ? { kind: 'widgetTap', node: asNodeId(end.node), tap: asPortId(end.tap) }
+                : { kind: 'port', node: asNodeId(end.node), port: asPortId(String(end.port)) } }
+              pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []), item])
+            }
+          }
+          end = { node: frame.source?.nodeId ?? frame.id, port: item.id }
+        }
+        return end
+      }
+      const fromEnd = expose({ ...params.from, node: params.from.node }, from, fromFrames, 'outputs')
+      const toEnd = expose({ ...params.to, node: params.to.node }, to, toFrames, 'inputs')
+      const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
+      invocations.push({ command, params: { ...params, graphId, from: fromEnd, to: toEnd } })
+      return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
     }
   }
   if (typeof params.nodeId === 'string') {

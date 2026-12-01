@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  asNodeId, compile, coreCommandRegistry, deriveBoundarySchema, documentResolver, DocumentStore, loadDocument, occurrenceDynamicView,
+  asNodeId, asPortId, compile, coreCommandRegistry, deriveBoundarySchema, documentResolver, DocumentStore, loadDocument, occurrenceDynamicView,
   parseDinksterSchema, type DinksterWireSchema,
   type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument,
   boundaryOf,
@@ -545,6 +545,92 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(Object.keys(store.doc.graphs.root!.nodes)).toEqual(['first', 'second'])
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
+})
+
+it('connects through nested frame edges atomically and reuses their boundary pins', () => {
+  const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-crossing', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+      frame: { id: 'frame', type: '#body', values: {} },
+      source: { id: 'source', type: 'Amount', values: {} }, sink: { id: 'sink', type: 'Amount', values: {} },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+      nodes: { nested: { id: 'nested', type: '#leaf', values: {} } } },
+    leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+      nodes: { inner: { id: 'inner', type: 'Amount', values: {} } } },
+  }, view: { graphs: {
+    root: { nodes: { frame: { position: { x: 400, y: 100 }, frame: { open: true } },
+      source: { position: { x: -100, y: 100 } }, sink: { position: { x: 1400, y: 100 } } } },
+    body: { nodes: { nested: { position: { x: 50, y: 40 }, frame: { open: true } } } },
+    leaf: { nodes: { inner: { position: { x: 40, y: 35 } } } },
+  } } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const harness = interactionHarness(scene(), { dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)) })
+  const inner = scene().nodes.find((node) => node.source?.nodeId === 'inner')!
+  const source = scene().nodes.find((node) => node.id === 'source')!
+  const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+  const input = inner.layout.pins.find((pin) => pin.direction === 'in')!
+  harness.fire('pointerdown', source.x + source.layout.width, source.y + output.y)
+  harness.fire('pointermove', inner.x, inner.y + input.y)
+  harness.fire('pointerup', inner.x, inner.y + input.y)
+  expect(store.doc.graphs.leaf!.boundary?.body).toEqual([
+    { kind: 'input', id: 'amount', binds: { kind: 'port', node: 'inner', port: 'amount' } },
+  ])
+  expect(store.doc.graphs.body!.boundary?.body).toEqual([
+    { kind: 'input', id: 'amount', binds: { kind: 'port', node: 'nested', port: 'amount' } },
+  ])
+  expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+    { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'amount' } },
+  ])
+  expect(store.doc.graphs.leaf!.links).toEqual({})
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.leaf!.boundary).toBeUndefined()
+  expect(store.doc.graphs.body!.boundary).toBeUndefined()
+  expect(store.doc.graphs.root!.links).toEqual({})
+  expect(store.redo()).toBe(true)
+  const connect = (from: string, to: string, port = 'amount') => store.dispatch(commandForScene(scene(), {
+    command: 'link.connect', params: { graphId: 'root', from: { node: from, port: 'out' }, to: { node: to, port } },
+  }, store.doc))
+  expect(connect('source', inner.id).ok).toBe(true)
+  expect(store.doc.graphs.leaf!.boundary?.body).toHaveLength(1)
+  expect(store.doc.graphs.body!.boundary?.body).toHaveLength(1)
+  expect(connect(inner.id, 'sink').ok).toBe(true)
+  expect(store.doc.graphs.leaf!.boundary?.body).toHaveLength(2)
+  expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toContainEqual(
+    { from: { node: 'frame', port: 'out' }, to: { node: 'sink', port: 'amount' } },
+  )
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.leaf!.boundary?.body).toHaveLength(1)
+  const before = store.doc
+  expect(connect(inner.id, 'missing').ok).toBe(false)
+  expect(store.doc).toBe(before)
+  const hidden = new DocumentStore({ ...document, graphs: { ...document.graphs,
+    leaf: { ...document.graphs.leaf!, boundary: { body: [{ kind: 'input', id: 'shown',
+      binds: { kind: 'port', node: asNodeId('inner'), port: asPortId('amount') }, promoted: true, wireHidden: true }] } },
+  } }, coreCommandRegistry())
+  expect(hidden.dispatch(commandForScene(scene(), { command: 'link.connect', params: {
+    graphId: 'root', from: { node: 'source', port: 'out' }, to: { node: inner.id, port: 'amount' },
+  } }, hidden.doc)).ok).toBe(true)
+  expect(hidden.doc.graphs.leaf!.boundary?.body).toEqual([{ kind: 'input', id: 'shown',
+    binds: { kind: 'port', node: 'inner', port: 'amount' }, promoted: true }])
+  expect(hidden.undo()).toBe(true)
+  expect(hidden.doc.graphs.leaf!.boundary?.body[0]).toHaveProperty('wireHidden', true)
+  const driven = new DocumentStore(loadDocument({ ...document, graphs: { ...document.graphs,
+    leaf: { ...document.graphs.leaf!, nodes: { ...document.graphs.leaf!.nodes,
+      old: { id: 'old', type: 'Amount', values: {} } },
+      links: { oldWire: { id: 'oldWire', from: { node: 'old', port: 'out' }, to: { node: 'inner', port: 'amount' } } } },
+  } }).document!, coreCommandRegistry())
+  expect(driven.dispatch(commandForScene(scene(), { command: 'link.connect', params: {
+    graphId: 'root', from: { node: 'source', port: 'out' }, to: { node: inner.id, port: 'amount' },
+  } }, driven.doc)).ok).toBe(true)
+  expect(driven.doc.graphs.leaf!.links).toEqual({})
+  expect(driven.undo()).toBe(true)
+  expect(driven.doc.graphs.leaf!.links.oldWire?.from).toEqual({ node: 'old', port: 'out' })
+  expect(driven.doc.graphs.leaf!.boundary).toBeUndefined()
 })
 
 describe('node resize geometry', () => {
