@@ -22,7 +22,7 @@ export function ResourceLimits(props: {
   const changed = () => Object.keys(draft()).filter((category) => JSON.stringify(draft()[category]) !== JSON.stringify(props.settings.settings[category]?.value))
   const change = (category: string, value: unknown) => { setDraft((current) => ({ ...current, [category]: value })); setError('') }
   const budgets = () => (value('memory-budgets') ?? {}) as Record<string, unknown>
-  const otherDevices = createMemo(() => Object.keys(budgets()).filter((id) => !props.devices.some((device) => device.id === id)))
+  const otherDevices = createMemo<string[]>((previous) => [...new Set([...previous, ...Object.keys(budgets())])].filter((id) => !props.devices.some((device) => device.id === id)), [])
   const budget = (id: string, value: unknown) => {
     const next = { ...budgets() }
     if (value === undefined) delete next[id]
@@ -50,7 +50,7 @@ export function ResourceLimits(props: {
   }
   const number = (label: () => string, current: () => number, onChange: (value: number) => void) =>
     <CanvasEditorNumber label={label()} value={current()} min={0} step={64 * 1024 ** 2} draggable
-      format={(value) => value === undefined ? '' : formatByteSize(value)} parse={parseByteSize} onChange={onChange} />
+      format={(value, editing) => value === undefined ? '' : editing ? `${value} B` : formatByteSize(value)} parse={parseByteSize} onChange={onChange} />
   return <div class="dinkster-resource-limits" aria-busy={pending()} inert={pending() || props.stale}>
     <Show when={error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
     <Show when={props.settings.settings['aimdo-policy']}>
@@ -59,11 +59,12 @@ export function ResourceLimits(props: {
       </Show>
     </Show>
     <Show when={props.settings.settings['memory-budgets']}>
-      <For each={props.devices}>{(device) => {
-        const label = () => props.devices.length > 1 ? message('resources.cardLimit', { name: device.label }).toLowerCase() : message('resources.memoryLimit').toLowerCase()
-        const current = () => typeof budgets()[device.id] === 'number' ? budgets()[device.id] as number : device.value
+      <For each={props.devices.map((device) => device.id)}>{(id) => {
+        const device = () => props.devices.find((device) => device.id === id)!
+        const label = () => props.devices.length > 1 ? message('resources.cardLimit', { name: device().label }).toLowerCase() : message('resources.memoryLimit').toLowerCase()
+        const current = () => typeof budgets()[id] === 'number' ? budgets()[id] as number : device().value
         return <Show when={editable('memory-budgets')} fallback={<ProductFacts label={label()} items={[{ label: label(), value: formatByteSize(current()) }]} />}>
-          {number(label, current, (value) => budget(device.id, value))}
+          {number(label, current, (value) => budget(id, value))}
         </Show>
       }}</For>
       <For each={otherDevices()}>{(id) => <ProductField label={id === 'ram' ? message('resources.systemMemory').toLowerCase() : id === 'disk' ? message('resources.disk').toLowerCase() : id}>{(attributes) =>

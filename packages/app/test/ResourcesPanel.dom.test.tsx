@@ -21,6 +21,49 @@ const payload: MemoryStatus = {
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks() })
 
+it('stages typed limits until Apply, resets without writing and keeps a rejected edit retryable', async () => {
+  const section = (value: unknown) => ({ value, writable: true, source: 'persisted', mutability: 'on-worker-restart', persistence: { available: true, persisted: true } })
+  const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => section(value))
+  const connection = {
+    status: coreSignal<ConnectionStatus>('connected'), fetchMemoryStatus: async () => payload,
+    onMemoryStatus: () => () => {},
+    fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': section(123456789) } }),
+    updateRuntimeSetting,
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
+  await flush()
+  const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === text)
+  const edit = async (value: string) => {
+    root.querySelector<HTMLButtonElement>('[aria-label^="always keep free:"]')!.click()
+    await flush()
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="always keep free"]')!
+    expect(input.value).toBe('123456789 B')
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await flush()
+  }
+  expect(button('Apply')).toBeUndefined()
+  await edit('768 MB')
+  expect(updateRuntimeSetting).not.toHaveBeenCalled()
+  expect(button('Apply')).toBeDefined()
+  expect(root.textContent).not.toContain('Applies the next time the engine starts.')
+  button('Reset')!.click(); await flush()
+  expect(button('Apply')).toBeUndefined()
+  expect(updateRuntimeSetting).not.toHaveBeenCalled()
+  await edit('768 MB')
+  updateRuntimeSetting.mockRejectedValueOnce(new Error('Save refused.'))
+  button('Apply')!.click(); await flush()
+  expect(button('Apply')).toBeDefined()
+  expect(root.textContent).not.toContain('Applies the next time the engine starts.')
+  button('Apply')!.click(); await flush()
+  expect(updateRuntimeSetting).toHaveBeenLastCalledWith('memory-headroom', 805306368)
+  expect(button('Apply')).toBeUndefined()
+  expect(root.textContent).toContain('Applies the next time the engine starts.')
+  unmount()
+})
+
 it('rejects a base response superseded by push and details invalidated by closing', async () => {
   const status = coreSignal<ConnectionStatus>('connected')
   let push: ((next: MemoryStatus) => void) | undefined

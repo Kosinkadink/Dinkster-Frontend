@@ -427,7 +427,7 @@ export function CanvasEditorNumber(props: {
   step?: number
   /** Digits after the point the value shows. */
   precision?: number
-  format?: (value: number | undefined) => string
+  format?: (value: number | undefined, editing: boolean) => string
   parse?: (text: string) => number | undefined
   draggable?: boolean
   onChange?: (value: number) => void
@@ -436,7 +436,7 @@ export function CanvasEditorNumber(props: {
   const [text, setText] = createSignal('')
   const [width, setWidth] = createSignal(0)
   let slot!: HTMLDivElement
-  const format = (value: number | undefined) => props.format ? props.format(value) : value === undefined ? '' : value.toFixed(props.precision ?? 0)
+  const format = (value: number | undefined, editing = false) => props.format ? props.format(value, editing) : value === undefined ? '' : value.toFixed(props.precision ?? 0)
   const parse = (text: string) => props.parse ? props.parse(text) : Number(text)
   const clamp = (value: number) => Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, value))
   const store = (value: number) => {
@@ -449,13 +449,13 @@ export function CanvasEditorNumber(props: {
   }
   // While open, a step changes the typed text; Enter or leaving stores it.
   const stepText = (direction: -1 | 1, fast: boolean) => {
-    const next = stepped(Number(text()), direction, fast)
-    if (Number.isFinite(next)) setText(format(next))
+    const next = stepped(parse(text()) ?? props.value ?? 0, direction, fast)
+    if (Number.isFinite(next)) setText(format(next, true))
   }
   const begin = () => {
     // The open field is the row's field grown by one pixel on every side.
     setWidth(slot.offsetWidth + 2)
-    setText(format(props.value))
+    setText(format(props.value, true))
     setOpen(true)
   }
   return (
