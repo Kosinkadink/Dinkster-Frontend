@@ -518,6 +518,37 @@ it('edits and moves shared inner nodes through their frame without moving the bo
     { from: { node: 'inner', port: 'out' }, to: { node: 'target', port: 'amount' } },
   ])
   expect(store.doc.graphs.root!.links).toEqual({})
+  const bodyLink = scene().links.find((link) => link.source?.graphId === 'body' && !link.boundary)!
+  const insertion = { x: child.x + 285, y: child.y + 85 }
+  expect(store.dispatch(commandForScene(scene(), { command: 'reroute.insert', params: {
+    graphId: 'root', linkId: bodyLink.id, position: insertion,
+  } })).ok).toBe(true)
+  const rerouteId = Object.keys(store.doc.graphs.body!.reroutes)[0]!
+  expect(store.doc.view.graphs.body!.reroutes![rerouteId]!.position).toEqual({ x: 330, y: 115 })
+  harness.replaceScene(scene())
+  const dot = harness.renderer.getScene().reroutes.find((item) => item.source?.id === rerouteId)!
+  harness.fire('pointerdown', dot.x, dot.y)
+  harness.fire('pointermove', dot.x + 43, dot.y + 19)
+  harness.fire('pointerup', dot.x + 43, dot.y + 19)
+  expect(store.doc.view.graphs.body!.reroutes![rerouteId]!.position).toEqual({ x: 373, y: 134 })
+  expect(store.undo()).toBe(true)
+  const downstream = scene().links.find((link) => link.to.kind === 'port' && link.to.node === target.id)!
+  expect(store.dispatch(commandForScene(scene(), { command: 'link.disconnect', params: {
+    graphId: 'root', linkId: downstream.id,
+  } })).ok).toBe(true)
+  expect(Object.keys(store.doc.graphs.body!.links)).toHaveLength(1)
+  expect(store.undo()).toBe(true)
+  expect(store.dispatch(commandForScene(scene(), { command: 'graph.deleteItems', params: {
+    graphId: 'root', nodeIds: ['second'], linkIds: [downstream.id], rerouteIds: [dot.id], netSinks: [],
+  } })).ok).toBe(true)
+  expect(store.doc.graphs.root!.nodes.second).toBeUndefined()
+  expect(store.doc.graphs.body!.reroutes).toEqual({})
+  expect(store.doc.graphs.body!.links).toEqual({})
+  expect(store.doc.graphs.body!.nodes.inner).toBeDefined()
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.root!.nodes.second).toBeDefined()
+  expect(Object.keys(store.doc.graphs.body!.links)).toHaveLength(2)
+  expect(store.undo()).toBe(true)
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs.body!.links).toEqual({})
   harness.replaceScene(scene())

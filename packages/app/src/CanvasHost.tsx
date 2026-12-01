@@ -4905,7 +4905,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         y: Math.round(p.worldY - (frame?.frame?.offsetY ?? 0)) }
       if (entry.type === '__dinkster.reroute') {
         if (p.splice) {
-          props.app.dispatchTo(tab, { command: 'reroute.insert', params: { graphId, linkId: p.splice.linkId, position: p.splice.position } })
+          void dispatchGesture(tab, { command: 'reroute.insert', params: { graphId, linkId: p.splice.linkId, position: p.splice.position } })
         } else if (p.linkDrop) {
           const expectedId = tab.store.predictedRerouteId(graphId)
           if (!expectedId) return
@@ -8990,7 +8990,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <ProductButton variant="ghost" size="compact" type="button" onClick={() => {
                 const tab = activeTab()
                 setLinkDoubleClickMenu(undefined)
-                if (tab) props.app.dispatchTo(tab, { command: 'reroute.insert', params: { graphId: currentGraphId(tab), linkId: linkMenu.context.linkId, position: linkMenu.context.position } })
+                if (tab) void dispatchGesture(tab, { command: 'reroute.insert', params: { graphId: currentGraphId(tab), linkId: linkMenu.context.linkId, position: linkMenu.context.position } })
               }}>Add reroute</ProductButton>
               <ProductButton variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)

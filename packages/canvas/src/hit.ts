@@ -419,6 +419,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
   const stub = hitTestNetStub(scene, wx, wy)
   if (stub) return { kind: 'netStub', stub }
 
+  let frameBody: SceneNode | undefined
   for (let i = scene.nodes.length - 1; i >= 0; i--) {
     const node = scene.nodes[i]!
     const l = node.layout
@@ -527,7 +528,8 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
         }
       }
     }
-    return { kind: 'body', node }
+    if (node.frame !== undefined) frameBody ??= node
+    else return { kind: 'body', node }
   }
 
   // Reroute dots sit ON the noodles, so they win against the links they join.
@@ -561,6 +563,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
   const group = hitTestGroup(scene, wx, wy, opts?.scale, contentDetail)
   if (group) return group
 
+  if (frameBody !== undefined) return { kind: 'body', node: frameBody }
   return { kind: 'empty' }
 }
 

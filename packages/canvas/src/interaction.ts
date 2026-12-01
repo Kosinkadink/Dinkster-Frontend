@@ -156,7 +156,8 @@ export function commandForScene(
   document?: WorkflowDocument,
   addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
 ): CommandInvocation {
-  if (addedSources.size === 0 && !scene.nodes.some((node) => node.source !== undefined)) return invocation
+  if (addedSources.size === 0 && !scene.nodes.some((node) => node.source !== undefined) &&
+    !scene.reroutes.some((item) => item.source !== undefined) && !scene.links.some((item) => item.source !== undefined)) return invocation
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   const { command, params } = invocation
   if (!object(params)) return invocation
@@ -171,6 +172,48 @@ export function commandForScene(
   }
   if (params.graphId !== scene.graphId) return invocation
   const sourceOf = (id: string) => addedSources.get(id) ?? scene.nodes.find((node) => node.id === id)?.source
+  if ((command === 'link.disconnect' || command === 'reroute.insert') && typeof params.linkId === 'string') {
+    const source = scene.links.find((link) => link.id === params.linkId)?.source
+    if (source !== undefined) {
+      const position = params.position
+      return { command, params: { ...params, graphId: source.graphId, linkId: source.id,
+        ...(object(position) && typeof position.x === 'number' && typeof position.y === 'number'
+          ? { position: { x: position.x - source.offsetX, y: position.y - source.offsetY } } : {}),
+      } }
+    }
+  }
+  if (command === 'graph.deleteItems') {
+    const graphs = new Map<string, JsonObject>()
+    const group = (graphId: string): JsonObject => {
+      let items = graphs.get(graphId)
+      if (items === undefined) {
+        items = { ...params, graphId, nodeIds: [], linkIds: [], rerouteIds: [], netSinks: [] }
+        graphs.set(graphId, items)
+      }
+      return items
+    }
+    for (const key of ['nodeIds', 'linkIds', 'rerouteIds'] as const) {
+      const ids = params[key]
+      if (!Array.isArray(ids)) continue
+      for (const id of ids) {
+        if (typeof id !== 'string') continue
+        const source = key === 'nodeIds' ? sourceOf(id) : key === 'linkIds'
+          ? scene.links.find((item) => item.id === id)?.source
+          : scene.reroutes.find((item) => item.id === id)?.source
+        const localId = source === undefined ? id : 'nodeId' in source ? source.nodeId : source.id
+        const items = group(source?.graphId ?? scene.graphId)[key] as Json[]
+        if (!items.includes(localId)) items.push(localId)
+      }
+    }
+    if (Array.isArray(params.netSinks)) for (const sink of params.netSinks) {
+      if (!object(sink) || typeof sink.node !== 'string') continue
+      const source = sourceOf(sink.node)
+      const sinks = group(source?.graphId ?? scene.graphId).netSinks as Json[]
+      sinks.push({ ...sink, node: source?.nodeId ?? sink.node })
+    }
+    const invocations = [...graphs.values()].map((params) => ({ command, params }))
+    return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
+  }
   if (command === 'link.connect' && object(params.from) && object(params.to) &&
     typeof params.from.node === 'string' && typeof params.to.node === 'string') {
     const from = sourceOf(params.from.node)
@@ -262,22 +305,18 @@ export function commandForScene(
       nodes.add(source?.nodeId ?? id)
       graphs.set(graphId, nodes)
     }
-    if (command === 'graph.deleteItems' && !graphs.has(scene.graphId) &&
-      ['linkIds', 'rerouteIds', 'netSinks'].some((key) => Array.isArray(params[key]) && params[key].length > 0))
-      graphs.set(scene.graphId, new Set())
     const invocations = [...graphs].map(([graphId, nodes]) => ({ command, params: {
-      ...params, ...(command === 'graph.deleteItems' && graphId !== scene.graphId ? { linkIds: [], rerouteIds: [], netSinks: [] } : {}),
-      graphId, nodeIds: [...nodes],
+      ...params, graphId, nodeIds: [...nodes],
     } }))
     return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
   }
-  if (command === 'node.move' && object(params.positions)) {
+  if ((command === 'node.move' || command === 'reroute.move') && object(params.positions)) {
     const positions = params.positions
     const graphs = new Map<string, Record<string, Json>>()
     for (const [id, position] of Object.entries(positions)) {
       if (!object(position) || typeof position.x !== 'number' || typeof position.y !== 'number') continue
-      const source = sourceOf(id)
-      let parent = source?.frameId
+      const source = command === 'node.move' ? sourceOf(id) : scene.reroutes.find((item) => item.id === id)?.source
+      let parent = source !== undefined && 'frameId' in source ? source.frameId : undefined
       let carried = false
       while (parent !== undefined) {
         if (Object.hasOwn(positions, parent)) { carried = true; break }
@@ -286,7 +325,8 @@ export function commandForScene(
       if (carried) continue
       const graphId = source?.graphId ?? scene.graphId
       const group = graphs.get(graphId) ?? {}
-      group[source?.nodeId ?? id] = { x: position.x - (source?.offsetX ?? 0), y: position.y - (source?.offsetY ?? 0) }
+      const localId = source === undefined ? id : 'nodeId' in source ? source.nodeId : source.id
+      group[localId] = { x: position.x - (source?.offsetX ?? 0), y: position.y - (source?.offsetY ?? 0) }
       graphs.set(graphId, group)
     }
     const invocations = [...graphs].map(([graphId, positions]) => ({ command, params: { ...params, graphId, positions } }))

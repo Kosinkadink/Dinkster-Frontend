@@ -402,6 +402,7 @@ export const sceneEndId = (end: SceneLinkEnd): string =>
 
 export interface SceneLink {
   readonly id: string
+  readonly source?: { readonly graphId: string; readonly id: string; readonly offsetX: number; readonly offsetY: number }
   readonly from: SceneLinkEnd
   readonly to: SceneLinkEnd
   /** Absolute endpoint coordinates (source pin -> target pin). */
@@ -489,6 +490,7 @@ export interface OccurrenceMutationPlanner {
  */
 export interface SceneReroute {
   readonly id: string
+  readonly source?: { readonly graphId: string; readonly id: string; readonly offsetX: number; readonly offsetY: number }
   /** Center, world coords. */
   readonly x: number
   readonly y: number
@@ -2485,13 +2487,18 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       const fromPin = from.kind === 'boundary' ? frame.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === from.item) : undefined
       const toPin = to.kind === 'boundary' ? frame.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === to.item) : undefined
       links.push({ ...link, id: scopedId('link', link.id), from: scopedEnd(link.from), to: scopedEnd(link.to),
+        source: { graphId: link.source?.graphId ?? graphId, id: link.source?.id ?? link.id,
+          offsetX: (link.source?.offsetX ?? 0) + offsetX, offsetY: (link.source?.offsetY ?? 0) + offsetY },
         x1: fromPin ? frame.x : link.x1 + offsetX,
         y1: fromPin ? frame.y + fromPin.y : link.y1 + offsetY,
         x2: toPin ? frame.x + width : link.x2 + offsetX,
         y2: toPin ? frame.y + toPin.y : link.y2 + offsetY,
       })
     }
-    reroutes.push(...body.reroutes.map((r) => ({ ...r, id: scopedId('reroute', r.id), x: r.x + offsetX, y: r.y + offsetY })))
+    reroutes.push(...body.reroutes.map((r) => ({ ...r, id: scopedId('reroute', r.id), x: r.x + offsetX, y: r.y + offsetY,
+      source: { graphId: r.source?.graphId ?? graphId, id: r.source?.id ?? r.id,
+        offsetX: (r.source?.offsetX ?? 0) + offsetX, offsetY: (r.source?.offsetY ?? 0) + offsetY },
+    })))
     groups.push(...body.groups.map((g) => ({ ...g, id: scopedId('group', g.id), x: g.x + offsetX, y: g.y + offsetY })))
     netStubs.push(...body.netStubs.map((stub) => ({ ...stub, id: scopedId('netView', stub.id),
       nodeId: scopedId('node', stub.nodeId), pinX: stub.pinX + offsetX, pinY: stub.pinY + offsetY,
