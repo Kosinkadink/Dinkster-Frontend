@@ -266,6 +266,58 @@ test('rename via the group menu prompt', async ({ page }) => {
   expect((await groupsInDoc(page))[id]!.title).toBe('Loaders')
 })
 
+test('edits a nested frame group through its menu without changing the parent group', async ({ page }) => {
+  const diagnostics = await page.evaluate(() => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'inline-group-menu', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] },
+        nodes: { nested: { id: 'nested', type: '#leaf', values: {} } } },
+      leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {}, boundary: { body: [] } },
+    }, view: { graphs: {
+      root: { nodes: { first: { position: { x: 100, y: 150 }, frame: { open: true } },
+        second: { position: { x: 800, y: 150 }, frame: { open: true } } },
+        groups: { work: { id: 'work', title: 'Parent', bounds: { x: 50, y: 700, width: 300, height: 100 } } } },
+      body: { nodes: { nested: { position: { x: 30, y: 40 }, frame: { open: true } } } },
+      leaf: { nodes: {}, groups: { work: { id: 'work', title: 'Work', bounds: { x: 20, y: 20, width: 300, height: 200 } } } },
+    } },
+  }, 'Nested group menus'))
+  expect(diagnostics).toEqual([])
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  const openGroupMenu = async () => {
+    const point = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const group = renderer.getScene().groups.find(group => group.source?.graphId === 'leaf')!
+      const viewport = renderer.getViewport()
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: rect.left + viewport.x + (group.x + 40) * viewport.scale,
+        y: rect.top + viewport.y + (group.y + 12) * viewport.scale }
+    })
+    await page.mouse.click(point.x, point.y, { button: 'right' })
+  }
+  const documentState = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  const before = await documentState()
+  await openGroupMenu()
+  await page.locator('[data-item-id="core.group.rename"]').click()
+  await page.getByTestId('group-prompt-input').fill('Loaders')
+  await page.keyboard.press('Enter')
+  expect((await documentState()).view.graphs.leaf!.groups!.work!.title).toBe('Loaders')
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.filter(group => group.title === 'Loaders').length)).toBe(2)
+  await openGroupMenu()
+  await page.locator('[data-item-id="core.group.color"]').hover()
+  await page.locator('[data-item-id="core.group.color.blue"]').click()
+  expect((await documentState()).view.graphs.leaf!.groups!.work!.color).toBe('#355c7d')
+  await openGroupMenu()
+  await page.locator('[data-item-id="core.group.delete"]').click()
+  const deleted = await documentState()
+  expect(deleted.view.graphs.leaf!.groups!.work).toBeUndefined()
+  expect(deleted.view.graphs.root!.groups).toEqual(before.view.graphs.root!.groups)
+  expect(deleted.graphs).toEqual(before.graphs)
+  await page.keyboard.press('Control+z')
+  expect((await documentState()).view.graphs.leaf!.groups!.work).toMatchObject({ title: 'Loaders', color: '#355c7d' })
+})
+
 test('color preset and delete via the group menu; undo restores the colored group', async ({ page }) => {
   const id = await groupAroundN0(page)
   const header = await groupPoint(page, id, 'header')

@@ -2462,6 +2462,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   interface GroupPromptState {
     readonly x: number
     readonly y: number
+    readonly tab: Tab
+    readonly graphId: string
     readonly groupId: string
     readonly initial: string
   }
@@ -2470,12 +2472,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const groupPromptCommit = (title: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = groupPrompt()
     const tab = activeTab()
-    if (!p || !tab || isReadOnlyTab(tab)) return
+    if (!p || !tab || tab !== p.tab || isReadOnlyTab(tab)) return
     const trimmed = title.trim()
     if (trimmed.length === 0) return
     return props.app.dispatchTo(tab, {
       command: 'view.setGroupTitle',
-      params: { graphId: currentGraphId(tab), groupId: p.groupId, title: trimmed },
+      params: { graphId: p.graphId, groupId: p.groupId, title: trimmed },
     })
   }
 
@@ -3487,8 +3489,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const menuScene = renderer.getScene()
       const targetSceneNode = 'nodeId' in target ? menuScene.nodes.find((node) => node.id === target.nodeId) : undefined
       const source = targetSceneNode?.source
-      const editGraphId = source?.graphId ?? currentGraphId(tab)
-      const editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId } : target
+      const groupSource = target.kind === 'group' ? menuScene.groups.find((group) => group.id === target.groupId)?.source : undefined
+      const editGraphId = source?.graphId ?? groupSource?.graphId ?? currentGraphId(tab)
+      const editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId }
+        : groupSource !== undefined && target.kind === 'group' ? { ...target, groupId: groupSource.id } : target
       // Schema display name of a node target: menu items (Reset Name) need it
       // to distinguish a real rename from an equal-to-original title.
       const targetNode = editTarget.kind === 'node'
@@ -4785,9 +4789,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? (params as JsonObject)['groupId']
             : undefined
         if (!tab || typeof groupId !== 'string') return
-        const group = tab.store.doc.view.graphs[currentGraphId(tab)]?.groups?.[groupId]
+        const group = tab.store.doc.view.graphs[m.editGraphId]?.groups?.[groupId]
         if (!group) return
-        setGroupPrompt({ x: m.x, y: m.y, groupId, initial: group.title })
+        setGroupPrompt({ x: m.x, y: m.y, tab, graphId: m.editGraphId, groupId, initial: group.title })
       },
       renameNode: (params, m) => {
         if (refuseFrozenEdit()) return
