@@ -8,6 +8,7 @@ import {
   canvasListLayout,
   canvasListBox,
   type CanvasListAction,
+  type CanvasListLayout,
   type CanvasListOption,
   type CanvasListStatus,
 } from '@dinkster/ui'
@@ -495,6 +496,10 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const [headingSize, setHeadingSize] = createSignal({ width: 0, height: 0 }, {
     equals: (a, b) => a.width === b.width && a.height === b.height,
   })
+  const [opening, setOpening] = createSignal<{
+    layout: CanvasListLayout
+    heading: { width: number; height: number }
+  }>()
   const placement = createMemo(() => {
     const row = rowPlacement(
       { ...inRow, rect: ed.rect },
@@ -504,7 +509,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     )
     const local = row.scale / Math.max(1, row.scale)
     const grow = inRow.look === 'flat-title' ? 1 : 0
-    const screen = canvasListBox(row.screen, bounds(), headingSize(), Math.max(1, row.scale))
+    const screen = canvasListBox(row.screen, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
     const raised = (row.screen.y - screen.y) / Math.max(1, row.scale)
     return {
       ...row,
@@ -512,9 +517,15 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       rowWidth: screen.width / Math.max(1, row.scale),
       ...canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale,
         (inRow.nodeBottom - ed.rect.y) * local + grow + raised,
-        (ed.rect.y - inRow.nodeTop) * local - grow - raised, row.sideEdges),
+        (ed.rect.y - inRow.nodeTop) * local - grow - raised, row.sideEdges, opening()?.layout),
     }
   })
+  createEffect(on(() => [host.viewport(), bounds()], () => {
+    setOpening(undefined)
+    // Resolve opening measurements before holding the list and its side in place.
+    const frame = requestAnimationFrame(() => setOpening({ layout: untrack(placement), heading: untrack(headingSize) }))
+    onCleanup(() => cancelAnimationFrame(frame))
+  }))
   createEffect(() => { if (!authoring()) placeRow(frame, placement()) })
   // The field cannot be used while a pick is stored; a refusal gives it back.
   let input: HTMLInputElement | undefined

@@ -42,7 +42,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
         body: ['style', 'empty'].map((id) => ({
           kind: 'input', id, displayName: id === 'style' ? 'Style' : 'Empty list',
           type: { kind: 'concrete', name: widgetType }, optional: false,
-          widget: { widgetType, options: {}, remote: {
+          widget: { widgetType, options: {}, ...(!multi ? { default: 'Landscape' } : {}), remote: {
             route: id === 'style' ? '/api/choices/proof' : '/api/choices/proof-empty', refreshButton: true,
           } },
         })),
@@ -58,12 +58,27 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     }, multi)
     const prefix = multi ? 'multiple-choice' : 'single-choice'
     const surface = multi ? page.getByTestId('multi-combo-dropdown') : page.locator('[data-editor-surface="in-row-list"]')
+    if (!multi) await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((item) => item.id === 'n0')!
+      const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'style')!
+      const canvas = document.querySelector('[data-testid=graph-canvas]')!
+      renderer.setViewport({ x: 200, y: canvas.clientHeight - 65 - (node.y + row.y + row.height / 2) * 0.7, scale: 0.7 })
+    })
     const point = await rowPoint(page, 'style')
     await page.mouse.click(point.x, point.y)
     await expect(surface.getByText('Loading options', { exact: true })).toBeVisible()
+    const side = surface.locator('.dinkster-canvas-field-side')
+    const defaultLink = side.getByRole('button', { name: 'Landscape', exact: true })
+    if (!multi) await expect(side).toHaveAttribute('data-place', 'above-field')
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-loading.png`), animations: 'disabled' })
+    const fixed = !multi ? await defaultLink.boundingBox() : undefined
     releaseReady()
     await expect(surface.getByRole('option')).toHaveText(['Landscape', 'Portrait'])
+    if (!multi) {
+      await expect(side).toHaveAttribute('data-place', 'above-field')
+      await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
+    }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-ready.png`), animations: 'disabled' })
     await surface.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(surface.getByText('Could not refresh', { exact: true })).toBeVisible()
@@ -74,6 +89,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     await expect(surface.getByRole('option')).toHaveText(['Portrait', 'Line art'])
     if (multi) await surface.getByRole('button', { name: 'Cancel', exact: true }).click()
     else await page.keyboard.press('Escape')
+    if (!multi) await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
     const empty = await rowPoint(page, 'empty')
     await page.mouse.click(empty.x, empty.y)
     await expect(surface.getByText('No options available', { exact: true })).toBeVisible()
