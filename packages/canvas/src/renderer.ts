@@ -3212,7 +3212,11 @@ export class CanvasRenderer {
       for (const pin of node.layout.pins) {
         const x = node.x + o.dx + (pin.direction === 'in' ? 0 : node.layout.width)
         const y = node.y + o.dy + pin.y
-        if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale, true, pin.direction)
+        const count = pin.direction === 'in' && pin.portId === node.node.region?.countPort
+        const connected = this.connectedInputPins.has(`${node.id}\u0000${pin.portId}`)
+        const target = this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, pin.direction, false)) ?? false
+        if (count && !connected && !target && !this.overlay.selection?.has(node.id) && this.overlay.hoveredNode !== node.id) continue
+        if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale, count ? !connected : true, pin.direction)
         else {
           ctx.beginPath()
           ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
@@ -3222,7 +3226,7 @@ export class CanvasRenderer {
           ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
           ctx.stroke()
         }
-        if (!contentDetail || pin.label === undefined) continue
+        if (!contentDetail || pin.label === undefined || count) continue
         ctx.fillStyle = t.colors.label
         ctx.textAlign = pin.direction === 'in' ? 'left' : 'right'
         ctx.fillText(pin.label, x + (pin.direction === 'in' ? t.padX : -t.padX),
@@ -4094,11 +4098,16 @@ export class CanvasRenderer {
         : nodeColor === undefined ? t.colors.nodeBody : tintHex(t.colors.nodeBody, nodeColor, canvasPaintTokens.node.identityBodyTint)
     ctx.fill()
     if (node.frame !== undefined) {
+      const stripHeight = node.frame.stripHeight
       ctx.save()
       ctx.clip()
-      ctx.translate(node.x, node.y + l.headerHeight)
+      if (stripHeight > 0) {
+        ctx.fillStyle = t.colors.nodeBody
+        ctx.fillRect(node.x, node.y + l.headerHeight, l.width, stripHeight)
+      }
+      ctx.translate(node.x, node.y + l.headerHeight + stripHeight)
       this.frameGrid.draw({ context: ctx, colors: t.colors, nodes: [], viewport: {
-        x: 0, y: 0, width: l.width, height: l.height - l.headerHeight, scale,
+        x: 0, y: 0, width: l.width, height: l.height - l.headerHeight - stripHeight, scale,
       } })
       ctx.restore()
     }

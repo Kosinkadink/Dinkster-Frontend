@@ -3919,7 +3919,7 @@ export class InteractionController {
           const positions: Record<string, { x: number; y: number }> = {}
           for (const id of g.nodeIds) {
             const node = scene.nodes.find((n) => n.id === id)
-            if (node) positions[id] = { x: snap(node.x + dx), y: snap(node.y + dy) }
+            if (node) positions[id] = { x: snap(node.x + dx), y: snap(node.y + dy + (node.frame?.stripHeight ?? 0)) }
           }
           const moved = <T extends { id: string; x: number; y: number }>(items: readonly T[], ids: readonly string[]) => {
             const out: Record<string, { x: number; y: number }> = {}

@@ -294,6 +294,7 @@ export interface SceneNode {
     readonly depth: number
     readonly offsetX: number
     readonly offsetY: number
+    readonly stripHeight: number
   }
   readonly layout: NodeLayout
   readonly node: NodeData
@@ -2439,8 +2440,10 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const choiceWidth = (pin: PinLayout): number => pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2 ? 0
       : Math.max(...pin.repeatChoice.choices.map((choice) => input.measure(choice.label, 'label')))
         + input.tokens.padX * 2 + input.tokens.rowGeometry.stepperZone
+    const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
     const pad = Math.max(input.tokens.padX * 2,
-      ...node.layout.pins.map((pin) => input.measure(pin.label ?? '', 'label') + input.tokens.padX * 2))
+      ...node.layout.pins.filter((pin) => pin.direction !== 'in' || pin.portId !== countPort)
+        .map((pin) => input.measure(pin.label ?? '', 'label') + input.tokens.padX * 2))
     const edgePad = Math.max(pad,
       ...node.layout.pins.filter((pin) => choiceWidth(pin) > 0)
         .map((pin) => input.measure(pin.label ?? '', 'label') + choiceWidth(pin)
@@ -2452,9 +2455,12 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const right = Math.max(0, ...geometry.map((item) => item.x + item.width))
     const bottom = Math.max(0, ...geometry.map((item) => item.y + item.height))
     const offsetX = node.x + edgePad - left
-    const offsetY = node.y + node.layout.headerHeight + pad - top
+    const verticalPad = input.tokens.padX * 2
+    const offsetY = node.y + node.layout.headerHeight + verticalPad - top
+    const countRow = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === countPort)
+    const stripHeight = countRow?.height ?? 0
     const minWidth = Math.max(node.layout.minWidth, right - left + edgePad * 2)
-    const minHeight = node.layout.headerHeight + bottom - top + pad * 2
+    const minHeight = node.layout.headerHeight + bottom - top + verticalPad * 2
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
     const width = Math.max(minWidth, view?.width ?? 0)
     const height = Math.max(minHeight, view?.height ?? 0)
@@ -2473,11 +2479,12 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       .filter((item) => item.wireHidden === true && !scene.links.some((link) =>
         link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
       .map((item) => item.id as string))
-    const frame: SceneNode = { ...node,
-      frame: { graphId, instancePath, depth: 0, offsetX, offsetY },
-      layout: { ...node.layout, width, height, minWidth, minHeight, rows: [], boxes: [], lines: [],
+    const frame: SceneNode = { ...node, y: node.y - stripHeight,
+      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight },
+      layout: { ...node.layout, width, height: height + stripHeight, minWidth, minHeight: minHeight + stripHeight, rows: [], boxes: [], lines: [],
         pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
-          y: pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + pad, pin.y),
+          y: pin.direction === 'in' && pin.portId === countPort ? node.layout.headerHeight + stripHeight / 2
+            : (pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + verticalPad, pin.y)) + stripHeight,
         })),
       },
     }
@@ -2498,6 +2505,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         spec: { widgetType: 'COMBO', default: pin.repeatChoice.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
       }]
     })
+    if (countRow?.kind === 'widget') layout.rows = [{ ...countRow, y: node.layout.headerHeight,
+      width: node.layout.minWidth - countRow.inset * 2 }, ...layout.rows]
     delete layout.preview
     delete layout.textOutput
     delete layout.minimized
