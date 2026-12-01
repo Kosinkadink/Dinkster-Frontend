@@ -271,7 +271,7 @@ test('source media upload adopts canonical refs and preserves list and cancel se
   const uploadCount = uploads.length
   const videoInput = page.getByTestId('asset-editor').locator('input[type=file]')
   await videoInput.setInputFiles({ name: 'wrong.png', mimeType: 'image/png', buffer: bytesA })
-  await expect(page.getByTestId('asset-editor').locator('.asset-error')).toContainText('Unsupported file type: image/png')
+  await expect(page.getByTestId('asset-editor').getByTestId('asset-error')).toContainText('Unsupported file type: image/png')
   expect(uploads).toHaveLength(uploadCount)
   await page.screenshot({ path: `${PROOF}/validation-error-1600x950.png`, fullPage: true })
 
@@ -291,11 +291,17 @@ test('source media upload adopts canonical refs and preserves list and cancel se
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.video!.values.video)).toEqual(canonicalVideo)
 
   await openAsset(page, 'video', 'video')
-  const video = page.getByTestId('asset-video-preview')
+  const preview = page.getByTestId('asset-video-preview')
+  const video = preview.locator('video')
   await expect(video).toBeVisible()
   await expect(video).toHaveAttribute('preload', 'metadata')
-  expect(await video.evaluate((element: HTMLVideoElement) => element.controls)).toBe(true)
+  expect(await video.evaluate((element: HTMLVideoElement) => element.controls)).toBe(false)
   await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.duration)).toBeGreaterThan(0)
+  await preview.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect(preview.getByRole('button', { name: 'Pause video', exact: true })).toBeVisible()
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0)
+  await preview.getByRole('button', { name: 'Pause video', exact: true }).click()
+  expect(await video.evaluate((element: HTMLVideoElement) => element.paused)).toBe(true)
   const controlsProof = testInfo.outputPath('selected-video-controls.png')
   await page.getByTestId('asset-editor').screenshot({ path: controlsProof, animations: 'disabled' })
   await testInfo.attach('selected video controls', { path: controlsProof, contentType: 'image/png' })

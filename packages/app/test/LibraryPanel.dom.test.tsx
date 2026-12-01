@@ -194,10 +194,10 @@ describe('LibraryPanel', () => {
       expect(root.textContent).toContain('3 models in 2 folders')
       expect(root.querySelector('input[type="search"]')?.getAttribute('placeholder')).toBe('Search models')
       const row = (name: string) => [...root.querySelectorAll<HTMLButtonElement>('.dinkster-row-main')].find((button) => button.textContent?.includes(name))!
-      expect(row('alpha.safetensors').textContent).toContain('Checkpoints, 1 here, 1 to download')
-      expect(row('gamma.safetensors').textContent).toContain('Diffusion models')
+      expect(row('alpha.safetensors').textContent).toContain('Checkpoint - 1 of 2 installed')
+      expect(row('gamma.safetensors').textContent).toContain('Diffusion model')
       row('alpha.safetensors').click()
-      expect(root.textContent).toContain('1 here, 1 to download')
+      expect(root.textContent).toContain('1 of 2 installed')
       expect(root.querySelector('[role="progressbar"][aria-valuenow="0.375"]')).not.toBeNull()
       expect(root.textContent).toContain('38%, 3 of 8 KB')
       expect(root.textContent).not.toContain('Downloading')
@@ -215,7 +215,7 @@ describe('LibraryPanel', () => {
       checkpoints!.click()
       expect(root.textContent).toContain('2 models in 2 folders')
       expect(root.textContent).not.toContain('gamma.safetensors')
-      expect(row('alpha.safetensors').textContent).toContain('1 here, 1 to download')
+      expect(row('alpha.safetensors').textContent).toContain('Checkpoint - 1 of 2 installed')
       expect(row('alpha.safetensors').textContent).not.toContain('Checkpoints')
       expect(row('alpha.safetensors').textContent).not.toContain(', 1 here')
       const installed = [...root.querySelectorAll<HTMLButtonElement>('.dinkster-row-main')].find((button) => button.textContent === 'studio1 KB')!
@@ -224,10 +224,11 @@ describe('LibraryPanel', () => {
       expect(row('archive').textContent).toContain('38%, 3 of 8 KB')
       installed.click()
       const facts = installed.closest('li')!.querySelector('dl')!
-      expect(facts.querySelector('code')?.title).toBe('alpha.safetensors')
+      expect(facts.querySelector('code .dinkster-visually-hidden')?.textContent).toBe('alpha.safetensors')
+      expect(facts.querySelector('code[title]')).toBeNull()
       expect([...facts.querySelectorAll('.dinkster-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Model folder')?.querySelector('dd')?.textContent).toBe('studio')
       const aliases = [...facts.querySelectorAll('.dinkster-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Other names')!
-      expect([...aliases.querySelectorAll('code')].map((code) => code.title)).toEqual(['zeta-alias.safetensors'])
+      expect([...aliases.querySelectorAll('code .dinkster-visually-hidden')].map((path) => path.textContent)).toEqual(['zeta-alias.safetensors'])
       expect(row('beta.safetensors').textContent).toContain('Not downloaded')
       root.querySelector<HTMLButtonElement>('[aria-label="Model kind"]')!.click()
       ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'All kinds')!.click()
@@ -259,21 +260,23 @@ describe('LibraryPanel', () => {
       expect(root.textContent).toContain('1 model in 1 folder')
       root.querySelector<HTMLButtonElement>('[aria-label="Model folder"]')!.click()
       ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'All model folders')!.click()
-      expect(row('alpha.safetensors').textContent).toContain('2 here')
+      expect(row('alpha.safetensors').textContent).toContain('2 versions')
+      expect(row('alpha.safetensors').textContent).not.toContain('installed')
       expect(row('alpha.safetensors').textContent).not.toContain('to download')
       archiveUnavailable = true
       jobs.set([{ ...downloading, status: 'completed' }, checking])
       await vi.advanceTimersByTimeAsync(0)
       const failure = root.querySelector<HTMLElement>('[role="alert"]')!
-      expect(failure.textContent).toBe('Could not load models Try again')
+      expect(failure.textContent).toBe('Could not load models from archive Try again')
       expect(root.textContent).not.toContain('Private folder diagnostic')
       expect(row('alpha.safetensors').textContent).toContain('1 KB')
-      expect(row('alpha.safetensors').textContent).not.toContain('2 here')
+      expect(row('alpha.safetensors').textContent).not.toContain('versions')
       archiveUnavailable = false
       failure.querySelector('button')!.click()
       await vi.advanceTimersByTimeAsync(0)
       expect(root.querySelector('[role="alert"]')).toBeNull()
-      expect(row('alpha.safetensors').textContent).toContain('2 here')
+      expect(row('alpha.safetensors').textContent).toContain('2 versions')
+      expect(row('alpha.safetensors').textContent).not.toContain('installed')
       settingsDenied = true
       jobs.set([{ ...downloading, status: 'completed', jobId: 'completed-after-access-change' }, checking])
       await vi.advanceTimersByTimeAsync(0)
@@ -339,7 +342,8 @@ describe('LibraryPanel', () => {
       await latePrevious
       expect(root.textContent).not.toContain('previous')
       root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
-      expect(root.querySelector('code')?.title).toBe('folder/current.safetensors')
+      expect(root.querySelector('code .dinkster-visually-hidden')?.textContent).toBe('folder/current.safetensors')
+      expect(root.querySelector('code[title]')).toBeNull()
       expect(root.textContent).toContain('Model foldercurrent')
       jobsUnavailable = false
       await app.modelDownloadsFor(backend).refresh()
@@ -460,7 +464,8 @@ describe('LibraryPanel', () => {
         expect(root.textContent).not.toContain('previous.safetensors')
         expect(root.querySelector('[role="alert"]')).toBeNull()
         root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
-        expect(root.querySelector('code')?.title).toBe('current.safetensors')
+        expect(root.querySelector('code .dinkster-visually-hidden')?.textContent).toBe('current.safetensors')
+        expect(root.querySelector('code[title]')).toBeNull()
         expect(root.textContent).not.toContain('/previous')
       } finally { dispose(); root.remove() }
     }
@@ -551,7 +556,8 @@ describe('LibraryPanel', () => {
       expect(action('Cancel').disabled).toBe(false)
       rejectHide = false
       action('Hide in this project').click()
-      await vi.waitFor(() => expect(root.textContent).toContain('0 models in 0 folders'))
+      await vi.waitFor(() => expect(root.querySelector('.dinkster-models')).toBeNull())
+      expect(root.querySelector('.library-model-footer')).toBeNull()
       expect(root.textContent).not.toContain('No matching models')
       expect(writes).toEqual(Array.from({ length: 2 }, () => ({ asset: { digest, name: 'zeta.safetensors', size: 1024, mediaType: 'application/x-safetensors', virtualPath: 'renamed/zeta.safetensors' }, kind: 'model/checkpoint' })))
     } finally { dispose() }

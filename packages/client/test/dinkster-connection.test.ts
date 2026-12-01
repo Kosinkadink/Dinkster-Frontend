@@ -187,6 +187,66 @@ it('retires account caches and the event stream on verified identity changes, ne
   connection.disconnect()
 })
 
+it('reads a machine sign-in and its code only through the code route', async () => {
+  const base = { available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: false, profile: null }
+  let status: Record<string, unknown> = { ...base, signIn: { state: 'pending', machineSignIn: true, computerName: 'studio-pc' } }
+  const requests: string[] = []
+  const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      requests.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`)
+      return url.endsWith('/api/account/sign-in/code') ? jsonResponse(200, { code: 'KQ7M-2XPD' }) : jsonResponse(200, status)
+    },
+  })
+  expect(await connection.accountStatus()).toMatchObject({ signIn: 'pending', machineSignIn: { computerName: 'studio-pc' } })
+  expect(requests).toEqual(['GET /api/account'])
+  expect(await connection.accountSignInCode()).toBe('KQ7M-2XPD')
+  expect(requests.at(-1)).toBe('POST /api/account/sign-in/code')
+  status = { ...base, signIn: { state: 'pending' } }
+  expect(await connection.accountStatus()).not.toHaveProperty('machineSignIn')
+  status = { ...base, signIn: { state: 'failed', error: 'account-sign-in-expired' } }
+  expect(await connection.accountStatus()).toMatchObject({ signIn: 'failed', signInError: 'account-sign-in-expired' })
+})
+
+it('rejects a progress upload retired by an account change and accepts a new upload', async () => {
+  let revision = 'local'
+  const requests: UploadRequest[] = []
+  class UploadRequest {
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    onabort: (() => void) | null = null
+    upload = { onprogress: null }
+    status = 200
+    responseText = JSON.stringify({ kind: 'media/image', asset: { digest: `blake3:${'a'.repeat(64)}`, name: 'accepted.png',
+      size: 3, mediaType: 'image/png', virtualPath: 'mounts/input/accepted.png' } })
+    open() {}
+    setRequestHeader() {}
+    getResponseHeader() { return 'application/json' }
+    send() { requests.push(this) }
+    abort() { this.onabort?.() }
+  }
+  vi.stubGlobal('XMLHttpRequest', UploadRequest)
+  vi.stubGlobal('fetch', async () => jsonResponse(200, {
+    available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: revision !== 'local',
+    profile: null, signIn: { state: 'idle' }, principalRevision: revision,
+  }))
+  try {
+    const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser' })
+    await connection.accountStatus()
+    const file = new File(['png'], 'picked.png', { type: 'image/png' })
+    const options = { scope: 'local', kind: 'media/image' as const, name: file.name, onProgress: () => undefined }
+    const old = connection.uploadMediaAsset(file, options)
+    const refused = expect(old).rejects.toThrow('Account changed')
+    const late = requests[0]!.onload!
+    revision = 'verified-a'
+    await connection.accountStatus()
+    late()
+    await refused
+    const next = connection.uploadMediaAsset(file, options)
+    requests[1]!.onload!()
+    expect(await next).toMatchObject({ name: 'accepted.png', virtualPath: 'mounts/input/accepted.png', size: 3 })
+  } finally { vi.unstubAllGlobals() }
+})
+
 it('decodes and revalidates static registry import metadata without backend credentials or installed schemas', async () => {
   const row = { pack: 'dinkster-text', version: '0.0.1',
     rule: { from: 'StringLength', cases: [{ to: 'dinkster.text.string_length',
@@ -1010,7 +1070,7 @@ describe('mount listing decode', () => {
 
   it.each([200, 503])('answers an older mount read with the newer snapshot after a late HTTP %s response', async (status) => {
     let finish!: (response: Response) => void
-    const current = { mounts: [{ id: 'current', mode: 'readwrite', state: 'ready' }], mountChangesAllowed: true, outputMount: 'current' }
+    const current = { mounts: [{ id: 'current', mode: 'readwrite', state: 'ready' }], mountChangesAllowed: true, outputMount: 'current', importMount: 'incoming' }
     const fetchFn = vi.fn<FetchLike>()
       .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
       .mockResolvedValue(jsonResponse(200, current))
@@ -1205,12 +1265,14 @@ describe('mount listing decode', () => {
   it('queries exact asset locations with local scope and the connection project, rejecting failed or malformed responses', async () => {
     const digest = `blake3:${'a'.repeat(64)}`
     const urls: string[] = []
-    let response = jsonResponse(200, { locations: [{ storage: 'mount', path: '/imports/final-2.png' }, { storage: 'vault', path: '/vault/aa/file' }] })
+    const locations = [{ storage: 'mount', mount: 'imports', virtualPath: 'mounts/imports/final-2.png', path: '/imports/final-2.png' }, { storage: 'vault', path: '/vault/aa/file' }]
+    let response = jsonResponse(200, { locations })
     const conn = new DinksterConnection({ id: C0, project: 'p-film', baseUrl: 'http://native', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url) => {
       urls.push(String(url))
-      return response
+      return response.clone()
     } })
     expect(await conn.fetchAssetLocations(digest)).toEqual(['/imports/final-2.png', '/vault/aa/file'])
+    expect(await conn.fetchAssetLocationDetails(digest)).toEqual(locations)
     const query = new URL(urls[0]!).searchParams
     expect(Object.fromEntries(query)).toEqual({ digest, scope: 'local', project: 'p-film' })
     response = jsonResponse(403, {})
@@ -2891,6 +2953,38 @@ describe('submit', () => {
       models: [{ name: 'wan_2.1_vae.safetensors', kind: 'model/vae' }] })
   })
 
+  it('anchors each secret refusal to its node and input with the machine it names', async () => {
+    const { conn } = submitHarness(
+      (url, init) => nodesRoute(url) ??
+        (url.endsWith('/api/jobs') && init?.method === 'POST'
+          ? jsonResponse(409, {
+              error: 'secrets-not-ready',
+              problems: [
+                { code: 'machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+                  machine: 'RipperPC', action: 'Trust this machine', nodeId: 'n1', inputId: 'a' },
+                { code: 'machine-not-trusted', message: 'Studio is not trusted to use the secret "image-host".',
+                  machine: 'Studio', nodeId: 'n0', inputId: 'a' },
+              ],
+            })
+          : undefined),
+    )
+    await conn.fetchSchemas()
+    const result = await conn.submit(chainArtifact())
+    if (result.ok) throw new Error('unreachable')
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'error', code: 'validation.machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+        anchor: { occurrence: { instancePath: [], node: 'n1' }, port: { node: 'n1', port: 'a' } },
+        data: { runtimeId: 'n1', inputId: 'a', machine: 'RipperPC', action: 'Trust this machine' },
+      }),
+      expect.objectContaining({
+        code: 'validation.machine-not-trusted',
+        anchor: { occurrence: { instancePath: [], node: 'n0' }, port: { node: 'n0', port: 'a' } },
+        data: { runtimeId: 'n0', inputId: 'a', machine: 'Studio' },
+      }),
+    ])
+  })
+
 })
 
 // ---------------------------------------------------------------------------
@@ -3725,6 +3819,99 @@ describe('websocket', () => {
 
 describe('workflow library wire', () => {
   const DIGEST = 'blake3:' + 'a'.repeat(64)
+  it.each(['disconnect', 'account change'])('discards held upload proof after %s and permits fresh proof', async (cancel) => {
+    vi.useFakeTimers()
+    const browser = { location: { origin: 'https://editor.example' } }
+    Object.assign(browser, { top: browser, self: browser })
+    vi.stubGlobal('window', browser)
+    vi.stubGlobal('fetch', async () => jsonResponse(200, { proof: 'private-proof' }))
+    let enter!: () => void
+    let release!: (response: Response) => void
+    const entered = new Promise<void>((resolve) => { enter = resolve })
+    const held = new Promise<Response>((resolve) => { release = resolve })
+    const limits = { generic: 16777216, 'media/image': 268435456, 'media/audio': 1073741824,
+      'media/video': 1073741824, 'media/model3d': 1073741824, 'data/latent': 1073741824 }
+    let revision = 'local'
+    let hold = true
+    const conn = new DinksterConnection({ id: C0, baseUrl: 'https://engine.example', clientId: 'proof',
+      webSocketFactory: () => ({ binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
+        send() {}, close() {} }),
+      fetchFn: async (url, init) => {
+        if (url.endsWith('/api/account')) return jsonResponse(200, {
+          available: true, canStartSignIn: true, signInUnavailableReason: null,
+          signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: revision,
+        })
+        if (url.endsWith('/local-upload-challenge')) return jsonResponse(200, { challenge: 'challenge', port: 54321 })
+        if (url.endsWith('/local-upload-redeem')) {
+          if (hold) { enter(); return held }
+          return jsonResponse(200, { capability: 'fresh-capability', expiresIn: 300 })
+        }
+        const proved = new Headers(init?.headers).get('X-Dinkster-Local-Upload')
+        return jsonResponse(200, currentNodesPayload({ version: 'test', localUploadProof: true,
+          uploadLimits: proved ? {} : limits, uploadLimitsPartial: !!proved, uploadLimitsDefault: limits }))
+      },
+    })
+    try {
+      conn.connect()
+      await conn.accountStatus()
+      const pending = conn.fetchSchemas()
+      await entered
+      if (cancel === 'disconnect') conn.disconnect()
+      else { revision = 'verified-account'; await conn.accountStatus() }
+      release(jsonResponse(200, { capability: 'stale-capability', expiresIn: 300 }))
+      if (cancel === 'disconnect') expect((await pending).uploadLimits).toEqual(limits)
+      else await expect(pending).rejects.toThrow('schema fetch invalidated by server reconnect')
+      const generation = conn.uploadPolicyGeneration.get()
+      await vi.advanceTimersByTimeAsync(300000)
+      expect(conn.uploadPolicyGeneration.get()).toBe(generation)
+      hold = false
+      conn.connect()
+      expect((await conn.fetchSchemas()).uploadLimits).toEqual({})
+    } finally {
+      conn.disconnect()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+  it.each([true, false])('keeps File streaming and persistent policy safe with local proof=%s', async (local) => {
+    const browser = { location: { origin: 'https://editor.example' } }
+    Object.assign(browser, { top: browser, self: browser })
+    vi.stubGlobal('window', browser)
+    vi.stubGlobal('fetch', async () => {
+      if (!local) throw new TypeError('loopback listener unavailable')
+      return jsonResponse(200, { proof: 'private-proof' })
+    })
+    const limits = { generic: 16777216, 'media/image': 268435456, 'media/audio': 1073741824,
+      'media/video': 1073741824, 'media/model3d': 1073741824, 'data/latent': 1073741824 }
+    let kept: DinksterNodesPayload | undefined
+    const file = new File(['file'], 'example.bin')
+    Object.defineProperty(file, 'arrayBuffer', { value: () => { throw new Error('must stream') } })
+    let received: RequestInit | undefined
+    const conn = new DinksterConnection({ id: asConnectionId('proof'), baseUrl: 'https://engine.example', clientId: 'proof',
+      keepSchemas: (payload) => { kept = payload },
+      fetchFn: async (url, init) => {
+        if (url.endsWith('/local-upload-challenge')) return jsonResponse(200, { challenge: 'challenge', port: 54321 })
+        if (url.endsWith('/local-upload-redeem')) return jsonResponse(200, { capability: 'upload-capability', expiresIn: 300 })
+        if (url.endsWith('/api/nodes')) {
+          const proved = new Headers(init?.headers).has('X-Dinkster-Local-Upload')
+          return jsonResponse(200, currentNodesPayload({ version: 'test', localUploadProof: true,
+            uploadLimits: proved ? {} : limits, uploadLimitsPartial: proved, uploadLimitsDefault: limits }))
+        }
+        received = init
+        return jsonResponse(201, { digest: DIGEST })
+      },
+    })
+    try {
+      expect((await conn.fetchSchemas()).uploadLimits).toEqual(local ? {} : limits)
+      expect((kept?.dinkster as { uploadLimits?: unknown }).uploadLimits).toEqual(limits)
+      await expect(conn.uploadAsset(file)).resolves.toBe(DIGEST)
+      expect(received?.body).toBe(file)
+      expect(new Headers(received?.headers).get('X-Dinkster-Local-Upload')).toBe(local ? 'upload-capability' : null)
+    } finally {
+      conn.disconnect()
+      vi.unstubAllGlobals()
+    }
+  })
   const MEDIA_ASSET = {
     digest: DIGEST,
     name: 'server-name.png',

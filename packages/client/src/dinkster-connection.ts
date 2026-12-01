@@ -56,6 +56,7 @@ import {
   typeDisplayNamesForCatalog,
   typeAcceptanceFromDinksterWire,
   serverInfoFromDinksterWire,
+  uploadLimitsFromDinksterWire,
   parseOccurrenceKey,
   schemaForEditorRole,
   validateDinksterGraph,
@@ -804,6 +805,45 @@ const responsePayload = async (response: Response): Promise<Record<string, unkno
     : undefined
 }
 
+/**
+ * One machine reported by GET /api/machines and whether this account trusts
+ * it with secrets. `machineId` is null for a machine without an authenticated
+ * identity, which cannot be trusted.
+ */
+export interface MachineInfo {
+  readonly name: string
+  readonly status: string
+  readonly machineId: string | null
+  readonly trusted: boolean
+  readonly canChangeTrust: boolean
+  /**
+   * Why the machine is trusted: it is the engine itself ("local"), the person
+   * marked it ("marked"), it is signed in to the person's own account
+   * ("account"), or it is a Dinkster service ("service"); null when it is not
+   * trusted or the engine does not say.
+   */
+  readonly trustSource: MachineTrustSource | null
+  /**
+   * True for a machine trusted because it is signed in to this person's own
+   * account, which this person may stop trusting by revoking that sign-in.
+   */
+  readonly canStopTrust: boolean
+}
+
+export type MachineTrustSource = 'local' | 'marked' | 'account' | 'service'
+
+const machineTrustSources: readonly unknown[] = ['local', 'marked', 'account', 'service'] satisfies readonly MachineTrustSource[]
+
+const decodeMachine = (value: unknown): MachineInfo | undefined => {
+  if (!record(value)) return undefined
+  const { name, status, machineId, trusted, canChangeTrust } = value
+  const trustSource = machineTrustSources.includes(value['trustSource']) ? value['trustSource'] as MachineTrustSource : null
+  return typeof name === 'string' && typeof status === 'string' &&
+    (machineId === null || typeof machineId === 'string') &&
+    typeof trusted === 'boolean' && typeof canChangeTrust === 'boolean'
+    ? { name, status, machineId, trusted, canChangeTrust, trustSource, canStopTrust: value['canStopTrust'] === true } : undefined
+}
+
 /** One execution location reported by GET /api/workers. */
 export interface WorkerInfo {
   readonly name: string
@@ -1016,8 +1056,13 @@ export interface MountLocations {
   readonly importMount?: string | null
 }
 
+export type AssetLocation =
+  | { readonly storage: 'vault'; readonly path: string }
+  | { readonly storage: 'mount'; readonly path: string; readonly mount: string; readonly virtualPath: string }
+
 export interface MountSettings {
   readonly mounts: readonly MountDescriptor[]
+  readonly importMount?: string
   readonly revision?: string
   readonly outputMount?: string
   readonly activeOutputMount?: string
@@ -1216,6 +1261,12 @@ export interface MediaAssetRef extends JsonObject {
 export interface AssetUploadDestination {
   readonly mount?: string
   readonly folder?: string
+}
+
+/** Browser-transmitted bytes, not server validation or publication progress. */
+export interface AssetUploadProgress {
+  readonly sent: number
+  readonly total: number | null
 }
 
 /** Ingest history is advisory metadata, not authority to resolve a location. */
@@ -1553,10 +1604,16 @@ export interface AccountStatus {
   readonly canStartSignIn: boolean
   readonly signInUnavailableReason: 'account-unavailable' | 'account-sign-in-requires-engine-machine' | null
   readonly signedIn: boolean
+  /** Browser account page for ending computer sign-ins, never a credential. */
+  readonly machinesUrl?: string
   /** Non-secret revision of the engine-verified browser binding, absent on older engines. */
   readonly principalRevision?: string
   readonly profile: { readonly displayName: string | null; readonly email: string | null } | null
   readonly signIn: 'idle' | 'pending' | 'failed'
+  /** A pending sign-in that will trust this engine's computer with the account's secrets. */
+  readonly machineSignIn?: { readonly computerName: string }
+  /** Why the last attempt failed, such as `account-sign-in-denied` or `account-sign-in-expired`. */
+  readonly signInError?: string
 }
 
 function decodeAccountStatus(value: unknown): AccountStatus {
@@ -1579,14 +1636,24 @@ function decodeAccountStatus(value: unknown): AccountStatus {
     typeof signIn !== 'object' || signIn === null ||
     !(signIn['state'] === 'idle' || signIn['state'] === 'pending' || signIn['state'] === 'failed')) throw invalid()
   const person = profile as Record<string, unknown> | null
+  const machinesUrl = row['machinesUrl']
+  if (machinesUrl !== undefined) {
+    if (typeof machinesUrl !== 'string') throw invalid()
+    const address = new URL(machinesUrl)
+    if (!['https:', 'http:'].includes(address.protocol) || address.username || address.password) throw invalid()
+  }
   return {
     available: row['available'],
     canStartSignIn: row['canStartSignIn'],
     signInUnavailableReason: reason,
     signedIn: row['signedIn'],
+    ...(typeof machinesUrl === 'string' ? { machinesUrl } : {}),
     ...(row['principalRevision'] === undefined ? {} : { principalRevision: row['principalRevision'] as string }),
     profile: person === null ? null : { displayName: text(person['displayName']), email: text(person['email']) },
     signIn: signIn['state'],
+    ...(signIn['state'] === 'pending' && signIn['machineSignIn'] === true && typeof signIn['computerName'] === 'string'
+      ? { machineSignIn: { computerName: signIn['computerName'] } } : {}),
+    ...(signIn['state'] === 'failed' && typeof signIn['error'] === 'string' ? { signInError: signIn['error'] } : {}),
   }
 }
 
@@ -2079,6 +2146,7 @@ export class DinksterConnection {
   private readonly project: string | undefined
   private readonly keepSchemas: ((payload: DinksterNodesPayload) => void) | undefined
   private readonly fetchFn: FetchLike
+  private readonly browserUploadProgress: boolean
   private readonly registryFetchFn: FetchLike
   private readonly registryStaticUrl: () => string
   private readonly normalizer: DinksterNormalizer
@@ -2103,6 +2171,14 @@ export class DinksterConnection {
   private registry: SchemaRegistry | undefined
   private schemaRequestGeneration = 0
   private newestSchemaFetch: { generation: number; promise: Promise<SchemaRegistry> } | undefined
+  private localUploadSupported = false
+  private localUploadSession: string | undefined
+  private localUploadCapability: { readonly value: string; readonly expires: number } | undefined
+  private localUploadAttempt: Promise<void> | undefined
+  private localUploadRequests = new AbortController()
+  private localUploadTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly uploadPolicyChanges = createSignal(0)
+  readonly uploadPolicyGeneration: ReadonlySignal<number> = this.uploadPolicyChanges
   /** Lazy: the peek client shares this connection's identity + fetch, and
    * its immutable rendition cache lives as long as the connection does. */
   private valuesClient: DinksterValuesClient | undefined
@@ -2140,6 +2216,8 @@ export class DinksterConnection {
     const authenticatedFetch = config.token !== undefined || config.actorKind !== undefined
       ? credentialFetch(config, fetchFn)
       : fetchFn
+    // XHR cannot enforce redirect:error or replace a caller's transport.
+    this.browserUploadProgress = config.fetchFn === undefined && config.token === undefined && config.actorKind === undefined
     this.fetchFn = async (url, init) => {
       const principal = this.principalRequests.signal
       const signal = init?.signal === undefined || init.signal === null
@@ -2278,6 +2356,74 @@ export class DinksterConnection {
 
   // -- Schemas ----------------------------------------------------------------
 
+  private localUploadHeaders(): Record<string, string> {
+    const capability = this.localUploadCapability
+    return capability !== undefined && capability.expires > Date.now() && this.localUploadSession !== undefined
+      ? { 'X-Dinkster-Upload-Session': this.localUploadSession, 'X-Dinkster-Local-Upload': capability.value,
+          'X-Dinkster-Upload-Origin': window.location.origin }
+      : {}
+  }
+
+  private cancelLocalUpload(): void {
+    this.localUploadRequests.abort()
+    this.localUploadRequests = new AbortController()
+    this.localUploadAttempt = undefined
+    clearTimeout(this.localUploadTimer)
+    this.localUploadCapability = undefined
+  }
+
+  private async proveLocalUpload(): Promise<void> {
+    if (!this.localUploadSupported || typeof window === 'undefined' || window.top !== window.self ||
+        (this.localUploadCapability?.expires ?? 0) > Date.now() + 30000) return
+    if (this.localUploadAttempt) return this.localUploadAttempt
+    const principal = this.principalRequests.signal
+    const lifetime = this.localUploadRequests.signal
+    this.localUploadCapability = undefined
+    this.localUploadAttempt = (async () => {
+      try {
+        this.localUploadSession ??= Array.from(crypto.getRandomValues(new Uint8Array(32)),
+          (byte) => byte.toString(16).padStart(2, '0')).join('')
+        const headers = { 'Content-Type': 'application/json', 'X-Dinkster-Upload-Session': this.localUploadSession,
+          'X-Dinkster-Upload-Origin': window.location.origin }
+        const signal = AbortSignal.any([principal, lifetime, AbortSignal.timeout(3000)])
+        const response = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-challenge`, {
+          method: 'POST', headers, body: JSON.stringify({ origin: window.location.origin }), signal,
+        })
+        if (!response.ok) return
+        const challenge = await response.json() as { challenge?: unknown; port?: unknown }
+        if (typeof challenge.challenge !== 'string' || typeof challenge.port !== 'number' ||
+            !Number.isInteger(challenge.port) || challenge.port < 1 || challenge.port > 65535) return
+        // This request must bypass every engine/frontend proxy and credential wrapper.
+        const proofResponse = await fetch(`http://127.0.0.1:${challenge.port}/prove`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ challenge: challenge.challenge }),
+          credentials: 'omit', redirect: 'error', cache: 'no-store', mode: 'cors', signal,
+        })
+        if (!proofResponse.ok) return
+        const proof = await proofResponse.json() as { proof?: unknown }
+        if (typeof proof.proof !== 'string') return
+        const redemption = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-redeem`, {
+          method: 'POST', headers, body: JSON.stringify({ challenge: challenge.challenge, proof: proof.proof }), signal,
+        })
+        if (!redemption.ok) return
+        const lease = await redemption.json() as { capability?: unknown; expiresIn?: unknown }
+        if (typeof lease.capability !== 'string' || typeof lease.expiresIn !== 'number' ||
+            !Number.isFinite(lease.expiresIn) || lease.expiresIn <= 0 || lease.expiresIn > 300) return
+        signal.throwIfAborted()
+        this.localUploadCapability = { value: lease.capability, expires: Date.now() + lease.expiresIn * 1000 }
+        clearTimeout(this.localUploadTimer)
+        this.localUploadTimer = setTimeout(() => {
+          this.localUploadCapability = undefined
+          this.uploadPolicyChanges.update((value) => value + 1)
+        }, Math.max(1, lease.expiresIn - 30) * 1000)
+      } catch {
+        // Browser network restrictions, an absent listener or stale proof keep ordinary caps.
+        if (!lifetime.aborted) this.localUploadCapability = undefined
+      }
+    })().finally(() => { if (!lifetime.aborted) this.localUploadAttempt = undefined })
+    return this.localUploadAttempt
+  }
+
   async fetchSchemas(): Promise<SchemaRegistry> {
     const generation = ++this.schemaRequestGeneration
     const promise = requestWithDeadline((signal) => this.fetchSchemasPass(generation, signal))
@@ -2309,9 +2455,11 @@ export class DinksterConnection {
     generation: number,
     signal: AbortSignal,
     pairingAttempts = 3,
+    localityAttempted = false,
   ): Promise<SchemaRegistry> {
+    if (!localityAttempted && this.localUploadSupported) await this.proveLocalUpload()
     const query = this.project === undefined ? '' : `?${new URLSearchParams({ project: this.project })}`
-    const res = await this.fetchFn(`${this.baseUrl}/api/nodes${query}`, { signal })
+    const res = await this.fetchFn(`${this.baseUrl}/api/nodes${query}`, { signal, headers: this.localUploadHeaders() })
     if (res.status === 503) {
       // A supervisor gates every proxied route with 503 engine-not-ready
       // until the engine answers healthy. Surface that as its own error so
@@ -2325,6 +2473,13 @@ export class DinksterConnection {
       throw new Error('GET /api/nodes: malformed schema payload')
     }
     const payload = raw as DinksterNodesPayload
+    const header = payload.dinkster as { localUploadProof?: unknown; uploadLimitsPartial?: unknown } | undefined
+    this.localUploadSupported = header?.localUploadProof === true
+    if (header?.uploadLimitsPartial !== true) this.localUploadCapability = undefined
+    if (!localityAttempted && this.localUploadSupported) {
+      await this.proveLocalUpload()
+      if (this.localUploadCapability !== undefined) return this.fetchSchemasPass(generation, signal, pairingAttempts, true)
+    }
     // Wire version rides the dinkster header (schemaWire) on current backends;
     // top-level schemaVersion is the API surface version there. Older shapes
     // carry the wire version top-level. Same resolution as parseDinksterNodes.
@@ -2350,7 +2505,7 @@ export class DinksterConnection {
       const actualDigest = await sha256Digest(snapshotBuffer)
       if (actualDigest !== extensionSnapshotDigest) {
         if (pairingAttempts > 1) {
-          return this.fetchSchemasPass(generation, signal, pairingAttempts - 1)
+          return this.fetchSchemasPass(generation, signal, pairingAttempts - 1, true)
         }
         throw new Error(`schema/snapshot pairing failed: schema names '${extensionSnapshotDigest}', snapshot hashes to '${actualDigest}'`)
       }
@@ -2380,7 +2535,13 @@ export class DinksterConnection {
     if (generation === this.schemaRequestGeneration) {
       this.registry = registry
       if (extensionSnapshotPair) this.extensionSnapshots.set(extensionSnapshotPair.digest, extensionSnapshotPair.snapshot)
-      if (payload.composing !== true) this.keepSchemas?.(payload)
+      if (payload.composing !== true) {
+        const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
+        this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
+          ? { ...payload, dinkster: { ...persistentHeader,
+              uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
+          : payload)
+      }
     }
     return registry
   }
@@ -2415,6 +2576,53 @@ export class DinksterConnection {
     const workers = decodeWorkers(await res.json())
     if (workers === undefined) throw new Error('GET /api/workers: malformed response')
     return workers
+  }
+
+  /** The machines this engine can run on, this engine first, with this account's trust in each. */
+  async fetchMachines(): Promise<readonly MachineInfo[]> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines`, { cache: 'no-store' })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const raw: unknown = await res.json()
+    const machines = record(raw) && Array.isArray(raw['machines']) ? raw['machines'].map(decodeMachine) : undefined
+    if (machines === undefined || machines.some((machine) => machine === undefined)) {
+      throw new Error('GET /api/machines: malformed response')
+    }
+    return machines as MachineInfo[]
+  }
+
+  /**
+   * Trust or stop trusting a machine for this account's secrets. `machineId`
+   * is the identity the person was shown; the engine answers 409 when the
+   * machine under that name has changed since.
+   */
+  async setMachineTrust(name: string, machineId: string, trusted: boolean): Promise<MachineInfo> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines/${encodeURIComponent(name)}/trust`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId, trusted }),
+    })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('PUT /api/machines trust: malformed response')
+    return machine
+  }
+
+  /**
+   * Stop trusting a machine signed in to this person's own account: the engine
+   * revokes that machine's sign-in at the account service. Answers the
+   * machine as it is afterwards; 409 when the machine changed or is no longer
+   * signed in to the account.
+   */
+  async stopMachineTrust(name: string, machineId: string): Promise<MachineInfo> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines/${encodeURIComponent(name)}/stop-trust`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId }),
+    })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('POST /api/machines stop-trust: malformed response')
+    return machine
   }
 
   /** A connected transition starts a new server lifetime; old extension authority is invalid immediately. */
@@ -3233,9 +3441,10 @@ export class DinksterConnection {
    * server never answers (the fetch is otherwise unbounded).
    */
   async uploadAsset(bytes: Blob | ArrayBuffer | Uint8Array | string, signal?: AbortSignal): Promise<string> {
+    if (this.localUploadSupported) await this.proveLocalUpload()
     const res = await this.fetchFn(`${this.baseUrl}/api/assets`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
+      headers: { 'Content-Type': 'application/octet-stream', ...this.localUploadHeaders() },
       // Uint8Array is accepted by Fetch at runtime but older DOM typings omit
       // it from BodyInit; preserve the caller's exact view rather than copy.
       body: bytes as BodyInit,
@@ -3332,20 +3541,80 @@ export class DinksterConnection {
     return requested.map((digest) => assets.get(digest)!)
   }
 
+  private async uploadAssetBytes(url: string, file: File, headers: HeadersInit, options: {
+    readonly signal?: AbortSignal
+    readonly onProgress?: (progress: AssetUploadProgress) => void
+  }): Promise<Response> {
+    options.signal?.throwIfAborted()
+    const principal = this.principalRequests.signal
+    if (this.localUploadSupported) await this.proveLocalUpload()
+    principal.throwIfAborted()
+    options.signal?.throwIfAborted()
+    const uploadHeaders = new Headers(headers)
+    for (const [name, value] of Object.entries(this.localUploadHeaders())) uploadHeaders.set(name, value)
+    headers = uploadHeaders
+    if (!options.onProgress || !this.browserUploadProgress || typeof XMLHttpRequest === 'undefined') {
+      return this.fetchFn(url, {
+        method: 'POST', headers, body: file,
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      })
+    }
+    const signal = options.signal ? AbortSignal.any([principal, options.signal]) : principal
+    return new Promise<Response>((resolve, reject) => {
+      const request = new XMLHttpRequest()
+      const abort = () => request.abort()
+      const cleanup = () => {
+        signal.removeEventListener('abort', abort)
+        request.onload = request.onerror = request.onabort = null
+        request.upload.onprogress = null
+      }
+      const fail = (error: unknown) => { cleanup(); reject(error) }
+      request.onload = () => {
+        try {
+          signal.throwIfAborted()
+          const response = new Response(request.responseText || null, {
+            status: request.status,
+            headers: { 'Content-Type': request.getResponseHeader('Content-Type') ?? 'application/json' },
+          })
+          cleanup()
+          resolve(response)
+        } catch (error) { fail(error) }
+      }
+      request.onerror = () => fail(new Error('File upload failed'))
+      request.onabort = () => fail(signal.reason ?? new DOMException('File upload cancelled', 'AbortError'))
+      request.upload.onprogress = (event) => {
+        if (signal.aborted) return
+        try { options.onProgress?.({ sent: event.loaded, total: event.lengthComputable ? event.total : null }) }
+        catch (error) { fail(error); request.abort() }
+      }
+      try {
+        request.open('POST', url)
+        new Headers(headers).forEach((value, name) => request.setRequestHeader(name, value))
+        signal.addEventListener('abort', abort, { once: true })
+        signal.throwIfAborted()
+        request.send(file)
+      } catch (error) { fail(error) }
+    })
+  }
+
   /** Import a named file into the current project's writable folder, not the workflow vault. */
   async uploadNamedAsset(
     file: File,
-    options: AssetUploadDestination & { readonly scope: string; readonly name: string; readonly signal?: AbortSignal },
+    options: AssetUploadDestination & {
+      readonly scope: string
+      readonly name: string
+      readonly signal?: AbortSignal
+      /** Available on the default browser transport; absent events mean indeterminate progress. */
+      readonly onProgress?: (progress: AssetUploadProgress) => void
+    },
   ): Promise<MediaAssetRef> {
     const query = new URLSearchParams({ scope: options.scope, name: options.name,
       ...(this.project !== undefined ? { project: this.project } : {}),
       ...(options.mount !== undefined ? { mount: options.mount } : {}),
       ...(options.folder !== undefined ? { folder: options.folder } : {}),
     })
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets?${query}`, {
-      method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    })
+    const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets?${query}`, file,
+      { 'Content-Type': file.type || 'application/octet-stream' }, options)
     if (!res.ok) throw await requestFailure(res)
     const payload: unknown = await res.json()
     const asset = uploadedAssetRef(payload, undefined, 'POST /api/assets')
@@ -3435,10 +3704,13 @@ export class DinksterConnection {
     file: File,
     options: AssetUploadDestination & {
       readonly scope: string
-      readonly kind: 'media/image' | 'media/audio' | 'media/video'
+      readonly kind: 'media/image' | 'media/audio' | 'media/video' | 'media/model3d'
+      readonly mediaType?: string
       readonly name: string
       readonly expectedDigest?: string
       readonly signal?: AbortSignal
+      /** Available on the default browser transport; absent events mean indeterminate progress. */
+      readonly onProgress?: (progress: AssetUploadProgress) => void
     },
   ): Promise<MediaAssetRef> {
     const query = new URLSearchParams({ scope: options.scope, kind: options.kind, name: options.name,
@@ -3446,14 +3718,9 @@ export class DinksterConnection {
       ...(options.mount !== undefined ? { mount: options.mount } : {}),
       ...(options.folder !== undefined ? { folder: options.folder } : {}),
     })
-    const headers = new Headers({ 'Content-Type': file.type })
+    const headers = new Headers({ 'Content-Type': options.mediaType ?? file.type })
     if (options.expectedDigest !== undefined) headers.set('X-Dinkster-Digest', options.expectedDigest)
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/media?${query}`, {
-      method: 'POST',
-      headers,
-      body: file,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    })
+    const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/media?${query}`, file, headers, options)
     if (!res.ok) throw await requestFailure(res)
     return uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
   }
@@ -3461,15 +3728,17 @@ export class DinksterConnection {
   /** Upload a validated safetensors latent and adopt the server-authored AssetRef. */
   async uploadLatentAsset(
     file: File,
-    options: { readonly scope: string; readonly name: string; readonly signal?: AbortSignal },
+    options: {
+      readonly scope: string
+      readonly name: string
+      readonly signal?: AbortSignal
+      /** Available on the default browser transport; absent events mean indeterminate progress. */
+      readonly onProgress?: (progress: AssetUploadProgress) => void
+    },
   ): Promise<MediaAssetRef> {
     const query = new URLSearchParams({ scope: options.scope, name: options.name })
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/latent?${query}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-comfy-latent' },
-      body: file,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    })
+    const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/latent?${query}`, file,
+      { 'Content-Type': 'application/x-comfy-latent' }, options)
     if (!res.ok) throw await requestFailure(res)
     return uploadedAssetRef(await res.json(), 'data/latent', 'POST /api/assets/latent')
   }
@@ -3730,12 +3999,20 @@ export class DinksterConnection {
     return this.fetchFn(`${this.baseUrl}/api/output-profiles/${encodeURIComponent(kind)}?${query}`, { signal })
   }
 
-  /** Fetch opaque asset bytes without corrupting images through text decoding. */
-  async fetchAssetBytes(digest: string, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`, signal ? { signal } : undefined)
+  /** Keep encoded previews in browser-owned storage rather than a whole-file JS buffer. */
+  async fetchAssetBlob(digest: string, signal?: AbortSignal): Promise<Blob | undefined> {
+    // Large binary previews must not depend on the browser's HTTP cache capacity.
+    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`, {
+      cache: 'no-store', ...(signal ? { signal } : {}),
+    })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await requestFailure(res)
-    return res.arrayBuffer()
+    return res.blob()
+  }
+
+  /** Fetch opaque asset bytes for consumers that parse the contents. */
+  async fetchAssetBytes(digest: string, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
+    return (await this.fetchAssetBlob(digest, signal))?.arrayBuffer()
   }
 
   /** Read a host-granted revision without caching or claiming content identity. */
@@ -3939,7 +4216,7 @@ export class DinksterConnection {
     const query = this.project && this.project !== 'default' ? `?${new URLSearchParams({ project: this.project })}` : ''
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts${query}`, { signal })
     if (!res.ok) throw await requestFailure(res)
-    const payload = await res.json() as { mounts?: unknown; revision?: unknown; outputMount?: unknown; activeOutputMount?: unknown; mountChangesAllowed?: unknown; restartRequired?: unknown; pendingRemovals?: unknown }
+    const payload = await res.json() as { mounts?: unknown; importMount?: unknown; revision?: unknown; outputMount?: unknown; activeOutputMount?: unknown; mountChangesAllowed?: unknown; restartRequired?: unknown; pendingRemovals?: unknown }
     // Compatibility: a response without the field (older backend) decodes
     // as false - read-only; a present non-boolean is a protocol error.
     if (payload.mountChangesAllowed !== undefined && typeof payload.mountChangesAllowed !== 'boolean') {
@@ -3981,6 +4258,7 @@ export class DinksterConnection {
         (row['source'] === undefined || typeof row['source'] === 'string') &&
         (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) && validSize && validProgress
     })
+    if (payload.importMount !== undefined && (typeof payload.importMount !== 'string' || payload.importMount === '')) throw new Error('GET /api/mounts: malformed import mount')
     if (payload.revision !== undefined && typeof payload.revision !== 'string') throw new Error('GET /api/mounts: malformed revision')
     if (payload.outputMount != null && typeof payload.outputMount !== 'string') throw new Error('GET /api/mounts: malformed output mount')
     if (payload.activeOutputMount != null && typeof payload.activeOutputMount !== 'string') throw new Error('GET /api/mounts: malformed active output mount')
@@ -3990,6 +4268,7 @@ export class DinksterConnection {
       mounts,
       ...(typeof payload.revision === 'string' ? { revision: payload.revision } : {}),
       mountChangesAllowed: payload.mountChangesAllowed === undefined ? false : payload.mountChangesAllowed,
+      ...(typeof payload.importMount === 'string' ? { importMount: payload.importMount } : {}),
       ...(typeof payload.outputMount === 'string' ? { outputMount: payload.outputMount } : {}),
       ...(typeof payload.activeOutputMount === 'string' ? { activeOutputMount: payload.activeOutputMount } : {}),
       ...(typeof payload.restartRequired === 'boolean' ? { restartRequired: payload.restartRequired } : {}),
@@ -3998,16 +4277,27 @@ export class DinksterConnection {
   }
 
   async fetchAssetLocations(digest: string, signal?: AbortSignal): Promise<readonly string[]> {
+    return (await this.fetchAssetLocationDetails(digest, signal)).map((location) => location.path)
+  }
+
+  async fetchAssetLocationDetails(digest: string, signal?: AbortSignal): Promise<readonly AssetLocation[]> {
     const query = new URLSearchParams({ digest, scope: 'local', project: this.project ?? 'default' })
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations?${query}`, signal === undefined ? undefined : { signal })
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { locations?: unknown }
     if (!Array.isArray(payload.locations)) throw new Error('GET asset locations: malformed response')
-    return payload.locations.map((value: unknown) => {
+    return payload.locations.map((value: unknown): AssetLocation => {
       if (typeof value !== 'object' || value === null || typeof (value as Record<string, unknown>)['path'] !== 'string') {
         throw new Error('GET asset locations: malformed location')
       }
-      return (value as { path: string }).path
+      const row = value as Record<string, unknown>
+      const path = row['path'] as string
+      if (row['storage'] === 'vault') return { storage: 'vault', path }
+      if (row['storage'] === 'mount' && typeof row['mount'] === 'string' && typeof row['virtualPath'] === 'string' &&
+          row['virtualPath'].startsWith(`mounts/${row['mount']}/`)) {
+        return { storage: 'mount', path, mount: row['mount'], virtualPath: row['virtualPath'] }
+      }
+      throw new Error('GET asset locations: malformed location')
     })
   }
 
@@ -4505,6 +4795,8 @@ export class DinksterConnection {
       const previousRequests = this.principalRequests
       this.principalRequests = new AbortController()
       previousRequests.abort(new DOMException('Account changed', 'AbortError'))
+      this.cancelLocalUpload()
+      this.localUploadSession = undefined
       this.valuesClient = undefined
       this.mountErrors.set(undefined)
       this.invalidateExtensionSnapshotPair()
@@ -4539,6 +4831,17 @@ export class DinksterConnection {
   async cancelAccountSignIn(signal?: AbortSignal): Promise<AccountStatus> {
     const generation = ++this.accountRequestGeneration
     return this.acceptAccountStatus(await this.accountRequest('DELETE', '/api/account/sign-in', signal), generation)
+  }
+
+  /**
+   * The single-use code a machine sign-in's browser page may ask for. Read
+   * only when the person says the page asks for it; status never carries it.
+   */
+  async accountSignInCode(signal?: AbortSignal): Promise<string> {
+    const payload = await this.accountRequest('POST', '/api/account/sign-in/code', signal) as Record<string, unknown> | null
+    const code = payload?.['code']
+    if (typeof code !== 'string' || !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(code)) throw new Error('Malformed account sign-in code')
+    return code
   }
 
   async signOutAccount(signal?: AbortSignal): Promise<AccountStatus> {
@@ -4838,6 +5141,7 @@ export class DinksterConnection {
 
   disconnect(): void {
     this.valuesClient = undefined
+    this.cancelLocalUpload()
     this.socket.disconnect()
   }
 
@@ -4963,8 +5267,11 @@ async function rejectionDetails(
         }]
       })
     : []
+  // A refusal over secrets names the node and input of each secret it refused.
+  const secretRefusals = res.status === 409 && payload?.['error'] === 'secrets-not-ready' && Array.isArray(payload['problems'])
+    ? payload['problems'] : []
   // Structured diagnostics (validation-shaped errors), anchored via provenance.
-  const rawDiags = nameRefusals.length > 0 ? nameRefusals : payload?.['diagnostics']
+  const rawDiags = nameRefusals.length > 0 ? nameRefusals : secretRefusals.length > 0 ? secretRefusals : payload?.['diagnostics']
   if (Array.isArray(rawDiags) && rawDiags.length > 0) {
     return { ...(assetsMissing === undefined ? {} : { assetsMissing }), diagnostics: rawDiags.map((d) => {
       const entry = (typeof d === 'object' && d !== null ? d : {}) as Record<string, unknown>
@@ -4996,6 +5303,8 @@ async function rejectionDetails(
         ...(typeof entry['title'] === 'string' ? { title: entry['title'] } : {}),
         ...(typeof entry['capability'] === 'string' ? { capability: entry['capability'] } : {}),
         ...(typeof entry['remedy'] === 'string' ? { remedy: entry['remedy'] } : {}),
+        ...(typeof entry['machine'] === 'string' ? { machine: entry['machine'] } : {}),
+        ...(typeof entry['action'] === 'string' ? { action: entry['action'] } : {}),
       }
       return diag(
         entry['severity'] === 'warning' ? 'warning' : 'error',
@@ -5036,6 +5345,7 @@ export function buildDinksterRegistry(
   const server = serverInfoFromDinksterWire(raw)
   const graphFeatures = graphFeaturesFromDinksterWire(raw)
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
+  const uploadLimits = uploadLimitsFromDinksterWire(raw)
   const packs = packsFromDinksterWire(raw)
   const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()))
   const typeAcceptance = typeAcceptanceFromDinksterWire(raw)
@@ -5059,6 +5369,7 @@ export function buildDinksterRegistry(
     ...(server !== undefined ? { server } : {}),
     ...(graphFeatures !== undefined ? { graphFeatures } : {}),
     ...(mergeableTypes !== undefined ? { mergeableTypes } : {}),
+    ...(uploadLimits !== undefined ? { uploadLimits } : {}),
     ...(extensionSnapshotPair !== undefined ? { extensionSnapshotPair } : {}),
     ...(epoch !== undefined ? { epoch } : {}),
     ...(raw.composing === true ? { composing: true as const } : {}),

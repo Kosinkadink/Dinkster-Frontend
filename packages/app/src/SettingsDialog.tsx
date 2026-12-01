@@ -18,8 +18,9 @@ import { useSignal } from './solid-adapter.js'
 import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
+import { MachineTrustSettings } from './MachineTrustSettings.js'
 import { createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductTextButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
-import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
+import { AgentPermissionsPanel, readAgentPermissions } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -306,6 +307,35 @@ export interface SettingsViewState {
   readonly query: string
 }
 
+function EngineSettingsPage(props: {
+  readonly backends: readonly Pick<Backend, 'label' | 'connection'>[]
+  readonly onCopyId: (id: string) => void
+}) {
+  const message = useAppMessage()
+  const principals = createMemo(() => props.backends.map((backend) => useSignal(backend.connection.principalGeneration)))
+  const load = createMemo(() => {
+    principals().forEach((principal) => principal())
+    const backends = props.backends
+    const read = () => Promise.all(backends.map(async (backend) => {
+      const [runtime, permissions] = await Promise.allSettled([
+        backend.connection.fetchRuntimeSettings(), readAgentPermissions(backend.connection),
+      ])
+      return { backend, runtime, permissions }
+    }))
+    return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read }
+  })
+  createEffect(() => { const current = load(); void current.page.load(current.read) })
+  return <Show when={load()} keyed>{(current) => <Show when={current.page.value()} fallback={<ProductPageLoad page={current.page} read={current.read} loadingLabel={message('runtimeSettings.engine.loading')}>{null}</ProductPageLoad>}>
+    <For each={current.page.value()}>{({ backend, runtime, permissions }) => <>
+      <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label}
+        categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={props.onCopyId}
+        initialRead={async () => { if (runtime.status === 'rejected') throw runtime.reason; return runtime.value }} />
+      <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label}
+        initialRead={async () => { if (permissions.status === 'rejected') throw permissions.reason; return permissions.value }} />
+    </>}</For>
+  </Show>}</Show>
+}
+
 export function SettingsDialog(props: {
   readonly autofocusSearch?: boolean | undefined
   readonly onClose?: () => void
@@ -316,12 +346,17 @@ export function SettingsDialog(props: {
   readonly keybindings: KeybindingRegistry
   readonly request?: { readonly category: string; readonly id: string } | undefined
   readonly onRequestConsumed?: () => void
-  readonly backends?: readonly Backend[]
+  readonly backends?: readonly Pick<Backend, 'protocol' | 'label' | 'connection'>[]
   readonly onOpenStorage?: () => void
+  readonly accountMachinesUrl?: string | undefined
   readonly storageConnection?: Pick<DinksterConnection, 'fetchLibraryStorage' | 'updateLibraryStorageLimit' | 'clearLibraryStorage' | 'fetchModelSettings' | 'updateModelSettings' | 'principalGeneration'> | undefined
   readonly packSettings?: {
     readonly client: PackSettingsClient
     readonly packs: () => readonly { readonly id: string; readonly displayName: string }[]
+  } | undefined
+  readonly machines?: {
+    readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust'>
+    readonly onTrusted: (machine: string) => void
   } | undefined
 }) {
   const message = useAppMessage()
@@ -337,7 +372,16 @@ export function SettingsDialog(props: {
   const shortcutGroups = createMemo(() => settingsCommandGroups(shortcutCommands()))
   const layoutIds = new Set(['shell.layout.left.width', 'shell.layout.right.width', 'shell.layout.bottom.height', 'shell.dock.layout', 'editor.splitLayout'])
   const groupLabel = (id: string) => id === 'automaticFixes' ? message('settingsDialog.category.automaticFixes') : message(`settingsPage.group.${id}`)
-  const groups = () => ['general', 'canvas', 'automaticFixes', 'runs', 'shortcuts', 'storage', 'packs', 'engine', 'experimental', 'advanced'].map((id) => ({ id, label: groupLabel(id) }))
+  const groups = () => ['general', 'canvas', 'automaticFixes', 'runs', 'shortcuts', 'storage', 'packs', 'engine', 'machines', 'experimental', 'advanced']
+    .filter((id) => {
+      if (id === 'general') return true
+      if (id === 'engine') return (props.backends?.length ?? 0) > 0
+      if (id === 'storage') return props.storageConnection !== undefined
+      if (id === 'machines') return props.machines !== undefined
+      if (id === 'shortcuts') return shortcutCommands().length > 0
+      if (id === 'packs' && props.packSettings !== undefined) return true
+      return definitions().some((definition) => location(definition).group === id)
+    }).map((id) => ({ id, label: groupLabel(id) }))
   const location = (definition: SettingDefinition): { group: string; section: string } => {
     const id = definition.id
     const kind = automaticFixKinds.find((kind) => kind.setting === id)
@@ -362,8 +406,12 @@ export function SettingsDialog(props: {
     return message(`settingsPage.section.${section}`)
   }
   const [group, setGroup] = createSignal(props.initialView?.group ?? 'general')
+  createEffect(() => {
+    if (!groups().some((entry) => entry.id === group())) setGroup(groups()[0]?.id ?? 'general')
+  })
   createEffect(() => props.onViewChange?.({ group: group(), query: query() }))
   const [current, setCurrent] = createSignal('')
+  const [focusMachine, setFocusMachine] = createSignal<string>()
   const [capture, setCapture] = createSignal<{ readonly command: string; readonly index: number; readonly pending: string }>()
   const [toast, setToast] = createSignal<{ message: string }>()
   const [copyError, setCopyError] = createSignal('')
@@ -384,9 +432,10 @@ export function SettingsDialog(props: {
     if (!request) return
     setQuery('')
     setCapture(undefined)
-    const definition = definitions().find((entry) => entry.id === request.id)
+    const definition = request.category === 'machines' ? undefined : definitions().find((entry) => entry.id === request.id)
     setGroup(definition ? location(definition).group : request.category === 'keybindings' ? 'shortcuts' : request.category.startsWith('backend:') ? 'engine' : request.category.startsWith('pack:') ? 'packs' : request.category)
-    focus(request.id)
+    if (request.category === 'machines') setFocusMachine(request.id)
+    else focus(request.id)
     queueMicrotask(() => {
       if (props.request !== request) return
       props.onRequestConsumed?.()
@@ -549,10 +598,11 @@ export function SettingsDialog(props: {
           <Show when={props.storageConnection} keyed>{(connection) => <LibraryStorageSettings connection={connection} onCopyId={(id) => { void copyId(id) }} />}</Show>
         </Show>
         <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={(id) => { void copyId(id) }} />}</Show>
-        <Show when={group() === 'engine'}><For each={(props.backends ?? []).filter((backend): backend is Extract<Backend, { protocol: 'dinkster' }> => backend.protocol === 'dinkster')}>{(backend) => <>
-          <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label} categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={(id) => { void copyId(id) }} />
-          <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label} />
-        </>}</For></Show>
+        <Show when={group() === 'engine'}><EngineSettingsPage backends={props.backends ?? []} onCopyId={(id) => { void copyId(id) }} /></Show>
+        <Show when={group() === 'machines' ? props.machines?.connection : undefined} keyed>{(connection) => <MachineTrustSettings connection={connection}
+          accountMachinesUrl={props.accountMachinesUrl}
+          focusMachine={focusMachine()} onFocused={() => setFocusMachine(undefined)} onTrusted={(machine) => props.machines?.onTrusted(machine)}
+          onCopyId={(id) => { void copyId(id) }} />}</Show>
       </ProductSettingsPage>
       <ProductToast notification={toast()} onDismiss={() => setToast(undefined)} />
     </div>

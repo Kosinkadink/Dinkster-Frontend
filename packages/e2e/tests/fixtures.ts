@@ -15,13 +15,18 @@ const nativeCatalogBackend = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://1
 let nativeCatalogAvailable: Promise<boolean> | undefined
 
 export async function mockProjectPacks(page: Page, packs: readonly string[] = []): Promise<void> {
+  const project = {
+    id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Default',
+    created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
+    packs: { extra: packs }, environment: null, accountProject: null,
+  }
+  await page.route('/api/projects?limit=100', (route) => {
+    if (route.request().method() !== 'GET') throw new Error(`Unexpected project write: ${route.request().method()}`)
+    return route.fulfill({ json: { items: [project], cursor: null } })
+  })
   await page.route('/api/projects/default', (route) => {
     if (route.request().method() !== 'GET') throw new Error(`Unexpected project write: ${route.request().method()}`)
-    return route.fulfill({ json: { project: {
-      id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Default',
-      created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
-      packs: { extra: packs }, environment: null, accountProject: null,
-    } } })
+    return route.fulfill({ json: { project } })
   })
   await page.route('/api/projects/default/needs', (route) => route.fulfill({ json: {
     packs: [], extra: packs, unknown: [], installed: packs.map((pack) => ({ pack, version: null })),
@@ -125,7 +130,7 @@ export async function unfoldNodeEditor(page: Page, nodeId: string, inputId: stri
  */
 export async function inspectRun(row: Locator): Promise<Locator> {
   const chosen = row.getByTestId('chosen-run')
-  const fold = row.locator('details.runs-details')
+  const fold = row.locator('details[data-surface="runs"]')
   // A running or queued row shows its outputs once its name is pressed.
   if (await chosen.count() === 0 && await fold.count() === 0) await row.locator('.run-row-name').click()
   // A chosen run whose menu sits on its title line can have no box of its own, so presence is the check.

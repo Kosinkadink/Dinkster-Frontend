@@ -1,6 +1,6 @@
 import { For, Index, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
 import { Plus } from 'lucide-solid'
-import { ProductButton, ProductIconButton, ProductTextButton } from './controls.js'
+import { ProductButton, ProductFieldError, ProductIconButton, ProductTextButton } from './controls.js'
 import { ProductContextMenu, type ProductMenu } from './menu.js'
 import { ProductSearch, ProductSearchText } from './search.js'
 import { ProductShortcut } from './shortcut.js'
@@ -163,9 +163,11 @@ export function ProductSettingRow(props: {
       <Show when={props.warning}><p id={`${controlId()}-warning`} class="dinkster-setting-warning" role="status">{props.warning}</p></Show>
     </div>
     <div class="dinkster-setting-control">
-      <Show when={props.modified}><ProductTextButton label={props.resetLabel} disabled={props.disabled} onClick={props.onReset} /></Show>
+      <span data-setting-reset data-label={props.resetLabel}>
+        <Show when={props.modified}><ProductTextButton label={props.resetLabel} disabled={props.disabled} onClick={props.onReset} /></Show>
+      </span>
       {props.children}
     </div>
-    <Show when={props.error}><p id={`${controlId()}-error`} class="dinkster-field-error" role="alert">{props.error}</p></Show>
+    <Show when={props.error}><ProductFieldError id={`${controlId()}-error`}>{props.error}</ProductFieldError></Show>
   </div></ProductContextMenu>
 }

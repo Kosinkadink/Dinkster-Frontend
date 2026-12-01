@@ -124,6 +124,34 @@ describe('BackendsPanel', () => {
     expect(root.querySelectorAll('[data-testid="backend-row"]')).toHaveLength(1)
   })
 
+  it('shows address errors under the field without connecting and keeps the add form open', async () => {
+    const { app, root } = mount()
+    const connect = vi.spyOn(app, 'addBackendByUrl')
+    button(root, 'Add backend').click()
+    const input = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
+    const submit = root.querySelector<HTMLButtonElement>('[data-testid="backend-add"]')!
+    expect(submit.disabled).toBe(false)
+    submit.click()
+    await flush()
+    expect(root.querySelector('#backend-add-error')?.textContent).toBe('Enter an address.')
+    expect(input.getAttribute('aria-describedby')).toBe('backend-add-error')
+    expect(input.isConnected).toBe(true)
+    expect(connect).not.toHaveBeenCalled()
+
+    for (const value of ['   ', 'file:///invalid-server', 'https://name:password@render.test']) {
+      input.value = value
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      expect(root.querySelector('#backend-add-error')).toBeNull()
+      submit.click()
+      await flush()
+      const error = root.querySelector('#backend-add-error')!
+      expect(error.textContent).toBe(value.trim() ? 'Enter an address that starts with http:// or https://, with no user name or password in it.' : 'Enter an address.')
+      expect(input.closest('.product-field')!.nextElementSibling).toBe(error)
+      expect(input.isConnected).toBe(true)
+      expect(connect).not.toHaveBeenCalled()
+    }
+  })
+
   it('keeps each server in one expandable row without folders and confirms removal of a non-default server', async () => {
     const { app, root } = mount()
     const label = 'A backend with a deliberately long descriptive name'

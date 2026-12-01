@@ -344,14 +344,14 @@ describe('reviewed fixes', () => {
 
   it('FR15 numeric commits reject empty, whitespace, invalid, and non-finite values', () => {
     for (const raw of ['', '   ', 'abc', '1e999', 'Infinity']) {
-      expect(parseNumericCommit(raw, 'FLOAT')).toEqual({ ok: false, error: 'Enter a finite number.' })
+      expect(parseNumericCommit(raw, 'FLOAT')).toEqual({ ok: false, error: 'Enter a number.' })
     }
   })
 
   it('FR15 numeric commits require exact integers and preserve valid floats', () => {
     expect(parseNumericCommit('2.5', 'INT')).toEqual({
       ok: false,
-      error: 'Enter an exact integer from -9223372036854775808 to 18446744073709551615.',
+      error: 'Enter a whole number.',
     })
     expect(parseNumericCommit(' 2.5 ', 'FLOAT')).toEqual({ ok: true, value: 2.5 })
   })

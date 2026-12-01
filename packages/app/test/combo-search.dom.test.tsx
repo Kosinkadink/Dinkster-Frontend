@@ -277,7 +277,7 @@ describe('combo search', () => {
       await vi.waitFor(() => expect(optionLabels(mounted.root)).toEqual(['new-a']))
       expect(mounted.onClose).not.toHaveBeenCalled()
       completion.reject(new Error('Command transport unavailable'))
-      await vi.waitFor(() => expect(mounted.root.textContent).toContain('remote options stale'))
+      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Could not refresh'))
       expect(optionLabels(mounted.root)).toEqual(['old-a', 'old-b'])
       expect(mounted.onClose).not.toHaveBeenCalled()
       expect(mounted.root.querySelector('[data-testid="multi-combo-value"]')?.textContent).toBe('old-a')
@@ -518,7 +518,7 @@ describe('combo search', () => {
     } as unknown as Partial<AppState>)
 
     expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'static-fallback'])
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('loading')
+    expect(mounted.root.querySelector('.combo-status')?.textContent).toBe('Loading options')
     request.resolve(['remote-b', 'remote-a'])
     await flushMicrotasks()
     expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'remote-b', 'remote-a'])
@@ -568,30 +568,44 @@ describe('combo search', () => {
     mounted.unmount()
   })
 
-  it('remote COMBO refresh failure becomes stale and preserves the last good remote list', async () => {
+  it('remote choices use the in-row loading, refresh and retry path without changing the saved value', async () => {
     const first = deferred<readonly string[]>()
     const refresh = deferred<readonly string[]>()
     const remoteChoices = vi.fn()
       .mockReturnValueOnce(first.promise)
       .mockReturnValueOnce(refresh.promise)
     const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
-    const mounted = mountEditor(editorState({
+    const mounted = mountEditor({ ...editorState({
       widgetType: 'COMBO',
       options: { options: ['static-fallback'] },
       remote: { route: '/api/choices/models', refreshButton: true },
-    }, 'remote-a'), {
+    }, 'remote-a'), inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: 'remote-a' } }, {
       backendForTab: () => ({ scopedClient }),
       prepareComboRefresh: () => undefined,
       completeComboRefresh: () => {},
     } as unknown as Partial<AppState>)
+    expect(mounted.root.textContent).toContain('Loading options')
+    expect(mounted.root.querySelector('[role="option"]')).toBeNull()
+    expect(mounted.root.querySelector('[data-editor-surface="popover"]')).toBeNull()
     first.resolve(['remote-a', 'remote-b'])
     await flushMicrotasks()
 
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="remote-refresh"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+    expect(mounted.root.textContent).toContain('Refreshing options')
     refresh.reject(new Error('offline'))
     await flushMicrotasks()
-    expect(optionLabels(mounted.root)).toEqual(['remote-a', 'remote-b'])
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('stale')
+    expect([...mounted.root.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['remote-a', 'remote-b'])
+    expect(mounted.root.textContent).toContain('Could not refresh')
+    expect(mounted.root.querySelector('[data-action="retry"]')?.textContent).toBe('Try again')
+    expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
+    const filter = mounted.root.querySelector<HTMLInputElement>('input')!
+    filter.value = 'remote-b'
+    filter.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await flushMicrotasks()
+    expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), {
+      command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'choice', value: 'remote-b' },
+    })
     mounted.unmount()
   })
 
@@ -712,7 +726,7 @@ describe('combo search', () => {
     await flushMicrotasks()
 
     expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'static-fallback'])
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('unavailable')
+    expect(mounted.root.querySelector('.combo-status')?.textContent).toBe('Could not load options')
     const selected = mounted.root.querySelector<HTMLElement>('.combo-option')!
     selected.click()
     expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -766,7 +780,7 @@ describe('combo search', () => {
     } as unknown as Partial<AppState>)
     first.reject(new DOMException('schema generation changed', 'AbortError'))
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('unavailable')
+    expect(mounted.root.querySelector('.combo-status')?.textContent).toBe('Could not load options')
 
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="remote-refresh"]')!.click()
     await flushMicrotasks()
@@ -809,7 +823,7 @@ describe('combo search', () => {
 
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="remote-refresh"]')!.click()
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toContain('unavailable')
+    expect(mounted.root.querySelector('.combo-status')?.textContent).toBe('Could not load options')
     expect(optionLabels(mounted.root)).toEqual(['selected-oov', 'static-fallback'])
     mounted.unmount()
   })
@@ -838,7 +852,7 @@ describe('combo search', () => {
   it('renders an empty static COMBO and Enter cannot commit a value', async () => {
     const mounted = mountEditor(editorState({ widgetType: 'COMBO', options: { options: [] } }, undefined))
     await flushMicrotasks()
-    expect(mounted.root.querySelector('.combo-status')?.textContent).toBe('No matching options')
+    expect(mounted.root.querySelector('.combo-status')?.textContent).toBe('No options available')
 
     mounted.root.querySelector<HTMLInputElement>('[data-testid="combo-search"]')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -873,7 +887,7 @@ describe('combo search', () => {
     input.value = 'Infinity'
     commit.click()
     expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
-    expect(mounted.root.querySelector('[data-testid="widget-editor-error"]')?.textContent).toBe('Enter a finite number.')
+    expect(mounted.root.querySelector('[data-testid="widget-editor-error"]')?.textContent).toBe('Enter a number.')
 
     input.value = '20.25'
     commit.click()

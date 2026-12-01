@@ -1,12 +1,12 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
-import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { backendConnectionStatus, canonicalBackendUrl } from './app-state.js'
 import { ConnectionCredentialControls, createConnectionProfiles } from './ConnectionProfiles.js'
 import { validProfileUrl } from './connection-profiles.js'
 import { useAppMessage } from './locale.js'
-import { ProductField, productFieldIds } from './ProductForm.js'
+import { ProductField } from './ProductForm.js'
 import { ProductTextInput } from './ProductControls.js'
 import { useSignal } from './solid-adapter.js'
 import { failureMessage } from './request-failure.js'
@@ -184,8 +184,9 @@ export function BackendsPanel(props: {
   const nameHint = () => validProfileUrl(url().trim()) ? new URL(url().trim()).host : ''
   const add = async () => {
     if (discovering() || connections.busy()) return
-    const candidate = canonicalBackendUrl(url())
     setAddError('')
+    if (!url().trim()) { setAddError('backendsPanel.error.addressRequired'); return }
+    const candidate = canonicalBackendUrl(url())
     if (addresses().includes(candidate)) { setAddError('backendsPanel.error.duplicate'); return }
     if (!candidate) return
     if ((!candidate.startsWith('/') || token().trim()) && !validProfileUrl(candidate)) { setAddError('connectionProfiles.error.address'); return }
@@ -208,13 +209,13 @@ export function BackendsPanel(props: {
     </div>
     <Show when={!removingUrl() && connections.error()}><ProductErrorBanner onDismiss={connections.dismissError}>{connections.error()}</ProductErrorBanner></Show>
     <Show when={adding()}><form class="backend-add-form" onSubmit={(event) => { event.preventDefault(); void add() }}>
-      <ProductField controlId="backend-address" label={message('backendsPanel.label.address')} description={message('backendsPanel.help.address')} layout="stack" invalid={addError() !== ''}>
+      <ProductField controlId="backend-address" label={message('backendsPanel.label.address')} layout="stack" invalid={addError() !== ''}>
         <ProductTextInput id="backend-address" data-testid="backend-url-input" inputmode="url" autocomplete="url"
           placeholder={message('backendsPanel.placeholder.address')} value={url()} invalid={addError() !== ''} disabled={discovering()}
-          aria-describedby={`${productFieldIds('backend-address').description}${addError() ? ' backend-add-error' : ''}`}
+          aria-describedby={addError() ? 'backend-add-error' : undefined}
           onInput={(event) => { setUrl(event.currentTarget.value); setAddError('') }} />
       </ProductField>
-      <Show when={addError()}><p id="backend-add-error" class="dinkster-field-error" role="alert">{message(addError())}</p></Show>
+      <Show when={addError()}><ProductFieldError id="backend-add-error">{message(addError())}</ProductFieldError></Show>
       <ProductField controlId="backend-name" label={message('connectionProfiles.label.name')} metadata={message('backendsPanel.optional')} layout="stack">
         <ProductTextInput id="backend-name" data-testid="profile-name-input" placeholder={nameHint()} value={name()} disabled={discovering()} onInput={(event) => setName(event.currentTarget.value)} />
       </ProductField>
@@ -222,8 +223,8 @@ export function BackendsPanel(props: {
         <ProductTextInput id="backend-token" data-testid="profile-token-input" type="password" autocomplete="off" value={token()} disabled={discovering()} onInput={(event) => setToken(event.currentTarget.value)} />
       </ProductField></Show>
       <div class="dinkster-actions">
-        <ProductButton data-testid="backend-add" type="submit" intent="add" fill="solid" pending={discovering()} disabled={!url().trim() || connections.busy()}>{message(discovering() ? 'connectionProfiles.action.connecting' : 'connectionProfiles.action.connect')}</ProductButton>
-        <ProductTextButton label={message('common.cancel')} disabled={discovering()} onClick={() => { setAdding(false); setUrl(''); setName(''); setToken(''); setAddError('') }} />
+        <ProductButton disabled={discovering()} onClick={() => { setAdding(false); setUrl(''); setName(''); setToken(''); setAddError('') }}>{message('common.cancel')}</ProductButton>
+        <ProductButton data-testid="backend-add" type="submit" intent="add" fill="solid" pending={discovering()} disabled={connections.busy()}>{message(discovering() ? 'connectionProfiles.action.connecting' : 'connectionProfiles.action.connect')}</ProductButton>
       </div>
     </form></Show>
     <ProductList label={message('backendsPanel.title')} variant="grouped">

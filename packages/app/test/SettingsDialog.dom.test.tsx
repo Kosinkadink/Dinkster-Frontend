@@ -8,10 +8,40 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../src/locale.js'
 import { SettingsDialog } from '../src/SettingsDialog.js'
 import { LibraryStorageSettings } from '../src/LibraryStorageSettings.js'
+import type { Backend } from '../src/app-state.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY } from '../src/settings.js'
 import { registerAutomaticFixSettings } from '../src/automatic-fixes.js'
 
 const isolatedSettings = (): SettingsRegistry => new SettingsRegistry({ getItem: () => null, setItem: () => {} })
+
+it.each(['runtime', 'principals'])('waits for %s before publishing either engine settings region', async (late) => {
+  let release!: () => void
+  const held = new Promise<void>((resolve) => { release = resolve })
+  const fetchFn = vi.fn(async (input: string | URL | Request) => {
+    const url = String(input)
+    if ((late === 'runtime' && url.endsWith('/api/settings')) || (late === 'principals' && url.endsWith('/api/principals'))) await held
+    return new Response(JSON.stringify(url.endsWith('/api/settings')
+      ? { categories: { granted: ['jobs'], available: ['jobs'] }, settings: { jobs: { value: { maxRunningJobs: 3 }, source: 'default', writable: true, mutability: 'live', persistence: { available: true, persisted: true } } } }
+      : [{ principalId: 'self', kind: 'human', self: true, local: true, categories: { edit: true } }]))
+  })
+  const connection = new DinksterConnection({ id: asConnectionId('local'), baseUrl: '', clientId: 'human', fetchFn })
+  const backend = { protocol: 'dinkster', label: 'Local', connection } as Backend
+  const settings = isolatedSettings()
+  const root = document.createElement('div')
+  document.body.append(root)
+  const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} backends={[backend]} /> , root)
+  try {
+    root.querySelector<HTMLAnchorElement>('a[href="#engine"]')!.click()
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+    expect(root.textContent).not.toContain('Maximum running jobs')
+    expect(root.textContent).not.toContain('Agent permissions')
+    release()
+    await vi.waitFor(() => expect(root.querySelector('[aria-label="Maximum running jobs"]')).not.toBeNull())
+    expect(root.querySelector('[data-testid="agent-permissions"]')?.textContent).toContain('Agent permissions')
+    expect(root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')?.value).toBe('3')
+    expect(fetchFn.mock.calls.map(([url]) => String(url)).sort()).toEqual(['/api/principals', '/api/settings'])
+  } finally { unmount(); connection.disconnect() }
+})
 
 const readingPreferences = () => {
   const state: ModelSettingsState = { settings: { version: 1, locations: [], downloadLocation: null },
@@ -67,6 +97,30 @@ afterEach(() => {
 })
 
 describe('SettingsDialog search', () => {
+  it('omits unavailable pages and leaves a page when its engine disappears', async () => {
+    const settings = isolatedSettings()
+    settings.register({ id: 'dinkster.theme', name: 'Theme', type: 'boolean', defaultValue: false })
+    const connection = new DinksterConnection({ id: asConnectionId('settings-engine'), baseUrl: '', clientId: 'settings-test' })
+    const [running, setRunning] = createSignal(false)
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()}
+      keybindings={new KeybindingRegistry(settings)}
+      storageConnection={running() ? connection : undefined} />, root)
+    expect(root.querySelector('a[href="#storage"]')).toBeNull()
+    expect(root.querySelector('a[href="#engine"]')).toBeNull()
+    setRunning(true)
+    await Promise.resolve()
+    root.querySelector<HTMLAnchorElement>('a[href="#storage"]')!.click()
+    expect(root.querySelector('a[href="#storage"]')?.getAttribute('aria-current')).toBe('page')
+    setRunning(false)
+    await Promise.resolve()
+    expect(root.querySelector('a[href="#storage"]')).toBeNull()
+    expect(root.querySelector('a[href="#general"]')?.getAttribute('aria-current')).toBe('page')
+    expect(root.querySelector('[data-setting-id="dinkster.theme"]')).not.toBeNull()
+    unmount()
+  })
+
   it('persists personal fix choices independently and keeps the existing upgrade preference', async () => {
     const data = new Map([[SETTINGS_STORAGE_KEY, JSON.stringify({ v: 1, values: { 'execution.reviewUpgrades': true } })]])
     const storage = { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value) } }
@@ -753,7 +807,7 @@ describe('SettingsDialog search', () => {
     expect(settings.get('proof.count')).toBe(2)
     expect(control.getAttribute('aria-invalid')).toBe('true')
     expect(control.getAttribute('aria-describedby')).toBe('setting-proof.count-error')
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Enter a finite number.')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('Enter a number.')
     setLocale('zh')
     expect(root.querySelector('[role="alert"]')?.textContent).toBe('\u8bf7\u8f93\u5165\u6709\u9650\u6570\u5b57\u3002')
 

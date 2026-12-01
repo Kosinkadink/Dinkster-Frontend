@@ -60,8 +60,12 @@ it('ends initial loading after a telemetry failure and retries before recovery',
   root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   expect(root.textContent).toContain('Could not load resources')
   expect(root.textContent).not.toContain('Loading resources...')
-  push!(payload); await flush()
-  expect(root.textContent).toContain('Measured GPU')
+  const card = payload.memoryGovernor!['vram:cuda:0']!
+  const measured = { ...card.measured!, gpuName: 'Intel(R) Arc(TM) B570 Graphics' }
+  push!({ ...payload, memoryGovernor: { 'vram:cuda:0': { ...card, measured } } }); await flush()
+  expect(root.textContent).toContain('Intel Arc B570 Graphics')
+  expect(root.textContent).not.toContain('Intel(R)')
+  expect(measured.gpuName).toBe('Intel(R) Arc(TM) B570 Graphics')
   expect(root.querySelector('[role="alert"]')).toBeNull()
   expect(root.textContent).not.toContain('Loading resources...')
   unmount()

@@ -5,7 +5,7 @@ import type { ProblemFix } from './problem-fixes.js'
 import type { NodeProblemKind, NodeProblemLine } from './problem-display.js'
 
 /** What a line in the node's box offers; none of them fetches anything by itself. */
-export type ProblemBoxAction = 'set-secret' | 'replace-secret' | 'edit-field' | 'locate-asset' | 'review-model' | 'model-management' | 'model-storage' | 'apply-problem-fix' | 'check-problem-fix' | 'show-log' | 'dismiss-run'
+export type ProblemBoxAction = 'set-secret' | 'replace-secret' | 'trust-machine' | 'edit-field' | 'locate-asset' | 'review-model' | 'model-management' | 'model-storage' | 'apply-problem-fix' | 'check-problem-fix' | 'show-log' | 'dismiss-run'
 
 /** One line in a node's problem box: one cause, with its row's name and its actions. */
 export interface ProblemBoxLine {
@@ -119,6 +119,8 @@ export function problemBoxLines(
       const actions: ProblemBoxAction[] = diagnostic.code === 'secret.required.missing'
         ? ['set-secret']
         : rejected !== undefined ? ['replace-secret']
+        : diagnostic.code === 'validation.machine-not-trusted'
+          ? typeof diagnostic.data?.['action'] === 'string' && typeof diagnostic.data['machine'] === 'string' ? ['trust-machine'] : []
         : diagnostic.code === 'asset.availability.missing' && typeof diagnostic.data?.['input'] === 'string'
         ? [...(typeof diagnostic.data['kind'] === 'string' && diagnostic.data['kind'].startsWith('model/') ? ['review-model' as const] : []), 'locate-asset']
         : diagnostic.code.startsWith('model.availability.') && typeof diagnostic.data?.['input'] === 'string'

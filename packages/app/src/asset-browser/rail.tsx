@@ -14,6 +14,8 @@ import type { DinksterConnection } from '@dinkster/client'
 import { ProductDisclosure } from '@dinkster/ui'
 import { AssetFileLocation } from '../AssetFileLocation.js'
 import { CollectionImage } from '../CollectionImage.js'
+import { FileName } from '../FileName.js'
+import { FolderPath } from '../FolderPath.js'
 import { activeProjectId } from '../projects.js'
 import { ProductNotice } from '../ProductForm.js'
 import { ProductButton } from '../ProductControls.js'
@@ -27,6 +29,8 @@ import { assetEntryKindOf, assetItemOf, assetKindOf } from './collection-adapter
 import { AssetModifiedTime, DigestValue } from './presentation.js'
 import {
   logicalModelVariantName,
+  modelOtherNames,
+  modelVersionFile,
   type LogicalModelPickDetail,
 } from './logical-model-collection-source.js'
 
@@ -87,7 +91,7 @@ function AssetFacts(props: {
         <dt>{message('assets.fact.kind')}</dt><dd>{assetKindOf(props.item) ?? message('assets.value.unknown')}</dd>
         <dt>{message('assets.fact.mediaType')}</dt><dd>{props.item.mediaType ?? message('assets.value.unknown')}</dd>
         <Show when={props.dimensions}>{(dimensions) => <><dt>{message('assets.fact.resolution')}</dt><dd>{message('assets.selection.dimensions', { width: dimensions().width, height: dimensions().height })}</dd></>}</Show>
-        <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? 'unknown' : formatByteSize(props.item.size)}</dd>
+        <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
         <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.id === 'all-assets' ? message('assets.source.all') : props.item.source.label}</dd>
         <Show when={props.item.source.id.startsWith('mount:')}><dt>{message('assets.fact.mount')}</dt><dd>{props.item.source.id.slice('mount:'.length)}</dd></Show>
         <dt>{message('assets.fact.virtualPath')}</dt><dd>{props.item.virtualPath ?? ''}</dd>
@@ -134,7 +138,7 @@ function AssetEntrySelectionContent(props: {
             if (naturalWidth > 0 && naturalHeight > 0) setDimensions({ width: naturalWidth, height: naturalHeight })
           }} />}
       </Show>
-      <header class="asset-section-heading"><h3>{props.item.name}</h3></header>
+      <header class="asset-section-heading"><h3><FileName value={props.item.name} /></h3></header>
       <dl class="asset-selection-facts">
         <Show when={dimensions()}>{(value) => <><dt>{message('assets.selection.picture')}</dt><dd data-testid="asset-preview-caption">{message('assets.selection.dimensions', { width: value().width, height: value().height })}</dd></>}</Show>
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
@@ -202,7 +206,7 @@ export function AssetEntrySelection(props: {
   readonly entry: CollectionEntry | undefined
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
-  readonly connection: Pick<DinksterConnection, 'fetchAssetLocations'>
+  readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails'>
   readonly visibilityConnection?: Pick<DinksterConnection, 'hideModel'>
   readonly onVisibilityChanged?: () => void
   readonly backendUrl: string
@@ -234,7 +238,7 @@ export function AssetEntrySelection(props: {
             <AssetEntrySelectionContent item={selected} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)}
               actions={<Show when={committableAssetRef(selected)}>{(ref) => <AssetFileLocation compact
               connection={connection} backendUrl={backendUrl} backendLabel={props.backendLabel}
-              digest={ref().digest} project={project} path={selected.virtualPath}
+              digest={ref().digest} name={selected.name} project={project}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>} />
           </>
         }}
@@ -293,43 +297,20 @@ export function LogicalModelVariantFacts(props: {
 }) {
   const message = useAppMessage()
   const variant = () => props.detail.variant
+  const file = () => modelVersionFile(variant())
+  const aliases = () => modelOtherNames(props.detail.aliases, variant(), props.detail.modelName, file())
   return (
-    <details class="logical-model-variant-details" data-testid="logical-model-variant-details">
-      <summary aria-label={message('assets.details.forVariant', { model: props.detail.modelName, variant: logicalModelVariantName(props.detail.variant) })}>{message('assets.details.title')}</summary>
+    <div class="logical-model-variant-details" data-testid="logical-model-variant-details">
+      <ProductDisclosure title={message('assets.details.title')} ariaLabel={message('assets.details.forVariant', { model: props.detail.modelName, variant: logicalModelVariantName(props.detail.variant) })}>
+      <Show when={!variant().localRef}><p>{message('assets.logicalModel.notDownloaded')}</p></Show>
       <dl class="logical-model-variant-facts">
-        <div><dt>{message('assets.logicalModel.model')}</dt><dd>{props.detail.modelName}</dd></div>
-        <div><dt>{message('assets.logicalModel.variant')}</dt><dd>{logicalModelVariantName(variant())}</dd></div>
-        <div><dt>{message('assets.logicalModel.availability')}</dt><dd>{variant().availability}</dd></div>
-        <Show when={props.detail.aliases.length > 0}>
-          <div class="logical-model-alias-fact"><dt>{message('assets.logicalModel.aliases')}</dt><dd>{props.detail.aliases.join(', ')}</dd></div>
+        <Show when={variant().localRef}><div><dt>{message('library.models.file')}</dt><dd><FolderPath value={file()} /></dd></div></Show>
+        <div><dt>{message('library.models.folder')}</dt><dd>{[...new Set(variant().providers.map((provider) => provider.label))].join(', ')}</dd></div>
+        <Show when={aliases().length > 0}>
+          <div class="logical-model-alias-fact"><dt>{message('library.models.aliases')}</dt><dd><For each={aliases()}>{(alias) => <FolderPath value={alias} />}</For></dd></div>
         </Show>
-        <Show when={variant().dtype}>{(value) => <div><dt>{message('assets.logicalModel.dtype')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().precision}>{(value) => <div><dt>{message('assets.logicalModel.precision')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().quantization}>{(value) => <div><dt>{message('assets.logicalModel.quantization')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().format}>{(value) => <div><dt>{message('assets.logicalModel.format')}</dt><dd>{value()}</dd></div>}</Show>
-        <Show when={variant().digest}>{(value) => <div class="logical-model-digest"><dt>{message('assets.fact.digest')}</dt><dd><DigestValue digest={value()} /></dd></div>}</Show>
       </dl>
-      <Show when={variant().providers.length > 0}>
-        <div class="logical-model-providers" aria-label={message('assets.logicalModel.providers')}>
-          <For each={variant().providers}>{(provider) => <span>{provider.label}</span>}</For>
-        </div>
-      </Show>
-      <Show when={variant().compatibility.status === 'incompatible'}>
-        <ProductNotice tone="warning" class="logical-model-compatibility">
-          <strong>{message('assets.logicalModel.incompatible')}</strong>
-          <Show when={variant().compatibility.reason}>{(reason) => `: ${reason()}`}</Show>
-        </ProductNotice>
-      </Show>
-      <Show when={variant().conflicts.length > 0}>
-        <ProductNotice tone="warning" class="logical-model-conflict" testId="logical-model-conflict">
-          {message('assets.logicalModel.nameConflict')}
-        </ProductNotice>
-      </Show>
-      <Show when={variant().localRef === undefined}>
-        <ProductNotice tone="info" testId="logical-model-not-on-disk">
-          {message('assets.logicalModel.notOnDisk')}
-        </ProductNotice>
-      </Show>
-    </details>
+      </ProductDisclosure>
+    </div>
   )
 }

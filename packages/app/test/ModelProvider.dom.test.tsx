@@ -38,7 +38,10 @@ it('masks and clears private input, confirms forgetting, and never starts a mode
     expect(supplied).toBe('synthetic-private-canary')
     expect(root.innerHTML).not.toContain(supplied)
     button('Forget sign-in').click()
-    expect(root.textContent).toContain('Pending model consent is invalidated')
+    expect(root.textContent).toContain('Downloads that use this sign-in stop, and models waiting for your approval must be approved again. Files already on disk stay.')
+    button('Cancel').click()
+    expect(root.textContent).toContain('Signed in on this engine.')
+    button('Forget sign-in').click()
     ;[...root.querySelectorAll<HTMLButtonElement>('button')].reverse().find((row) => row.textContent === 'Forget sign-in')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Not signed in on this engine.'))
   } finally { dispose() }

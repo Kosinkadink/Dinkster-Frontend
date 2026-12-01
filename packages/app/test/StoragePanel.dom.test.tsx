@@ -334,7 +334,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached')
   const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')]
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
-  expect(root.querySelector('[data-model-location="models"] .storage-folder-description code')?.textContent).toBe('/models')
+  expect(root.querySelector('[data-model-location="models"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/models')
   expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')).toBeNull()
   expect(warnings('[data-model-location="portraits"]')).toHaveLength(0)
   const studioWarnings = warnings('[data-model-location="studio"]')
@@ -366,7 +366,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
     row.querySelector<HTMLButtonElement>('[aria-expanded="false"]')!.click()
     expect(row.textContent).not.toContain('No model kinds reported yet.')
   }
-  expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code')?.textContent).toBe('/offline/archive')
+  expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/offline/archive')
   expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
   expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error))
   expect(root.textContent).not.toContain('Permission denied:')

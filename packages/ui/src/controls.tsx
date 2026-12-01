@@ -98,6 +98,7 @@ function Button(
     iconOnly?: boolean
   },
 ) {
+  useFieldFocus()
   const [local, button] = splitProps(props, [
     'intent',
     'fill',
@@ -317,6 +318,7 @@ export function ProductTextButton(
     intent?: ProductRole
   },
 ) {
+  useFieldFocus()
   const [local, button] = splitProps(props, ['label', 'labels', 'icon', 'intent'])
   return (
     <button
@@ -344,6 +346,7 @@ export function ProductSegmented(props: {
   options: readonly { value: string; label: string; disabled?: string | undefined }[]
   onChange: (value: string) => void
 }) {
+  useFieldFocus()
   const name = createUniqueId()
   const [collapsed, setCollapsed] = createSignal(false)
   let container: HTMLDivElement | undefined
@@ -416,6 +419,7 @@ export function ProductTile(props: {
   tooltip?: string | undefined
   onClick: () => void
 }) {
+  useFieldFocus()
   return (
     <button
       type="button"
@@ -448,6 +452,7 @@ export function ProductTile(props: {
 export function ProductLink(
   props: Omit<JSX.AnchorHTMLAttributes<HTMLAnchorElement>, 'style' | 'class'>,
 ) {
+  useFieldFocus()
   return <a {...props} class="dinkster-link" />
 }
 
@@ -510,6 +515,7 @@ export function ProductCheckbox(
     'class' | 'style' | 'type'
   > & { label: string },
 ) {
+  useFieldFocus()
   const [local, input] = splitProps(props, ['label', 'children'])
   return (
     <label class="dinkster-choice">
@@ -533,6 +539,7 @@ export function ProductSwitch(props: {
   disabled?: boolean
   onChange: (next: boolean) => void
 }) {
+  useFieldFocus()
   return (
     <button
       id={props.id}
@@ -560,6 +567,7 @@ export function ProductRadio(
     'class' | 'style' | 'type'
   > & { label: string },
 ) {
+  useFieldFocus()
   const [local, input] = splitProps(props, ['label', 'children'])
   return (
     <label class="dinkster-choice">
@@ -570,12 +578,19 @@ export function ProductRadio(
   )
 }
 
+export function ProductFieldError(props: { id?: string | undefined; testId?: string; children: JSX.Element }) {
+  return <p id={props.id} data-testid={props.testId} class="dinkster-field-error" role="alert">
+    <ProductIcon icon={CircleAlert} />{props.children}
+  </p>
+}
+
 export function ProductField(props: (
   | { label: string; layout?: 'inline' | 'responsive' }
   | { label?: never; layout: 'self-labeled' }
 ) & {
-  description?: string
+  description?: JSX.Element
   error?: string
+  controls?: JSX.Element
   children: (attributes: {
     id: string
     'aria-describedby': string | undefined
@@ -597,17 +612,13 @@ export function ProductField(props: (
           return props.error ? 'true' : undefined
         },
       })}
-      <Show when={props.error || props.description}>
-        <p
-          id={`${id}-message`}
-          class={props.error ? 'dinkster-field-error' : 'dinkster-description'}
-          role={props.error ? 'alert' : undefined}
-        >
-          <Show when={props.error}>
-            <ProductIcon icon={CircleAlert} />
-          </Show>
-          {props.error || props.description}
-        </p>
+      <Show when={props.error} fallback={<Show when={props.description}>
+        <p id={`${id}-message`} class="dinkster-description">{props.description}</p>
+      </Show>}>
+        <ProductFieldError id={`${id}-message`}>{props.error}</ProductFieldError>
+      </Show>
+      <Show when={props.controls}>
+        <div class="dinkster-field-controls">{props.controls}</div>
       </Show>
     </div>
   )

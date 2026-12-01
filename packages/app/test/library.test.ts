@@ -22,7 +22,7 @@ import {
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { buildParamRows } from '../src/app-view-rows.js'
 import { boardContinuationSources } from '../src/collections.js'
-import { activeProjectId } from '../src/projects.js'
+import { activeProjectId, scopedStorageKey } from '../src/projects.js'
 
 // AppState builds its WS url from the page origin; give the node test env one.
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
@@ -296,6 +296,75 @@ describe('Board card sources', () => {
     expect(reopened.session.doc).toEqual(settled)
     expect(reopened.session.canUndo).toBe(false)
     expect(app.executionsForBoardCard(reopened, id)).toEqual([])
+  })
+
+  it('opens a pack Blueprint without a run or editable copy, then copies it without changing the card or source', async () => {
+    const { backend, tab: live } = await nativeSetup()
+    const blueprint = { ...live.store.doc, graphs: { ...live.store.doc.graphs, g0: { ...live.store.doc.graphs.g0!, boundary: boundaryOf([
+      { id: 'amount', binds: { kind: 'port', node: asNodeId('n0'), port: asPortId('a') }, promoted: true },
+    ], []) } } }
+    const original = JSON.stringify(blueprint)
+    vi.spyOn(backend.connection, 'fetchBlueprintBody').mockResolvedValue(blueprint)
+    const submit = vi.spyOn(backend.connection, 'submit')
+    const board = app.boards.open(emptyBoard(), 'Blueprints', backend.baseUrl)
+    const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+      kind: 'blueprint', source: { kind: 'pack', packId: 'math', blueprintId: 'addition', digest: 'sha256:' + 'a'.repeat(64) },
+      name: 'Addition' }, { x: 50, y: 70 })
+    const card = JSON.stringify(board.session.doc)
+    const artifact = app.compileTab(live)
+    if (!artifact?.ok) throw new Error('Fixture did not compile')
+    app.registerRun(live, { connection: backend.id, prompt: asPromptId('same-lineage-run') }, artifact.artifact)
+    const runs = app.executionList()
+    const before = app.tabs.get().length
+
+    expect(await app.openBoardBlueprint(board, id)).toBe(true)
+    const opened = app.activeTab()!
+    expect(app.tabs.get()).toHaveLength(before + 1)
+    expect(opened.title).toBe('Addition')
+    expect(opened.id).not.toBe(live.id)
+    expect(opened.execution).toBeUndefined()
+    expect(opened.store.doc).toEqual(blueprint)
+    expect(app.executionForTab(opened)).toBeUndefined()
+    expect(app.executionsForTab(opened)).toEqual([])
+    expect(app.isTabDirty(opened.id)).toBe(false)
+    expect(app.liveTabFor(blueprint.lineage)).toBe(live)
+    const registry = app.registryForTab(opened)
+    backend.registry.set({ ...backend.registry.get()!, hash: 'later-registry' })
+    expect(app.registryForTab(opened)).toBe(registry)
+    app.flushPersistTabs(true)
+    const persisted = JSON.parse(localStorage.getItem(scopedStorageKey('dinkster.openTabs'))!) as { tabs: { title: string }[] }
+    expect(persisted.tabs.map((tab) => tab.title)).toEqual(['Untitled', 'Chain'])
+    const edit = { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'a', value: 31 } }
+    expect((await app.dispatchEditTo(opened, edit)).ok).toBe(false)
+    app.renameTab(opened.id, 'Changed')
+    expect(app.activeTab()!.title).toBe('Addition')
+    expect(await app.saveWorkflow(opened.id)).toBe(false)
+    expect(await app.exportWorkflow(opened.id)).toBe(false)
+    await app.queue(opened)
+    expect(submit).not.toHaveBeenCalled()
+    expect(app.executionList()).toEqual(runs)
+
+    const copy = (await app.duplicateTab(opened.id, true))!
+    expect(copy.title).toBe('Addition copy')
+    expect(copy.store.doc.lineage).not.toBe(blueprint.lineage)
+    expect(copy.execution).toBeUndefined()
+    expect(copy.readOnlyDocument).toBeUndefined()
+    expect(app.tabs.get().some((tab) => tab.id === opened.id)).toBe(false)
+    expect((await app.dispatchEditTo(copy, edit)).ok).toBe(true)
+    expect(copy.store.doc.graphs.g0!.nodes.n0!.values.a).toBe(31)
+    expect(JSON.stringify(blueprint)).toBe(original)
+    expect(JSON.stringify(board.session.doc)).toBe(card)
+    expect(live.store.doc.graphs.g0!.nodes.n0!.values.a).toBe(3)
+    expect(submit).not.toHaveBeenCalled()
+
+    let finish!: (document: typeof blueprint) => void
+    vi.mocked(backend.connection.fetchBlueprintBody).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    const pending = app.openBoardBlueprint(board, id)
+    app.boards.close(board.id)
+    finish(blueprint)
+    await expect(pending).rejects.toThrow('Board changed while loading the card')
+    expect(app.activeTab()).toBe(copy)
+    expect(app.tabs.get().some((tab) => tab.readOnlyDocument !== undefined)).toBe(false)
   })
 
   it('opens a new recorded Board run frozen in another browser without trusting a changed source or compile proof', async () => {

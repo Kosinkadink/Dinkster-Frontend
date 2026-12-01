@@ -138,6 +138,74 @@ test('captured chord dispatches, conflicts are surfaced, and reset restores the 
   await expect(boxes).toHaveText(['Delete', 'Backspace'])
 })
 
+test('switch names align with their first line and changing a setting does not move following rows', async ({ page }, info) => {
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.reload()
+    await page.getByTestId('settings-button').click()
+    const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+    await dialog.getByRole('link', { name: 'Canvas', exact: true }).click()
+    await page.evaluate(() => document.fonts.ready)
+
+    for (const id of ['canvas.textSpellcheck', 'canvas.smoothWheelZoom']) {
+      const row = dialog.locator(`[data-setting-id="${id}"]`)
+      const toggle = row.getByRole('switch')
+      await row.scrollIntoViewIfNeeded()
+      const measure = () => row.evaluate((element) => {
+        const label = element.querySelector('label > span')!
+        const range = document.createRange()
+        range.selectNodeContents(label)
+        const firstLine = range.getClientRects()[0]!
+        const control = element.querySelector('[role="switch"]')!.getBoundingClientRect()
+        const rows = Array.from(element.closest('.dinkster-settings-content')!.querySelectorAll('[data-setting-id]'))
+        return {
+          centerOffset: firstLine.y + firstLine.height / 2 - control.y - control.height / 2,
+          height: element.getBoundingClientRect().height,
+          nextTop: rows[rows.indexOf(element) + 1]!.getBoundingClientRect().top,
+        }
+      })
+      const unchanged = await measure()
+      if (width === 1440 && id === 'canvas.textSpellcheck') expect.soft(unchanged.height).toBe(38)
+      if (id === 'canvas.textSpellcheck') await page.screenshot({ path: info.outputPath(`canvas-${width}-unchanged.png`) })
+      await toggle.click()
+      await expect(row).toHaveAttribute('data-modified', 'true')
+      const changed = await measure()
+      if (id === 'canvas.textSpellcheck') await page.screenshot({ path: info.outputPath(`canvas-${width}-changed.png`) })
+      expect.soft(Math.abs(unchanged.centerOffset)).toBeLessThanOrEqual(1)
+      expect.soft(Math.abs(changed.centerOffset)).toBeLessThanOrEqual(1)
+      expect.soft(changed.height).toBe(unchanged.height)
+      expect.soft(changed.nextTop).toBe(unchanged.nextTop)
+      await row.getByRole('button', { name: 'Reset', exact: true }).click()
+    }
+
+    for (const [group, id, kind] of [
+      ['Canvas', 'canvas.scrollBehavior', 'select'],
+      ['General', 'tooltips.delayMs', 'number'],
+      ['Advanced', 'search.registryUrl', 'text'],
+      ['Shortcuts', 'workflow.save', 'shortcut'],
+    ] as const) {
+      await dialog.getByRole('link', { name: group, exact: true }).click()
+      const row = dialog.locator(`[data-setting-id="${id}"]`)
+      await row.scrollIntoViewIfNeeded()
+      const height = (await row.boundingBox())!.height
+      if (kind === 'select') await chooseOption(row.getByRole('combobox'), 'Pan')
+      else if (kind === 'shortcut') {
+        await row.locator('[data-shortcut-capture]').click()
+        await page.keyboard.press('Control+Shift+S')
+      } else {
+        const input = row.getByRole(kind === 'number' ? 'spinbutton' : 'textbox')
+        await input.fill(kind === 'number' ? '650' : 'https://example.org/nodes')
+        await input.press('Tab')
+      }
+      await expect(row).toHaveAttribute('data-modified', 'true')
+      expect.soft((await row.boundingBox())!.height).toBe(height)
+      if (kind === 'text') await page.screenshot({ path: info.outputPath(`text-${width}-changed.png`) })
+      await row.getByRole('button', { name: 'Reset', exact: true }).click()
+      expect.soft((await row.boundingBox())!.height).toBe(height)
+    }
+  }
+})
+
 test('a changed setting persists through reload', async ({ page }) => {
   // Grid defaults on, and the live renderer holds the preference.
   const rendererGrid = () => page.evaluate(() => window.__dinksterTest?.renderer?.getGridVisible())

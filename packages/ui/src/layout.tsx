@@ -16,6 +16,7 @@ import wordmarkUrl from '../../../branding/svg/dinkster-wordmark-color-dark.svg?
 import lightWordmarkUrl from '../../../branding/svg/dinkster-wordmark-color-light.svg?url'
 import { ProductIcon } from './controls.js'
 import { useProductStrings } from './strings.js'
+import { useFieldFocus } from './field-focus.js'
 
 export function ProductBrandMark() {
   return <img class="dinkster-brand-mark" src={symbolUrl} alt="" />
@@ -356,6 +357,7 @@ export function ProductShell(props: {
   contentDensity?: 'app' | 'site' | undefined
   children: JSX.Element
 }) {
+  useFieldFocus()
   const strings = useProductStrings()
   const [open, setOpen] = createSignal(false)
   const navigationId = createUniqueId()
@@ -524,13 +526,14 @@ export function ProductPage(props: {
 }
 
 export function ProductSection(props: {
+  id?: string
   title: string
   description?: string
   children: JSX.Element
 }) {
   const id = createUniqueId()
   return (
-    <section class="dinkster-stack" aria-labelledby={id}>
+    <section id={props.id} class="dinkster-stack" aria-labelledby={id}>
       <h2 id={id} class="dinkster-heading">
         {props.title}
       </h2>
@@ -571,6 +574,7 @@ export function ProductListRow(props: {
   testId?: string
   dataAttributes?: Readonly<Record<`data-${string}`, string | undefined>>
 }) {
+  useFieldFocus()
   const detailsId = createUniqueId()
   const expandable = () => props.expanded !== undefined
   const copy = () => <>
@@ -615,12 +619,14 @@ export function ProductListRow(props: {
 
 export function ProductTable<T>(props: {
   label: string
+  variant?: 'quiet'
   columns: readonly { label: string; cell: (row: T) => JSX.Element }[]
   rows: readonly T[]
 }) {
   return (
     <div
       class="dinkster-table-scroll"
+      data-variant={props.variant}
       role="region"
       aria-label={props.label}
       tabindex="0"
@@ -639,7 +645,7 @@ export function ProductTable<T>(props: {
             {(row) => (
               <tr>
                 <For each={props.columns}>
-                  {(column) => <td>{column.cell(row)}</td>}
+                  {(column) => <td data-label={props.variant === 'quiet' ? column.label : undefined}>{column.cell(row)}</td>}
                 </For>
               </tr>
             )}

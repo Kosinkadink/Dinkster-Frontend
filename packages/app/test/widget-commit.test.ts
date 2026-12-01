@@ -11,6 +11,7 @@ import { describe, expect, it } from 'vitest'
 import type { Json, WidgetKind, WidgetSpec } from '@dinkster/core'
 import { assetKind, intKind, listKind } from '@dinkster/widgets'
 import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../src/widget-commit.js'
+import '../src/locale.js'
 
 const spec = (widgetType: string, options: Record<string, unknown> = {}): WidgetSpec => ({ widgetType, options })
 
@@ -69,12 +70,12 @@ describe('widgetCommitError', () => {
     expect(parseNumericCommit('-9223372036854775808', 'INT')).toEqual({ ok: true, value: '-9223372036854775808' })
     expect(parseNumericCommit('18446744073709551616', 'INT')).toEqual({
       ok: false,
-      error: 'Enter an exact integer from -9223372036854775808 to 18446744073709551615.',
+      error: 'Enter a whole number.',
     })
-    for (const raw of ['01', '-0', '1e3', '1.5']) {
+    for (const raw of ['', '01', '-0', '1e3', '1.5']) {
       expect(parseNumericCommit(raw, 'INT')).toEqual({
         ok: false,
-        error: 'Enter an exact integer from -9223372036854775808 to 18446744073709551615.',
+        error: 'Enter a whole number.',
       })
     }
   })

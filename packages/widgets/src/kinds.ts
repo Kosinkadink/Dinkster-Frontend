@@ -989,7 +989,7 @@ export const compositorView: WidgetView<Json> = {
   },
 }
 /** What an empty asset row asks for, from the asset's declared kind or accepted media. */
-function emptyAssetText(spec: WidgetSpec): string {
+export function emptyAssetText(spec: WidgetSpec): string {
   const accept = Array.isArray(spec.options['accept']) ? spec.options['accept'].filter((item): item is string => typeof item === 'string') : []
   const family = spec.kind?.startsWith('model/') === true ? 'model'
     : spec.kind?.startsWith('media/') === true ? spec.kind.slice('media/'.length)
@@ -1171,8 +1171,7 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
       return
     }
     if (named !== undefined && (facts === undefined || facts.ready.includes(named.mount))) {
-      compactRow(ctx, label, `${named.mount}/${named.prefix}`, state, 'widget.edit', false,
-        { shorter: named.prefix.includes('/') ? [`${named.mount}/.../${named.prefix.split('/').at(-1)}`] : [] })
+      compactRow(ctx, label, `${named.mount}/${named.prefix}`, state, 'widget.edit', false)
       return
     }
     compactRow(ctx, label, named !== undefined ? `${named.mount}/${named.prefix}` : `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {

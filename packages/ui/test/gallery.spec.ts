@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from '../../e2e/visual.js'
 import { chooseOption } from '../../e2e/choices.js'
 import axe from 'axe-core'
+import { build } from 'vite'
+import solid from 'vite-plugin-solid'
+import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 
 declare global {
   interface Window {
@@ -18,6 +22,72 @@ const expectNoAxeViolations = async (page: Page) => {
       })),
     ),
   ).toEqual([])
+}
+
+for (const control of [
+  { name: 'button', selector: '.dinkster-page .dinkster-button:visible', route: '#controls', key: 'Space' },
+  { name: 'switch', selector: '.dinkster-switch', route: '#settings-section', key: 'Space' },
+  { name: 'list row', selector: 'button.dinkster-row-main', route: '#lists', key: 'Space' },
+  { name: 'workflow tab', selector: '.tab-select[tabindex="0"]', route: '#page-tabs', key: 'Home' },
+  { name: 'section tab', selector: '.product-tab[tabindex="0"]', route: '#controls', key: 'Home' },
+  { name: 'editor resize line', selector: '.dinkster-canvas-editor-resize', route: '?page=in-node-editors#canvas', key: 'ArrowDown' },
+]) {
+  test(`the ${control.name} ring follows keyboard and pointer without losing focus`, async ({ page }) => {
+    await page.goto(`/${control.route}`)
+    if (control.name === 'section tab') {
+      const result = await build({
+        configFile: false,
+        plugins: [solid()],
+        build: { write: false, lib: {
+          entry: fileURLToPath(new URL('./fixtures/control-focus.tsx', import.meta.url)),
+          name: 'controlFocus', formats: ['iife'],
+        } },
+      })
+      const output = Array.isArray(result) ? result[0] : result
+      if (!output || !('output' in output)) throw new Error('Missing control focus bundle')
+      const script = output.output.find((item) => item.type === 'chunk')
+      if (!script) throw new Error('Missing control focus script')
+      await page.addStyleTag({ content: await readFile(new URL('../../app/src/styles/product-controls.css', import.meta.url), 'utf8') })
+      await page.addScriptTag({ content: script.code })
+      await page.evaluate(() => {
+        (window as typeof window & { controlFocus: { mount: () => void } }).controlFocus.mount()
+      })
+    }
+    const target = page.locator(control.selector).first()
+    await target.focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(target).toBeFocused()
+    await page.keyboard.press(control.key)
+    await expect(target).toHaveCSS('outline-style', 'solid')
+    await expect(target).toHaveCSS('outline-width', '1px')
+    const ringColor = await target.evaluate((element) => getComputedStyle(element).outlineColor)
+    await target.click()
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'none')
+    await page.keyboard.press(control.key)
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'solid')
+    await expect(target).toHaveCSS('outline-width', '1px')
+    await expect(target).toHaveCSS('outline-color', ringColor)
+    // A press outside the control also clears the ring without requiring blur.
+    await page.getByRole('heading').first().dispatchEvent('pointerdown')
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'none')
+    if (control.name === 'section tab') {
+      const curve = page.getByRole('application', { name: 'Curve' })
+      const border = curve.locator('.dinkster-canvas-curve-border')
+      await curve.focus()
+      await page.keyboard.press('ArrowRight')
+      await expect(border).toHaveCSS('stroke', 'rgb(164, 181, 183)')
+      await page.getByRole('heading').first().dispatchEvent('pointerdown')
+      await expect(curve).toBeFocused()
+      await expect(border).toHaveCSS('stroke', 'rgb(116, 136, 139)')
+      await page.keyboard.press('ArrowRight')
+      await expect(curve).toBeFocused()
+      await expect(border).toHaveCSS('stroke', 'rgb(164, 181, 183)')
+    }
+  })
 }
 
 test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
@@ -176,6 +246,30 @@ test('stacked form values start on the same line in app and site densities', asy
       expect(origin.left).toBe(origins[0]!.left)
     }
   }
+})
+
+test('asset names keep both ends visible after the bundled font loads', async ({ page }) => {
+  let releaseFonts!: () => void
+  const fonts = new Promise<void>((resolve) => { releaseFonts = resolve })
+  await page.route('**/*.woff2', async (route) => { await fonts; await route.continue() })
+  try {
+    await page.setViewportSize({ width: 390, height: 900 })
+    await page.goto('/#controls', { waitUntil: 'domcontentloaded' })
+    const field = page.getByLabel('Long picture name', { exact: true })
+    await expect(field).toContainText('...')
+    expect(await page.evaluate(() => document.fonts.status)).toBe('loading')
+    releaseFonts()
+    await page.evaluate(() => document.fonts.ready)
+    await expect.poll(() => field.evaluate((element) => {
+      const text = element.querySelector('.dinkster-middle-text')!
+      const range = document.createRange()
+      range.selectNodeContents(text.firstElementChild!)
+      return range.getBoundingClientRect().width <= text.clientWidth
+    })).toBe(true)
+    await expect(field).toHaveText(/^A landscape .*\.\.\..*sunrise\.png$/)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await expect(field).toHaveText('A landscape overlooking the coast with mountains in the distance at sunrise.png')
+  } finally { releaseFonts() }
 })
 
 test('single-line fields match their density while site dialogs keep app field sizing', async ({ page }) => {
@@ -475,9 +569,12 @@ test('setup feedback exposes known fractions, unknown progress and non-dismissab
     const unknown = page.getByRole('progressbar', { name: 'Preparing', exact: true })
     await expect(unknown).not.toHaveAttribute('aria-valuenow')
     const notices = page.getByRole('heading', { name: 'Standing notices' }).locator('..')
-    await expect(notices.getByRole('note')).toHaveCount(2)
     await expect(notices.getByRole('alert')).toHaveText('Setup failed. Check the connection, then try again.')
-    await expect(notices.getByRole('button')).toHaveCount(0)
+    await expect(notices.getByRole('note').getByRole('button')).toHaveCount(0)
+    const status = notices.getByRole('status').filter({ hasText: 'Checking the installation...' })
+    await expect(status.locator('svg')).toHaveCount(0)
+    await notices.getByRole('button', { name: 'Check again', exact: true }).click()
+    await expect(page.locator('p[role="status"]').last()).toHaveText('Checking the installation...')
     for (const motion of ['no-preference', 'reduce'] as const) {
       await page.emulateMedia({ reducedMotion: motion })
       await expect(unknown.locator('svg')).toHaveCSS('animation-name', motion === 'reduce' ? 'none' : 'dinkster-progress-sweep')

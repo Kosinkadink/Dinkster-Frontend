@@ -2,7 +2,7 @@
    the top layer needs no z-index) for every modal-placed panel; per-panel
    sizing keys off data-modal. display is gated on [open] so the UA's
    closed-dialog hiding is never overridden. */
-.modal-surface { min-width: calc(var(--dinkster-space-32) * 10); max-width: 90vw; max-height: 86vh; margin: auto; padding: 0; color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); box-shadow: var(--dinkster-elevation-high); }
+.modal-surface { min-width: calc(var(--dinkster-space-32) * 10); max-width: 90vw; max-height: 86vh; margin: auto; padding: 0; pointer-events: auto; color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); box-shadow: var(--dinkster-elevation-high); }
 .modal-surface[open] { display: flex; flex-direction: column; }
 .modal-surface::backdrop { background: var(--dinkster-modal-backdrop); }
 .modal-surface[data-modal='settings'] { width: min(960px, calc(100vw - var(--dinkster-space-32))); height: min(760px, calc(100vh - var(--dinkster-space-32))); max-width: calc(100vw - var(--dinkster-space-32)); max-height: calc(100vh - var(--dinkster-space-32)); min-width: 0; }
@@ -72,10 +72,11 @@
 .subgraph-definition-dependencies li { display: inline-flex; flex-wrap: wrap; gap: var(--dinkster-space-4); min-width: 0; padding: var(--dinkster-space-4) var(--dinkster-space-8); color: var(--dinkster-text-secondary); background: var(--dinkster-surface-inset); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-small); }
 .subgraph-definition-dependencies strong { font-weight: var(--dinkster-weight-regular); overflow-wrap: anywhere; }
 .subgraph-definition-none { color: var(--dinkster-text-secondary); }
-.subgraph-retained-definitions { margin-top: var(--dinkster-space-16); padding-top: var(--dinkster-space-12); border-top: 1px solid var(--dinkster-border-subtle); }
-.subgraph-retained-definitions summary { min-height: var(--dinkster-control-compact-height); margin-bottom: var(--dinkster-space-8); color: var(--dinkster-text-secondary); font-weight: var(--dinkster-weight-regular); cursor: pointer; }
-.subgraph-retained-definitions summary:hover { color: var(--dinkster-text-primary); }
-.subgraph-retained-definitions summary:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
+.dinkster-disclosure[data-surface='retained-definitions'] { margin-top: var(--dinkster-space-16); padding-top: var(--dinkster-space-12); border-top: 1px solid var(--dinkster-border-subtle); }
+.dinkster-disclosure[data-surface='retained-definitions'] summary { min-height: var(--dinkster-control-compact-height); margin-bottom: var(--dinkster-space-8); color: var(--dinkster-text-secondary); font-weight: var(--dinkster-weight-regular); cursor: pointer; }
+.dinkster-disclosure[data-surface='retained-definitions'] summary:hover { color: var(--dinkster-text-primary); }
+.dinkster-disclosure[data-surface='retained-definitions'] summary:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
+.dinkster-disclosure[data-surface='retained-definitions'] > .dinkster-stack { margin-top: 0; }
 @media (max-width: 520px) {
   .subgraph-definitions { padding: var(--dinkster-space-12); }
   .subgraph-definition-header { align-items: stretch; flex-direction: column; }
@@ -109,9 +110,6 @@
 .pack-settings-status, .pack-settings-error { margin: var(--dinkster-space-8); }
 .pack-settings-error { color: var(--dinkster-danger-foreground); }
 
-.product-notice { margin: var(--dinkster-space-8) 0; padding: var(--dinkster-space-8) var(--dinkster-space-12); color: var(--dinkster-info-foreground); background: var(--dinkster-info-background); border: 1px solid var(--dinkster-info-border); border-radius: var(--dinkster-radius-control); overflow-wrap: anywhere; }
-.product-notice[data-tone='warning'] { color: var(--dinkster-warning-foreground); background: var(--dinkster-warning-background); border-color: var(--dinkster-warning-border); }
-.product-notice[data-tone='error'] { color: var(--dinkster-danger-foreground); background: var(--dinkster-danger-background); border-color: var(--dinkster-danger-border); }
 .product-action-footer { display: flex; flex: none; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); padding-top: var(--dinkster-space-12); border-top: 1px solid var(--dinkster-border-subtle); }
 .product-action-status { min-width: 0; color: var(--dinkster-text-secondary); overflow-wrap: anywhere; }
 .product-action-buttons { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: var(--dinkster-space-8); }
@@ -313,12 +311,33 @@
   gap: 10px;
   width: min(var(--dinkster-canvas-attached-max-width), calc(100vw - 24px));
   padding: 10px 12px;
-  border: 1px solid var(--dinkster-danger-border);
+  border: 0;
   border-radius: 7px;
-  background: var(--dinkster-danger-background);
-  color: var(--dinkster-danger-foreground);
+  background: var(--dinkster-surface-quiet);
+  color: var(--dinkster-text-primary);
   box-shadow: var(--dinkster-elevation-high);
   pointer-events: auto;
+}
+
+.gesture-refusal-toast:not([data-frozen]) {
+  gap: var(--dinkster-space-8);
+  padding: var(--dinkster-space-12);
+  border-radius: var(--dinkster-radius-card);
+  font: var(--dinkster-type-body-size)/var(--dinkster-type-body-line) var(--dinkster-font-family);
+}
+.gesture-refusal-toast:not([data-frozen]) > span {
+  position: relative;
+  padding-inline-start: calc(var(--dinkster-space-16) + var(--dinkster-space-8));
+}
+.gesture-refusal-toast:not([data-frozen]) > span::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc((var(--dinkster-type-body-line) - var(--dinkster-space-16)) / 2);
+  width: var(--dinkster-space-16);
+  height: var(--dinkster-space-16);
+  background: var(--dinkster-warning-foreground);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3'/%3E%3Cpath d='M12 9v4M12 17h.01'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 .gesture-refusal-toast[data-frozen] {
@@ -327,7 +346,7 @@
   width: max-content;
   max-width: calc(100vw - var(--dinkster-space-24));
   padding: var(--dinkster-space-4) var(--dinkster-space-8);
-  border-color: var(--dinkster-border-subtle);
+  border: 1px solid var(--dinkster-border-subtle);
   background: var(--dinkster-surface-raised);
   color: var(--dinkster-text-primary);
   font: var(--dinkster-type-metadata-size)/var(--dinkster-type-metadata-line) var(--dinkster-font-family);

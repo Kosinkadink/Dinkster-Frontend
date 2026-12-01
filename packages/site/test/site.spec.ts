@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '../../e2e/visual.js'
 import axe from 'axe-core'
 import type { AccountModel } from '../src/account.js'
+import type { AuthorizationConfig } from '../src/authorization.js'
 
 const profile: AccountModel = {
   screen: {
@@ -69,6 +70,105 @@ async function open(
   await page.goto('/fixture')
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 }
+
+test('administration waits for answers and retains controls while refreshing', async ({ page }, testInfo) => {
+  await page.clock.install()
+  await page.clock.pauseAt(new Date())
+  await page.route('**/admin-fixture', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Administration test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">
+      import { adminView } from '/admin.js';
+      window.reads = []; window.frames = [];
+      function frame() {
+        const answer = document.querySelector('.dinkster-page-load-answer');
+        if (answer) window.frames.push(answer.textContent);
+        requestAnimationFrame(frame);
+      } requestAnimationFrame(frame);
+      window.dispose = adminView({root:document.getElementById('root'), request:path => new Promise((resolve,reject) => window.reads.push({path,resolve,reject}))});
+    </script></body></html>`,
+  }))
+  await page.goto('/admin-fixture')
+  await expect(page.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible()
+  await expect(page.getByText('QA environment - test accounts and data. Not production.')).toBeVisible()
+  await expect(page.getByText('No accounts found.')).toHaveCount(0)
+  await page.clock.runFor(199)
+  await expect(page.getByRole('status').filter({ hasText: 'Loading administration' })).toHaveCount(0)
+  await page.clock.runFor(1)
+  await expect(page.getByText('Loading administration...', { exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('administration-loading.png') })
+  const account = {
+    id: 'alice', kind: 'user', name: 'Alice', email: 'alice@example.test',
+    admin: false, real_partner_access: true, daily_limit_mode: 'default', daily_limit_usd: null,
+  }
+  await page.evaluate((account) => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
+    state.reads[0]!.resolve([account])
+  }, account)
+  await page.clock.runFor(300)
+  await expect(page.getByText('Alice', { exact: true })).toBeVisible()
+  await page.clock.runFor(32)
+  const frames = await page.evaluate(() => (window as unknown as { frames: string[] }).frames)
+  expect(frames.length).toBeGreaterThan(0)
+  expect([...new Set(frames)]).toHaveLength(1)
+  expect(frames[0]).toContain('Alice')
+  expect(frames[0]).not.toContain('No accounts found.')
+  await page.screenshot({ path: testInfo.outputPath('administration-ready.png') })
+
+  const search = page.getByRole('searchbox', { name: 'Search accounts' })
+  const input = await search.elementHandle()
+  await search.fill('Bob')
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.clock.runFor(1000)
+  await expect(search).toHaveValue('Bob')
+  await expect(page.getByText('Alice', { exact: true })).toBeVisible()
+  expect(await input!.evaluate((node) => node === document.querySelector('input[type="search"]'))).toBe(true)
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { path: string; resolve(value: unknown): void }[] }
+    if (!state.reads[1]!.path.includes('search=Bob')) throw new Error('Search query was not sent')
+    state.reads[1]!.resolve([])
+  })
+  await expect(page.getByText('No accounts found.')).toBeVisible()
+  await expect(page.getByText('Alice', { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('administration-empty.png') })
+  expect(await input!.evaluate((node) => node === document.querySelector('input[type="search"]'))).toBe(true)
+
+  await page.getByRole('link', { name: 'Invitations', exact: true }).click()
+  await expect(page.getByText('No invitations yet.')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void; reject(reason: unknown): void }[] }
+    state.reads[3]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
+    state.reads[2]!.resolve([{ email: 'stale@example.test', real_partner_access: true }])
+  })
+  await expect(page.getByRole('alert')).toContainText('Could not load administration')
+  await expect(page.getByText('stale@example.test')).toHaveCount(0)
+  await expect(page.getByRole('textbox')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('administration-failure.png') })
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
+    state.reads[4]!.resolve({ default_daily_limit_usd: '3.25', daily_total_limit_usd: '81.50', monthly_total_limit_usd: null })
+  })
+  await expect(page.getByRole('textbox', { name: 'Default daily limit per account (USD)' })).toHaveValue('3.25')
+  await expect(page.getByRole('textbox', { name: 'QA-wide daily total (USD)' })).toHaveValue('81.50')
+  await expect(page.getByRole('textbox', { name: 'QA-wide daily total (USD)' })).toBeEnabled()
+  await page.clock.runFor(1000)
+  await page.screenshot({ path: testInfo.outputPath('administration-settings.png') })
+  await page.getByRole('textbox', { name: 'QA-wide daily total (USD)' }).fill('91.75')
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Undo changes', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'QA-wide daily total (USD)' })).toHaveValue('81.50')
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await page.getByRole('link', { name: 'History', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { reject(reason: unknown): void }[] }
+    state.reads[5]!.reject(Object.assign(new Error('Forbidden'), { status: 403 }))
+  })
+  await expect(page.getByRole('alert')).toHaveText('You do not have access to administration')
+  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
+  await expect(page.getByText('No changes yet.')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('administration-refusal.png') })
+})
 
 test('account load failures keep the previous answer and only offer usable retries', async ({ page }, testInfo) => {
   await open(page)
@@ -896,7 +996,7 @@ for (const width of [1280, 1440, 1920, 390])
       await page.route('**/fixture', (route) =>
         route.fulfill({
           contentType: 'text/html',
-          body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), {clientName:'Example <script> app',scopes:['email','offline_access','openid','profile','projects:gateway','api:read'],consentToken:'test-consent-only'});</script></body></html>`,
+          body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), {clientName:'Example <script> app',scopes:['email','offline_access','openid','profile','projects:gateway','machines:manage','api:read'],consentToken:'test-consent-only'});</script></body></html>`,
         }),
       )
       await page.goto('/fixture')
@@ -911,6 +1011,7 @@ for (const width of [1280, 1440, 1920, 390])
       for (const sentence of [
         'See your name, picture and email address.',
         'Stay signed in between visits.',
+        'Trust machines with your account and stop trusting them. A trusted machine can receive your secrets.',
         "See your projects and use Dinkster's online services with the access you have in each project.",
         'Use the permission api:read.',
       ])
@@ -921,6 +1022,7 @@ for (const width of [1280, 1440, 1920, 390])
         'openid',
         'profile',
         'projects:gateway',
+        'machines:manage',
       ])
         await expect(page.getByText(scope, { exact: true })).toHaveCount(0)
       await expect(page.locator('pre')).toHaveCount(0)
@@ -935,6 +1037,7 @@ for (const width of [1280, 1440, 1920, 390])
       await expect(page.locator('input[name="consent_token"]')).toHaveValue(
         'test-consent-only',
       )
+      await expect(page.getByRole('textbox')).toHaveCount(0)
       const requests: string[] = []
       await page.route('**/authorize', async (route) => {
         requests.push(route.request().postData() ?? '')
@@ -950,3 +1053,153 @@ for (const width of [1280, 1440, 1920, 390])
         `consent_token=test-consent-only&action=${choice === 'Allow' ? 'approve' : 'deny'}`,
       )
     })
+
+function authorizationPage(config: Partial<AuthorizationConfig>) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), ${JSON.stringify(
+    {
+      clientName: 'Dinkster',
+      scopes: [
+        'openid',
+        'profile',
+        'email',
+        'offline_access',
+        'machines:manage',
+      ],
+      consentToken: 'test-consent-only',
+      ...config,
+    },
+  )});</script></body></html>`
+}
+
+for (const width of [1280, 390])
+  test(`machine sign-in requires the code Dinkster shows and keeps a wrong one at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/fixture', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: authorizationPage({ machineCode: true }),
+      }),
+    )
+    const requests: string[] = []
+    await page.route('**/authorize', async (route) => {
+      requests.push(route.request().postData() ?? '')
+      await route.fulfill({
+        contentType: 'text/html',
+        body: authorizationPage({
+          machineCode: true,
+          machineCodeError: 'code-wrong',
+        }),
+      })
+    })
+    await page.goto('/fixture')
+    const code = page.getByLabel(
+      'Code shown by Dinkster on the computer you are signing in',
+    )
+    await expect(code).toBeFocused()
+    await expect(code).toHaveValue('')
+    await expect(code).toHaveAttribute('autocomplete', 'off')
+    await expect(
+      page.getByText(
+        'If someone sent you a code or a link to this page, choose Deny.',
+      ),
+    ).toBeVisible()
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-${width}.png`,
+      fullPage: true,
+    })
+    const allow = page.getByRole('button', { name: 'Allow', exact: true })
+    await expect(allow).toBeEnabled()
+    await allow.click()
+    await expect(page.getByRole('alert')).toHaveText(
+      'Enter the code Dinkster is showing.',
+    )
+    await expect(code).toBeFocused()
+    expect(requests).toEqual([])
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-empty-${width}.png`,
+      fullPage: true,
+    })
+    await code.pressSequentially('kq7m 2xp')
+    await code.press('ArrowLeft')
+    await code.pressSequentially('d')
+    await expect(code).toHaveValue('KQ7M-2XDP')
+    await code.press('Enter')
+    await expect
+      .poll(() => requests)
+      .toEqual([
+        'user_code=KQ7M-2XDP&consent_token=test-consent-only&action=approve',
+      ])
+    await expect(page.getByRole('alert')).toHaveText(
+      'That is not the code Dinkster is showing.',
+    )
+    await expect(code).toHaveValue('KQ7M-2XDP')
+    await expect(code).toBeFocused()
+    await page.addScriptTag({ content: axe.source })
+    expect(
+      await page.evaluate(
+        async () =>
+          (await (window as unknown as { axe: typeof axe }).axe.run())
+            .violations,
+      ),
+    ).toEqual([])
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true)
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-wrong-${width}.png`,
+      fullPage: true,
+    })
+    await page.reload()
+    await expect(code).toHaveValue('')
+  })
+
+test('machine sign-in can be denied without a code', async ({ page }) => {
+  await page.route('**/fixture', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: authorizationPage({ machineCode: true }),
+    }),
+  )
+  const requests: string[] = []
+  await page.route('**/authorize', async (route) => {
+    requests.push(route.request().postData() ?? '')
+    await route.fulfill({ body: 'Denied' })
+  })
+  await page.goto('/fixture')
+  await page.getByRole('button', { name: 'Deny', exact: true }).click()
+  await expect
+    .poll(() => requests)
+    .toEqual(['user_code=&consent_token=test-consent-only&action=deny'])
+})
+
+for (const width of [1280, 390])
+  test(`a stopped machine sign-in offers nothing to allow at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/fixture', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: authorizationPage({ machineCode: true, machineStopped: true }),
+      }),
+    )
+    await page.goto('/fixture')
+    await expect(
+      page.getByRole('heading', { name: 'This sign-in was stopped' }),
+    ).toBeVisible()
+    await expect(
+      page.getByText(
+        'Nothing was allowed. To sign in, start again from Dinkster on your computer.',
+      ),
+    ).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveCount(0)
+    await expect(page.getByRole('button')).toHaveCount(0)
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-stopped-${width}.png`,
+      fullPage: true,
+    })
+  })
