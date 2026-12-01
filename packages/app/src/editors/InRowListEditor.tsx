@@ -425,7 +425,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       if (disposed || !frame) return
       const option = frame.querySelector<HTMLElement>('.dinkster-canvas-list-option')
       const label = option?.querySelector<HTMLElement>('.dinkster-canvas-list-label')
-      if (!option || !label) { setInspection([]); return }
+      if (!option || !label || option.clientWidth === 0) { setInspection([]); return }
       const style = getComputedStyle(option)
       const textStyle = getComputedStyle(label)
       const context = document.createElement('canvas').getContext('2d')!
@@ -443,7 +443,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       }))
     }
     queueMicrotask(measure)
-    void document.fonts.ready.then(measure)
+    void document.fonts?.ready.then(measure)
     onCleanup(() => { disposed = true })
   })
   const labels = createMemo(() => [...new Set(inspection().map((option) => option.label + (option.suffix === undefined ? '' : ` ${option.suffix}`)))])
