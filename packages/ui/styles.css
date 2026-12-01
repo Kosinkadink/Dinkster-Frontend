@@ -1222,7 +1222,7 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-project-load-example .dinkster-project-facts { grid-template-columns: minmax(0, 1fr); }
 }
 .dinkster-canvas-field { position: absolute; z-index: 1; color: var(--dinkster-text-primary); font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-canvas-size); line-height: var(--dinkster-type-canvas-line); font-weight: var(--dinkster-type-canvas-weight); }
-.dinkster-canvas-field-row { position: relative; display: flex; align-items: center; height: var(--dinkster-input-canvas-height); background: var(--dinkster-surface-inset); overflow: hidden; }
+.dinkster-canvas-field-row { position: relative; display: flex; align-items: center; height: var(--dinkster-input-canvas-height); background: var(--dinkster-surface-inset); overflow: hidden; transform-origin: top left; }
 /* The field and its side part are one shape: their backgrounds reach the outline, rounded only at the shape's outer corners. */
 .dinkster-canvas-field-row { border-radius: var(--dinkster-radius-small); }
 .dinkster-canvas-field[data-side='true'][data-place='right'] > .dinkster-canvas-field-row { border-radius: var(--dinkster-radius-small) 0 0 var(--dinkster-radius-small); }
@@ -1259,6 +1259,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-field[data-wrap-label='true'][data-look='flat-title'] > .dinkster-canvas-field-row { min-height: calc(var(--dinkster-input-canvas-height) + 2 * var(--dinkster-border-width)); }
 .dinkster-canvas-field[data-wrap-label='true'] .dinkster-canvas-field-label { flex: 1 1 auto; min-width: 0; max-width: none; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 .dinkster-canvas-field[data-wrap-label='true'] .dinkster-canvas-field-input { flex: 1 0 auto; max-width: 100%; height: var(--dinkster-input-canvas-height); }
+.dinkster-canvas-field[data-wrap-label='true'][data-look='flat-title'] .dinkster-canvas-field-input { height: var(--dinkster-type-canvas-line); }
 .dinkster-canvas-list-heading-measure { position: absolute; display: flex; gap: var(--dinkster-space-8); visibility: hidden; pointer-events: none; width: max-content; white-space: nowrap; padding-inline: var(--dinkster-space-8); }
 .dinkster-canvas-list-heading-measure > :last-child { font-style: italic; }
 /* Row frames keep a zoom fallback; editable scalar fields replace it with their measured capital-height baseline. */
@@ -1348,8 +1349,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-side-representation-line .dinkster-canvas-closed-row-value { padding-left: var(--dinkster-space-12); }
 .dinkster-canvas-side-representation-list { position: absolute; z-index: 11; transform-origin: top left; pointer-events: auto; }
 .dinkster-canvas-side-representation-note { grid-column: 1 / -1; margin: var(--dinkster-space-4) 0 0; color: var(--dinkster-text-secondary); }
-/* A panel hung under or over an open field, such as a color picker: one shape with the field and no line where they meet. */
-.dinkster-canvas-field-panel { box-sizing: border-box; overflow-y: auto; background: var(--dinkster-surface-panel); }
+/* Panels hang under or over the row without inheriting its magnification. */
+.dinkster-canvas-field-panel { position: absolute; left: 0; box-sizing: border-box; overflow-y: auto; background: var(--dinkster-surface-panel); }
 .dinkster-canvas-field-panel[data-place='below'] { border-radius: 0 0 var(--dinkster-radius-small) var(--dinkster-radius-small); }
 .dinkster-canvas-field-panel[data-place='above'] { position: absolute; bottom: 100%; left: 0; width: 100%; border-radius: var(--dinkster-radius-small) var(--dinkster-radius-small) 0 0; }
 .dinkster-canvas-field[data-panel='below'] > .dinkster-canvas-field-row { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }

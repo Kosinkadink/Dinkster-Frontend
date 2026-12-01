@@ -514,6 +514,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       ...row,
       screen,
       rowWidth: screen.width / Math.max(1, row.scale),
+      panelWidth: canvasListBox({ ...row.screen, width: row.panelWidth }, bounds(), opening()?.heading ?? headingSize(), 1).width,
       ...canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale,
         inRow.nodeBottom * viewport.scale + viewport.y - screen.y,
         screen.y - (inRow.nodeTop * viewport.scale + viewport.y), row.sideEdges, opening()?.layout),
@@ -556,6 +557,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
         <CanvasRowList
           look={inRow.look}
           rowWidth={placement().rowWidth}
+          rowScale={placement().rowScale}
+          panelWidth={placement().panelWidth}
           onHeadingSize={setHeadingSize}
           label={ed.label}
           query={query()}
@@ -584,7 +587,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           actions={actions()}
           {...(zone().kind === 'action' ? { focusedAction: (zone() as { id: string }).id } : {})}
           frozen={props.commitPending()}
-          zoomed={placement().scale > 1}
+          zoomed={placement().rowScale > 1}
           place={placement().place}
           sideTop={placement().sideTop}
           {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}

@@ -32,6 +32,7 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
   })
   const popup = page.locator('.dinkster-canvas-row-popup')
   let normal: { width: number; height: number } | undefined
+  let normalField: { width: number; height: number } | undefined
   for (const scale of [1, 0.3, 2]) {
     const point = await page.evaluate((scale) => {
       const renderer = window.__dinksterTest!.renderer!
@@ -48,6 +49,11 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
     await expect(popup.getByRole('button', { name: 'Browse folders', exact: true })).toBeVisible()
     await expect(popup.locator('[data-collection-state="loading"], [aria-busy="true"]')).toHaveCount(0)
     const box = (await popup.boundingBox())!
+    const field = (await page.locator('.dinkster-canvas-field-row').boundingBox())!
+    normalField ??= field
+    expect(field.width).toBeCloseTo(normalField.width * Math.max(1, scale), 0)
+    expect(field.height).toBeCloseTo(normalField.height * Math.max(1, scale), 0)
+    expect(box.x).toBeCloseTo(field.x, 0)
     await page.screenshot({ path: testInfo.outputPath(`asset-list-${scale * 100}-dark.png`) })
     normal ??= box
     expect(box.width).toBeCloseTo(normal.width, 0)
@@ -59,6 +65,23 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
     await page.keyboard.press('Escape')
     await expect(popup).toHaveCount(0)
   }
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'image')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const top = canvas.height - row.height * 2 - 12
+    renderer.setViewport({ x: 240 - node.x * 2, y: top - (node.y + row.y) * 2, scale: 2 })
+    return { x: canvas.left + 240 + node.layout.width, y: canvas.top + top + row.height }
+  })
+  await page.mouse.click(point.x, point.y)
+  await expect(popup.getByRole('button', { name: 'Browse folders', exact: true })).toBeVisible()
+  const box = (await popup.boundingBox())!
+  const field = (await page.locator('.dinkster-canvas-field-row').boundingBox())!
+  expect(box.y + box.height).toBeLessThanOrEqual(field.y + 1)
+  expect(box.x).toBeCloseTo(field.x, 0)
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  await page.screenshot({ path: testInfo.outputPath('asset-list-bottom-edge-dark.png') })
 })
 
 test('refused file notes retain specific reasons and keep Details usable on narrow nodes', async ({ page }, testInfo) => {

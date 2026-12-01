@@ -26,32 +26,41 @@ import {
 
 /**
  * A separate file-list surface below a field. Boxes are in screen pixels;
- * the caller positions and scales the parent at the row's top left.
+ * the caller positions the unscaled parent at the row's top left.
  */
 export function CanvasRowPopup(props: {
   readonly row: CanvasBox
   readonly bounds: CanvasBox
   readonly scale: number
+  readonly width?: number
   readonly children: JSX.Element
 }) {
   let popup!: HTMLDivElement
-  createEffect(() => {
+  const place = () => {
     const zoom = Math.max(1, props.scale)
     const row = props.row
     const bounds = props.bounds
+    const width = Math.min(bounds.width, Math.max(340, props.width ?? row.width / zoom))
+    popup.style.width = `${width}px`
     const placed = placeFloatingSurface({
-      surface: { width: Math.max(340 * zoom, row.width), height: 0 },
+      surface: { width, height: popup.scrollHeight + popup.offsetHeight - popup.clientHeight },
       anchor: { left: row.x, top: row.y, right: row.x + row.width, bottom: row.y + row.height },
       bounds: { left: bounds.x, top: bounds.y, right: bounds.x + bounds.width, bottom: bounds.y + bounds.height },
       direction: 'block',
-      preferredHeight: 0,
       margin: 0,
       gap: 0,
     })
-    popup.style.left = `${(placed.left - row.x) / zoom}px`
-    popup.style.top = `${(placed.top - row.y) / zoom}px`
-    popup.style.width = `${placed.width / zoom}px`
-    popup.style.maxHeight = `${placed.maxHeight / zoom}px`
+    popup.style.left = `${placed.left - row.x}px`
+    popup.style.top = `${placed.top - row.y}px`
+    popup.style.width = `${placed.width}px`
+    popup.style.maxHeight = `${placed.maxHeight}px`
+  }
+  createEffect(place)
+  onMount(() => {
+    const observer = new ResizeObserver(place)
+    observer.observe(popup)
+    if (popup.firstElementChild) observer.observe(popup.firstElementChild)
+    onCleanup(() => observer.disconnect())
   })
   return <div ref={popup} class="dinkster-canvas-row-popup">{props.children}</div>
 }
@@ -211,8 +220,10 @@ export function canvasListLayout(
  */
 export function CanvasRowList(
   props: {
-    /** Width of the row at normal size. */
+    /** Width of the row in screen pixels. */
     rowWidth: number
+    rowScale?: number
+    panelWidth?: number
     place: CanvasSidePlace
     /** The side part's top, from the top of the row and list together, at normal size. */
     sideTop?: number
@@ -275,7 +286,7 @@ export function CanvasRowList(
   const pointer = createListPointer((index) => { if (props.frozen !== true) props.onHighlight?.(index) })
   const measure = () => {
     if (!body) return
-    props.onHeadingSize?.({ width: Math.max(heading.offsetWidth, status?.scrollWidth ?? 0), height: (root?.firstElementChild as HTMLElement | undefined)?.offsetHeight ?? 0 })
+    props.onHeadingSize?.({ width: Math.max(heading.offsetWidth, status?.scrollWidth ?? 0), height: ((root?.firstElementChild as HTMLElement | undefined)?.offsetHeight ?? 0) * (props.rowScale ?? 1) })
     // Offsets and scrollHeight measure the contents without removing the
     // height limit, which would reset the keyboard's scroll position.
     const items = [...entries.children] as HTMLElement[]
@@ -451,6 +462,8 @@ export function CanvasRowList(
   return (
     <CanvasRowField
       rowWidth={props.rowWidth}
+      {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
+      {...(props.panelWidth === undefined ? {} : { panelWidth: props.panelWidth })}
       place={props.place}
       {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
       {...(props.sideMaxHeight === undefined ? {} : { sideMaxHeight: props.sideMaxHeight })}

@@ -188,6 +188,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
         { ...viewport, x: Math.round(viewport.x * ratio) / ratio, y: Math.round(viewport.y * ratio) / ratio },
         bounds(), { width: 0, height: 0 }).screen
     }
+    const scale = () => Math.max(1, host.viewport().scale)
     const [snap, setSnap] = createSignal({ x: 0, y: 0 })
     const [lift, setLift] = createSignal({ label: 0, text: 0 })
     const box = defaultTokens.multilineText
@@ -195,13 +196,13 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     let root: HTMLDivElement | undefined
     let label!: HTMLSpanElement
     let field!: HTMLTextAreaElement
-    // Match the canvas baseline at normal size without magnifying the editor.
+    // Match the canvas baseline while keeping zoomed-out text readable.
     const align = () => {
       if (root === undefined) return
       setSnap(devicePixelSnap(root))
       const origin = root.getBoundingClientRect().top - anchor().y
-      const row = (px: number, center: number) => origin + canvasBaselineRow(px, defaultTokens.fontFamily, 1, anchor().y + center)
-      const labelBaseline = root.getBoundingClientRect().top + (box.labelHeight + defaultTokens.fontSize * canvasPaintTokens.type.capHeight) / 2
+      const row = (px: number, center: number) => origin + canvasBaselineRow(px, defaultTokens.fontFamily, scale(), anchor().y + center * scale())
+      const labelBaseline = root.getBoundingClientRect().top + (box.labelHeight + defaultTokens.fontSize * canvasPaintTokens.type.capHeight) * scale() / 2
       const current = lift()
       setLift({
         label: current.label + domFirstBaseline(label) - labelBaseline,
@@ -224,12 +225,12 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
       element.addEventListener('input', measureScroll)
     }
     // The scrollbar the canvas paints for text that does not fit, drawn the
-    // same way and following the scroll, in screen pixels.
+    // same way and following the scroll, in node units.
     const [scroll, setScroll] = createSignal<{ readonly top: number; readonly height: number } | undefined>(undefined)
     const measureScroll = (): void => {
-      const track = anchor().height - box.labelHeight
+      const track = anchor().height / scale() - box.labelHeight
       const visible = track - box.padding * 2
-      const content = field.scrollHeight - box.padding * 2
+      const content = field.scrollHeight / scale() - box.padding * 2
       if (content <= visible + 0.5) {
         setScroll(undefined)
         return
@@ -278,9 +279,9 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
         <ProductFieldError testId="widget-commit-error">{message.text}</ProductFieldError>
       </aside>
     }
-    return <div ref={(el) => { root = el; queueMicrotask(align) }} class="widget-editor widget-editor-in-node" data-testid="widget-editor" data-editor-target="input" data-editor-mode="STRING" data-editor-surface="in-node" role="dialog" aria-label={`Edit ${ed.label} STRING`} style={{ left: `${anchor().x + snap().x}px`, top: `${anchor().y + snap().y}px`, width: `${anchor().width}px`, height: `${anchor().height}px`, 'border-radius': '4px', '--box-label': `${box.labelHeight}px`, '--box-padding': `${box.padding}px`, '--box-scrollbar-width': `${box.scrollbarWidth}px`, '--box-scrollbar-inset': `${box.scrollbarInset}px`, '--box-track-height': `${anchor().height - box.labelHeight}px`, '--box-thumb-top': `${scroll()?.top ?? 0}px`, '--box-thumb-height': `${scroll()?.height ?? 0}px`, '--box-edge-left': `${(anchor().width - edge.width) / 2}px`, '--box-edge-top': `${anchor().height + (ed.rowInsetY ?? 0) - edge.bottomOffset}px`, '--box-edge-width': `${edge.width}px`, '--box-edge-height': `${edge.height}px`, '--box-edge-radius': `${edge.radius}px` }}>
-      <div class="widget-editor-in-node-surface"><span ref={label} class="widget-editor-in-node-label" style={{ width: '100%', height: `${box.labelHeight}px`, 'font-family': defaultTokens.fontFamily, 'font-size': `${defaultTokens.fontSize}px`, 'padding-left': '6px', position: 'relative', top: `${-lift().label}px` }}>{ed.label}</span>
-        <textarea spellcheck={spellcheck()} aria-label={`Edit ${ed.label}`} aria-autocomplete="list" aria-controls={open() ? interaction.listboxId : undefined} aria-describedby={open() ? interaction.statusId : undefined} aria-expanded={open()} aria-activedescendant={interaction.activeOptionId(entries())} ref={(el) => { field = el; completions.anchor(el); queueMicrotask(() => { shown = el.value; placeCaret(el) }) }} value={String(ed.initial ?? '')} style={{ 'font-family': defaultTokens.fontFamily, 'font-size': `${box.fontSize}px`, 'line-height': `${box.lineHeight}px`, padding: `${box.padding - lift().text}px ${box.padding}px ${box.padding + lift().text}px ${box.textInset}px`, width: `calc(100% - ${box.scrollbarInset}px)`, 'align-self': 'flex-start', 'scrollbar-gutter': 'stable', '--multiline-scrollbar-width': `${box.scrollbarWidth}px` }} onInput={(event) => completionHandlers.input(event as InputEvent & { currentTarget: TextControl })} onClick={(event) => requestCompletions(event.currentTarget, '')} onKeyUp={(event) => { if (entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) requestCompletions(event.currentTarget, '') }} onBlur={(event) => commit(event.currentTarget)} onKeyDown={multilineKeyDown} />
+    return <div ref={(el) => { root = el; queueMicrotask(align) }} class="widget-editor widget-editor-in-node" data-testid="widget-editor" data-editor-target="input" data-editor-mode="STRING" data-editor-surface="in-node" role="dialog" aria-label={`Edit ${ed.label} STRING`} style={{ left: `${anchor().x + snap().x}px`, top: `${anchor().y + snap().y}px`, width: `${anchor().width}px`, height: `${anchor().height}px`, 'border-radius': `${4 * scale()}px`, '--box-label': `${box.labelHeight * scale()}px`, '--box-padding': `${box.padding * scale()}px`, '--box-scrollbar-width': `${box.scrollbarWidth * scale()}px`, '--box-scrollbar-inset': `${box.scrollbarInset * scale()}px`, '--box-track-height': `${anchor().height - box.labelHeight * scale()}px`, '--box-thumb-top': `${(scroll()?.top ?? 0) * scale()}px`, '--box-thumb-height': `${(scroll()?.height ?? 0) * scale()}px`, '--box-edge-left': `${(anchor().width - edge.width * scale()) / 2}px`, '--box-edge-top': `${anchor().height + ((ed.rowInsetY ?? 0) - edge.bottomOffset) * scale()}px`, '--box-edge-width': `${edge.width * scale()}px`, '--box-edge-height': `${edge.height * scale()}px`, '--box-edge-radius': `${edge.radius * scale()}px` }}>
+      <div class="widget-editor-in-node-surface"><span ref={label} class="widget-editor-in-node-label" style={{ width: '100%', height: `${box.labelHeight * scale()}px`, 'font-family': defaultTokens.fontFamily, 'font-size': `${defaultTokens.fontSize * scale()}px`, 'padding-left': `${6 * scale()}px`, position: 'relative', top: `${-lift().label}px` }}>{ed.label}</span>
+        <textarea spellcheck={spellcheck()} aria-label={`Edit ${ed.label}`} aria-autocomplete="list" aria-controls={open() ? interaction.listboxId : undefined} aria-describedby={open() ? interaction.statusId : undefined} aria-expanded={open()} aria-activedescendant={interaction.activeOptionId(entries())} ref={(el) => { field = el; completions.anchor(el); queueMicrotask(() => { shown = el.value; placeCaret(el) }) }} value={String(ed.initial ?? '')} style={{ 'font-family': defaultTokens.fontFamily, 'font-size': `${box.fontSize * scale()}px`, 'line-height': `${box.lineHeight * scale()}px`, padding: `${box.padding * scale() - lift().text}px ${box.padding * scale()}px ${box.padding * scale() + lift().text}px ${box.textInset * scale()}px`, width: `calc(100% - ${box.scrollbarInset * scale()}px)`, 'align-self': 'flex-start', 'scrollbar-gutter': 'stable', '--multiline-scrollbar-width': `${box.scrollbarWidth * scale()}px` }} onInput={(event) => completionHandlers.input(event as InputEvent & { currentTarget: TextControl })} onClick={(event) => requestCompletions(event.currentTarget, '')} onKeyUp={(event) => { if (entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) requestCompletions(event.currentTarget, '') }} onBlur={(event) => commit(event.currentTarget)} onKeyDown={multilineKeyDown} />
         {/* Text scrolled into the padding is hidden, as the canvas clips it. */}
         <span class="widget-editor-in-node-mask widget-editor-in-node-mask-top" />
         <span class="widget-editor-in-node-mask widget-editor-in-node-mask-bottom" />

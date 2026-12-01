@@ -14,8 +14,11 @@ export interface RowBox {
 
 export interface RowPlacement extends CanvasSideLayout {
   readonly sideEdges?: RowBox['sideEdges']
-  /** Width of the box at normal size. */
+  /** Width of the box in screen pixels. */
   readonly rowWidth: number
+  readonly panelWidth: number
+  /** Magnification of the editable row, not its list or side part. */
+  readonly rowScale: number
   readonly screen: CanvasBox
   readonly scale: number
 }
@@ -24,8 +27,8 @@ export interface RowPlacement extends CanvasSideLayout {
  * Where an open field, or a row the keyboard is on, sits on screen and where
  * its side part goes. In the flat-title look the box is the row's field
  * grown by one pixel on every side, so its outline sits half in the gap
- * between rows. Open controls keep their normal screen size at every canvas
- * zoom. `bounds` is the visible canvas, in the same
+ * between rows. Editable rows follow zoom above normal size; their lists
+ * and side parts stay screen-sized. `bounds` is the visible canvas, in the same
  * coordinates as the viewport. `closed` keeps the painted row's width when
  * zoomed out, since the focus outline has no input needing normal size.
  */
@@ -38,7 +41,7 @@ export function rowPlacement(
 ): RowPlacement {
   const grow = row.look === 'flat-title' ? 1 : 0
   const scale = viewport.scale
-  const zoom = closed ? scale : 1
+  const zoom = closed ? scale : Math.max(1, scale)
   const rowWidth = row.rect.width + grow * 2
   const screen = {
     x: row.rect.x * scale + viewport.x - grow * zoom,
@@ -52,10 +55,12 @@ export function rowPlacement(
     screen.x = Math.max(bounds.x, Math.min(screen.x, bounds.x + bounds.width - screen.width))
     screen.y = Math.max(bounds.y, Math.min(screen.y, bounds.y + bounds.height - screen.height))
   }
-  // Canvas zoom still locates the node's edges, not the opened surface's size.
+  // Side parts use screen pixels even when their row magnifies.
   return {
     ...(row.sideEdges === undefined ? {} : { sideEdges: row.sideEdges }),
     rowWidth: screen.width,
+    panelWidth: Math.min(rowWidth, bounds.width),
+    rowScale: closed ? 1 : zoom,
     screen,
     scale: Math.min(1, scale),
     ...canvasSideLayout(screen, bounds, side, Math.min(1, scale),

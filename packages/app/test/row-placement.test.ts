@@ -62,10 +62,9 @@ describe('rowPlacement', () => {
       .toMatchObject({ place: 'above-node', sideTop: -220 })
   })
 
-  it('keeps its normal size under the node when zoomed in', () => {
-    // The node's edge moves with the canvas, but the open surface does not scale.
+  it('fills the row while keeping the side part screen-sized when zoomed in', () => {
     expect(rowPlacement(row, at(2), canvas(300, 2000), { width: 200, height: 120 }))
-      .toMatchObject({ place: 'below-node', sideTop: 120, screen: { width: 100, height: 20 } })
+      .toMatchObject({ place: 'below-node', sideTop: 120, rowScale: 2, screen: { width: 200, height: 40 } })
   })
 
   it('goes over the field when zoomed out and there is no room under it', () => {
