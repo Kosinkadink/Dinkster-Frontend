@@ -346,13 +346,6 @@ test('single-line fields match their density while site dialogs keep app field s
   const dialog = page.getByRole('dialog', { name: 'Rename project' })
   expect((await dialog.getByRole('textbox', { name: 'Name', exact: true }).boundingBox())!.height).toBe(32)
   expect((await dialog.getByRole('button', { name: 'Save', exact: true }).boundingBox())!.height).toBe(28)
-  await page.goto('/#settings-section')
-  const insets = await page.getByRole('region', { name: 'View', exact: true }).locator('input, [role="combobox"]').evaluateAll((controls) => controls.map((element) => {
-    const style = getComputedStyle(element)
-    return Number.parseFloat(style.borderLeftWidth) + Number.parseFloat(style.paddingLeft)
-  }))
-  expect(insets).toHaveLength(2)
-  expect(insets[1]).toBe(insets[0])
 })
 
 test('product dropdowns keep candidates separate from saved values and work inside dialogs', async ({ page }) => {
@@ -534,7 +527,7 @@ test('solid buttons keep readable text from the first enabled frame', async ({ p
     })
     return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722
   }
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.evaluate((value) => { document.documentElement.dataset.theme = value }, theme)
     for (const role of ['Add', 'Remove', 'Neutral']) {
       const button = page.getByRole('button', { name: `${role} solid disabled`, exact: true })
@@ -610,7 +603,7 @@ for (const width of [1280, 390]) {
 }
 
 test('setup feedback exposes known fractions, unknown progress and non-dismissable notice tones', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#setup-components`)
     await page.evaluate((theme) => { document.documentElement.dataset.theme = theme }, theme)
     for (const [label, fraction] of [['Not started', 0], ['Downloading', 0.37], ['Complete', 1]] as const) {
@@ -716,7 +709,7 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
 })
 
 test('described menu choices keep separate accessible descriptions, checks and ordinary item behavior', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 1000 })
       await page.goto(`/?theme=${theme}#setup-components`)
@@ -961,10 +954,9 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
   await expect(page).toHaveScreenshot('frame-stays-when-scrolled.png')
 })
 
-test('model rows distinguish keyboard focus from selection in both themes', async ({ page }) => {
+test('model rows distinguish keyboard focus from selection', async ({ page }) => {
   for (const [theme, keyboard, selected] of [
     ['dark', 'rgb(164, 181, 183)', 'rgb(50, 230, 197)'],
-    ['light', 'rgb(88, 99, 109)', 'rgb(7, 113, 105)'],
   ] as const) {
     await page.goto(`/?theme=${theme}#models`)
     await page.evaluate((theme) => {
@@ -991,7 +983,7 @@ test('model rows distinguish keyboard focus from selection in both themes', asyn
 test('page field borders show focus without a second ring', async ({
   page,
 }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#controls`)
     await page.evaluate((theme) => {
       document.documentElement.dataset.theme = theme
@@ -1030,7 +1022,7 @@ test('page field borders show focus without a second ring', async ({
 })
 
 test('quiet text menus keep shared focus, checked selection and dismissal without a resting outline', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#messages`)
     await page.evaluate((theme) => { document.documentElement.dataset.theme = theme }, theme)
     const section = page.getByRole('heading', { name: 'Menus', exact: true }).locator('..')
@@ -1143,7 +1135,7 @@ test('menu end alignment preserves the trigger edge and viewport containment', a
 })
 
 test('an unavailable segmented choice keeps its place and name, carries its reason as description and tooltip, and cannot be chosen', async ({ page }) => {
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     await page.goto(`/?theme=${theme}#segmented-states`)
     await page.evaluate((theme) => {
       document.documentElement.dataset.theme = theme

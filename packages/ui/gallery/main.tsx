@@ -645,14 +645,14 @@ function Gallery() {
                 </div>
               </Section>
               <Section
-                title="Light appearance and QA identity"
+                title="QA identity"
                 components="ProductAbout"
               >
-                <div class="dinkster-about-preview" data-theme="light">
+                <div class="dinkster-about-preview" data-theme="dark">
                   <ProductAbout
                     title="Dinkster Desktop [QA]"
                     version="0.2.8"
-                    theme="light"
+                    theme="dark"
                   />
                 </div>
               </Section>
@@ -1161,10 +1161,10 @@ function Gallery() {
             </Match>
             <Match when={route() === '#count-strips'}>
               <Section title="Count strips" components="ProductCountStrip">
-                <For each={['dark', 'light'] as const}>{(theme) => {
+                <For each={['dark'] as const}>{(theme) => {
                   const colors = canvasTypePaintForTheme(theme).typeColors
                   return <div class="dinkster-panel dinkster-stack" data-theme={theme}>
-                    <h3 class="dinkster-heading">{theme === 'dark' ? 'Dark' : 'Light'}</h3>
+                    <h3 class="dinkster-heading">Dark</h3>
                     <For each={['All sizes known', 'One size unavailable', 'No sizes known']}>{(state) => <div class="dinkster-stack">
                     <h4 class="dinkster-heading">{state}</h4>
                     <ProductCountStrip label={`Model kinds, ${theme}, ${state}`} segments={[
@@ -1832,7 +1832,7 @@ function WindowToolbarGallery() {
         </ProductField>
         <p role="status">{activity()}</p>
       </ProductPage>
-      <For each={['dark', 'light'] as const}>
+      <For each={['dark'] as const}>
         {(theme) => (
           <For each={['production', 'qa', 'custom'] as const}>
             {(service) => (

@@ -859,8 +859,7 @@ test('valueless editor openers omit a default fact without changing their stored
   })
   const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
   const steps = await rowPoint(page, 'n1', 'steps')
-  for (const theme of ['dark', 'light'] as const) {
-    await page.evaluate(theme => window.__dinksterTest!.app.settings.set('dinkster.theme', theme), theme)
+  for (const theme of ['dark'] as const) {
     await page.mouse.click(steps.x, steps.y)
     await expect(field(page)).toBeVisible()
     await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('20')
