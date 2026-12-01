@@ -5,7 +5,7 @@ test.use({ hasTouch: true })
 test('background crosses keep one device-pixel arms and uniform color after pan and zoom', async ({ browser }) => {
   for (const density of [1, 1.25, 2]) {
     const page = await browser.newPage({
-      baseURL: test.info().project.use.baseURL,
+      baseURL: test.info().project.use.baseURL!,
       viewport: { width: 1280, height: 900 },
       deviceScaleFactor: density,
     })
