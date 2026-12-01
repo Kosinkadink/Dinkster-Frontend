@@ -307,6 +307,8 @@ function Gallery() {
             ? 'Resize surfaces'
             : route() === '#search-field'
             ? 'Search field'
+            : route() === '#refusals'
+            ? 'Pointer refusals'
             : route() === '#toasts'
             ? 'Toast stack'
             : route() === '#signed-out'
@@ -1400,6 +1402,17 @@ function Gallery() {
                 <ProductPanelMessage message="No packs installed" />
               </Section>
             </Match>
+            <Match when={route() === '#refusals'}>
+              <Section title="Pointer refusals" components="ProductRefusal">
+                <ProductButton onClick={(event) => setRefusal({ x: event.clientX, y: event.clientY })}>Show pointer refusal</ProductButton>
+                <Show when={refusal()}>{(point) => <ProductRefusal balanced ref={(element) => createEffect(() => {
+                  element.style.left = `${point().x}px`
+                  element.style.top = `${point().y}px`
+                })} onDismiss={() => setRefusal(undefined)}>
+                  Desktop is still working. Try again when it is done.
+                </ProductRefusal>}</Show>
+              </Section>
+            </Match>
             <Match when={route() === '#toasts'}>
               <Section title="Toast stack" components="ProductToastStack, ProductFixesNotice">
                 <ToastGallery />
@@ -1466,16 +1479,9 @@ function Gallery() {
               </Section>
               <Section
                 title="Messages"
-                components="ProductNotice, ProductRefusal, ProductErrorBanner, ProductToast, ProductField"
+                components="ProductNotice, ProductErrorBanner, ProductToast, ProductField"
               >
                 <ProductLink href="#toasts">Toast stack examples</ProductLink>
-                <ProductButton onClick={(event) => setRefusal({ x: event.clientX, y: event.clientY })}>Show pointer refusal</ProductButton>
-                <Show when={refusal()}>{(point) => <ProductRefusal balanced ref={(element) => createEffect(() => {
-                  element.style.left = `${point().x}px`
-                  element.style.top = `${point().y}px`
-                })} onDismiss={() => setRefusal(undefined)}>
-                  Desktop is still working. Try again when it is done.
-                </ProductRefusal>}</Show>
                 <ProductNotice>
                   This is a standing page notice. It has no dismiss action.
                 </ProductNotice>
