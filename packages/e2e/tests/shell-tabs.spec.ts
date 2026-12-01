@@ -42,11 +42,11 @@ test('wheel scrolls overflowing tab rows without changing the workspace', async 
   expect(await row.evaluate((element) => element.dispatchEvent(new WheelEvent('wheel', {
     deltaY: 120, bubbles: true, cancelable: true,
   })))).toBe(true)
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     for (let index = 1; index <= 24; index++) {
-      const created = app.createWorkflow()
-      app.renameTab(created.id, `#${String(index).padStart(2, '0')}`)
+      const created = await app.createWorkflow()
+      await app.renameTab(created.id, `#${String(index).padStart(2, '0')}`)
     }
   })
   await expect.poll(() => row.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)

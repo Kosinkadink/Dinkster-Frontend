@@ -20,7 +20,11 @@ export function ProductCommandBlock(props: {
   return <div class="dinkster-stack">
     <Show when={failed()}><ProductErrorBanner onDismiss={() => setFailed(false)}>{strings.copyFailed}</ProductErrorBanner></Show>
     <div class="dinkster-command">
-      <pre><code>{props.value}</code></pre>
+      <pre><code><For each={props.value.split(/(\s+)/)}>{(word) => /\s/.test(word) ? word :
+        <span class="dinkster-command-word"><For each={word.split(/(-{2,})/)}>{(part) => /^-{2,}$/.test(part)
+          ? <span class="dinkster-command-option-prefix">{part}</span> : part
+        }</For></span>
+      }</For></code></pre>
       <ProductIconButton icon={Copy} label={copied() ? strings.copied : strings.copy}
         labelContent={<ProductActionLabel labels={[strings.copy, strings.copied]}><span role="status">{copied() ? strings.copied : strings.copy}</span></ProductActionLabel>}
         disabled={props.disabled} pending={pending()} onClick={async () => {
@@ -126,7 +130,7 @@ export function ProductCopyValue(props: {
 }
 
 export function ProductDisclosure(props: {
-  title: string
+  title: JSX.Element
   ariaLabel?: string
   surface?: string
   open?: boolean

@@ -41,7 +41,7 @@ describe('region creation actions', () => {
       hash: 'same-id-region-test',
       graphFeatures: ['regions'],
     })
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
 
     expect((await app.createRegion(tab, tab.store.doc.root, { x: 0, y: 0 }, kind)).ok).toBe(true)
     const occurrence = Object.values(tab.store.doc.graphs[tab.store.doc.root]!.nodes)[0]!

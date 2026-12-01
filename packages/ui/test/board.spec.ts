@@ -290,12 +290,29 @@ test('reserved results share progress and recorded history follows edits without
   ).toHaveText('Failed')
 })
 
-test('Board traces sources and uses without tracing unused sibling results', async ({ page }) => {
+test('Board paints lines above nested sections and traces only used results', async ({ page }) => {
   await page.goto('/#board-lines')
   const made = page.locator('[data-board-history]')
   const used = page.locator('[data-board-continuation]')
   await expect(made).toHaveCount(6)
   await expect(used).toHaveCount(1)
+  for (const section of await page.locator('[data-kind="section"]').all()) {
+    await expect(section).toHaveCSS('background-color', 'rgb(25, 34, 35)')
+  }
+  for (const line of await made.or(used).all()) {
+    const bounds = (await line.boundingBox())!
+    const clip = {
+      x: bounds.x - 2,
+      y: bounds.y - 2,
+      width: bounds.width + 4,
+      height: bounds.height + 4,
+    }
+    const visible = await page.screenshot({ clip })
+    await line.evaluate((element) => { element.style.visibility = 'hidden' })
+    const hidden = await page.screenshot({ clip })
+    await line.evaluate((element) => { element.style.visibility = '' })
+    expect(visible.equals(hidden), 'Each line must paint through its opaque section').toBe(false)
+  }
   const traced = page.locator('.dinkster-board-lines [data-traced="true"]')
   await expect(traced).toHaveCount(0)
   await page.locator('[data-board-item="result-0-0"]').click({ position: { x: 40, y: 40 } })
