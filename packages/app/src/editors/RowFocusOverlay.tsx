@@ -76,7 +76,6 @@ export function RowFocusOverlay(props: {
   // A scene refresh updates inspection in place, without remounting its open list.
   const side = (
     <CanvasSidePart
-      {...(props.focus.cancellation === undefined ? {} : { result: props.focus.cancellation })}
       facts={props.focus.note !== undefined || props.focus.arriving !== undefined ? [] : [
         ...(props.focus.keptValue === undefined ? [] : [{ key: message('fieldSide.fieldSaved'), value: props.focus.keptValue }]),
         ...(props.focus.defaultText === undefined ? [] : [{ key: message('fieldSide.fieldDefault'), value: props.focus.defaultText }]),
@@ -89,7 +88,11 @@ export function RowFocusOverlay(props: {
         ...(props.focus.representation.note === undefined ? {} : { note: props.focus.representation.note }),
         onChoose: (id: string) => { if (id !== props.focus.representation?.selected) props.onRepresentation(id) },
       } })}
-    >{props.focus.note ?? props.focus.arriving}</CanvasSidePart>
+      messages={<>
+        {props.focus.cancellation === undefined ? null : <p class="dinkster-canvas-side-note">{props.focus.cancellation}</p>}
+        {props.focus.note ?? props.focus.arriving}
+      </>}
+    />
   )
   let layer!: HTMLDivElement
   let frame!: HTMLDivElement

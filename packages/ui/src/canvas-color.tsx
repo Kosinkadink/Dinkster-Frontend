@@ -525,10 +525,9 @@ export function CanvasColorKeys(props: { control?: CanvasColorControl; point: Ca
 }
 
 /**
- * An open color field's side part: a refusal or "Not a color." first, then
- * what leaving the field does with its color, the saved color while the
- * draft differs from it and the default, each a link that puts its color in
- * the field, and the field's help.
+ * An open color field's reading, picker help and value controls, followed
+ * by changing messages. A saved-color control arriving later follows the
+ * controls that were present when the field opened.
  */
 export function CanvasColorSide(props: {
   problem?: string
@@ -543,6 +542,7 @@ export function CanvasColorSide(props: {
   preview?: string
   /** The stored color, shown while the draft differs from it, as a link that puts it back in the field. */
   saved?: string
+  savedAtOpen?: boolean
   onSaved?: () => void
   defaultColor?: string
   onDefault?: () => void
@@ -552,26 +552,16 @@ export function CanvasColorSide(props: {
   children?: JSX.Element
 }) {
   const strings = useProductStrings()
+  const savedAtOpen = props.savedAtOpen ?? props.saved !== undefined
   return (
     <CanvasSidePart
+      result={<Show when={props.enter}>{(enter) => (
+        <ColorMessage message={enter().verb === 'keeps' ? strings.fieldColorKeeps : strings.fieldColorStores} color={enter().color} />
+      )}</Show>}
       {...(props.problem === undefined ? {} : { problem: props.problem })}
       {...(props.problemId === undefined ? {} : { problemId: props.problemId })}
       {...(props.representation === undefined ? {} : { representation: props.representation })}
       facts={[
-        ...(props.saved === undefined
-          ? []
-          : [
-              {
-                key: strings.fieldSaved,
-                value: (
-                  <span data-color-link="saved">
-                    <CanvasSideLink onClick={() => props.onSaved?.()}>
-                      <CanvasColorCode color={props.saved} />
-                    </CanvasSideLink>
-                  </span>
-                ),
-              },
-            ]),
         ...(props.defaultColor === undefined
           ? []
           : [
@@ -586,32 +576,42 @@ export function CanvasColorSide(props: {
                 ),
               },
             ]),
+        ...(props.saved === undefined
+          ? []
+          : [
+              {
+                key: strings.fieldSaved,
+                late: !savedAtOpen,
+                value: (
+                  <span data-color-link="saved">
+                    <CanvasSideLink onClick={() => props.onSaved?.()}>
+                      <CanvasColorCode color={props.saved} />
+                    </CanvasSideLink>
+                  </span>
+                ),
+              },
+            ]),
       ]}
       {...(props.help === undefined ? {} : { help: props.help })}
+      messages={<>
+        <Show when={props.pending}>
+          <CanvasColorLine>
+            <span class="dinkster-spinner" aria-hidden="true" />
+            {strings.fieldColorStoring}
+          </CanvasColorLine>
+        </Show>
+        <Show when={props.droppedOpacity}>
+          <CanvasColorLine>{strings.fieldNoOpacity}</CanvasColorLine>
+        </Show>
+        <Show when={props.preview}>
+          {(preview) => (
+            <CanvasColorLine>
+              <ColorMessage message={strings.fieldColorPreview} color={preview()} />
+            </CanvasColorLine>
+          )}
+        </Show>
+      </>}
     >
-      <Show when={props.pending}>
-        <CanvasColorLine>
-          <span class="dinkster-spinner" aria-hidden="true" />
-          {strings.fieldColorStoring}
-        </CanvasColorLine>
-      </Show>
-      <Show when={props.droppedOpacity}>
-        <CanvasColorLine>{strings.fieldNoOpacity}</CanvasColorLine>
-      </Show>
-      <Show when={props.enter}>
-        {(enter) => (
-          <CanvasColorLine>
-            <ColorMessage message={enter().verb === 'keeps' ? strings.fieldColorKeeps : strings.fieldColorStores} color={enter().color} />
-          </CanvasColorLine>
-        )}
-      </Show>
-      <Show when={props.preview}>
-        {(preview) => (
-          <CanvasColorLine>
-            <ColorMessage message={strings.fieldColorPreview} color={preview()} />
-          </CanvasColorLine>
-        )}
-      </Show>
       {props.children}
     </CanvasSidePart>
   )

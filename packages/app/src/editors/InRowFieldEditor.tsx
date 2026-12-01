@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, type Component, type JSX } from 'solid-js'
-import { effectiveWidgetDefault, jsonSameValue, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
+import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
 import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
@@ -263,8 +263,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     sideSize(),
   ))
 
-  // The side part's first line is a refusal or a failed check when there is
-  // one; otherwise what Enter would store. The "default" line is a link that
+  // The side part's first line reads the value Enter would use. The default is a link that
   // stores the default, as "Reset to default" does. On an automatic field it
   // reads "automatic (24)", or "automatic (not known)" while the value cannot
   // be worked out, and its link empties the field, which makes the value
@@ -315,6 +314,8 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         .filter((fact) => fact.key !== 'default' || !optionalNumber || automatic !== undefined || lookups?.spec.default !== undefined)
         .map((fact) => ({
           key: message(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
+          transient: fact.key === 'range' ? lookups?.looked.min !== undefined || lookups?.looked.max !== undefined
+            : fact.key === 'step' && lookups?.looked.step !== undefined,
           value: fact.key === 'default' && defaultValue !== undefined
             ? defaultLink(fact.text)
             : fact.busy === true || fact.note !== undefined
@@ -331,11 +332,16 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     const line = problem() ?? automaticWarning()
     const keptNote = line === undefined ? note() : undefined
     const lines = numeric ? 1 : draft().split(/\r\n|[\r\n]/u).length
-    const result = lines > 1 ? message('widgetSummary.lines', { count: lines })
-      : blocked === undefined && resolved?.kind === 'store' ? resolved.result : undefined
+    const result = numeric
+      ? blocked !== undefined || resolved?.kind === 'keep'
+        ? message(unfixed ? 'fieldSide.keepAutomatic' : 'fieldSide.keepNumber', { reason: '', value: formatWidgetValue(base(), spec) }).trim()
+        : resolved?.kind === 'store'
+          ? resolved.result ?? `= ${formatWidgetValue(resolved.value, spec)}`
+          : `= ${formatWidgetValue(base(), spec)}`
+      : message('widgetSummary.lines', { count: lines })
     const representation = inRow.representation
     const noteLine = lookupNote()
-    if (facts.length === 0 && line === undefined && keptNote === undefined && result === undefined && inRow.help === undefined && inRow.controllerMode === undefined && representation === undefined && noteLine === undefined) return undefined
+    if (facts.length === 0 && line === undefined && keptNote === undefined && lines === 1 && inRow.help === undefined && inRow.controllerMode === undefined && representation === undefined && noteLine === undefined) return undefined
     return (
       <CanvasSidePart
         {...(representation === undefined ? {} : { representation: {
@@ -344,7 +350,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           ...(representation.note === undefined ? {} : { note: representation.note }),
           onChoose: (id: string) => chooseRepresentation(representation, id),
         } })}
-        {...(inRow.controllerMode === undefined && noteLine === undefined ? {} : {
+        {...(inRow.controllerMode === undefined ? {} : {
           children: (
             <>
               {inRow.controllerMode === undefined ? null : (
@@ -355,16 +361,16 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
                   onNewSeed={newSeed}
                 />
               )}
-              {noteLine === undefined ? null : automatic?.().kept === 'stale'
-                ? <CanvasSidePart problem={<>
-                    {noteLine}{' '}
-                    {automatic()?.call === undefined || inRow.retryAutomatic === undefined ? null
-                      : <CanvasSideLink onClick={() => inRow.retryAutomatic!()}>{message('common.tryAgain')}</CanvasSideLink>}
-                  </>} />
-                : <p class="dinkster-canvas-side-note">{noteLine}</p>}
             </>
           ),
         })}
+        messages={noteLine === undefined ? undefined : automatic?.().kept === 'stale'
+          ? <p class="dinkster-canvas-side-problem">
+              {noteLine}{' '}
+              {automatic()?.call === undefined || inRow.retryAutomatic === undefined ? null
+                : <CanvasSideLink onClick={() => inRow.retryAutomatic!()}>{message('common.tryAgain')}</CanvasSideLink>}
+            </p>
+          : <p class="dinkster-canvas-side-note">{noteLine}</p>}
         facts={facts}
         {...(result === undefined ? {} : { result })}
         {...(line === undefined ? {} : { problem: line, problemId })}

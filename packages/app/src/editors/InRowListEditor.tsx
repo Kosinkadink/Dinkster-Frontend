@@ -417,8 +417,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   })
 
   const [inspection, setInspection] = createSignal<readonly CanvasListOption[]>([])
+  const openingOptions = untrack(listed)
   createEffect(() => {
-    const candidates = listed()
+    const candidates = openingOptions
     void bounds()
     let disposed = false
     const measure = (): void => {
@@ -450,9 +451,6 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const details = createMemo(() => [...new Set(inspection().flatMap((option) => option.detail === undefined ? [] : [option.detail]))])
   const side = createMemo(() => {
     const facts = [
-      ...(labels().length === 0 && cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()?.label, alternatives: labels(), hidden: cut() === undefined }]),
-      ...(details().length === 0 && cut()?.detail === undefined ? [] : [{ key: message('choiceList.detail'), value: cut()?.detail, alternatives: details(), hidden: cut()?.detail === undefined }]),
-      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored) }] : []),
       ...(defaultValue === undefined ? [] : [{
         key: message('fieldSide.fieldDefault'),
         value: (
@@ -461,6 +459,11 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           </CanvasListSideLink>
         ),
       }]),
+      ...(labels().length === 0 ? [] : [{ key: message('choiceList.highlighted'), value: cut()?.label, alternatives: labels(), hidden: !labels().includes(cut()?.label ?? '') }]),
+      ...(details().length === 0 ? [] : [{ key: message('choiceList.detail'), value: cut()?.detail, alternatives: details(), hidden: !details().includes(cut()?.detail ?? '') }]),
+      ...(cut() === undefined || labels().includes(cut()!.label) ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, transient: true }]),
+      ...(cut()?.detail === undefined || details().includes(cut()!.detail!) ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail, transient: true }]),
+      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), late: true }] : []),
     ]
     const state = lookupState()
     const problem = props.commitError()
