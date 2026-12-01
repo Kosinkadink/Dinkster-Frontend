@@ -84,6 +84,71 @@ it('edits a node choice and follows its branch on cards and in App View without 
   } finally { dispose(); app.dispose() }
 })
 
+it('edits ordered duplicate choices on cards and App View without changing the saved source', async () => {
+  const schema: NodeSchema = { type: 'Materials', displayName: 'Materials', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'materials', optional: false, type: { kind: 'list', element: { kind: 'concrete', name: 'STRING' } },
+      widget: { widgetType: 'MULTI_COMBO', options: { options: ['Wood', 'Glass', 'Metal'], chip: true } } }],
+  }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  const backend = app.backends.get()[0]!
+  const input = { graphId: 'g0', nodeId: 'n0', inputId: 'materials' }
+  const source = { format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'materials-source', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Materials', nodes: { n0: { id: 'n0', type: schema.type, values: { materials: ['Wood', 'Glass', 'Wood'] } } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} }, ext: { 'dinkster.exposed': [input] },
+  }
+  const before = JSON.stringify(source)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'materials', scope: 'local', name: 'Materials',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  const board = app.boards.open(emptyBoard(), 'Materials', backend.baseUrl)
+  const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+    kind: 'workflow', source: { kind: 'library', recordId: 'materials' }, name: 'Materials' }, { x: 0, y: 0 })
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dispose = render(() => {
+    const doc = useSignal(board.session.document)
+    return <BoardCard app={app} entry={board} card={doc().items[id] as BoardCardItem} onRemove={() => undefined} />
+  }, root)
+  const open = async () => {
+    root.querySelector<HTMLButtonElement>('[data-testid="exposed-multi-choice"]')!.click()
+    await vi.waitFor(() => expect(document.querySelector('[data-testid="multi-combo-dropdown"]')).not.toBeNull())
+  }
+  const choose = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="multi-combo-option"]')]
+    .find((element) => element.textContent === name)!.click()
+  const action = (name: string) => document.querySelector<HTMLButtonElement>(`[data-testid="multi-combo-${name}"]`)!.click()
+  try {
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Wood, Glass, Wood'))
+    await open()
+    choose('Metal')
+    action('cancel')
+    expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]).toBeUndefined()
+    await open()
+    document.querySelectorAll<HTMLButtonElement>('[data-testid="multi-combo-value"]')[2]!.click()
+    choose('Glass')
+    action('apply')
+    await vi.waitFor(() => expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]).toEqual(['Wood', 'Glass', 'Glass']))
+    expect(JSON.stringify(source)).toBe(before)
+    const card = board.session.doc.items[id] as BoardCardItem
+    const snapshot = applyCardInputs(source as unknown as WorkflowDocument, card.values, () => schema)
+    dispose()
+    await app.openDocument(snapshot, 'Materials')
+    dispose = render(() => <AppView app={app} />, root)
+    await open()
+    choose('Metal')
+    action('apply')
+    await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual(['Wood', 'Glass', 'Glass', 'Metal']))
+    await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'materials', value: ['Metal', 'Wood'] } })
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Metal, Wood'))
+    app.activeTab()!.store.undo()
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Wood, Glass, Glass, Metal'))
+    await open()
+    action('clear')
+    action('apply')
+    await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual([]))
+  } finally { dispose(); app.dispose() }
+})
+
 it('shows a canvas editing hint instead of structured read-only values without repeating it on hover', async () => {
   const values = { object: { width: 17 }, array: [3, 8], nil: null, boolean: false, text: 'Landscape', zero: 0 }
   const schema: NodeSchema = { type: 'CanvasControls', displayName: 'Canvas controls', category: 'test', source: 'v3', isOutputNode: false,
