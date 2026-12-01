@@ -378,8 +378,7 @@ test('backend and runtime management remains truthful and usable across wide, na
   await expect(jobsInput).toHaveValue('3')
   await expect(jobs.getByRole('alert')).toHaveCount(0)
   await expect(settings.getByRole('button', { name: /^(Apply|Reset)$/ })).toHaveCount(0)
-  await settings.locator('[data-setting-id="future-category"]').scrollIntoViewIfNeeded()
-  await expect(settings.locator('[data-setting-id="future-category"] output')).toHaveText('{"provider":"server-owned","nested":{"text":"A long additive value remains visible without requiring a frontend-specific editor."}}')
+  await expect(settings.locator('[data-setting-id="future-category"]')).toHaveCount(0)
   expect(await auditLayout(page, '.dinkster-settings')).toEqual([])
   await settings.screenshot({ path: evidencePath('issue-1345', 'engine-wide.png') })
   await page.getByRole('button', { name: 'Close Settings', exact: true }).click()
@@ -431,6 +430,44 @@ test('backend and runtime management remains truthful and usable across wide, na
   await page.screenshot({ path: evidencePath('issue-37', 'after-backends-200-percent.png') })
   await surface.evaluate((element) => { element.scrollTop = 0 })
   await page.screenshot({ path: evidencePath('issue-37', 'after-backends-200-percent-top.png') })
+})
+
+test('engine settings hide unnamed values and empty locked sections without dimming readable rows', async ({ page }) => {
+  await openFixture(page)
+  for (const emptyLocked of [false, true]) {
+    await page.route(/\/api\/settings(?:\?.*)?$/, (route) => route.fulfill({ json: emptyLocked ? {
+      categories: { granted: ['jobs'], available: ['jobs', 'future-category', 'missing-category'] },
+      settings: { jobs: runtimeSettings.settings.jobs, 'future-category': runtimeSettings.settings['future-category'] },
+    } : runtimeSettings }))
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      const local = page.getByTestId('backend-row').filter({ hasText: 'Local' })
+      await local.getByRole('button', { name: 'Settings', exact: true }).click()
+      const settings = page.getByRole('region', { name: 'Settings', exact: true })
+      const engine = settings.getByRole('region', { name: 'Local runtime settings', exact: true })
+      await expect(engine.locator('[data-setting-id="jobs"]')).toBeVisible()
+      await expect(engine).not.toContainText('future-category')
+      await expect(engine).not.toContainText('server-owned')
+      const notice = engine.getByText('This engine does not allow changing these settings from here.', { exact: true })
+      if (emptyLocked) {
+        await expect(notice).toHaveCount(0)
+        await expect(engine.locator('.dinkster-settings-section')).toHaveCount(1)
+      } else {
+        await expect(notice).toBeVisible()
+        const locked = engine.locator('.dinkster-settings-section').filter({ hasText: 'This engine does not allow changing these settings from here.' })
+        await expect(locked.locator('input, button, [aria-disabled="true"]')).toHaveCount(0)
+        await expect(locked.locator('[data-setting-id="logging.level"] output')).toHaveText('Info')
+        expect(await locked.locator('[data-setting-id="logging.level"]').evaluate((row) => {
+          const label = row.querySelector('label')!
+          const output = row.querySelector('output')!
+          return { opacity: getComputedStyle(row).opacity, sameColor: getComputedStyle(label).color === getComputedStyle(output).color }
+        })).toEqual({ opacity: '1', sameColor: true })
+      }
+      expect(await auditLayout(page, '.dinkster-settings')).toEqual([])
+      await page.screenshot({ path: evidencePath('issue-1766', `${emptyLocked ? 'empty-locked' : 'unknown-present'}-${width}.png`), animations: 'disabled' })
+      await settings.getByRole('button', { name: 'Close Settings', exact: true }).click()
+    }
+  }
 })
 
 test('engine list editing keeps refused drafts and only Cancel discards changes', async ({ page }) => {
