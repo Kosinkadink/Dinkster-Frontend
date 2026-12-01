@@ -7,7 +7,7 @@
   "canvas.hover.toolbox.color": "Choose color",
   "canvas.hover.toolbox.more": "More actions",
   "canvas.hover.toolbox.upTo": "Run up to here",
-  "canvas.hover.toolbox.between": "Run selection",
+  "canvas.hover.toolbox.between": "Run through selection",
   "canvas.hover.toolbox.from": "Run from here on",
   "canvas.hover.scope.selectionCycle": "The selected nodes are wired in a circle.",
   "canvas.hover.scope.upstreamCycle": "Nodes before the selection are wired in a circle.",

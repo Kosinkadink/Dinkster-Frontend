@@ -7,7 +7,7 @@
   "canvas.hover.toolbox.color": "选择颜色",
   "canvas.hover.toolbox.more": "更多操作",
   "canvas.hover.toolbox.upTo": "运行到此处",
-  "canvas.hover.toolbox.between": "运行所选节点",
+  "canvas.hover.toolbox.between": "运行至所选节点的末端",
   "canvas.hover.toolbox.from": "从此处往后运行",
   "canvas.hover.scope.selectionCycle": "所选节点的连线形成了环。",
   "canvas.hover.scope.upstreamCycle": "所选节点之前的连线形成了环。",
