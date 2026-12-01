@@ -95,6 +95,7 @@ import {
   ProductTextListEditor,
   ProductTextButton,
   ProductTextInput,
+  ProductSearchInput,
   ProductToast,
   reportProductEvent,
   type ProductRole,
@@ -124,6 +125,7 @@ import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
 import { BoardContinuationGallery } from './board-continuation.js'
+import { BoardPresenceGallery } from './board-presence.js'
 import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
@@ -212,6 +214,7 @@ function Gallery() {
   const [activity, setActivity] = createSignal('No action yet')
   const [sizeLimit, setSizeLimit] = createSignal(10000000000)
   const [memoryBudget, setMemoryBudget] = createSignal<number | string>()
+  const [searchQuery, setSearchQuery] = createSignal('Portrait')
   const [loading, setLoading] = createSignal(false)
   const [quietType, setQuietType] = createSignal('Any type')
   const [formMount, setFormMount] = createSignal('input')
@@ -255,7 +258,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-continuation', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -270,6 +273,8 @@ function Gallery() {
         title={
           route() === '#settings-section'
             ? 'Settings groups'
+            : route() === '#board-presence'
+            ? 'Workflow presence'
             : route() === '#form-actions'
             ? 'Actions after editing'
             : route() === '#board-continuation'
@@ -284,6 +289,8 @@ function Gallery() {
             ? 'Tooltips'
             : route() === '#resize'
             ? 'Resize surfaces'
+            : route() === '#search-field'
+            ? 'Search field'
             : route() === '#toasts'
             ? 'Toast stack'
             : route() === '#signed-out'
@@ -678,6 +685,9 @@ function Gallery() {
             <Match when={route() === '#board-continuation'}>
               <BoardContinuationGallery />
             </Match>
+            <Match when={route() === '#board-presence'}>
+              <BoardPresenceGallery />
+            </Match>
             <Match when={route() === '#result-pictures'}>
               <ResultPicturesGallery />
             </Match>
@@ -711,6 +721,13 @@ function Gallery() {
             </Match>
             <Match when={route() === '#resize'}>
               <ResizeGallery />
+            </Match>
+            <Match when={route() === '#search-field'}>
+              <Section title="Search field" components="ProductSearchInput, ProductField, ProductIconButton">
+                <ProductField label="Search pictures" description={searchQuery() ? `Matching: ${searchQuery()}` : 'All pictures'}>
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear picture search" placeholder="Search pictures" value={searchQuery()} onInput={(event) => setSearchQuery(event.currentTarget.value)} />}
+                </ProductField>
+              </Section>
             </Match>
             <Match when={route() === '#tooltips'}>
               <TooltipsGallery />
