@@ -6579,6 +6579,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
       const tokens = renderer.getDesignTokens()
       const inRow = editsInRow(tab, hit.node, hit.row)
+      const editorWidth = hit.row.repeatPin === undefined ? hit.width : Math.max(hit.width,
+        ...normalizedComboOptions(spec).map((choice) => renderer.measureWidgetText(choice.label)
+          + tokens.padX * 2 + tokens.rowGeometry.stepperZone))
       const rowLookups = inRow ? rowLookupsOf(tab, hit.node.id, hit.row.inputId) : undefined
       const fieldInsetY = tokens.rowGeometry.fieldInsetY
       const inputItem = schema?.body.find((item) => item.kind === 'input' && item.id === hit.row.inputId)
@@ -6631,8 +6634,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // An in-row field and a text box open exactly over the box the canvas
         // paints, so clicking into them moves no pixel of the label or text.
         rect: inRow || hit.row.viewId === 'core.text'
-          ? { x: hit.x, y: hit.y + fieldInsetY, width: hit.width, height: hit.height - fieldInsetY * 2 }
-          : { x: hit.x, y: hit.y, width: hit.width, height: hit.height },
+          ? { x: hit.x, y: hit.y + fieldInsetY, width: editorWidth, height: hit.height - fieldInsetY * 2 }
+          : { x: hit.x, y: hit.y, width: editorWidth, height: hit.height },
         ...(caret === undefined || inRow || hit.row.viewId !== 'core.text' ? {} : { caret }),
         ...(hit.row.viewId === 'core.text' && !inRow ? { rowInsetY: fieldInsetY } : {}),
         ...(inRow ? { inRow: {

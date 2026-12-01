@@ -106,15 +106,27 @@ it.each([false, true])('joins both boundary wire legs without changing the defin
   expect(child.y + child.layout.height).toBeLessThan(frame.y + frame.layout.height)
   const outer = scene.links.find((link) => link.id === 'wire')!
   const inner = scene.links.find((link) => link.boundary && link.to.kind === 'port' && link.to.node === child.id)!
-  const edgeInset = repeat ? 1.5 : 0
-  expect(outer.x2).toBe(frame.x + edgeInset)
-  expect([outer.x2, outer.y2]).toEqual([inner.x1, inner.y1])
+  const wallWidth = repeat ? canvasPaintTokens.region.wallWidth : 0
+  expect(outer.x2).toBe(frame.x)
+  expect([outer.x2 + wallWidth, outer.y2]).toEqual([inner.x1, inner.y1])
   expect([inner.x2, inner.y2]).toEqual([child.x, child.y + child.layout.pins.find((pin) => pin.direction === 'in')!.y])
   expect(hitTestPin(scene, outer.x2, outer.y2)).toMatchObject({ node: { id: frame.id }, portId: 'image' })
   const leaving = scene.links.find((link) => link.boundary && link.from.kind === 'port' && link.from.node === child.id)!
-  expect(leaving.x2).toBe(frame.x + frame.layout.width - edgeInset)
+  expect(leaving.x2).toBe(frame.x + frame.layout.width - wallWidth)
   expect(JSON.stringify(doc)).toBe(stored)
   const store = new DocumentStore(doc, coreCommandRegistry())
+  if (repeat) {
+    expect(store.dispatch({ command: 'region.setOutputRole', params: {
+      graphId: 'root', nodeId: 'first', outputId: 'result', role: 'gather',
+    } }).ok).toBe(true)
+    const changed = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+      tokens: defaultTokens, measure, widgetMeasure })
+    expect(changed.nodes.find((node) => node.id === frame.id)).toMatchObject({
+      x: frame.x, y: frame.y, layout: { width: frame.layout.width, height: frame.layout.height },
+    })
+    expect(changed.nodes.find((node) => node.id === child.id)).toMatchObject({ x: child.x, y: child.y })
+    expect(store.undo()).toBe(true)
+  }
   expect(store.dispatch({ command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['first'], collapsed: true } }).ok).toBe(true)
   const folded = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
     tokens: defaultTokens, measure, widgetMeasure })
@@ -2635,7 +2647,7 @@ describe('boundary pseudo-nodes', () => {
       type: { kind: 'concrete', name: 'INT' },
     })
     expect(drilled.boundaryNodes.find((node) => node.side === 'inputs')!.layout.rows).toContainEqual(expect.objectContaining({
-      output: expect.objectContaining({ portId: '@region:index', label: 'round', regionIndex: true }),
+      output: expect.objectContaining({ portId: '@region:index', label: kind === 'repeat' ? 'counter' : 'round', regionIndex: true }),
     }))
     expect(drilled.links).toContainEqual(expect.objectContaining({
       from: { kind: 'boundary', side: 'inputs', item: '@region:index' },

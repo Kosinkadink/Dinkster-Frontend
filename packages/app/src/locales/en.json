@@ -3054,5 +3054,11 @@
   "videoPreview.download": "Download preview",
   "typeProblem.group.value": "a group of {count, plural, one {# value} other {# values}}",
   "typeProblem.group.name": "group of {count, plural, one {# value} other {# values}}",
-  "typeProblem.group.plural": "groups of {count, plural, one {# value} other {# values}}"
+  "typeProblem.group.plural": "groups of {count, plural, one {# value} other {# values}}",
+  "canvas.repeat.markHelp.element": "One item of the list goes in per round.",
+  "canvas.repeat.markHelp.broadcast": "The whole value goes in every round.",
+  "canvas.repeat.markHelp.gather": "Every round's value, in order, as one list.",
+  "canvas.repeat.markHelp.compact": "The same, without rounds that gave nothing.",
+  "canvas.repeat.markHelp.flatten": "Each round gives a list; they leave as one list.",
+  "canvas.repeat.markHelp.last": "Only the final round's value."
 }

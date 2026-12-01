@@ -549,6 +549,9 @@ export interface PinLayout extends DynamicAnnotations {
   readonly repeatControl?: 'round'
   /** Node-local horizontal position for an inside-frame pin. */
   readonly x?: number
+  /** The body-facing socket of a port crossing a Repeat wall. */
+  readonly innerX?: number
+  readonly innerType?: TypeExpr
   readonly repeatChoice?: {
     readonly value: string
     readonly choices: readonly { readonly value: string; readonly label: string }[]

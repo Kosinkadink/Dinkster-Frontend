@@ -204,8 +204,8 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
       if (repeat) {
         const row = frame.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.side === 'out')!
         if (row.kind !== 'widget') throw new Error('Missing Repeat field')
-        const fieldAt = calls.findIndex((call) => call.method === 'roundRect' &&
-          call.args[0] === frame.x + row.inset && call.args[1] === frame.y + row.y + defaultTokens.rowGeometry.fieldInsetY &&
+        const fieldAt = calls.findIndex((call) => call.method === 'fillRect' &&
+          call.args[0] === frame.x + row.inset && call.args[1] === frame.y + row.y &&
           call.args[2] === row.width)
         expect(fieldAt).toBeGreaterThanOrEqual(0)
         expect(outerAt).toBeGreaterThan(fieldAt)
@@ -280,7 +280,7 @@ it.each([false, true])('keeps held pins, fields and whole wires at their release
         const edge = entering ? link.from : link.to
         const pin = released.layout.pins.find((pin) => pin.direction === (entering ? 'in' : 'out') &&
           edge.kind === 'port' && pin.portId === edge.port)!
-        const ringX = released.x + (pin.x ?? (entering ? 0 : released.layout.width))
+        const ringX = released.x + (pin.innerX ?? pin.x ?? (entering ? 0 : released.layout.width))
         const ringY = released.y + pin.y
         const nodeX = (entering ? link.x2 : link.x1) + dx
         const nodeY = (entering ? link.y2 : link.y1) + dy

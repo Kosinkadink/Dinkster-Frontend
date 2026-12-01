@@ -1,4 +1,4 @@
-import { defaultTokens, presentedType } from '@dinkster/canvas'
+import { defaultTokens, presentedType, type PinLayout } from '@dinkster/canvas'
 import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
@@ -224,6 +224,22 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
   if (t.kind === 'widget' && t.hit.row.kept !== undefined) return { title: t.hit.row.name ?? t.hit.row.label, lines: [t.hit.row.kept] }
   if (t.kind === 'widget') {
     const row = t.hit.row
+    if (row.repeatPin !== undefined) {
+      const pin = (t.hit.node.layout.pins as readonly PinLayout[]).find((pin) => pin.portId === row.repeatPin!.port && pin.direction === row.repeatPin!.side)
+      const choice = pin?.repeatChoice
+      const sentences: Readonly<Record<string, string>> = {
+        element: translate('canvas.repeat.markHelp.element'),
+        broadcast: translate('canvas.repeat.markHelp.broadcast'),
+        gather: translate('canvas.repeat.markHelp.gather'),
+        compact: translate('canvas.repeat.markHelp.compact'),
+        flatten: translate('canvas.repeat.markHelp.flatten'),
+        last: translate('canvas.repeat.markHelp.last'),
+      }
+      return choice === undefined ? undefined : {
+        title: `${pin?.label ?? row.repeatPin.port}: ${choice.choices.find((item) => item.value === choice.value)?.label ?? choice.value}`,
+        lines: [sentences[choice.value] ?? ''],
+      }
+    }
     const options = row.spec.options ?? {}
     const values = t.hit.node.node.values ?? {}
     const value = Object.prototype.hasOwnProperty.call(values, row.valueKey)

@@ -309,6 +309,10 @@ export const canvasPaintTokens = {
   },
   region: {
     inset: 3,
+    wallWidth: 40,
+    markHeight: 18,
+    markInset: 4,
+    markLineGap: 4.5,
     stroke: 1,
     glyphInset: 6,
     glyphRadius: 5,
