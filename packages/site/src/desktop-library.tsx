@@ -1,4 +1,4 @@
-import { For, Show, createResource, createSignal, onCleanup } from 'solid-js'
+import { For, Show, createSignal, onCleanup } from 'solid-js'
 import { render } from 'solid-js/web'
 import {
   ProductButton,
@@ -10,7 +10,6 @@ import {
   ProductToast,
   ProductList,
   ProductListRow,
-  ProductLoading,
   ProductNotice,
   ProductPanelMessage,
   ProductPage,
@@ -19,7 +18,6 @@ import {
   createPageLoad,
   ProductSection,
   ProductShell,
-  ProductTextButton,
 } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
 
@@ -658,71 +656,66 @@ function Entries(props: {
   load: (cursor: string | null) => Promise<LibraryPage>
   onSelect?: (entry: LibraryEntry) => void
 }) {
-  const [entries, setEntries] = createSignal<readonly LibraryEntry[]>([])
-  const [cursor, setCursor] = createSignal<string | null>(null)
-  const [failed, setFailed] = createSignal(false)
+  const page = createPageLoad<LibraryPage>()
   let initial = props.initial
-  let active = true
-  onCleanup(() => {
-    active = false
-  })
-  const [page, { refetch }] = createResource(async () => {
+  const read = async () => {
     const first = initial
     initial = undefined
+    const previous = page.value()
     try {
-      const result = await (first ?? props.load(cursor()))
-      if (!active) return undefined
-      setEntries((previous) => [...previous, ...result.items])
-      setCursor(result.cursor)
-      setFailed(false)
-      return result
+      const result = await (first ?? props.load(previous?.cursor ?? null))
+      return {
+        items: [...(previous?.items ?? []), ...result.items],
+        cursor: result.cursor,
+      }
     } catch {
-      if (!active) return undefined
-      setFailed(true)
-      return undefined
+      throw new PageLoadError(`Could not load ${props.title.toLowerCase()}`)
     }
-  })
+  }
+  void page.load(read)
   return (
     <ProductSection title={props.title}>
-      <Show when={failed()}><ProductPanelMessage tone="error" message={`Could not load ${props.title.toLowerCase()}`}
-        action={<ProductTextButton label="Try again" disabled={page.loading} onClick={() => void refetch()} />} /></Show>
-      <Show when={entries().length}>
-        <ProductList label={props.title}>
-          <For each={entries()}>
-            {(entry) => (
-              <ProductListRow
-                title={entry.name}
-                description={entry.description ?? ''}
-                action={
-                  props.onSelect ? (
-                    <ProductButton onClick={() => props.onSelect?.(entry)}>
-                      View assets
-                    </ProductButton>
-                  ) : undefined
-                }
-              />
-            )}
-          </For>
-        </ProductList>
-      </Show>
-      <Show when={!page.loading && !failed() && entries().length === 0}>
-        <ProductPanelMessage message={props.empty} />
-      </Show>
-      <Show when={page.loading}>
-        <ProductLoading label={`Loading ${props.title.toLowerCase()}`} />
-      </Show>
-      <Show when={cursor() && !failed()}>
-        <div class="dinkster-actions">
-          <ProductButton
-            pending={page.loading}
-            onClick={() => {
-              void refetch()
-            }}
+      <ProductPageLoad
+        page={page}
+        read={read}
+        loadingLabel={`Loading ${props.title.toLowerCase()}`}
+        arrival="fade"
+      >
+        <div class="dinkster-stack">
+          <Show
+            when={page.value()?.items.length}
+            fallback={<ProductPanelMessage message={props.empty} />}
           >
-            Show more {props.title.toLowerCase()}
-          </ProductButton>
+            <ProductList label={props.title}>
+              <For each={page.value()?.items}>
+                {(entry) => (
+                  <ProductListRow
+                    title={entry.name}
+                    description={entry.description ?? ''}
+                    action={
+                      props.onSelect ? (
+                        <ProductButton onClick={() => props.onSelect?.(entry)}>
+                          View assets
+                        </ProductButton>
+                      ) : undefined
+                    }
+                  />
+                )}
+              </For>
+            </ProductList>
+          </Show>
+          <Show when={page.value()?.cursor && !page.error()}>
+            <div class="dinkster-actions">
+              <ProductButton
+                pending={page.pending()}
+                onClick={() => void page.load(read)}
+              >
+                Show more {props.title.toLowerCase()}
+              </ProductButton>
+            </div>
+          </Show>
         </div>
-      </Show>
+      </ProductPageLoad>
     </ProductSection>
   )
 }
