@@ -20,7 +20,7 @@ import { contextProblems } from './problem-context.js'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
-import { isNativeProjectBackend } from './desktop-bridge.js'
+import { isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { ProductCommandBlock, ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
 import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
@@ -137,7 +137,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         if (versions.size !== 1 || !version) throw new Error(message('problems.importedPacks.versionConflict'))
         return { pack, version }
       })
-      if (isNativeProjectBackend(backend.baseUrl, activeProjectId())) {
+      if (isProjectBackend(backend.baseUrl, activeProjectId())) {
         await props.app.checkProjectNeeds(backend, packs, () => install() === request && current())
         if (install() === request && current()) {
           const needs = props.app.projectNeedsReview.get()

@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import catalog from '../../core/fixtures/dinkster-nodes-comfy.json' with { type: 'json' }
 import { expect, nativeTest as test, openRailPanel, selectProductOption } from './fixtures.js'
 
-for (const entry of ['search', 'import'] as const) {
-  for (const scope of ['every-project', 'only-project'] as const) {
+for (const entry of ['search', 'import', 'browser-import'] as const) {
+  for (const scope of entry === 'browser-import' ? ['read-only'] as const : ['every-project', 'only-project'] as const) {
     test(`${entry} pack action retains ${scope} consent and enables only the current project`, async ({ page }, info) => {
       let activated = false
       let extras: string[] = []
@@ -19,6 +19,9 @@ for (const entry of ['search', 'import'] as const) {
       const wire = { ...catalog.nodes['comfy.EmptyImage'], displayName: 'Catalog Image', pack: 'image-tools', signature: 'image-v1' }
       const body = JSON.stringify({ packName: 'image-tools', version: '1.2.0', schemas: [{ nodeType: 'image.catalog', schemaVersion: 1,
         schemaWireVersion: 2, schemaSignature: 'image-v1', schema: wire }] })
+      if (entry !== 'browser-import') await page.addInitScript(() => {
+        Object.assign(window, { dinksterDesktop: { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: true }) } })
+      })
       await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
       await page.route('/api/principals', (route) => route.fulfill({ json: [
         { principalId: 'alice', kind: 'person', categories: {}, self: true },
@@ -111,6 +114,14 @@ for (const entry of ['search', 'import'] as const) {
       await expect(page.getByTestId('problems-panel')).not.toContainText('The action could not be completed.')
       expect(preparations).toBe(0)
       expect(applications).toBe(0)
+      if (entry === 'browser-import') {
+        await expect(needs.getByRole('combobox')).toHaveCount(0)
+        await expect(needs.getByRole('button', { name: 'Review installation', exact: true })).toBeEnabled()
+        await needs.getByRole('button', { name: 'Close', exact: true }).click()
+        await expect(page.getByTestId('problems-panel')).not.toContainText('The action could not be completed.')
+        await page.screenshot({ path: info.outputPath('problems-after-review-all.png') })
+        return
+      }
       await expect(needs.getByRole('button', { name: 'Review installation', exact: true })).toBeDisabled()
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.registry.get()?.schemas.has('image.catalog') === false)).toBe(true)
       await page.screenshot({ path: info.outputPath('project-review-scope-required.png') })
