@@ -60,7 +60,7 @@ export interface MinimapHandle {
 
 /** Board items use the same uncolored node rectangles as a workflow overview. */
 export function boardMinimapGraph(items: readonly BoardItem[]): Pick<MinimapInput, 'nodes'> {
-  return { nodes: items.map((item) => item.rect) }
+  return { nodes: items.map((item) => ({ ...item.rect, titleLine: item.kind === 'workflow' || item.kind === 'blueprint' })) }
 }
 
 export function setupMinimap(deps: {
