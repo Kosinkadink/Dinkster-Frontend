@@ -316,14 +316,14 @@ export function commandForScene(
     const frame = scene.nodes.find((node) => node.id === params.nodeId)?.frame
     const position = params.position
     if (source === undefined && !(command === 'view.setNodeSize' && frame !== undefined)) return invocation
-    const stripHeight = command === 'view.setNodeSize' ? frame?.stripHeight ?? 0 : 0
+    const topOffset = command === 'view.setNodeSize' && frame !== undefined ? frame.stripHeight + (frame.headerExtra ?? 0) : 0
     return { command, params: { ...params, graphId: source?.graphId ?? scene.graphId, nodeId: source?.nodeId ?? params.nodeId,
-      ...(stripHeight > 0 && object(params.size) && typeof params.size.height === 'number'
-        ? { size: { ...params.size, height: params.size.height - stripHeight } } : {}),
+      ...(topOffset > 0 && object(params.size) && typeof params.size.height === 'number'
+        ? { size: { ...params.size, height: params.size.height - topOffset } } : {}),
       ...(object(position) && typeof position.x === 'number' && typeof position.y === 'number'
-        ? { position: { x: position.x - (source?.offsetX ?? 0), y: position.y - (source?.offsetY ?? 0) + stripHeight },
+        ? { position: { x: position.x - (source?.offsetX ?? 0), y: position.y - (source?.offsetY ?? 0) + topOffset },
           ...(command === 'view.setNodeSize' && frame !== undefined
-            ? { origin: { x: frame.offsetX - position.x, y: frame.offsetY - position.y - stripHeight } } : {}),
+            ? { origin: { x: frame.offsetX - position.x, y: frame.offsetY - position.y - topOffset } } : {}),
         } : {}),
     } }
   }
@@ -374,11 +374,12 @@ export function commandForScene(
         const node = scene.nodes.find((node) => node.id === id)!
         const offsetX = node.source?.offsetX ?? 0
         const offsetY = node.source?.offsetY ?? 0
+        const topOffset = node.frame!.stripHeight + (node.frame!.headerExtra ?? 0)
         invocations.push({ command: 'view.setNodeSize', params: {
           graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? id,
-          position: { x: bounds.x - offsetX, y: bounds.y - offsetY + node.frame!.stripHeight },
-          size: { width: bounds.width, height: bounds.height - node.frame!.stripHeight },
-          origin: { x: node.frame!.offsetX - bounds.x, y: node.frame!.offsetY - bounds.y - node.frame!.stripHeight },
+          position: { x: bounds.x - offsetX, y: bounds.y - offsetY + topOffset },
+          size: { width: bounds.width, height: bounds.height - topOffset },
+          origin: { x: node.frame!.offsetX - bounds.x, y: node.frame!.offsetY - bounds.y - topOffset },
         } })
       }
     }
@@ -4125,7 +4126,7 @@ export class InteractionController {
           const positions: Record<string, { x: number; y: number }> = {}
           for (const id of g.nodeIds) {
             const node = scene.nodes.find((n) => n.id === id)
-            if (node) positions[id] = { x: snap(node.x + dx), y: snap(node.y + dy + (node.frame?.stripHeight ?? 0)) }
+            if (node) positions[id] = { x: snap(node.x + dx), y: snap(node.y + dy + (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0)) }
           }
           const moved = <T extends { id: string; x: number; y: number }>(items: readonly T[], ids: readonly string[]) => {
             const out: Record<string, { x: number; y: number }> = {}

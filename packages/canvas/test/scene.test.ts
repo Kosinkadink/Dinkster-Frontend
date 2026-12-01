@@ -59,7 +59,7 @@ const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
 
-it('opens a placed subgraph around its body and joins both wire legs at its boundary without changing the definition', () => {
+it.each([false, true])('joins both boundary wire legs without changing the definition when Repeat is %s', (repeat) => {
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
     body: [
       { kind: 'input', id: 'in', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
@@ -68,7 +68,7 @@ it('opens a placed subgraph around its body and joins both wire legs at its boun
   const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frames', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
       source: { id: 'source', type: 'Pass', values: {} },
-      first: { id: 'first', type: '#body', values: {} },
+      first: { id: 'first', type: '#body', values: {}, ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) },
       second: { id: 'second', type: '#body', values: {} },
     }, links: { wire: { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'first', port: 'image' } } } },
     body: { id: 'body', name: 'Detail', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
@@ -94,8 +94,13 @@ it('opens a placed subgraph around its body and joins both wire legs at its boun
   expect(child.y + child.layout.height).toBeLessThan(frame.y + frame.layout.height)
   const outer = scene.links.find((link) => link.id === 'wire')!
   const inner = scene.links.find((link) => link.boundary && link.to.kind === 'port' && link.to.node === child.id)!
+  const edgeInset = repeat ? 1.5 : 0
+  expect(outer.x2).toBe(frame.x + edgeInset)
   expect([outer.x2, outer.y2]).toEqual([inner.x1, inner.y1])
   expect([inner.x2, inner.y2]).toEqual([child.x, child.y + child.layout.pins.find((pin) => pin.direction === 'in')!.y])
+  expect(hitTestPin(scene, outer.x2, outer.y2)).toMatchObject({ node: { id: frame.id }, portId: 'image' })
+  const leaving = scene.links.find((link) => link.boundary && link.from.kind === 'port' && link.from.node === child.id)!
+  expect(leaving.x2).toBe(frame.x + frame.layout.width - edgeInset)
   expect(JSON.stringify(doc)).toBe(stored)
   const store = new DocumentStore(doc, coreCommandRegistry())
   expect(store.dispatch({ command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['first'], collapsed: true } }).ok).toBe(true)

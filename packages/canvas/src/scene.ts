@@ -296,6 +296,7 @@ export interface SceneNode {
     readonly offsetX: number
     readonly offsetY: number
     readonly stripHeight: number
+    readonly headerExtra?: number
     readonly padding?: { readonly x: number; readonly y: number }
   }
   readonly layout: NodeLayout
@@ -2491,6 +2492,9 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const verticalPad = input.tokens.padX * 2
     const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
     const stripHeight = stripRow?.height ?? 0
+    const repeatInset = node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
+    const headerExtra = repeatInset * 2
+    const headerHeight = node.layout.headerHeight + headerExtra
     const stripWidth = stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
       ? input.measure(stripRow.label, 'label') + canvasPaintTokens.widget.labelWidthPadding
         + Math.max(...normalizedComboOptions(stripRow.spec).map((choice) => input.measure(choice.label, 'value')))
@@ -2522,12 +2526,14 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       .filter((item) => item.wireHidden === true && !scene.links.some((link) =>
         link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
       .map((item) => item.id as string))
-    const frame: SceneNode = { ...node, y: node.y - stripHeight,
-      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, padding: { x: edgePad, y: verticalPad } },
-      layout: { ...node.layout, width, height: height + stripHeight, minWidth, minHeight: minHeight + stripHeight, rows: [], boxes: [], lines: [],
+    const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
+      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra, padding: { x: edgePad, y: verticalPad } },
+      layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,
+        minHeight: minHeight + stripHeight + headerExtra, rows: [], boxes: [], lines: [],
         pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
-          y: pin.direction === 'in' && pin.portId === countPort ? node.layout.headerHeight + stripHeight / 2
-            : (pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + verticalPad, pin.y)) + stripHeight,
+          ...(repeatInset === 0 ? {} : { x: pin.direction === 'in' ? repeatInset / 2 : width - repeatInset / 2 }),
+          y: pin.direction === 'in' && pin.portId === countPort ? headerHeight + stripHeight / 2
+            : (pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + verticalPad, pin.y)) + stripHeight + headerExtra,
         })),
       },
     }
@@ -2535,8 +2541,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const layout = { ...frame.layout }
     if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
       portId: REGION_INDEX_SLOT, address: { port: REGION_INDEX_SLOT }, label: 'round',
-      direction: 'out', repeatControl: 'round', x: input.tokens.padX,
-      y: node.layout.headerHeight + stripHeight + verticalPad,
+      direction: 'out', repeatControl: 'round', x: repeatInset / 2,
+      y: headerHeight + stripHeight + verticalPad,
       type: { kind: 'concrete', name: 'INT' },
     }]
     layout.rows = layout.pins.flatMap((pin): LayoutRow[] => {
@@ -2554,7 +2560,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         spec: { widgetType: 'COMBO', default: pin.repeatChoice.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
       }]
     })
-    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: node.layout.headerHeight,
+    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: headerHeight,
       width: stripWidth }, ...layout.rows]
     delete layout.preview
     delete layout.textOutput
@@ -2585,7 +2591,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
           offsetX: (link.source?.offsetX ?? 0) + offsetX, offsetY: (link.source?.offsetY ?? 0) + offsetY },
         x1: fromPin ? frame.x + (fromPin.x ?? 0) : link.x1 + offsetX,
         y1: fromPin ? frame.y + fromPin.y : link.y1 + offsetY,
-        x2: toPin ? frame.x + width : link.x2 + offsetX,
+        x2: toPin ? frame.x + (toPin.x ?? width) : link.x2 + offsetX,
         y2: toPin ? frame.y + toPin.y : link.y2 + offsetY,
       })
     }
@@ -2607,7 +2613,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const inPin = toEnd.kind === 'port' && to?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === toEnd.port)
     return { ...link,
       ...(outPin && from ? { x1: from.x + (outPin.x ?? from.layout.width), y1: from.y + outPin.y } : {}),
-      ...(inPin && to ? { x2: to.x, y2: to.y + inPin.y } : {}),
+      ...(inPin && to ? { x2: to.x + (inPin.x ?? 0), y2: to.y + inPin.y } : {}),
     }
   }) }
 }

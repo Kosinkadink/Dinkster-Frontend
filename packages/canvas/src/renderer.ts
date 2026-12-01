@@ -3905,8 +3905,13 @@ export class CanvasRenderer {
       const dy = node.y - frameBounds.y
       node = { ...node, x: frameBounds.x, y: frameBounds.y,
         layout: { ...node.layout, width: frameBounds.width, height: frameBounds.height,
-          pins: node.layout.pins.map((pin) => ({ ...pin, y: pin.y + dy,
-            ...(pin.x === undefined ? {} : { x: pin.x + dx }),
+          pins: node.layout.pins.map((pin) => ({ ...pin,
+            y: node.regionKind === 'repeat' && (pin.repeatControl !== undefined || pin.portId === node.node.region?.countPort)
+              ? pin.y : pin.y + dy,
+            ...(pin.x === undefined ? {} : { x: node.regionKind === 'repeat'
+              ? pin.direction === 'in' || pin.repeatControl === 'round' ? canvasPaintTokens.region.inset / 2
+                : frameBounds.width - canvasPaintTokens.region.inset / 2
+              : pin.x + dx }),
           })),
         },
       }
@@ -3922,11 +3927,15 @@ export class CanvasRenderer {
     const preview = this.overlay.resizePreview
     if (preview?.nodeId !== node.id) return node
     const layout = projectNodeLayoutHeight(node.layout, preview.height, this.tokens)
+    const resized = projectNodeLayoutWidth(layout, preview.width)
     return {
       ...node,
       x: preview.x,
       y: preview.y,
-      layout: projectNodeLayoutWidth(layout, preview.width),
+      layout: node.frame === undefined || node.regionKind !== 'repeat' ? resized : { ...resized,
+        pins: resized.pins.map((pin) => pin.direction === 'out' && pin.repeatControl === undefined
+          ? { ...pin, x: preview.width - canvasPaintTokens.region.inset / 2 } : pin),
+      },
     }
   }
 
@@ -4091,6 +4100,7 @@ export class CanvasRenderer {
     // Local alias with the drag offset applied; everything below reads node.x/y.
     const node = dx === 0 && dy === 0 ? sceneNode : { ...sceneNode, x: sceneNode.x + dx, y: sceneNode.y + dy }
     const selected = this.overlay.selection?.has(node.id) ?? false
+    const frameInset = node.frame !== undefined && node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
     const unrecognized = node.unrecognized === true || node.missingSchema === true
     const scale = this.viewport.scale
     const contentDetail = detailLevel !== 'overview'
@@ -4142,6 +4152,11 @@ export class CanvasRenderer {
     if (node.frame !== undefined) {
       const stripHeight = node.frame.stripHeight
       ctx.save()
+      if (frameInset > 0) {
+        ctx.beginPath()
+        ctx.roundRect(node.x + frameInset, node.y + frameInset, l.width - frameInset * 2,
+          l.height - frameInset * 2, Math.max(0, t.cornerRadius - frameInset))
+      }
       ctx.clip()
       if (stripHeight > 0) {
         ctx.fillStyle = t.colors.nodeBody
@@ -4151,17 +4166,19 @@ export class CanvasRenderer {
       this.frameGrid.draw({ context: ctx, colors: t.colors, nodes: [], viewport: {
         x: 0, y: 0, width: l.width, height: l.height - l.headerHeight - stripHeight, scale,
       } })
+      if (stripHeight > 0 && frameInset > 0) paintHeaderRule(ctx, t, frameInset, -stripHeight, l.width - frameInset * 2, stripHeight, l.height)
       ctx.restore()
     }
     // Header.
     ctx.beginPath()
-    ctx.roundRect(node.x, node.y, l.width, l.headerHeight, [t.cornerRadius, t.cornerRadius, 0, 0])
+    ctx.roundRect(node.x + frameInset, node.y + frameInset, l.width - frameInset * 2, l.headerHeight - frameInset,
+      [Math.max(0, t.cornerRadius - frameInset), Math.max(0, t.cornerRadius - frameInset), 0, 0])
     const headerColor = selected ? t.colors.nodeSelectedHeader : t.colors.nodeHeader
     ctx.fillStyle = unrecognized
       ? tintHex(headerColor, t.colors.error, canvasPaintTokens.node.errorHeaderTint)
       : nodeColor === undefined ? headerColor : tintHex(headerColor, nodeColor, canvasPaintTokens.node.identityHeaderTint)
     ctx.fill()
-    paintHeaderRule(ctx, t, node.x, node.y, l.width, l.headerHeight, l.height)
+    paintHeaderRule(ctx, t, node.x + frameInset, node.y, l.width - frameInset * 2, l.headerHeight, l.height)
     // Bypass wash: over body+header, under text, so content stays legible.
     if (mode === 'bypassed') {
       ctx.beginPath()
@@ -4215,7 +4232,7 @@ export class CanvasRenderer {
     const outlineStroke = screenAwareStroke(outlineWidth, scale, strongOutline || unrecognized ? outline.strongScreen : outline.screen)
     // Crisp edges draw the outline inside the node's box, so a 1 px outline
     // covers whole pixels instead of straddling the box's edge.
-    const outlineInset = selected || t.crispEdges ? outlineStroke / 2 : 0
+    const outlineInset = frameInset > 0 ? 0 : selected || t.crispEdges ? outlineStroke / 2 : 0
     ctx.beginPath()
     ctx.roundRect(node.x + outlineInset, node.y + outlineInset, l.width - outlineInset * 2, l.height - outlineInset * 2, Math.max(0, t.cornerRadius - outlineInset))
     ctx.strokeStyle = outlineColor
@@ -4270,7 +4287,7 @@ export class CanvasRenderer {
       const badgeLayout = this.getNodeBadgeLayout(node)
       const markLefts = badgeLayout.filter((entry) => entry.badge.placement === 'title').map((entry) => entry.x)
       const badgeLeft = markLefts.length > 0 ? Math.min(...markLefts) : node.x + l.width - t.padX
-      let titleX = node.x + TITLE_START
+      let titleX = node.x + TITLE_START + frameInset
       if (node.regionKind !== undefined && node.regionKind !== 'repeat') {
         const paint = canvasPaintTokens.region
         const glyphX = titleX + paint.glyphInset
