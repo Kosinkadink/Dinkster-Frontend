@@ -83,6 +83,9 @@ it('chooses an exposed picture through the canvas quick list without changing th
     expect(root.textContent).not.toContain(original.digest)
     field().click()
     await vi.waitFor(() => expect(document.querySelector('[data-editor-surface="asset-quick-list"]')?.textContent).toContain('selected.png'))
+    expect(document.querySelector('.dinkster-canvas-field-label')?.textContent).toBe('')
+    expect(document.querySelector('.dinkster-canvas-field-input')?.getAttribute('aria-label')).toBe('picture')
+    expect(document.querySelector('.dinkster-canvas-field-input')?.getAttribute('placeholder')).toBe('Type a name')
     const entry = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((element) => element.textContent?.includes('selected.png'))!
     entry.click()
     await vi.waitFor(() => expect(field().textContent).toContain('selected.png'))
