@@ -99,8 +99,8 @@ describe('problemDisplay', () => {
     }
     const type = { kind: 'concrete', name: 'FLOAT' } as const
     const schemas: NodeSchema[] = [
-      { type: 'StoredWork', displayName: 'Update value', category: 'test', source: 'v3', body: [{ kind: 'output', id: 'available', type }] },
-      { type: 'Sink', category: 'test', source: 'v3', isOutputNode: true, body: [{ kind: 'input', id: 'value', type, optional: false }] },
+      { type: 'StoredWork', displayName: 'Update value', category: 'test', source: 'v3', isOutputNode: false, body: [{ kind: 'output', id: 'available', type }] },
+      { type: 'Sink', displayName: 'Result', category: 'test', source: 'v3', isOutputNode: true, body: [{ kind: 'input', id: 'value', type, optional: false }] },
     ]
     const resolve = (key: string) => schemas.find((entry) => entry.type === key)
     const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
