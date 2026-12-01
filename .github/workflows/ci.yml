@@ -187,6 +187,15 @@ jobs:
         run: pnpm --filter @dinkster/ui test:browser
         env:
           DINKSTER_UI_BUILT: "1"
+      - name: Repeat uninstrumented closed-file video thumbnail captures
+        run: pnpm --filter @dinkster/ui exec playwright test test/canvas-gallery.spec.ts -g 'Thumbnails in closed file rows, dark' --repeat-each=100 --workers=2
+        env:
+          DINKSTER_UI_BUILT: "1"
+          DINKSTER_THUMBNAIL_DIAGNOSTIC: "0"
+      - name: Measure repeated closed-file video thumbnail captures
+        run: pnpm --filter @dinkster/ui exec playwright test test/canvas-gallery.spec.ts -g 'Thumbnails in closed file rows, dark' --repeat-each=100 --workers=2
+        env:
+          DINKSTER_UI_BUILT: "1"
       - name: Validate production startup over plain HTTP
         run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.http.config.ts
       - name: Retain browser failure evidence

@@ -1482,7 +1482,7 @@ for (const theme of ['dark'] as const) {
       }) => {
         const errors: string[] = []
         page.on('pageerror', (error) => errors.push(error.message))
-        if (id === 'row-file-previews') {
+        if (id === 'row-file-previews' && process.env['DINKSTER_THUMBNAIL_DIAGNOSTIC'] !== '0') {
           page.on('console', (message) => {
             if (message.text().startsWith('Video thumbnail diagnostic:')) console.log(message.text())
           })
