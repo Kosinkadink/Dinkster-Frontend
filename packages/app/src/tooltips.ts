@@ -140,12 +140,12 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const titles = { fixed: translate('canvas.hover.controller.fixed'), increment: translate('canvas.hover.controller.increment'), decrement: translate('canvas.hover.controller.decrement'), randomize: translate('canvas.hover.controller.randomize') }
     return {
       title: titles[mode],
-      lines: [t.connected ? translate('canvas.hover.controller.connected') : descriptions[mode]],
+      lines: [descriptions[mode]],
     }
   }
   if (t.kind === 'button') return { lines: [t.hit.row.label, ...(t.hit.row.tooltip ? [t.hit.row.tooltip] : [])] }
   if (t.kind === 'note') return t.row.text === '' ? undefined : { lines: [t.row.text] }
-  if (t.kind === 'memberRemove') return { lines: [t.hit.remove.disabledReason ?? translate('canvas.hover.removeMember')] }
+  if (t.kind === 'memberRemove') return { lines: [translate('canvas.hover.removeMember')] }
   if (t.kind === 'reroute') {
     const rerouteTypeName: string | undefined = t.hit.reroute.typeName
     const type = rerouteTypeName === undefined ? undefined
