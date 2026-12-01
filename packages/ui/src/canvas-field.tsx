@@ -411,7 +411,6 @@ export function CanvasRowFrame(
   onMount(() => {
     const observer = new ResizeObserver(measure)
     observer.observe(root)
-    if (side) observer.observe(side)
     if (panel) observer.observe(panel)
     onCleanup(() => observer.disconnect())
   })
@@ -464,9 +463,11 @@ export function CanvasRowFrame(
           ref={(element) => {
             side = element
             opening = undefined
+            const observer = new ResizeObserver(measure)
+            observer.observe(element)
+            onCleanup(() => observer.disconnect())
             if (openingFrame !== undefined) cancelAnimationFrame(openingFrame)
-            // Loaded alternatives and their fonts finish measuring before the
-            // first paint. Later text wraps inside this opening width.
+            // Let loaded alternatives measure before fixing the opening width.
             openingFrame = requestAnimationFrame(() => {
               opening = {
                 width: element.offsetWidth,

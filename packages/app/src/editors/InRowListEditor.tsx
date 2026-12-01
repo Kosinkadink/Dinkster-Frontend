@@ -459,8 +459,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           </CanvasListSideLink>
         ),
       }]),
-      ...(labels().length === 0 ? [] : [{ key: message('choiceList.highlighted'), value: cut()?.label, alternatives: labels(), hidden: !labels().includes(cut()?.label ?? '') }]),
-      ...(details().length === 0 ? [] : [{ key: message('choiceList.detail'), value: cut()?.detail, alternatives: details(), hidden: !details().includes(cut()?.detail ?? '') }]),
+      ...(labels().length === 0 ? [] : [{ key: message('choiceList.highlighted'), value: labels().includes(cut()?.label ?? '') ? cut()?.label : undefined, alternatives: labels(), hidden: !labels().includes(cut()?.label ?? '') }]),
+      ...(details().length === 0 ? [] : [{ key: message('choiceList.detail'), value: details().includes(cut()?.detail ?? '') ? cut()?.detail : undefined, alternatives: details(), hidden: !details().includes(cut()?.detail ?? '') }]),
       ...(cut() === undefined || labels().includes(cut()!.label) ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, transient: true }]),
       ...(cut()?.detail === undefined || details().includes(cut()!.detail!) ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail, transient: true }]),
       ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), late: true }] : []),
