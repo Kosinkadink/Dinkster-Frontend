@@ -195,6 +195,7 @@ test.describe('native asset uploads', () => {
   test('upload commits the stored asset and its bytes are retrievable', async ({ page, request }) => {
     await targetNativeBackend(page)
     await openAsset(page)
+    await page.getByTestId('asset-editor').getByRole('button', { name: 'Change', exact: true }).click()
     await selectProductOption(page, page.getByTestId('upload-destination-mount'), 'output')
     const png = validPng()
     await page.getByTestId('asset-editor').locator('input[type=file]').setInputFiles({
@@ -224,25 +225,29 @@ test.describe('native asset uploads', () => {
       data: validPng(), headers: { 'Content-Type': 'image/png' },
     })
     expect(uploaded.ok(), await uploaded.text()).toBe(true)
+    const otherKind = await request.post(`${NATIVE_BACKEND}/api/assets?scope=local&mount=output&name=kind-scope.txt`, {
+      data: 'Not an image', headers: { 'Content-Type': 'text/plain' },
+    })
+    expect(otherKind.ok(), await otherKind.text()).toBe(true)
     // Re-register with a declared semantic kind, as the wire decoder emits it:
-    // top-level WidgetSpec.kind, never options.kind.
+    // no MIME restriction that could otherwise supply the same scope.
     await page.evaluate(() => {
       window.__dinksterTest!.app.registerSchemas([{
         type: 'AssetWidgetTest', displayName: 'Asset Widget', category: 'test', source: 'v3', isOutputNode: false,
         body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
-          widget: { widgetType: 'ASSET', options: { accept: ['image/png'] }, default: null, kind: 'media/image' } }],
+          widget: { widgetType: 'ASSET', options: {}, default: null, kind: 'media/image' } }],
       }])
     })
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
-    await expect(editor.getByTestId('asset-schema-metadata')).toContainText('media/image')
+    await expect(editor.getByRole('option', { name: /kind-scope\.png/ })).toBeVisible()
+    await expect(editor.getByRole('option', { name: /kind-scope\.txt/ })).toHaveCount(0)
     await expect(editor.getByTestId('collection-filter-kind')).toHaveCount(0)
-    // Source facets change provenance, not the schema-declared kind.
-    await editor.getByTestId('collection-source-select').click()
-    const sources = page.getByRole('listbox', { name: 'Source', exact: true })
-    await expect(sources.getByRole('option', { name: 'All assets', exact: true })).toBeVisible()
-    await expect(sources.getByRole('option').filter({ hasNotText: /^(All assets|Imported|Generated)$/ })).toHaveCount(0)
-    await page.keyboard.press('Escape')
+    // Narrowing to a mount must not broaden the declared kind.
+    await selectProductOption(page, editor.getByTestId('asset-source-select'), 'mount:output')
+    await expect(editor.getByRole('option', { name: /kind-scope\.png/ })).toBeVisible()
+    await expect(editor.getByRole('option', { name: /kind-scope\.txt/ })).toHaveCount(0)
+    await expect(editor.getByTestId('collection-filter-kind')).toHaveCount(0)
   })
 
   test('failed upload surfaces the error and preserves the old asset', async ({ page }) => {
@@ -272,7 +277,8 @@ test.describe('native asset uploads', () => {
       buffer: validPng(),
     })
 
-    const refusal = editor.locator('.asset-error').filter({ hasText: 'POST /api/assets/media failed: 500' })
+    const refusal = editor.getByTestId('asset-error')
+    await expect(refusal).toHaveText('The engine reported an error.')
     await expect(refusal).toBeInViewport({ ratio: 1 })
     const refusalBounds = await refusal.boundingBox()
     const scrollBounds = await scroll.boundingBox()
@@ -318,7 +324,7 @@ test.describe('native asset uploads', () => {
       { ...png, name: 'first.png' },
       { ...png, name: 'second.png' },
     ])
-    await expect(editor).toContainText('POST /api/assets/media failed: 500')
+    await expect(editor.getByTestId('asset-error')).toHaveText('The engine reported an error.')
     // Wait for the whole batch to SETTLE (the upload trigger re-enables) before
     // counting POSTs: a regressed loop could start the second request just
     // after the error renders.
@@ -401,7 +407,7 @@ test.describe('native asset uploads', () => {
     await expect(editor).toBeVisible()
     // Release the held POST as a failure and let the batch settle.
     releaseFirst!()
-    await expect(editor).toContainText('POST /api/assets/media failed: 500')
+    await expect(editor.getByTestId('asset-error')).toHaveText('The engine reported an error.')
     await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
     expect(posts).toBe(1)
     // The block lifted: Escape closes the editor again.
@@ -460,25 +466,12 @@ test.describe('native asset uploads', () => {
     expect(await value(page)).toEqual(before)
   })
 
-  test('a pending upload refuses staging and disables Apply', async ({ page }) => {
-    // A pickable browse row mid-upload: mock the mount surface so a row
-    // exists, keep the native backend for everything else. Without the
-    // guard a pick could stage and Apply could commit AND CLOSE, orphaning
-    // the held POST.
-    await page.route('**/api/mounts**', async (route) => {
-      const url = new URL(route.request().url())
-      if (url.pathname === '/api/mounts') {
-        await route.fulfill({ json: { mounts: [{ id: 'input', mode: 'read', state: 'ready' }] } })
-      } else if (url.pathname.match(/^\/api\/mounts\/[^/]+\/entries$/)) {
-        await route.fulfill({ json: { entries: [
-          { virtualPath: 'photos/sunset.png', name: 'sunset.png', digest: `blake3:${'7'.repeat(64)}`, size: 2048, mediaType: 'image/png', kind: 'media/image' },
-        ], total: 1 } })
-      } else if (url.pathname === '/api/mounts/locations' && url.searchParams.has('digest')) {
-        await route.fulfill({ json: { locations: [{ path: '/fixture/photos/sunset.png' }] } })
-      } else {
-        await route.fulfill({ status: 404 })
-      }
+  test('a pending upload refuses staging and disables Apply', async ({ page, request }) => {
+    // A real browse row remains pickable after the held upload settles.
+    const uploaded = await request.post(`${NATIVE_BACKEND}/api/assets/media?scope=local&kind=media%2Fimage&mount=output&name=sunset.png`, {
+      data: validPng(), headers: { 'Content-Type': 'image/png' },
     })
+    expect(uploaded.ok(), await uploaded.text()).toBe(true)
     await targetNativeBackend(page)
     const before = await value(page)
     await openAsset(page)
@@ -510,7 +503,7 @@ test.describe('native asset uploads', () => {
     expect(await value(page)).toEqual(before)
     // Settle the batch; picking works again and commits normally.
     releaseHeld!()
-    await expect(editor).toContainText('POST /api/assets/media failed: 500')
+    await expect(editor.getByTestId('asset-error')).toHaveText('The engine reported an error.')
     await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
     await editor.getByRole('option', { name: /sunset\.png/ }).click()
     await editor.getByTestId('asset-apply').click()
