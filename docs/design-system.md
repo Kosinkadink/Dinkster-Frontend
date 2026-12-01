@@ -177,7 +177,8 @@ every core tab once.
   refresh completion; render functions instead replace the complete answer.
   Project fact values also accept these shared answer regions.
 - `ProductButton` names `intent` as add/remove/neutral and `fill` as
-  solid/outline, and accepts native button attributes. `ProductIconButton` is
+  solid/outline, and accepts native button attributes. The default `outline`
+  API value draws a dim filled body without an outline. `ProductIconButton` is
   the quiet, square icon-only control with a required accessible label and the
   same attributes. A pressed icon-only toggle uses cyan without a box or fill;
   its keyboard focus ring remains visible. It uses the label as a native title
@@ -201,7 +202,7 @@ every core tab once.
   messages are off; field problems are shown by `ProductField`.
   Changing to another record mounts a new form.
 - `ProductMenu` owns click, outside-click, focus-leave and Escape dismissal,
-  keyboard item movement and opener focus restoration; optional `filter={{ label, placeholder }}` opens with a shared text field that matches item labels case-insensitively. The first enabled match is highlighted; Up/Down move that highlight and Enter selects, while focus stays in the field. Descriptions do not affect matches, Home/End retain text editing in the field, and reopening clears the query. `fill="quiet"` gives its text trigger the shared borderless quiet fill and retains its hover fill while open, while absent preserves the outlined trigger. Items keep their buttons
+  keyboard item movement and opener focus restoration; optional `filter={{ label, placeholder }}` opens with a shared text field that matches item labels case-insensitively. The first enabled match is highlighted; Up/Down move that highlight and Enter selects, while focus stays in the field. Descriptions do not affect matches, Home/End retain text editing in the field, and reopening clears the query. `fill="quiet"` gives its text trigger the shared borderless quiet fill and retains its hover fill while open, while absent preserves the dim filled trigger. Items keep their buttons
   by position, so a host that passes new item objects while the menu is open
   (a count arriving) does not move focus or close it. Disabled items are
   skipped; a disabled-only menu remains keyboard-dismissable. The menu aligns
@@ -600,19 +601,21 @@ elevation or motion tokens. DOM surfaces consume the generated
 
 A control's fill gets stronger at each step: at rest, under the pointer
 (`interaction-hover`), then pressed (`interaction-pressed`, one step past
-hover). No pressed fill is weaker than its hover. A neutral outline follows
-the same order: subtle at rest, the hover outline under the pointer and
-strong only while pressed or open. A control whose outline is a meaning
-colour (an add or remove outline button, Run, an outlined danger action)
-keeps its text in full colour. Its outline rests at 55% of that colour
-(`rest-border`) and is full strength under the pointer and while pressed,
-where it also fills with a quiet wash of that colour: 12% under the pointer
-(`wash`) and 20% while pressed (`wash-pressed`). Plain controls keep the
-neutral hover grey, and solid buttons keep their own fill. A disabled solid
+hover). No pressed fill is weaker than its hover. An add or remove button
+keeps its text and icon in cyan or coral, with a dim body of that same
+colour and no outline: 16% over its containing surface at rest (`button-fill`),
+24% under the pointer (`wash`) and 28% while pressed (`wash-pressed`). In dark
+mode, dim-filled remove buttons use lighter coral `#FF968C` for their words
+and icons in every state and on every surface; other coral marks and solid
+remove buttons keep the product coral. A plain
+button uses primary text over an 8%, 12%, then 16% primary-text tint of its
+containing surface, keeping it visible on pages, panels, raised blocks and
+dialogs without an outline. Quiet buttons and keyboard focus rings are
+unchanged, and solid buttons keep their own fill. A disabled solid
 button turns neutral: the raised fill, the subtle outline and secondary text.
 
 Each screen and each dialog shows at most one solid coloured button, the one
-that does its main job. Its other actions are outline buttons of their role.
+that does its main job. Its other actions have dim filled bodies of their role.
 A popover or dialog counts on its own, and so does a confirmation step that
 replaces the button that opened it.
 
