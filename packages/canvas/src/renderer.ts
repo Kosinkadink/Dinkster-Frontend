@@ -2118,10 +2118,12 @@ export class CanvasRenderer {
     for (const frame of nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)) {
       const children = nodes.filter((node) => node.source?.frameId === frame.id)
       const padding = frame.frame!.padding!
-      const width = Math.max(frame.layout.width, ...children.map((child) => child.x + child.layout.width + padding.x - frame.x))
-      const height = Math.max(frame.layout.height, ...children.map((child) => child.y + child.layout.height + (padding.bottom ?? padding.y) - frame.y))
+      const minWidth = Math.max(frame.layout.minWidth, ...children.map((child) => child.x + child.layout.width + padding.x - frame.x))
+      const minHeight = Math.max(frame.layout.minHeight, ...children.map((child) => child.y + child.layout.height + (padding.bottom ?? padding.y) - frame.y))
+      const width = Math.max(frame.layout.width, minWidth)
+      const height = Math.max(frame.layout.height, minHeight)
       const dx = width - frame.layout.width
-      nodes = nodes.map((node) => node.id !== frame.id ? node : { ...node, layout: { ...node.layout, width, height,
+      nodes = nodes.map((node) => node.id !== frame.id ? node : { ...node, layout: { ...node.layout, width, height, minWidth, minHeight,
         pins: node.layout.pins.map((pin) => pin.repeatControl === 'round' || pin.direction !== 'out' && pin.repeatControl !== 'until' ? pin : { ...pin,
           ...(pin.x === undefined ? {} : { x: pin.x + dx }),
           ...(pin.innerX === undefined ? {} : { innerX: pin.innerX + dx }),
