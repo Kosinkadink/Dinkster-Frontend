@@ -9,7 +9,7 @@ import Star from 'lucide-solid/icons/star'
 import Lock from 'lucide-solid/icons/lock'
 import Folder from 'lucide-solid/icons/folder'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductList, ProductListRow, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast } from '@dinkster/ui'
+import { createPageLoad, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
@@ -74,13 +74,18 @@ export function StorageFolders(props: {
   readonly onOpenModels?: ((modelLocationId: string) => void) | undefined
 }) {
   const message = useAppMessage()
-  const [settings, setSettings] = createSignal<MountSettings>()
+  const page = createPageLoad<{
+    settings: MountSettings
+    locations: MountLocations | undefined
+    models: ModelSettingsState | undefined
+    operatorNotice: boolean
+  } | undefined>()
+  const settings = () => page.value()?.settings
+  const locations = () => page.value()?.locations
+  const models = () => page.value()?.models
+  const operatorNotice = () => page.value()?.operatorNotice
   const kindLabel = useModelKindLabel()
-  const [locations, setLocations] = createSignal<MountLocations>()
-  const [models, setModels] = createSignal<ModelSettingsState>()
   const [error, setError] = createSignal('')
-  const [loadError, setLoadError] = createSignal('')
-  const [operatorNotice, setOperatorNotice] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [restartPending, setRestartPending] = createSignal(false)
   const [restartError, setRestartError] = createSignal(false)
@@ -95,30 +100,34 @@ export function StorageFolders(props: {
   const childObservations = new Map<string, ModelLocationChildren>()
   let generation = 0
   let read = 0
-  const load = async () => {
+  const readFolders = async () => {
     const request = ++read
     const owner = generation
     const current = () => owner === generation && request === read
     try {
       const next = await props.connection.fetchMountSettings()
-      if (!current()) return
-      setSettings(next)
+      if (!current()) return page.value()
+      const [paths, modelState] = await Promise.allSettled([
+        props.connection.fetchMountLocations(), props.connection.fetchModelSettings(),
+      ])
+      // A write invalidates an older refresh without removing its retained answer.
+      if (!current()) return page.value()
       for (const mount of next.mounts) {
         if (mount.state === 'failed' && mount.error) props.onFailure?.(mount.error)
         if (mount.saveError) props.onFailure?.(mount.saveError)
       }
-      const [paths, modelState] = await Promise.allSettled([
-        props.connection.fetchMountLocations(), props.connection.fetchModelSettings(),
-      ])
-      if (!current()) return
-      setLocations(paths.status === 'fulfilled' ? paths.value : undefined)
-      setModels(modelState.status === 'fulfilled' ? modelState.value : undefined)
-      setOperatorNotice(paths.status === 'rejected' || modelState.status === 'rejected')
-      setLoadError('')
-    } catch (cause) {
-      if (current() && !restartPending()) setLoadError(failureMessage(cause, message('request.storageLoadFailed')))
+      return {
+        settings: next,
+        locations: paths.status === 'fulfilled' ? paths.value : undefined,
+        models: modelState.status === 'fulfilled' ? modelState.value : undefined,
+        operatorNotice: paths.status === 'rejected' || modelState.status === 'rejected',
+      }
+    } catch {
+      if (!current() || restartPending()) return page.value()
+      throw new Error(message('panel.storageLoadFailed'))
     }
   }
+  const load = () => page.load(readFolders)
   createEffect(() => {
     props.onRestartActivity?.(restartPending() || restartError())
   })
@@ -129,12 +138,7 @@ export function StorageFolders(props: {
     const connection = props.connection
     useSignal(connection.principalGeneration)()
     generation++
-    setSettings(undefined)
-    setLocations(undefined)
-    setModels(undefined)
     setError('')
-    setLoadError('')
-    setOperatorNotice(false)
     setNotification(undefined)
     setOpenedModels([])
     setOpenedOtherChildren([])
@@ -147,7 +151,7 @@ export function StorageFolders(props: {
     setLeaving(undefined)
     onCleanup(connection.onMountsChanged(() => { void load() }))
     onCleanup(() => { generation++; read++ })
-    untrack(() => { void load() })
+    untrack(() => { void page.load(readFolders, { retainValue: false }) })
   })
   createEffect(() => {
     const request = props.focus
@@ -165,7 +169,7 @@ export function StorageFolders(props: {
       if (owner !== generation) return
       setLeaving(undefined)
       await load()
-      if (owner === generation && notify) setNotification({ message: message('storagePanel.saved') })
+      if (owner === generation && notify && !page.error()) setNotification({ message: message('storagePanel.saved') })
     } catch (cause) {
       if (owner === generation) {
         if (cause instanceof RequestFailure && cause.status === 409) {
@@ -306,9 +310,10 @@ export function StorageFolders(props: {
       if (!replacement()) return
       await connection.selectOutputMount(replacement())
       if (owner !== generation) return
-      current = await connection.fetchMountSettings()
+      await load()
       if (owner !== generation) return
-      setSettings(current)
+      if (page.error()) throw page.error()
+      current = settings()!
     }
     if (current.revision === undefined) throw new Error(message('request.storageLoadFailed'))
     await connection.updateMountAccess(id, mode, current.revision)
@@ -549,9 +554,7 @@ export function StorageFolders(props: {
 
   return <div class="storage-folders" data-testid="storage-folders">
     <Show when={error() && !leaving()}><ProductPanelMessage tone="error" message={error()} /></Show>
-    <Show when={loadError()}><ProductPanelMessage tone="error" message={message('panel.storageLoadFailed')}
-      action={<ProductTextButton disabled={busy()} label={message('common.tryAgain')} onClick={() => { void load() }} />} /></Show>
-    <Show when={settings()} fallback={<Show when={!loadError()}><ProductLoading label={message('projectFolders.loading')} /></Show>}>
+    <ProductPageLoad page={page} read={readFolders} loadingLabel={message('projectFolders.loading')} arrival="fade">
       <Show when={operatorNotice()}><ProductNotice>{message('storagePanel.operatorOnly')}</ProductNotice></Show>
       <Show when={!settings()?.mountChangesAllowed}><ProductNotice>{message('projectFolders.disabled')}</ProductNotice></Show>
       <Show when={editing()} fallback={<>
@@ -578,7 +581,7 @@ export function StorageFolders(props: {
           <Show when={editor() === 'folders'}><ProductSection title={message('storagePanel.addMount')}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
         </>}
       </Show>
-    </Show>
+    </ProductPageLoad>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>
 }

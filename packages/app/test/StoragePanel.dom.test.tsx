@@ -17,9 +17,14 @@ it('shows free room only beside the folder downloads land in and never invents u
   let destination = 'models'
   let available = true
   let changed = () => {}
+  let release!: () => void
+  let started!: () => void
+  let gate: Promise<void> | undefined = new Promise<void>((resolve) => { release = resolve })
+  const reading = new Promise<void>((resolve) => { started = resolve })
   const connection = new DinksterConnection({ id: asConnectionId('storage-free-room'), baseUrl: 'http://storage.test', clientId: 'browser',
     fetchFn: async (url) => {
       const path = new URL(url).pathname
+      if (path === '/api/models/settings' && gate) { started(); await gate }
       const body = path === '/api/models/settings' ? {
         settings: { version: 1, locations, downloadLocation: destination },
         locations: locations.map((row, index) => ({ ...row, enabled: true, active: true, mounts: [],
@@ -32,9 +37,18 @@ it('shows free room only beside the folder downloads land in and never invents u
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   const row = (id: string) => root.querySelector(`[data-model-location="${id}"]`)!
+  await reading
+  expect(root.querySelector('.storage-group-heading')).toBeNull()
+  expect(root.textContent).not.toContain('No model folders used by this project.')
+  release(); gate = undefined
   await vi.waitFor(() => expect(row('models').textContent).toContain('Downloads land here - 1 GB free'))
   expect(row('archive').textContent).not.toContain('free')
+  const original = row('models')
+  gate = new Promise<void>((resolve) => { release = resolve })
   destination = 'archive'; changed()
+  expect(row('models')).toBe(original)
+  expect(row('models').textContent).toContain('Downloads land here - 1 GB free')
+  release(); gate = undefined
   await vi.waitFor(() => expect(row('archive').textContent).toContain('Downloads land here - 2 GB free'))
   expect(row('models').textContent).not.toContain('free')
   available = false; changed()
