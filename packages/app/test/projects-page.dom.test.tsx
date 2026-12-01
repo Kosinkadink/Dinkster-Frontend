@@ -144,8 +144,10 @@ function shell(opening?: ReturnType<ProjectsPageShell['opening']>) {
     view: () => ({ kind: 'projects', newProject: false }) as const,
     opening: current,
     selectedProjectId: () => opening?.projectId,
+    editorProjectId: () => undefined,
     openProject: vi.fn(),
     showProjects: vi.fn(),
+    returnToEditor: vi.fn(),
     cancelOpening: vi.fn(),
   } satisfies ProjectsPageShell
 }

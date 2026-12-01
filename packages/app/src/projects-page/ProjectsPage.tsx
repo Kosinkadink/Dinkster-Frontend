@@ -16,6 +16,7 @@ import ImageIcon from 'lucide-solid/icons/image'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import Server from 'lucide-solid/icons/server'
 import Workflow from 'lucide-solid/icons/workflow'
+import X from 'lucide-solid/icons/x'
 import { activeLocale, asConnectionId, formatByteSize, loadDocument, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {
@@ -37,6 +38,7 @@ import {
   ProductErrorBanner,
   ProductField,
   ProductIcon,
+  ProductIconButton,
   ProductMenu,
   createPageLoad,
   ProductPageAnswer,
@@ -140,8 +142,10 @@ export interface ProjectsPageShell {
     | { readonly projectId: string; readonly line: string; readonly reason?: string; readonly failed?: string; readonly showLog?: boolean }
     | undefined
   readonly selectedProjectId: () => string | undefined
+  readonly editorProjectId: () => string | undefined
   openProject(projectId: string, installation?: PageInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
+  returnToEditor(): void
   cancelOpening(): void
 }
 
@@ -417,7 +421,10 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         platform="linux"
         brand={<Show when={!logoInLeftBar()}>{logo()}</Show>}
         search={<></>}
-        actions={<></>}
+        actions={<Show when={props.shell.editorProjectId()}>
+          <ProductIconButton label={message('projects.action.returnToEditor')} icon={X}
+            onClick={() => props.shell.returnToEditor()} />
+        </Show>}
       />
       <div class="body">
         <IconBar

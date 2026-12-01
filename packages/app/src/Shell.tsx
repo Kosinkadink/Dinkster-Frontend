@@ -58,9 +58,11 @@ export interface ShellNavigation {
   readonly opening: Accessor<ProjectOpening | undefined>
   /** The project the page shows selected: the open or opening one. */
   readonly selectedProjectId: Accessor<string | undefined>
+  readonly editorProjectId: Accessor<string | undefined>
   /** Without an installation, read the project's saved installation from Home. */
   openProject(projectId: string, installation?: ShellInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
+  returnToEditor(): void
   cancelOpening(): void
 }
 
@@ -110,6 +112,7 @@ export function Shell(props: {
   let coverElement!: HTMLDivElement
   let disposeEditor: (() => void) | undefined
   let openInstallation: ProjectInstallation | undefined = props.home.open
+  let editorInstallation: ProjectInstallation | undefined
   let facts: Promise<ReadonlyMap<string, InstallationFrontend>> | undefined
   let attempt = 0
   let pageFade = 0
@@ -319,6 +322,7 @@ export function Shell(props: {
     }
     try {
       await mount(projectId, run, initialProjectName)
+      if (run === attempt) editorInstallation = openInstallation
       await projectNamed(run)
     } catch (error) {
       if (run !== attempt) return
@@ -349,6 +353,17 @@ export function Shell(props: {
 
   const open = async (projectId: string, installation?: ShellInstallation, projectName?: string): Promise<void> => {
     const run = ++attempt
+    if (projectId === editorProject() && openInstallation !== undefined &&
+        sameInstallation(editorInstallation, openInstallation) &&
+        (installation === undefined || sameInstallation(editorInstallation, installation))) {
+      setOpening(undefined)
+      push({ kind: 'editor', projectId })
+      delete editorHost.dataset['stage']
+      delete editorHost.dataset['stageScope']
+      void fadePage(false)
+      if (covered()) void cover(false)
+      return
+    }
     if (installation === undefined) {
       try {
         installation = await readProjectInstallation(projectId)
@@ -377,7 +392,12 @@ export function Shell(props: {
     view,
     opening,
     selectedProjectId: () => opening()?.projectId ?? editorProject() ?? (view().kind === 'editor' ? activeProjectId() : undefined),
+    editorProjectId: editorProject,
     openProject: (projectId, installation, projectName) => void open(projectId, installation, projectName),
+    returnToEditor: () => {
+      const projectId = editorProject()
+      if (projectId !== undefined) void open(projectId)
+    },
     showProjects: (options) => {
       attempt += 1
       setOpening(undefined)

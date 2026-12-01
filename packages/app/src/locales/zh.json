@@ -2623,6 +2623,7 @@
   "projects.action.opening": "正在打开",
   "projects.action.tryAgain": "重试",
   "projects.action.cancel": "取消",
+  "projects.action.returnToEditor": "返回项目",
   "projects.time.opened": "{when}打开过",
   "projects.time.justNow": "刚刚",
   "projects.time.neverOpened": "从未打开",
