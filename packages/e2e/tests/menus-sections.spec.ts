@@ -209,7 +209,7 @@ test('rename a node with instant original-name provenance, equal-name clear, and
   )).toBe(true)
 
   await page.mouse.move(point.x, point.y)
-  await expect(page.getByTestId('app-tooltip')).toContainText(`Original: ${original}`, { timeout: 250 })
+  await expect(page.getByTestId('app-tooltip')).toContainText(`Renamed from ${original}`, { timeout: 250 })
 
   await page.mouse.click(...xy(point), { button: 'right' })
   await expect(menuItem(page, 'core.node.resetName')).toBeVisible()
@@ -775,7 +775,7 @@ documentTest('create empty subgraph drills in and one undo removes the definitio
   const canvas = page.getByTestId('graph-canvas')
   const box = await canvas.boundingBox()
   if (!box) throw new Error('graph canvas has no bounds')
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { button: 'right' })
+  await page.mouse.click(box.x + 80, box.y + 80, { button: 'right' })
   await expect(menuItem(page, 'core.canvas.createSubgraph')).toBeVisible()
   await menuItem(page, 'core.canvas.createSubgraph').click()
   await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()
