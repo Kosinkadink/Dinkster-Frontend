@@ -18,6 +18,8 @@ import {
   BOARD_MAX_NAME,
   BOARD_MAX_EXTENT,
   BOARD_MIN_SIDE,
+  type BoardCardSource,
+  type ViewBookmark,
   type BoardRect,
   isDinksterRegionEntry,
   type DinksterGraphWire,
@@ -304,7 +306,7 @@ import { BoardWorkspace, type BoardEntry } from './board-workspace.js'
 import { inspectBoardMediaMetadata } from './board-media.js'
 import { buildParamRows } from './app-view-rows.js'
 import { installBoardPages } from './BoardPage.js'
-import { PresenceChannel } from './collab-presence.js'
+import { PresenceChannel, type LocalPresence, type PresenceRect } from './collab-presence.js'
 import {
   connectSharedWorkerSession,
   type SharedWorkerPortFactory,
@@ -3316,6 +3318,9 @@ export class AppState {
   /** This browser's durable collab identity (joint actorId pin; collab.ts). */
   collabActorId: string
   readonly collabTransport: CollabTransport
+  private readonly boardWorkflowSources = new WeakMap<DocumentSession, { readonly source: BoardCardSource; readonly baseUrl: string }>()
+  private boardWorkflowLocation: { readonly tab: Tab; readonly view: PresenceRect } | undefined
+  readonly boardWorkflowJump = createSignal<{ readonly tab: Tab; readonly view: ViewBookmark } | undefined>(undefined)
   /**
    * Single-flight keys for in-progress collab operations (`share:<tabId>`,
    * `join:<sessionId>`): a second identical request while the first's awaits
@@ -3454,6 +3459,7 @@ export class AppState {
     this.uninstallBoardPages = installBoardPages(this)
     const resultSubscriptions = [this.store.executions, this.boards.entries, this.backendsTick]
       .map((signal) => signal.subscribe(() => this.deliverBoardResults()))
+    resultSubscriptions.push(this.boards.entries.subscribe(() => this.refreshBoardWorkflowPresence()))
     this.unsubscribeBoardResults = () => {
       for (const unsubscribe of resultSubscriptions) unsubscribe()
       for (const delivery of this.boardResultDeliveries.values()) delivery.abort.abort()
@@ -3835,6 +3841,8 @@ export class AppState {
     })
     this.activeTabId.subscribe((activeId) => {
       this.workflowOpenIntent += 1
+      this.boardWorkflowJump.set(undefined)
+      this.clearBoardWorkflowPresence()
       this.selectExtensionWorld()
       const glslTarget = this.glslEditorTarget.get()
       if (glslTarget && glslTarget.tabId !== activeId) {
@@ -7252,6 +7260,92 @@ export class AppState {
     return await this.dispatchTo(tab, plan.invocation)
   }
 
+  publishBoardWorkflowPresence(tab: Tab, view: PresenceRect): void {
+    if (this.disposed || this.activeTab() !== tab || tab.execution !== undefined) return
+    this.boardWorkflowLocation = { tab, view }
+    this.refreshBoardWorkflowPresence()
+  }
+
+  clearBoardWorkflowPresence(): void {
+    this.boardWorkflowLocation = undefined
+    this.refreshBoardWorkflowPresence()
+  }
+
+  private refreshBoardWorkflowPresence(): void {
+    const at = this.boardWorkflowLocation
+    const tab = at?.tab
+    const link = tab === undefined ? undefined : this.libraryLinks.get(tab.id)
+    const backend = tab === undefined ? undefined : this.backendForTab(tab)
+    const remembered = tab === undefined ? undefined : this.boardWorkflowSources.get(tab.store)
+    const source = tab === undefined ? undefined : link && link.connectionId === backend?.id
+      ? { kind: 'library' as const, recordId: link.recordId } : remembered?.baseUrl === backend?.baseUrl ? remembered?.source : undefined
+    const path = tab === undefined ? undefined : viewInstancePath(tab)
+    const membership = tab === undefined ? undefined : this.collabTabs.get().get(tab.id)
+    for (const entry of this.boards.entries.get()) {
+      const presence = entry.shared?.presence
+      if (!presence) continue
+      const local: LocalPresence = tab && at && source && path && this.activeTab() === tab &&
+        this.tabs.get().includes(tab) && entry.baseUrl === backend?.baseUrl
+        ? { graph: currentGraphId(tab), cursor: undefined, selection: [], view: at.view,
+          identity: { kind: 'human' }, workflow: {
+            source, documentId: tab.store.doc.lineage, graphStack: [...tab.graphStack.get()], instancePath: [...path],
+            ...(membership?.baseUrl === entry.baseUrl ? { sessionId: membership.descriptor.sessionId } : {}),
+          } }
+        : { graph: entry.id, cursor: undefined, selection: [], identity: { kind: 'human' } }
+      presence.setLocal(local)
+    }
+  }
+
+  async followBoardWorkflow(entry: BoardEntry, cardId: string, actorId: string): Promise<boolean> {
+    const card = entry.session.doc.items[cardId]
+    const backend = this.backends.get().find((candidate) => candidate.protocol === 'dinkster' && candidate.baseUrl === entry.baseUrl)
+    if (!backend || (card?.kind !== 'workflow' && card?.kind !== 'blueprint')) return false
+    const wanted = this.beginDocumentOpen()
+    const project = activeProjectId()
+    const ownsCard = () => activeProjectId() === project && this.backends.get().includes(backend) &&
+      this.boards.entries.get().includes(entry) && entry.session.doc.items[cardId] === card
+    const current = () => wanted() && ownsCard()
+    const peer = entry.shared?.presence.remotes.get().get(actorId)
+    const location = peer?.identity?.kind === 'human' &&
+      jsonSameValue(peer.workflow?.source as unknown as Json, card.source as unknown as Json) ? peer.workflow : undefined
+    try {
+      // The announcement is a destination hint, never permission to read it.
+      const document = await this.boards.loadCardDocument(entry.id, cardId, current)
+      if (!current()) return false
+      let tab = this.tabs.get().find((candidate) => candidate.execution === undefined &&
+        candidate.store.doc.lineage === document.lineage)
+      if (tab) this.activeTabId.set(tab.id)
+      else {
+        if (location?.sessionId && location.documentId === document.lineage) {
+          const descriptor = await this.collabTransport.get(entry.baseUrl, location.sessionId)
+          if (!current()) return false
+          if (descriptor?.scope === COLLAB_SCOPE && (descriptor.documentKind ?? 'workflow') === 'workflow' &&
+            descriptor.documentId === document.lineage) {
+            await this.adoptCollabSession(descriptor, entry.baseUrl, card.name, { stillWanted: current })
+            tab = this.activeTab()
+          }
+        }
+        if (!tab) {
+          const opened = card.source.kind === 'library'
+            ? await this.openFromLibrary(card.source.recordId, backend.id, ownsCard) : await this.openBoardBlueprint(entry, cardId)
+          if (!opened) return false
+          tab = this.activeTab()
+        }
+      }
+      if (!tab || this.activeTab() !== tab || !this.boards.entries.get().includes(entry) ||
+        entry.session.doc.items[cardId] !== card || activeProjectId() !== project || !this.backends.get().includes(backend)) return false
+      this.setTabEditorKind(tab.id, GRAPH_EDITOR_KIND)
+      tab = this.activeTab()!
+      this.boardWorkflowSources.set(tab.store, { source: card.source, baseUrl: entry.baseUrl })
+      this.refreshBoardWorkflowPresence()
+      if (location?.documentId === tab.store.doc.lineage && peer?.view) {
+        this.boardWorkflowJump.set({ tab, view: { graphStack: location.graphStack, instancePath: location.instancePath,
+          view: { x: peer.view.x, y: peer.view.y, width: peer.view.w, height: peer.view.h } } })
+      }
+      return true
+    } catch { return false }
+  }
+
   async openBoardBlueprint(entry: BoardEntry, cardId: string): Promise<boolean> {
     const card = entry.session.doc.items[cardId]
     const backend = this.backends.get().find((candidate) => candidate.protocol === 'dinkster' && candidate.baseUrl === entry.baseUrl)
@@ -7264,6 +7358,7 @@ export class AppState {
     const document = await this.boards.loadCardDocument(entry.id, cardId, current)
     if (!current()) return false
     const tab = this.makeTab(document, card.name, undefined, GRAPH_EDITOR_KIND, undefined, registry, { backend, registry })
+    this.boardWorkflowSources.set(tab.store, { source: card.source, baseUrl: entry.baseUrl })
     batch(() => {
       this.tabs.update((tabs) => [...tabs, tab])
       this.activeTabId.set(tab.id)
@@ -7570,6 +7665,7 @@ export class AppState {
       readonly requireStore?: DocumentSession
       /** false = adopt without stealing focus (reload rejoin). Default true. */
       readonly activate?: boolean
+      readonly stillWanted?: () => boolean
     },
   ): Promise<void> {
     const expect = opts?.expect
@@ -7625,6 +7721,10 @@ export class AppState {
       session.close()
       if (ended) throw new CollabSessionEndedDuringJoinError()
       throw new Error('The shared session could not be opened; the existing tabs were kept')
+    }
+    if (opts?.stillWanted !== undefined && (!opts.stillWanted() || owner !== descriptor.documentId)) {
+      session.close()
+      throw new Error('The workflow destination changed while opening')
     }
     let prior = this.tabs.get().find((t) => t.id === owner && !isReadOnlyTab(t))
     if (expect !== undefined && (prior === undefined || this.liveTabContinuing(expect.store) !== prior ||
@@ -8611,6 +8711,7 @@ export class AppState {
     if (saved.sourceDigest !== undefined && tab.title === saved.title &&
       persistedWorkflowDigest(tab.store.doc) === saved.sourceDigest) this.markTabClean(tab.id)
     else this.markTabDirty(tab.id)
+    this.refreshBoardWorkflowPresence()
   }
 
   private async acknowledgeSavedWorkflow(tab: Tab, record: LibraryRecord, baseUrl: string, sourceDigest: string, sourceTitle: string): Promise<void> {
@@ -9024,8 +9125,9 @@ export class AppState {
    * record, so a later save patches it. Returns false (with a Problems
    * entry for transport/parse failures) when anything is missing.
    */
-  async openFromLibrary(recordId: string, owner: string): Promise<boolean> {
-    const stillWanted = this.beginDocumentOpen()
+  async openFromLibrary(recordId: string, owner: string, contextCurrent: () => boolean = () => true): Promise<boolean> {
+    const intent = this.beginDocumentOpen()
+    const stillWanted = () => intent() && contextCurrent()
     const backend = this.ownedLibraryBackend(owner)
     if (!backend) return false
     try {

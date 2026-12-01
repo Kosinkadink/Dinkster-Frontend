@@ -125,6 +125,7 @@ import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
 import { BoardContinuationGallery } from './board-continuation.js'
+import { BoardPresenceGallery } from './board-presence.js'
 import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
@@ -257,7 +258,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-continuation', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -272,6 +273,8 @@ function Gallery() {
         title={
           route() === '#settings-section'
             ? 'Settings groups'
+            : route() === '#board-presence'
+            ? 'Workflow presence'
             : route() === '#form-actions'
             ? 'Actions after editing'
             : route() === '#board-continuation'
@@ -681,6 +684,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#board-continuation'}>
               <BoardContinuationGallery />
+            </Match>
+            <Match when={route() === '#board-presence'}>
+              <BoardPresenceGallery />
             </Match>
             <Match when={route() === '#result-pictures'}>
               <ResultPicturesGallery />
