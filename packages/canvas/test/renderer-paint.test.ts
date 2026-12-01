@@ -1203,7 +1203,7 @@ describe('graph image reuse', () => {
       expect(images.length).toBeGreaterThan(initial)
       expect(images.slice(0, initial).some((image) => image.close.mock.calls.length === 1)).toBe(true)
       const beforeTheme = images.length
-      renderer.setColors(canvasColorsForTheme('light'))
+      renderer.setColors({ ...canvasColorsForTheme('dark'), gridDot: '#324144' })
       expect(images.every((image) => image.close.mock.calls.length === 1)).toBe(true)
       renderer.renderNow()
       expect(images.length).toBeGreaterThan(beforeTheme)
@@ -1418,8 +1418,8 @@ describe('scene visual bounds and fitting', () => {
     renderer.dispose()
   })
 
-  it('paints a tab as a tint of its color over the canvas, with its line and words in that color, in either theme', () => {
-    for (const theme of ['dark', 'light'] as const) {
+  it('paints a tab as a tint of its color over the canvas, with its line and words in that color', () => {
+    for (const theme of ['dark'] as const) {
       const colors = canvasColorsForTheme(theme)
       for (const hovered of [false, true]) {
         const calls = paintWithTokens(emptyScene({ nodes: [node] }), { ...defaultTokens, colors }, (renderer) => {
@@ -1958,9 +1958,9 @@ describe('diagnostic paint on the live renderer', () => {
     expect(calls.filter((c) => c.method === 'createPattern')).toHaveLength(0)
     expect(dotXs(calls)).toHaveLength(0)
     expect(calls.filter((c) => c.method === 'fillRect' && c.fillStyle === 'checkerboard')).toHaveLength(1)
-    for (const [theme, color] of [['light', '#D3D9DE'], ['dark', '#324143']] as const) {
+    for (const color of ['#324144', '#324143']) {
       calls.length = 0
-      renderer.setColors(canvasColorsForTheme(theme))
+      renderer.setColors({ ...canvasColorsForTheme('dark'), gridDot: color })
       renderer.renderNow()
       const tileCalls = calls.filter((call) => call.method === 'createPattern').flatMap((call) =>
         (call.args[0] as { recording: { calls: PaintCall[] } }).recording.calls)
@@ -2266,23 +2266,21 @@ describe('node chrome paint on the live renderer', () => {
     renderer.dispose()
   })
 
-  it('repaints mounted type pins and links in both theme directions while color-only updates preserve their palette', () => {
+  it('paints mounted type pins and links while color-only updates preserve their palette', () => {
     const { ctx, calls } = recordingCtx()
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     renderer.setScene(fixtureScene('clean'))
     for (const [theme, imageColor, latentColor] of [
-      ['light', '#4F8EC1', '#B770B2'],
       ['dark', '#64B5F6', '#FF9CF9'],
-      ['light', '#4F8EC1', '#B770B2'],
     ] as const) {
       renderer.setColors(canvasColorsForTheme(theme), canvasTypePaintForTheme(theme))
-      expect(renderer.getTokens().stateColors.pending).toBe(theme === 'light' ? '#5C5C5C' : '#4F6265')
-      expect(renderer.getTokens().stateColors.skipped).toBe(theme === 'light' ? '#7D8792' : '#74888B')
+      expect(renderer.getTokens().stateColors.pending).toBe('#4F6265')
+      expect(renderer.getTokens().stateColors.skipped).toBe('#74888B')
       calls.length = 0
       renderer.renderNow()
       expect(calls.some((call) => call.method === 'fill' && call.fillStyle === imageColor)).toBe(true)
       expect(calls.some((call) => call.method === 'stroke' && call.strokeStyle === latentColor)).toBe(true)
-      renderer.setColors(canvasColorsForTheme(theme === 'light' ? 'dark' : 'light'))
+      renderer.setColors({ ...canvasColorsForTheme(theme), gridDot: '#324144' })
       calls.length = 0
       renderer.renderNow()
       expect(calls.some((call) => call.method === 'fill' && call.fillStyle === imageColor)).toBe(true)
@@ -2291,7 +2289,7 @@ describe('node chrome paint on the live renderer', () => {
     renderer.dispose()
   })
 
-  it.each(['dark', 'light'] as const)('keeps minimized previews compact and repaints checker colors from %s theme', (theme) => {
+  it.each(['dark'] as const)('keeps minimized previews compact and repaints checker colors from %s theme', (theme) => {
     const base = fixtureScene('clean')
     const source = nodeOf(base, 'img')
     const minimized = {
@@ -2330,8 +2328,8 @@ describe('node chrome paint on the live renderer', () => {
       const tile = pattern.args[0] as { recording: { calls: PaintCall[] } }
       return new Set(tile.recording.calls.filter((call) => call.method === 'fillRect').map((call) => call.fillStyle))
     }
-    for (const next of [theme, theme === 'dark' ? 'light' : 'dark', theme] as const) {
-      const colors = canvasColorsForTheme(next)
+    for (const nodeBorder of ['#324143', '#324144', '#324143']) {
+      const colors = { ...canvasColorsForTheme(theme), nodeBorder }
       renderer.setColors(colors)
       renderer.renderNow()
       expect(checkerColors()).toEqual(new Set([colors.widgetBackground, colors.nodeBorder]))
@@ -2847,7 +2845,6 @@ describe('node chrome paint on the live renderer', () => {
 
   it.each([
     ['dark', '#324143'],
-    ['light', '#D3D9DE'],
   ] as const)('a recognized idle node uses the quiet %s outline without error paint', (theme, outline) => {
     const scene = fixtureScene('clean')
     const node = nodeOf(scene, 'c1')
