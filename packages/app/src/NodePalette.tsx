@@ -5,6 +5,7 @@ import Download from 'lucide-solid/icons/download'
 import Folder from 'lucide-solid/icons/folder'
 import PanelTop from 'lucide-solid/icons/panel-top'
 import Wrench from 'lucide-solid/icons/wrench'
+import CircleHelp from 'lucide-solid/icons/circle-help'
 import {
   defaultTokens, presentedType, typeColor, typeExprCanonicalLabel, typeIdDisplayLabel,
   type LinkDropContext, type LinkDoubleClickContext,
@@ -436,7 +437,7 @@ export function NodePalette(props: {
             ]}
             drawing={<Show when={palettePreviewSchema(entry(), props.typeDisplayNames)}>{(schema) => <SchemaPreview schema={schema()} widgets={props.widgetRegistry} typeDisplayNames={props.typeDisplayNames} maximize subgraph={entry().kind === 'subgraph' || entry().kind === 'blueprint'} />}</Show>} />
           <Show when={entry().schema?.hasDocs === true && props.onHelp !== undefined}>
-            <ProductButton onClick={() => props.onHelp?.(entry())}>{message('nodeHelp.action.help')}</ProductButton>
+            <ProductButton icon={CircleHelp} onClick={() => props.onHelp?.(entry())}>{message('nodeHelp.action.help')}</ProductButton>
           </Show>
         </>}</Show>}
         previewPlace="floating" />

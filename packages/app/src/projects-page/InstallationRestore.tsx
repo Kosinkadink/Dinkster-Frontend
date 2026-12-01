@@ -1,4 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import Check from 'lucide-solid/icons/check'
+import Eye from 'lucide-solid/icons/eye'
+import X from 'lucide-solid/icons/x'
 import {
   createPageLoad, PageLoadError, ProductButton, ProductCodeBlock, ProductDialog, ProductDisclosure,
   ProductErrorBanner, ProductField, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductSelect, ProductTextButton,
@@ -235,7 +238,7 @@ export function InstallationRestore(props: {
   }
   void page.load(read)
   return <ProductDialog title={message('installations.restore.title')} pending={props.jobs.changing()} onDismiss={props.onDismiss}
-    action={(page.value()?.alternatives.length ?? 0) > 0 ? <ProductButton fill="solid" disabled={!selected() || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
+    action={(page.value()?.alternatives.length ?? 0) > 0 ? <ProductButton icon={Check} fill="solid" disabled={!selected() || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
       onClick={() => { void apply() }}>{message('installations.restore.apply')}</ProductButton> : undefined}>
     <ProductNotice>{message('installations.restore.explanation', { root: props.root })}</ProductNotice>
     <Show when={props.jobs.error()}>{(error) => <ProductErrorBanner onDismiss={props.jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
@@ -243,7 +246,7 @@ export function InstallationRestore(props: {
       action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
         ? <ProductTextButton label={message('common.tryAgain')} disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }} /> : undefined} />}</Show>
     <Show when={invalid()}><ProductNotice>{message('installations.restore.reviewAgain')}</ProductNotice>
-      <ProductButton disabled={props.jobs.blocked()} onClick={() => { void page.load(read) }}>{message('installations.restore.review')}</ProductButton></Show>
+      <ProductButton icon={Eye} disabled={props.jobs.blocked()} onClick={() => { void page.load(read) }}>{message('installations.restore.review')}</ProductButton></Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>
       {(plan) => <>
         <ProductNotice>{message(plan.exact ? 'installations.restore.exact' : 'installations.restore.changed')}</ProductNotice>
@@ -264,7 +267,7 @@ export function InstallationRestore(props: {
       </>}
     </ProductPageLoad>
     <Show when={!page.value()?.alternatives.length}>
-      <div class="dinkster-dialog-actions"><ProductButton disabled={props.jobs.changing()} onClick={props.onDismiss}>{message('common.cancel')}</ProductButton></div>
+      <div class="dinkster-dialog-actions"><ProductButton icon={X} disabled={props.jobs.changing()} onClick={props.onDismiss}>{message('common.cancel')}</ProductButton></div>
     </Show>
   </ProductDialog>
 }
