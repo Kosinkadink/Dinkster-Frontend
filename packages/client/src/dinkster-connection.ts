@@ -5368,6 +5368,17 @@ export function buildDinksterRegistry(
 ): SchemaRegistry {
   const parsed = parseDinksterNodes(raw)
   const schemas = new Map(parsed.schemas)
+  const unreadableNodes = new Map<string, { displayName?: string; pack?: string }>()
+  if (typeof raw.nodes === 'object' && raw.nodes !== null) {
+    for (const [type, entry] of Object.entries(raw.nodes)) {
+      if (schemas.has(type)) continue
+      const wire = typeof entry === 'object' && entry !== null ? entry as Record<string, unknown> : {}
+      unreadableNodes.set(type, {
+        ...(typeof wire['displayName'] === 'string' && wire['displayName'].trim() !== '' ? { displayName: wire['displayName'] } : {}),
+        ...(typeof wire['pack'] === 'string' ? { pack: wire['pack'] } : {}),
+      })
+    }
+  }
   const server = serverInfoFromDinksterWire(raw)
   const graphFeatures = graphFeaturesFromDinksterWire(raw)
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
@@ -5390,6 +5401,7 @@ export function buildDinksterRegistry(
     schemas,
     diagnostics: parsed.diagnostics,
     resolve,
+    unreadableNodes,
     packs,
     typeDisplayNames,
     ...(server !== undefined ? { server } : {}),

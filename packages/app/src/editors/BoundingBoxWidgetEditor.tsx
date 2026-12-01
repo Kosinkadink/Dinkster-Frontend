@@ -112,7 +112,7 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
   onCleanup(() => { props.editor.bindClickAway?.(undefined) })
 
   return <div ref={props.bindPopover} class="widget-editor floating-surface widget-editor-popover" data-testid="bounding-box-editor" data-editor-surface="popover" role="dialog" aria-label={message('boundingBoxWidget.title')}>
-    <props.header type="BOUNDING_BOX" />
+    <props.header />
     <canvas ref={canvas} class="bounding-box-preview" classList={{ 'is-ready': preview() !== undefined }} role="img" aria-label={message('boundingBoxWidget.preview')} />
     <Show when={!preview()}><ProductNotice tone="info">{loading() ? message('boundingBoxWidget.loading') : message('boundingBoxWidget.sourceUnavailable')}</ProductNotice></Show>
     <For each={fields}>{(field) => {

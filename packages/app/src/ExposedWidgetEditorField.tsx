@@ -1,12 +1,13 @@
-import { createEffect, createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createSignal, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { buildGraphConnectivity, defaultValuesOf, elaborateInterface, elabInputsOf, valueKeyOf, type CommandInvocation, type CommandOutcome, type Json } from '@dinkster/core'
+import { buildGraphConnectivity, defaultValuesOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, valueKeyOf, type CommandInvocation, type CommandOutcome, type Json, type JsonObject } from '@dinkster/core'
 import { isCurveValue } from '@dinkster/widgets'
+import type { PreviewData } from '@dinkster/client'
 import { CanvasEditorSpace, ProductDialog, ProductErrorBanner, ProductPanelMessage, ProductSecretDialog, useProductStrings } from '@dinkster/ui'
 import { viewInstancePath, type AppState, type Backend, type Tab } from './app-state.js'
 import { appViewWidgetPresentation, parameterValueCommand, type ParamRow } from './app-view-rows.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
-import { CAMERA_ANGLE_PARTS, CameraAngleSpace, CurveSpace, latestCurveHistogram } from './InNodeEditorSpaces.js'
+import { AudioRecordController, AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, CurveSpace, SaveTargetSpace, WebcamSpace, latestCurveHistogram } from './InNodeEditorSpaces.js'
 import { Load3dSpace } from './InNodeLoad3dSpace.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { ProductButton } from './ProductControls.js'
@@ -14,11 +15,17 @@ import { WidgetEditor, type WidgetEditorState } from './WidgetEditor.js'
 import { withMaterializeFrames } from './widget-editor-command.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
+import { HostUiProviderHost } from './host-ui.js'
+import { ImageCompareSpace } from './InNodeImageCompareSpace.js'
+import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
 
-export const exposedModalEditor = (kind: string | undefined): boolean =>
-  kind === 'SECRET' || kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'VIDEO_EDIT' || exposedEditorSpace(kind)
+export const exposedInlineEditor = (kind: string | undefined): boolean =>
+  kind === 'AUDIO_RECORD' || kind === 'WEBCAM' || kind === 'IMAGECOMPARE' || kind === 'BUTTON'
 
-const exposedEditorSpace = (kind: string | undefined): boolean => kind === 'CURVE' || kind === 'CAMERA_ANGLE_VIEW' || kind === 'LOAD_3D'
+export const exposedEditorField = (kind: string | undefined): boolean =>
+  kind === 'SECRET' || kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'VIDEO_EDIT' || kind === 'MOUNT' || exposedEditorSpace(kind) || exposedInlineEditor(kind)
+
+const exposedEditorSpace = (kind: string | undefined): boolean => kind === 'CURVE' || kind === 'CAMERA_ANGLE_VIEW' || kind === 'LOAD_3D' || kind === 'SAVE_TARGET'
 
 export interface ExposedWidgetEditorSession {
   readonly tab: Tab
@@ -42,6 +49,7 @@ export function ExposedWidgetEditorField(props: {
   const tick = useSignal(props.app.backendsTick)
   const [secretRevision, setSecretRevision] = createSignal(0)
   const [secretFacts, setSecretFacts] = createSignal<Record<string, Json>>({})
+  const buttonProblemOwner = Symbol('exposed-button')
   const [opened, setOpened] = createSignal<ReturnType<typeof props.open> & { readonly ed: WidgetEditorState }>()
   onCleanup(() => { live = false })
   createEffect(() => {
@@ -60,7 +68,7 @@ export function ExposedWidgetEditorField(props: {
   })
   const close = () => {
     setOpened(undefined)
-    queueMicrotask(() => { if (live && button.isConnected) button.focus() })
+    queueMicrotask(() => { if (live && button?.isConnected) button.focus() })
   }
   createEffect(() => {
     const unsubscribe = props.backend.connection.principalGeneration.subscribe(() => {
@@ -89,7 +97,7 @@ export function ExposedWidgetEditorField(props: {
       document.removeEventListener('pointerdown', outside, true)
     })
   })
-  return <>
+  return <Switch fallback={<>
     <ProductButton ref={button} class="app-view-widget-action" type="button" aria-label={message('choiceList.editLabel', { label: props.row.label })}
       aria-describedby={props.labelId}
       aria-description={props.row.item.spec.secret === true
@@ -104,12 +112,16 @@ export function ExposedWidgetEditorField(props: {
         const row = props.row
         clickAway = exposedEditorSpace(row.spec?.widgetType) ? close : undefined
         const rect = button.getBoundingClientRect()
+        const viewId = appViewWidgetPresentation(row, props.app.widgetRegistry)?.view.id
         setOpened({ ...owner, ed: {
           tab: owner.tab, graphId: row.entry.graphId, label: row.label,
           target: { kind: 'input', nodeId: row.entry.nodeId, valueKey: row.valueKey,
             ...(row.item.parts === undefined ? {} : { parts: row.item.parts }),
             ...(row.item.materialize === undefined ? {} : { materialize: row.item.materialize }) },
           spec: row.spec, declaredType: row.item.spec.type, initial: row.value, multiline: false,
+          ...(viewId === undefined ? {} : { viewId }),
+          ...(viewId === 'core.mount' ? { inRow: { look: 'original' as const, nodeTop: rect.top,
+            nodeBottom: rect.bottom, storedAtOpen: row.value ?? null } } : {}),
           rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
         } })
       }}>
@@ -132,7 +144,129 @@ export function ExposedWidgetEditorField(props: {
         </Show>
       </div>
     </Portal>}</Show>
-  </>
+  </>}>
+    <Match when={appViewWidgetPresentation(props.row, props.app.widgetRegistry)?.view.id === 'core.button'}>
+      <div onDblClick={(event) => event.stopPropagation()}><HostUiProviderHost owner={buttonProblemOwner}
+        provider={appViewWidgetPresentation(props.row, props.app.widgetRegistry)!.view.editorUi!}
+        surface="widget-editor" commands={props.app.commands} replaceProblems={(owner, diagnostics) => props.app.replaceProblems(owner, diagnostics)}
+        data={{ value: props.row.value ?? null,
+          widget: { type: 'BUTTON', options: { ...props.row.spec!.options, disabled: props.disabled === true || props.row.spec!.options['disabled'] === true } },
+          target: { kind: 'input', graphId: props.row.entry.graphId, nodeId: props.row.entry.nodeId, inputId: props.row.valueKey } }} /></div>
+    </Match>
+    <Match when={appViewWidgetPresentation(props.row, props.app.widgetRegistry)?.view.id === 'core.imageCompare'}>
+      <Show when={props.row} keyed>{(row) => <ExposedImageCompare app={props.app} row={row} tab={untrack(props.open).tab} />}</Show>
+    </Match>
+    <Match when={exposedInlineEditor(props.row.spec?.widgetType)}><ExposedCaptureField {...props} /></Match>
+  </Switch>
+}
+
+function ExposedImageCompare(props: {
+  readonly app: AppState
+  readonly row: Extract<ParamRow, { kind: 'live' }>
+  readonly tab: Tab
+}) {
+  const document = useSignal(props.tab.store.document)
+  const executions = useSignal(props.app.store.executions)
+  const tick = useSignal(props.app.backendsTick)
+  const backend = props.app.backendForTab(props.tab)
+  const principal = useSignal(backend.connection.principalGeneration)
+  const [arriving, setArriving] = createSignal<Readonly<Record<ImageCompareSide, readonly PreviewData[]>>>({ image_a: [], image_b: [] })
+  createEffect(() => {
+    document()
+    executions()
+    tick()
+    principal()
+    setArriving({ image_a: [], image_b: [] })
+    if (props.row.spec?.options['fromInputs'] !== true) return
+    const abort = new AbortController()
+    onCleanup(() => abort.abort())
+    for (const side of IMAGE_COMPARE_SIDES) {
+      const inputId = props.row.item.parts?.reads[side] ?? props.row.item.parts?.writes[side]
+      if (inputId === undefined) continue
+      void readImageCompareInput(props.app, props.tab, { ...props.row.entry, inputId }, abort.signal).then((frames) => {
+        if (!abort.signal.aborted) setArriving((previous) => ({ ...previous, [side]: frames }))
+      }).catch(() => undefined)
+    }
+  })
+  const frames = () => {
+    document()
+    executions()
+    tick()
+    principal()
+    const streamed = imageCompareFrames(props.app, props.tab, { ...props.row.entry, parts: props.row.item.parts })
+    return { image_a: streamed.image_a.length ? streamed.image_a : arriving().image_a,
+      image_b: streamed.image_b.length ? streamed.image_b : arriving().image_b }
+  }
+  return <div onPointerDown={(event) => event.stopPropagation()} onDblClick={(event) => event.stopPropagation()}>
+    <CanvasEditorSpace><ImageCompareSpace frames={frames()} /></CanvasEditorSpace>
+  </div>
+}
+
+function ExposedCaptureField(props: {
+  readonly app: AppState
+  readonly backend: Backend
+  readonly row: Extract<ParamRow, { kind: 'live' }>
+  readonly disabled?: boolean
+  readonly open: () => ExposedWidgetEditorSession
+}) {
+  const tick = useSignal(props.app.backendsTick)
+  const principal = () => props.backend.connection.principalGeneration
+  const [revision, setRevision] = createSignal(0)
+  createEffect(() => {
+    onCleanup(principal().subscribe(() => setRevision((value) => value + 1)))
+  })
+  const [owner, setOwner] = createSignal(untrack(props.open))
+  let live = true
+  let refreshing = false
+  onCleanup(() => { live = false })
+  createEffect(() => {
+    tick()
+    revision()
+    props.row
+    if (!owner().current() && !props.disabled && !refreshing) {
+      refreshing = true
+      // The host finishes its private-document and Board updates before a replacement binds them.
+      queueMicrotask(() => {
+        refreshing = false
+        if (live && !props.disabled && !owner().current()) setOwner(untrack(props.open))
+      })
+    }
+  })
+  return <Show when={owner()} keyed>{(session) => {
+    const native = props.backend.protocol === 'dinkster' ? props.backend.connection : undefined
+    const current = () => !props.disabled && session.current()
+    const commit = (value: Json) => {
+      if (!current()) return
+      const invocation = parameterValueCommand(props.row, value)
+      void (session.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(session.tab, invocation))
+    }
+    const recorder = new AudioRecordController({
+      upload: native === undefined ? undefined : (file, signal) => native.uploadMediaAsset(file,
+        { scope: 'local', kind: 'media/audio', name: file.name, signal }),
+      fetchBytes: native === undefined ? undefined : (clip, signal) => native.fetchAssetBytes(clip.digest, signal),
+      commit,
+    })
+    onCleanup(() => recorder.dispose())
+    const dimension = (part: string) => {
+      const key = props.row.item.parts?.writes[part] ?? props.row.item.parts?.reads[part]
+      const value = key === undefined ? undefined : session.tab.store.doc.graphs[props.row.entry.graphId]?.nodes[props.row.entry.nodeId]?.values[key]
+      return typeof value === 'number' ? value : 0
+    }
+    return <div onDblClick={(event) => event.stopPropagation()}><CanvasEditorSpace>
+      <Switch>
+        <Match when={appViewWidgetPresentation(props.row, props.app.widgetRegistry)?.view.id === 'core.audioRecord'}>
+          <AudioRecordSpace controller={recorder} value={props.row.value} wired={props.row.linked} readOnly={!current()} />
+        </Match>
+        <Match when={appViewWidgetPresentation(props.row, props.app.widgetRegistry)?.view.id === 'core.webcam'}>
+          <WebcamSpace value={props.row.value} wired={props.row.linked} readOnly={!current()} carried={undefined} covered={false}
+            ports={{ upload: native === undefined ? undefined : (file, signal) => native.uploadMediaAsset(file,
+              { scope: 'local', kind: 'media/image', name: file.name, signal }),
+            fetchBytes: native === undefined ? undefined : (frame, signal) => native.fetchAssetBytes(frame.digest, signal),
+            size: () => ({ width: dimension('width'), height: dimension('height') }), commit }} />
+        </Match>
+      </Switch>
+    </CanvasEditorSpace></div>
+  }}</Show>
 }
 
 function ExposedSecretEditor(props: {
@@ -204,9 +338,29 @@ function ExposedEditorSpace(props: {
     return key !== undefined && connectivity().isInputConnected(key)
   }
   const dispatch = (invocation: CommandInvocation) => {
-    if (!props.owner.current()) return
-    void (props.owner.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(props.owner.tab, invocation))
+    if (!props.owner.current()) return undefined
+    return props.owner.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(props.owner.tab, invocation)
   }
+  const inputs = () => {
+    const schema = props.app.registryForTab(props.owner.tab)?.resolve(node().type)
+    return schema === undefined ? [] : elabInputsOf(elaborateInterface(schema, node(), connectivity()))
+  }
+  const saveTargetParts = (): Parameters<typeof SaveTargetSpace>[0]['parts'] => {
+    if (!props.row.editor || props.row.item.parts?.writes['mount'] === undefined || props.row.item.parts.writes['name'] === undefined) return undefined
+    return Object.fromEntries(['mount', 'name'].map((part) => {
+      const key = props.row.item.parts!.writes[part]!
+      const input = inputs().find((candidate) => valueKeyOf(candidate) === key)
+      return [part, {
+        value: node().values[key] !== undefined ? node().values[key]
+          : input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget)),
+        wired: connectivity().isInputConnected(key),
+        readOnly: input === undefined || input.readOnly || input.inert || input.kept !== undefined || input.derivedValue !== undefined,
+        disabled: input?.disabled === true,
+      }]
+    })) as Parameters<typeof SaveTargetSpace>[0]['parts']
+  }
+  const [mountRevision, setMountRevision] = createSignal(0)
+  if (native !== undefined) onCleanup(native.onMountsChanged(() => setMountRevision((version) => version + 1)))
   const fields = (): Parameters<typeof CameraAngleSpace>[0]['fields'] => {
     const schema = props.app.registryForTab(props.owner.tab)?.resolve(node().type)
     const defaults = schema === undefined ? {} : defaultValuesOf(schema)
@@ -223,6 +377,23 @@ function ExposedEditorSpace(props: {
   return <ProductDialog title={props.row.label} onDismiss={props.close} testId="exposed-editor-space">
     <CanvasEditorSpace>
       <Switch>
+        <Match when={view() === 'core.saveTarget'}>
+          <SaveTargetSpace value={props.row.value} parts={saveTargetParts()} wired={props.row.linked}
+            fetchMounts={(() => { mountRevision(); return native === undefined ? undefined : () => native.fetchMountSettings() })()}
+            queue={() => undefined} commit={async (value) => {
+              const parts = saveTargetParts()
+              if (parts === undefined) return (await dispatch(parameterValueCommand(props.row, value)))?.ok === true
+              if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+              const values: Record<string, Json> = {}
+              for (const [part, name] of [['mount', 'mount'], ['name', 'prefix']] as const) {
+                if (!Object.hasOwn(value, name)) continue
+                if (parts[part].wired || parts[part].readOnly || parts[part].disabled) return false
+                values[props.row.item.parts!.writes[part]!] = (value as JsonObject)[name]!
+              }
+              return (await dispatch(withMaterializeFrames(props.row.entry.graphId, props.row.entry.nodeId, props.row.item.materialize,
+                { command: 'node.setValues', params: { graphId: props.row.entry.graphId, nodeId: props.row.entry.nodeId, values } })))?.ok === true
+            }} />
+        </Match>
         <Match when={view() === 'core.curve'}>
           <CurveSpace value={isCurveValue(props.row.value) ? props.row.value : undefined} options={props.row.spec?.options ?? {}}
             histogramInput={typeof props.row.spec?.options['histogram'] !== 'string' ? 'none'

@@ -1,5 +1,5 @@
 import { Show, createEffect, onCleanup, onMount } from 'solid-js'
-import { canvasPaintTokens, createRegistryPainter, defaultTokens, multilineWidgetHeight, type LayoutRow } from '@dinkster/canvas'
+import { canvasPaintTokens, createRegistryPainter, defaultTokens, multilineWidgetHeight, widgetValueText, type LayoutRow } from '@dinkster/canvas'
 import type { Json, WidgetRegistry } from '@dinkster/core'
 import { appViewWidgetPresentation, type ParamRow } from './app-view-rows.js'
 
@@ -13,6 +13,11 @@ export function AppWidgetPreview(props: {
     if (resolved === undefined) return undefined
     const rows = Number.isFinite(resolved.rows) ? Math.max(1, Math.floor(resolved.rows)) : 1
     return { ...resolved, rows }
+  }
+  const summary = () => {
+    const resolved = presentation()
+    return props.row.spec === undefined || resolved === undefined || !['core.markdown', 'core.compositor'].includes(resolved.view.id)
+      ? undefined : `${props.row.label}. ${widgetValueText(props.registry, resolved.view.id, props.row.value ?? null, props.row.spec) ?? ''}`
   }
   let canvas: HTMLCanvasElement | undefined
   let observer: ResizeObserver | undefined
@@ -45,7 +50,7 @@ export function AppWidgetPreview(props: {
       inset: 0,
       inputId: props.row.entry.inputId,
       valueKey: props.row.valueKey,
-      label: props.row.label,
+      label: props.row.item.spec.displayName ?? props.row.entry.inputId,
       type: props.row.item.spec.type,
       viewId: resolved.view.id,
       rows: resolved.rows,
@@ -69,6 +74,7 @@ export function AppWidgetPreview(props: {
       rowHeight: defaultTokens.rowHeight,
       connected: props.row.linked,
       tokens: defaultTokens,
+      labelHidden: props.row.label === row.label,
       ...(props.facts === undefined ? {} : { facts: props.facts }),
     })
   }
@@ -100,7 +106,9 @@ export function AppWidgetPreview(props: {
           class="app-view-widget-preview"
           data-testid="app-view-widget-preview"
           data-widget-view={resolved().view.id}
-          aria-hidden="true"
+          aria-hidden={summary() === undefined ? true : undefined}
+          role={summary() === undefined ? undefined : 'img'}
+          aria-label={summary()}
         />
       )}
     </Show>

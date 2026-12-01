@@ -238,7 +238,7 @@ function ColorEditingExampleCard(props: {
     const columnTop = current.panelPlace === 'above' ? -shown : 0
     const bottom = Math.max(
       current.screen.height + (current.panelPlace === 'below' && open() ? shown : 0),
-      current.sideTop + columnTop + (current.sideMaxHeight ?? sideSize().height),
+      current.sideTop + columnTop + Math.min(current.sideMaxHeight ?? Infinity, sideSize().height),
     )
     stage.style.height = `${Math.max(canvas.clientHeight, current.screen.y + bottom + MARGIN)}px`
   })
@@ -257,7 +257,8 @@ function ColorEditingExampleCard(props: {
         droppedOpacity={result.droppedOpacity}
         enter={{ verb: result.invalid || result.enter === current.stored ? 'keeps' : 'stores', color: result.enter }}
         {...(result.invalid ? { preview: result.live } : {})}
-        {...(result.live === current.stored ? {} : { saved: current.stored })}
+        saved={current.stored}
+        savedHidden={result.live === current.stored}
         {...(defaultColor() === undefined ? {} : { defaultColor: defaultColor()! })}
         {...(help === undefined ? {} : { help })}
       >
@@ -273,9 +274,7 @@ function ColorEditingExampleCard(props: {
     if (current.arriving !== undefined) {
       const used = colorFieldDraft(current.arriving, current.stored, current.stored, false)
       return (
-        <CanvasSidePart>
-          <CanvasColorArriving arriving={current.arriving} used={used.enter} />
-        </CanvasSidePart>
+        <CanvasSidePart messages={<CanvasColorArriving arriving={current.arriving} used={used.enter} />} />
       )
     }
     return (
