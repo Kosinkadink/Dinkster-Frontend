@@ -629,7 +629,9 @@ export function ProjectsView(props: {
     const time = projectTime(project)
     const opened = time === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time) })
     const count = page.value()?.unsaved.get(project.id) ?? 0
-    return count > 0 ? `${opened} - ${message(count === 1 ? 'projects.unsaved.one' : 'projects.unsaved.many', { count })}` : opened
+    if (count === 0) return opened
+    const unsaved = message(count === 1 ? 'projects.unsaved.one' : 'projects.unsaved.many', { count })
+    return time === null ? unsaved : `${opened} - ${unsaved}`
   }
 
   const [entries, setEntries] = createStore<ProductProjectEntry[]>([])
