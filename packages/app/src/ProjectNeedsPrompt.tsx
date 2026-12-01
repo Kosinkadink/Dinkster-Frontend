@@ -1,6 +1,11 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
+import Workflow from 'lucide-solid/icons/workflow'
+import Check from 'lucide-solid/icons/check'
+import Package from 'lucide-solid/icons/package'
+import Eye from 'lucide-solid/icons/eye'
+import X from 'lucide-solid/icons/x'
 import { PackInstallError, RequestFailure, type PackPreparationProgress } from '@dinkster/client'
-import { ProductErrorBanner, ProductNotice } from '@dinkster/ui'
+import { ProductErrorBanner, ProductIcon, ProductListRow as ProductWorkflowRow, ProductNotice } from '@dinkster/ui'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import type { AppState, ProjectNeedsReview, ProjectPackInstallationReview } from './app-state.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -84,6 +89,13 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
     try { await props.app.checkProjectNeeds(props.review.backend) }
     finally { setBusy(false) }
   }
+  const openWorkflow = async (open: () => Promise<boolean>): Promise<void> => {
+    if (busy()) return
+    setBusy(true)
+    try { if (await open()) close() }
+    catch (cause) { setError(failureMessage(cause)) }
+    finally { setBusy(false) }
+  }
   return <ModalSurface title={message('projectNeeds.title')} modalId="project-needs" dismissBlocked={busy() && !preparing()} onRequestClose={close}>
     <div class="projects-dialog" data-testid="project-needs">
       <div class="project-needs-content">
@@ -105,9 +117,14 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
           </ProductListRow></li>}</For>
         </ul>
       </Show>
-      <Show when={props.review.errors.length > 0}>
-        <ProductNotice>{message('projectNeeds.unknown')}</ProductNotice>
-        <ul class="projects-dialog-list"><For each={props.review.errors}>{(item) => <li>{item}</li>}</For></ul>
+      <Show when={props.review.unknownWorkflows.length > 0}>
+        <ProductNotice>{props.review.unknownWorkflows.length === 1
+          ? message('projectNeeds.unknown', { name: props.review.unknownWorkflows[0]!.name })
+          : message('projectNeeds.unknownMultiple')}</ProductNotice>
+        <ul class="projects-dialog-list"><For each={props.review.unknownWorkflows}>{(workflow) =>
+          <ProductWorkflowRow title={workflow.name} leading={<ProductIcon icon={Workflow} />}
+            onActivate={() => { void openWorkflow(workflow.open) }} />
+        }</For></ul>
       </Show>
       <Show when={projectScope && props.review.changes.length > 0}>
         <ProductField controlId="project-installation-scope" label={message('projectNeeds.scope')} layout="stack">
@@ -143,12 +160,12 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
       </div>
       <ProductActionFooter status={applying() ? <span role="status">{message('search.installWorking')}</span> : undefined}>
         <Show when={canConfirm()}>
-          <ProductButton variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void apply() }}>{message('search.installConfirm')}</ProductButton>
+          <ProductButton icon={Check} variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void apply() }}>{message('search.installConfirm')}</ProductButton>
         </Show>
-        <Show when={props.review.enable.length > 0 && !canConfirm()}><ProductButton variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void enable() }}>{message('projectNeeds.enable')}</ProductButton></Show>
-        <Show when={props.review.changes.length > 0 && !canConfirm()}><ProductButton disabled={busy() || uncertain() || projectScope && scope() === undefined} onClick={() => { void reviewInstallation() }}>{message('projectNeeds.reviewInstallation')}</ProductButton></Show>
-        <ProductButton disabled={busy()} onClick={() => { void reviewAgain() }}>{message('projectNeeds.reviewAgain')}</ProductButton>
-        <ProductButton disabled={busy() && !preparing()} onClick={close}>{message('common.close')}</ProductButton>
+        <Show when={props.review.enable.length > 0 && !canConfirm()}><ProductButton icon={Package} variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void enable() }}>{message('projectNeeds.enable')}</ProductButton></Show>
+        <Show when={props.review.changes.length > 0 && !canConfirm()}><ProductButton icon={Eye} disabled={busy() || uncertain() || projectScope && scope() === undefined} onClick={() => { void reviewInstallation() }}>{message('projectNeeds.reviewInstallation')}</ProductButton></Show>
+        <ProductButton icon={Eye} disabled={busy()} onClick={() => { void reviewAgain() }}>{message('projectNeeds.reviewAgain')}</ProductButton>
+        <ProductButton icon={X} disabled={busy() && !preparing()} onClick={close}>{message('common.close')}</ProductButton>
       </ProductActionFooter>
     </div>
   </ModalSurface>

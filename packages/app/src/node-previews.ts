@@ -607,13 +607,15 @@ export function createPreviewLoader(deps: {
     video.muted = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let abort: (() => void) | undefined
+    let frameCallback: number | undefined
     try {
       await new Promise<void>((resolve, reject) => {
         abort = () => reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'))
         timer = setTimeout(() => reject(new Error('Video frame unavailable')), MEDIA_VALIDATION_BUDGET_MS)
         signal?.addEventListener('abort', abort, { once: true })
         video.onerror = () => reject(new Error('Video frame unavailable'))
-        video.onloadeddata = () => resolve()
+        // Metadata-only preloading can report loadeddata without a drawable frame.
+        frameCallback = video.requestVideoFrameCallback(() => resolve())
         video.src = src
         video.load()
         if (signal?.aborted) abort()
@@ -630,8 +632,8 @@ export function createPreviewLoader(deps: {
     } finally {
       clearTimeout(timer)
       if (abort !== undefined) signal?.removeEventListener('abort', abort)
+      if (frameCallback !== undefined) video.cancelVideoFrameCallback(frameCallback)
       video.onerror = null
-      video.onloadeddata = null
       video.removeAttribute('src')
       video.load()
     }

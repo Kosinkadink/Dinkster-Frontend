@@ -13,6 +13,7 @@ import type { ExecutionLogEntry, ExecutionState, LookupClient, PreviewData } fro
 import {
   buildScene,
   groupItemGeometry,
+  GROUP_HEADER_HEIGHT,
   boundarySceneId,
   CanvasRenderer,
   canvasColorsForTheme,
@@ -77,7 +78,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, CountEstimateBox, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, CountEstimateBox, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -166,6 +167,7 @@ import {
   widgetRepresentationChoices,
 } from '@dinkster/core'
 import CheckCircle2 from 'lucide-solid/icons/circle-check'
+import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Images, Plus, Rotate3d, Workflow } from 'lucide-solid'
 import FileUp from 'lucide-solid/icons/file-up'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Snowflake from 'lucide-solid/icons/snowflake'
@@ -208,11 +210,11 @@ import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkMarkerWorldPoint, bookmarkS
 import { Icon } from './Icon.js'
 import { autoSpecialization } from './dynamic-slot.js'
 import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap.js'
-import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
+import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -1162,7 +1164,7 @@ export function NodeModel3dOverlay(props: {
             <Show when={props.media.download}>
               {(download) => <PreviewDownload class="node-output-download" download={download()} label="Download" />}
             </Show>
-            <ProductButton size="compact"
+            <ProductButton icon={Rotate3d} size="compact"
               type="button"
               class="node-model3d-open"
               aria-label="Open 3D orbit view"
@@ -1174,7 +1176,7 @@ export function NodeModel3dOverlay(props: {
             <Show when={failed()}>
               <div class="node-media-failed">3D viewer unavailable</div>
             </Show>
-            <ProductButton size="compact"
+            <ProductButton icon={X} size="compact"
               type="button"
               class="node-model3d-close"
               aria-label="Close 3D orbit view"
@@ -1298,7 +1300,7 @@ export function NodeOutputPager(props: {
       <Show when={props.refusal === undefined}>
         <div class="node-output-pager-controls" role="group" aria-label={`${props.title} execution ${mediaKind()}s`}>
           <Show when={props.count > 1}>
-            <ProductButton size="compact" type="button" class="node-output-page-previous" aria-label={`Previous ${mediaKind()} for ${props.title}`} disabled={props.index <= 0} onClick={() => page(props.onPrevious)}>Previous</ProductButton>
+            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous ${mediaKind()} for ${props.title}`} disabled={props.index <= 0} onClick={() => page(props.onPrevious)}>Previous</ProductButton>
             <Show when={props.onOpen !== undefined} fallback={
               <span class="node-output-position node-output-label" aria-label={`${mediaKind()} ${props.index + 1} of ${props.count} for ${props.title}`}>
                 <span>{props.index + 1}/{props.count}</span>
@@ -1311,15 +1313,15 @@ export function NodeOutputPager(props: {
                 </Show>
               </ProductButton>
             </Show>
-            <ProductButton size="compact" type="button" class="node-output-page-next" aria-label={`Next ${mediaKind()} for ${props.title}`} disabled={props.index >= props.count - 1} onClick={() => page(props.onNext)}>Next</ProductButton>
+            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next ${mediaKind()} for ${props.title}`} disabled={props.index >= props.count - 1} onClick={() => page(props.onNext)}>Next</ProductButton>
           </Show>
           <Show when={props.count === 1 && props.onOpen !== undefined}>
-            <ProductButton size="compact" type="button" class="node-output-position" aria-label={`Open image 1 of 1 for ${props.title}`} onClick={() => props.onOpen?.()}>Open image</ProductButton>
+            <ProductButton icon={Images} size="compact" type="button" class="node-output-position" aria-label={`Open image 1 of 1 for ${props.title}`} onClick={() => props.onOpen?.()}>Open image</ProductButton>
           </Show>
           <Show when={props.download}>
             {(download) => <PreviewDownload class="node-output-download" download={download()} label="Download" />}
           </Show>
-          <Show when={props.onReveal}><ProductButton size="compact" type="button" class="node-output-reveal" onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></Show>
+          <Show when={props.onReveal}><ProductButton icon={ExternalLink} size="compact" type="button" class="node-output-reveal" onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></Show>
         </div>
         <Show when={savedPaths().length > 0}>
           <div class="node-output-path" data-tooltip-label={savedPaths().length > 1 ? savedPaths().map(filename).join('\n') : undefined} data-tooltip-path="">
@@ -2601,10 +2603,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
 
   // -- group rename prompt ----------------------------------------------------
-  // Same shape as the net prompt: a text popover anchored at the menu point.
   interface GroupPromptState {
     readonly x: number
     readonly y: number
+    readonly title: { readonly width: number; readonly height: number; readonly fontSize: number }
     readonly groupId: string
     readonly initial: string
   }
@@ -2627,6 +2629,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   interface NodePromptState {
     readonly x: number
     readonly y: number
+    readonly title: GroupPromptState['title']
     readonly nodeId: string
     readonly initial: string
     readonly originalTitle: string
@@ -3071,7 +3074,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return
       }
       if (cornerOpen) {
-        if (!isInside(event, '.minimap-menu, .canvas-zoom-menu')) dismiss(event, closeCornerMenu)
+        // Keep the bar inside dismissal so its click can toggle the open menu.
+        const insideCorner = event.composedPath().some((item) => item instanceof Element &&
+          cornerControlsEl.contains(item) && item.matches('.minimap-menu, .canvas-zoom-menu, .canvas-corner-bar'))
+        if (!insideCorner) dismiss(event, closeCornerMenu)
       }
     }
     // Consuming pointerdown does not stop the browser's synthesized click,
@@ -3568,7 +3574,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return item?.action !== undefined ? item as MenuActionItem : undefined
     }
     lifecycleSelectNodes = (ids) => controller.setSelection(ids)
-    /** A node's own menu buttons, run like body buttons; an off one says why. */
+    /** A node's own menu buttons share the body button availability rules. */
     const nodeMenuButtonGroups = (tab: Tab, target: MenuTarget, schema: NodeSchema | undefined): ResolvedMenuGroup[] => {
       if (target.kind !== 'node' || schema?.menu === undefined) return []
       const labels = renderer.getScene().nodes.find((node) => node.id === target.nodeId)?.elaborated?.menu
@@ -3672,15 +3678,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               action: { kind: 'host' as const, action: 'extractSubgraph' },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
             },
-            // Repeating subgraphs keep the action pressable so its refusal is shown.
             ...(canFlattenSubgraph() ? [{
               id: 'core.subgraph.flatten',
               label: 'Flatten subgraph',
               icon: 'ungroup',
               ...(props.app.keybindings.combo('subgraph.flatten') ? { shortcut: props.app.keybindings.combo('subgraph.flatten')! } : {}),
               action: { kind: 'host' as const, action: 'flattenSubgraph' },
-              disabled: isReadOnlyTab(tab) || (flattenRefusal !== undefined &&
-                flattenRefusal.code !== 'subgraph.flatten.repeatUnsupported'),
+              disabled: isReadOnlyTab(tab) || flattenRefusal !== undefined,
             }] : []),
             // Saving reads the document only, so a frozen run view may save too.
             ...(canFlattenSubgraph() ? [{
@@ -3705,7 +3709,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         : submenu?.children !== undefined
           ? [{ group: `toolbox-${submenuId}`, items: submenu.children }]
           : []
-      if (groups.length === 0) {
+      if (menuFlat(groups).length === 0) {
         if (target.kind === 'saveTarget') {
           openCanvasMenu({ kind: 'node', nodeId: target.nodeId }, worldX, worldY)
           return
@@ -4961,7 +4965,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           },
         })
       },
-      renameGroup: (params, m) => {
+      renameGroup: (params) => {
         if (refuseFrozenEdit()) return
         const tab = activeTab()
         const groupId =
@@ -4971,7 +4975,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!tab || typeof groupId !== 'string') return
         const group = tab.store.doc.view.graphs[currentGraphId(tab)]?.groups?.[groupId]
         if (!group) return
-        setGroupPrompt({ x: m.x, y: m.y, groupId, initial: group.title })
+        const shown = renderer.getScene().groups.find((candidate) => candidate.id === groupId)
+        if (!shown) return
+        const tokens = renderer.getDesignTokens()
+        const height = tokens.titleFontSize * canvasPaintTokens.type.titleEditorLeading
+        setGroupPrompt({
+          x: shown.x + tokens.padX, y: shown.y + (GROUP_HEADER_HEIGHT - height) / 2,
+          title: { width: shown.width - tokens.padX * 2, height, fontSize: tokens.titleFontSize },
+          groupId, initial: group.title,
+        })
       },
       renameNode: (params, m) => {
         if (refuseFrozenEdit()) return
@@ -4985,8 +4997,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const renameRegistry = props.app.registryForTab(m.tab) ?? props.app.keptRegistryForTab(m.tab)
         const renameResolve = renameRegistry ? documentResolver(m.tab.store.doc, renameRegistry.resolve) : undefined
         const originalTitle = renameResolve?.(node.type)?.displayName ?? node.type
+        const shown = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
+        if (!shown) return
+        const rect = renderer.getNodeTitleRect(shown)
         setNodePrompt({
-          x: m.x, y: m.y, nodeId, initial: node.title ?? originalTitle, originalTitle,
+          x: rect.x, y: rect.y,
+          title: { width: rect.width, height: rect.height, fontSize: renderer.getDesignTokens().titleFontSize },
+          nodeId, initial: node.title ?? originalTitle, originalTitle,
           tab: m.tab, graphId: m.graphId,
         })
       },
@@ -4999,6 +5016,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setMenu(undefined)
       if (!m || item.disabled) return
       if (activeTab() !== m.tab || currentGraphId(m.tab) !== m.graphId) return
+      canvasEl.focus()
       if ((item.id.startsWith('core.member.') || item.id.startsWith('core.widget.representation.') || item.id === 'core.widget.histogramVisibility') && refuseFrozenEdit()) return
       if (item.action.kind === 'command') {
         if (item.id === 'core.node.compactDynamic') {
@@ -5077,6 +5095,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
           onInserted: (nodeId) => {
             if (activeTab() === tab) controller.setSelection([nodeId])
+            const type = 'packId' in bp ? `blueprint:${bp.packId}/${bp.descriptor.id}` : `blueprint:saved/${bp.recordId}`
+            setRecentNodeTypes((items) => [type, ...items.filter((item) => item !== type)].slice(0, 8))
           },
         })
         // A live gesture that failed on payload is surfaced; stale-* refusals
@@ -5122,16 +5142,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!tab) return
       const graphId = owner?.graphId ?? currentGraphId(tab)
       if (entry.type === '__dinkster.reroute') {
+        let outcome
         if (p.splice) {
-          props.app.dispatchTo(tab, { command: 'reroute.insert', params: { graphId, linkId: p.splice.linkId, position: p.splice.position } })
+          outcome = await props.app.dispatchEditTo(tab, { command: 'reroute.insert', params: { graphId, linkId: p.splice.linkId, position: p.splice.position } })
         } else if (p.linkDrop) {
           const expectedId = tab.store.predictedRerouteId(graphId)
           if (!expectedId) return
           const invocations = rerouteDropInvocations(graphId, expectedId, { x: Math.round(p.worldX), y: Math.round(p.worldY) }, p.linkDrop)
-          if (invocations.length > 0) props.app.dispatchTo(tab, { command: 'batch', params: { invocations } as unknown as Json })
+          if (invocations.length > 0) outcome = await props.app.dispatchEditTo(tab, { command: 'batch', params: { invocations } as unknown as Json })
         } else {
-          props.app.dispatchTo(tab, { command: 'reroute.add', params: { graphId, position: { x: Math.round(p.worldX), y: Math.round(p.worldY) } } })
+          outcome = await props.app.dispatchEditTo(tab, { command: 'reroute.add', params: { graphId, position: { x: Math.round(p.worldX), y: Math.round(p.worldY) } } })
         }
+        if (outcome?.ok) setRecentNodeTypes((items) => [entry.type, ...items.filter((item) => item !== entry.type)].slice(0, 8))
         return
       }
       if (entry?.blueprint !== undefined) {
@@ -5180,6 +5202,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             : { command: 'batch', params: { invocations: [addInvocation, ...connect] } as unknown as Json },
           logGestureRefusal,
         )
+        if (outcome.ok) setRecentNodeTypes((items) => [entry.type, ...items.filter((item) => item !== entry.type)].slice(0, 8))
         if (outcome.ok && selVersion() === selectionVersion && tab.store.doc.graphs[graphId]?.nodes[expectedId] !== undefined) {
           target.selectNodes([expectedId])
         } else if (!outcome.ok && target.isCurrent()) {
@@ -5201,7 +5224,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return
       }
       const type = entry.type
-      setRecentNodeTypes((items) => [type, ...items.filter((item) => item !== type)].slice(0, 10))
       closePalette()
       // Splices keep their exact position on an existing link. Fresh wire
       // drops share ordinary placement, retaining the connection until click.
@@ -5751,7 +5773,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           openMenu.documentRevision = tab.store.revision
         }
       } else setMenu(undefined)
-      setLinkDoubleClickMenu(undefined) // its link id/endpoints are scene-owned too
+      if (replaced) setLinkDoubleClickMenu(undefined)
       const openController = untrack(controllerMenu)
       if (openController !== undefined) {
         const anchorAlive = openController.tab.id === tab.id && fieldNodes.some((node) =>
@@ -8237,7 +8259,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   const breadcrumbName = (graphId: string): string => {
     const tab = activeTab()
-    return tab?.store.doc.graphs[graphId]?.name ?? graphId
+    if (graphId === tab?.store.doc.root) return tab.title
+    return tab?.store.doc.graphs[graphId]?.name?.trim() || message('canvas.path.unnamed')
   }
 
   /**
@@ -8254,7 +8277,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const area = stage.getBoundingClientRect()
         const half = line.offsetWidth / 2 + FROZEN_LINE_CLEARANCE
         const centre = area.left + area.width / 2
-        const controls = [...toolbar.children].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0)
+        const path = stage.querySelector<HTMLElement>('.breadcrumb[data-row="top"]')
+        const controls = [...toolbar.children, ...(path ? [path] : [])].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0)
         const firstRow = Math.min(...controls.map((box) => box.top))
         const touches = controls.some((box) => box.top === firstRow && box.left < centre + half && box.right > centre - half)
         line.dataset['row'] = touches || line.offsetWidth > area.width - 2 * FROZEN_LINE_CLEARANCE ? 'below' : 'top'
@@ -8266,8 +8290,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         place()
       })
       children.observe(toolbar, { childList: true })
+      stage.addEventListener('canvas-chrome-layout', place)
       place()
-      onCleanup(() => { observer.disconnect(); children.disconnect() })
+      onCleanup(() => { observer.disconnect(); children.disconnect(); stage.removeEventListener('canvas-chrome-layout', place) })
     })
   }
 
@@ -8439,7 +8464,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     </ProductButton>
                   </Show>
                 }>
-                  <ProductButton size="compact"
+                  <ProductButton icon={X} size="compact"
                     type="button"
                     class="canvas-file-drop-action"
                     onClick={() => cancelCanvasFileDrop?.()}
@@ -8452,14 +8477,34 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
       <Show when={gestureRefusal()} keyed>
         {(refusal) => (
-          <div
-            class="gesture-refusal-toast"
+          <ProductRefusal
             data-testid="gesture-refusal-toast"
             data-refusal-id={refusal.id}
-            data-frozen={refusal.diagnostic.code === 'Frozen' ? '' : undefined}
-            data-wire={refusal.input === undefined ? undefined : ''}
+            compact={refusal.diagnostic.code === 'Frozen'}
+            balanced={refusal.input !== undefined}
             role={refusal.diagnostic.code === 'Frozen' ? 'status' : 'alert'}
             aria-description={refusal.diagnostic.accessibleDescription}
+            messageMaxHeight={refusal.contentMaxHeight}
+            onDismiss={() => dismissRefusal(true)}
+            action={refusal.read === undefined ? undefined : <Show when={refusal.read}>{(read) => <ProductButton size="compact" ref={(element) => { readerAction = element }}
+              onPointerDown={(event) => {
+                // Keep menu focus until click decides whether to toggle it closed.
+                if (readerMenu() !== undefined) event.preventDefault()
+              }}
+              onClick={(event) => {
+                if (!read().valid()) { dismissRefusal(); return }
+                const choices = read().choices
+                if (choices.length === 1) { void read().commit(choices[0]!.invocation); return }
+                if (readerMenu() !== undefined) { closeReaderMenu(); return }
+                const anchor = event.currentTarget.getBoundingClientRect()
+                const canvas = canvasEl.getBoundingClientRect()
+                setReaderMenu({ x: anchor.left - canvas.left, y: anchor.bottom - canvas.top + semanticDesignTokens.space[4], worldX: 0, worldY: 0,
+                  groups: [{ group: 'record-fields', items: choices.map((choice, index): MenuActionItem => ({
+                    id: `record-field-${index}`, label: choice.label, action: { kind: 'command', invocation: choice.invocation },
+                  })) }],
+                })
+              }}
+            >{message('canvas.record.readField')}</ProductButton>}</Show>}
             style={{ left: `${refusal.x}px`, top: `${refusal.y}px`, 'max-height': `${refusal.maxHeight}px` }}
             ref={(element) => {
               refusalElement = element
@@ -8503,38 +8548,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               onCleanup(() => window.removeEventListener('resize', place))
             }}
           >
-            <span style={{ 'max-height': `${refusal.contentMaxHeight}px` }}>
-              <Show when={refusal.diagnostic.code === 'Frozen'} fallback={refusal.diagnostic.message}>
-                <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
-              </Show>
-            </span>
-            <Show when={refusal.read}>{(read) => <ProductButton size="compact" ref={(element) => { readerAction = element }}
-              onPointerDown={(event) => {
-                // Keep menu focus until click decides whether to toggle it closed.
-                if (readerMenu() !== undefined) event.preventDefault()
-              }}
-              onClick={(event) => {
-                if (!read().valid()) { dismissRefusal(); return }
-                const choices = read().choices
-                if (choices.length === 1) { void read().commit(choices[0]!.invocation); return }
-                if (readerMenu() !== undefined) { closeReaderMenu(); return }
-                const anchor = event.currentTarget.getBoundingClientRect()
-                const canvas = canvasEl.getBoundingClientRect()
-                setReaderMenu({ x: anchor.left - canvas.left, y: anchor.bottom - canvas.top + semanticDesignTokens.space[4], worldX: 0, worldY: 0,
-                  groups: [{ group: 'record-fields', items: choices.map((choice, index): MenuActionItem => ({
-                    id: `record-field-${index}`, label: choice.label, action: { kind: 'command', invocation: choice.invocation },
-                  })) }],
-                })
-              }}
-            >{message('canvas.record.readField')}</ProductButton>}</Show>
-            <ProductButton variant="ghost" size="compact"
-              type="button"
-              aria-label="Dismiss refusal message"
-              onClick={() => dismissRefusal(true)}
-            >
-              <Icon icon={X} />
-            </ProductButton>
-          </div>
+            <Show when={refusal.diagnostic.code === 'Frozen'} fallback={refusal.diagnostic.message}>
+              <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
+            </Show>
+          </ProductRefusal>
         )}
       </Show>
       <Show when={readerMenu()} keyed>{(menu) => <ContextMenu menu={menu}
@@ -9091,8 +9108,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <UploadDestination connection={choice.backend.connection} machine={choice.backend.label} multipleMachines={backends().length > 1}
             value={canvasDestination()} onChange={setCanvasDestination} />
           <ProductActionFooter>
-            <ProductButton type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
-            <ProductButton type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
+            <ProductButton icon={X} type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
+            <ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
           </ProductActionFooter>
         </div>
       </ModalSurface>}</Show>
@@ -9110,9 +9127,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             <div class="embedded-file-drop-choice">
               <p id="embedded-drop-description">This PNG contains a Comfy workflow. Choose one action; nothing runs automatically.</p>
               <ProductActionFooter>
-                <ProductButton type="button" variant="primary" autofocus onClick={choice.loadImage}>Load image</ProductButton>
-                <ProductButton type="button" onClick={choice.openWorkflow}>Open embedded workflow</ProductButton>
-                <ProductButton type="button" onClick={choice.cancel}>Cancel</ProductButton>
+                <ProductButton icon={Images} type="button" variant="primary" autofocus onClick={choice.loadImage}>Load image</ProductButton>
+                <ProductButton icon={Workflow} type="button" onClick={choice.openWorkflow}>Open embedded workflow</ProductButton>
+                <ProductButton icon={X} type="button" onClick={choice.cancel}>Cancel</ProductButton>
               </ProductActionFooter>
             </div>
           </ModalSurface>
@@ -9197,7 +9214,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             <Show when={missingModelAmount()}>{(amount) => <span class="frozen-sync">{amount()}</span>}</Show>
           </span>
           <span class="canvas-chrome-divider" aria-hidden="true" />
-          <ProductButton variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+          <ProductButton icon={Download} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
             onClick={() => {
               const tab = activeTab()
               if (!tab) return
@@ -9218,7 +9235,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <span class="frozen-label">{message('frozen.label')}</span>
             </span>
             <span class="canvas-chrome-divider" aria-hidden="true" />
-            <ProductButton variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+            <ProductButton icon={CopyPlus} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
               data-testid="frozen-open-copy"
               onClick={() => { void props.app.duplicateTab(tab().id, true) }}
             >{message('frozen.openCopy')}</ProductButton>
@@ -9248,13 +9265,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               </Show>
             </span>
             <span class="canvas-chrome-divider" aria-hidden="true" />
-            <ProductButton variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+            <ProductButton icon={CopyPlus} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
               data-testid="frozen-open-copy"
               onClick={() => { void props.app.duplicateTab(f().tab.id, true) }}
             >{message('frozen.openCopy')}</ProductButton>
             <Show when={f().live}>
               {(live) => (
-                <ProductButton variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+                <ProductButton icon={ArrowDownToLine} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
                   data-testid="frozen-go-live"
                   onClick={() => props.app.activeTabId.set(live().id)}
                 >
@@ -9267,36 +9284,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
 
       <Show when={stack().length > 1}>
-        <nav class="breadcrumb" data-testid="graph-breadcrumb" ref={(breadcrumb) => {
-          onMount(() => {
-            const stage = breadcrumb.closest<HTMLElement>('.canvas-stage')!
-            const measure = (): void => {
-              stage.style.setProperty('--canvas-breadcrumb-height', `${breadcrumb.offsetHeight}px`)
-            }
-            const observer = new ResizeObserver(measure)
-            observer.observe(breadcrumb)
-            measure()
-            onCleanup(() => {
-              observer.disconnect()
-              stage.style.removeProperty('--canvas-breadcrumb-height')
-            })
-          })
-        }}>
-          <Index each={stack()}>
-            {(graphId, i) => (
-              <ProductButton variant="ghost" size="compact"
-                class="crumb"
-                disabled={i === stack().length - 1}
-                onClick={() => {
-                  const tab = activeTab()
-                  if (tab) truncateGraphStack(tab, i + 1)
-                }}
-              >
-                {breadcrumbName(graphId())}
-              </ProductButton>
-            )}
-          </Index>
-        </nav>
+        <CanvasGraphPath levels={stack().map(breadcrumbName)} onNavigate={(depth) => {
+          const tab = activeTab()
+          if (tab) truncateGraphStack(tab, depth)
+        }} />
       </Show>
 
       <Show when={palette()}>
@@ -9338,12 +9329,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <div class="link-menu-layer" data-testid="link-double-click-backdrop" tabIndex={-1} onPointerDown={(event) => { if (event.target === event.currentTarget && performance.now() - linkMenuOpenedAt > LINK_MENU_DISMISS_GRACE_MS) setLinkDoubleClickMenu(undefined) }} onKeyDown={(event) => { if (event.key === 'Escape') setLinkDoubleClickMenu(undefined) }} ref={(element) => queueMicrotask(() => element.focus())}>
             <div class="link-double-click-menu" data-testid="link-double-click-menu" style={{ left: `${linkMenu.x}px`, top: `${linkMenu.y}px` }}>
               <div class="link-menu-heading">{wireDescription(linkMenu.context, (registry() ?? keptRegistry())?.typeDisplayNames)}</div>
-              <ProductButton variant="ghost" size="compact" type="button" onClick={() => {
+              <ProductButton icon={Plus} variant="ghost" size="compact" type="button" onClick={() => {
                 const tab = activeTab()
                 setLinkDoubleClickMenu(undefined)
                 if (tab) props.app.dispatchTo(tab, { command: 'reroute.insert', params: { graphId: currentGraphId(tab), linkId: linkMenu.context.linkId, position: linkMenu.context.position } })
               }}>Add reroute</ProductButton>
-              <ProductButton variant="ghost" size="compact" type="button" onClick={() => {
+              <ProductButton icon={Plus} variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)
                 openSplicePalette(linkMenu.context)
               }}>Insert node...</ProductButton>
@@ -9529,8 +9520,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <Show when={groupPrompt()} keyed>
         {(p) => (
           <NamePrompt
-            x={p.x}
-            y={p.y}
+            x={p.x * editorViewport().scale + editorViewport().x}
+            y={p.y * editorViewport().scale + editorViewport().y}
+            title={{ ...p.title, scale: editorViewport().scale }}
             testid="group-prompt"
             placeholder="Group title..."
             initial={p.initial}
@@ -9543,8 +9535,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <Show when={nodePrompt()} keyed>
         {(p) => (
           <NamePrompt
-            x={p.x}
-            y={p.y}
+            x={p.x * editorViewport().scale + editorViewport().x}
+            y={p.y * editorViewport().scale + editorViewport().y}
+            title={{ ...p.title, scale: editorViewport().scale }}
             testid="node-prompt"
             placeholder="Node title..."
             initial={p.initial}

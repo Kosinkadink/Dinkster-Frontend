@@ -1,4 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Users from 'lucide-solid/icons/users'
 import type { CollabSessionDescriptor, SharedSessionStatus } from '@dinkster/core'
 import type { AppState, CollabTabState, Tab } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
@@ -518,6 +520,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         <span class="collab-eyebrow">Available now</span>
         <ProductPanelHeader headingId="collab-join-heading" title="Shared sessions" actions={
           <ProductButton
+            icon={RotateCw}
+            labels={['Refreshing...', 'Refresh']}
             type="button"
             data-testid="collab-refresh"
             data-action-state={isPending('refresh') ? 'pending' : 'idle'}
@@ -526,7 +530,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
             disabled={backend() === undefined}
             onClick={() => void refresh()}
           >
-            <Show when={isPending('refresh')}><span class="collab-spinner" aria-hidden="true" /></Show>
             {isPending('refresh') ? 'Refreshing...' : 'Refresh'}
           </ProductButton>
         } />
@@ -557,6 +560,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                         : session.documentId}
                       secondary={<>{session.documentKind === 'board' ? 'Board - ' : ''}<code>{session.sessionId}</code> - Revision {session.revision}</>}
                       actions={<ProductButton
+                        icon={Users}
+                        labels={['Joining...', 'Join session']}
                         type="button"
                         variant="primary"
                         data-testid="collab-join"
@@ -565,7 +570,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                         aria-disabled={isPending(key)}
                         onClick={() => join(session.sessionId, session.documentKind === 'board')}
                       >
-                        <Show when={isPending(key)}><span class="collab-spinner" aria-hidden="true" /></Show>
                         {isPending(key) ? 'Joining...' : 'Join session'}
                       </ProductButton>}
                     />

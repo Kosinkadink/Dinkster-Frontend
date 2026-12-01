@@ -36,6 +36,17 @@
   padding: 6px 8px;
   outline: none;
 }
+.net-prompt.canvas-title-prompt {
+  box-sizing: border-box;
+  transform-origin: top left;
+}
+.canvas-title-prompt input {
+  display: block;
+  height: calc(var(--title-height) - 2px);
+  padding: 0;
+  font-size: var(--dinkster-canvas-title-size);
+  font-weight: var(--dinkster-canvas-title-weight);
+}
 
 .link-double-click-menu {
   position: fixed;

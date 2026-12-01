@@ -149,7 +149,7 @@ export function ProjectImportDialog(props: {
                   <Show when={refused().has(record.id)}><span class="project-import-error" role="alert">{message('projectImport.copyFailed')}</span></Show>
                 </>}
                 action={<Show when={!added().has(record.id)} fallback={<span class="project-import-added"><ProductIcon icon={Check} />{message('projectImport.added')}</span>}>
-                  <ProductButton intent="add" pending={pending().has(record.id)} disabled={pending().has(record.id)} onClick={() => void add(record)}>{message('projectImport.add')}</ProductButton>
+                  <ProductButton icon={props.kind.icon} intent="add" pending={pending().has(record.id)} disabled={pending().has(record.id)} onClick={() => void add(record)}>{message('projectImport.add')}</ProductButton>
                 </Show>} />}</For>
             </ProductList>
           </Show>

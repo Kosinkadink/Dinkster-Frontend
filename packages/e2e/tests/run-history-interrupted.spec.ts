@@ -269,10 +269,10 @@ test('unseen stored image/video rows show thumbnails without loading jobs, absen
     })
     return route.fulfill({ status: 404 })
   })
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const owner = app.addBackend('/thumbnail-owner', 'Thumbnail owner', false, 'dinkster')!
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     app.setTabTarget(tab.id, owner.id)
   })
   await chooseRunScope(page, 'all')

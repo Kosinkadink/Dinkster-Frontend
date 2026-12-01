@@ -105,10 +105,12 @@ test('floating node previews stay whole and return to the results after a shorte
   const preview = search.getByTestId('search-preview')
   await field(search).fill('Gradient Image')
   await field(search).focus()
+  await search.evaluate((element) => element.scrollIntoView({ block: 'start' }))
   await expect(preview.locator('canvas[data-ready]')).toBeVisible()
   const textSize = await preview.getByRole('heading').evaluate((element) => getComputedStyle(element).fontSize)
   const originalDrawing = (await preview.locator('canvas').boundingBox())!.height
   await page.setViewportSize({ width: 1600, height: 300 })
+  await search.evaluate((element) => element.scrollIntoView({ block: 'start' }))
   await expect(preview).toHaveAttribute('data-fits', 'true')
   await expect.poll(() => preview.evaluate((element) => {
     const box = element.getBoundingClientRect()

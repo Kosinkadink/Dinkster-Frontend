@@ -1,6 +1,6 @@
 import { For, Index, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
-import { Plus } from 'lucide-solid'
-import { ProductButton, ProductFieldError, ProductIconButton, ProductTextButton } from './controls.js'
+import { Plus, X } from 'lucide-solid'
+import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton, ProductTextButton } from './controls.js'
 import { ProductContextMenu, type ProductMenu } from './menu.js'
 import { ProductSearch, ProductSearchText } from './search.js'
 import { ProductShortcut } from './shortcut.js'
@@ -18,7 +18,7 @@ export function ProductShortcutCapture(props: Omit<ComponentProps<typeof Product
   return <ProductButton {...button} data-shortcut-capture data-recording={local.recording}>
     <Show when={local.recording} fallback={<Show when={local.keys && local.keys.length > 0} fallback={<span class="dinkster-setting-none">{local.noneLabel}</span>}><ProductShortcut keys={local.keys!} size="settings" /></Show>}>
       <Show when={local.pendingKeys && local.pendingKeys.length > 0} fallback={<span>{local.recordingLabel}</span>}><ProductShortcut keys={local.pendingKeys!} size="settings" /></Show>
-      <span class="dinkster-setting-cancel">{local.cancelLabel}</span>
+      <span class="dinkster-setting-cancel"><ProductIcon icon={X} />{local.cancelLabel}</span>
     </Show>
   </ProductButton>
 }

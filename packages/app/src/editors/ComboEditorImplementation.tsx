@@ -1,6 +1,7 @@
 import type { Json, WidgetSpec } from '@dinkster/core'
 import { isComboValue } from '@dinkster/core'
 import Check from 'lucide-solid/icons/check'
+import { CircleX, Pencil, RotateCw } from 'lucide-solid'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Folder from 'lucide-solid/icons/folder'
@@ -259,11 +260,11 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
     </div>
     <Show when={!refreshing() && (spec.remote?.refreshButton === true || retryRemote() || (ed.target.kind === 'local' && ed.target.list?.retry !== undefined))}>
       <ProductActionFooter>
-        <Show when={ed.target.kind === 'local' ? ed.target.list?.retry : undefined}>{(retry) => <ProductButton size="compact" data-testid="combo-try-again" onMouseDown={(event) => event.preventDefault()} onClick={() => { retry()(); props.close() }}>{message('common.tryAgain')}</ProductButton>}</Show>
-        <Show when={spec.remote?.refreshButton === true || retryRemote()}><ProductButton size="compact" disabled={refreshing()} data-testid={multi ? 'multi-combo-refresh' : 'remote-refresh'} onMouseDown={(event) => event.preventDefault()} onClick={() => load(true)}>{message(retryRemote() ? 'common.tryAgain' : 'choiceList.refresh')}</ProductButton></Show>
+        <Show when={ed.target.kind === 'local' ? ed.target.list?.retry : undefined}>{(retry) => <ProductButton icon={RotateCw} size="compact" data-testid="combo-try-again" onMouseDown={(event) => event.preventDefault()} onClick={() => { retry()(); props.close() }}>{message('common.tryAgain')}</ProductButton>}</Show>
+        <Show when={spec.remote?.refreshButton === true || retryRemote()}><ProductButton icon={RotateCw} labels={[message('common.tryAgain'), message('choiceList.refresh')]} size="compact" disabled={refreshing()} data-testid={multi ? 'multi-combo-refresh' : 'remote-refresh'} onMouseDown={(event) => event.preventDefault()} onClick={() => load(true)}>{message(retryRemote() ? 'common.tryAgain' : 'choiceList.refresh')}</ProductButton></Show>
       </ProductActionFooter>
     </Show>
-    <Show when={editable}><ProductActionFooter><ProductButton onClick={() => setAuthoring(true)}>{message('choiceList.edit')}</ProductButton></ProductActionFooter></Show>
-    <Show when={multi}><ProductActionFooter><ProductButton data-testid="multi-combo-cancel" onClick={props.close}><Icon icon={X} />{message('choiceList.cancel')}</ProductButton><ProductButton data-testid="multi-combo-clear" onClick={() => mutateValues(() => [])}>{message('choiceList.clear')}</ProductButton><ProductButton variant="primary" data-testid="multi-combo-apply" onClick={() => props.commitValue(values())}><Icon icon={Check} />{message('choiceList.apply')}</ProductButton></ProductActionFooter></Show>
+    <Show when={editable}><ProductActionFooter><ProductButton icon={Pencil} onClick={() => setAuthoring(true)}>{message('choiceList.edit')}</ProductButton></ProductActionFooter></Show>
+    <Show when={multi}><ProductActionFooter><ProductButton data-testid="multi-combo-cancel" onClick={props.close}><Icon icon={X} />{message('choiceList.cancel')}</ProductButton><ProductButton icon={CircleX} data-testid="multi-combo-clear" onClick={() => mutateValues(() => [])}>{message('choiceList.clear')}</ProductButton><ProductButton variant="primary" data-testid="multi-combo-apply" onClick={() => props.commitValue(values())}><Icon icon={Check} />{message('choiceList.apply')}</ProductButton></ProductActionFooter></Show>
   </div></Show>
 }

@@ -7,6 +7,8 @@
  * Controls that own Escape handle it before the body fallback.
  */
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import FolderOpen from 'lucide-solid/icons/folder-open'
 import { activeLocale, type MessageParams } from '@dinkster/core'
 import type { DinksterConnection, PackSettings } from '@dinkster/client'
 import type { AppCommand, CommandRegistry, KeybindingRegistry, SettingDefinition, SettingsRegistry } from './settings.js'
@@ -24,6 +26,7 @@ import { AgentPermissionsPanel, readAgentPermissions } from './AgentPermissionsP
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
+import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
 
 export interface PackSettingsClient extends Pick<DinksterConnection, 'principalGeneration'> {
   fetchPackSettings(packId: string): Promise<PackSettings>
@@ -70,9 +73,19 @@ function PackSettingsPage(props: {
   })
   createEffect(() => { const owner = load(); void owner.page.load(owner.read) })
   return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
-    {(packs) => <div class="dinkster-stack"><For each={packs}>{(pack) => <ProductSettingsSection title={pack.displayName}>
-      <PackSettingsPanel load={pack} onCopyId={props.onCopyId} />
-    </ProductSettingsSection>}</For></div>}
+    {(packs) => {
+      const firstParty = () => packs.filter((pack) => isDinksterPack(pack.id))
+      const others = () => packs.filter((pack) => !isDinksterPack(pack.id))
+      const section = (pack: typeof packs[number]) => <ProductSettingsSection title={packDisplayName(pack.id, pack.displayName)}>
+        <PackSettingsPanel load={pack} onCopyId={props.onCopyId} />
+      </ProductSettingsSection>
+      return <div class="dinkster-stack">
+        <Show when={firstParty().length > 0}><DinksterPackGroup count={firstParty().length} open={others().length === 0}>
+          <For each={firstParty()}>{section}</For>
+        </DinksterPackGroup></Show>
+        <For each={others()}>{section}</For>
+      </div>
+    }}
   </ProductPageLoad>
 }
 
@@ -590,11 +603,11 @@ export function SettingsDialog(props: {
         search={{ autofocus: props.autofocusSearch === true, label: message('settingsDialog.search.label'), placeholder: message('settingsDialog.search.placeholder'), get query() { return query() }, onQuery: (next) => { setQuery(next); setCurrent(''); setCapture(undefined) }, get groups() { return searchGroups() }, get current() { return current() }, onCurrent: setCurrent, onActivate: activate, onClose: closeSearch, inputRef: (input) => { searchInput = input }, empty: { title: message('settingsDialog.search.emptyTitle'), detail: message('settingsDialog.search.emptyBody') } }}>
         <For each={sections()}>{(section) => <ProductSettingsSection title={sectionLabel(group(), section)}>
           <For each={visible().filter((d) => location(d).section === section)}>{(d) => settingRow(d)}</For>
-          <Show when={group() === 'general' && section === 'workspace' && props.settings.list().some((d) => layoutIds.has(d.id))}><div class="dinkster-setting-row"><div class="dinkster-setting-copy"><label for="settings-reset-layout">{message('settingsPage.panelLayout')}</label></div><div class="dinkster-setting-control"><ProductButton id="settings-reset-layout" onClick={() => { for (const d of props.settings.list()) if (layoutIds.has(d.id)) props.settings.reset(d.id) }}>{message('settingsPage.resetLayout')}</ProductButton></div></div></Show>
+          <Show when={group() === 'general' && section === 'workspace' && props.settings.list().some((d) => layoutIds.has(d.id))}><div class="dinkster-setting-row"><div class="dinkster-setting-copy"><label for="settings-reset-layout">{message('settingsPage.panelLayout')}</label></div><div class="dinkster-setting-control"><ProductButton icon={RotateCcw} id="settings-reset-layout" onClick={() => { for (const d of props.settings.list()) if (layoutIds.has(d.id)) props.settings.reset(d.id) }}>{message('settingsPage.resetLayout')}</ProductButton></div></div></Show>
         </ProductSettingsSection>}</For>
         <Show when={group() === 'shortcuts'}><For each={shortcutGroups()}>{(area) => <ProductSettingsSection title={sectionLabel('shortcuts', area.id)}><For each={area.commands}>{(command) => keybindingRow(command)}</For></ProductSettingsSection>}</For></Show>
         <Show when={group() === 'storage'}>
-          <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductTextButton label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} /></p></Show>
+          <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductTextButton icon={FolderOpen} label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} /></p></Show>
           <Show when={props.storageConnection} keyed>{(connection) => <LibraryStorageSettings connection={connection} onCopyId={(id) => { void copyId(id) }} />}</Show>
         </Show>
         <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={(id) => { void copyId(id) }} />}</Show>

@@ -98,10 +98,26 @@ import Archive from 'lucide/dist/esm/icons/archive.mjs'
 import Unplug from 'lucide/dist/esm/icons/unplug.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Repeat from 'lucide/dist/esm/icons/repeat.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Workflow from 'lucide/dist/esm/icons/workflow.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import DraftingCompass from 'lucide/dist/esm/icons/drafting-compass.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Type from 'lucide/dist/esm/icons/type.mjs'
+import type { BoardItemKind } from '@dinkster/core'
 import type { ToolboxButton } from './toolbox.js'
 import { canvasPaintTokens } from './tokens.js'
 
 export type IconNode = readonly (readonly [string, Readonly<Record<string, string>>])[]
+
+export const BOARD_MINIMAP_ICONS: Record<Exclude<BoardItemKind, 'section'>, IconNode> = {
+  workflow: Workflow,
+  blueprint: DraftingCompass,
+  picture: Image,
+  video: Film,
+  sound: AudioLines,
+  note: Type,
+}
 
 /**
  * The subgraph icon in Lucide's 24-unit element form, so DOM menus draw the
@@ -250,7 +266,7 @@ export function paintSeedModeIcon(
 }
 
 /** Paint Lucide's 24px SVG node data, `size` pixels square at (x, y). */
-export function paintIconNodes(ctx: CanvasRenderingContext2D, nodes: IconNode, x: number, y: number, size: number, color: string): void {
+export function paintIconNodes(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, nodes: IconNode, x: number, y: number, size: number, color: string): void {
   const scale = size / canvasPaintTokens.icon.viewBoxSize
   ctx.save()
   ctx.translate(x, y)

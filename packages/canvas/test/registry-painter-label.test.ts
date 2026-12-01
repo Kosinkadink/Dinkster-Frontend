@@ -715,13 +715,13 @@ describe('registry painter label/value split', () => {
       kind: (type) => type === 'CURVE' ? curveKind : undefined,
       viewsFor: (type) => type === 'CURVE' ? [curveView] : [],
     })
-    const draw = (unfolded: boolean) => {
+    const draw = (unfolded: boolean, labelHidden = false) => {
       const painted = fakeCtx()
       painter({ ctx: painted.ctx, row: { ...rowWith(null), label: 'Curve', viewId: 'core.curve',
         height: unfolded ? 24 : 48, rows: unfolded ? 1 : 2, ...(unfolded ? { unfolded: true as const } : {}),
         spec: { widgetType: 'CURVE', options: {} } },
       value: { points: [] }, x: 37, y: 61, width, rowHeight: 24, connected: false,
-      tokens: { ...defaultTokens, widgetRowLook: 'raised-editors' } })
+      tokens: { ...defaultTokens, widgetRowLook: 'raised-editors' }, labelHidden })
       return painted
     }
     const folded = draw(false)
@@ -738,6 +738,14 @@ describe('registry painter label/value split', () => {
     expect(interpolation.x).toBe(name.x)
     expect(interpolation.y).toBeGreaterThan(name.y)
     expect(interpolation.x + interpolation.text.length * 6).toBeLessThan(picture.x)
+    const headed = draw(false, true)
+    expect(headed.texts).not.toContain('Curve')
+    const join = headed.textCalls.find((call) => call.align === 'left' && call.fill === defaultTokens.colors.valueMark)!
+    expect(join.text).not.toBe('')
+    expect('Monotone cubic'.startsWith(join.text.replace(/\.\.\.$/, ''))).toBe(true)
+    expect([join.x, join.y]).toEqual([name.x, name.y])
+    expect(headed.textCalls.find((call) => call.text === '3 points')!.x).toBe(count.x)
+    expect(headed.fills.find((fill) => fill.width === fill.height && fill.width > 16)).toEqual(picture)
   })
 
   it('measures a custom BOOLEAN label from the text the view paints', () => {

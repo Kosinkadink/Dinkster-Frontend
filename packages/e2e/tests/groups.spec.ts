@@ -252,16 +252,30 @@ test('group body falls through: plain drag pans the canvas, Ctrl+drag marquees, 
   expect(await revision(page)).toBe(before) // nothing committed
 })
 
-test('rename via the group menu prompt', async ({ page }) => {
+test('group rename covers the title across zoom levels; Enter commits and Escape cancels', async ({ page }) => {
   const id = await groupAroundN0(page)
-  const header = await groupPoint(page, id, 'header')
-  await page.mouse.click(...xy(header), { button: 'right' })
-  await menuItem(page, 'core.group.rename').click()
-
   const input = page.getByTestId('group-prompt-input')
-  await expect(input).toBeVisible()
-  await input.fill('Loaders')
-  await input.press('Enter')
+  const bounds = (await groupsInDoc(page))[id]!.bounds
+  for (const scale of [1, 0.5, 2]) {
+    await page.evaluate((scale) => {
+      window.__dinksterTest!.renderer!.setViewport({ x: 37, y: 29, scale })
+    }, scale)
+    const header = await groupPoint(page, id, 'header')
+    await page.mouse.click(...xy(header), { button: 'right' })
+    await menuItem(page, 'core.group.rename').click()
+    await expect(input).toBeVisible()
+    const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
+    const box = (await page.getByTestId('group-prompt').boundingBox())!
+    // The title starts 10 world pixels into the band, independent of the pointer.
+    expect(box.x).toBeCloseTo(canvas.x + 37 + (bounds.x + 10) * scale, 1)
+    expect(box.y).toBeCloseTo(canvas.y + 29 + (bounds.y + (26 - 13 * 1.4) / 2) * scale, 1)
+    expect(box.width).toBeCloseTo((bounds.width - 20) * Math.max(1, scale), 1)
+    expect(box.height).toBeCloseTo(13 * 1.4 * Math.max(1, scale), 1)
+    await input.fill(scale === 1 ? 'Loaders' : 'Cancelled name')
+    await input.press(scale === 1 ? 'Enter' : 'Escape')
+    await expect(input).toHaveCount(0)
+    expect((await groupsInDoc(page))[id]!.title).toBe('Loaders')
+  }
 
   expect((await groupsInDoc(page))[id]!.title).toBe('Loaders')
 })

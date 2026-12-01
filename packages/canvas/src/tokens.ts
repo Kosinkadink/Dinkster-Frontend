@@ -460,6 +460,7 @@ export const canvasPaintTokens = {
     multilineLeadingNumerator: 4,
     multilineLeadingDenominator: 3,
     semiboldWeight: 600,
+    titleEditorLeading: 1.4,
     /** Noto Sans capital height in ems; a pin's name centers its capitals on the pin. */
     capHeight: 0.714,
     smallMinSize: 9,
@@ -707,6 +708,8 @@ export const canvasPaintTokens = {
     titleInset: 2,
     titleHeight: 1.4,
     titleWidthRatio: 0.55,
+    iconSize: 12,
+    iconPadding: 3,
     /** Groups: a faint fill and a thin outline in the group's color. */
     groupRadius: 2.5,
     groupStroke: 0.75,

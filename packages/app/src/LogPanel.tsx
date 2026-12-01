@@ -27,8 +27,8 @@ export function LogPanel(props: ExecutionLogPanelProps & {
           ariaLabel={message('log.field.scope')}
           selectedId={scope()}
           options={[
-            { id: 'run', label: message('log.scope.run'), value: 'run' },
             { id: 'app', label: message('log.scope.app'), value: 'app' },
+            { id: 'run', label: message('log.scope.run'), value: 'run' },
           ]}
           onSelect={(option) => setScope(option.value)}
         />

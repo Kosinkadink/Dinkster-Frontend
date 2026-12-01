@@ -1,4 +1,4 @@
-import { decodeSearchHostAction, nodeSearchFields, rankSearch, scoreMatch, searchVisibilityOf, sha256Hex, t, type NodeSchema, type PackInfo, type SearchAction, type SearchProvider, type SearchResult } from '@dinkster/core'
+import { createNodeSearch, decodeSearchHostAction, nodeSearchFields, scoreMatch, searchVisibilityOf, sha256Hex, t, type NodeSchema, type PackInfo, type SearchAction, type SearchProvider, type SearchResult } from '@dinkster/core'
 import { LIBRARY_SCOPE, WORKFLOW_LABEL, type AppState } from './app-state.js'
 import { RemoteNodeCatalog, type CatalogNode } from './node-catalog.js'
 import { activeProjectId } from './projects.js'
@@ -42,6 +42,9 @@ export function recordSearchRecent(settings: SettingsRegistry, key: string): voi
 }
 
 export function registerCoreSearchProviders(app: AppState): readonly (() => void)[] {
+  let indexedSchemas: readonly NodeSchema[] = []
+  let indexedPacks: ReadonlyMap<string, PackInfo> | undefined
+  let nodeSearch = createNodeSearch<NodeSchema>([], nodeSearchFields, (schema) => schema.displayName)
   const providers: SearchProvider[] = [
     { id: 'core.commands', label: 'Commands', prefix: '>', priority: 40, query: (q) => app.commands.list().flatMap((command) => {
       const match = result(q, command.id, command.label, app.keybindings.combo(command.id), { kind: 'host', action: 'command.run', params: { id: command.id } })
@@ -60,12 +63,23 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
       const schemas = [...(registry?.schemas.values() ?? []), ...[...externalByType.values()].map((entry) => entry.schema)].filter((schema) => searchVisibilityOf(schema) === 'normal')
       const duplicateNames = duplicateNodeNames(schemas)
       const backendId = tab === undefined ? '' : app.backendForTab(tab).id
-      return rankSearch(q, schemas, nodeSearchFields).map((schema) => {
+      if (indexedPacks !== registry?.packs || schemas.length !== indexedSchemas.length ||
+        schemas.some((schema, index) => schema !== indexedSchemas[index])) {
+        indexedSchemas = schemas
+        indexedPacks = registry?.packs
+        nodeSearch = createNodeSearch(schemas, (schema) => {
+          const pack = externalByType.get(schema.type)?.pack.displayName ??
+            (schema.pack === undefined ? undefined : registry?.packs?.get(schema.pack)?.displayName ?? schema.pack)
+          return [...nodeSearchFields(schema), ...(pack === undefined ? [] : [{ text: pack, weight: 1 }])]
+        }, (schema) => schema.displayName)
+      }
+      const matches = nodeSearch(q)
+      return matches.map((schema, index) => {
         const entry = externalByType.get(schema.type)
         return {
         id: schema.type, title: schema.displayName, detail: entry === undefined ? searchPlace(nodeSearchDetail(schema, duplicateNames, registry?.packs))
           : t('search.notInstalled'),
-        score: scoreMatch(q, nodeSearchFields(schema)) ?? 0,
+        score: q.trim() === '' ? 0 : matches.length - index,
         preview: { version: 1 as const, title: schema.displayName, ...(schema.description === undefined ? {} : { description: schema.description }), fields: [{
           label: 'Where',
           value: [searchPlace(schema.category), entry?.pack.displayName ?? (schema.pack === undefined ? undefined : registry?.packs?.get(schema.pack)?.displayName ?? schema.pack)].filter((part) => part !== undefined && part !== '').join(' - '),
@@ -118,6 +132,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
   let unregisterNodes = disposers[nodesAt]!
   disposers[nodesAt] = () => unregisterNodes()
   disposers.push(app.searchCatalog.subscribe(() => {
+    indexedSchemas = []
     const finish = app.searchRegistry.beginBatch()
     unregisterNodes()
     unregisterNodes = app.searchRegistry.register(nodesProvider)

@@ -1,9 +1,12 @@
 import { mkdirSync } from 'node:fs'
-import { expect, appViewTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { tmpdir } from 'node:os'
+import { expect, appViewTest as test, mockProjectPacks, setShellRegion, waitForWorkspaceReady, type Page } from './fixtures.js'
 
-const proofDir = '/tmp/app-view-layout-flow'
-const gridProofDir = '/tmp/app-view-layout-grid'
-const mobileProofDir = '/tmp/app-view-layout-mobile'
+const proofDir = `${tmpdir()}/app-view-layout-flow`
+const gridProofDir = `${tmpdir()}/app-view-layout-grid`
+const mobileProofDir = `${tmpdir()}/app-view-layout-mobile`
+
+test.use({ seedWorkflows: false })
 
 async function registerSchema(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -56,6 +59,7 @@ test.beforeEach(async ({ page }) => {
   mkdirSync(proofDir, { recursive: true })
   mkdirSync(gridProofDir, { recursive: true })
   mkdirSync(mobileProofDir, { recursive: true })
+  await mockProjectPacks(page)
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await registerSchema(page)
@@ -536,6 +540,75 @@ test('removes mobile placements with and without a focused draft', async ({ page
   await expect(page.getByTestId('app-layout-text-input')).toHaveCount(0)
   await expect(page.getByTestId('app-view')).toHaveAttribute('data-app-breakpoint', 'mobile')
   expect(pageErrors).toEqual([])
+})
+
+test('only marks narrow placements during their own active gesture', async ({ page }, testInfo) => {
+  await setShellRegion(page, 'left', false)
+  await setShellRegion(page, 'right', false)
+  await setShellRegion(page, 'bottom', false)
+  await page.setViewportSize({ width: 390, height: 844 })
+  const automatic = page.getByTestId('app-layout-mobile-placement')
+  await expect(automatic).toHaveCount(1)
+  await expect(automatic).toBeVisible()
+  await expect(automatic).not.toHaveAttribute('data-mobile-id')
+  await page.screenshot({ path: testInfo.outputPath('automatic-before-run.png') })
+  await expect(automatic).not.toHaveClass(/dragging|pending/)
+  await expect(automatic).toHaveCSS('opacity', '1')
+
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.reportProblems(app.activeTab()!.id, [{
+      severity: 'error', origin: 'runtime', code: 'runtime.connection', message: 'An unrelated connection failed.',
+    }])
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().length)).toBeGreaterThan(0)
+  await expect(automatic).not.toHaveClass(/dragging|pending/)
+  await expect(automatic).toHaveCSS('opacity', '1')
+  await page.screenshot({ path: testInfo.outputPath('automatic-with-problem.png') })
+
+  await page.setViewportSize({ width: 390, height: 1400 })
+  await enterArrange(page)
+  await page.getByTestId('app-layout-add-text').click()
+  await page.getByTestId('app-layout-text-input').fill('Move this text')
+  await page.getByTestId('app-layout-text-input').blur()
+  const placedId = await automatic.first().getAttribute('data-mobile-id')
+  const placed = page.locator(`[data-mobile-id="${placedId}"]`)
+  await page.getByTestId('app-layout-add-text').click()
+  const other = automatic.filter({ has: page.getByTestId('app-layout-text-input') }).last()
+  await other.getByTestId('app-layout-text-input').fill('Other text')
+  await other.getByTestId('app-layout-text-input').blur()
+  const otherId = await other.getAttribute('data-mobile-id')
+  const targetPlacement = page.locator(`[data-mobile-id="${otherId}"]`)
+  const unplaced = automatic.filter({ has: page.getByTestId('app-view-row') })
+  await expect(placed).not.toHaveClass(/dragging|pending/)
+  await expect(placed).toHaveCSS('opacity', '1')
+  await placed.focus()
+  const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
+  await page.keyboard.down('ArrowDown')
+  await expect(placed).toHaveClass(/pending/)
+  await expect(unplaced).not.toHaveClass(/dragging|pending/)
+  await page.screenshot({ path: testInfo.outputPath('placed-keyboard-move.png') })
+  await page.keyboard.up('ArrowDown')
+  await expect(placed).not.toHaveClass(/dragging|pending/)
+  await expect(automatic.nth(1)).toHaveAttribute('data-mobile-id', placedId!)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision + 1)
+
+  const handle = await placed.getByTestId('app-layout-mobile-drag').boundingBox()
+  const target = await targetPlacement.boundingBox()
+  if (handle === null || target === null) throw new Error('mobile drag geometry unavailable')
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 })
+  await expect(placed).toHaveClass(/dragging/)
+  await expect(placed).toHaveCSS('opacity', '0.55')
+  await expect(unplaced).not.toHaveClass(/dragging|pending/)
+  await expect(unplaced).toHaveCSS('opacity', '1')
+  await page.screenshot({ path: testInfo.outputPath('placed-pointer-drag.png') })
+  await page.mouse.up()
+  await expect(placed).not.toHaveClass(/dragging|pending/)
+  await expect(placed).toHaveCSS('opacity', '1')
+  await expect(automatic.first()).toHaveAttribute('data-mobile-id', placedId!)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision + 2)
 })
 
 test('uses container-width mobile order and supports customize, resize, and reset', async ({ page }) => {

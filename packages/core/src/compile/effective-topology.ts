@@ -376,9 +376,6 @@ function buildEffectiveOccurrenceTopology(
     return { bodyGraph: at.bodyGraph, links: [], projectedParentLinks: [], diagnostics, projectable: [] }
   }
 
-  // Elaborate body nodes from the same occurrence-local state as the drilled view.
-  const dynamicView = occurrenceDynamicView(document, resolver, at.bodyPath)
-
   const suppressions = new Set((topology?.suppressedDeliveries ?? []).map(suppressedDeliveryKey))
   const links: EffectiveLink[] = []
   for (const link of Object.values(at.bodyGraph.links)) {
@@ -483,6 +480,8 @@ function buildEffectiveOccurrenceTopology(
     else drivers.set(key, link)
   }
   if (topology) {
+    // Local endpoint validation needs the same state as the drilled view.
+    const dynamicView = occurrenceDynamicView(document, resolver, at.bodyPath)
     const occupied = new Set([
       ...Object.keys(at.bodyGraph.nodes),
       ...Object.keys(at.bodyGraph.reroutes),

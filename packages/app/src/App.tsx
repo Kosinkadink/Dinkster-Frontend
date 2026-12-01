@@ -17,6 +17,8 @@ import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from 
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
+import Check from 'lucide-solid/icons/check'
+import Trash2 from 'lucide-solid/icons/trash-2'
 import Images from 'lucide-solid/icons/images'
 import Blocks from 'lucide-solid/icons/blocks'
 import Library from 'lucide-solid/icons/library'
@@ -40,6 +42,7 @@ import { CanvasHost, coreOccurrencePlanner } from './CanvasHost.js'
 import { tabPicture } from './tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
 import { ContextMenu } from './ContextMenu.js'
+import { menuFlat } from './menu-target.js'
 import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runAttributionLabel } from './run-attribution.js'
@@ -79,7 +82,7 @@ import { ImportAssetResolutionDialog } from './ImportAssetResolutionDialog.js'
 import { ModalSurface } from './ModalSurface.js'
 import { attachDomTooltips, resolveCanvasTooltip, TooltipController, type DomTooltipTarget } from './tooltips.js'
 import { activateProblem, ProblemsPanel, type ProblemFixActions } from './ProblemsPanel.js'
-import { problemFixIsImmediate, problemFixLabel, problemFixLabels } from './problem-fixes.js'
+import { problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels } from './problem-fixes.js'
 import { useSelectionContext } from './selection-context.js'
 import { RegionIterationInspector } from './RegionIterationInspector.js'
 import { regionIterationInventory } from './region-iteration.js'
@@ -285,6 +288,7 @@ export function DinksterAppMenu(props: {
     }]
   }
   const show = (): void => {
+    if (menuFlat(groups()).length === 0) return
     const rect = button.getBoundingClientRect()
     setAnchor({ x: rect.left, y: rect.bottom + 2 })
     setOpen(true)
@@ -395,10 +399,12 @@ export function App(props: {
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
-  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects'>
+  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName' | 'recovery'>
 }) {
   useFieldFocus()
   const app = props.app
+  const homeRecovery = props.shell?.recovery
+  app.homeRecovery = homeRecovery
   onCleanup(() => app.dispose())
   const browserParams = new URLSearchParams(window.location.search)
   const browserWindowContext: DesktopWindowContext = browserParams.get('dinksterWorkflow')
@@ -483,7 +489,7 @@ export function App(props: {
     const tabId = dom.element?.closest('[data-tab-id]')?.getAttribute('data-tab-id')
     const picture = tabId && dom.element?.hasAttribute('data-tooltip-picture') ? tabPicture(app, tabId) : undefined
     return dom.label || picture ? {
-      lines: dom.label ? [dom.label] : [],
+      lines: dom.label ? picture ? dom.label.split('\n') : [dom.label] : [],
       ...(picture === undefined ? {} : { picture }),
       ...(dom.shortcut ? { shortcut: dom.shortcut } : {}),
       ...(opts.detailed && dom.detail ? { detail: dom.detail } : {}),
@@ -527,6 +533,7 @@ export function App(props: {
   const settingsRequest = useSignal(app.settingsOpenRequest)
   const activeTabId = useSignal(app.activeTabId)
   const dirtyTabs = useSignal(app.dirtyTabs)
+  const documentNameProblems = useSignal(app.documentNameProblems)
   const tabResultClears = useSignal(app.clearedTabResults)
   const collabTabs = useSignal(app.collabTabs)
   const boards = useSignal(app.boards.entries)
@@ -1486,7 +1493,7 @@ export function App(props: {
         ])
       } finally { setRetrying(false) }
     }
-    return <Show when={disconnected() || error()} fallback={props.children}>
+    return <Show when={(!homeRecovery || homeRecovery.state() === 'ready') && (disconnected() || error())} fallback={props.children}>
       <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
         <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
       } />
@@ -1954,6 +1961,7 @@ export function App(props: {
       if (fix === undefined) return undefined
       return {
         label: problemFixLabel(fix, message),
+        icon: problemFixIcon(fix),
         labels: problemFixLabels(fix, message),
         disabled: fix.state === 'storing',
         run: () => {
@@ -1974,6 +1982,7 @@ export function App(props: {
       const storing = fixes.some((fix) => fix.state === 'storing')
       return {
         label: message(storing ? 'problemFix.storing' : 'problemFix.fixAll'),
+        icon: Check,
         labels: [message('problemFix.fixAll'), message('problemFix.storing')],
         disabled: storing,
         run: () => app.problemFixes.apply(tab, fixes, { noWait: true }),
@@ -2169,7 +2178,7 @@ export function App(props: {
   }
   onCleanup(app.frontendDoors.command('workflow.new', {
     get label() { return message('templatesEntry.blank') },
-    run: () => { app.createWorkflow() },
+    run: async () => { await app.createWorkflow() },
   }))
   onCleanup(app.keybindings.register({ command: 'workflow.new', combo: 'Alt+N' }))
   const documentKeys = (command: string): readonly string[] | undefined => {
@@ -2198,8 +2207,8 @@ export function App(props: {
             ? app.openRemoteTemplate(ref.template, entry.title, backend.id, context.tab)
             : app.openTemplate(ref.pack, ref.id, entry.title, backend.id, context.tab)
         }}
-        onBlank={() => {
-          const workflow = app.createWorkflow()
+        onBlank={async () => {
+          const workflow = await app.createWorkflow()
           app.setTabTarget(workflow.id, backend.id)
           context.replaceWithWorkflow(workflow)
         }}
@@ -2282,7 +2291,7 @@ export function App(props: {
           <ProductEmptyState tone="error" testId="workflow-session-recovery"
             title={message('shell.workflow.recovery.failed')}
             hint={message('shell.workflow.recovery.description')}
-            action={<ProductButton variant="primary" loading={recovering()} onClick={() => void recover()}>
+            action={<ProductButton icon={Workflow} variant="primary" loading={recovering()} onClick={() => void recover()}>
               {message('shell.workflow.recovery.action')}
             </ProductButton>} />
         }>
@@ -2304,7 +2313,7 @@ export function App(props: {
       <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
         <div class="template-empty-canvas" data-testid="template-empty-canvas">
           <span>{message('templatesEntry.addNode')}</span>
-          <span>{message('templatesEntry.or')}{' '}<ProductTextButton label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
+          <span>{message('templatesEntry.or')}{' '}<ProductTextButton icon={LayoutTemplate} label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
         </div>
       </Show>
     </div>
@@ -2926,6 +2935,7 @@ export function App(props: {
     observer.observe(trigger, { attributes: true, attributeFilter: ['aria-expanded'] })
   }), { defer: true }))
   const [projectName, setProjectName] = createSolidSignal(props.initialProjectName)
+  createEffect(() => props.shell?.setEditorProjectName(projectName()))
   // The name is read again when a modal closes, since the Projects dialog renames projects.
   createEffect(() => {
     const backend = backends()[0]
@@ -3231,6 +3241,12 @@ export function App(props: {
             onActivate={(event, tab) => activateTab(event, tab.id, p.groupId)}
             onClose={managedContext().kind === 'workflow' ? redockCurrentWindow : closeTab}
             onRename={(tab, title) => app.renameTab(tab.id, title)}
+            renameProblem={(tab) => documentNameProblems().get(tab.id)}
+            clearRenameProblem={(tab) => app.documentNameProblems.update((problems) => {
+              const next = new Map(problems)
+              next.delete(tab.id)
+              return next
+            })}
             canRename={(tab) => {
               const board = boardForTab(tab.id)
               return board ? app.boards.canRename(board.id) : !isPageTab(tab) && ['graph', 'app'].includes(tab.editorKind)
@@ -3338,14 +3354,14 @@ export function App(props: {
             <div class="detached-workspace-state" data-testid="detached-workspace-state">
               <h2>{message('shell.workflow.detached.title')}</h2>
               <p>{message('shell.workflow.detached.description')}</p>
-              <ProductButton variant="primary" type="button" onClick={() => app.createWorkflow()}>{message('shell.workflow.new')}</ProductButton>
+              <ProductButton icon={Workflow} variant="primary" type="button" onClick={() => app.createWorkflow()}>{message('shell.workflow.new')}</ProductButton>
             </div>
           </Show>
           <Show when={managedContext().kind === 'workflow' && !paneActiveTab()}>
             <div class="detached-workspace-state" data-testid="detached-workflow-missing">
               <h2>{message('shell.workflow.unavailable.title')}</h2>
               <p>{message('shell.workflow.unavailable.description')}</p>
-              <ProductButton type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
+              <ProductButton icon={PanelTop} type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
             </div>
           </Show>
           <div class="canvas-stage-toolbar" ref={(toolbar) => {
@@ -3423,9 +3439,9 @@ export function App(props: {
                         url={app.assetUrlForExecution(entry.ref, asset().digest)} mediaType={asset().mediaType} />}</Show>}
                       owner={{ id: tab().id, title: tab().title, lineage: tab().store.doc.lineage }}
                       executions={paneWorkflowExecutions()}
-                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined)}
+                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined || (app.backendForTab(tab()).id === 'local' && homeRecovery !== undefined && homeRecovery.state() !== 'ready'))}
                       blockedReason={(backendsTick(), app.engineOffReason(tab(), message))}
-                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
+                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined && (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready') ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
                           onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
                             ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
@@ -3494,7 +3510,7 @@ export function App(props: {
             </Show>
             <h1>{message('shell.panel.unavailable.title')}</h1>
             <p>{message('shell.panel.unavailable.description')}</p>
-            <ProductButton type="button" data-testid="redock-window" onClick={redockCurrentWindow}>
+            <ProductButton icon={PanelTop} type="button" data-testid="redock-window" onClick={redockCurrentWindow}>
               {message('shell.window.moveToMain')}
             </ProductButton>
           </section>
@@ -3509,7 +3525,7 @@ export function App(props: {
                 {(indicator) => <PanelIndicatorBadge indicator={indicator} />}
               </Show>
             </h1>
-            <ProductButton variant="ghost" size="compact" type="button" class="shell-panel-header-action" data-testid="redock-window" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
+            <ProductButton icon={PanelTop} variant="ghost" size="compact" type="button" class="shell-panel-header-action" data-testid="redock-window" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
           </header>
           <div class="native-panel-window-content">
             {panel.component({
@@ -3532,7 +3548,7 @@ export function App(props: {
             modalId="close-tab"
             testId="close-tab-dialog"
             intent="remove"
-            actionLabel={message('shell.close.discard')}
+            actionIcon={Trash2} actionLabel={message('shell.close.discard')}
             onCancel={() => setPendingClose(undefined)}
             onConfirm={confirmPendingClose}
           />
@@ -3546,7 +3562,7 @@ export function App(props: {
           testId="close-other-tabs-dialog"
           items={pending.filter(isDirty).map((tab) => ({ name: tab.title, outcome: message('shell.close.unsaved') }))}
           intent="remove"
-          actionLabel={message('shell.close.discard')}
+          actionIcon={Trash2} actionLabel={message('shell.close.discard')}
           onCancel={() => setPendingCloseOthers(undefined)}
           onConfirm={confirmCloseOthers}
         />
@@ -3568,7 +3584,11 @@ export function App(props: {
                 onOpen={readProjectList}
                 onSwitch={switchProject}
                 onOpenWindow={openProjectWindow}
-                onAllProjects={() => props.shell ? props.shell.showProjects() : openProjects(false)}
+                onAllProjects={() => {
+                  app.flushPersistTabs(true)
+                  if (props.shell) props.shell.showProjects()
+                  else openProjects(false)
+                }}
                 onNewProject={() => props.shell ? props.shell.showProjects({ newProject: true }) : openProjects(true)}
               />
             )}</Show>
@@ -3668,6 +3688,14 @@ export function App(props: {
         )}
       </Show>
 
+      <Show when={homeRecovery?.state() === 'failed' && !homeRecovery.bannerDismissed()}>
+        <div class="dinkster-root">
+          <ProductErrorBanner onDismiss={() => homeRecovery?.dismissBanner()}
+            action={<ProductTextButton label={message('common.tryAgain')} pending={homeRecovery?.retrying()} onClick={() => { void homeRecovery?.retry() }} />}>
+            {message('shell.status.notAnsweringSentence')}
+          </ProductErrorBanner>
+        </div>
+      </Show>
       <div class="body" ref={bodyElement} onPointerDown={beginPanelDrag}>
         <IconBar
           hidden={!activityBarVisible()}
@@ -3850,6 +3878,7 @@ export function App(props: {
 
       <Show when={!panelDrag()?.started && tabDrag() === undefined ? tooltip() : undefined}>{(tip) => <ShellTooltip tip={tip()} />}</Show>
       <StatusBar app={app} backend={activeBackend} tab={activeTab} problems={problemsIndicator}
+        recovery={homeRecovery}
         setupStatus={setupStatus}
         visible={statusBarVisible} placement={placementStatus}
         context={() => {

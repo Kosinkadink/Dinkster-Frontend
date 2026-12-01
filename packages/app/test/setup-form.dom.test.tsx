@@ -299,13 +299,20 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
 it.each(['projects', 'editor'] as const)('shows only the reviewed build versions in Details on %s', async (surface) => {
   vi.useFakeTimers()
   let missing = false
+  const builds = [
+    { variant: 'linux-nvidia', vendor: 'nvidia', label: 'NVIDIA graphics', torch: '2.14.1+cu132', library: { name: 'CUDA', version: '13.2' } },
+    { variant: 'linux-amd', vendor: 'amd', label: 'AMD graphics', torch: '2.14.0+rocm10.2.0', library: { name: 'ROCm', version: '10.2.0' } },
+    { variant: 'linux-intel', vendor: 'intel', label: 'Intel graphics', torch: '2.14.1+xpu', library: { name: 'Intel oneAPI', version: '2026.1.0' } },
+    { variant: 'linux-cpu', vendor: null, label: 'CPU only', torch: '2.14.0+cpu', library: null },
+  ] as const
   vi.stubGlobal('fetch', async (url: string) => {
-    const cpu = new URL(url, location.href).searchParams.get('variant') === 'linux-cpu'
-    return answer({ plan: { ...plan, variant: cpu ? 'linux-cpu' : plan.variant,
-      buildLabel: cpu ? 'CPU only' : plan.buildLabel, graphicsVendor: cpu ? null : 'nvidia',
-      buildDetails: missing ? null : cpu
-        ? { python: '3.14.1', pytorch: '2.14.0+cpu', cuda: null, dinkster: '0.0.19.dev125' }
-        : { python: '3.13.8', pytorch: '2.14.1+cu132', cuda: '13.2', dinkster: '0.0.19.dev125' },
+    const selected = builds.find((build) => build.variant === new URL(url, location.href).searchParams.get('variant')) ?? builds[0]
+    return answer({ plan: { ...plan, variant: selected.variant, choices: builds.map((build) => ({ ...build, reason: 'Available build.' })),
+      buildLabel: selected.label, graphicsVendor: selected.vendor,
+      buildDetails: missing ? null : {
+        python: selected.vendor ? '3.13.8' : '3.14.1', pytorch: selected.torch,
+        graphicsLibrary: selected.library, dinkster: '0.0.19.dev125',
+      },
     }, activeJob: null })
   })
   dispose = render(() => <SetupForm surface={surface} />, document.body)
@@ -320,12 +327,17 @@ it.each(['projects', 'editor'] as const)('shows only the reviewed build versions
   expect(versions()).toEqual([
     ['Python', '3.13.8'], ['PyTorch', '2.14.1+cu132'], ['CUDA', '13.2'], ['Dinkster', '0.0.19.dev125'],
   ])
-  button('Change build').click()
-  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
-  await vi.advanceTimersByTimeAsync(0)
-  expect(versions()).toEqual([
-    ['Python', '3.14.1'], ['PyTorch', '2.14.0+cpu'], ['Dinkster', '0.0.19.dev125'],
-  ])
+  for (const build of builds.slice(1)) {
+    button('Change build').click()
+    document.querySelector<HTMLElement>(`[role="menuitemcheckbox"][aria-label="${build.label}"]`)!.click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(versions()).toEqual([
+      ['Python', build.vendor ? '3.13.8' : '3.14.1'], ['PyTorch', build.torch],
+      ...(build.library ? [[build.library.name, build.library.version]] : []),
+      ['Dinkster', '0.0.19.dev125'],
+    ])
+    expect(document.querySelector('[aria-label="Build versions"]')?.textContent).not.toContain('Not used')
+  }
   button('Change build').click()
   document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="NVIDIA graphics"]')!.click()
   await vi.advanceTimersByTimeAsync(0)
@@ -504,6 +516,7 @@ it.each(['build', 'no-published-build', 'driver-too-old'] as const)('shows card 
   vi.useFakeTimers()
   const cpu = plan.choices![1]!
   for (const [reported, displayed] of [
+    ['Intel graphics', 'Intel graphics'],
     ['Intel(R) Arc(TM) B570 Graphics', 'Intel Arc B570 Graphics'],
     ['Intel (R) Arc (TM) B570 (C) Graphics', 'Intel Arc B570 Graphics'],
     ['(C) Intel(R)(TM) Arc  B570 Graphics (R)', 'Intel Arc  B570 Graphics'],
@@ -521,7 +534,7 @@ it.each(['build', 'no-published-build', 'driver-too-old'] as const)('shows card 
     vi.stubGlobal('fetch', async () => answer({ plan: current, activeJob: null }))
     dispose = render(() => <SetupForm surface="projects" />, document.body)
     await vi.advanceTimersByTimeAsync(0)
-    if (state === 'build') expect([...document.querySelectorAll('.setup-facts p')].map((node) => node.textContent)).toEqual([displayed])
+    if (state === 'build') expect([...document.querySelectorAll('.setup-facts p')].map((node) => node.textContent)).toEqual(displayed === 'Intel graphics' ? [] : [displayed])
     else expect(document.querySelector('[role="note"]')?.textContent).toContain(state === 'no-published-build'
       ? `${displayed}: no build for Intel graphics on Windows yet.`
       : `${displayed}: needs Intel driver 32.0.101.8801 or newer, has 32.0.101.6257.`)

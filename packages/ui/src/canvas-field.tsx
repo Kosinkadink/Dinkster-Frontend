@@ -276,8 +276,12 @@ export interface CanvasSideFact {
 export type CanvasPanelPlace = 'below' | 'above'
 
 interface CanvasRowFrameProps {
-  /** Width of the row at normal size. */
+  /** Width of the row in screen pixels. */
   rowWidth: number
+  /** Only the editable row magnifies; panels and side parts do not. */
+  rowScale?: number
+  /** Screen-sized panel width, independent of a magnified or clipped row. */
+  panelWidth?: number
   /** Height of a painted row whose focus frame has no content of its own. */
   rowHeight?: number
   /** List headings grow vertically instead of hiding their final words. */
@@ -335,6 +339,7 @@ export function CanvasRowFrame(
   let openingFrame: number | undefined
   const [rowHeight, setRowHeight] = createSignal(0)
   const [panelHeight, setPanelHeight] = createSignal(0)
+  const separatePanel = () => (props.rowScale ?? 1) > 1 && props.panel !== undefined
   const [sideSize, setSideSize] = createSignal<{
     width: number
     height: number
@@ -344,13 +349,18 @@ export function CanvasRowFrame(
   let reported: CanvasSideSize | undefined
   const measure = () => {
     root.style.width = `${props.rowWidth}px`
+    row.style.scale = String(props.rowScale ?? 1)
+    row.style.width = `${props.rowWidth / (props.rowScale ?? 1)}px`
     row.style.height = props.rowHeight === undefined ? '' : `${props.rowHeight}px`
-    setRowHeight(row.offsetHeight)
+    setRowHeight(row.offsetHeight * (props.rowScale ?? 1))
     if (panel) {
+      panel.style.width = `${props.panelWidth ?? props.rowWidth / (props.rowScale ?? 1)}px`
       panel.style.maxHeight =
         props.panelMaxHeight === undefined ? '' : `${props.panelMaxHeight}px`
       setPanelHeight(panel.offsetHeight)
     } else setPanelHeight(0)
+    root.style.height = `${rowHeight() + (props.panelPlace === 'above' ? 0 : panelHeight())}px`
+    if (panel) panel.style.top = props.panelPlace === 'above' ? '' : `${rowHeight()}px`
     if (!side || !props.side) {
       opening = undefined
       setSideSize(undefined)
@@ -378,7 +388,7 @@ export function CanvasRowFrame(
     // A side part beside a panel that reaches past the panel's bottom meets
     // it at an inside corner, which stays square.
     root.dataset.sidePast = String(
-      sideTop + size.height > row.offsetHeight + panelHeight(),
+      sideTop + size.height > rowHeight() + panelHeight(),
     )
     // A side part held to a height reports the height its lines need, so
     // its place is chosen from its whole size.
@@ -398,6 +408,7 @@ export function CanvasRowFrame(
   createEffect(() => {
     void [
       props.rowWidth,
+      props.rowScale,
       props.rowHeight,
       props.place,
       props.sideTop,
@@ -407,6 +418,7 @@ export function CanvasRowFrame(
       props.sideFullWidth,
       props.side,
       props.panel,
+      props.panelWidth,
       props.panelPlace,
       props.panelMaxHeight,
     ]
@@ -415,16 +427,17 @@ export function CanvasRowFrame(
   onMount(() => {
     const observer = new ResizeObserver(measure)
     observer.observe(root)
+    observer.observe(row)
     if (panel) observer.observe(panel)
     onCleanup(() => observer.disconnect())
   })
   onCleanup(() => { if (openingFrame !== undefined) cancelAnimationFrame(openingFrame) })
   const outline = () =>
     canvasFieldOutline(
-      { width: props.rowWidth, height: rowHeight() + panelHeight() },
-      sideSize(),
+      { width: props.rowWidth, height: rowHeight() + (separatePanel() ? 0 : panelHeight()) },
+      separatePanel() ? undefined : sideSize(),
       props.place,
-      props.sideTop ?? 0,
+      (props.sideTop ?? 0) + (separatePanel() ? columnTop() : 0),
       4,
       1,
     )
@@ -474,7 +487,8 @@ export function CanvasRowFrame(
             // Let loaded alternatives measure before fixing the opening width.
             openingFrame = requestAnimationFrame(() => {
               opening = {
-                width: element.offsetWidth,
+                // Keep fractional CSS pixels so locking the width cannot wrap another line.
+                width: element.getBoundingClientRect().width,
                 height: element.scrollHeight + element.offsetHeight - element.clientHeight,
               }
               measure()
@@ -487,7 +501,13 @@ export function CanvasRowFrame(
         </div>
       </Show>
       <svg class="dinkster-canvas-field-outline" aria-hidden="true">
-        <path d={outline()} transform={`translate(0 ${columnTop()})`} />
+        <path d={outline()} transform={`translate(0 ${separatePanel() ? 0 : columnTop()})`} />
+        <Show when={separatePanel()}>
+          <path d={canvasFieldOutline({ width: props.panelWidth ?? props.rowWidth / (props.rowScale ?? 1), height: panelHeight() }, undefined, 'right', 0, 4, 1)}
+            transform={`translate(0 ${props.panelPlace === 'above' ? -panelHeight() : rowHeight()})`} />
+          <Show when={sideSize()}>{(size) => <path d={canvasFieldOutline(size(), undefined, 'right', 0, 4, 1)}
+            transform={`translate(${props.place === 'right' ? props.rowWidth : props.place === 'left' ? -size().width : (props.sideLeft ?? 0)} ${(props.sideTop ?? 0) + columnTop()})`} />}</Show>
+        </Show>
       </svg>
     </div>
   )
@@ -495,8 +515,8 @@ export function CanvasRowFrame(
 
 /**
  * A number, text or seed row edited in place on the canvas, drawn at the
- * row's own size with its side part. The caller positions the element at
- * the row's top left and scales it with the canvas when zoomed in.
+ * row's own size with its screen-sized side part. The caller positions the
+ * element at the row's top left and supplies only the row's magnification.
  */
 export function CanvasRowField(
   props: CanvasRowFrameProps & {
@@ -508,6 +528,8 @@ export function CanvasRowField(
     /** Use a one-row textarea to retain and navigate stored line breaks. */
     textareaRef?: (element: HTMLTextAreaElement) => void
     inputLabel: string
+    inputInvalid?: boolean | undefined
+    inputDescribedBy?: string | undefined
     placeholder?: string
     /** A number gets the minus and plus steppers. */
     onStep?: (direction: -1 | 1, fast: boolean) => void
@@ -526,6 +548,8 @@ export function CanvasRowField(
       type="text"
       value={props.value}
       aria-label={props.inputLabel}
+      aria-invalid={props.inputInvalid || undefined}
+      aria-describedby={props.inputDescribedBy}
       placeholder={props.placeholder}
       autocomplete="off"
       spellcheck={false}
@@ -551,12 +575,14 @@ export function CanvasRowField(
   createEffect(() => {
     if (fill)
       fill.style.width = flat()
-        ? `${Math.max(0, Math.min(1, props.fill ?? 0)) * (props.rowWidth - 2)}px`
+        ? `${Math.max(0, Math.min(1, props.fill ?? 0)) * (props.rowWidth / (props.rowScale ?? 1) - 2)}px`
         : `${Math.max(0, Math.min(1, props.fill ?? 0)) * 100}%`
   })
   return (
     <CanvasRowFrame
       rowWidth={props.rowWidth}
+      {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
+      {...(props.panelWidth === undefined ? {} : { panelWidth: props.panelWidth })}
       {...(props.wrapLabel === undefined ? {} : { wrapLabel: props.wrapLabel })}
       place={props.place}
       {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
@@ -679,6 +705,7 @@ export function CanvasClosedRow(props: {
   value: string
   onOpen: () => void
   onStep?: (direction: -1 | 1, fast: boolean) => void
+  onDrag?: (steps: number) => void
   /**
    * Names minus and plus and makes them reachable by keyboard, for a row
    * outside a node, with optional shortcut chips in the tooltip.
@@ -689,6 +716,7 @@ export function CanvasClosedRow(props: {
   }
   choice?: boolean
 }) {
+  let drag: { x: number; steps: number; moved: boolean } | undefined
   const stepper = (direction: -1 | 1) => {
     const named = () => props.steps?.[direction < 0 ? 'decrease' : 'increase']
     return (
@@ -704,7 +732,7 @@ export function CanvasClosedRow(props: {
     <Show when={props.onStep} fallback={
       <button type="button" class="dinkster-canvas-field-row dinkster-canvas-closed-row" data-steppers="false"
         {...(props.choice === true ? { 'aria-haspopup': 'listbox' as const } : {})} onClick={() => props.onOpen()}>
-        <span class="dinkster-canvas-field-label">{props.label}</span>
+        <span class="dinkster-canvas-field-label" data-tooltip-label={props.label} data-tooltip-visible-label>{props.label}</span>
         <span class="dinkster-canvas-closed-row-value">{props.value}</span>
         <Show when={props.choice === true}>
           <span class="dinkster-canvas-closed-row-chevron"><StepGlyph path={CHEVRON_PATH} /></span>
@@ -714,8 +742,27 @@ export function CanvasClosedRow(props: {
       <div class="dinkster-canvas-field-row dinkster-canvas-closed-row" data-steppers="true">
         {stepper(-1)}
         <button type="button" class="dinkster-canvas-closed-row-open" aria-label={props.label === '' ? props.value : `${props.label}: ${props.value}`}
-          onClick={() => props.onOpen()}>
-          <span class="dinkster-canvas-field-label">{props.label}</span>
+          onPointerDown={(event) => {
+            if (event.button !== 0 || props.onDrag === undefined) return
+            drag = { x: event.clientX, steps: 0, moved: false }
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }}
+          onPointerMove={(event) => {
+            if (drag === undefined) return
+            const steps = Math.trunc((event.clientX - drag.x) / 4)
+            if (steps === drag.steps) return
+            drag.moved = true
+            props.onDrag?.(steps - drag.steps)
+            drag.steps = steps
+          }}
+          onPointerUp={(event) => event.currentTarget.releasePointerCapture?.(event.pointerId)}
+          onPointerCancel={() => { drag = undefined }}
+          onClick={() => {
+            const moved = drag?.moved
+            drag = undefined
+            if (!moved) props.onOpen()
+          }}>
+          <span class="dinkster-canvas-field-label" data-tooltip-label={props.label} data-tooltip-visible-label>{props.label}</span>
           <span class="dinkster-canvas-closed-row-value">{props.value}</span>
         </button>
         {stepper(1)}

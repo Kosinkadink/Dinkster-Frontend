@@ -1,4 +1,6 @@
 import { createEffect, createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
+import Folder from 'lucide-solid/icons/folder'
+import FolderInput from 'lucide-solid/icons/folder-input'
 import { formatByteSize } from '@dinkster/core'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import {
@@ -97,7 +99,7 @@ export function InstallationMove(props: {
     } else setError(message('installations.move.failed'))
   }
   return <><ProductDialog title={message('installations.move.title', { name: props.name })} pending={busy()} onDismiss={props.onDismiss}
-      action={<ProductButton type="submit" form={form} fill="solid">{message('installations.move.apply')}</ProductButton>}>
+      action={<ProductButton icon={FolderInput} type="submit" form={form} fill="solid">{message('installations.move.apply')}</ProductButton>}>
       <Show when={error() ?? props.jobs.error()}>{(problem) => <ProductErrorBanner onDismiss={() => { setError(undefined); props.jobs.dismissError() }}>{problem()}</ProductErrorBanner>}</Show>
       <form id={form} class="dinkster-stack" noValidate onSubmit={(event) => { event.preventDefault(); void apply() }}>
         <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.move.from')}
@@ -106,7 +108,7 @@ export function InstallationMove(props: {
           aside={free() === null ? undefined : message('installations.move.free', { size: formatByteSize(free()!) })}>
           <ProductField label="" error={invalid() ?? ''}>{(attributes) => <ProductPathInput {...attributes} aria-label={message('installations.move.to')}
             ref={input} value={destination()} autofocus required readOnly={busy()} onInput={(event) => edit(event.currentTarget.value)} />}</ProductField>
-          <Show when={folderChooser.available()}><ProductTextButton label={message('installations.move.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} /></Show>
+          <Show when={folderChooser.available()}><ProductTextButton icon={Folder} label={message('installations.move.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} /></Show>
         </ProductProjectSection></ProductPanel>
       </form>
     </ProductDialog><folderChooser.Dialog /></>

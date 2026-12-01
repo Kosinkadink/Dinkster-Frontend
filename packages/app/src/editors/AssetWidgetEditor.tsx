@@ -5,6 +5,7 @@ import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
 import Check from 'lucide-solid/icons/check'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import X from 'lucide-solid/icons/x'
@@ -40,7 +41,6 @@ import { AssetSelectionEditor } from './AssetSelectionEditor.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { activeProjectId } from '../projects.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
-import { AssetFileLocation } from '../AssetFileLocation.js'
 import { FileName } from '../FileName.js'
 import { ModalSurface } from '../ModalSurface.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
@@ -266,6 +266,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     setAssetSelection(change(assetSelection()))
     setAssetError(undefined)
     published()
+    if (assetSelection().length === 0) {
+      setAssetSelectedItem(undefined); setAssetSelectedModel(undefined); setInspectedModel(undefined); clearAssetPreview()
+    }
     return true
   }
   const sameAssetRef = (a: AssetRef, b: AssetRef): boolean =>
@@ -556,8 +559,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     pickAssetRef(ref)
   }
 
-  /** Stage a pick into the selection panel; the footer Apply button
-   * commits. Multi-select toggles membership; single-select replaces. */
+  /** Stage a pick into the selection panel; choosing it again clears it. */
   const pickAssetRef = (ref: AssetRef): void => {
     if (assetUploading()) return
     if (assetMulti) {
@@ -566,14 +568,16 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       })
       return
     }
-    void stageAssetSelection(() => [ref], () => { void publishAssetRefPreview(ref) })
+    void stageAssetSelection((current) => current.some((selected) => sameAssetRef(selected, ref)) ? [] : [ref], () => {
+      if (assetSelection().length > 0) void publishAssetRefPreview(ref)
+    })
   }
 
   const pickLogicalModelRef = (ref: AssetRef, detail: LogicalModelPickDetail): void => {
     if (assetUploading()) return
     setAssetSelectedItem(undefined)
     if (!assetMulti) {
-      void stageAssetSelection(() => [ref], () => {
+      void stageAssetSelection((current) => current.some((selected) => selected.digest === ref.digest) ? [] : [ref], () => {
         setAssetSelectedModel(detail)
         void publishAssetRefPreview(ref)
       })
@@ -614,8 +618,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
    * removed chip or replaced pick must not leave stale facts behind. */
   const selectionDetailItem = (): AssetBrowserItem | undefined => {
     const item = assetSelectedItem()
-    if (item?.digest === undefined) return undefined
-    return assetSelection().some((ref) => ref.digest === item.digest) ? item : undefined
+    const selected = assetSelection()
+    if (item?.digest !== undefined && selected.some((ref) => ref.digest === item.digest)) return item
+    const ref = selected[0]
+    if (ref === undefined || usesLogicalModelSource()) return undefined
+    return { ...ref, id: ref.digest, source: { id: 'all-assets', label: message('assets.source.all') } }
   }
   const selectionDetailModel = (): LogicalModelPickDetail | undefined => {
     const detail = assetSelectedModel()
@@ -743,7 +750,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       }} />
     <ProductButton onClick={abortAssetUploadAndClose}>Cancel</ProductButton>
     <Show when={assetSelection().length > 0 || hasInitialValue}>
-    <ProductButton size="compact" variant="accent" data-testid="asset-apply" disabled={assetUploading()}
+    <ProductButton icon={Check} size="compact" variant="accent" data-testid="asset-apply" disabled={assetUploading()}
       onClick={() => {
         if (!pickerContextCurrent()) { setAssetError(message('widgetEditor.commitRefused')); return }
         const selection = assetSelection()
@@ -753,7 +760,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           : selection
         commitEditorValue(assetScalarMerge && committed.length === 0 ? null : [...committed])
       }}>
-      <Icon icon={Check} /> {assetSelection().length === 0 ? message('assets.picker.useNone') : assetMulti
+      {assetSelection().length === 0 ? message('assets.picker.useNone') : assetMulti
         ? `Use ${assetSelection().length} ${assetSelection().length === 1 ? assetVocabulary().singular : assetVocabulary().plural}`
         : `Use ${assetVocabulary().singular}`}
     </ProductButton>
@@ -930,7 +937,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                     }}
                     initialSelection={matchesCurrentAsset}
                     modeKey={VIEW_PREFERENCE_KEY}
-                    defaultMode={assetBrowseKind()?.startsWith('media/') === true ? 'grid' : 'list'}
+                    defaultMode={assetBrowseKind() === 'media/audio' ? 'list' : assetBrowseKind()?.startsWith('media/') === true ? 'grid' : 'list'}
                     searchPriority="primary"
                     searchLabel={`Search ${assetVocabulary().plural}`}
                     searchPlaceholder={`Search ${assetVocabulary().plural}`}
@@ -1073,24 +1080,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               <Show when={inspectedModelDetail() ?? selectionDetailModel()} keyed>
                 {(detail) => <LogicalModelVariantFacts detail={detail} />}
               </Show>
-              <div class="asset-selection-actions">
-              <Show when={uploadBackend.protocol === 'dinkster' ? uploadBackend : undefined} keyed>
-                {(backend) => <Show when={assetSelection()[0]} keyed>{(ref) => <AssetFileLocation compact connection={backend.connection}
-                  backendUrl={backend.baseUrl} digest={ref.digest} name={ref.name} project={project}
-                  isCurrent={() => live && props.backend() === backend && activeProjectId() === project} />}</Show>}
-              </Show>
-              <Show when={assetSelection().length > 0}>
-                {/* Clearing only stages an empty selection: nothing commits
-                    before the footer commit, Cancel restores the stored
-                    value. */}
-                <ProductTextButton
-                  label={message('assets.selection.clear')}
-                  data-testid="asset-selection-remove"
-                  disabled={assetUploading()}
-                  onClick={() => { void stageAssetSelection(() => [], () => { setAssetSelectedItem(undefined); setAssetSelectedModel(undefined); setInspectedModel(undefined); clearAssetPreview() }) }}
-                />
-              </Show>
-              </div>
               </div>
             </section>
             </Show>
@@ -1181,7 +1170,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
       <div class="widget-commit-content" inert={props.commitPending()} aria-busy={props.commitPending()}>
       <Show when={filesVisited()}><div class="asset-editor-mode" hidden={!browseFiles()}>
         <Show when={ed.spec?.selection === true}>
-          <ProductButton onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
+          <ProductButton icon={ArrowLeft} onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
         </Show>
         <AssetFilePicker {...props} state={file() === undefined ? ed : { ...ed, stagedFile: file()! }}
           visible={browseFiles()}

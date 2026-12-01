@@ -1,5 +1,7 @@
 import { For, Show, createSignal, onCleanup, onMount } from 'solid-js'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
+import Check from 'lucide-solid/icons/check'
+import X from 'lucide-solid/icons/x'
 import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize } from '@dinkster/core'
 import {
@@ -299,10 +301,11 @@ export function ProductFolderDialog(props: {
             }}
           />
           <div class="dinkster-dialog-actions">
-            <ProductButton disabled={busy()} onClick={props.onDismiss}>
+            <ProductButton icon={X} disabled={busy()} onClick={props.onDismiss}>
               {strings.cancel}
             </ProductButton>
             <ProductButton
+              icon={Check}
               intent="add"
               fill="solid"
               disabled={busy() || !listing()}

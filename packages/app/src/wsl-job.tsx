@@ -1,4 +1,5 @@
 import { createEffect, createSignal, onCleanup, Show, untrack, type Signal } from 'solid-js'
+import X from 'lucide-solid/icons/x'
 import { ProductButton, ProductErrorBanner, ProductPanelMessage, ProductProgress, ProductTextButton, ProductToast } from '@dinkster/ui'
 import { formatByteSize } from '@dinkster/core'
 import type { DinksterDesktopBridge, WslJob } from './desktop-bridge.js'
@@ -103,6 +104,7 @@ export function WslJobProgress(props: { readonly control: ReturnType<typeof crea
         ? Math.min(1, Math.max(0, job()!.progress.completed / job()!.progress.total!)) : undefined} />
       <Show when={bytes()}>{(value) => <span class="dinkster-description">{value()}</span>}</Show>
       <Show when={!props.control.changing() && job()?.state !== 'cancelling'}><div class="dinkster-actions"><ProductButton
+        icon={X}
         onClick={() => { void props.control.cancel() }}>{message('setup.cancel')}</ProductButton></div></Show>
     </Show>
   </div></Show>

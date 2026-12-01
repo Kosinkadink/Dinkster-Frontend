@@ -141,8 +141,19 @@ function resolveRow(
   const stored = node.values[valueKey]
   const derived = editor === undefined && (item.origin.kind === 'selector' || item.derivedValue !== undefined)
   // An automatic field with nothing stored shows the value it has in use.
-  const value = derived ? item.derivedValue : stored ?? item.automatic?.value ??
+  let value = derived ? item.derivedValue : stored !== undefined ? stored : item.automatic?.value ??
     (companion?.spec.widget ? effectiveWidgetDefault(companion.spec.widget) : spec ? effectiveWidgetDefault(spec) : undefined)
+  if (editor?.kind === 'editor' && spec?.widgetType === 'SAVE_TARGET') {
+    const part = (name: string) => {
+      const key = editor.parts.writes[name]
+      const input = inputs.find((candidate) => valueKeyOf(candidate) === key)
+      return key === undefined ? undefined : node.values[key] !== undefined ? node.values[key]
+        : input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget))
+    }
+    const mount = part('mount')
+    const prefix = part('name')
+    value = mount === undefined || prefix === undefined ? undefined : { ...(mount === null ? {} : { mount }), prefix }
+  }
   return {
     kind: 'live',
     entry,

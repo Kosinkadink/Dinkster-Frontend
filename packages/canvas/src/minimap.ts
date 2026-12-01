@@ -20,6 +20,7 @@ import type { Viewport } from './renderer.js'
 import { linkControlOffset } from './hit.js'
 import { canvasPaintTokens, typeColor, type DesignTokens } from './tokens.js'
 import { wheelZoomScale } from './zoom.js'
+import { paintIconNodes, type IconNode } from './icons.js'
 
 const paint = canvasPaintTokens.minimap
 
@@ -42,6 +43,8 @@ export interface MinimapNode extends MinimapBox {
   readonly bypassed?: boolean
   readonly color?: string
   readonly titleLine?: boolean
+  readonly icon?: IconNode
+  readonly outlineOnly?: boolean
 }
 
 export interface MinimapGroup extends MinimapBox {
@@ -312,6 +315,7 @@ export function drawMinimapGraph(ctx: CanvasRenderingContext2D | OffscreenCanvas
   const fills = new Map<string, typeof nodes>()
   for (const box of nodes) {
     const n = box.n
+    if (n.outlineOnly) continue
     const fill = n.bypassed && input.renderBypassState !== false
       ? paint.bypassFill
       : input.nodeColors === false
@@ -336,7 +340,7 @@ export function drawMinimapGraph(ctx: CanvasRenderingContext2D | OffscreenCanvas
     if ((state === 'error' && input.renderErrorState !== false) || state === 'running' || state === 'done') {
       return t.stateColors[state]
     }
-    return box.rounded ? t.colors.nodeOutline : undefined
+    return box.rounded || box.n.outlineOnly ? t.colors.nodeOutline : undefined
   }
   const outlines = new Map<string, typeof nodes>()
   for (const box of nodes) {
@@ -372,6 +376,12 @@ export function drawMinimapGraph(ctx: CanvasRenderingContext2D | OffscreenCanvas
         )
       }
       ctx.fill()
+    }
+  }
+
+  for (const box of nodes) {
+    if (box.n.icon && box.w >= paint.iconSize + paint.iconPadding * 2 && box.h >= paint.iconSize + paint.iconPadding * 2) {
+      paintIconNodes(ctx, box.n.icon, box.x + (box.w - paint.iconSize) / 2, box.y + (box.h - paint.iconSize) / 2, paint.iconSize, t.colors.valueMark)
     }
   }
 

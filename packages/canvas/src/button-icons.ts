@@ -115,6 +115,9 @@ const BUTTON_ICONS: Readonly<Record<string, IconNode>> = {
 
 export const isButtonIcon = (name: string | undefined): name is string => name !== undefined && Object.hasOwn(BUTTON_ICONS, name)
 
+export const buttonIconNodes = (name: string | undefined): IconNode | undefined =>
+  isButtonIcon(name) ? BUTTON_ICONS[name] : undefined
+
 /** Paint a Button's icon, `size` pixels square at (x, y). */
 export function paintButtonIcon(ctx: CanvasRenderingContext2D, name: string, x: number, y: number, size: number, color: string): void {
   if (isButtonIcon(name)) paintIconNodes(ctx, BUTTON_ICONS[name]!, x, y, size, color)

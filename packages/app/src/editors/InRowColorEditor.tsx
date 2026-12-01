@@ -323,6 +323,8 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       <CanvasRowField
         look={inRow.look}
         rowWidth={placement().rowWidth}
+        rowScale={placement().rowScale}
+        panelWidth={placement().panelWidth}
         label={ed.label}
         mark={<CanvasColorSquare color={draft().live} />}
         value={text()}
@@ -336,7 +338,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
           queueMicrotask(() => { element.focus(); element.select() })
         }}
         inputLabel={ed.label}
-        zoomed={placement().scale > 1}
+        zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}

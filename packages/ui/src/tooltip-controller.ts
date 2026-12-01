@@ -138,7 +138,7 @@ export class TooltipController {
 
 export interface DomTooltipTarget { readonly kind: 'dom'; readonly label: string; readonly detail?: readonly string[]; readonly shortcut?: string; readonly element?: HTMLElement }
 
-/** Time a visible tooltip may bridge empty space inside one hover session. */
+/** Time help may bridge a session gap or remember an opted-in strip on return. */
 export const DOM_TOOLTIP_SESSION_GRACE_MS = 300
 
 const isDomTooltipTarget = (target: unknown): target is DomTooltipTarget =>
@@ -149,6 +149,7 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
   const previousRoot = root.getAttribute('data-tooltip-root')
   root.setAttribute('data-tooltip-root', '')
   let sessionGrace: ReturnType<typeof setTimeout> | undefined
+  let returnSession: HTMLElement | undefined
   let hovered: HTMLElement | undefined
   let shown: HTMLElement | undefined
   let navigationFocus = false
@@ -179,6 +180,7 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
   const clearSessionGrace = (): void => {
     if (sessionGrace !== undefined) clearTimeout(sessionGrace)
     sessionGrace = undefined
+    returnSession = undefined
   }
   const hideNow = (): void => {
     clearSessionGrace()
@@ -219,6 +221,16 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
   }
   const hasVisibleLabel = (element: HTMLElement) => visibleLabel(element)?.textContent?.trim() === element.dataset['tooltipLabel'] && labelFits(visibleLabel(element))
   const sessionOf = (element: Element | null | undefined) => element?.closest<HTMLElement>('[data-tooltip-session]') ?? undefined
+  const leaveSession = (session: HTMLElement | undefined): void => {
+    if (session !== undefined && returnSession === session) return
+    const remember = session?.hasAttribute('data-tooltip-session-return') &&
+      controller.visible !== undefined && sessionOf(shown) === session
+    hideNow()
+    if (remember) {
+      returnSession = session
+      sessionGrace = setTimeout(clearSessionGrace, DOM_TOOLTIP_SESSION_GRACE_MS)
+    }
+  }
   const suppress = (element: HTMLElement) => hasOpenSurface(element) ||
     hasVisibleLabel(element) && !element.hasAttribute('data-tooltip-picture')
   const domTargetOf = (element: HTMLElement) => {
@@ -251,12 +263,13 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
     const element = elementAt(event)
     if (!element || (event.relatedTarget instanceof Node && element.contains(event.relatedTarget))) return
     hovered = element
+    const session = sessionOf(element)
+    const returning = session !== undefined && session === returnSession
     clearSessionGrace()
     if (suppress(element)) { hideNow(); return }
     const related = event.relatedTarget instanceof Element ? event.relatedTarget : undefined
-    const session = sessionOf(element)
     const sharedSession = session !== undefined && session === sessionOf(related)
-    const immediate = element.dataset['tooltipImmediate'] === 'true'
+    const immediate = returning || element.dataset['tooltipImmediate'] === 'true'
     if (sharedSession && !immediate) {
       const { target, anchor } = domTargetOf(element)
       observeShown(element)
@@ -268,7 +281,7 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
     const related = event.relatedTarget instanceof Element ? event.relatedTarget : undefined
     if (!element) {
       const session = sessionOf(event.target instanceof Element ? event.target : undefined)
-      if (session !== undefined && session !== sessionOf(related)) hideNow()
+      if (session !== undefined && session !== sessionOf(related)) leaveSession(session)
       return
     }
     if (event.relatedTarget instanceof Node && element.contains(event.relatedTarget)) return
@@ -278,7 +291,7 @@ export function attachDomTooltips(root: HTMLElement, controller: TooltipControll
     const focused = focusedElement()
     if (focused !== undefined) { showForElement(focused, undefined, true); return }
     const session = sessionOf(element)
-    if (session === undefined || session !== sessionOf(related)) hideNow()
+    if (session === undefined || session !== sessionOf(related)) leaveSession(session)
     else if (!tooltipTargetOf(event.relatedTarget)) hideAfterSessionGrace()
   }
   const focusIn = (event: FocusEvent) => {

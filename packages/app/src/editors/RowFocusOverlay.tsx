@@ -66,13 +66,12 @@ export function RowFocusOverlay(props: {
   const bounds = visibleCanvas(props.boundary)
   const placement = createMemo(() => {
     const row = rowPlacement(props.focus, props.viewport(), bounds(), sideSize(), true)
-    const local = row.scale / Math.max(1, row.scale)
-    const grow = props.focus.look === 'flat-title' ? 1 : 0
+    const viewport = props.viewport()
     return {
       ...row,
       ...canvasListLayout(row.screen, bounds(), 0, sideSize(), row.scale,
-        (props.focus.nodeBottom - props.focus.rect.y) * local + grow,
-        (props.focus.rect.y - props.focus.nodeTop) * local - grow, row.sideEdges),
+        props.focus.nodeBottom * viewport.scale + viewport.y - row.screen.y,
+        row.screen.y - (props.focus.nodeTop * viewport.scale + viewport.y), row.sideEdges),
     }
   })
   // A scene refresh updates inspection in place, without remounting its open list.
@@ -123,7 +122,7 @@ export function RowFocusOverlay(props: {
       <div ref={frame} class="widget-row-focus">
         <CanvasRowFocus
           rowWidth={placement().rowWidth}
-          {...(props.focus.tooltipOnly ? { rowHeight: placement().screen.height / Math.max(1, placement().scale) } : {})}
+          rowHeight={placement().screen.height}
           look={props.focus.look}
           neutral={props.focus.note !== undefined}
           zoomed={placement().scale > 1}

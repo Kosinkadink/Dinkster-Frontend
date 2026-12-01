@@ -15,6 +15,7 @@ export function AppToasts(props: {
   const message = useAppMessage()
   const notifications = useSignal(props.app.toastNotifications)
   const queueRefusal = useSignal(props.app.queueRefusal)
+  const problems = useSignal(props.app.problems)
   const projectPack = useSignal(props.app.projectPackNotification)
   let sequence = 0
   const project = createMemo(() => {
@@ -27,7 +28,8 @@ export function AppToasts(props: {
     return tab === undefined || queueRefusal() !== tab || summary === undefined ? undefined : {
       id: `refusal:${tab.id}`,
       message: message('problems.queueRefused'),
-      detail: message('shell.status.problemCount', { count: summary.count }),
+      detail: problems().find((problem) => problem.owner === tab.id && problem.code === 'submit.homeUnavailable')?.message
+        ?? message('shell.status.problemCount', { count: summary.count }),
       tone: 'error',
       persistent: true,
       action: { label: message('problems.action.open'), onSelect: () => {

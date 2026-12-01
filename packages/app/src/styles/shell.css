@@ -288,7 +288,7 @@
   margin-top: var(--dinkster-space-8);
 }
 
-.dinkster-markdown pre {
+.dinkster-markdown :where(pre) {
   background: var(--dinkster-surface-inset);
   border: 1px solid var(--dinkster-border-subtle);
   border-radius: var(--dinkster-radius-control);

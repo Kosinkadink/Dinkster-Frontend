@@ -97,7 +97,7 @@ test(`${entryPoint} uninstalled search renders the same real preview as installe
   await expect(row).toBeVisible()
   if (proof) await page.screenshot({ path: join(proof, 'installed-search-narrow.png') })
   await row.click()
-  await page.getByTestId('graph-canvas').hover()
+  await page.getByTestId('graph-canvas').hover({ position: { x: 16, y: 100 } })
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-placement-ghost', 'visible')
   await page.keyboard.press('Escape')
   await page.evaluate(() => { document.documentElement.dataset['theme'] = 'dark' })
@@ -156,22 +156,22 @@ test('managed host commands copy exactly without HTTP apply and refresh permits 
     } })
   })
   await prompt.getByRole('button', { name: 'Review installation', exact: true }).click()
-  await expect(prompt.getByTestId('node-install-commands')).toHaveText(commands.join('\n'))
+  await expect(prompt.getByTestId('node-install-commands').locator('code')).toHaveText(commands)
   await expect(prompt).toContainText('Use the approval digest printed by the new plan')
   await expect(prompt.getByRole('button', { name: 'Confirm installation', exact: true })).toHaveCount(0)
   const proof = process.env['DINKSTER_SEARCH_PROOF_DIR']
   if (proof) { mkdirSync(proof, { recursive: true }); await page.screenshot({ path: join(proof, 'terminal-review.png') }) }
-  await prompt.getByRole('button', { name: 'Copy commands', exact: true }).click()
-  await expect(prompt).toContainText('Clipboard unavailable')
-  await expect(prompt.getByTestId('node-install-commands')).toHaveText(commands.join('\n'))
+  await prompt.getByRole('button', { name: 'Copy', exact: true }).first().click()
+  await expect(prompt).toContainText('Could not copy')
+  await expect(prompt.getByTestId('node-install-commands').locator('code')).toHaveText(commands)
   if (proof) await page.screenshot({ path: join(proof, 'terminal-copy-failed.png') })
-  await prompt.getByRole('button', { name: 'Copy commands', exact: true }).click()
-  await expect(prompt.getByRole('button', { name: 'Commands copied', exact: true })).toBeVisible()
-  expect(await page.evaluate(() => (window as unknown as { copiedCommands: string }).copiedCommands)).toBe(commands.join('\n'))
-  await expect(prompt).not.toContainText('Clipboard unavailable')
+  await prompt.getByRole('button', { name: 'Copy', exact: true }).first().click()
+  await expect(prompt.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { copiedCommands: string }).copiedCommands)).toBe(commands[0])
+  await expect(prompt).not.toContainText('Could not copy')
   await page.setViewportSize({ width: 620, height: 820 })
   await expect(prompt.getByTestId('node-install-commands')).toBeInViewport({ ratio: 1 })
-  await expect(prompt.getByRole('button', { name: 'Commands copied', exact: true })).toBeInViewport({ ratio: 1 })
+  await expect(prompt.getByRole('button', { name: 'Copied', exact: true })).toBeInViewport({ ratio: 1 })
   await expect(prompt.getByRole('button', { name: 'Refresh installed catalog', exact: true })).toBeInViewport({ ratio: 1 })
   expect(await prompt.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   if (proof) await page.screenshot({ path: join(proof, 'terminal-review-narrow.png') })
@@ -187,7 +187,7 @@ test('managed host commands copy exactly without HTTP apply and refresh permits 
   await expect(row).toHaveCount(1)
   await expect(row).not.toContainText('Not installed')
   await row.click()
-  await page.getByTestId('graph-canvas').hover()
+  await page.getByTestId('graph-canvas').hover({ position: { x: 16, y: 100 } })
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-placement-ghost', 'visible')
   expect(applies).toBe(0)
 })
@@ -214,11 +214,11 @@ for (const timing of ['before-copy', 'during-copy'] as const) {
       } })
       if (when === 'before-copy') change()
     }, timing)
-    await prompt.getByRole('button', { name: 'Copy commands', exact: true }).click()
+    await prompt.getByRole('button', { name: 'Copy', exact: true }).click()
     await expect(prompt).toContainText('The selected backend changed')
     await expect(prompt).not.toContainText('Clipboard unavailable')
     await expect(prompt.getByTestId('node-install-commands')).toHaveCount(0)
-    await expect(prompt.getByRole('button', { name: 'Commands copied', exact: true })).toHaveCount(0)
+    await expect(prompt.getByRole('button', { name: 'Copied', exact: true })).toHaveCount(0)
     expect(await page.evaluate(() => (window as unknown as { clipboardWrites: number }).clipboardWrites)).toBe(timing === 'before-copy' ? 0 : 1)
     const proof = process.env['DINKSTER_SEARCH_PROOF_DIR']
     if (proof) await page.screenshot({ path: join(proof, `terminal-${timing}.png`) })
@@ -228,6 +228,9 @@ for (const timing of ['before-copy', 'during-copy'] as const) {
 test('installation review explains changed project needs without preparing or placing a node', async ({ page }, testInfo) => {
   let changed = false
   let preparations = 0
+  await page.route('**/api/principals', (route) => route.fulfill({ json: [
+    { principalId: 'test-person', kind: 'person', categories: {}, self: true },
+  ] }))
   await page.route('**/api/projects/default', (route) => route.fulfill({ json: { project: {
     id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film',
     created: '2026-01-01T00:00:00Z', revision: 1, deleted: false, packs: { extra: [] }, accountProject: null,

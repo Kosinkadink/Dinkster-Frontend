@@ -82,7 +82,8 @@ export function pollSupervisor(opts: SupervisorPollOptions): () => void {
         return
       case 'status': {
         const previous = opts.get()
-        opts.set(probe.status)
+        // Unchanged polls must not invalidate backend data and re-page open lists.
+        if (JSON.stringify(previous) !== JSON.stringify(probe.status)) opts.set(probe.status)
         if (probe.status.state === 'ready') {
           if (previous?.state !== 'ready') opts.onReady()
           later(probe.status.progress === undefined ? POLL_MS.ready : POLL_MS.composing)

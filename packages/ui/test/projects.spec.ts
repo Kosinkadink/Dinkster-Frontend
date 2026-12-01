@@ -369,5 +369,5 @@ test('deleting a project asks first, and the default project cannot be deleted',
   ).toHaveAttribute('aria-selected', 'true')
   await page.getByRole('option', { name: /Default/ }).click()
   await page.getByRole('button', { name: 'Project actions' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Delete' })).toBeDisabled()
+  await expect(page.getByRole('menuitem', { name: 'Delete' })).toHaveCount(0)
 })

@@ -15,6 +15,7 @@
  */
 
 import {
+  BOARD_MINIMAP_ICONS,
   canvasPaintTokens,
   drawMinimapGraph,
   drawMinimapOverlay,
@@ -88,9 +89,13 @@ export interface MinimapHandle {
   dispose(): void
 }
 
-/** Board items use the same uncolored node rectangles as a workflow overview. */
+/** Board items share the workflow overview's geometry and colors. */
 export function boardMinimapGraph(items: readonly BoardItem[]): Pick<MinimapInput, 'nodes'> {
-  return { nodes: items.map((item) => ({ ...item.rect, titleLine: item.kind === 'workflow' || item.kind === 'blueprint' })) }
+  return { nodes: items.map((item) => ({
+    ...item.rect,
+    titleLine: item.kind === 'workflow' || item.kind === 'blueprint',
+    ...(item.kind === 'section' ? { outlineOnly: true } : { icon: BOARD_MINIMAP_ICONS[item.kind] }),
+  })) }
 }
 
 export function setupMinimap(deps: {
