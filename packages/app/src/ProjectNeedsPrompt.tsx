@@ -105,7 +105,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
           </ProductListRow></li>}</For>
         </ul>
       </Show>
-      <Show when={props.review.errors.length > 0}>
+      <Show when={props.review.errors.length > 0 || props.review.needs.unknown.length > 0}>
         <ProductNotice>{message('projectNeeds.unknown')}</ProductNotice>
         <ul class="projects-dialog-list"><For each={props.review.errors}>{(item) => <li>{item}</li>}</For></ul>
       </Show>

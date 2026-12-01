@@ -226,6 +226,48 @@ describe('workflow-open requirements', () => {
     ]))
   })
 
+  it('keeps a dismissed project cause in Problems without interrupting new empty workflows', async () => {
+    app = prepareWorkflowApp(new AppState())
+    loadDinksterSchemas()
+    const backend = app.backends.get()[0]!
+    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+    vi.spyOn(backend.connection, 'planWorkflowRequirements').mockResolvedValue({ packs: [], assets: [], errors: [] })
+    vi.spyOn(backend.connection, 'getProject').mockResolvedValue({ id: 'default', name: 'Film', created: '2026-11-18T12:00:00Z', revision: 7, deleted: false })
+    const needs = vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
+      packs: [], extra: [], unknown: [{ scope: 'local', id: 'saved-id' }, { scope: 'local', id: 'unavailable-id' }], installed: [],
+    })
+    vi.spyOn(backend.connection, 'getLibraryRecord').mockImplementation(async (id) => id === 'saved-id'
+      ? { id, scope: 'local', name: 'Mountain study', digest: 'saved-digest', mediaType: 'application/x-dinkster-workflow+json', labels: [], created: 1, modified: 1, revision: 1 }
+      : undefined)
+    await app.checkProjectNeeds(backend)
+    expect(app.projectNeedsReview.get()?.errors).toEqual(['Mountain study'])
+    app.projectNeedsReview.set(undefined)
+    for (let index = 0; index < 5; index++) {
+      app.createWorkflow()
+      await Promise.resolve()
+      expect(app.projectNeedsReview.get()).toBeUndefined()
+    }
+    const problems = app.problems.get().filter((entry) => entry.code === 'project.needs')
+    expect(problems).toHaveLength(1)
+    expect(problems[0]!.message).toContain('Mountain study')
+    expect(problems[0]!.message).not.toContain('saved-id')
+    expect(problems[0]!.message).not.toContain('unavailable-id')
+    await app.checkProjectNeeds(backend, undefined, undefined, true)
+    expect(app.projectNeedsReview.get()).toBeUndefined()
+    needs.mockResolvedValue({ packs: [{ pack: 'new-pack', version: '2.0' }], extra: [], unknown: [], installed: [] })
+    await app.checkProjectNeeds(backend, undefined, undefined, true)
+    expect(app.projectNeedsReview.get()?.changes).toEqual([{ pack: 'new-pack', version: '2.0' }])
+    app.projectNeedsReview.set(undefined)
+    await app.checkProjectNeeds(backend, undefined, undefined, true)
+    expect(app.projectNeedsReview.get()).toBeUndefined()
+    await app.checkProjectNeeds(backend)
+    expect(app.projectNeedsReview.get()?.changes).toEqual([{ pack: 'new-pack', version: '2.0' }])
+    app.projectNeedsReview.set(undefined)
+    needs.mockResolvedValue({ packs: [], extra: [], unknown: [], installed: [] })
+    await app.checkProjectNeeds(backend)
+    expect(app.problems.get().filter((entry) => entry.code === 'project.needs')).toEqual([])
+  })
+
   it('reviews only workflow-used packs and preserves extras when enabling an installed pack', async () => {
     app = prepareWorkflowApp(new AppState())
     loadDinksterSchemas()
@@ -376,7 +418,7 @@ describe('workflow-open requirements', () => {
     await app.checkProjectNeeds(backend)
     const review = app.projectNeedsReview.get()!
     expect(review.changes).toEqual([{ pack: 'image-tools', version: '1.2.0' }])
-    expect(review.errors).toEqual(['unidentified.image'])
+    expect(review.errors).toEqual(['T'])
     await expect(app.reviewProjectPackInstallation(review, new AbortController().signal, () => undefined, 'only-project'))
       .rejects.toThrow('no unidentified workflow needs')
   })
@@ -393,7 +435,7 @@ describe('workflow-open requirements', () => {
     })
     await app.checkProjectNeeds(backend)
     expect(app.projectNeedsReview.get()).toMatchObject({
-      enable: [], changes: [{ pack: 'different', version: '2.0' }, { pack: 'absent', version: '3.0' }], errors: ['local/unreadable'],
+      enable: [], changes: [{ pack: 'different', version: '2.0' }, { pack: 'absent', version: '3.0' }], errors: [],
     })
     let savedExtra: readonly string[] = ['other-window-choice']
     const review = app.projectNeedsReview.get()!
@@ -668,7 +710,7 @@ describe('workflow-open requirements', () => {
     })
     await app.openDocument(docJson('unknown-document-needs', ['unidentified.node']), 'Unknown workflow')
     await app.checkProjectNeeds(backend)
-    expect(app.projectNeedsReview.get()!.errors).toEqual(['unidentified.node'])
+    expect(app.projectNeedsReview.get()!.errors).toEqual(['Unknown workflow'])
     await expect(app.reviewProjectPackInstallation(app.projectNeedsReview.get()!, new AbortController().signal, () => undefined)).rejects.toThrow('recorded version')
     expect(prepared).toBe(false)
     app.registerSchemas([{ ...backend.registry.get()!.resolve('std.a')!, type: 'unidentified.node' }])
