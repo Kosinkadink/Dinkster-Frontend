@@ -156,7 +156,8 @@ describe('NodePalette shared search', () => {
       view.search('Alpha')
       expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:alpha'])
       view.search('')
-      setEntries([alpha, recent, { ...unpack, schema: { ...unpack.schema!, editorRole: undefined } }])
+      const { editorRole: _role, ...unmarked } = unpack.schema!
+      setEntries([alpha, recent, { ...unpack, schema: unmarked }])
       await flush()
       expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:recent', 'entry:alpha', 'entry:custom.unpack'])
       setEntries([alpha, recent, unpack, { ...unpack, type: 'other.unpack', name: 'Other unpacker',
