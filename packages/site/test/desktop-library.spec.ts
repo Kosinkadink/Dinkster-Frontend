@@ -699,14 +699,30 @@ test('leaving software history ignores its late rejection', async ({
 test('an unreadable library offers a plain load failure, not an empty library or a storage prompt', async ({
   page,
 }) => {
+  const now = new Date('2026-11-30T12:00:00Z')
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now)
   await page.addInitScript(() => {
     let unreadable = true
+    let release: () => void
+    let failed = true
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
     Object.assign(window, {
+      releaseInstallations: () => release(),
+      recoverInstallations: () => {
+        failed = false
+      },
       recoverLibrary: () => {
         unreadable = false
       },
       dinksterLibrary: {
-        installations: async () => [{ id: 'studio', name: 'Local studio' }],
+        installations: async () => {
+          await gate
+          if (failed) throw new Error('private installation details')
+          return [{ id: 'studio', name: 'Local studio' }]
+        },
         projects: async () => {
           if (unreadable) throw new Error('records.sqlite format 9000')
           return { items: [], cursor: null }
@@ -715,6 +731,58 @@ test('an unreadable library offers a plain load failure, not an empty library or
     })
   })
   await page.goto('/desktop-library.html')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Installations')
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Loading installations' }),
+  ).toHaveCount(0)
+  await page.clock.runFor(200)
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Loading installations' }),
+  ).toBeVisible()
+  await expect(
+    page.getByText('No installations yet', { exact: true }),
+  ).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'View projects', exact: true }),
+  ).toHaveCount(0)
+  await page.evaluate(() =>
+    (
+      window as unknown as { releaseInstallations(): void }
+    ).releaseInstallations(),
+  )
+  await page.clock.runFor(300)
+  await expect(page.getByRole('alert')).toHaveText(
+    'Could not load installations Try again',
+  )
+  await expect(page.getByText(/private installation details/)).toHaveCount(0)
+  await expect(
+    page.getByText('No installations yet', { exact: true }),
+  ).toHaveCount(0)
+  await page.evaluate(() => {
+    const frames: string[] = []
+    Object.assign(window, { installationFrames: frames })
+    const record = () => {
+      const answer = document.querySelector('[aria-label="Local installations"]')
+      if (answer) frames.push(answer.textContent ?? '')
+      requestAnimationFrame(record)
+    }
+    requestAnimationFrame(record)
+    ;(
+      window as unknown as { recoverInstallations(): void }
+    ).recoverInstallations()
+  })
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.clock.runFor(32)
+  await expect(
+    page.getByRole('list', { name: 'Local installations' }),
+  ).toBeVisible()
+  const frames = await page.evaluate(
+    () =>
+      (window as unknown as { installationFrames: string[] })
+        .installationFrames,
+  )
+  expect(frames.length).toBeGreaterThan(0)
+  expect([...new Set(frames)]).toEqual(['Local studioView projects'])
   await page.getByRole('button', { name: 'View projects', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText(
     'Could not load projects Try again',
