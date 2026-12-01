@@ -270,7 +270,7 @@ export const defaultZoneOf = (placement: PanelPlacement): DockZoneId | undefined
 /** Zones a fresh (never-persisted) layout opens once they gain tabs. */
 const OPEN_BY_DEFAULT: Readonly<Record<DockZoneId, boolean>> = { left: false, right: true, bottom: false }
 
-const RIGHT_DEFAULT_PRIORITY: Readonly<Record<string, number>> = { runs: -2, problems: -1, 'node-help': 1 }
+const RIGHT_DEFAULT_PRIORITY: ReadonlyMap<string, number> = new Map([['runs', -2], ['problems', -1], ['node-help', 1]])
 
 /**
  * Membership as the shell uses it: the stored state plus every registered
@@ -316,7 +316,7 @@ export function effectiveDockState(
       : current.open
     if (extra.length === 0 && open === current.open) continue
     const first = current.sections[0]!
-    if (zone === 'right') extra.sort((a, b) => (RIGHT_DEFAULT_PRIORITY[a] ?? 0) - (RIGHT_DEFAULT_PRIORITY[b] ?? 0))
+    if (zone === 'right') extra.sort((a, b) => (RIGHT_DEFAULT_PRIORITY.get(a) ?? 0) - (RIGHT_DEFAULT_PRIORITY.get(b) ?? 0))
     const helpIndex = zone === 'right' ? first.tabs.indexOf('node-help') : -1
     const insertAt = helpIndex < 0 ? first.tabs.length : helpIndex
     const tabs = extra.length === 0 ? first.tabs : [...first.tabs.slice(0, insertAt), ...extra, ...first.tabs.slice(insertAt)]
