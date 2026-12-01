@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, type JSX } from 'solid-js'
-import { CanvasRowFocus, CanvasSidePart } from '@dinkster/ui'
+import { CanvasRowFocus, CanvasSidePart, canvasListLayout } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas, type RowBox } from './row-placement.js'
+import { useAppMessage } from '../locale.js'
 
 /**
  * A field's switchable looks for the side part's Representation control, and
@@ -24,6 +25,7 @@ interface RowFocusDetails extends RowBox {
   readonly markOnly?: boolean
   /** The declared default, as the row shows it. */
   readonly defaultText?: string
+  readonly keptValue?: string
   readonly help?: string
   readonly representation?: RowRepresentation
   readonly arriving?: JSX.Element
@@ -57,19 +59,29 @@ export function RowFocusOverlay(props: {
   onClose: (restoreFocus: boolean) => void
   onKeyDown: (event: KeyboardEvent) => void
 }) {
+  const message = useAppMessage()
   const [sideSize, setSideSize] = createSignal({ width: 0, height: 0 })
   const bounds = visibleCanvas(props.boundary)
-  const placement = createMemo(() => rowPlacement(
-    props.focus,
-    props.viewport(),
-    bounds(),
-    sideSize(),
-  ))
+  const placement = createMemo(() => {
+    const row = rowPlacement(props.focus, props.viewport(), bounds(), sideSize(), true)
+    const local = row.scale / Math.max(1, row.scale)
+    const grow = props.focus.look === 'flat-title' ? 1 : 0
+    return {
+      ...row,
+      ...canvasListLayout(row.screen, bounds(), 0, sideSize(), row.scale,
+        (props.focus.nodeBottom - props.focus.rect.y) * local + grow,
+        (props.focus.rect.y - props.focus.nodeTop) * local - grow, row.sideEdges),
+    }
+  })
   // A scene refresh updates inspection in place, without remounting its open list.
   const side = (
     <CanvasSidePart
       {...(props.focus.cancellation === undefined ? {} : { result: props.focus.cancellation })}
-      facts={props.focus.note !== undefined || props.focus.arriving !== undefined || props.focus.defaultText === undefined ? [] : [{ key: 'default', value: props.focus.defaultText }]}
+      facts={props.focus.note !== undefined || props.focus.arriving !== undefined ? [] : [
+        ...(props.focus.keptValue === undefined ? [] : [{ key: message('choiceList.saved'), value: props.focus.keptValue }]),
+        ...(props.focus.defaultText === undefined ? [] : [{ key: message('choiceList.default'), value: props.focus.defaultText }]),
+      ]}
+      {...(props.focus.keptValue === undefined ? {} : { problem: message('choiceList.kept') })}
       {...(props.focus.note !== undefined || props.focus.help === undefined ? {} : { help: props.focus.help })}
       {...(props.focus.note !== undefined || props.focus.representation === undefined ? {} : { representation: {
         choices: props.focus.representation.choices,
@@ -112,9 +124,11 @@ export function RowFocusOverlay(props: {
           zoomed={placement().scale > 1}
           place={placement().place}
           sideTop={placement().sideTop}
+          {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
+          sideMaxWidth={placement().sideMaxWidth}
           {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
           onSideSize={setSideSize}
-          {...(props.focus.markOnly || props.focus.tooltipOnly || props.focus.defaultText === undefined && props.focus.help === undefined && props.focus.representation === undefined && props.focus.note === undefined && props.focus.arriving === undefined && props.focus.cancellation === undefined ? {} : { side })}
+          {...(props.focus.markOnly || props.focus.tooltipOnly || props.focus.defaultText === undefined && props.focus.keptValue === undefined && props.focus.help === undefined && props.focus.representation === undefined && props.focus.note === undefined && props.focus.arriving === undefined && props.focus.cancellation === undefined ? {} : { side })}
         />
       </div>
     </div>

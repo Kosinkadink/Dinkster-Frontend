@@ -114,6 +114,7 @@ export function ConnectionCredentialControls(props: {
   readonly url: string
   readonly name: string
   readonly onClose: () => void
+  readonly onSaved: () => void
 }) {
   const message = useAppMessage()
   const [token, setToken] = createSignal('')
@@ -125,6 +126,7 @@ export function ConnectionCredentialControls(props: {
     if (await props.connections.saveToken(props.url, props.name, token().trim(), profileId)) {
       setToken('')
       props.onClose()
+      props.onSaved()
     }
   }
   return <>
@@ -138,9 +140,9 @@ export function ConnectionCredentialControls(props: {
       <label>{message('connectionProfiles.label.accessTokenFor', { name: props.name })}
         <ProductTextInput data-testid="profile-token-editor-input" type="password" autocomplete="off" value={token()} onInput={(event) => setToken(event.currentTarget.value)} />
       </label>
-      <div class="dinkster-actions">
+      <div class="dinkster-actions" data-layout="when-dirty">
+        <ProductButton disabled={props.connections.busy()} onClick={props.onClose}>{message('common.cancel')}</ProductButton>
         <ProductButton data-testid="profile-token-save" type="submit" fill="solid" disabled={!token().trim() || props.connections.busy()}>{message('connectionProfiles.action.saveToken')}</ProductButton>
-        <ProductTextButton label={message('common.cancel')} disabled={props.connections.busy()} onClick={props.onClose} />
       </div>
     </form>
   </>

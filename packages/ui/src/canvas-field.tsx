@@ -14,6 +14,7 @@ import { Dynamic, Portal } from 'solid-js/web'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Dice5 from 'lucide-solid/icons/dice-5'
 import Lock from 'lucide-solid/icons/lock'
 import Minus from 'lucide-solid/icons/minus'
@@ -720,7 +721,8 @@ export function CanvasSidePart(props: {
           role="alert"
           id={props.problemId}
         >
-          {props.problem}
+          <CircleAlert class="dinkster-canvas-side-problem-glyph" aria-hidden="true" />
+          <span>{props.problem}</span>
         </p>
       </Show>
       {props.children}

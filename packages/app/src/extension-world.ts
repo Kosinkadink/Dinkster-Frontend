@@ -57,6 +57,9 @@ export class ExtensionWorld {
   private readonly controller = new AbortController()
   private readonly eventBindings = new Map<string, { readonly pack: string; readonly event: string }>()
   private readonly consumers = new Map<string, EventConsumer>()
+  private readonly modules = new Map<string, unknown>()
+  private activation: Promise<void> | undefined
+  private resumeActivation: (() => void) | undefined
   readonly diagnostics: Diagnostic[] = []
   private selected = false
 
@@ -95,6 +98,10 @@ export class ExtensionWorld {
     }
     this.host = new ExtensionHost({
       ...target,
+      onGatesChanged: (gates) => {
+        target.onGatesChanged?.(gates)
+        this.resumeActivation?.()
+      },
       menus: { ...menus, register: (value) => stage(() => menus.register(value), () => target.menus.register(value)) },
       widgets: this.widgets,
       registerTextEditorExtension: (value) => stage(() => text.register(value), () => target.registerTextEditorExtension!(value)),
@@ -122,7 +129,16 @@ export class ExtensionWorld {
     })
   }
 
-  async activate(snapshot: EffectiveExtensionSnapshot, baseUrl: string, deniedPrivileges: readonly FrontendPrivilege[] = [], load: FrontendModuleLoader = loadFrontendModule): Promise<void> {
+  activate(snapshot: EffectiveExtensionSnapshot, baseUrl: string, deniedPrivileges: readonly FrontendPrivilege[] = [], load: FrontendModuleLoader = loadFrontendModule): Promise<void> {
+    this.resumeActivation = () => { void this.activate(snapshot, baseUrl, deniedPrivileges, load) }
+    this.activation = this.activation === undefined
+      ? this.activatePending(snapshot, baseUrl, deniedPrivileges, load)
+      : this.activation.then(() => this.activatePending(snapshot, baseUrl, deniedPrivileges, load))
+    return this.activation
+  }
+
+  private async activatePending(snapshot: EffectiveExtensionSnapshot, baseUrl: string, deniedPrivileges: readonly FrontendPrivilege[], load: FrontendModuleLoader): Promise<void> {
+    if (this.controller.signal.aborted) return
     for (const pack of snapshot.extensions) {
       if (!pack.frontend?.length) continue
       const frontend = pack.frontend.map((entry) => ({
@@ -137,7 +153,8 @@ export class ExtensionWorld {
       const manifest: PackManifest = {
         id: pack.id,
         contributions: frontend.flatMap((entry) => entry.contributions)
-          .map((contribution) => ({ id: contribution.id, category: contribution.kind as ContributionCategory })),
+          .map((contribution) => ({ id: contribution.id, category: contribution.kind as ContributionCategory,
+            ...(contribution.label === undefined ? {} : { label: contribution.label }) })),
       }
       const required = new Set<string>()
       try {
@@ -149,10 +166,12 @@ export class ExtensionWorld {
             throw new Error(`entry '${entry.id}' lacks a required frontend privilege`)
           }
           return !entry.authorizedPrivileges.some((privilege) => deniedPrivileges.includes(privilege)) &&
-            entry.contributions.some((contribution) => this.host.contributionEnabled(pack.id, {
+            (this.modules.has(entry.moduleUrl) || entry.contributions.some((contribution) => this.host.contributionEnabled(pack.id, {
               id: contribution.id, category: contribution.kind as ContributionCategory,
-            }))
+            })))
         })
+        const previous = this.host.packs().find((candidate) => candidate.manifest.id === pack.id)
+        if (previous && (!previous.registered || admitted.every((entry) => this.modules.has(entry.moduleUrl)))) continue
         for (const entry of admitted) for (const contribution of entry.contributions) {
           required.add(contribution.id)
           if (contribution.kind === 'eventConsumer') {
@@ -161,8 +180,12 @@ export class ExtensionWorld {
             this.eventBindings.set(contribution.id, { pack: producers[0]!.id, event: contribution.event! })
           }
         }
-        const modules = await Promise.all(admitted.map(async (entry) => ({ entry, module: await load(entry, baseUrl, this.controller.signal) })))
+        const modules = await Promise.all(admitted.map(async (entry) => {
+          if (!this.modules.has(entry.moduleUrl)) this.modules.set(entry.moduleUrl, await load(entry, baseUrl, this.controller.signal))
+          return { entry, module: this.modules.get(entry.moduleUrl) }
+        }))
         this.controller.signal.throwIfAborted()
+        this.host.unregister(pack.id)
         const diagnostics = this.host.register(manifest, (api) => {
           for (const { entry, module } of modules) {
             const descriptor = (module as { frontendExtension?: { activate?: unknown } } | null)?.frontendExtension
@@ -235,6 +258,7 @@ export class ExtensionWorld {
         diagnostics.forEach((diagnostic) => this.record(diagnostic))
       } catch (error) {
         if (this.controller.signal.aborted) return
+        this.host.unregister(pack.id)
         this.host.register(manifest, () => { throw error }).forEach((diagnostic) => this.record(diagnostic))
       }
     }
