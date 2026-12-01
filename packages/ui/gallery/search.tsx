@@ -219,7 +219,7 @@ export function NodeDrawing(props: { schema: NodeSchema; registry: WidgetRegistr
           links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [],
         })
         const paint = () => {
-          const view = searchNodePreviewViewport(layout, drawing.clientWidth)
+          const view = searchNodePreviewViewport(layout, drawing.clientWidth, parseFloat(getComputedStyle(drawing).maxHeight) || Infinity)
           canvas.style.width = `${view.width}px`
           canvas.style.height = `${view.height}px`
           renderer!.setViewport(view)

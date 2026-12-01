@@ -99,7 +99,7 @@ afterEach(() => {
 describe('SettingsDialog search', () => {
   it('omits unavailable pages and leaves a page when its engine disappears', async () => {
     const settings = isolatedSettings()
-    settings.register({ id: 'dinkster.theme', name: 'Theme', type: 'boolean', defaultValue: false })
+    settings.register({ id: 'dinkster.locale', name: 'Language', type: 'string', defaultValue: 'en' })
     const connection = new DinksterConnection({ id: asConnectionId('settings-engine'), baseUrl: '', clientId: 'settings-test' })
     const [running, setRunning] = createSignal(false)
     const root = document.createElement('div')
@@ -117,7 +117,7 @@ describe('SettingsDialog search', () => {
     await Promise.resolve()
     expect(root.querySelector('a[href="#storage"]')).toBeNull()
     expect(root.querySelector('a[href="#general"]')?.getAttribute('aria-current')).toBe('page')
-    expect(root.querySelector('[data-setting-id="dinkster.theme"]')).not.toBeNull()
+    expect(root.querySelector('[data-setting-id="dinkster.locale"]')).not.toBeNull()
     unmount()
   })
 

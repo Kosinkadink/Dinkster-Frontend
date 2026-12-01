@@ -40,6 +40,7 @@ import {
   clampScale,
   touchNavViewport,
   wheelNavigationViewport,
+  type Viewport,
   type WheelNavigationMode,
 } from '@dinkster/canvas'
 import {
@@ -70,7 +71,7 @@ export function ProductBoardPresence(props: {
   return <Show when={props.people[0]}>{(first) =>
     <div class="dinkster-board-presence" onPointerDown={(event) => event.stopPropagation()} onDblClick={(event) => event.stopPropagation()}>
       {avatar(first())}
-      <span class="dinkster-board-presence-summary" data-tooltip-label={props.summary}>{props.summary}</span>
+      <span class="dinkster-board-presence-summary" data-tooltip-label={props.summary} data-tooltip-visible-label>{props.summary}</span>
       <Show when={props.onFollow}>
         <Show when={props.people.length > 1} fallback={
           <ProductTextButton label={props.followLabel} onClick={() => props.onFollow?.(first().id)} />
@@ -310,6 +311,11 @@ export interface ProductBoardProps {
   readonly assetUrl: (asset: BoardAsset) => string
   readonly viewControls: (view: {
     readonly zoom: number
+    readonly viewport: Viewport
+    readonly width: number
+    readonly height: number
+    readonly items: readonly BoardItem[]
+    readonly onViewportChange: (viewport: Viewport) => void
     readonly onFit: () => void
     readonly onZoomBy: (factor: number) => void
     readonly onZoomTo: (scale: number) => void
@@ -1556,6 +1562,13 @@ export function ProductBoard(props: ProductBoardProps) {
         get zoom() {
           return camera().scale
         },
+        get viewport() { return camera() },
+        get width() { return gridBounds().width },
+        get height() { return gridBounds().height },
+        get items() {
+          return Object.values(document().items).map((item) => ({ ...item, rect: itemRect(item) }))
+        },
+        onViewportChange: setCamera,
         onFit: fit,
         onZoomBy: zoom,
         onZoomTo: (scale) => zoom(scale / camera().scale),

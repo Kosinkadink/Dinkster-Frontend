@@ -197,16 +197,15 @@ function LibraryDetailRail(props: {
                         {action.label}
                       </ProductButton>
                     : (
-                    <button
-                      type="button"
+                    <ProductButton
                       data-testid="library-detail-action"
                       data-action={action.id}
-                      data-tone={action.id === 'delete' ? 'danger' : 'accent'}
+                      intent={action.id === 'delete' ? 'remove' : 'add'}
                       aria-pressed={action.id === 'delete' ? armedDelete() : undefined}
                       onClick={() => runAction(entry, action.id)}
                     >
                       {action.id === 'delete' && armedDelete() ? props.message('library.action.confirmDelete') : action.label}
-                    </button>
+                    </ProductButton>
                   )}
                 </For>
               </div>

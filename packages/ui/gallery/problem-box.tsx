@@ -44,7 +44,7 @@ interface PlacedBox {
   readonly y: number
   readonly maxWidth: number
   readonly minWidth: number
-  readonly runtimeLines?: ReturnType<typeof runtimeProblemBoxLines>
+  readonly editorLines?: ReturnType<typeof runtimeProblemBoxLines>
 }
 
 function problemPanelApp(graphId: string, nodes: readonly NodeData[]): AppState {
@@ -104,11 +104,14 @@ function ProblemBoxCard(props: {
         portSideOf: (nodeId, port) => card.scene.nodes.find((node) => node.id === nodeId)?.layout.pins
           .find((pin) => pin.portId === port)?.direction === 'out' ? 'output' : 'input',
       })
-      const cardBoxes = projection === undefined ? card.boxes : card.scene.nodes.flatMap((node) => {
+      const cardBoxes: readonly (ProblemBoxGalleryCard['boxes'][number] & {
+        readonly editorLines?: ReturnType<typeof runtimeProblemBoxLines>
+      })[] = projection === undefined ? card.boxes : card.scene.nodes.flatMap((node) => {
         const problems = projection.nodes[node.id]
         if (problems === undefined) return []
-        return [{ nodeId: node.id, nodeTitle: node.layout.title, lines: problemBoxLines(problems, problemBoxRows(node), (row) => row)
-          .map((line) => ({ ...line, actions: [] })) }]
+        const lines = problemBoxLines(problems, problemBoxRows(node), (row) => row)
+          .map((line) => ({ ...line, actions: [] }))
+        return [{ nodeId: node.id, nodeTitle: node.layout.title, lines, editorLines: lines }]
       })
       const nodesBottom = Math.max(...card.scene.nodes.map((node) => node.y + node.layout.height))
       const scale = card.scale ?? 1
@@ -141,7 +144,8 @@ function ProblemBoxCard(props: {
         if (node === undefined) return []
         const at = problemBoxPlacement(node, renderer!.getNodeBadgeLayout(node), viewport, card.width)
         return at === undefined ? [] : [{ box, x: at.x, y: at.y, maxWidth: at.maxWidth, minWidth: at.minWidth,
-          ...(card.run === undefined ? {} : { runtimeLines: runtimeProblemBoxLines(card.run.diagnostics,
+          ...(box.editorLines !== undefined ? { editorLines: box.editorLines }
+          : card.run === undefined ? {} : { editorLines: runtimeProblemBoxLines(card.run.diagnostics,
             card.run.diagnostics.map((diagnostic, seq) => ({ level: card.run!.level === 'warning' ? 'warning' : 'info', message: diagnostic.message, seq, timestamp: 0 })),
             card.run.level, problemBoxRows(node)) }),
         }]
@@ -179,7 +183,7 @@ function ProblemBoxCard(props: {
         />
         <For each={boxes()}>
           {(placed) => (
-            <Show when={placed.runtimeLines} fallback={<ProblemBox
+            <Show when={placed.editorLines} fallback={<ProblemBox
               nodeId={placed.box.nodeId}
               label={`Problems of ${placed.box.nodeTitle}`}
               lines={placed.box.lines.map((line) => ({
@@ -196,6 +200,7 @@ function ProblemBoxCard(props: {
               {(lines) => <NodeProblemBox
                 nodeId={placed.box.nodeId} nodeTitle={placed.box.nodeTitle}
                 lines={lines()} x={placed.x} y={placed.y} maxWidth={placed.maxWidth} minWidth={placed.minWidth}
+                {...(highlighted()[placed.box.nodeId] === undefined ? {} : { highlighted: highlighted()[placed.box.nodeId]! })}
                 onPointLine={(line) => point(placed.box.nodeId, line?.key, line?.row)}
                 onAction={() => {}}
               />}

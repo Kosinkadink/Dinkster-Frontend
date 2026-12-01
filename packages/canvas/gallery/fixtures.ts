@@ -1938,8 +1938,7 @@ export function createCanvasGalleryFixture(
       caption: 'Room under the last thing in a box',
       nodes: examples.slice(-4).flatMap((example) => example.nodes ?? []),
     })
-    // A group's add row and a button the node declares stand raised, in
-    // each state. An add row is never disabled: it goes at the group's most.
+    // An add row is never disabled: it disappears at the group's limit.
     nextRow()
     const raised = (enabled?: false) => schema('LoRA stack', [
       loras('loras', 'LoRAs'),

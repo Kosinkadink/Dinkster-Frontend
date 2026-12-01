@@ -1606,7 +1606,9 @@ describe('promptToDinksterGraph', () => {
     const resolve = documentResolver(document, effective.resolve)
     const solved = solveGraphTypes(document.graphs[document.root]!, resolve)
     expect([...solved.linkVerdicts.values()]).toEqual([accepted ? 'ok' : 'mismatch'])
-    expect(solved.diagnostics.filter((problem) => problem.code === 'solve.linkMismatch').map((problem) => problem.severity)).toEqual(accepted ? [] : ['error'])
+    const mismatchCode = source.startsWith('list<') && !destination.startsWith('list<') ? 'solve.listIntoScalar' : 'solve.linkMismatch'
+    expect(solved.diagnostics.map((problem) => problem.code)).toEqual(accepted ? [] : [mismatchCode])
+    expect(solved.diagnostics.map((problem) => problem.severity)).toEqual(accepted ? [] : ['error'])
     for (const graphFeatures of [[], ['regions']]) {
       const run = (target: string) => compile({
         document, revision: 1, resolve, connection: C0, schemaHash: effective.hash,
@@ -1615,7 +1617,7 @@ describe('promptToDinksterGraph', () => {
       })
       const affected = run('sink')
       expect(affected.ok, JSON.stringify(affected)).toBe(accepted)
-      if (!affected.ok) expect(affected.diagnostics.some((problem) => problem.code === 'compile.inputTypeMismatch')).toBe(true)
+      if (!affected.ok) expect(affected.diagnostics.some((problem) => problem.code === (mismatchCode === 'solve.linkMismatch' ? 'compile.inputTypeMismatch' : mismatchCode))).toBe(true)
       expect(run('independent').ok).toBe(true)
       expect(compile({ document, revision: 1, resolve, connection: C0, schemaHash: effective.hash,
         scope: { kind: 'full' }, graphFeatures }).ok).toBe(accepted)
@@ -1680,7 +1682,8 @@ describe('promptToDinksterGraph', () => {
         const result = compile({ document, revision: 1, resolve, connection: C0, schemaHash: effective.hash, graphFeatures,
           scope: { kind: 'partial', targets: [{ instancePath, node: asNodeId('admit') }] } })
         expect(result.ok, JSON.stringify(result)).toBe(admitted)
-        if (!result.ok) expect(result.diagnostics.filter((problem) => problem.code === 'compile.inputTypeMismatch').map((problem) => problem.anchor?.occurrence)).toEqual([{ instancePath, node: 'admit' }])
+        const mismatchCode = !accepted && admittedType.startsWith('list<') ? 'solve.scalarIntoList' : 'compile.inputTypeMismatch'
+        if (!result.ok) expect(result.diagnostics.filter((problem) => problem.code === mismatchCode).map((problem) => problem.anchor?.occurrence)).toEqual([{ instancePath, node: 'admit' }])
       }
     }
   })

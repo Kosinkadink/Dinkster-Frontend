@@ -50,7 +50,7 @@ function TabRow(props: { active: number; theme: 'dark' | 'light' }) {
 export function WorkflowTabsGallery() {
   return (
     <div class="dinkster-stack">
-      <For each={['dark', 'light'] as const}>
+      <For each={['dark'] as const}>
         {(theme) => (
           <For each={[0, 1, 2, 3]}>
             {(active) => <TabRow active={active} theme={theme} />}

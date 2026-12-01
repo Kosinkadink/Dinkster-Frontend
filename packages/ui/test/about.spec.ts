@@ -63,7 +63,7 @@ for (const width of [1280, 390]) {
     }
     for (const [theme, title] of [
       ['dark', 'Dinkster Desktop'],
-      ['light', 'Dinkster Desktop [QA]'],
+      ['dark', 'Dinkster Desktop [QA]'],
     ] as const) {
       const region = page.getByRole('region', { name: title, exact: true })
       await expect(region.getByRole('heading')).toHaveText(title)
@@ -565,7 +565,7 @@ test('toolbar search is outlined, capped and centered with native reservations',
   await page.setViewportSize({ width: 2000, height: 900 })
   await page.goto('/#window-toolbar')
   await expect(page.getByRole('region', { name: 'Shortcut keys', exact: true }).locator('kbd')).toHaveText(['Ctrl+Shift+O', 'Cmd+,', 'Alt++', 'Ctrl+Shift+O', 'Ctrl+K', 'Ctrl+C', 'Ctrl+Wheel', 'Cmd+,'])
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['dark']) {
     for (const platform of ['linux', 'darwin', 'win32']) {
       const bar = page
         .getByRole('region', { name: `qa ${theme} ${platform}`, exact: true })
@@ -720,7 +720,7 @@ test('Rich toolbar labels preserve branding, compact geometry and pending focus'
     .toBeGreaterThan(0)
   for (const width of [1440, 512]) {
     await page.setViewportSize({ width, height: 900 })
-    for (const theme of ['dark', 'light'])
+    for (const theme of ['dark'])
       await page
         .getByRole('region', { name: `qa ${theme} win32`, exact: true })
         .locator('header')
@@ -913,7 +913,7 @@ for (const state of ['idle', 'running', 'pending'])
     })
     await chooseToolbar(page, 'Account state', 'signed-out')
     const sections = page.locator('section[aria-label]')
-    await expect(sections).toHaveCount(18)
+    await expect(sections).toHaveCount(9)
     await chooseToolbar(page, 'Execution state', state)
     for (const fixtureWidth of [1440, 929, 928, 873, 872, 793, 792, 390]) {
       for (const section of await sections.all()) {
@@ -1042,14 +1042,14 @@ for (const state of ['idle', 'running', 'pending'])
             ? 'production dark win32'
             : state === 'running'
               ? 'qa dark win32'
-              : 'custom light win32'
+              : 'custom dark win32'
         await page.getByRole('region', { name, exact: true }).screenshot({
           path: `test-results/captures/window-toolbar-${state}-${width}.png`,
         })
         if (fixtureWidth === 390 && state === 'pending') {
           await page.setViewportSize({ width: 456, height: 900 })
           await page
-            .getByRole('region', { name: 'custom light darwin', exact: true })
+            .getByRole('region', { name: 'custom dark darwin', exact: true })
             .screenshot({
               path: 'test-results/captures/window-toolbar-mac-pending-456.png',
             })
