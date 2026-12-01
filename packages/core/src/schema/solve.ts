@@ -56,7 +56,7 @@ import { diag, type Diagnostic } from '../diagnostics.js'
 import type { GraphDef, LinkData, NodeData } from '../format/document.js'
 import { asPortId, isPortEndpoint, type LinkId, type NodeId, type PortRef } from '../ids.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
-import { Formula, FormulaRefused, UNKNOWN } from '../mirror/formula.js'
+import { Formula, FormulaRefused, UNKNOWN, type FormulaValue } from '../mirror/formula.js'
 import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
 import { typeAtomDisplayLabel, typeDisplayAliases, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
@@ -1221,17 +1221,31 @@ export function solveGraphTypes(
     let unresolved = false
     const reading = new Set<string>()
     const checked = new Set<string>()
-    const evaluate = (text: string, context: FormulaContext): ReturnType<Formula['evaluate']> =>
-      Formula.parse(text, context.scope).inspectReads({
+    const evaluate = (text: string, context: FormulaContext): ReturnType<Formula['evaluate']> => {
+      const facts = new Map<string, FormulaValue>()
+      return Formula.parse(text, context.scope).inspectReads({
         ...context.values,
+        facts,
         onRead: (name, fact) => {
           if (fact === undefined || fact === 'linked' || fact === 'linked_type') return
+          if (fact === 'list_count') {
+            const path = context.paths.get(name)
+            const count = path === undefined || context.fixed?.has(name) || context.unknown?.has(name) ||
+              cardinalityOf(portTypeOf(node, 'input', path) ?? { kind: 'wildcard' }) !== 'list'
+              ? undefined : countOf(node, 'input', path)
+            if (count?.kind === 'known') facts.set(`list_count(${name})`, BigInt(count.count))
+            else unresolved = true
+            return
+          }
           asset = true
           if (fact !== 'filename' && fact !== 'kind') {
             const digest = context.fileFactDigest?.(name)
             if (digest !== undefined) activeCountFiles?.add(digest)
           }
-          if (context.values.facts?.get(`${fact}(${name})`) === undefined) unresolved = true
+          const key = `${fact}(${name})`
+          const value = context.values.facts?.get(key)
+          if (value === undefined) unresolved = true
+          else facts.set(key, value)
         },
         read: (name, availability) => {
           const path = context.paths.get(name)
@@ -1268,6 +1282,7 @@ export function solveGraphTypes(
           return value
         },
       })
+    }
     try {
       const result = evaluate(text, context)
       if (unresolved || result.kind !== 'value' || (typeof result.value !== 'bigint' && typeof result.value !== 'number')) return undefined

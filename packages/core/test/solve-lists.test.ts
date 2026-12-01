@@ -289,6 +289,38 @@ describe('declared list counts', () => {
     }
   })
 
+  it('evaluates output count formulas from scoped workflow facts without promoting estimates or unknown fallbacks', () => {
+    const formula = schemaOf('Formula', [input('items', strings),
+      { ...output('out', strings), listCount: { formula: 'list_count(items) + 2 if known(list_count(items)) else 0' } }])
+    const member: NodeSchema = { ...schemaOf('Member', []), body: [{
+      kind: 'group', id: 'parts', member: formula.body,
+      keys: { kind: 'numbered', prefix: 'part', start: 0, pad: 0 },
+      grows: 'button', minMembers: 0, maxMembers: 8,
+    }] }
+    const resolver: SchemaResolver = type => type === 'Formula' ? formula : type === 'Member' ? member : resolveCounts(type)
+    for (const [source, expected] of [['Four', 6], ['Empty', 2], ['Unknown', undefined]] as const) {
+      const graph = defOf({ nodes: { source: { type: source }, copy: { type: 'Formula' }, members: { type: 'Member' } }, links: {
+        copy: { from: ['source', 'out'], to: ['copy', 'items'] },
+        member: { from: ['source', 'out'], to: ['members', 'parts.part0.items'] },
+      } })
+      const selected: GraphDef = { ...graph, nodes: { ...graph.nodes,
+        members: { ...graph.nodes.members!, dynamic: { parts: { members: ['part0'] } } },
+      } }
+      const solved = solveGraphTypes(selected, resolver, {
+        outputListCountEstimateOf: node => node === 'source' ? { kind: 'estimate', count: 7, sources: ['last-run'] } : undefined,
+      })
+      for (const [node, port] of [['copy', 'out'], ['members', 'parts.part0.out']] as const) {
+        expect.soft(solved.listCountFactOf(n(node), 'output', port))
+          .toEqual(expected === undefined ? undefined : { kind: 'known', count: expected })
+        expect.soft(solved.listCountFilesOf(n(node), 'output', port)).toEqual([])
+      }
+    }
+    const cycle = defOf({ nodes: { a: { type: 'Formula' }, b: { type: 'Formula' } }, links: {
+      a: { from: ['a', 'out'], to: ['b', 'items'] }, b: { from: ['b', 'out'], to: ['a', 'items'] },
+    } })
+    expect(solveGraphTypes(cycle, resolver).listCountFactOf(n('a'), 'output', 'out')).toBeUndefined()
+  })
+
   it('evaluates declared counts from stored values and held decoded facts without making file estimates exact', () => {
     const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip_999.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
     const decoded = parseDinksterSchema('Frames', { body: [

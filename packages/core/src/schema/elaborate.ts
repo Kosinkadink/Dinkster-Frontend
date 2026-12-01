@@ -774,6 +774,8 @@ export interface FormulaContext {
   readonly values: FormulaValues
   /** Unexposed values captured by a forwarded declaration, including asset references. */
   readonly fixed?: ReadonlyMap<string, { readonly value: unknown; readonly linked?: true }>
+  /** Names under choice options that are not selected. */
+  readonly unknown?: ReadonlySet<string>
   /** The selected file behind a numeric fact, without fetching its metadata. */
   readonly fileFactDigest?: (name: string) => string | undefined
   /** Each name's flattened id. */
@@ -1486,6 +1488,7 @@ function elaboratePass(
         memberKey: member?.key ?? null,
       },
       fixed,
+      unknown,
       fileFactDigest: (name) => assetOf(name)?.digest,
       paths: where,
       ...(scope.ghost ? { ghost: true as const } : {}),
