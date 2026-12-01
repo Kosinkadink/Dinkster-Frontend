@@ -3108,7 +3108,7 @@ export class InteractionController {
     if (row.derivedValue !== undefined || row.ghost || row.readOnly || row.disabled || row.inert) return undefined
     if (Object.hasOwn(hit.bnode?.fields?.wired ?? {}, row.valueKey)) return undefined
     const scene = this.renderer.getScene()
-    if (scene.links.some((link) => link.to.kind === 'port' && link.to.node === hit.node.id && link.to.port === row.inputId)) return undefined
+    if (scene.links.some((link) => link.drivesValue !== false && link.to.kind === 'port' && link.to.node === hit.node.id && link.to.port === row.inputId)) return undefined
     const start = this.numberRowValue(hit)
     if (start === undefined) return undefined
     return { kind: 'number-drag', hit, start, rowLeft: hit.node.x + row.inset, value: start }
@@ -3742,7 +3742,7 @@ export class InteractionController {
             return
           }
           if (g.hit.row.readOnly && g.hit.row.familyOwner !== undefined) return
-          const bindingOk = (link: SceneLink) => g.hit.row.selector === undefined || link.boundary !== true
+          const bindingOk = (link: SceneLink) => link.drivesValue !== false && (g.hit.row.selector === undefined || link.boundary !== true)
           const connected = Object.hasOwn(g.hit.bnode?.fields?.wired ?? {}, g.hit.row.valueKey) || scene.links.some(
             (link) => bindingOk(link) && link.to.kind === 'port' && link.to.node === g.hit.node.id && link.to.port === g.hit.row.inputId,
           )

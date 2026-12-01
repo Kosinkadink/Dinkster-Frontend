@@ -450,6 +450,8 @@ export interface SceneLink {
    * minimap. Collapsing a net is purely visual.
    */
   readonly hidden?: true
+  /** A wireless boundary binding carries ownership, not a read-only wire. */
+  readonly drivesValue?: false
   /**
    * Set when this noodle renders a boundary BINDING rather than a document
    * link (its `id` is synthetic). Exposure edits go through boundary
@@ -2240,9 +2242,8 @@ export function buildScene(input: BuildSceneInput): Scene {
       })
     }
 
-    // A row drawn without its wire keeps its bindings as hidden links, so
-    // each inner field still reads as driven by the boundary; they start
-    // at the panel row, which has no pin.
+    // Wireless bindings retain ownership and hidden pin geometry. Only a
+    // real wire arriving at their occurrence makes the inner row read-only.
     const pinlessRowAnchor = (itemId: string): { x: number; y: number } | undefined => {
       const head = inputsNode.fields?.heads[itemId]
       const row = inputsNode.layout.rows.find((candidate) =>
@@ -2301,6 +2302,7 @@ export function buildScene(input: BuildSceneInput): Scene {
             boundary: true,
             ...(boundaryFields === undefined ? {} : { boundaryFields }),
             ...(item.wireHidden === true ? { hidden: true as const } : {}),
+            ...(item.wireHidden === true && !Object.hasOwn(wiredFields, item.id) ? { drivesValue: false as const } : {}),
             ...(identities.length === 1 ? { effectiveIdentity: identities[0] } : {}),
             ...(identities.length > 0 ? { effectiveIdentities: identities } : {}),
           })
@@ -2399,7 +2401,9 @@ export function buildScene(input: BuildSceneInput): Scene {
 
 /** Project body geometry, never copy its nodes into the parent definition. */
 function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
-  const open = scene.nodes.filter((node) => node.isSubgraph && input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame?.open === true)
+  const open = scene.nodes.filter((node) => node.isSubgraph &&
+    input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame?.open === true &&
+    input.document.view.graphs[input.graphId]?.nodes[node.id]?.collapsed !== true)
   if (open.length === 0) return scene
   const path = input.occurrence === undefined ? [] : [...input.occurrence.owner.instancePath, input.occurrence.owner.node]
   const nodes: SceneNode[] = []
@@ -2444,10 +2448,14 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       if (link.from.kind === 'boundary') pinY.set(`in:${link.from.item}`, link.y2 + offsetY - node.y)
       if (link.to.kind === 'boundary') pinY.set(`out:${link.to.item}`, link.y1 + offsetY - node.y)
     }
+    const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')
+      .filter((item) => item.wireHidden === true && !scene.links.some((link) =>
+        link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
+      .map((item) => item.id as string))
     const frame: SceneNode = { ...node,
       frame: { graphId, instancePath, depth: 0, offsetX, offsetY },
       layout: { ...node.layout, width, height, minWidth, minHeight, rows: [], boxes: [], lines: [],
-        pins: node.layout.pins.filter((pin) => pin.widgetTap !== true).map((pin) => ({ ...pin,
+        pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
           y: pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + pad, pin.y),
         })),
       },

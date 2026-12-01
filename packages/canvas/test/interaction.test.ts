@@ -5295,6 +5295,36 @@ describe('Inputs panel fields', () => {
     expect(panel.fields?.node.values['radius']).toBe(6)
   })
 
+  it('edits a wireless inner field on its use in either view, but never edits through a real wire', () => {
+    for (const frame of [false, true]) for (const wire of ['hidden', 'visible', 'outside']) {
+      const initial = structuredClone(workflow()) as any
+      initial.graphs.g1.boundary.body[1].wireHidden = wire !== 'visible'
+      if (wire === 'outside') initial.graphs.g0.links = {
+        supplied: { id: 'supplied', from: { node: 'strong', tap: 'radius' }, to: { node: 'soft', port: 'radius' } },
+      }
+      if (frame) initial.view.graphs.g0.nodes.soft = { frame: { open: true } }
+      const store = new DocumentStore(initial as WorkflowDocument, coreCommandRegistry())
+      const resolve = documentResolver(store.doc, (type) => type === 'Blur' ? blur : undefined)
+      const scene = frame ? buildScene({ document: store.doc, graphId: 'g0', resolve, tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }) : panelScene(store.doc, 'soft')
+      if (frame) expect(scene.nodes.find((node) => node.id === 'soft')!.layout.pins
+        .some((pin) => pin.direction === 'in' && pin.portId === 'radius')).toBe(wire !== 'hidden')
+      const inner = scene.nodes.find((node) => frame ? node.source?.nodeId === 'inner' : node.id === 'inner')!
+      const row = inner.layout.rows.find((row) => row.kind === 'widget' && row.valueKey === 'radius')!
+      const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(invocation) })
+      const x = inner.x + inner.layout.width - defaultTokens.rowGeometry.stepperZone / 2
+      const y = inner.y + row.y + defaultTokens.rowHeight / 2
+      harness.fire('pointerdown', x, y)
+      harness.fire('pointerup', x, y)
+      expect(radiusOf(store, 'g0', 'soft'), `${frame}:${wire}`).toBe(wire === 'hidden' ? 7 : 6)
+      expect(radiusOf(store, 'g0', 'strong')).toBe(12)
+      expect(radiusOf(store, 'g1', 'inner')).toBeUndefined()
+      expect(store.undo()).toBe(wire === 'hidden')
+      expect(radiusOf(store, 'g0', 'soft')).toBe(6)
+      harness.controller.dispose()
+    }
+  })
+
   it('edits the defaults a new subgraph node starts with when entered from no node', () => {
     const store = new DocumentStore(workflow(), coreCommandRegistry())
     const scene = pressPlus(store)

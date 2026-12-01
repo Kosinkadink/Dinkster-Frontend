@@ -2469,7 +2469,7 @@ export class CanvasRenderer {
     this.connectedInputPins = new Set(
       [
         ...this.scene.links
-          .filter((link) => link.to.kind === 'port')
+          .filter((link) => link.drivesValue !== false && link.to.kind === 'port')
           .map((link) => {
           const to = link.to as Extract<SceneLinkEnd, { kind: 'port' }>
           return `${to.node}\u0000${to.port}`
@@ -2513,7 +2513,7 @@ export class CanvasRenderer {
     // binding IS a connection.
     this.valueDrivenInputPins = new Set(
       this.scene.links
-        .filter((link) => link.boundary !== true && link.to.kind === 'port')
+        .filter((link) => link.drivesValue !== false && link.boundary !== true && link.to.kind === 'port')
         .map((link) => {
           const to = link.to as Extract<SceneLinkEnd, { kind: 'port' }>
           return `${to.node}\u0000${to.port}`
@@ -2536,7 +2536,7 @@ export class CanvasRenderer {
     }
     // Inner inputs each sent value reaches, directly or through reroutes.
     const viaReroute = new Set<string>()
-    let pending = this.scene.links.flatMap((link) => link.from.kind === 'boundary' && link.from.side === 'inputs'
+    let pending = this.scene.links.flatMap((link) => link.drivesValue !== false && link.from.kind === 'boundary' && link.from.side === 'inputs'
       ? [{ from: link.from, to: link.to, fields: link.boundaryFields }] : [])
     while (pending.length > 0) {
       const next: typeof pending = []
@@ -3211,11 +3211,17 @@ export class CanvasRenderer {
       for (const pin of node.layout.pins) {
         const x = node.x + o.dx + (pin.direction === 'in' ? 0 : node.layout.width)
         const y = node.y + o.dy + pin.y
-        paintTypedPin(ctx, t, pin.type, x, y, scale, true, pin.direction, t.pinRadius)
+        ctx.beginPath()
+        ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
+        ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
+        ctx.fill()
+        ctx.strokeStyle = pinColorOf(t, pin.type)
+        ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
+        ctx.stroke()
         if (!contentDetail || pin.label === undefined) continue
         ctx.fillStyle = t.colors.label
         ctx.textAlign = pin.direction === 'in' ? 'left' : 'right'
-        ctx.fillText(pin.label, x + (pin.direction === 'in' ? t.padX : -t.padX), y)
+        ctx.fillText(pin.label, x + (pin.direction === 'in' ? t.padX : -t.padX), y - t.fontSize)
       }
       ctx.restore()
     }
