@@ -11,7 +11,7 @@ import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
 import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
-import { activeLocale, asNodeId, asPromptId, canonicalJson, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
+import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, LibraryProject } from '@dinkster/client'
 import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
@@ -1427,15 +1427,15 @@ export function App(props: {
       lineEnd={<Show when={selected() && !runIsPending(p.exec)}><span class="run-row-menu" ref={setMenuMount} /></Show>}
       onSelect={() => setSelectedRunKey(selected() && selectedRunKey() === p.exec.key ? undefined : p.exec.key)}>
       <Show when={selected()}>
-        <Show when={pending()} fallback={<Outputs app={app} execution={p.exec} chosen={<ChosenRun
+        <Outputs app={app} execution={p.exec} chosen={<Show when={pending()} fallback={<ChosenRun
           name={runName(p.exec)} reason={reason()} facts={executionFacts(p.exec)}
           detailsOpen={detailsOpen()} onDetails={setDetailsOpen} pinned={overlayRoleOf(p.exec) === 'pinned'} onPin={live() ? pin : undefined}
-          menuMount={menuMount()} onCopyDetails={copyDetails} />} />}>
+          menuMount={menuMount()} onCopyDetails={copyDetails} />}>
           <ProductDisclosure surface="runs" title={message('runs.details')} open={detailsOpen()} onClick={(event) => event.stopPropagation()}
             onToggle={(open) => setDetailsOpen(open)}>
             <RunDetails facts={executionFacts(p.exec)} pinned={overlayRoleOf(p.exec) === 'pinned'} onPin={live() ? pin : undefined} onCopyDetails={copyDetails} />
           </ProductDisclosure>
-        </Show>
+        </Show>} />
       </Show>
     </RunRow>
   }
@@ -1761,12 +1761,14 @@ export function App(props: {
         const execution = known()
         return execution === undefined ? [] : executionFacts(execution)
       }
+      const attribution = runAttributionLabel({ principalId: run.principalId, kind: run.principalKind })
       return [
         ...(run.startedAt === undefined ? [] : [{ label: message('runs.chosen.started'), text: formatCollectionDate(run.startedAt * 1000) }]),
         ...(run.startedAt === undefined ? [] : [{ label: message('runs.chosen.took'), text: tookText(run.finishedAt - run.startedAt) }]),
         ...(run.state === 'completed' ? [{ label: message('runs.chosen.nodes'), text: message('runs.chosen.nodesText', { ran: run.executed, cached: run.cached }) }] : []),
+        ...(known()?.artifact?.scope.kind === 'partial' ? [{ label: message('runs.chosen.scope'), text: message('runs.chosen.partial') }] : []),
         ...(backends().length > 1 ? [{ label: message('runs.chosen.backend'), text: backends().find((backend) => backend.id === p.entry.owner)?.label ?? message('runs.outputs.backendDisconnected') }] : []),
-        ...(runAttributionLabel({ principalId: run.principalId, kind: run.principalKind }) === undefined ? [] : [{ label: message('runs.chosen.submittedBy'), text: runAttributionLabel({ principalId: run.principalId, kind: run.principalKind })! }]),
+        ...(attribution === undefined ? [] : [{ label: message('runs.chosen.submittedBy'), text: attribution }]),
       ]
     }
     // An interrupted run says when the engine stopped; a failed one says why.
@@ -1778,6 +1780,14 @@ export function App(props: {
     const act = (actionId: 'resubmit' | 'open' | 'delete') => () => libraryEntryAction('runs', p.entry, actionId)
     const chosen = () => <ChosenRun name={known() ? runName(known()!) : p.entry.title} reason={reason()} facts={facts()}
       detailsOpen={detailsOpen()} onDetails={setDetailsOpen}
+      pinned={known() !== undefined && overlayRoleOf(known()!) === 'pinned'}
+      onPin={known() !== undefined && liveTabOf(known()!) !== undefined ? () => {
+        const execution = known()
+        const tab = execution === undefined ? undefined : liveTabOf(execution)
+        if (execution === undefined || tab === undefined) return
+        if (overlayRoleOf(execution) === 'pinned') app.followLatestExecution(tab.id)
+        else app.pinExecutionOverlay(tab.id, execution.ref)
+      } : undefined}
       onRunAgain={record()?.state === 'interrupted' && record()?.sourceDocument !== undefined ? act('resubmit') : undefined}
       onOpenWorkflow={record()?.sourceDocument !== undefined ? act('open') : undefined}
       onCopyDetails={() => { if (p.entry.diagnostics !== undefined) void navigator.clipboard?.writeText(p.entry.diagnostics) }}
@@ -3950,7 +3960,6 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
   const [viewerIndex, setViewerIndex] = createSolidSignal<number>()
   const [viewerGrid, setViewerGrid] = createSolidSignal(false)
   const [failed, setFailed] = createSolidSignal<ReadonlySet<string>>(new Set())
-  const [loaded, setLoaded] = createSolidSignal<ReadonlySet<string>>(new Set())
   const currentExecutionKey = createMemo(() => props.execution.key)
   const values = () => {
     backendTick()
@@ -3961,7 +3970,6 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
     setViewerIndex(undefined)
     setViewerGrid(false)
     setFailed(new Set<string>())
-    setLoaded(new Set<string>())
   })
   const images = createMemo(() => executedImageInventory(props.execution, {
     assetUrlForExecution: (ref, digest) => props.app.assetUrlForExecution(ref, digest),
@@ -3983,9 +3991,6 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
   }
   const markFailed = (key: string): void => {
     setFailed((current) => new Set(current).add(key))
-  }
-  const markLoaded = (key: string): void => {
-    setLoaded((current) => new Set(current).add(key))
   }
   const emptyState = (): { readonly state: string; readonly title: string } => {
     if (props.execution.status === 'queued' || props.execution.status === 'running') return {
@@ -4034,7 +4039,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
               >
                 <span class="output-thumbnail-preview">
                   <Show when={!failed().has(image.key)} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={image} alt="" onLoad={() => markLoaded(image.key)} onError={() => markFailed(image.key)} />
+                    <ViewerImage image={image} alt="" onError={() => markFailed(image.key)} />
                   </Show>
                   <span class="output-thumbnail-position">Output {index + 1} of {images().length}</span>
                 </span>

@@ -85,7 +85,7 @@ async function installLoopExecution(page: Page): Promise<void> {
   })
 }
 
-test('loop progress and outputs render per item', async ({ page }) => {
+test('loop outputs render per item while the run is active', async ({ page }) => {
   await mockBackend(page)
   await mockProjectPacks(page)
   await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
@@ -96,14 +96,6 @@ test('loop progress and outputs render per item', async ({ page }) => {
   await waitForWorkspaceReady(page)
   await installLoopExecution(page)
   await executionDetails(page.getByTestId('execution-row').first())
-
-  const progress = page.getByLabel('Loop iteration progress')
-  await expect(progress).toContainText('map mapImages - item 1completed')
-  await expect(progress).toContainText('map mapImages - item 2running')
-  await expect(progress).toContainText('map mapImages - item 3waiting')
-  if (proofDir !== undefined) {
-    await page.screenshot({ path: join(proofDir, 'loop-queue-progress.png'), animations: 'disabled', fullPage: true })
-  }
 
   await page.getByRole('tab', { name: 'Runs', exact: true }).click()
   const outputs = page.getByTestId('runs-panel')

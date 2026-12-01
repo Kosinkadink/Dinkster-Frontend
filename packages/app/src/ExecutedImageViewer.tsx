@@ -47,7 +47,7 @@ export function ViewerImage(props: {
   readonly alt: string
   readonly fit?: boolean
   readonly style?: JSX.CSSProperties
-  readonly onLoad: (element: HTMLImageElement) => void
+  readonly onLoad?: (element: HTMLImageElement) => void
   readonly onError: (message?: string) => void
 }) {
   const [url, setUrl] = createSolidSignal(props.image.load === undefined ? props.image.url : '')
@@ -88,7 +88,7 @@ export function ViewerImage(props: {
   return <>
     <Show when={url()} fallback={<span role="status">Loading image...</span>}>
       <img src={url()} alt={props.alt} classList={{ fit: props.fit === true }} style={props.style}
-        onLoad={(event) => props.onLoad(event.currentTarget)} onError={() => props.onError()} />
+        onLoad={(event) => props.onLoad?.(event.currentTarget)} onError={() => props.onError()} />
     </Show>
     <Show when={color()}>{(label) => <span class="output-preview-color">Preview color: {label()} (display only)</span>}</Show>
   </>

@@ -48,30 +48,30 @@ test('pin holds an older run through new submissions; follow-latest releases it'
   const rows = page.getByTestId('execution-row')
   await expect(rows).toHaveCount(2)
   // Unpinned: the newest row is what the live tab's overlay shows.
-  await expect(await executionDetails(rows.nth(0))).toHaveAttribute('data-overlay', 'latest')
-  await expect(await executionDetails(rows.nth(1))).not.toHaveAttribute('data-overlay')
+  await expect((await executionDetails(rows.nth(0))).getByTestId('execution-pin')).toHaveAttribute('aria-pressed', 'false')
+  await expect((await executionDetails(rows.nth(1))).getByTestId('execution-pin')).toHaveAttribute('aria-pressed', 'false')
   await expect.poll(() => overlayMode(page)).toBe('latest')
 
   // Pin the OLDER run. The pin control must not open a frozen view.
   const tabCount = await page.getByTestId('tab-bar').locator('.tab').count()
   await (await executionDetails(rows.nth(1))).getByTestId('execution-pin').click()
   await expect(page.getByTestId('tab-bar').locator('.tab')).toHaveCount(tabCount)
-  await expect(await executionDetails(rows.nth(1))).toHaveAttribute('data-overlay', 'pinned')
-  await expect(await executionDetails(rows.nth(0))).not.toHaveAttribute('data-overlay')
+  await expect((await executionDetails(rows.nth(1))).getByTestId('execution-pin')).toHaveAttribute('aria-pressed', 'true')
+  await expect((await executionDetails(rows.nth(0))).getByTestId('execution-pin')).toHaveAttribute('aria-pressed', 'false')
   await expect.poll(() => overlayMode(page)).toBe('pinned')
 
   // A NEW run must not steal the overlay from the pin.
   await queueAndComplete(page)
   await expect(rows).toHaveCount(3)
-  await expect(await executionDetails(rows.nth(2))).toHaveAttribute('data-overlay', 'pinned')
-  await expect(await executionDetails(rows.nth(0))).not.toHaveAttribute('data-overlay')
+  await expect((await executionDetails(rows.nth(2))).getByTestId('execution-pin')).toHaveAttribute('aria-pressed', 'true')
+  await expect((await executionDetails(rows.nth(0))).getByTestId('execution-pin')).toHaveAttribute('aria-pressed', 'false')
   await expect.poll(() => overlayMode(page)).toBe('pinned')
 
   // Follow latest: the newest run overlays again.
   await (await executionDetails(rows.nth(2))).getByTestId('execution-pin').click()
   await expect.poll(() => overlayMode(page)).toBe('latest')
-  await expect(await executionDetails(rows.nth(0))).toHaveAttribute('data-overlay', 'latest')
-  await expect(await executionDetails(rows.nth(2))).not.toHaveAttribute('data-overlay')
+  await expect((await executionDetails(rows.nth(0))).getByTestId('execution-pin')).toHaveAttribute('aria-pressed', 'false')
+  await expect((await executionDetails(rows.nth(2))).getByTestId('execution-pin')).toHaveAttribute('aria-pressed', 'false')
   expect(await pinsSnapshot(page)).toEqual({})
 })
 
@@ -83,15 +83,15 @@ test('pins are per tab, keyed to the run lineage, and survive tab switches', asy
 
   const rows = page.getByTestId('execution-row')
   await expect(rows).toHaveCount(1)
-  await expect((await executionDetails(rows.first())).locator('.execution-tab')).toHaveText('Subgraph')
+  await expect(rows.first().locator('.run-row-name')).toHaveText('Subgraph')
 
   // The Subgraph queue cannot expose Basic controls. Switch to Basic before
   // pinning its run, then prove the pin remains isolated across tab changes.
   await switchTab(page, 'Basic')
   await expect(rows).toHaveCount(1)
-  await expect((await executionDetails(rows.first())).locator('.execution-tab')).toHaveText('Basic')
+  await expect(rows.first().locator('.run-row-name')).toHaveText('Basic')
   await (await executionDetails(rows.first())).getByTestId('execution-pin').click()
-  await expect(await executionDetails(rows.first())).toHaveAttribute('data-overlay', 'pinned')
+  await expect((await executionDetails(rows.first())).getByTestId('execution-pin')).toHaveAttribute('aria-pressed', 'true')
   const basicTabId = await page.evaluate(
     () => window.__dinksterTest!.app.tabs.get().find((t) => !t.execution && t.title === 'Basic')!.id,
   )
@@ -99,7 +99,7 @@ test('pins are per tab, keyed to the run lineage, and survive tab switches', asy
 
   // The Subgraph tab still follows ITS latest, unaffected.
   await switchTab(page, 'Subgraph')
-  await expect((await executionDetails(rows.first())).locator('.execution-tab')).toHaveText('Subgraph')
+  await expect(rows.first().locator('.run-row-name')).toHaveText('Subgraph')
   await expect.poll(() => overlayMode(page)).toBe('latest')
 
   // Switching back to Basic finds the pin still held.
