@@ -192,6 +192,7 @@ export function projectConstructs(
   const dynamic = new Map<NodeId, Record<string, DynamicPortState>>()
   const values = new Map<NodeId, Record<string, Json>>()
   const owners = new Map<NodeId, Map<string, string>>()
+  const projectedConstructs: { target: NodeData; schema: NodeSchema; binding: ConstructBoundaryBinding; itemId: string }[] = []
   const schema = deriveBoundarySchema(child, () => undefined, undefined, resolveNode).schema
   const unavailable = new Set(scopeRowsOf(schema?.body ?? []).flatMap((row) =>
     (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined ? [row.id] : []))
@@ -276,16 +277,24 @@ export function projectConstructs(
       // Every row of the construct is the subgraph node's, stored there or
       // not: an edit inside writes it outside, never into the definition.
       if (row.kind !== 'group') own(target, binding.port, item.id)
+      projectedConstructs.push({ target, schema, binding, itemId: item.id })
+    }
+  }
+  const interfaces = new Map<NodeId, ReturnType<typeof elaborateInterface>>()
+  for (const { target, schema, binding, itemId } of projectedConstructs) {
+    let shown = interfaces.get(target.id)
+    if (shown === undefined) {
       const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
-      const shown = elaborateInterface(schema, {
+      shown = elaborateInterface(schema, {
         values: values.get(target.id) ?? target.values,
         ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
         ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),
       })
-      for (const key of [...elabInputsOf(shown).map((input) => input.address.port), ...shown.constructs]) {
-        const outer = outerOf(key)
-        if (outer !== undefined) own(target, key, outer)
-      }
+      interfaces.set(target.id, shown)
+    }
+    for (const key of [...elabInputsOf(shown).map((input) => input.address.port), ...shown.constructs]) {
+      const outer = outerConstructAddress(child, binding, itemId, key, resolveNode)
+      if (outer !== undefined) own(target, key, outer)
     }
   }
   return { dynamic, values, owners }

@@ -2798,8 +2798,6 @@
   "installations.sandbox.switch": "Run pack code in a sandbox",
   "installations.sandbox.loading": "Reading sandbox settings",
   "installations.sandbox.readFailed": "Could not load sandbox settings",
-  "installations.sandbox.unavailable": "Not available.",
-  "installations.sandbox.unavailableReason": "Not available: {reason}.",
   "installations.sandbox.unavailableComputer": "Not available on this computer",
   "installations.sandbox.makeAvailable": "How to make it available",
   "installations.sandbox.cause.apparmor": "Ubuntu blocks what the sandbox needs.",
