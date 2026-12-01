@@ -100,8 +100,8 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
     if (item === undefined) return
     setChosen(item.notInstalled ? `Install ${item.schema.displayName}` : `Place ${item.schema.displayName}${wire() ? ` connected into ${target(item)!.port}` : ''}`)
   }
-  const typeMenu = (direction: 'Takes' | 'Gives') => {
-    const side = direction === 'Takes' ? 'takes' : 'gives'
+  const typeMenu = (direction: 'Inputs' | 'Outputs') => {
+    const side = direction === 'Inputs' ? 'takes' : 'gives'
     const selected = (type: string) => requirements().some((item) => item.direction === side && item.type === type) || (wire() && side === 'takes' && type === wireType())
     const change = (type: string) => {
       if (wire() && side === 'takes' && type === wireType()) setWire(false)
@@ -116,9 +116,9 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
       align="end"
       label={direction}
       title={direction}
-      filter={{ label: direction === 'Takes' ? 'Filter input types' : 'Filter output types', placeholder: 'Find a type' }}
+      filter={{ label: direction === 'Inputs' ? 'Filter input types' : 'Filter output types', placeholder: 'Find a type' }}
       items={productSearchTypeOptions(['IMAGE', 'list<IMAGE>', 'asset<IMAGE>', 'STRING', 'INT']).map((type) => ({
-        label: `${direction} ${productSearchTypeName(type.toLowerCase())}`,
+        label: side === 'takes' ? `Input: ${productSearchTypeName(type.toLowerCase())}` : `Output: ${productSearchTypeName(type.toLowerCase())}`,
         labelContent: <ProductSearchTypeLabel label={productSearchTypeName(type.toLowerCase())} direction={side} color={typeColor(defaultTokens, type)} shape={cardinalityOf(typeExprFromTypeId(type)) === 'list' ? 'diamond' : 'circle'} />,
         checked: selected(type),
         onSelect: () => change(type),
@@ -141,15 +141,15 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
         kind={kind()}
         onKind={setKind}
         chips={[
-          ...(wire() ? [{ label: wireName(), name: `Takes ${wireName()}`, direction: 'takes' as const, color: typeColor(defaultTokens, 'IMAGE'), shape: props.list ? 'diamond' as const : 'circle' as const, removeLabel: 'Remove image constraint', onRemove: () => setWire(false) }] : []),
+          ...(wire() ? [{ label: wireName(), name: `Input: ${wireName()}`, direction: 'takes' as const, color: typeColor(defaultTokens, 'IMAGE'), shape: props.list ? 'diamond' as const : 'circle' as const, removeLabel: 'Remove image constraint', onRemove: () => setWire(false) }] : []),
           ...requirements().map((item) => {
             const label = productSearchTypeName(item.type.toLowerCase())
-            const name = `${item.direction === 'takes' ? 'Takes' : 'Gives'} ${label}`
+            const name = item.direction === 'takes' ? `Input: ${label}` : `Output: ${label}`
             return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), shape: cardinalityOf(typeExprFromTypeId(item.type)) === 'list' ? 'diamond' as const : 'circle' as const,
               removeLabel: `Remove ${name}`, onRemove: () => setRequirements((items) => items.filter((candidate) => candidate !== item)) }
           }),
         ]}
-        filters={<>{typeMenu('Takes')}{typeMenu('Gives')}</>}
+        filters={<>{typeMenu('Inputs')}{typeMenu('Outputs')}</>}
         groups={groups()}
         {...(key() === undefined ? {} : { current: key()! })}
         onCurrent={setCurrent}
