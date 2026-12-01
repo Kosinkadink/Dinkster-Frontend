@@ -371,24 +371,26 @@ describe('solver: closed lists as atoms', () => {
 })
 
 describe('solver: structural cardinality errors', () => {
-  it('list into scalar is an ERROR (not an advisory warning)', () => {
+  it.each([false, true])('list into scalar is an ERROR (catalog=%s)', (withAcceptance) => {
     const def = defOf({
       nodes: { src: { type: 'ListImageSrc' }, sink: { type: 'ImageSink' } },
       links: { l0: { from: ['src', 'out'], to: ['sink', 'in'] } },
     })
-    const s = solveGraphTypes(def, resolve)
+    const s = solveGraphTypes(def, Object.assign((type: string) => resolve(type),
+      withAcceptance ? { typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }) } : {}))
     expect(s.linkVerdicts.get('l0' as never)).toBe('mismatch')
     const d = s.diagnostics.find((x) => x.code === 'solve.listIntoScalar')
     expect(d?.severity).toBe('error')
     expect(d?.anchor?.link).toBe('l0')
   })
 
-  it('scalar into list is an ERROR', () => {
+  it.each([false, true])('scalar into list is an ERROR (catalog=%s)', (withAcceptance) => {
     const def = defOf({
       nodes: { src: { type: 'ImageSrc' }, sink: { type: 'ListImageSink' } },
       links: { l0: { from: ['src', 'out'], to: ['sink', 'in'] } },
     })
-    const s = solveGraphTypes(def, resolve)
+    const s = solveGraphTypes(def, Object.assign((type: string) => resolve(type),
+      withAcceptance ? { typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }) } : {}))
     expect(s.linkVerdicts.get('l0' as never)).toBe('mismatch')
     expect(s.diagnostics.find((x) => x.code === 'solve.scalarIntoList')?.severity).toBe('error')
   })

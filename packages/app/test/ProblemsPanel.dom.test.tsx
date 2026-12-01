@@ -18,6 +18,8 @@ import {
 } from '@dinkster/core'
 import { AppState, type DiagnosticFocusRequest, type Tab } from '../src/app-state.js'
 import { ProblemsPanel } from '../src/ProblemsPanel.js'
+import { NodeProblemBox } from '../src/NodeProblemBox.js'
+import { problemBoxLines } from '../src/problem-box.js'
 import { AssetConsentDialog } from '../src/AssetConsentDialog.js'
 import { shortcutSuppressed } from '../src/settings.js'
 import { useSignal } from '../src/solid-adapter.js'
@@ -105,6 +107,37 @@ afterEach(() => {
 })
 
 describe('ProblemsPanel browser interactions', () => {
+  it('translates list refusals in Problems and the node box without reading engine prose', () => {
+    const problems = ['validation.list-into-scalar', 'validation.scalar-into-list',
+      'solve.listIntoScalar', 'solve.scalarIntoList'].map((code) => diag(
+      'error', 'validation', code, 'Engine log details, not editor wording.', {
+        anchor: { occurrence: { instancePath: [], node: asNodeId('n1') },
+          port: { node: asNodeId('n1'), port: 'model' as never } },
+      },
+    ))
+    const panel = mountPanel(undefined, () => problems)
+    const box = document.createElement('div')
+    document.body.append(box)
+    const unmountBox = render(() => <NodeProblemBox nodeId="n1" nodeTitle="Error sampler"
+      x={0} y={0} maxWidth={400} minWidth={200}
+      lines={problemBoxLines(problems.map((diagnostic) => ({ kind: 'error', row: 'model', diagnostic })),
+        [{ key: 'model', name: 'Model input', field: false }], (row) => row)}
+      onPointLine={() => {}} onAction={() => {}} />, box)
+    for (const [locale, sentences] of [
+      ['en', ['This input takes one value and a list is wired to it.', 'This input takes a list and one value is wired to it.']],
+      ['zh', ['\u6b64\u8f93\u5165\u9700\u8981\u4e00\u4e2a\u503c\uff0c\u4f46\u8fde\u63a5\u5230\u5b83\u7684\u662f\u4e00\u4e2a\u5217\u8868\u3002',
+        '\u6b64\u8f93\u5165\u9700\u8981\u4e00\u4e2a\u5217\u8868\uff0c\u4f46\u8fde\u63a5\u5230\u5b83\u7684\u662f\u4e00\u4e2a\u503c\u3002']],
+    ] as const) {
+      setLocale(locale)
+      for (const root of [panel.root, box]) {
+        for (const sentence of sentences) expect(root.textContent?.split(sentence)).toHaveLength(3)
+        expect(root.textContent).not.toContain('Engine log details')
+      }
+    }
+    unmountBox()
+    panel.unmount()
+  })
+
   it('keeps a repair focused through stale messages and returns focus to the panel when it disappears', async () => {
     const offered = diag('warning', 'environment', 'automatic.numberOutsideLimits', 'Stored value 14 is outside the allowed values.', {
       refs: [{ graphId: 'g0', nodeId: 'n1' }], data: { problemFixKey: 'number-fix' },

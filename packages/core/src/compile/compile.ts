@@ -3345,8 +3345,8 @@ function compileImpl(
     if (!included.has(fn.runtimeId) || regions.has(fn.runtimeId)) continue
     if (fn.selector !== undefined && !Array.isArray(fn.inputs[fn.selectorInputKey!])) continue
     for (const conflict of solvedTypesOf(fn.graphId, fn.occ.instancePath)?.diagnostics ?? []) {
-      if (conflict.code === 'solve.linkMismatch' && conflict.severity === 'error' && conflict.anchor?.port?.node === fn.node.id) {
-        diags.push(diag('error', 'compile', 'compile.inputTypeMismatch', conflict.message, {
+      if ((conflict.code === 'solve.linkMismatch' || conflict.code === 'solve.listIntoScalar' || conflict.code === 'solve.scalarIntoList') && conflict.severity === 'error' && conflict.anchor?.port?.node === fn.node.id) {
+        diags.push(diag('error', 'compile', conflict.code === 'solve.linkMismatch' ? 'compile.inputTypeMismatch' : conflict.code, conflict.message, {
           ...(conflict.accessibleDescription === undefined ? {} : { accessibleDescription: conflict.accessibleDescription }),
           anchor: { occurrence: fn.occ, port: conflict.anchor.port },
           ...(conflict.refs === undefined ? {} : { refs: conflict.refs }),
