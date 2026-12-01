@@ -267,6 +267,8 @@ function Gallery() {
         title={
           route() === '#settings-section'
             ? 'Settings groups'
+            : route() === '#form-actions'
+            ? 'Actions after editing'
             : route() === '#choose-folder'
             ? 'Choose folder'
             : route() === '#dropdowns'
@@ -1088,6 +1090,29 @@ function Gallery() {
                   </>
                 )}
               </ProductForm>
+            </Match>
+            <Match when={route() === '#form-actions'}>
+              <ProductSection title="Actions after editing">
+                <ProductForm
+                  actions="when-dirty"
+                  initialValues={{ name: 'Alex Morgan' }}
+                  onSave={async () => complete('Changes saved')}
+                >
+                  {(form) => (
+                    <ProductPanel fill="quiet">
+                      <ProductField label="Account name">
+                        {(attributes) => (
+                          <ProductTextInput
+                            {...attributes}
+                            value={form.values().name}
+                            onInput={(event) => form.setValue('name', event.currentTarget.value)}
+                          />
+                        )}
+                      </ProductField>
+                    </ProductPanel>
+                  )}
+                </ProductForm>
+              </ProductSection>
             </Match>
             <Match when={route() === '#count-strips'}>
               <Section title="Count strips" components="ProductCountStrip">
