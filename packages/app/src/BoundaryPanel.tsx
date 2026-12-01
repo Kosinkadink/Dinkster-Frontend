@@ -1312,7 +1312,7 @@ export function BoundaryPanel(props: { app: AppState }) {
               : message('boundaryPanel.empty.required')}</span>
           </Setting>
         </Show>
-        <Show when={regionCtx()}>
+        <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
           {(ctx) => (
             <Setting label={message('boundaryPanel.role')}>
               <RegionRoles row={row()} region={ctx().region} />
@@ -1493,7 +1493,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           <Show when={frozen()}>
             <p class="boundary-frozen" data-testid="boundary-frozen" role="status">{message('boundaryPanel.frozen')}</p>
           </Show>
-          <Show when={regionCtx()}>
+          <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
             {(region) => (
               <div
                 class="region-panel"
