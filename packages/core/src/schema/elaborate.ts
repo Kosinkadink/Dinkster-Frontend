@@ -2073,7 +2073,10 @@ function elaboratePass(
       const { code, message, inactive } = row.unavailable
       if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
       problems.add(path)
-      diagnostics.push(diag(inactive ? 'info' : 'warning', 'schema', code, message, { refs: [{ portId: path, direction: row.kind }] }))
+      diagnostics.push(diag(inactive ? 'info' : 'warning', 'schema', code, message, {
+        refs: [{ portId: path, direction: row.kind }],
+        ...(row.unavailable.source === undefined ? {} : { data: { boundarySource: row.unavailable.source } }),
+      }))
       if (row.kind === 'input') {
         // Inert rendering must not edit or evaluate the retained declaration.
         emitInput({ kind: 'input', id: row.id, type: row.type, optional: true, sent: false,

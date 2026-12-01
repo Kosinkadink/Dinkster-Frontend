@@ -1135,7 +1135,9 @@ function compileImpl(
           lastMutedReason = problem.message
           return 'muted'
         }
-        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'input' }] }))
+        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'input' }],
+          ...(problem.source === undefined ? {} : { data: { boundarySource: problem.source } }),
+        }))
         return undefined
       }
       // Fan-out (alsoBinds): one boundary input drives EVERY bound inner
@@ -1190,7 +1192,7 @@ function compileImpl(
     const input = elab.inputsByAddr.get(portAddressKey(ref.port))
     if (!input) {
       if (elab.isDormantInput(ref.port)) return []
-      sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no input '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
+      sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no input '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { input: ref.port } }))
       return undefined
     }
     if (input.apiName === undefined) {
@@ -1281,7 +1283,9 @@ function compileImpl(
           lastMutedReason = problem.message
           return 'muted'
         }
-        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'output' }] }))
+        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'output' }],
+          ...(problem.source === undefined ? {} : { data: { boundarySource: problem.source } }),
+        }))
         return undefined
       }
       if (item.binds.kind === 'unbound') return undefined
@@ -1333,7 +1337,7 @@ function compileImpl(
     const addr = portAddressKey(ref.port)
     const output = elab.outputsByAddr.get(addr)
     if (!output) {
-      sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no output '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
+      sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no output '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { output: ref.port } }))
       return undefined
     }
     if (output.kept !== undefined) return 'absent'
@@ -1607,7 +1611,9 @@ function compileImpl(
             const tapped = tapValue(at.path, at.defId, endpoint.node, endpoint.tap, sink)
             if (tapped === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: lastMutedReason ?? `widget tap '${endpoint.node}.${endpoint.tap}' reaches a muted occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
             if (tapped === undefined) {
-              if (selectedProjection === 'exact') sink.push(diag('error', 'compile', 'compile.tap.novalue', `${endpoint.node}.${endpoint.tap}: tapped input has no value`))
+              if (selectedProjection === 'exact') sink.push(diag('error', 'compile', 'compile.tap.novalue', `${endpoint.node}.${endpoint.tap}: tapped input has no value`, {
+                ...(source === undefined ? {} : { data: { inputName: source.input.spec.displayName ?? source.input.spec.id, secret: source.input.spec.secret === true } }),
+              }))
               return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `widget tap '${endpoint.node}.${endpoint.tap}' has no value` } }] }
             }
             return { steps: [{ kind: 'terminal', terminal: { kind: 'value', value: tapped.value, typeId: tapped.typeId,
@@ -1648,7 +1654,9 @@ function compileImpl(
           // or not it holds a value or declares a widget yet.
           if (selectedProjection === 'spec') return { steps: [{ kind: 'terminal', terminal: { kind: 'value', value: tapped?.value ?? null, controllerSources: sources } }] }
           if (tapped === undefined) {
-            if (selectedProjection === 'exact') sink.push(diag('error', 'compile', 'compile.knownValue.novalue', `${knownNode}.${input.spec.id}: the value it passes on is not set`, { anchor: anchorOf(knownPath, knownNode) }))
+            if (selectedProjection === 'exact') sink.push(diag('error', 'compile', 'compile.knownValue.novalue', `${knownNode}.${input.spec.id}: the value it passes on is not set`, { anchor: anchorOf(knownPath, knownNode),
+              data: { inputName: input.spec.displayName ?? input.spec.id, secret: input.spec.secret === true },
+            }))
             return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `'${knownNode}.${input.spec.id}' has no value` } }] }
           }
           const widget = input.spec.widget
@@ -1674,7 +1682,9 @@ function compileImpl(
             if (!requested || !elab.outputIndexByAddr.has(portAddressKey(bypass.ref.port))) {
               sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `${node.type}.${portAddressKey(bypass.ref.port)}: bypass output is not wireable`, { anchor: anchorOf(bypass.path, bypass.ref.node) }))
             } else {
-              sink.push(diag('warning', 'compile', 'compile.bypass.unrouted', `${node.type}.${requested.spec.id}: bypass has no matching driven input`, { anchor: anchorOf(bypass.path, bypass.ref.node) }))
+              sink.push(diag('warning', 'compile', 'compile.bypass.unrouted', `${node.type}.${requested.spec.id}: bypass has no matching driven input`, { anchor: anchorOf(bypass.path, bypass.ref.node),
+                data: { output: requested.spec.id, outputName: requested.spec.displayName ?? requested.spec.id },
+              }))
             }
           }
           }
@@ -2077,7 +2087,7 @@ function compileImpl(
         // dependents, removed members) are preserved-by-design state, not
         // junk - never warn, never compile.
         if (!isDynamicScopedValueKey(key)) {
-          nodeDiags.push(diag('warning', 'compile', 'compile.value.unknownInput', `${fn.node.type}.${key}: stored value has no matching input`, { anchor: { occurrence: fn.occ } }))
+          nodeDiags.push(diag('warning', 'compile', 'compile.value.unknownInput', `${fn.node.type}.${key}: stored value has no matching input`, { anchor: { occurrence: fn.occ }, data: { input: key } }))
         }
         continue
       }
@@ -2350,7 +2360,10 @@ function compileImpl(
           diags.push(diag('error', 'compile', 'compile.tap.missingInput', `${link.from.node}.${link.from.tap}: tapped input is missing in graph ${defId}`))
           continue
         } else if (tapped && tapped !== 'muted' && tapped.some((entry) => entry.input.spec.secret === true)) {
-          diags.push(diag('error', 'compile', 'compile.tap.secret', 'A secret-name row cannot pass its value on', { anchor: anchorOf(path, link.from.node) }))
+          const field = tapped.find((entry) => entry.input.spec.secret === true)!.input.spec
+          diags.push(diag('error', 'compile', 'compile.tap.secret', 'A secret-name row cannot pass its value on', {
+            anchor: anchorOf(path, link.from.node), data: { inputName: field.displayName ?? field.id, secret: true },
+          }))
           continue
         } else if (tapped && tapped !== 'muted' && tapped.some((i) => canonicalTypeIdOf(i.input.spec.type) === undefined)) {
           diags.push(diag('error', 'compile', 'compile.tap.nonConcrete', `${link.from.node}.${link.from.tap}: tapped input has no concrete type`))
