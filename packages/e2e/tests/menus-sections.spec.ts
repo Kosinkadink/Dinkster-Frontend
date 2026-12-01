@@ -209,7 +209,7 @@ test('rename a node with instant original-name provenance, equal-name clear, and
   )).toBe(true)
 
   await page.mouse.move(point.x, point.y)
-  await expect(page.getByTestId('app-tooltip')).toContainText(`Original: ${original}`, { timeout: 250 })
+  await expect(page.getByTestId('app-tooltip')).toContainText(`Renamed from ${original}`, { timeout: 250 })
 
   await page.mouse.click(...xy(point), { button: 'right' })
   await expect(menuItem(page, 'core.node.resetName')).toBeVisible()
