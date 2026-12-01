@@ -32,6 +32,28 @@ afterEach(() => {
 })
 
 describe('BackendsPanel', () => {
+  it('omits redundant engine detail while retaining diagnostic sentences across state changes', () => {
+    const { app, root } = mount()
+    const backend = app.backends.get()[0]!
+    const engine = () => [...root.querySelectorAll('dt')].find((label) => label.textContent === 'Engine')!.nextElementSibling!
+    backend.supervisor.set({ protocol: 1, state: 'ready', detail: 'Engine healthy' })
+    expect(engine().textContent).toBe('Ready')
+    for (const state of ['starting', 'ready', 'failed', 'stopped'] as const) {
+      backend.supervisor.set({ protocol: 1, state, detail: state })
+      expect(engine().textContent).toBe(state[0]!.toUpperCase() + state.slice(1))
+    }
+    for (const [state, detail] of [
+      ['failed', 'engine exited during startup (exit code 2)'],
+      ['starting', 'Waiting for the engine endpoint'],
+      ['ready', 'Connected through the local gateway'],
+    ] as const) {
+      backend.supervisor.set({ protocol: 1, state, detail })
+      expect(engine().textContent).toContain(detail)
+    }
+    backend.supervisor.set({ protocol: 1, state: 'ready' })
+    expect(engine().textContent).toBe('Ready')
+  })
+
   it('explains discovery failures for added and saved addresses and reveals their own Problems entry', async () => {
     createConnectionProfile('Studio', 'http://saved.test')
     const { app, root } = mount(prepareWorkflowApp(new AppState()))
