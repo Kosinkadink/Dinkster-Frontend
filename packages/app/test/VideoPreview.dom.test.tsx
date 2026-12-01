@@ -31,6 +31,21 @@ function mount(inspection: VideoInspection) {
   return { root, dispose, setMedia }
 }
 
+it('shows frame-step controls only for a preview with frame selection', () => {
+  const inspection: VideoInspection = {
+    index: 0, count: 1, canSelectFrame: false,
+    request: async () => ({ available: false, status: 406, reason: 'unavailable-rendition', error: 'No frames' }),
+    select: async () => { throw new Error('No second video') },
+  }
+  const { root, setMedia } = mount(inspection)
+  const steps = () => root.querySelectorAll('[aria-label="Previous frame"], [aria-label="Next frame"]')
+  expect(steps()).toHaveLength(0)
+  setMedia({ kind: 'video', src: 'blob:with-frames', mime: 'video/mp4', videoInspection: { ...inspection, canSelectFrame: true } })
+  expect(steps()).toHaveLength(2)
+  setMedia({ kind: 'video', src: 'blob:without-frames', mime: 'video/mp4', videoInspection: inspection })
+  expect(steps()).toHaveLength(0)
+})
+
 it.each([
   ['exact', 24, 24, '24 frames', 'Frame 0 - 24 frames', '24 fps'],
   ['header', 24, 23.976, '24 frames', 'Frame 0 - 24 frames', '23.976 fps'],

@@ -64,7 +64,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   })
 
   const typed = createMemo(() =>
-    numeric && draft() !== initialText && !emptied() ? resolveTypedNumber(draft(), spec, base(), unfixed) : undefined)
+    numeric && draft() !== initialText && !emptied() ? resolveTypedNumber(draft(), spec, base(), unfixed, message) : undefined)
   const note = (): string | undefined =>
     numeric && !unfixed && draft() === initialText ? storedNumberNote(spec, ed.initial as IntegerWidgetValue) : undefined
   const problemId = createUniqueId()
@@ -290,8 +290,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           </CanvasSideLink>
         </span>
       )
-  // While the field is empty: the warning when the default is used, or one
-  // plain line saying why a lookup's answer is not fresh.
+  // While the field is empty, explain a fallback or a lookup's retained answer.
   const automaticWarning = (): string | undefined => automatic?.().state === 'default' && emptied()
     ? message('automaticField.warning', { field: ed.label, value: automaticText()! })
     : undefined
@@ -315,7 +314,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
       ? numberFieldFacts(lookups?.spec ?? spec, lookups?.looked)
         .filter((fact) => fact.key !== 'default' || !optionalNumber || automatic !== undefined || lookups?.spec.default !== undefined)
         .map((fact) => ({
-          key: fact.key,
+          key: message(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
           value: fact.key === 'default' && defaultValue !== undefined
             ? defaultLink(fact.text)
             : fact.busy === true || fact.note !== undefined
@@ -356,7 +355,13 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
                   onNewSeed={newSeed}
                 />
               )}
-              {noteLine === undefined ? null : <p class="dinkster-canvas-side-note">{noteLine}</p>}
+              {noteLine === undefined ? null : automatic?.().kept === 'stale'
+                ? <CanvasSidePart problem={<>
+                    {noteLine}{' '}
+                    {automatic()?.call === undefined || inRow.retryAutomatic === undefined ? null
+                      : <CanvasSideLink onClick={() => inRow.retryAutomatic!()}>{message('common.tryAgain')}</CanvasSideLink>}
+                  </>} />
+                : <p class="dinkster-canvas-side-note">{noteLine}</p>}
             </>
           ),
         })}
@@ -445,6 +450,8 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         zoomed={placement().scale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
+        {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
+        {...(placement().sideMaxWidth === undefined ? {} : { sideMaxWidth: placement().sideMaxWidth! })}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
         onSideSize={setSideSize}
         {...(side() === undefined ? {} : { side: side()! })}

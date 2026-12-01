@@ -7,6 +7,38 @@ import { AppView } from '../src/AppView.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 describe('App View occurrence fields', () => {
+  it('keeps authored text dirty while resizing and saves when focus leaves the field', async () => {
+    const app = createWorkflowApp([])
+    app.settings.set('features.appView.enabled', true)
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'resize-notes', root: 'root',
+      graphs: { root: { id: 'root', name: 'Notes', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: {} } }, 'Notes')
+    app.setTabAppArrange(app.activeTab()!.id, true)
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <AppView app={app} />, root)
+    try {
+      root.querySelector<HTMLButtonElement>('[data-testid="app-layout-add-text"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('textarea')).not.toBeNull())
+      const field = root.querySelector<HTMLTextAreaElement>('[data-testid="app-layout-text-input"]')!
+      const revision = app.activeTab()!.store.revision
+      field.focus()
+      field.value = 'A draft kept through resizing.'
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+      const handle = root.querySelector<HTMLButtonElement>('[aria-label="Resize text area"]')!
+      handle.focus()
+      expect(app.activeTab()!.store.revision).toBe(revision)
+      expect(field.value).toBe('A draft kept through resizing.')
+      handle.blur()
+      await vi.waitFor(() => expect(app.activeTab()!.store.revision).toBe(revision + 1))
+      expect(JSON.stringify(app.activeTab()!.store.doc.ext)).toContain('A draft kept through resizing.')
+    } finally {
+      dispose()
+      root.remove()
+      app.dispose()
+    }
+  })
+
   it('marks a removed group option without resetting the stored selection and restores it with undo', async () => {
     const { schema } = parseDinksterSchema('GroupPicker', { body: [
       { kind: 'group', id: 'layers', grows: 'button', keys: { named: ['red', 'blue', 'gold'] },

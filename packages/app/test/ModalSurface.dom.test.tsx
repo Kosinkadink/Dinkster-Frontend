@@ -543,6 +543,11 @@ describe('ASSET widget modal integration', () => {
         cancelFileImport: async () => {},
       }
       const mounted = catalogAssetEditor('file/binary', undefined, null, false, true)
+      const imports = { id: 'imports', path: '/studio/imports', mode: 'readwrite', state: 'ready' }
+      Object.assign(mounted.connection, {
+        fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
+        fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
+      })
       const registry = buildDinksterRegistry(asConnectionId('native'), {
         schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: {}, dinkster: { uploadLimits: {
           generic: 7 * 1024 * 1024, 'media/image': 9 * 1024 * 1024, 'media/audio': 12 * 1024 * 1024,
@@ -1625,10 +1630,13 @@ describe('ASSET widget modal integration', () => {
       chooseDirectory: async () => undefined,
       importFile,
     }
+    const imports = { id: 'imports', path: '/studio/imports', mode: 'readwrite', state: 'ready' }
     const app = {
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
       backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
+        fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
+        fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
         uploadMediaAsset,
         fetchAssetBlob: async () => new Blob([new Uint8Array([1, 2, 3])]),
         listMounts: vi.fn().mockResolvedValue([]),

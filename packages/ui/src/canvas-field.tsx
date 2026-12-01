@@ -14,6 +14,7 @@ import { Dynamic, Portal } from 'solid-js/web'
 import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, Dice5, Lock, Minus, Plus } from 'lucide-solid'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductTextArea } from './controls.js'
+import { useProductStrings } from './strings.js'
 
 /** A box in screen pixels. */
 export interface CanvasBox {
@@ -45,6 +46,10 @@ export interface CanvasSideLayout {
   readonly sideTop: number
   /** The height the side part may take before it scrolls, at normal size. */
   readonly sideMaxHeight?: number
+  /** Detached side parts slide horizontally to stay on the canvas. */
+  readonly sideLeft?: number
+  /** The visible canvas width, at normal size. */
+  readonly sideMaxWidth?: number
 }
 
 /** A side part's size at normal size. */
@@ -102,10 +107,15 @@ export function canvasSideLayout(
     return { place: beside, sideTop }
   }
   if (scale >= 1) {
+    const sideMaxWidth = bounds.width / zoom
+    const sideLeft = Math.max(
+      (bounds.x - row.x) / zoom,
+      Math.min(0, (bounds.x + bounds.width - row.x) / zoom - Math.min(side.width, sideMaxWidth)),
+    )
     if (nodeBelow + side.height <= bottom)
-      return { place: 'below-node', sideTop: nodeBelow }
+      return { place: 'below-node', sideTop: nodeBelow, sideLeft, sideMaxWidth }
     if (-nodeAbove - side.height >= top)
-      return { place: 'above-node', sideTop: -nodeAbove - side.height }
+      return { place: 'above-node', sideTop: -nodeAbove - side.height, sideLeft, sideMaxWidth }
   }
   if (fieldHeight + side.height <= bottom)
     return { place: 'below-field', sideTop: fieldHeight }
@@ -691,7 +701,7 @@ function StepGlyph(props: { path: string }) {
 export function CanvasSidePart(props: {
   result?: string
   note?: string
-  problem?: string
+  problem?: JSX.Element
   /** Id of the problem line, so the field can name it as its error. */
   problemId?: string
   children?: JSX.Element
@@ -759,14 +769,15 @@ export interface CanvasSideRepresentationProps {
  * that comes back when the wire is removed.
  */
 export function CanvasRowAbsence(props: { state: 'nothing' | 'unknown'; stored: string }) {
+  const strings = useProductStrings()
   return (
     <>
       <p class="dinkster-canvas-side-result">
         {props.state === 'nothing'
-          ? 'Nothing arrives: the node feeding this wire was skipped.'
-          : 'The wire has no known value yet; this does not mean nothing.'}
+          ? strings.fieldNothingArrives
+          : strings.fieldUnknownArrival}
       </p>
-      <p class="dinkster-canvas-side-result">Stored {props.stored}, used again when the wire is removed.</p>
+      <p class="dinkster-canvas-side-result">{strings.fieldStored.replace('{value}', () => props.stored)}</p>
     </>
   )
 }
@@ -776,6 +787,7 @@ export function CanvasRowAbsence(props: { state: 'nothing' | 'unknown'; stored: 
  * drawn, such as Number or Slider. It changes the view only, never the value.
  */
 export function CanvasSideRepresentation(props: CanvasSideRepresentationProps) {
+  const strings = useProductStrings()
   const [open, setOpen] = createSignal(props.expanded === true)
   const [query, setQuery] = createSignal('')
   const [highlight, setHighlight] = createSignal<number>()
@@ -885,7 +897,7 @@ export function CanvasSideRepresentation(props: CanvasSideRepresentationProps) {
     <div class="dinkster-canvas-side-representation">
       <div ref={line} class="dinkster-canvas-side-representation-line" data-open={open()}>
         <CanvasClosedRow
-          label="Display"
+          label={strings.fieldDisplay}
           value={props.choices.find((choice) => choice.id === props.selected)?.label ?? props.selected}
           choice
           onOpen={show}
@@ -898,10 +910,10 @@ export function CanvasSideRepresentation(props: CanvasSideRepresentationProps) {
               rowWidth={position().width}
               onHeadingSize={setHeadingSize}
               place="right"
-              label="Display"
+              label={strings.fieldDisplay}
               query={query()}
               onQuery={(text) => { setQuery(text); setHighlight(0) }}
-              inputLabel="Display"
+              inputLabel={strings.fieldDisplay}
               options={choices().map((choice) => ({ key: choice.id, label: choice.label, saved: choice.id === props.selected }))}
               {...(highlight() === undefined ? {} : { highlight: highlight()! })}
               onHighlight={setHighlight}
@@ -1109,19 +1121,20 @@ export function CanvasSideModes(props: {
   onMode: (mode: CanvasSeedMode) => void
   onNewSeed: () => void
 }) {
+  const strings = useProductStrings()
   const [pointed, setPointed] = createSignal<CanvasSeedMode>()
   const meaning = (mode: CanvasSeedMode) =>
     mode === 'randomize'
-      ? 'randomize: a new seed after each run'
+      ? strings.fieldSeedRandomize
       : mode === 'fixed'
-        ? 'fixed: the seed stays as it is'
-        : `${mode}: ${props.step} ${mode === 'increment' ? 'more' : 'less'} after each run`
+        ? strings.fieldSeedFixed
+        : (mode === 'increment' ? strings.fieldSeedIncrement : strings.fieldSeedDecrement).replace('{step}', props.step)
   return (
     <div class="dinkster-canvas-side-modes">
       <div
         class="dinkster-canvas-side-mode-icons"
         role="group"
-        aria-label="After each run"
+        aria-label={strings.fieldAfterRun}
       >
         <For each={SEED_MODES}>
           {(mode) => {
@@ -1130,7 +1143,7 @@ export function CanvasSideModes(props: {
               <button
                 type="button"
                 class="dinkster-canvas-side-mode"
-                aria-label={mode}
+                aria-label={mode === 'fixed' ? strings.fieldModeFixed : mode === 'increment' ? strings.fieldModeIncrement : mode === 'decrement' ? strings.fieldModeDecrement : strings.fieldModeRandomize}
                 aria-pressed={mode === props.current}
                 onPointerDown={(event) => event.preventDefault()}
                 onPointerEnter={() => setPointed(mode)}
@@ -1152,7 +1165,7 @@ export function CanvasSideModes(props: {
         {meaning(pointed() ?? props.current)}
       </p>
       <CanvasSideLink onClick={() => props.onNewSeed()}>
-        new seed
+        {strings.fieldNewSeed}
       </CanvasSideLink>
     </div>
   )

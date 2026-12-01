@@ -5151,6 +5151,7 @@ export class AppState {
         })
       }
       let previousRegistry = registry.get()
+      let previousSupervisor = base.supervisor.get()
       const unsubs = [
         connection.onStreamResumed(() => {
           refreshAfterGap()
@@ -5238,7 +5239,13 @@ export class AppState {
         base.keptRegistry.subscribe(() => this.backendsTick.update((v) => v + 1)),
         base.replacementProblems.subscribe(() => this.backendsTick.update((v) => v + 1)),
         base.compatSkips.subscribe(() => this.backendsTick.update((v) => v + 1)),
-        base.supervisor.subscribe(() => this.backendsTick.update((v) => v + 1)),
+        base.supervisor.subscribe((status) => {
+          if (status?.state === 'failed' && status.detail && (
+            previousSupervisor?.state !== 'failed' || previousSupervisor.detail !== status.detail
+          )) this.log('error', label, status.detail)
+          previousSupervisor = status
+          this.backendsTick.update((v) => v + 1)
+        }),
         base.composition.subscribe(() => this.backendsTick.update((v) => v + 1)),
       ]
       return () => unsubs.forEach((u) => u())

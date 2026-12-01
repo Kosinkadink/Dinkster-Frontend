@@ -420,9 +420,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     const facts = [
       ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label }]),
       ...(cut()?.detail === undefined ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail! }]),
-      ...(missing() ? [{ key: message('choiceList.saved'), value: String(stored) }] : []),
+      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored) }] : []),
       ...(defaultValue === undefined ? [] : [{
-        key: message('choiceList.default'),
+        key: message('fieldSide.fieldDefault'),
         value: (
           <CanvasListSideLink focused={zone().kind === 'default'} disabled={props.commitPending()} onClick={storeDefault}>
             {formatWidgetValue(defaultValue, spec)}
@@ -515,7 +515,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           }}
           inputLabel={ed.label}
           listLabel={message('choiceList.options', { label: ed.label })}
-          savedLabel={message('choiceList.saved')}
+          savedLabel={message('fieldSide.fieldSaved')}
           earlierLabel={(count) => message('choiceList.earlier', { count })}
           moreLabel={(count) => message('choiceList.more', { count })}
           placeholder={message('choiceList.filter')}
