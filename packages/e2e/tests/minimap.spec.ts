@@ -7,10 +7,10 @@
  */
 import { expect, nativeTest, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
-test.describe('Workflow minimap', () => {
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, seedWorkflows }) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
+  if (!seedWorkflows) return
   expect(await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const document = structuredClone(app.activeTab()!.store.doc)
@@ -446,11 +446,7 @@ test('overview keeps painting on a frozen historical tab', async ({ page }) => {
   expect(await paintedPixels(page)).toBeGreaterThan(50)
 })
 
-})
-
 nativeTest('Board minimap shares visibility and size with workflows and navigates without editing', async ({ page }) => {
-  await page.goto('/')
-  await waitForWorkspaceReady(page)
   await page.getByTestId('minimap-toggle').click()
   const workflowId = await page.evaluate(() => {
     const app = window.__dinksterTest!.app
