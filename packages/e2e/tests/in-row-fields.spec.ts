@@ -128,7 +128,7 @@ test('wired number rows and open editor facts keep the declared step without cha
   await page.screenshot({ path: testInfo.outputPath('number-row-facts-dark.png') })
   await expect(page.locator('.dinkster-canvas-side-facts').locator('dd').last()).toHaveText('1.00')
   await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('0.00 to 10.00')
-  await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('step0.05')
+  await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('Step0.05')
   expect(await page.evaluate(() => {
     const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
     return { source: graph.nodes.source!.values.value, stored: graph.nodes.sink!.values.value, links: graph.links }

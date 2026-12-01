@@ -8674,7 +8674,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   },
                 }, undefined, true, tooltipOwner)
               }}
-              onBlur={() => { if (rowFocus()?.tooltipOnly) setRowFocus(undefined); props.tooltips?.hide() }}
+              onBlur={() => { if (item().focus !== undefined || rowFocus()?.tooltipOnly) setRowFocus(undefined); props.tooltips?.hide() }}
             >{item().label}</ProductButton>
             )
           }}</For>
