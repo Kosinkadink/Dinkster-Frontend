@@ -798,16 +798,26 @@ it('connects through nested frame edges atomically and reuses their boundary pin
       from: { node: 'source', port: 'out' }, to: { node: 'sink', port: 'amount' } } } },
     leaf: { ...document.graphs.leaf!, nodes: { ...document.graphs.leaf!.nodes,
       old: { id: 'old', type: 'Amount', values: {} } },
+      reroutes: { bend: { id: 'bend' } },
       links: { inside: { id: 'inside', from: { node: 'inner', port: 'out' }, to: { node: 'old', port: 'amount' } } } },
-  } }).document!, coreCommandRegistry())
+  }, view: { graphs: { ...document.view.graphs,
+    leaf: { ...document.view.graphs.leaf!, reroutes: { bend: { position: { x: -160, y: -75 } } } },
+  } } }).document!, coreCommandRegistry())
   const rewireScene = () => buildScene({ document: rewired.doc, graphId: 'root',
     resolve: documentResolver(rewired.doc, () => schema), tokens: defaultTokens, measure: (text) => text.length * 6,
     widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
-  const rewire = (linkId: string, node: string) => rewired.dispatch(commandForScene(rewireScene(), {
+  const rewire = (linkId: string, node: string) => rewired.dispatch(commandForScene({ ...rewireScene() }, {
     command: 'link.rewire', params: { graphId: 'root', linkId, to: { node, port: 'amount' } },
   }, rewired.doc))
   const original = rewired.doc
+  const bodyPositions = () => {
+    const current = rewireScene()
+    return [...current.nodes.filter((node) => node.frame === undefined), ...current.reroutes]
+      .map((node) => ({ id: node.id, x: node.x, y: node.y }))
+  }
+  const originalPositions = bodyPositions()
   expect(rewire('original', inner.id).ok).toBe(true)
+  expect(bodyPositions()).toEqual(originalPositions)
   expect(rewired.doc.graphs.root!.links.original).toEqual({ id: 'original',
     from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'amount' } })
   expect(rewired.doc.graphs.leaf!.boundary?.body).toEqual([
@@ -820,6 +830,7 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(rewire(insideLink.id, 'missing').ok).toBe(false)
   expect(rewired.doc).toBe(beforeInvalid)
   expect(rewire(insideLink.id, 'sink').ok).toBe(true)
+  expect(bodyPositions()).toEqual(originalPositions)
   expect(rewired.doc.graphs.leaf!.links).toEqual({})
   expect(Object.values(rewired.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
     { from: { node: 'frame', port: 'out' }, to: { node: 'sink', port: 'amount' } },

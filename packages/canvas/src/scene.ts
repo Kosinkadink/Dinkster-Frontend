@@ -22,6 +22,7 @@ import {
   DINKSTER_REGION_PSEUDO_NODE,
   defaultBoundaryLabels,
   diagnosticBlocksExecution,
+  documentResolver,
   documentNodeResolver,
   documentPrimitiveResolver,
   primitiveOf,
@@ -127,6 +128,7 @@ interface PositionedSceneCacheEntry {
 }
 
 const positionedSceneCache = new WeakMap<GraphDef, PositionedSceneCacheEntry>()
+const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, BuildSceneInput>()
 
 const snapshotGraph = (graph: GraphDef): Readonly<Record<string, unknown>> => Object.fromEntries(
   Object.entries(graph).map(([key, value]) => [
@@ -2441,23 +2443,26 @@ export function buildScene(input: BuildSceneInput): Scene {
 export function frameBoundsForMoves(
   scene: Scene,
   moves: ReadonlyMap<string, { readonly dx: number; readonly dy: number }>,
+  paddings: ReadonlyMap<string, { readonly x: number; readonly y: number }> = new Map(),
 ): ReadonlyMap<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
   const bounds = new Map<string, { x: number; y: number; width: number; height: number }>()
   const frames = scene.nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)
   for (const frame of frames) {
     if (moves.has(frame.id)) continue
     const children = scene.nodes.filter((node) => node.source?.frameId === frame.id)
-    if (!children.some((node) => moves.has(node.id) || bounds.has(node.id))) continue
-    const padding = frame.frame!.padding!
+    if (!paddings.has(frame.id) && !children.some((node) => moves.has(node.id) || bounds.has(node.id))) continue
+    const padding = paddings.get(frame.id) ?? frame.frame!.padding!
+    const dx = Math.max(0, padding.x - frame.frame!.padding!.x)
+    const dy = Math.max(0, padding.y - frame.frame!.padding!.y)
     const geometry = children.map((node) => {
       const grown = bounds.get(node.id)
       const move = moves.get(node.id)
       return grown ?? { x: node.x + (move?.dx ?? 0), y: node.y + (move?.dy ?? 0), width: node.layout.width, height: node.layout.height }
     })
-    const x = Math.min(frame.x, ...geometry.map((item) => item.x - padding.x))
-    const y = Math.min(frame.y, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight - frame.frame!.stripHeight))
-    const right = Math.max(frame.x + frame.layout.width, ...geometry.map((item) => item.x + item.width + padding.x))
-    const bottom = Math.max(frame.y + frame.layout.height, ...geometry.map((item) => item.y + item.height + padding.y))
+    const x = Math.min(frame.x - dx, ...geometry.map((item) => item.x - padding.x))
+    const y = Math.min(frame.y - dy, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight - frame.frame!.stripHeight))
+    const right = Math.max(frame.x + frame.layout.width + dx, ...geometry.map((item) => item.x + item.width + padding.x))
+    const bottom = Math.max(frame.y + frame.layout.height + dy, ...geometry.map((item) => item.y + item.height + padding.y))
     bounds.set(frame.id, { x, y, width: right - x, height: bottom - y })
   }
   return bounds
@@ -2570,6 +2575,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         })),
       },
     }
+    frameSceneInputs.set(frame.frame!, input)
     // Closed-node previews and minimization do not occupy the opened body.
     const layout = { ...frame.layout }
     if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
@@ -2655,6 +2661,33 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       ...(inPin && to ? { x2: to.x + (inPin.x ?? 0), y2: to.y + inPin.y } : {}),
     }
   }) }
+}
+
+/** Keep body origins fixed when a crossing adds names to an edge. */
+export function frameBoundaryGrowthCommands(
+  scene: Scene,
+  document: WorkflowDocument,
+  changedFrames: ReadonlySet<string>,
+): CommandInvocation[] {
+  const rootFrame = scene.nodes.find((node) => node.frame !== undefined && node.source === undefined)?.frame
+  const input = rootFrame === undefined ? undefined : frameSceneInputs.get(rootFrame)
+  if (input === undefined || changedFrames.size === 0) return []
+  const next = buildScene({ ...input, document, resolve: documentResolver(document, input.resolve), layoutGeneration: undefined })
+  const paddings = new Map(next.nodes.filter((node) => changedFrames.has(node.id))
+    .map((node) => [node.id, node.frame!.padding!] as const))
+  const bounds = frameBoundsForMoves(scene, new Map(), paddings)
+  const commands: CommandInvocation[] = []
+  for (const [id, grown] of bounds) {
+    const node = scene.nodes.find((node) => node.id === id)!
+    const frame = node.frame!
+    commands.push({ command: 'view.setNodeSize', params: {
+      graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
+      position: { x: grown.x - (node.source?.offsetX ?? 0), y: grown.y - (node.source?.offsetY ?? 0) },
+      size: { width: grown.width, height: grown.height },
+      origin: { x: frame.offsetX - grown.x, y: frame.offsetY - grown.y },
+    } })
+  }
+  return commands
 }
 
 /**

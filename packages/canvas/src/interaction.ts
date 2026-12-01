@@ -63,6 +63,7 @@ import {
   numericStepConstraints,
   numericStepPrecision,
   stepNumericValue,
+  withBoundaryItems,
   type IntegerWidgetValue,
   typesCompatible,
   type CommandInvocation,
@@ -108,6 +109,7 @@ import {
   groupsInGroup,
   groupItemGeometry,
   frameBoundsForMoves,
+  frameBoundaryGrowthCommands,
   reroutesInGroup,
   sceneEndId,
   previewFoldedOf,
@@ -321,6 +323,22 @@ export function commandForScene(
           { command: 'link.connect', params: { graphId, from: fromEnd, to: toEnd } },
         )
       } else invocations.push({ command, params: { ...params, graphId, from: fromEnd, to: toEnd } })
+      if (pending.size > 0) {
+        const graphs = { ...document.graphs }
+        for (const frame of scene.nodes.filter((node) => node.frame !== undefined)) {
+          const id = frame.frame!.graphId
+          let graph = graphs[id]!
+          for (const side of ['inputs', 'outputs'] as const) {
+            const items = pending.get(`${id}:${side}`)
+            if (items !== undefined) graph = { ...graph, boundary: withBoundaryItems(graph.boundary, side,
+              [...boundaryItems(document.graphs[id]!.boundary, side), ...items]) }
+          }
+          graphs[id] = graph
+        }
+        const changed = new Set(scene.nodes.filter((node) => node.frame !== undefined &&
+          (pending.has(`${node.frame.graphId}:inputs`) || pending.has(`${node.frame.graphId}:outputs`))).map((node) => node.id))
+        invocations.push(...frameBoundaryGrowthCommands(scene, { ...document, graphs }, changed))
+      }
       return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
     }
   }
