@@ -100,9 +100,9 @@ try {
       await page.screenshot({ path: `${out}/${name}-held.png`, fullPage: true })
       await page.evaluate(() => window.releasePage(false))
       const noun = kind === 'workflows' ? 'workflows' : title.toLowerCase()
-      await expect(page.getByRole('alert')).toHaveText(comparison === 'stable'
-        ? `Could not load more ${noun} Try again`
-        : `Could not load ${title.toLowerCase()} Try again`)
+      await expect(page.getByRole('alert')).toHaveText(comparison === 'baseline'
+        ? `Could not load ${title.toLowerCase()} Try again`
+        : `Could not load more ${noun} Try again`)
       await page.screenshot({ path: `${out}/${name}-failure.png`, fullPage: true })
       await page.waitForTimeout(500)
       await page.getByRole('button', { name: 'Try again', exact: true }).click()
