@@ -941,7 +941,7 @@ export function ProductBoard(props: ProductBoardProps) {
     const board = document()
     const groups = new Map<
       string,
-      { readonly card: string; readonly places: readonly BoardRect[] }
+      { readonly card: string; readonly places: readonly { readonly id: string; readonly rect: BoardRect }[] }
     >(
       Object.entries(board.runs ?? {}).map(([job, run]) => [
         job,
@@ -949,12 +949,15 @@ export function ProductBoard(props: ProductBoardProps) {
           card: run.card,
           places: run.items.flatMap((id) => {
             const item = board.items[id]
-            return item && 'asset' in item ? [itemRect(item)] : []
+            return item && 'asset' in item ? [{ id, rect: itemRect(item) }] : []
           }),
         },
       ]),
     )
-    for (const run of props.pendingRuns ?? []) groups.set(run.job, run)
+    for (const run of props.pendingRuns ?? []) groups.set(run.job, {
+      card: run.card,
+      places: run.places.map((rect, index) => ({ id: `${run.job}-${index}`, rect })),
+    })
     return [...groups].flatMap(([job, run]) => {
       const card = board.items[run.card]
       if (
@@ -964,18 +967,21 @@ export function ProductBoard(props: ProductBoardProps) {
       )
         return []
       const from = itemRect(card)
-      const first = run.places[0]!
-      const x = first.x
       const startX = from.x + from.width
       const startY = from.y + from.height / 2
-      const endY = first.y + first.height / 2
-      const bend = (startX + x) / 2
-      return [
-        {
+      return run.places.map(({ id, rect }) => {
+        const x = rect.x
+        const endY = rect.y + rect.height / 2
+        const bend = (startX + x) / 2
+        return {
           job,
+          from: card.id,
+          to: id,
+          x,
+          y: endY,
           path: `M ${startX} ${startY} C ${bend} ${startY}, ${bend} ${endY}, ${x} ${endY}`,
-        },
-      ]
+        }
+      })
     })
   })
   const continuations = createMemo(() => Object.values(document().items).flatMap((card) => {
@@ -995,9 +1001,38 @@ export function ProductBoard(props: ProductBoardProps) {
     const startY = from.y + from.height / 2
     const endY = to.y + position.offset
     const bend = (startX + to.x) / 2
-    return [{ id: JSON.stringify([card.id, reference.inputKey]), path: `M ${startX} ${startY} C ${bend} ${startY}, ${bend} ${endY}, ${to.x} ${endY}` }]
+    return [{ id: JSON.stringify([card.id, reference.inputKey]), from: origin.id, to: card.id, x: to.x, y: endY,
+      path: `M ${startX} ${startY} C ${bend} ${startY}, ${bend} ${endY}, ${to.x} ${endY}` }]
     })
   }))
+  const tracedLines = createMemo(() => {
+    const lines = [...history(), ...continuations()]
+    const traced = new Set<(typeof lines)[number]>()
+    const id = selected()
+    if (!id) return traced
+    // Walk each direction independently: a selected result does not trace unused siblings.
+    for (const direction of ['from', 'to'] as const) {
+      const adjacent = new Map<string, (typeof lines)[number][]>()
+      for (const line of lines) {
+        const key = line[direction]
+        const group = adjacent.get(key) ?? []
+        group.push(line)
+        adjacent.set(key, group)
+      }
+      const pending = [id]
+      const visited = new Set<string>()
+      while (pending.length) {
+        const current = pending.pop()!
+        if (visited.has(current)) continue
+        visited.add(current)
+        for (const line of adjacent.get(current) ?? []) {
+          traced.add(line)
+          pending.push(line[direction === 'from' ? 'to' : 'from'])
+        }
+      }
+    }
+    return traced
+  })
   let touches:
     | readonly [{ x: number; y: number }, { x: number; y: number }]
     | undefined
@@ -1137,6 +1172,16 @@ export function ProductBoard(props: ProductBoardProps) {
         <g
           transform={`translate(${camera().x} ${camera().y}) scale(${camera().scale})`}
         >
+          <g class="dinkster-board-lines" aria-hidden="true">
+            <For each={history()}>{(line) => <g data-traced={tracedLines().has(line)}>
+              <path class="dinkster-board-history" data-board-history={line.job} d={line.path} />
+              <circle cx={line.x - 2.6} cy={line.y} r="2.6" />
+            </g>}</For>
+            <For each={continuations()}>{(line) => <g data-traced={tracedLines().has(line)}>
+              <path data-board-continuation={line.id} d={line.path} />
+              <circle cx={line.x - 2.6} cy={line.y} r="2.6" />
+            </g>}</For>
+          </g>
           <For each={boardPaintOrder(document()).map((item) => item.id)}>
             {(id) => {
               const item = () => document().items[id]!
@@ -1475,8 +1520,6 @@ export function ProductBoard(props: ProductBoardProps) {
               </For>
             )}
           </For>
-          <For each={continuations()}>{(line) => <path class="dinkster-board-history"
-            data-board-continuation={line.id} d={line.path} />}</For>
           <Show when={wire()}>{(drag) => {
             const from = () => itemRect(drag().item)
             const start = () => from().x + from().width
@@ -1484,15 +1527,6 @@ export function ProductBoard(props: ProductBoardProps) {
             const bend = () => (start() + drag().x) / 2
             return <path class="dinkster-board-wire" d={`M ${start()} ${middle()} C ${bend()} ${middle()}, ${bend()} ${drag().y}, ${drag().x} ${drag().y}`} />
           }}</Show>
-          <For each={history()}>
-            {(line) => (
-              <path
-                class="dinkster-board-history"
-                data-board-history={line.job}
-                d={line.path}
-              />
-            )}
-          </For>
         </g>
       </svg>
       <Show when={Object.keys(document().items).length === 0}>

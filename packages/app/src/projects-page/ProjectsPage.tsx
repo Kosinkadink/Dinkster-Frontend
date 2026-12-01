@@ -103,6 +103,8 @@ export interface PageInstallation {
 export interface ProjectsSource {
   /** Every project, deleted ones included. */
   listProjects(): Promise<readonly LibraryProject[]>
+  /** Recoverable unsaved workflows in this browser for the current person. */
+  unsavedWorkflows(projects: readonly string[]): Promise<ReadonlyMap<string, number>>
   registerProject(id: string, name: string, creation?: ProjectCreation): Promise<LibraryProject>
   renameProject(project: LibraryProject, name: string): Promise<LibraryProject>
   deleteProject(project: LibraryProject): Promise<LibraryProject>
@@ -185,6 +187,12 @@ function processConnection(): DinksterConnection {
 /** The page's reads from the always-on process serving this page. */
 export function processSource(connection: DinksterConnection = processConnection()): ProjectsSource {
   return {
+    async unsavedWorkflows(projects) {
+      const person = (await connection.fetchPrincipals()).find((principal) => principal.self)
+      if (!person) return new Map()
+      const { projectUnsavedWorkflowCount } = await import('../app-state.js')
+      return new Map(projects.map((id) => [id, projectUnsavedWorkflowCount(id, person.principalId)]))
+    },
     async templates() {
       const runtime = await connection.fetchRuntimeSettings()
       if (runtime.features?.templates?.enabled !== true) return undefined
@@ -508,7 +516,10 @@ export function ProjectsView(props: {
       props.source.listProjects().then(byProjectTime, () => null),
       props.source.installations().catch(() => null),
     ])
-    return { projects, installations }
+    const unsaved = installations?.engine === 'ready'
+      ? await props.source.unsavedWorkflows(projects?.map((project) => project.id) ?? []).catch(() => new Map<string, number>())
+      : new Map<string, number>()
+    return { projects, installations, unsaved }
   }
   const page = createPageLoad<Awaited<ReturnType<typeof readPage>>>()
   const rereadPage = () => page.load(readPage)
@@ -531,9 +542,19 @@ export function ProjectsView(props: {
     const reread = () => {
       void rereadPage()
     }
+    const storage = (event: StorageEvent) => {
+      if (event.key === null || /\.openTabs(?:Candidate\.|DocumentCandidate\.|$)/u.test(event.key)) reread()
+    }
     globalThis.addEventListener('focus', reread)
-    onCleanup(() => globalThis.removeEventListener('focus', reread))
+    globalThis.addEventListener('storage', storage)
+    onCleanup(() => {
+      globalThis.removeEventListener('focus', reread)
+      globalThis.removeEventListener('storage', storage)
+    })
   })
+  createEffect(on(() => props.shell.view().kind, (kind, previous) => {
+    if (kind === 'projects' && previous === 'editor') void rereadPage()
+  }))
   // The list holds deleted projects too; they show only under "Deleted projects".
   const live = () => projects()?.filter((project) => !project.deleted)
   const setupOnly = () => firstRun() && !projects()?.length
@@ -604,17 +625,23 @@ export function ProjectsView(props: {
     return installations()?.all.find((row) => row.root === data.installation)
   }
 
+  const projectSubtitle = (project: LibraryProject) => {
+    const time = projectTime(project)
+    const opened = time === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time) })
+    const count = page.value()?.unsaved.get(project.id) ?? 0
+    return count > 0 ? `${opened} - ${message(count === 1 ? 'projects.unsaved.one' : 'projects.unsaved.many', { count })}` : opened
+  }
+
   const [entries, setEntries] = createStore<ProductProjectEntry[]>([])
   createEffect(() => {
     const list = live()
     if (!list) return
     const now = opening()
     setEntries(reconcile(list.map((project) => {
-      const time = projectTime(project)
       const entry: ProductProjectEntry = {
         id: project.id,
         name: project.name,
-        detail: time === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time) }),
+        detail: projectSubtitle(project),
       }
       if (now?.projectId === project.id) {
         entry.state = now.failed !== undefined ? 'failed' : 'opening'
@@ -727,7 +754,6 @@ export function ProjectsView(props: {
         <Show when={packs()?.unchecked}><span class="dinkster-project-fact-detail">{'. '}{packs()!.unchecked}</span></Show>
       </span></ProductPageAnswer>,
     }
-    const time = () => projectTime(project())
     const here = () => opening()?.projectId === project().id ? opening() : undefined
     const installation = () => runsOn(project().id)
     const unavailable = () => message(installations() === null ? 'projects.facts.unknownInstallation' : 'projects.open.noInstallation')
@@ -768,7 +794,7 @@ export function ProjectsView(props: {
         <Show when={data()} fallback={<ProductProjectHeader title={project().name} />}>
         <ProductProjectHeader
           title={project().name}
-          subtitle={time() === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time()!) })}
+          subtitle={projectSubtitle(project())}
           actions={
             <Show
               when={here() && here()!.failed === undefined}
@@ -876,7 +902,8 @@ export function ProjectsView(props: {
               fallback={
                 <ProductPanelMessage
                   tone={workflows() === null ? 'error' : undefined}
-                  message={message(workflows() === null ? 'projects.workflows.unreadable' : 'projects.workflows.empty')}
+                  message={message(workflows() === null ? 'projects.workflows.unreadable'
+                    : (page.value()?.unsaved.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
                   action={workflows() === null ? <ProductTextButton label={message('projects.action.tryAgain')}
                     disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))} /> : undefined}
                 />
