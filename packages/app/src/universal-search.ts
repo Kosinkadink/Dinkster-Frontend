@@ -79,7 +79,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
         return {
         id: schema.type, title: schema.displayName, detail: entry === undefined ? searchPlace(nodeSearchDetail(schema, duplicateNames, registry?.packs))
           : t('search.notInstalled'),
-        score: matches.length - index,
+        score: q.trim() === '' ? 0 : matches.length - index,
         preview: { version: 1 as const, title: schema.displayName, ...(schema.description === undefined ? {} : { description: schema.description }), fields: [{
           label: 'Where',
           value: [searchPlace(schema.category), entry?.pack.displayName ?? (schema.pack === undefined ? undefined : registry?.packs?.get(schema.pack)?.displayName ?? schema.pack)].filter((part) => part !== undefined && part !== '').join(' - '),
@@ -132,6 +132,7 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
   let unregisterNodes = disposers[nodesAt]!
   disposers[nodesAt] = () => unregisterNodes()
   disposers.push(app.searchCatalog.subscribe(() => {
+    indexedSchemas = []
     const finish = app.searchRegistry.beginBatch()
     unregisterNodes()
     unregisterNodes = app.searchRegistry.register(nodesProvider)
