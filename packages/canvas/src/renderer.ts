@@ -5995,6 +5995,11 @@ export function rowSummary(ctx: CanvasRenderingContext2D, summary: SummaryFit, b
       // Whole list items followed by a remaining count are already a short form.
       const text = parts.map((part) => (part.separator ?? '') + part.text).join('')
       if (parts.every((part) => part.thumbnail === undefined)) return { text }
+      const items = parts.slice(0, -1)
+      return { text,
+        items: items.map((part, index) => part.text + (index === items.length - 1 ? parts.at(-1)!.text : '')),
+        thumbnails: items.map((part) => part.thumbnail),
+      }
     }
     return { text: summary.count }
   }
