@@ -955,8 +955,7 @@ test('past a limit the side part says what Enter stores; the field follows the c
   await expect(field(page)).toHaveCount(0)
   // Pan and zoom with the field open: it stays on its row.
   await page.mouse.click(steps.x, steps.y)
-  // Zoomed in, the field scales with the canvas and stays centered on its
-  // row; zoomed out, it keeps its normal size from the row's top left.
+  // The row locates the field, but its controls stay at screen size.
   for (const viewport of [{ x: 260, y: 180, scale: 1.5 }, { x: 120, y: 90, scale: 0.75 }]) {
     await page.evaluate((next) => window.__dinksterTest!.renderer!.setViewport(next), viewport)
     const row = await page.evaluate(() => {
@@ -980,10 +979,7 @@ test('past a limit the side part says what Enter stores; the field follows the c
     })
     await expect.poll(async () => {
       const box = (await page.locator('.widget-in-row-field .dinkster-canvas-field-row').boundingBox())!
-      return viewport.scale > 1
-        ? Math.abs(box.x + box.width / 2 - (row.left + row.width / 2)) <= 0.25 &&
-          Math.abs(box.y + box.height / 2 - (row.top + row.height / 2)) <= 0.25
-        : Math.abs(box.x + 1 - row.left) <= 0.5 && Math.abs(box.y + 1 - row.top) <= 0.5
+      return Math.abs(box.x + 1 - row.left) <= 0.5 && Math.abs(box.y + 1 - row.top) <= 0.5
     }).toBe(true)
   }
   await expect(field(page)).toBeFocused()
