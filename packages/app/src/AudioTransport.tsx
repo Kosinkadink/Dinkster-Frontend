@@ -188,19 +188,19 @@ export function AudioTransport(props: {
   return <div class="audio-transport" classList={{ interactive: props.interactive !== false }}
     onFocusIn={() => { focused = true; active() }}
     onFocusOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { focused = false; active() } }}>
-    <div class="audio-waveform">
-      <Show when={!failure()} fallback={<ProductPanelMessage tone="error" message={failure()} />}>
+    <Show when={!failure()} fallback={<ProductPanelMessage tone="error" message={failure()} />}>
+      <div class="audio-waveform">
         <ProductAudioWaveform image={waveform()} {...(waveformPath() ? { path: waveformPath()! } : {})} value={time()} duration={duration()} ariaLabel={message('audioPreview.waveform')}
           showTime={false} interactive={false} onImageError={() => setWaveform(undefined)} onSeek={seek} />
-      </Show>
-    </div>
+      </div>
+    </Show>
     <audio ref={element} src={src()} preload="metadata" onError={() => {
       if (src()) setFailure(message('audioPreview.cannotPlay'))
     }}
       onLoadedMetadata={() => { setNativeDuration(Number.isFinite(element?.duration) ? element!.duration : 0); if (element) element.volume = gain(); if (resume) { resume = false; void play() } }}
       onTimeUpdate={() => { if (!busy()) setTime(start + (element?.currentTime ?? 0)) }}
       onPlay={() => { setPlaying(true); active() }} onPause={() => { setPlaying(false); active() }} onEnded={ended} />
-    <Show when={props.interactive !== false && (!props.decodeWaveform || !failure())}>
+    <Show when={props.interactive !== false && !failure()}>
       <div class="audio-transport-row">
         <ProductIconButton label={message(playing() ? 'audioPreview.pause' : 'audioPreview.play')} icon={playing() ? Pause : Play}
           pending={busy()} disabled={!src() || !!failure()} onClick={() => {

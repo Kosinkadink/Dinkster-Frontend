@@ -260,7 +260,7 @@
   "audioPreview.batch": "第 {index} 个，共 {count} 个",
   "audioPreview.loadFailed": "声音未加载。请重新打开预览以重试。",
   "audioPreview.unavailable": "声音不可用。请重新运行节点以预览。",
-  "audioPreview.cannotPlay": "此浏览器无法播放此声音",
+  "audioPreview.cannotPlay": "此声音无法播放。",
   "catalog.noneEnabled": "此项目未启用任何节点包",
   "catalog.noneInstalled": "未安装任何节点包",
   "catalog.enableAll": "启用所有已安装的节点包",
