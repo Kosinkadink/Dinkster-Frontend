@@ -462,6 +462,9 @@ const isDynamicScopedValueKey = (key: string): boolean => key.includes('.')
 
 interface ResolvedNodeInput {
   readonly runtimeId: string
+  readonly occ: Occurrence
+  readonly graphId: GraphDefId
+  readonly promotedValue?: Json
   /** The input's flattened id (= spec.id): the FlatNode.inputs staging key. */
   readonly inputId: string
   readonly input: ElaboratedInput
@@ -1075,6 +1078,7 @@ function compileImpl(
     delivery?: ParentDeliveryIdentity,
     boundaryRoute: readonly BoundaryRouteLeg[] = [],
     openRegion?: string,
+    readField = false,
   ): readonly ResolvedNodeInput[] | 'muted' | 'bypassed' | undefined {
     const def = graphOf(defId)
     const node = def?.nodes[ref.node]
@@ -1083,7 +1087,9 @@ function compileImpl(
       return undefined
     }
     if ((node.mode ?? 'active') === 'muted') return markMuted(defId, node)
-    if (node.mode === 'bypassed') return 'bypassed'
+    // A field read keeps descending to its declaration even when execution
+    // bypasses that occurrence. Connections still use bypass passthrough.
+    if (node.mode === 'bypassed' && !readField) return 'bypassed'
     const childId = subgraphDefIdOf(node.type)
     if (childId !== undefined) {
       const regionRuntimeId = occurrenceKey({ instancePath: path, node: node.id })
@@ -1101,7 +1107,7 @@ function compileImpl(
           return undefined
         }
         if (routeIsSuppressed(path, delivery, boundaryRoute)) return []
-        return [{ runtimeId: regionRuntimeId, inputId: input.spec.id, input }]
+        return [{ runtimeId: regionRuntimeId, occ: { instancePath: path, node: node.id }, graphId: asGraphDefId(defId), inputId: input.spec.id, input }]
       }
       const child = graphOf(childId)
       // Boundary item selection goes through the ONE matcher (crossing.ts).
@@ -1159,10 +1165,13 @@ function compileImpl(
           }
           inner = { node: b.node, port: asPortId(port) }
         }
-        const r = resolveInputPort([...path, node.id], childId, inner, sink, delivery, route, openRegion)
+        const r = resolveInputPort([...path, node.id], childId, inner, sink, delivery, route, openRegion, readField)
         if (r === 'muted') sawMuted = true
         else if (r === 'bypassed') sawBypassed = true
-        else if (r !== undefined) targets.push(...r)
+        else if (r !== undefined) {
+          const promotedValue = readField ? node.values[item.id] : undefined
+          targets.push(...(promotedValue === undefined ? r : r.map((target) => ({ ...target, promotedValue }))))
+        }
       }
       if (targets.length > 0) return targets
       if (sawMuted) return 'muted'
@@ -1204,7 +1213,7 @@ function compileImpl(
       return undefined
     }
     if (routeIsSuppressed(path, delivery, boundaryRoute)) return []
-    return [{ runtimeId: occurrenceKey({ instancePath: path, node: node.id }), inputId: input.spec.id, input }]
+    return [{ runtimeId: occurrenceKey({ instancePath: path, node: node.id }), occ: { instancePath: path, node: node.id }, graphId: asGraphDefId(defId), inputId: input.spec.id, input }]
   }
 
   function resolveOutputPort(
@@ -2097,19 +2106,8 @@ function compileImpl(
     sink: Diagnostic[] = diags,
   ): readonly ResolvedNodeInput[] | 'muted' | undefined => {
     const ref: PortRef = { node: nodeId, port: inputId as PortRef['port'] }
-    const resolved = resolveInputPort(path, defId, ref, sink)
-    if (resolved !== 'bypassed') return resolved
-    // Bypass changes dataflow only. The bypassed node itself is absent from
-    // `flat`, so recover its occurrence-aware elaborated input directly and
-    // use the same staged-value precedence below.
-    const node = graphOf(defId)?.nodes[nodeId]
-    const schema = node && resolveNode(defId, node)
-    const ctx = occCtxByPath.get(pathKey(path))
-    const input = node && schema
-      ? (ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)).inputsByAddr.get(portAddressKey(ref.port))
-      : undefined
-    if (!node || !input) return undefined
-    return [{ runtimeId: occurrenceKey({ instancePath: path, node: nodeId }), inputId: input.spec.id, input }]
+    const resolved = resolveInputPort(path, defId, ref, sink, undefined, [], undefined, true)
+    return resolved === 'bypassed' ? undefined : resolved
   }
 
   /**
@@ -2132,12 +2130,13 @@ function compileImpl(
     const input = inputs[0]!
     const typeId = canonicalTypeIdOf(input.input.spec.type)
     if (typeId === undefined) return undefined
+    const sourcePath = input.occ.instancePath
+    const sourceGraph = input.graphId
+    const node = flat.get(input.runtimeId)?.node ?? graphOf(sourceGraph)!.nodes[input.occ.node]!
     const regionInput = regionInputs.get(input.runtimeId)?.get(input.inputId)
     if (regionInput !== undefined) return { value: regionInput, typeId }
     const bindSeed = (value: Json): Json => {
       const origin = flat.get(input.runtimeId)
-      const sourcePath = origin?.occ.instancePath ?? path
-      const sourceGraph = origin?.graphId ?? defId
       const region = regionOfPath(sourcePath)
       if (input.input.spec.seed !== true || !region || queryingSources) return value
       if (!options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_SEED_FIELDS)) {
@@ -2145,7 +2144,6 @@ function compileImpl(
         return value
       }
       const key = JSON.stringify([input.runtimeId, input.inputId])
-      const node = origin?.node ?? graphOf(defId)!.nodes[nodeId]!
       const sourceId = occurrenceKey({ instancePath: sourcePath.slice(region.childPath.length), node: node.id })
       const apiName = input.input.apiName ?? input.inputId
       const ctx = occCtxByPath.get(pathKey(sourcePath))
@@ -2179,6 +2177,7 @@ function compileImpl(
     // fallback refs on those inputs re-derive the same source type.
     const staged = flat.get(input.runtimeId)?.inputs[input.inputId]
       ?? overrides.get(input.runtimeId)?.get(input.inputId)
+      ?? input.promotedValue
     if (staged !== undefined) {
       const decimalInteger = parseDecimalIntegerWire(staged)
       if (decimalInteger !== undefined) return { value: bindSeed(decimalInteger), typeId: 'INT' }
@@ -2186,8 +2185,7 @@ function compileImpl(
       if (stamped !== undefined) return { value: bindSeed(stamped.value), typeId: stamped.type }
       return { value: bindSeed(staged), typeId: assetSourceTypeOf(input.input, staged) ?? typeId }
     }
-    const node = graphOf(defId)?.nodes[nodeId]
-    const stored = node?.values?.[valueKeyOf(input.input)]
+    const stored = (occCtxByPath.get(pathKey(sourcePath))?.values.get(node.id) ?? node.values)[valueKeyOf(input.input)]
     if (stored !== undefined) return { value: bindSeed(stored), typeId: assetSourceTypeOf(input.input, stored) ?? typeId }
     // Schema default, then the widget kind's intrinsic value - a tapped INT
     // widget showing 0 taps as 0; only kinds with no intrinsic value (ASSET,
@@ -2560,7 +2558,7 @@ function compileImpl(
       bodyNode.inputs[inputId] = value
       bodyNode.linkedInputs.add(inputId)
       const input = bodyNode.elab.inputs.find((candidate) => candidate.spec.id === inputId)!
-      recordSuccessfulDelivery({ runtimeId, inputId, input })
+      recordSuccessfulDelivery({ runtimeId, occ: bodyNode.occ, graphId: bodyNode.graphId, inputId, input })
     }
   }
 

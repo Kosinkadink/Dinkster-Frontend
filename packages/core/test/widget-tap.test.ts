@@ -168,9 +168,10 @@ const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> 
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
 
-it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired', 'wired-muted', 'wired-muted-legacy', 'wired-muted-export', 'wired-bypassed', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired', 'wired-muted', 'wired-muted-legacy', 'wired-muted-export', 'wired-bypassed', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested', 'nested-bypassed', 'nested-bypassed-inner-value', 'nested-wrapper-bypassed'] as const)('binds repeating seed taps at their origin: %s', (state) => {
   const seedInput = state === 'grouped' ? 'mode.seeds.first' : 'value'
-  const origin = state === 'nested' ? 'source.inner' : 'source'
+  const nested = state.startsWith('nested')
+  const origin = nested ? 'source.inner' : 'source'
   const muted = state.includes('muted')
   const legacy = state.endsWith('legacy')
   const mutedExport = state.endsWith('muted-export')
@@ -180,7 +181,7 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
       nodes: {
         source: state === 'grouped'
           ? { ...typedNode('source', 'GroupSeedSource', { [seedInput]: 7 }), mode: 'bypassed', dynamic: { mode: { selected: 'large' }, 'mode.seeds': { members: ['first'] } } }
-          : { ...typedNode('source', state === 'nested' ? '#seed-body' : 'SeedSource', { value: 7 }), ...(muted ? { mode: 'muted' as const } : state.endsWith('bypassed') ? { mode: 'bypassed' as const } : {}) },
+          : { ...typedNode('source', nested ? '#seed-body' : 'SeedSource', state === 'nested-bypassed-inner-value' ? {} : { value: 7 }), ...(muted ? { mode: 'muted' as const } : ['bypassed', 'wired-bypassed', 'nested-wrapper-bypassed'].includes(state) ? { mode: 'bypassed' as const } : {}) },
         receiver: typedNode('receiver', 'NarrowSeed', { value: 3 }),
         plain: typedNode('plain', 'ValueNode', { value: 99 }),
         upstream: typedNode('upstream', 'ValueNode'),
@@ -207,7 +208,7 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
     frame: { ...typedNode('frame', '#body', { item: state === 'outside' ? 0 : [0, 1, 2] }), ...(state !== 'outside' ? { region: { kind: 'map' as const, elementPorts: ['item'] } } : {}) },
   } })
   const seedBody: GraphDef = {
-    ...compileGraph({ nodes: { inner: typedNode('inner', 'SeedSource', { value: 7 }) } }),
+    ...compileGraph({ nodes: { inner: { ...typedNode('inner', 'SeedSource', { value: 41 }), ...(state.startsWith('nested-bypassed') ? { mode: 'bypassed' as const } : {}) } } }),
     id: asGraphDefId('seed-body'),
     boundary: boundaryOf(
       [{ id: asPortId('value'), promoted: true, binds: { kind: 'port', ...port('inner', 'value') } }],
@@ -215,7 +216,7 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
     ),
   }
   const result = compile({
-    document: { ...doc(root), graphs: { g0: root, body: child, ...(state === 'nested' ? { 'seed-body': seedBody } : {}) } },
+    document: { ...doc(root), graphs: { g0: root, body: child, ...(nested ? { 'seed-body': seedBody } : {}) } },
     revision: 1, resolve: (type) => schemas.get(type), scope: { kind: 'full' },
     connection: asConnectionId('c0'), schemaHash: 'seed-tap-test',
     graphFeatures: ['regions', ...(legacy ? [] : ['absentInput']), ...(state === 'unsupported' ? [] : ['seedFields'])],
@@ -279,7 +280,7 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
     [JSON.stringify([`frame.${origin}`, seedInput])]: state === 'grouped'
       ? { node: 'source', nodeType: 'GroupSeedSource', input: seedInput, value: 7,
           context: { source: { nodeType: 'GroupSeedSource', inputs: { [seedInput]: null }, outputMembers: { 'mode.seeds': ['first'] }, slotVariants: { mode: 'large' } } } }
-      : { node: origin, nodeType: 'SeedSource', input: 'value', value: 7 },
+      : { node: origin, nodeType: 'SeedSource', input: 'value', value: state === 'nested-bypassed-inner-value' ? 41 : 7 },
   })
 })
 
