@@ -20,7 +20,7 @@ import {
 } from '@dinkster/core'
 import { buildDinksterRegistry, PackInstallError, type LibraryProject } from '@dinkster/client'
 import { historicalSchemas } from './historical-schemas.js'
-import { AppState, type Tab } from '../src/app-state.js'
+import { AppState, visibleProblems, type Tab } from '../src/app-state.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 // AppState builds its WS url from the page origin; give the node test env one.
@@ -226,7 +226,7 @@ describe('workflow-open requirements', () => {
     ]))
   })
 
-  it('keeps a dismissed project cause in Problems without interrupting new empty workflows', async () => {
+  it('keeps unknown workflow needs silent and scoped to that workflow without interrupting empty workflows', async () => {
     app = prepareWorkflowApp(new AppState())
     const configure = () => {
       loadDinksterSchemas()
@@ -240,22 +240,38 @@ describe('workflow-open requirements', () => {
       vi.spyOn(backend.connection, 'getLibraryRecord').mockImplementation(async (id) => id === 'saved-id'
         ? { id, scope: 'local', name: 'Mountain study', digest: 'saved-digest', mediaType: 'application/x-dinkster-workflow+json', labels: [], created: 1, modified: 1, revision: 1 }
         : undefined)
+      vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(docJson('saved-workflow', ['std.a'])))
       return { backend, needs }
     }
     let { backend, needs } = configure()
+    await app.checkProjectNeeds(backend, undefined, undefined, true)
+    expect(app.projectNeedsReview.get()).toBeUndefined()
     await app.checkProjectNeeds(backend)
     expect(app.projectNeedsReview.get()?.errors).toEqual(['Mountain study'])
+    const unknown = app.projectNeedsReview.get()!.unknownWorkflows
+    expect(unknown.map(({ name }) => name)).toEqual(['Mountain study'])
     app.projectNeedsReview.set(undefined)
     for (let index = 0; index < 5; index++) {
       app.createWorkflow()
       await Promise.resolve()
       expect(app.projectNeedsReview.get()).toBeUndefined()
     }
-    const problems = app.problems.get().filter((entry) => entry.code === 'project.needs')
+    const problems = app.problems.get().filter((entry) => entry.code === 'project.workflowNeeds')
     expect(problems).toHaveLength(1)
     expect(problems[0]!.message).toContain('Mountain study')
     expect(problems[0]!.message).not.toContain('saved-id')
     expect(problems[0]!.message).not.toContain('unavailable-id')
+    const empty = app.activeTab()!
+    expect(visibleProblems(app.problems.get(), new Set([empty.id]))).toEqual([])
+    expect(await unknown[0]!.open()).toBe(true)
+    const saved = app.activeTab()!
+    await app.checkProjectNeeds(backend, undefined, undefined, true)
+    expect(app.projectNeedsReview.get()).toBeUndefined()
+    expect(visibleProblems(app.problems.get(), new Set([saved.id]))).toEqual([
+      expect.objectContaining({ code: 'project.workflowNeeds', message: 'Dinkster cannot tell what "Mountain study" needs. Open it to check.' }),
+    ])
+    app.activeTabId.set(empty.id)
+    expect(visibleProblems(app.problems.get(), new Set([empty.id]))).toEqual([])
     await app.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeedsReview.get()).toBeUndefined()
     app.dispose()
@@ -263,7 +279,7 @@ describe('workflow-open requirements', () => {
     ;({ backend, needs } = configure())
     await app.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeedsReview.get()).toBeUndefined()
-    expect(app.problems.get().find((entry) => entry.code === 'project.needs')?.message).toContain('Mountain study')
+    expect(visibleProblems(app.problems.get(), new Set([app.activeTab()!.id]))).toEqual([])
     needs.mockResolvedValue({ packs: [{ pack: 'new-pack', version: '2.0' }], extra: [], unknown: [], installed: [] })
     await app.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeedsReview.get()?.changes).toEqual([{ pack: 'new-pack', version: '2.0' }])
@@ -275,7 +291,7 @@ describe('workflow-open requirements', () => {
     app.projectNeedsReview.set(undefined)
     needs.mockResolvedValue({ packs: [], extra: [], unknown: [], installed: [] })
     await app.checkProjectNeeds(backend)
-    expect(app.problems.get().filter((entry) => entry.code === 'project.needs')).toEqual([])
+    expect(app.problems.get().filter((entry) => entry.code === 'project.needs' || entry.code === 'project.workflowNeeds')).toEqual([])
   })
 
   it('reviews only workflow-used packs and preserves extras when enabling an installed pack', async () => {

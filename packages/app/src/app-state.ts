@@ -1617,7 +1617,9 @@ export const visibleProblems = (
   visibleOwners: ReadonlySet<string>,
 ): readonly OwnedDiagnostic[] =>
   problems.filter(
-    (d) => typeof d.owner === 'symbol' || visibleOwners.has(d.owner),
+    (d) => (typeof d.owner === 'symbol' || visibleOwners.has(d.owner)) &&
+      (d.code !== 'project.workflowNeeds' || Array.isArray(d.data?.['tabIds']) &&
+        d.data['tabIds'].some((id) => typeof id === 'string' && visibleOwners.has(id))),
   )
 
 /** Graph definition a tab currently shows. */
@@ -2593,6 +2595,7 @@ export interface ProjectNeedsReview {
   readonly changes: ProjectNeeds['packs']
   readonly requested?: ProjectNeeds['packs']
   readonly errors: readonly string[]
+  readonly unknownWorkflows: readonly { readonly name: string; readonly open: () => Promise<boolean> }[]
   readonly current: () => boolean
   /** Document and project ownership survives an expected registry replacement. */
   readonly owned: () => boolean
@@ -8202,7 +8205,7 @@ export class AppState {
     const request = {}
     this.projectNeedsChecks.set(backend, request)
     const documents = this.tabs.get().filter((tab) => this.backendForTab(tab) === backend)
-      .map((tab) => ({ store: tab.store, revision: tab.store.revision, document: tab.store.doc, title: tab.title }))
+      .map((tab) => ({ tab, store: tab.store, revision: tab.store.revision, document: tab.store.doc, title: tab.title }))
     const owned = (): boolean => !this.disposed && activeProjectId() === projectId &&
       (selectedStore === undefined || this.activeTab() === this.liveTabContinuing(selectedStore)) &&
       this.backends.get().includes(backend) &&
@@ -8226,20 +8229,39 @@ export class AppState {
       for (const pack of needs.extra) add(pack, null)
       for (const pack of requested ?? []) add(pack.pack, pack.version)
       const errors = new Set<string>()
+      const unknownWorkflows: { name: string; tabIds: string[]; open: () => Promise<boolean> }[] = []
       const unknown = await Promise.all(needs.unknown.map(async ({ scope, id }) => {
-        try { return (await backend.connection.getLibraryRecord(id, scope))?.name }
+        try { return await backend.connection.getLibraryRecord(id, scope) }
         catch { return undefined }
       }))
       if (!current() || !stillWanted()) return
-      for (const name of unknown) if (name?.trim()) errors.add(name)
-      for (const { document, title } of documents) {
+      for (const record of unknown) if (record?.name.trim()) {
+        errors.add(record.name)
+        unknownWorkflows.push({ name: record.name,
+          tabIds: documents.filter(({ tab }) => this.libraryLinks.get(tab.id)?.recordId === record.id).map(({ tab }) => tab.id),
+          open: () => this.openFromLibrary(record.id, backend.id, owned) })
+      }
+      for (const { tab, document, title } of documents) {
         for (const imported of resolveImportedNodePacks(document, registry?.resolve ?? (() => undefined))) {
           const node = document.graphs[imported.graphId]!.nodes[imported.nodeId]!
           if (node.virtual === true || node.type.startsWith('#')) continue
           const saved = document.environment?.nodes[node.type]
           const schema = registry?.resolve(node.type)
           const pack = saved?.pack ?? schema?.pack ?? (schema === undefined ? imported.pack : 'core')
-          if (pack === undefined) { if (title.trim()) errors.add(title); continue }
+          if (pack === undefined) {
+            if (title.trim()) {
+              errors.add(title)
+              if (!unknownWorkflows.some(({ tabIds }) => tabIds.includes(tab.id))) {
+                unknownWorkflows.push({ name: title, tabIds: [tab.id], open: async () => {
+                  const live = this.liveTabContinuing(tab.store)
+                  if (!live || !owned()) return false
+                  this.activeTabId.set(live.id)
+                  return true
+                } })
+              }
+            }
+            continue
+          }
           const version = saved?.pack !== undefined ? document.environment?.packs[pack]?.version
             : schema === undefined ? imported.version : registry?.packs?.get(pack)?.version
           if (pack !== 'core') add(pack, version ?? null)
@@ -8262,12 +8284,14 @@ export class AppState {
         if (this.projectNeedsReview.get()?.backend === backend) this.projectNeedsReview.set(undefined)
         return
       }
-      const errorNames = [...errors].sort()
-      this.replaceProblems(notice.owner, [diag('warning', 'validation', 'project.needs',
-        [t(errors.size > 0 || needs.unknown.length > 0 ? 'projectNeeds.unknown' : 'projectNeeds.title'),
-          ...errorNames, ...enable, ...changes.map(({ pack }) => pack)].join('\n'))])
-      const cause = canonicalJson({ enable, changes: [...changes].sort((a, b) => a.pack.localeCompare(b.pack)),
-        unknown: needs.unknown.map(({ scope, id }) => `${scope}/${id}`).sort(), errors: errorNames })
+      this.replaceProblems(notice.owner, [
+        ...unknownWorkflows.map(({ name, tabIds }) => diag('warning', 'validation', 'project.workflowNeeds',
+          t('projectNeeds.unknown', { name }), { data: { tabIds } })),
+        ...(enable.length > 0 || changes.length > 0 ? [diag('warning', 'validation', 'project.needs',
+          [t('projectNeeds.title'), ...enable, ...changes.map(({ pack }) => pack)].join('\n'))] : []),
+      ])
+      if (automatic && enable.length === 0 && changes.length === 0) return
+      const cause = canonicalJson({ enable, changes: [...changes].sort((a, b) => a.pack.localeCompare(b.pack)) })
       const storageKey = `${scopedStorageKey('dinkster.projectNeedsShown')}/${encodeURIComponent(backend.baseUrl)}/${projectKey}`
       try {
         const saved: unknown = JSON.parse(globalThis.localStorage?.getItem(storageKey) ?? '[]')
@@ -8277,7 +8301,7 @@ export class AppState {
       notice.shown.add(cause)
       try { globalThis.localStorage?.setItem(storageKey, JSON.stringify([...notice.shown])) }
       catch { /* Storage refusal leaves this editor's in-memory suppression intact. */ }
-      this.projectNeedsReview.set({ backend, project, needs: { ...needs, installed: needs.installed }, enable, changes, errors: [...errors].sort(), current, owned,
+      this.projectNeedsReview.set({ backend, project, needs: { ...needs, installed: needs.installed }, enable, changes, errors: [...errors].sort(), unknownWorkflows, current, owned,
         ...(requested === undefined ? {} : { requested }) })
     } catch (error) {
       if (!current()) return
@@ -9225,6 +9249,7 @@ export class AppState {
       const tab = await this.publishOpenedDocument(prepared, backend, stillWanted, backend)
       if (!this.ownerStillLive(backend) || !tab || !this.tabs.get().includes(tab)) return false
       await this.acknowledgeSavedWorkflow(tab, record, backend.baseUrl, sourceDigest, record.name)
+      void this.checkProjectNeeds(backend, undefined, undefined, true)
       return !this.disposed && this.ownerStillLive(backend) &&
         this.tabs.get().some((candidate) => candidate.id === tab.id && candidate.store === tab.store)
     } catch (e) {
