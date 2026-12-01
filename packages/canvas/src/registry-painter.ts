@@ -11,7 +11,7 @@
 import { formatReadOnlyWidgetValue, formatWidgetValue, isNumberWidget, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { widgetChromeRect } from './layout.js'
-import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitSummary, fitSummaryParts, summaryPartsWidth, paintSummaryParts, paintCompanionValue, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
+import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitWidgetLabel, fitSummary, fitSummaryParts, summaryPartsWidth, paintSummaryParts, paintCompanionValue, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
 import type { DesignTokens } from './tokens.js'
 import { fitText, measureWidth, paintCenteredText, rowLabelFloor, wrapText } from './text-fit.js'
 import { canvasPaintTokens } from './tokens.js'
@@ -268,7 +268,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       const labelLeft = x + field.left + lead + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
       ctx.fillStyle = tokens.colors.label
       ctx.textAlign = 'left'
-      paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, valueLeft - paint.labelValueGap - labelLeft)), labelLeft, y + rowHeight / 2, tokens.fontSize)
+      paintCenteredText(ctx, fitWidgetLabel(args, valueLeft - paint.labelValueGap - labelLeft), labelLeft, y + rowHeight / 2, tokens.fontSize)
       paintLabelMarks(args, true, numeric)
       if (args.editorSummary?.problem !== undefined) paintWidgetProblem(args, args.editorSummary.problem)
       return
@@ -380,7 +380,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
           nameY - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.label)
       }
       paintCenteredText(ctx,
-        ellipsize(ctx, row.label, Math.max(0, multiline ? width - lead - paint.labelClipPadding : labelRight - labelLeft)),
+        fitWidgetLabel(args, multiline ? width - lead - paint.labelClipPadding : labelRight - labelLeft),
         x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
         multiline ? chrome.y + multilineLabelHeight / 2 : nameY,
         tokens.fontSize,

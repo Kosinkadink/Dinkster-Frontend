@@ -613,6 +613,8 @@ export interface WidgetPaintArgs {
   readonly hovered?: boolean
   /** The row is being dragged; `value` is the value under the pointer, not yet stored. */
   readonly dragging?: boolean
+  /** The narrowest name space used during this value change. */
+  readonly labelFit?: { width?: number }
   readonly tokens: DesignTokens
   /** What the host knows about this machine, keyed by widget kind; see `setWidgetFacts`. */
   readonly facts?: Readonly<Record<string, Json>>
@@ -626,6 +628,13 @@ export interface RowDrag {
 }
 
 export type WidgetPainter = (args: WidgetPaintArgs) => void
+
+/** A changing value can shorten its name, but cannot lengthen it until release. */
+export function fitWidgetLabel(args: WidgetPaintArgs, width: number): string {
+  const available = Math.max(0, Math.min(width, args.labelFit?.width ?? width))
+  if (args.labelFit !== undefined) args.labelFit.width = available
+  return fitText(args.ctx, args.row.label, available)
+}
 
 /** In-flight link drag, drawn on top of the scene. */
 export interface GhostLink {
@@ -1647,8 +1656,11 @@ export class CanvasRenderer {
   }
 
   private rowDrags: Readonly<Record<string, RowDrag>> = {}
+  private dragLabelFit: { width?: number } = {}
 
   setRowDrag(drag: RowDrag | undefined): void {
+    const previous = drag === undefined ? undefined : this.rowDrags[drag.nodeId]
+    if (previous === undefined || previous.valueKey !== drag?.valueKey) this.dragLabelFit = {}
     const next = drag === undefined ? {} : { [drag.nodeId]: drag }
     this.updateNodePaint(this.rowDrags, next, () => { this.rowDrags = next })
   }
@@ -5154,7 +5166,7 @@ export class CanvasRenderer {
       // Selector rows (DynamicCombo) carry their value on the row itself;
       // everything else persists under the row's value key.
       value: display.value,
-      ...(drag !== undefined ? { dragging: true } : {}),
+      ...(drag !== undefined ? { dragging: true, labelFit: this.dragLabelFit } : {}),
       ...(companion !== undefined ? { companion } : {}),
       ...(companion !== undefined ? { companionAlpha } : {}),
       ...(this.editorSummaries[sceneNode.id]?.[row.valueKey] !== undefined
@@ -5829,7 +5841,7 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
     ctx.fillStyle = tokens.colors.label
     ctx.textAlign = 'left'
     const labelLeft = x + field.left + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
-    paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, valueLeft - paint.labelValueGap - labelLeft - markReserve)), labelLeft + markReserve, y + rowHeight / 2, tokens.fontSize)
+    paintCenteredText(ctx, fitWidgetLabel(args, valueLeft - paint.labelValueGap - labelLeft - markReserve), labelLeft + markReserve, y + rowHeight / 2, tokens.fontSize)
     marks(labelLeft)
     return
   }
@@ -5844,7 +5856,7 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
   const labelWidth = Math.max(0, usable - markReserve - measureWidth(ctx, displayText) - paint.labelValueGap)
   ctx.fillStyle = tokens.colors.label
   ctx.textAlign = 'left'
-  paintCenteredText(ctx, fitText(ctx, row.label, labelWidth), x + paint.labelInset + markReserve, y + rowHeight / 2, tokens.fontSize)
+  paintCenteredText(ctx, fitWidgetLabel(args, labelWidth), x + paint.labelInset + markReserve, y + rowHeight / 2, tokens.fontSize)
   marks(x + paint.labelInset)
   ctx.fillStyle = tokens.colors.value
   ctx.textAlign = 'right'

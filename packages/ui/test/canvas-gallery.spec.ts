@@ -31,6 +31,41 @@ async function choosePage(page: Page, id: string) {
 const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
   page.goto(`/?page=${id}#canvas`)
 
+test('Field names use the unused room before their drawn values', async ({ page }) => {
+  const bundle = await build({
+    configFile: false,
+    logLevel: 'error',
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/row-labels.ts', import.meta.url)),
+      name: 'rowLabelsFixture', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(bundle) ? bundle[0] : bundle
+  if (!output || !('output' in output)) throw new Error('Missing row-label fixture bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing row-label fixture script')
+  await openPage(page, 'row-states')
+  await page.evaluate(() => document.fonts.ready)
+  await page.addScriptTag({ content: script.code })
+  const { samples, idle, edits } = await page.evaluate(() => (window as typeof window & {
+    rowLabelsFixture: typeof import('./fixtures/row-labels.js')
+  }).rowLabelsFixture.mount())
+  const strength = samples.find((sample) => sample.width === 153 && sample.kind === 'Number' && sample.label === 'strength' && sample.value === 0.75)!
+  expect(strength.draws.map((draw) => draw.text)).toContain('strength')
+  expect(strength.draws.map((draw) => draw.text)).toContain('0.75')
+  for (const sample of samples) {
+    const name = sample.draws.find((draw) => draw.align === 'left')!
+    const value = sample.draws.find((draw) => draw.align === 'right')!
+    expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
+    if (name.text.endsWith('...')) expect(name.text.slice(0, -3).replace(/\s/g, '').length).toBeGreaterThanOrEqual(3)
+  }
+  expect(edits[0]).toBe(idle)
+  for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
+  expect(edits[6]).toBe(edits[3])
+  expect(edits[7]).toBe(edits[0])
+  expect(edits[3]!.length).toBeLessThan(edits[0]!.length)
+})
+
 test('import wording follows phase changes without resizing the node', async ({ page }) => {
   const bundle = await build({
     configFile: false,
