@@ -497,7 +497,7 @@ test('native image and latent references bypass browser byte reads and ignore la
   })
   await dropBytes(page, pngBytes(), 'late.png', 'image/png')
   await page.waitForFunction(() => typeof (window as unknown as { finishStaleNativeDrop?: unknown }).finishStaleNativeDrop === 'function')
-  await page.evaluate(() => { (window.__dinksterTest!.app as unknown as { createWorkflow(): unknown }).createWorkflow() })
+  await page.evaluate(() => (window.__dinksterTest!.app as unknown as { createWorkflow(): unknown }).createWorkflow())
   await page.evaluate(() => (window as unknown as { finishStaleNativeDrop: () => void }).finishStaleNativeDrop())
   await expect(page.getByTestId('canvas-import-dialog')).toHaveCount(0)
   expect(await page.evaluate(() => {
@@ -950,12 +950,12 @@ test('a clipboard image read that resolves after a tab switch does not paste', a
   })
   await page.mouse.move(420, 320)
   await page.keyboard.press('Control+v')
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
-      createWorkflow(): { id: string }
+      createWorkflow(): Promise<{ id: string }>
       activeTabId: { set(id: string): void }
     }
-    app.activeTabId.set(app.createWorkflow().id)
+    app.activeTabId.set((await app.createWorkflow()).id)
   })
   await page.evaluate(async () => {
     const canvas = document.createElement('canvas')

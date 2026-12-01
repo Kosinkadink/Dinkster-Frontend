@@ -191,6 +191,11 @@ describe('NodePalette shared search', () => {
     ] } }
     const view = mount(() => [entry('image', 'Image node'), entry('text', 'Text node', 'Text', 'STRING', 'STRING'), entry('mixed', 'Mixed node', 'Text', 'STRING', 'LATENT'), multiInput])
     try {
+      const marked = () => [...rows(view.root)[0]!.querySelectorAll('.dinkster-search-row-title mark')].map((mark) => mark.textContent)
+      view.search('iamge node')
+      expect(marked()).toEqual(['Image', 'node'])
+      view.search('im no')
+      expect(marked()).toEqual(['Im', 'no'])
       view.search('node')
       button(view.root, 'Inputs').click()
       await flush()

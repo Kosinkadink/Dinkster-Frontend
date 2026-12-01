@@ -26,6 +26,7 @@ import { AgentPermissionsPanel, readAgentPermissions } from './AgentPermissionsP
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
+import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
 
 export interface PackSettingsClient extends Pick<DinksterConnection, 'principalGeneration'> {
   fetchPackSettings(packId: string): Promise<PackSettings>
@@ -72,9 +73,19 @@ function PackSettingsPage(props: {
   })
   createEffect(() => { const owner = load(); void owner.page.load(owner.read) })
   return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
-    {(packs) => <div class="dinkster-stack"><For each={packs}>{(pack) => <ProductSettingsSection title={pack.displayName}>
-      <PackSettingsPanel load={pack} onCopyId={props.onCopyId} />
-    </ProductSettingsSection>}</For></div>}
+    {(packs) => {
+      const firstParty = () => packs.filter((pack) => isDinksterPack(pack.id))
+      const others = () => packs.filter((pack) => !isDinksterPack(pack.id))
+      const section = (pack: typeof packs[number]) => <ProductSettingsSection title={packDisplayName(pack.id, pack.displayName)}>
+        <PackSettingsPanel load={pack} onCopyId={props.onCopyId} />
+      </ProductSettingsSection>
+      return <div class="dinkster-stack">
+        <Show when={firstParty().length > 0}><DinksterPackGroup count={firstParty().length} open={others().length === 0}>
+          <For each={firstParty()}>{section}</For>
+        </DinksterPackGroup></Show>
+        <For each={others()}>{section}</For>
+      </div>
+    }}
   </ProductPageLoad>
 }
 

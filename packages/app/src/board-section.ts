@@ -6,11 +6,13 @@ export function boardSectionCards(board: BoardDocument, sectionId: string) {
     const item = board.items[id]!
     return item.kind === 'workflow' || item.kind === 'blueprint' ? [item] : []
   })
-  const dependencies = new Map<string, string>()
+  const dependencies = new Map<string, readonly string[]>()
   for (const card of cards) {
-    const source = card.continuedFrom?.itemId
-    const producer = Object.values(board.runs ?? {}).find((run) => source !== undefined && run.items.includes(source))?.card
-    if (producer && cards.some((candidate) => candidate.id === producer)) dependencies.set(card.id, producer)
+    const producers = new Set((card.continuedFrom ?? []).flatMap(({ itemId }) => {
+      const producer = Object.values(board.runs ?? {}).find((run) => run.items.includes(itemId))?.card
+      return producer && cards.some((candidate) => candidate.id === producer) ? [producer] : []
+    }))
+    dependencies.set(card.id, [...producers])
   }
   const ordered: BoardCardItem[] = []
   const visiting = new Set<string>()
@@ -19,8 +21,10 @@ export function boardSectionCards(board: BoardDocument, sectionId: string) {
     if (visited.has(card.id)) return
     if (visiting.has(card.id)) throw new Error('The section has a circular card connection.')
     visiting.add(card.id)
-    const parent = cards.find((candidate) => candidate.id === dependencies.get(card.id))
-    if (parent) visit(parent)
+    for (const id of dependencies.get(card.id) ?? []) {
+      const parent = cards.find((candidate) => candidate.id === id)!
+      visit(parent)
+    }
     visiting.delete(card.id)
     visited.add(card.id)
     ordered.push(card)

@@ -7,6 +7,7 @@
  */
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Eye from 'lucide-solid/icons/eye'
@@ -89,6 +90,7 @@ import { registerAppSettings } from '../app-settings.js'
 import { ModalSurface } from '../ModalSurface.js'
 import { SettingsDialog, type SettingsViewState } from '../SettingsDialog.js'
 import { TemplatePicker, type ProjectTemplateCatalog, type ProjectTemplateChoice } from './TemplatePicker.js'
+import type { HomeRecovery } from '../home-recovery.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -140,6 +142,7 @@ export type EngineState = 'stopped' | 'starting' | 'ready' | 'failed'
 
 /** The part of the shell's navigation the page uses. */
 export interface ProjectsPageShell {
+  readonly recovery?: HomeRecovery
   readonly view: () =>
     | { readonly kind: 'projects'; readonly newProject: boolean; readonly installationRoot?: string }
     | { readonly kind: 'editor'; readonly projectId: string }
@@ -147,8 +150,10 @@ export interface ProjectsPageShell {
     | { readonly projectId: string; readonly line: string; readonly reason?: string; readonly failed?: string; readonly showLog?: boolean }
     | undefined
   readonly selectedProjectId: () => string | undefined
+  readonly editorProjectName: () => string | undefined
   openProject(projectId: string, installation?: PageInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
+  returnToEditor(): void
   cancelOpening(): void
 }
 
@@ -428,7 +433,15 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
       <ProductWindowToolbar
         title={message('shell.applicationControls')}
         platform="linux"
-        brand={<Show when={!logoInLeftBar()}>{logo()}</Show>}
+        brand={<>
+          <Show when={!logoInLeftBar()}>{logo()}</Show>
+          <Show when={props.shell.editorProjectName()}>{(name) => (
+            <ProductButton data-tooltip-label={message('projects.action.returnToEditor')}
+              onClick={() => props.shell.returnToEditor()}>
+              <ProductIcon icon={ArrowLeft} />{name()}
+            </ProductButton>
+          )}</Show>
+        </>}
         search={<></>}
         actions={<></>}
       />
@@ -454,6 +467,12 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           </For>
         </IconBar>
         <div class="projects-page-body dinkster-root">
+          <Show when={props.shell.recovery?.state() === 'failed' && !props.shell.recovery.bannerDismissed()}>
+            <ProductErrorBanner onDismiss={() => props.shell.recovery?.dismissBanner()}
+              action={<ProductTextButton label={message('common.tryAgain')} pending={props.shell.recovery?.retrying()} onClick={() => { void props.shell.recovery?.retry() }} />}>
+              {message('shell.status.notAnsweringSentence')}
+            </ProductErrorBanner>
+          </Show>
           <Switch>
             <Match when={place() === 'projects'}>
               <ProjectsView shell={props.shell} source={source} onCount={setCount} onEngine={setEngine} onSetupStatusChange={setSetupStatus} />
@@ -466,12 +485,17 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
       </div>
       <footer class="statusbar statusbar-state" aria-label={message('shell.applicationStatus')}>
         <div class="status-items">
-          <span class="status-item status-connection projects-page-status" data-state={engineDot(engine().state)}>
+          <span class="status-item status-connection projects-page-status"
+            data-recovery={props.shell.recovery?.state() !== 'ready' ? props.shell.recovery?.state() : undefined}
+            data-state={props.shell.recovery && props.shell.recovery.state() !== 'ready' ? props.shell.recovery.state() : engineDot(engine().state)}>
             <span class="status-connection-dot" aria-hidden="true" />
             <span class="status-connection-name">{message('projects.status.local')}</span>
-            <Show when={!openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
+            <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && !openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
           </span>
-          <Show when={openingLine() || (!setupStatus() && engine().state)}><span class="status-item" data-testid="projects-engine-status">
+          <Show when={props.shell.recovery && props.shell.recovery.state() !== 'ready'}>
+            <span class="status-item" role="status">{message(props.shell.recovery?.state() === 'failed' ? 'shell.opening.notAnswering' : 'shell.status.restarting')}</span>
+          </Show>
+          <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && (openingLine() || (!setupStatus() && engine().state))}><span class="status-item" data-testid="projects-engine-status">
             {openingLine() ?? (engine().notSetUp ? message('shell.status.notSetUp')
               : engine().state === 'ready' && engine().open
               ? message('projects.status.ready', { installation: engine().open!.name })
@@ -510,11 +534,12 @@ export function ProjectsView(props: {
 }) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
+  const read = <T,>(work: () => Promise<T>): Promise<T> => props.shell.recovery?.read(work) ?? work()
   // A read that fails resolves to null, so one missing route leaves the rest of the page working.
   const readPage = async () => {
     const [projects, installations] = await Promise.all([
-      props.source.listProjects().then(byProjectTime, () => null),
-      props.source.installations().catch(() => null),
+      read(() => props.source.listProjects()).then(byProjectTime, () => null),
+      read(() => props.source.installations()).catch(() => null),
     ])
     const unsaved = installations?.engine === 'ready'
       ? await props.source.unsavedWorkflows(projects?.map((project) => project.id) ?? []).catch(() => new Map<string, number>())
@@ -537,6 +562,7 @@ export function ProjectsView(props: {
   const projectHeading = createUniqueId()
   const folderChooser = createFolderChooser()
   void rereadPage()
+  createEffect(on(() => props.shell.recovery?.revision(), () => { void rereadPage() }, { defer: true }))
   const firstRun = () => installations()?.all.length === 0 || installations()?.settingUp === true
   onMount(() => {
     const reread = () => {
@@ -583,15 +609,15 @@ export function ProjectsView(props: {
   const selectedId = () => selected()?.id
   const readDetail = async (project: LibraryProject) => {
     const [workflows, outputs, usage, definitions, needs, installation] = await Promise.all([
-      props.source.listWorkflows(project.id).catch(() => null),
-      props.source.listOutputs(project.id, OUTPUT_LIMIT).catch(() => null),
-      props.source.usage(project.id).catch(() => undefined),
-      props.source.definitions(project.id).catch(() => undefined),
-      props.source.needs(project.id).catch(() => { throw new Error(message('projects.detail.failed')) }),
-      props.source.projectInstallation(project.id),
+      read(() => props.source.listWorkflows(project.id)).catch(() => null),
+      read(() => props.source.listOutputs(project.id, OUTPUT_LIMIT)).catch(() => null),
+      read(() => props.source.usage(project.id)).catch(() => undefined),
+      read(() => props.source.definitions(project.id)).catch(() => undefined),
+      read(() => props.source.needs(project.id)).catch(() => { throw new Error(message('projects.detail.failed')) }),
+      read(() => props.source.projectInstallation(project.id)),
     ])
     const documents = new Map(await Promise.all((workflows ?? []).map(async (workflow) =>
-      [workflow.digest, await props.source.workflowDocument(workflow.digest).catch(() => undefined)] as const,
+      [workflow.digest, await read(() => props.source.workflowDocument(workflow.digest)).catch(() => undefined)] as const,
     )))
     return { project, workflows, outputs, usage, definitions, documents, needs, installation }
   }
@@ -629,7 +655,9 @@ export function ProjectsView(props: {
     const time = projectTime(project)
     const opened = time === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time) })
     const count = page.value()?.unsaved.get(project.id) ?? 0
-    return count > 0 ? `${opened} - ${message(count === 1 ? 'projects.unsaved.one' : 'projects.unsaved.many', { count })}` : opened
+    if (count === 0) return opened
+    const unsaved = message(count === 1 ? 'projects.unsaved.one' : 'projects.unsaved.many', { count })
+    return time === null ? unsaved : `${opened} - ${unsaved}`
   }
 
   const [entries, setEntries] = createStore<ProductProjectEntry[]>([])

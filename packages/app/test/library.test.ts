@@ -116,14 +116,17 @@ describe('Board card sources', () => {
           widget: { widgetType: 'STRING', options: {}, default: 'original' } },
         { kind: 'input', id: 'picture', optional: true, type: { kind: 'wildcard' },
           widget: { widgetType: 'ASSET', options: {}, default: null } },
+        { kind: 'input', id: 'reference', optional: true, type: { kind: 'wildcard' },
+          widget: { widgetType: 'ASSET', options: {}, default: null } },
       ] }
     const registry = backend.registry.get()!
     backend.registry.set({ ...registry, resolve: (type) => type === schema.type ? schema : registry.resolve(type) })
     const input = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
     const picture = exposedKey(input('picture'))
+    const reference = exposedKey(input('reference'))
     const source = { ...CHAIN_DOC, graphs: { g0: { ...CHAIN_DOC.graphs.g0, links: {}, nodes: {
       n0: { id: 'n0', type: schema.type, values: { prompt: 'original' } },
-    } } }, ext: { 'dinkster.exposed': [input('prompt'), input('picture')] } }
+    } } }, ext: { 'dinkster.exposed': [input('prompt'), input('picture'), input('reference')] } }
     vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue(record())
     vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(source))
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
@@ -137,12 +140,14 @@ describe('Board card sources', () => {
       source: { kind: 'library' as const, recordId: 'r1' }, values: {} })
     board.session.dispatch({ command: 'board.item.add', params: { items: [
       { id: 'section', kind: 'section', name: 'Section', rect: { ...rect, width: 2000, height: 2000 } },
-      { ...card('consumer'), values: { [picture]: asset(3) }, continuedFrom: { itemId: 'old-third', inputKey: picture } },
+      { ...card('consumer'), values: { [picture]: asset(3), [reference]: asset(1) }, continuedFrom: [
+        { itemId: 'old-third', inputKey: picture }, { itemId: 'old-1', inputKey: reference },
+      ] },
       card('producer'), card('independent'),
     ] } })
     for (const id of ['producer', 'consumer', 'independent']) {
       const outcome = board.session.dispatch({ command: 'board.run.add', params: { job: `old-${id}`, card: id,
-        values: { [exposedKey(input('prompt'))]: 'original', ...(id === 'consumer' ? { [picture]: asset(3) } : {}) },
+        values: { [exposedKey(input('prompt'))]: 'original', ...(id === 'consumer' ? { [picture]: asset(3), [reference]: asset(1) } : {}) },
         items: id === 'producer' ? [1, 2, 3].map((index) => ({ id: index === 3 ? 'old-third' : `old-${index}`,
           kind: 'picture' as const, rect, asset: { digest: asset(index).digest, name: asset(index).name, mediaType: 'image/png' } })) : [],
       } })
@@ -168,9 +173,9 @@ describe('Board card sources', () => {
     app.store.apply({ kind: 'completed', execution: submitted[0]!.ref, timestamp: 1 })
     await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer', 'consumer']))
     const consumer = board.session.doc.items['consumer']!
-    expect(consumer).toMatchObject({ values: { [picture]: asset(6) }, continuedFrom: {
+    expect(consumer).toMatchObject({ values: { [picture]: asset(6), [reference]: asset(4) }, continuedFrom: [{
       itemId: board.session.doc.runs!['section-0']!.items[2], inputKey: picture,
-    } })
+    }, { itemId: board.session.doc.runs!['section-0']!.items[0], inputKey: reference }] })
     expect(board.session.doc.items['old-third']).toBeDefined()
     app.store.hydrateArtifacts(submitted[1]!.ref, [])
     app.store.apply({ kind: 'completed', execution: submitted[1]!.ref, timestamp: 2 })
@@ -306,7 +311,7 @@ describe('Board card sources', () => {
     const inputKey = exposedKey({ graphId: kind === 'workflow' ? 'g0' : 'board-root', nodeId: 'n0', inputId: kind === 'workflow' ? 'b' : 'first' })
     expect(rows.map((row) => row.kind === 'live' && row.value)).toEqual([firstValue, saved])
     expect(board.session.doc.items[id]).toMatchObject({ rect: { x: 924, y: 80, width: 340, height: 188 }, sectionId: 'section',
-      values: { [inputKey]: firstValue }, continuedFrom: { itemId: 'picture', inputKey } })
+      values: { [inputKey]: firstValue }, continuedFrom: [{ itemId: 'picture', inputKey }] })
     expect(board.session.doc.items[existing]).toEqual(before.items[existing])
     for (const item of before.order) expect(board.session.doc.items[item]).toEqual(before.items[item])
     expect(loadBoard(JSON.parse(JSON.stringify(board.session.doc))).document).toEqual(board.session.doc)
@@ -317,6 +322,29 @@ describe('Board card sources', () => {
     expect(submit).not.toHaveBeenCalled()
     expect(tab.store.doc).toBe(originalTab)
     expect(JSON.parse(bytes)).toEqual(source)
+
+    vi.spyOn(connection, 'listLocalAssets').mockResolvedValue({ assets: [{ asset: selected, aliases: [], observations: [] }] })
+    const resolve = backend.registry.get()!.resolve
+    const existingBefore = board.session.doc
+    await app.boards.wireResult(board.id, 'picture', existing, inputKey, resolve)
+    expect(board.session.doc.items[existing]).toMatchObject({ values: { [inputKey]: firstValue },
+      continuedFrom: [{ itemId: 'picture', inputKey }] })
+    expect(board.session.undo()).toBe(true)
+    expect(board.session.doc).toEqual(existingBefore)
+    expect(board.session.redo()).toBe(true)
+    const wired = board.session.doc
+    const secondInput = rows[1]!.entry
+    const secondKey = exposedKey(secondInput)
+    await app.boards.wireResult(board.id, 'picture', existing, secondKey, resolve)
+    expect(board.session.doc.items[existing]).toMatchObject({ values: { [inputKey]: firstValue, [secondKey]: selected },
+      continuedFrom: [{ itemId: 'picture', inputKey }, { itemId: 'picture', inputKey: secondKey }] })
+    const cleared = board.session.dispatch({ command: 'board.card.input', params: { id: existing, input: secondInput, value: null } })
+    expect(cleared.ok).toBe(true)
+    expect(board.session.doc.items[existing]).toMatchObject({ continuedFrom: [{ itemId: 'picture', inputKey }] })
+    expect(board.session.undo()).toBe(true)
+    expect(board.session.undo()).toBe(true)
+    expect(board.session.doc).toEqual(wired)
+    expect(tab.store.doc).toBe(originalTab)
 
     await expect(app.boards.cardAcceptsMedia(board.id, selection.kind, selection.source, selected,
       backend.registry.get()!.resolve)).resolves.toBe(true)
@@ -1223,6 +1251,55 @@ describe('Board Library persistence', () => {
 })
 
 describe('saveWorkflow', () => {
+  it.each(['workflow', 'board'] as const)('keeps distinct %s names across saved records, open drafts, gaps and refused writes', async (kind) => {
+    const { backend } = await nativeSetup()
+    app.backends.set([backend])
+    for (const tab of app.tabs.get()) app.closeTab(tab.id)
+    const base = kind === 'workflow' ? 'Untitled' : 'Untitled board'
+    const mediaType = kind === 'workflow' ? WORKFLOW_MEDIA_TYPE : BOARD_MEDIA_TYPE
+    const records = [record({ id: 'base', name: base, mediaType }),
+      record({ id: 'third', name: `${base} 3`, mediaType })]
+    vi.spyOn(backend.connection, 'listLibrary').mockImplementation(async ({ cursor }) => cursor === undefined
+      ? { records: records.slice(0, 1), cursor: 'rest' } : { records: records.slice(1) })
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
+    vi.spyOn(backend.connection, 'createLibraryRecord').mockImplementation(async (args) => {
+      const saved = record({ ...args, id: `saved-${records.length}` })
+      records.push(saved)
+      return saved
+    })
+    const names: string[] = []
+    const ids: string[] = []
+    for (let index = 0; index < 5; index++) {
+      const created = kind === 'workflow' ? await app.createWorkflow() : await app.boards.create(backend.baseUrl)
+      names.push(created.title)
+      ids.push(created.id)
+    }
+    expect(names).toEqual([`${base} 2`, `${base} 4`, `${base} 5`, `${base} 6`, `${base} 7`])
+    const rename = (id: string, title: string) => app.renameTab(kind === 'workflow' ? id : `page:board:${id}`, title)
+    expect(await rename(ids[0]!, `${base} 5`)).toBe(kind === 'workflow'
+      ? 'A workflow with this name already exists.' : 'A board with this name already exists.')
+    expect(await rename(ids[0]!, base)).toBe(kind === 'workflow'
+      ? 'A workflow with this name already exists.' : 'A board with this name already exists.')
+    const simultaneous = await Promise.all([rename(ids[0]!, 'Shared title'), rename(ids[1]!, 'Shared title')])
+    expect(simultaneous.filter((problem) => problem === undefined)).toHaveLength(1)
+    expect(simultaneous.filter((problem) => problem !== undefined)).toEqual([kind === 'workflow'
+      ? 'A workflow with this name already exists.' : 'A board with this name already exists.'])
+    await rename(ids[0]!, names[0]!)
+    await rename(ids[1]!, names[1]!)
+    for (const id of ids) {
+      if (kind === 'workflow') expect(await app.saveWorkflow(id)).toBe(true)
+      else await app.boards.save(id)
+    }
+    expect(records.slice(2).map((saved) => saved.name)).toEqual(names)
+    expect(records.slice(0, 2).map((saved) => saved.name)).toEqual([base, `${base} 3`])
+    for (const id of ids) {
+      if (kind === 'workflow') app.closeTab(id)
+      else app.boards.close(id)
+    }
+    const next = kind === 'workflow' ? await app.createWorkflow() : await app.boards.create(backend.baseUrl)
+    expect(next.title).toBe(`${base} 8`)
+  })
+
   it.each(['available', 'denied', 'edited', 'timed out'] as const)('saves an early snapshot with optional location lookup %s', async (outcome) => {
     const { backend } = (await nativeSetup())
     const source: NodeSchema = { type: 'test.asset-location', displayName: 'Asset location', category: 'test', source: 'v3', isOutputNode: false,
@@ -1350,7 +1427,7 @@ describe('saveWorkflow', () => {
       .mockResolvedValue({ ok: true, record: record({ name: 'New name', revision: 2 }) })
     const saving = app.saveWorkflow(tab.id)
     await uploadStarted(upload)
-    app.renameTab(tab.id, '  New name  ')
+    await app.renameTab(tab.id, '  New name  ')
     expect(app.activeTab()?.title).toBe('New name')
     expect(app.activeTab()?.store).toBe(tab.store)
     expect(patch).not.toHaveBeenCalled()
