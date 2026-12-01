@@ -49,7 +49,7 @@ test('automatic numbers keep their value and default dot at minimum width', asyn
         const renderer = window.__dinksterTest!.renderer!
         const node = renderer.getScene().nodes.find((node) => node.id === 'source')!
         const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'fps')!
-        return { width: node.layout.width, automatic: (row as { automatic: unknown }).automatic }
+        return { width: node.layout.width, automatic: (row as typeof row & { automatic?: unknown }).automatic }
       })).toEqual({ width, automatic: expect.objectContaining({ value, state }) })
       const painted = await page.evaluate(() => {
         const bridge = window.__dinksterTest!
