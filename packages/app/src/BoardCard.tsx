@@ -138,7 +138,7 @@ function BoardCardInput(props: {
         </div></Portal></Show>
       </Show>
     </>}>
-    <Show when={!isBooleanParameter(props.row)}>{input()}</Show>
+    <Show when={!isBooleanParameter(props.row)}><div data-board-input-key={exposedKey(props.row.entry)}>{input()}</div></Show>
     <Show when={error()}>{(message) => <ProductNotice tone="error">{message()}</ProductNotice>}</Show>
   </ExposedParameterRow>
 }
@@ -149,6 +149,7 @@ export function BoardCard(props: {
   readonly card: BoardCardItem
   readonly onOpen?: (() => void) | undefined
   readonly onChooseInputs?: (() => void) | undefined
+  readonly onInputPosition?: ((key: string, offset: number | undefined, value: () => unknown) => void) | undefined
   readonly onRemove: () => void
 }) {
   const backends = useSignal(props.app.backends)
@@ -288,7 +289,13 @@ export function BoardCard(props: {
         props.entry.session.dispatch({ command: 'board.card.fit', params: { id: props.card.id, height } })
     }}
     onOpen={props.onOpen} openBlueprint={props.card.source.kind === 'pack'}
-    onChooseInputs={props.onChooseInputs} onRemove={props.onRemove}>
+    onChooseInputs={props.onChooseInputs} onRemove={props.onRemove}
+    onInputPosition={(key, offset) => {
+      props.onInputPosition?.(key, offset, () => {
+        const row = rows().get(key)
+        return row?.kind === 'live' ? row.value : undefined
+      })
+    }}>
     <For each={[...rows().keys()]}>{(key) => {
       const row = () => rows().get(key)!
       const readable = () => typeof (row() as LiveRow).value === 'string' || typeof (row() as LiveRow).value === 'number'
@@ -299,7 +306,7 @@ export function BoardCard(props: {
             <ExposedAssetField row={row() as LiveRow} backend={backend()!} labelId="" disabled
               captureCurrent={() => () => false} onCommit={async () => false} />
           </Show>
-          <p class="app-view-readonly" data-tooltip-label={isAssetWidgetInput((row() as LiveRow).item.spec) || readable() || missing() ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported') : undefined}>
+          <p data-board-input-key={key} class="app-view-readonly" data-tooltip-label={isAssetWidgetInput((row() as LiveRow).item.spec) || readable() || missing() ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported') : undefined}>
             {isAssetWidgetInput((row() as LiveRow).item.spec) ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : 'appView.readOnly.derived')
               : readable() ? (row() as LiveRow).value as string | number : missing() ? t('appView.value.unset') : t('appView.readOnly.unsupported')}
           </p>
