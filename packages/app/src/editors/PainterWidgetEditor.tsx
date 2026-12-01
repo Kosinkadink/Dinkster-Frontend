@@ -275,5 +275,5 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
 export const PainterWidgetEditor: Component<WidgetEditorProps> = (props) => {
   const message = useAppMessage()
   return <WidgetEditorController {...props} implementation={PainterImplementation}
-    modal={{ type: 'PAINTER', help: <>{message('painterWidget.help')}</> }} />
+    modal={{ type: 'PAINTER', title: props.ed.label, help: <>{message('painterWidget.help')}</> }} />
 }

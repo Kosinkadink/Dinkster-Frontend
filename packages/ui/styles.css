@@ -1626,6 +1626,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-editor { position: absolute; z-index: 1; display: flex; flex-direction: column; box-sizing: border-box; padding: calc(var(--dinkster-space-4) * 1.5); gap: 0; color: var(--dinkster-text-primary); font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-canvas-size); line-height: var(--dinkster-type-canvas-line); font-weight: var(--dinkster-type-canvas-weight); }
 .dinkster-dialog .dinkster-canvas-editor { position: relative; width: 100%; }
 .dinkster-dialog .dinkster-canvas-editor-picture { aspect-ratio: 2; }
+.app-view-row .dinkster-canvas-editor { position: relative; width: 100%; }
+.app-view-row .dinkster-canvas-editor-picture { aspect-ratio: 4 / 3; }
+.app-view-row .dinkster-canvas-editor-resize { display: none; }
 .dinkster-canvas-editor-picture { position: relative; flex: none; margin-bottom: calc(var(--dinkster-space-4) * 1.5); overflow: hidden; border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-canvas); }
 .dinkster-canvas-editor-picture > img, .dinkster-canvas-editor-picture > video, .dinkster-canvas-editor-picture > canvas, .dinkster-canvas-editor-picture > svg { display: block; width: 100%; height: 100%; object-fit: contain; }
 .dinkster-canvas-editor-picture-message { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: var(--dinkster-space-8); color: var(--dinkster-text-muted); text-align: center; }

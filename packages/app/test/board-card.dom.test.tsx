@@ -12,6 +12,224 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+it('runs exposed buttons through their canvas command and compares inputs without storing divider changes', async () => {
+  const schema: NodeSchema = { type: 'Compare', displayName: 'Compare', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'action', optional: false, type: { kind: 'wildcard' },
+      widget: { widgetType: 'BUTTON', options: { display_name: 'Inspect images', command: 'fixture.inspect' }, default: null } },
+    ...['left', 'right'].map((id) => ({ kind: 'input' as const, id, optional: false, type: { kind: 'wildcard' as const },
+      widget: { widgetType: 'ASSET', options: {}, default: null } })),
+    { kind: 'editor', id: 'comparison', widget: { widgetType: 'IMAGECOMPARE', options: { fromInputs: true }, reads: { image_a: 'left', image_b: 'right' } } }],
+  }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 300, height: 150, close() {} }))
+  const invoked: (Json | undefined)[] = []
+  app.commands.register({ id: 'fixture.inspect', label: 'Inspect images', run: (payload) => { invoked.push(payload) } })
+  const backend = app.backends.get()[0]!
+  vi.spyOn(backend.connection, 'fetchAssetBytes').mockResolvedValue(new Uint8Array([1, 2, 3]).buffer)
+  const entry = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+  const asset = (letter: string) => ({ digest: `blake3:${letter.repeat(64)}`, mediaType: 'image/png', name: `${letter}.png`, size: 3, virtualPath: `${letter}.png` })
+  await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'compare', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Compare', nodes: { n0: { id: 'n0', type: schema.type,
+      values: { left: asset('a'), right: asset('b') } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+    view: { graphs: {} }, ext: { 'dinkster.exposed': ['action', 'comparison'].map(entry) } }, 'Compare')
+  const tab = app.activeTab()!
+  const before = JSON.stringify(tab.store.doc)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'compare', scope: 'local', name: 'Compare',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  const card: BoardCardItem = { id: 'compare', kind: 'workflow', name: 'Compare', source: { kind: 'library', recordId: 'compare' },
+    rect: { x: 0, y: 0, width: 340, height: 400 }, values: {} }
+  const board = app.boards.open({ ...emptyBoard(), items: { compare: card }, order: [card.id] }, 'Compare', backend.baseUrl)
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dispose = render(() => <BoardCard app={app} entry={board} card={card} onRemove={() => undefined} />, root)
+  try {
+    for (const surface of ['board', 'app']) {
+      if (surface === 'app') { dispose(); dispose = render(() => <AppView app={app} />, root) }
+      await vi.waitFor(() => expect(root.querySelector('.node-image-compare')?.getAttribute('data-images')).toBe('2'))
+      expect(root.querySelector('.app-view-readonly')).toBeNull()
+      const button = [...root.querySelectorAll('button')].find((element) => element.textContent === 'Inspect images')!
+      button.click()
+      expect(invoked.at(-1)).toEqual({ value: null, target: { kind: 'input', ...entry('action') } })
+      const dividerRow = [...root.querySelectorAll<HTMLElement>('.dinkster-canvas-editor-field-slot')].find((element) => element.textContent?.includes('wipe divider (%)'))!
+      dividerRow.querySelector<HTMLButtonElement>('.dinkster-canvas-closed-row-open')!.click()
+      const divider = root.querySelector<HTMLInputElement>('input[aria-label="wipe divider (%)"]')!
+      expect(divider).not.toBeNull()
+      divider.value = '27'
+      divider.dispatchEvent(new Event('input', { bubbles: true }))
+      divider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(dividerRow.textContent).toContain('27')
+      expect(JSON.stringify(tab.store.doc)).toBe(before)
+      expect((board.session.doc.items[card.id] as BoardCardItem).values).toEqual({})
+    }
+  } finally { dispose(); app.dispose() }
+})
+
+it('records into the exposed node value on both surfaces and retires pending recordings after an external change', async () => {
+  const schema: NodeSchema = { type: 'Capture', displayName: 'Capture', category: 'test', source: 'v3', isOutputNode: false,
+    body: ['AUDIO_RECORD', 'WEBCAM'].map((widgetType) => ({ kind: 'input', id: widgetType, optional: false,
+      type: { kind: 'wildcard' }, widget: { widgetType, options: {}, default: null } })) }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const stop = vi.fn()
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }),
+    addEventListener() {}, removeEventListener() {} } })
+  vi.stubGlobal('MediaRecorder', class {
+    state = 'inactive'
+    mimeType = 'audio/webm'
+    ondataavailable?: (event: { data: Blob }) => void
+    onstop?: () => void
+    start() { this.state = 'recording' }
+    stop() {
+      this.state = 'inactive'
+      this.ondataavailable?.({ data: new Blob(['recorded audio'], { type: this.mimeType }) })
+      this.onstop?.()
+    }
+  })
+  const backend = app.backends.get()[0]!
+  const clip = { digest: `blake3:${'d'.repeat(64)}`, mediaType: 'audio/webm', name: 'recording.webm', size: 14, virtualPath: 'recording.webm' }
+  const upload = vi.spyOn(backend.connection, 'uploadMediaAsset').mockResolvedValue(clip)
+  const entry = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+  const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'capture', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Capture', nodes: { n0: { id: 'n0', type: schema.type, values: {} } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
+    ext: { 'dinkster.exposed': ['AUDIO_RECORD', 'WEBCAM'].map(entry) } }
+  await app.openDocument(source, 'Capture')
+  const tab = app.activeTab()!
+  const before = JSON.stringify(tab.store.doc)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'capture', scope: 'local', name: 'Capture',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  const card: BoardCardItem = { id: 'capture', kind: 'workflow', name: 'Capture', source: { kind: 'library', recordId: 'capture' },
+    rect: { x: 0, y: 0, width: 340, height: 700 }, values: {} }
+  const board = app.boards.open({ ...emptyBoard(), items: { capture: card }, order: [card.id] }, 'Capture', backend.baseUrl)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const onOpen = vi.fn()
+  let dispose = render(() => {
+    const doc = useSignal(board.session.document)
+    return <BoardCard app={app} entry={board} card={doc().items[card.id] as BoardCardItem} onOpen={onOpen} onRemove={() => undefined} />
+  }, root)
+  try {
+    for (const surface of ['board', 'app']) {
+      if (surface === 'app') { dispose(); dispose = render(() => <AppView app={app} />, root) }
+      const values = () => surface === 'app' ? tab.store.doc.graphs['g0']!.nodes['n0']!.values
+        : applyCardInputs(tab.store.doc, (board.session.doc.items[card.id] as BoardCardItem).values, app.registryForTab(tab)!.resolve).graphs['g0']!.nodes['n0']!.values
+      await vi.waitFor(() => expect(root.querySelector('button[aria-label="Record"]')).not.toBeNull())
+      expect(root.querySelector('.app-view-readonly')).toBeNull()
+      root.querySelector('.dinkster-canvas-editor')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      expect(onOpen).not.toHaveBeenCalled()
+      root.querySelector<HTMLButtonElement>('button[aria-label="Record"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('button[aria-label="Stop"]')).not.toBeNull())
+      root.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click()
+      await vi.waitFor(() => expect(values()['AUDIO_RECORD']).toEqual(clip))
+      expect(values()['WEBCAM']).toBeUndefined()
+      if (surface === 'board') { expect(JSON.stringify(tab.store.doc)).toBe(before); board.session.undo() }
+      else tab.store.undo()
+      await vi.waitFor(() => expect(values()['AUDIO_RECORD']).toBeUndefined())
+      let finish!: (value: typeof clip) => void
+      upload.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      root.querySelector<HTMLButtonElement>('button[aria-label="Record"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('button[aria-label="Stop"]')).not.toBeNull())
+      root.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click()
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+      const external = { ...clip, digest: `blake3:${'e'.repeat(64)}`, name: 'external.webm' }
+      if (surface === 'board') board.session.dispatch({ command: 'board.card.input', params: { id: card.id, input: entry('AUDIO_RECORD'), value: external } })
+      else app.dispatchEditTo(tab, { command: 'node.setValue', params: { ...entry('AUDIO_RECORD'), value: external } })
+      finish(clip)
+      await vi.waitFor(() => expect(root.textContent).toContain('external.webm'))
+      expect(values()['AUDIO_RECORD']).toEqual(external)
+      if (surface === 'board') { expect(JSON.stringify(tab.store.doc)).toBe(before); board.session.undo() }
+      else tab.store.undo()
+    }
+    expect(stop).toHaveBeenCalled()
+  } finally { dispose(); app.dispose() }
+})
+
+it('edits exposed save destinations through the canvas choosers and keeps summary-only fields quiet', async () => {
+  const input = (id: string, widgetType: string, value: Json) => ({ kind: 'input' as const, id, optional: false,
+    type: { kind: 'concrete' as const, name: widgetType }, widget: { widgetType, options: {}, default: value } })
+  const schema: NodeSchema = { type: 'Destinations', displayName: 'Destinations', category: 'test', source: 'v3', isOutputNode: false,
+    body: [input('mount', 'MOUNT', 'output'), input('name', 'STRING', 'first'),
+      { kind: 'editor', id: 'destination', widget: { widgetType: 'SAVE_TARGET', options: {}, writes: { mount: 'mount', name: 'name' } } },
+      input('notes', 'MARKDOWN', '# Notes\nDetails'), input('layers', 'COMPOSITOR', {}), input('custom', 'PACK_FIELD', 'not a usable field')],
+  }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) { this.open = true })
+  vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.open = false })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const backend = app.backends.get()[0]!
+  vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ activeOutputMount: 'output', mountChangesAllowed: false,
+    mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }, { id: 'alternate', mode: 'readwrite', state: 'ready' }] })
+  const entry = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+  const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'destinations', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Destinations', nodes: { n0: { id: 'n0', type: schema.type, values: { mount: null, name: 'first' } } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
+    ext: { 'dinkster.exposed': ['destination', 'mount', 'notes', 'layers', 'custom'].map(entry) } }
+  await app.openDocument(source, 'Destinations')
+  const tab = app.activeTab()!
+  const before = JSON.stringify(tab.store.doc)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'destinations', scope: 'local', name: 'Destinations',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  const card: BoardCardItem = { id: 'destinations', kind: 'workflow', name: 'Destinations', source: { kind: 'library', recordId: 'destinations' },
+    rect: { x: 0, y: 0, width: 340, height: 350 }, values: {} }
+  const board = app.boards.open({ ...emptyBoard(), items: { destinations: card }, order: [card.id] }, 'Destinations', backend.baseUrl)
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dispose = render(() => {
+    const doc = useSignal(board.session.document)
+    return <BoardCard app={app} entry={board} card={doc().items[card.id] as BoardCardItem} onRemove={() => undefined} />
+  }, root)
+  try {
+    for (const surface of ['board', 'app']) {
+      if (surface === 'app') { dispose(); dispose = render(() => <AppView app={app} />, root) }
+      await vi.waitFor(() => expect(root.querySelector('[aria-label="Edit destination"]')).not.toBeNull())
+      for (const kind of ['core.markdown', 'core.compositor']) {
+        const row = root.querySelector(`[data-widget-view="${kind}"]`)!.closest('.app-view-row')!
+        expect(row.querySelector('button, input, .app-view-hint, [data-tooltip-label]')).toBeNull()
+        expect(row.querySelector('[role="img"]')?.getAttribute('aria-label')).toBeTruthy()
+      }
+      expect(root.textContent).toContain('PACK_FIELD - Edit on the canvas')
+      expect(root.textContent).not.toContain('not a usable field')
+      root.querySelector<HTMLButtonElement>('[aria-label="Edit destination"]')!.click()
+      const dialog = () => document.querySelector('[data-testid="exposed-editor-space"]')!
+      await vi.waitFor(() => expect(dialog()?.querySelector('input')).not.toBeNull())
+      const mount = [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Project default'))!
+      mount.click()
+      await vi.waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull())
+      ;[...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((button) => button.textContent === 'alternate')!.click()
+      const prefix = dialog().querySelector<HTMLInputElement>('input')!
+      prefix.value = 'renders/asymmetric'
+      prefix.dispatchEvent(new Event('input', { bubbles: true }))
+      prefix.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      const values = () => surface === 'app' ? tab.store.doc.graphs['g0']!.nodes['n0']!.values
+        : applyCardInputs(tab.store.doc, (board.session.doc.items[card.id] as BoardCardItem).values, app.registryForTab(tab)!.resolve).graphs['g0']!.nodes['n0']!.values
+      await vi.waitFor(() => expect(values()).toMatchObject({ mount: 'alternate', name: 'renders/asymmetric' }))
+      expect(values()['destination']).toBeUndefined()
+      dialog().querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click()
+      if (surface === 'board') { expect(JSON.stringify(tab.store.doc)).toBe(before); board.session.undo() }
+      else tab.store.undo()
+      expect(values()).toMatchObject({ mount: null, name: 'first' })
+      root.querySelector<HTMLButtonElement>('[aria-label="Edit mount"]')!.click()
+      await vi.waitFor(() => expect(document.querySelector('[data-editor-surface="in-row-list"]')).not.toBeNull())
+      await vi.waitFor(() => expect([...document.querySelectorAll('[role="option"]')].some((button) => button.textContent?.includes('alternate'))).toBe(true))
+      expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Default output folder')
+      ;[...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((button) => button.textContent?.includes('alternate'))!.click()
+      await vi.waitFor(() => expect(values()['mount']).toBe('alternate'))
+      if (surface === 'board') { expect(JSON.stringify(tab.store.doc)).toBe(before); board.session.undo() }
+      else tab.store.undo()
+    }
+  } finally { dispose(); app.dispose() }
+})
+
 it('chooses secrets on cards and in App View without storing credentials or accepting stale chooser writes', async () => {
   const schema: NodeSchema = { type: 'SecretCard', displayName: 'Secrets', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'credential', displayName: 'Credential', optional: false, secret: true,
@@ -462,7 +680,7 @@ it('edits ordered duplicate choices on cards and App View without changing the s
   } finally { dispose(); app.dispose() }
 })
 
-it('shows a canvas editing hint instead of structured read-only values without repeating it on hover', async () => {
+it('names pack fields instead of exposing stored values or repeating their canvas hint on hover', async () => {
   const values = { object: { width: 17 }, array: [3, 8], nil: null, boolean: false, text: 'Landscape', zero: 0 }
   const schema: NodeSchema = { type: 'CanvasControls', displayName: 'Canvas controls', category: 'test', source: 'v3', isOutputNode: false,
     body: Object.keys(values).map((id) => ({ kind: 'input', id, optional: false, type: { kind: 'concrete', name: 'PACK_CONTROL' },
@@ -487,9 +705,8 @@ it('shows a canvas editing hint instead of structured read-only values without r
   try {
     await vi.waitFor(() => expect(root.querySelectorAll('.app-view-readonly')).toHaveLength(6))
     const rows = [...root.querySelectorAll('.app-view-readonly')]
-    expect(rows.map((row) => row.textContent)).toEqual(['Edit on the canvas', 'Edit on the canvas', 'Edit on the canvas', 'Edit on the canvas', 'Landscape', '0'])
-    expect(rows.slice(0, 4).every((row) => !row.hasAttribute('data-tooltip-label'))).toBe(true)
-    expect(rows.slice(4).map((row) => row.getAttribute('data-tooltip-label'))).toEqual(['Edit on the canvas', 'Edit on the canvas'])
+    expect(rows.map((row) => row.textContent)).toEqual(Array(6).fill('PACK_CONTROL - Edit on the canvas'))
+    expect(rows.every((row) => !row.hasAttribute('data-tooltip-label'))).toBe(true)
   } finally { dispose(); app.dispose() }
 })
 
