@@ -146,6 +146,7 @@ test('Projects Open restores only this person and project selection without losi
     if (path === '/api/nodes') return route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'project-opening-test', schemaWire: 2 }, nodes: {},
     } })
+    if (path === '/api/library') return route.fulfill({ json: { records: [], cursor: null } })
     if (path === '/api/library/chosen') return availability === 'deleted'
       ? route.fulfill({ status: 404 })
       : route.fulfill({ json: {

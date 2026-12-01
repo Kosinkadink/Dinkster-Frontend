@@ -319,7 +319,7 @@ try {
         await quick
           .getByRole("radiogroup", { name: "File view", exact: true })
           .locator("label")
-          .filter({ hasText: "Names" })
+          .filter({ hasText: "List" })
           .click();
         await capture(page, `quick-names-${suffix}`);
         await quick
@@ -356,7 +356,7 @@ try {
         await editor
           .getByRole("radiogroup", { name: "File view", exact: true })
           .locator("label")
-          .filter({ hasText: "Names" })
+          .filter({ hasText: "List" })
           .click();
         await capture(page, `picker-names-${suffix}`);
         await menu(

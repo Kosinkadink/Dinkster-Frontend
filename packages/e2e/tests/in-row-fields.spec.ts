@@ -1221,13 +1221,26 @@ test('seed mode controls stay still and accept the first pointer click on either
       const canvas = document.querySelector('[data-testid=graph-canvas]')!
       renderer.setViewport({ x: place === 'left' ? canvas.clientWidth - node.x - node.layout.width - 4 : 40, y: 40, scale: 1 })
     }, place)
+    // Capture the first layout, before the opening width is fixed on the next frame.
+    const opening = page.evaluate(() => new Promise<{ side: DOMRect; group: DOMRect }>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const side = document.querySelector('.widget-in-row-field .dinkster-canvas-field-side')
+        const group = side?.querySelector('[role="group"]')
+        if (!side || !group) return
+        observer.disconnect()
+        resolve({ side: side.getBoundingClientRect().toJSON(), group: group.getBoundingClientRect().toJSON() })
+      })
+      observer.observe(document.body, { childList: true, subtree: true })
+    }))
     const seed = await rowPoint(page, 'n1', 'seed')
     await page.mouse.click(seed.x, seed.y)
     const side = page.locator('.widget-in-row-field .dinkster-canvas-field-side')
     await expect(side).toHaveAttribute('data-place', place)
     const group = page.getByRole('group', { name: 'After each run' })
-    const original = await group.boundingBox()
-    const part = await side.boundingBox()
+    const opened = await opening
+    const { x, y, width, height } = opened.group
+    const original = { x, y, width, height }
+    const part = { x: opened.side.x, y: opened.side.y, width: opened.side.width, height: opened.side.height }
     for (const mode of ['fixed', 'increment', 'decrement', 'randomize']) {
       const button = group.getByRole('button', { name: mode, exact: true })
       const box = (await button.boundingBox())!

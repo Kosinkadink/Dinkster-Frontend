@@ -1,4 +1,4 @@
-import { BOARD_MAX_NAME, boardMediaKindOf, emptyBoard, isAssetRefValue, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef } from '@dinkster/core'
+import { BOARD_MAX_NAME, boardMediaKindOf, isAssetRefValue, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef } from '@dinkster/core'
 import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner, type ProductBoardProps } from '@dinkster/ui'
 import Images from 'lucide-solid/icons/images'
 import X from 'lucide-solid/icons/x'
@@ -13,7 +13,8 @@ import { ASSET_DRAG_TYPE, readAssetDrag } from './asset-browser/drag.js'
 import { inspectBoardMedia } from './board-media.js'
 import { ModalSurface } from './ModalSurface.js'
 import { ProductButton } from './ProductControls.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, failureReason } from './request-failure.js'
+import { DUPLICATE_BOARD_NAME } from './document-names.js'
 import { RequestFailure } from '@dinkster/client'
 import { ProductActionFooter } from './ProductForm.js'
 import { UploadDestination } from './UploadDestination.js'
@@ -551,8 +552,12 @@ export function installBoardPages(app: AppState): () => void {
             await app.boards.save(entry.id)
             if (app.boards.entries.get().includes(owner)) setSaveError(undefined)
           } catch (reason) {
-            if (app.boards.entries.get().includes(owner))
-              setSaveError(reason instanceof RequestFailure ? failureMessage(reason, 'The board could not be saved.') : reason instanceof Error ? reason.message : String(reason))
+            if (!app.boards.entries.get().includes(owner)) return
+            if (failureReason(reason) === DUPLICATE_BOARD_NAME || reason instanceof Error && reason.message === DUPLICATE_BOARD_NAME) {
+              app.documentNameProblems.update((problems) => new Map(problems).set(`page:board:${entry.id}`, DUPLICATE_BOARD_NAME))
+              return
+            }
+            setSaveError(reason instanceof RequestFailure ? failureMessage(reason, 'The board could not be saved.') : reason instanceof Error ? reason.message : String(reason))
           }
         },
         snapshot: () => app.boards.entries.get().find((candidate) => candidate.id === entry.id)?.session.doc,
@@ -579,10 +584,10 @@ export function installBoardPages(app: AppState): () => void {
       unregisterCommand = app.frontendDoors.command('board.new', {
         get label() { return t('command.board.new') },
         enabled: () => app.collabBackend() !== undefined,
-        run: () => {
+        run: async () => {
           const backend = app.collabBackend()
           if (!enabled() || !backend) return
-          const entry = app.boards.open(emptyBoard(), undefined, backend.baseUrl)
+          const entry = await app.boards.create(backend.baseUrl)
           app.pages.open(pageId(entry.id))
         },
       })

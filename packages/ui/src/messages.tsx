@@ -18,7 +18,7 @@ import { useProductStrings } from './strings.js'
 
 /** The ordinary pointer refusal; the caller owns placement and lifetime. */
 export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title'> & {
-  onDismiss: () => void
+  onDismiss?: () => void
   compact?: boolean
   balanced?: boolean
   messageMaxHeight?: number
@@ -34,7 +34,7 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
   }} class="dinkster-refusal" role={attributes.role ?? 'alert'}
     data-compact={local.compact ? '' : undefined} data-balanced={local.balanced ? '' : undefined}>
     <span ref={copy}><Show when={!local.compact}><ProductIcon icon={TriangleAlert} /></Show>{local.children}</span>
-    <ProductIconButton icon={X} label="Dismiss refusal message" onClick={local.onDismiss} />
+    <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label="Dismiss refusal message" onClick={dismiss()} />}</Show>
   </div>
 }
 
