@@ -395,7 +395,7 @@ export function App(props: {
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
-  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects'>
+  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName'>
 }) {
   useFieldFocus()
   const app = props.app
