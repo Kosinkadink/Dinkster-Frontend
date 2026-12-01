@@ -183,7 +183,7 @@ describe('NodeMediaOverlay', () => {
     video.focus()
     expect(active).toHaveBeenLastCalledWith(true)
     video.dispatchEvent(new Event('error'))
-    expect(root.textContent).toContain('Video preview unavailable')
+    expect(root.textContent).toContain('This video could not be played.')
     expect(onMediaError).toHaveBeenCalledOnce()
     active.mockClear()
     dispose()
