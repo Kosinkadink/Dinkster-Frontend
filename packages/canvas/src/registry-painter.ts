@@ -329,9 +329,9 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       if (!row.unfolded) ctx.stroke()
       paintToolboxIcon(ctx, openerIcon, x + paint.opener.iconInset,
         nameY - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.value)
-      // An editor shown in the node points down while it is unfolded under this row.
+      // Mount opens a list; other editors point down only while unfolded.
       if (!row.readOnly && !row.disabled) {
-        paintToolboxIcon(ctx, row.unfolded ? 'chevron-down' : 'chevron-right', x + width - paint.opener.trailingInset - paint.opener.iconSize,
+        paintToolboxIcon(ctx, row.unfolded || row.viewId === 'core.mount' ? 'chevron-down' : 'chevron-right', x + width - paint.opener.trailingInset - paint.opener.iconSize,
           (sketch === undefined ? y + rowHeight / 2 : chrome.y + chrome.height / 2) - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.label)
       }
     }

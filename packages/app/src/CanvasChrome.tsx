@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import type { CommandOutcome } from '@dinkster/core'
 import type { LucideIcon } from 'lucide-solid'
+import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-solid'
 import AppWindow from 'lucide-solid/icons/app-window'
 import Bookmark from 'lucide-solid/icons/bookmark'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
@@ -365,9 +366,9 @@ export function CanvasCornerControls(props: {
                 </label>
               </Show>
             </div>
-            <ProductButton variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-in" onClick={() => props.onZoomBy(1.2)}><span>{message('canvas.corner.zoomIn')}</span><Show when={props.shortcuts?.zoomIn}>{(keys) => <span class="menu-shortcut"><ProductShortcut keys={keys()} /></span>}</Show></ProductButton>
-            <ProductButton variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-out" onClick={() => props.onZoomBy(1 / 1.2)}><span>{message('canvas.corner.zoomOut')}</span><Show when={props.shortcuts?.zoomOut}>{(keys) => <span class="menu-shortcut"><ProductShortcut keys={keys()} /></span>}</Show></ProductButton>
-            <ProductButton variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-reset" onClick={() => { props.onZoomTo(1); props.onCloseMenu() }}><span>{message('canvas.corner.zoomReset')}</span></ProductButton>
+            <ProductButton icon={ZoomIn} variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-in" onClick={() => props.onZoomBy(1.2)}><span>{message('canvas.corner.zoomIn')}</span><Show when={props.shortcuts?.zoomIn}>{(keys) => <span class="menu-shortcut"><ProductShortcut keys={keys()} /></span>}</Show></ProductButton>
+            <ProductButton icon={ZoomOut} variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-out" onClick={() => props.onZoomBy(1 / 1.2)}><span>{message('canvas.corner.zoomOut')}</span><Show when={props.shortcuts?.zoomOut}>{(keys) => <span class="menu-shortcut"><ProductShortcut keys={keys()} /></span>}</Show></ProductButton>
+            <ProductButton icon={RotateCcw} variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-reset" onClick={() => { props.onZoomTo(1); props.onCloseMenu() }}><span>{message('canvas.corner.zoomReset')}</span></ProductButton>
           </div>
         </Show>
       </div>
