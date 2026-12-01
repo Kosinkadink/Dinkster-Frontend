@@ -116,8 +116,8 @@ export function occurrenceDynamicView(
     const childValueOwners = new Map<string, Map<string, ValueOwner>>()
     // A recorded route ends in this body; only unrecorded deliveries may continue freely.
     const instanceEvidence = inputEvidence.filter(({ ref, route }) => ref.node === node.id && route?.length !== 0)
-    const unavailable = new Set(scopeRowsOf(resolveNode(def.id, node)?.body ?? []).flatMap((row) =>
-      (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined ? [row.id] : []))
+    const unavailable = new Map(scopeRowsOf(resolveNode(def.id, node)?.body ?? []).flatMap((row) =>
+      (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined ? [[row.id, row.unavailable] as const] : []))
     const childEvidence = authoredInputEvidence(doc, child, [...traversedPath, hop])
     const childOwner = { instancePath: traversedPath.map(asNodeId), node: asNodeId(hop) }
     const suppressed = new Set((doc.occurrenceTopologies?.[occurrenceKey(childOwner)]?.suppressedDeliveries ?? []).map(suppressedDeliveryKey))
@@ -144,7 +144,7 @@ export function occurrenceDynamicView(
     for (const [target, dynamic] of constructs.dynamic) childOverlays.set(target, dynamic)
     for (const [target, projected] of constructs.values) childValues.set(target, projected)
     for (const item of boundaryItems(child.boundary, 'inputs')) {
-      if (unavailable.has(item.id)) continue
+      if (unavailable.has(item.id) && !unavailable.get(item.id)!.inactive) continue
       const owner = valueOwners.get(hop)?.get(item.id) ?? { graphId: def.id, nodeId: hop, valueKey: item.id }
       for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
         if (binding.kind !== 'port') continue
