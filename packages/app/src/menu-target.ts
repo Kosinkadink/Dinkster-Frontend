@@ -7,7 +7,7 @@
  */
 
 import type { Hit, OccurrenceMutationPlanner, Scene } from '@dinkster/canvas'
-import { boundaryItems, buildGraphConnectivity, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { boundaryItems, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, occurrenceDynamicView, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 
 /** Where and on what the menu opened; anchored in canvas-pane CSS px. */
 export interface MenuAnchor {
@@ -214,6 +214,7 @@ export function carriedPairMenuGroup(input: {
   readonly scene: Scene
   readonly graphId: string
   readonly nodeId: string
+  readonly instancePath: readonly string[]
   readonly side: 'in' | 'out'
   readonly port: string
   readonly resolve: SchemaResolver
@@ -229,13 +230,9 @@ export function carriedPairMenuGroup(input: {
   const schema = deriveBoundarySchema(body, input.resolve).schema
   if (schema === undefined) return undefined
   const elab = elaborateInterface(schema, node)
-  const parent = input.document.graphs[input.graphId]!
-  const connected = buildGraphConnectivity(parent)(node.id)
-  const boundaryDriven = new Set<string>(boundaryItems(parent.boundary, 'inputs').flatMap((item) =>
-    [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) =>
-      binding.kind === 'port' && binding.node === node.id ? [binding.port] : [])))
+  const connected = occurrenceDynamicView(input.document, input.resolve, input.instancePath).inputPorts.get(node.id) ?? []
   const wireless = new Set(boundaryItems(body.boundary, 'inputs')
-    .filter((item) => item.wireHidden === true && !connected.isInputConnected(item.id) && !boundaryDriven.has(item.id)).map((item) => item.id))
+    .filter((item) => item.wireHidden === true && !connected.includes(item.id)).map((item) => item.id))
   const inputs = elabInputsOf(elab).map((pin) => pin.spec)
     .filter((pin) => !region.elementPorts?.includes(pin.id) && pin.id !== region.countPort && !wireless.has(pin.id))
   const outputs = elabOutputsOf(elab).map((pin) => pin.spec).filter((pin) => pin.id !== region.untilOutput)

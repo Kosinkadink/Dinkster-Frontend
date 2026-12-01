@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildScene, defaultTokens, type Hit } from '@dinkster/canvas'
-import { asNodeId, asPortId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 import { intKind } from '@dinkster/widgets'
 import { toolboxMenuRequest } from '../src/CanvasHost.js'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
@@ -378,7 +378,7 @@ it('pairs compatible Repeat pins from either menu and ends the pair in one undo 
   const menu = (side: 'in' | 'out', port: string, disabled = false) => {
     const scene = buildScene({ document: store.doc, graphId: 'root', resolve, tokens: defaultTokens,
       measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
-    return carriedPairMenuGroup({ document: store.doc, scene, graphId: 'root', nodeId: 'first', side, port, resolve, disabled })?.items[0]
+    return carriedPairMenuGroup({ document: store.doc, scene, graphId: 'root', nodeId: 'first', instancePath: [], side, port, resolve, disabled })?.items[0]
   }
   expect(menu('in', 'items')).toBeUndefined()
   expect(menu('in', 'text')).toBeUndefined()
@@ -410,34 +410,62 @@ it('pairs compatible Repeat pins from either menu and ends the pair in one undo 
   expect(menu('in', 'value')!.checked).toBe(true)
 })
 
-it('offers hidden Repeat fields only when driven and always lets an existing carry end', () => {
+it('offers hidden Repeat fields only for the clicked occurrence delivery and keeps unpair available', () => {
   const number = { kind: 'concrete' as const, name: 'FLOAT' }
   const schema: NodeSchema = { type: 'Work', displayName: 'Work', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'value', type: number, optional: false }, { kind: 'output', id: 'next', type: number }] }
   const resolve = () => schema
   const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'carry-hidden', root: 'root', graphs: {
-    root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
+      first: { id: 'first', type: '#container', values: {} },
+      second: { id: 'second', type: '#container', values: {} },
+    } },
+    container: { id: 'container', name: 'Container', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
       loop: { id: 'loop', type: '#body', values: { value: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+      source: { id: 'source', type: 'Work', values: { value: 3 } },
     } },
     body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
       nodes: { work: { id: 'work', type: 'Work', values: {} } }, boundary: { body: [
         { kind: 'input', id: 'value', promoted: true, wireHidden: true, binds: { kind: 'port', node: 'work', port: 'value' } },
         { kind: 'output', id: 'next', binds: { kind: 'port', node: 'work', port: 'next' } },
       ] } },
-  }, view: { graphs: {} } })
+  }, occurrenceTopologies: { first: { owner: { instancePath: [], node: 'first' }, bodyGraph: 'container', nextOrdinal: 1,
+    links: { local: { id: 'local', from: { kind: 'body', endpoint: { node: 'source', port: 'next' } },
+      to: { kind: 'body', endpoint: { node: 'loop', port: 'value' } } } },
+  } }, view: { graphs: {} } })
   expect(loaded.diagnostics).toEqual([])
   const document = loaded.document!
-  const menu = (doc: WorkflowDocument) => carriedPairMenuGroup({ document: doc,
-    scene: buildScene({ document: doc, graphId: 'root', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
-      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }), graphId: 'root', nodeId: 'loop', side: 'out', port: 'next', resolve, disabled: false })?.items[0]
-  expect(menu(document)).toBeUndefined()
-  const driven = { ...document, graphs: { ...document.graphs, root: { ...document.graphs.root!, boundary: { body: [
-    { kind: 'input' as const, id: 'start', binds: { kind: 'port' as const, node: asNodeId('loop'), port: asPortId('value') } },
-  ] } } } }
-  expect(menu(driven)?.label).toBe('Carry to next round')
+  const menu = (doc: WorkflowDocument, occurrence: string) => carriedPairMenuGroup({ document: doc,
+    instancePath: [occurrence],
+    scene: buildScene({ document: doc, graphId: 'container', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
+      occurrence: { owner: { instancePath: [], node: asNodeId(occurrence) }, plannerAvailable: true },
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }), graphId: 'container', nodeId: 'loop', side: 'out', port: 'next', resolve, disabled: false })?.items[0]
+  expect(menu(document, 'first')?.label).toBe('Carry to next round')
+  expect(menu(document, 'second')).toBeUndefined()
+  const linked = loadDocument({ ...document, occurrenceTopologies: { first: {
+    owner: { instancePath: [], node: 'first' }, bodyGraph: 'container', nextOrdinal: 1, links: {},
+    suppressedDeliveries: [{ kind: 'link', linkId: 'shared' }],
+  } }, graphs: { ...document.graphs, container: { ...document.graphs.container!, links: {
+    shared: { id: 'shared', from: { node: 'source', port: 'next' }, to: { node: 'loop', port: 'value' } },
+  } } } })
+  expect(linked.diagnostics).toEqual([])
+  expect(menu(linked.document!, 'first')).toBeUndefined()
+  expect(menu(linked.document!, 'second')?.label).toBe('Carry to next round')
+  const { occurrenceTopologies: _topologies, ...unwired } = document
+  const projected = loadDocument({ ...unwired, graphs: { ...document.graphs,
+    root: { ...document.graphs.root!, nodes: { ...document.graphs.root!.nodes,
+      feed: { id: 'feed', type: 'Work', values: { value: 9 } },
+    }, links: { delivery: { id: 'delivery', from: { node: 'feed', port: 'next' }, to: { node: 'first', port: 'start' } } } },
+    container: { ...document.graphs.container!, boundary: { body: [
+      { kind: 'input', id: 'start', binds: { kind: 'port', node: 'loop', port: 'value' } },
+    ] } },
+  } })
+  expect(projected.diagnostics).toEqual([])
+  expect(menu(projected.document!, 'first')?.label).toBe('Carry to next round')
+  expect(menu(projected.document!, 'second')).toBeUndefined()
   const store = new DocumentStore(document, coreCommandRegistry())
-  expect(store.dispatch({ command: 'region.setCarriedPair', params: { graphId: 'root', nodeId: 'loop', inputId: 'value', outputId: 'next', carried: true } }).ok).toBe(true)
-  expect(menu(store.doc)?.checked).toBe(true)
+  expect(store.dispatch({ command: 'region.setCarriedPair', params: { graphId: 'container', nodeId: 'loop', inputId: 'value', outputId: 'next', carried: true } }).ok).toBe(true)
+  expect(menu(store.doc, 'second')?.checked).toBe(true)
 })
 
 it('disconnects Until through its short menu without changing its body or sibling', () => {

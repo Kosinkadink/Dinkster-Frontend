@@ -4238,9 +4238,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const scene = renderer.getScene()
         const carryTarget = repeatPin !== undefined && 'node' in hit
           ? { graphId: hit.node.source?.graphId ?? currentGraphId(tab), nodeId: hit.node.source?.nodeId ?? hit.node.id,
+              instancePath: hit.node.source?.instancePath ?? tab.instancePath.get(),
               side: repeatPin.direction, port: repeatPin.portId }
           : hit.kind === 'boundary-pin' && scene.occurrence !== undefined && !hit.regionIndex && !hit.regionUntil
             ? { graphId: tab.graphStack.get().at(-2)!, nodeId: scene.occurrence.owner.node,
+                instancePath: scene.occurrence.owner.instancePath,
                 side: hit.bnode.side === 'inputs' ? 'in' as const : 'out' as const, port: hit.item }
             : undefined
         const carryRegistry = props.app.registryForTab(tab)
