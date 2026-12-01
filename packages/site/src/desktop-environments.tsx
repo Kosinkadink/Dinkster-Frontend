@@ -1072,7 +1072,7 @@ function Environments() {
                 value={environmentDetails(planned().result)}
               />
               <div class="dinkster-actions">
-                <Show when={planned().token}>
+                <Show when={planned().token || activeOperation() === 'Confirm and apply'}>
                   <ProductButton
                     fill="solid"
                     pending={activeOperation() === 'Confirm and apply'}

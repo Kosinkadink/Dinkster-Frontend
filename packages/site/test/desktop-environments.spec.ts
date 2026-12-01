@@ -859,7 +859,7 @@ test('pending Apply locks edits and dismissal and consumes the retained token on
   ).toBeDisabled()
   await expect(
     page.getByRole('button', { name: 'Confirm and apply', exact: true }),
-  ).toHaveCount(0)
+  ).toHaveAttribute('aria-busy', 'true')
   await page.keyboard.press('Escape')
   await expect(
     page.getByLabel('Reviewed environment details', { exact: true }),
