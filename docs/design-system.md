@@ -602,9 +602,12 @@ elevation or motion tokens. DOM surfaces consume the generated
 A control's fill gets stronger at each step: at rest, under the pointer
 (`interaction-hover`), then pressed (`interaction-pressed`, one step past
 hover). No pressed fill is weaker than its hover. An add or remove button
-keeps its text and icon in full cyan or coral, with a dim body of that same
+keeps its text and icon in cyan or coral, with a dim body of that same
 colour and no outline: 16% over its containing surface at rest (`button-fill`),
-24% under the pointer (`wash`) and 32% while pressed (`wash-pressed`). A plain
+24% under the pointer (`wash`) and 28% while pressed (`wash-pressed`). In dark
+mode, dim-filled remove buttons use lighter coral `#FF968C` for their words
+and icons in every state and on every surface; other coral marks and solid
+remove buttons keep the product coral. A plain
 button uses primary text over an 8%, 12%, then 16% primary-text tint of its
 containing surface, keeping it visible on pages, panels, raised blocks and
 dialogs without an outline. Quiet buttons and keyboard focus rings are

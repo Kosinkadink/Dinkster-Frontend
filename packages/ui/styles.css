@@ -249,6 +249,7 @@
 .dinkster-button { display: inline-flex; align-items: center; justify-content: center; gap: var(--dinkster-space-8); min-height: var(--dinkster-control-compact-height); padding: var(--dinkster-space-4) var(--dinkster-space-12); border: var(--dinkster-border-width) solid transparent; border-radius: var(--dinkster-radius-control); background: var(--dinkster-action-neutral-bg); color: var(--dinkster-text-primary); font: inherit; white-space: nowrap; text-decoration: none; cursor: pointer; transition: background var(--dinkster-motion-fast) var(--dinkster-motion-easing); }
 .dinkster-button[data-role='add'] { color: var(--dinkster-accent-foreground); background: var(--dinkster-accent-button-fill); }
 .dinkster-button[data-role='remove'] { color: var(--dinkster-danger-foreground); background: var(--dinkster-danger-button-fill); }
+.dinkster-button[data-role='remove'][data-fill='outline'] { color: var(--dinkster-action-remove-button-text); }
 .dinkster-button-surface { display: flex; flex-wrap: wrap; align-items: center; gap: var(--dinkster-space-12); padding: var(--dinkster-space-12); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-canvas); }
 .dinkster-button-surface > span { min-width: calc(var(--dinkster-space-32) * 3); }
 .dinkster-button-surface[data-surface='Panel'], .dinkster-button-surface[data-surface='Dialog'] { background: var(--dinkster-surface-panel); }
@@ -2141,7 +2142,7 @@ button.dinkster-row-main { cursor: pointer; }
 .product-button[data-size='compact'] { min-height: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-8); }
 .product-button[data-variant='primary'] { border-color: var(--dinkster-accent-border); color: var(--dinkster-action-primary-text); background: var(--dinkster-action-primary-bg); }
 .product-button[data-variant='accent'] { color: var(--dinkster-accent-foreground); background: var(--dinkster-accent-button-fill); }
-.product-button[data-variant='danger'] { color: var(--dinkster-danger-foreground); background: var(--dinkster-danger-button-fill); }
+.product-button[data-variant='danger'] { color: var(--dinkster-action-remove-button-text); background: var(--dinkster-danger-button-fill); }
 .product-button[data-variant='ghost'] { border-color: transparent; background: transparent; }
 .product-button:hover:not(:disabled) { background: var(--dinkster-action-neutral-hover); }
 .product-button:active:not(:disabled) { background: var(--dinkster-action-neutral-pressed); }
