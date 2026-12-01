@@ -94,7 +94,7 @@ export function BoardLinesGallery() {
           >
             <p
               class="dinkster-metadata"
-              data-board-input-key={card().continuedFrom?.inputKey}
+              data-board-input-key={card().continuedFrom?.[0]?.inputKey}
             >
               {card().continuedFrom
                 ? 'Picture: Diner.jpg'
