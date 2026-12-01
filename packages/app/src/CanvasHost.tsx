@@ -4763,8 +4763,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       flattenSubgraph: () => { flattenSelectedSubgraph() },
       saveBlueprint: (_params, m) => {
-        const nodeId = [...controller.getSelection()][0]
-        if (nodeId !== undefined) void props.app.saveSubgraphAsBlueprint(m.tab.id, m.graphId, nodeId)
+        const { graphId, nodeIds } = lifecycleSelection()
+        const nodeId = nodeIds[0]
+        if (nodeId !== undefined) void props.app.saveSubgraphAsBlueprint(m.tab.id, graphId, nodeId)
       },
       openPalette: (_params, m) => openPaletteAt(m.worldX, m.worldY),
       deleteSelection: () => deleteSelection(),
