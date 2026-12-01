@@ -12,7 +12,11 @@ import {
   type JSX,
 } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { DraftingCompass, ChevronRight, Search, X, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import DraftingCompass from 'lucide-solid/icons/drafting-compass'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Search from 'lucide-solid/icons/search'
+import X from 'lucide-solid/icons/x'
 import { parseAssetTypeId, parseListTypeId, parseStreamTypeId } from '@dinkster/core'
 import { ProductIcon, ProductSwitch } from './controls.js'
 import { ProductShortcut } from './shortcut.js'
