@@ -200,7 +200,7 @@ export function AudioTransport(props: {
       onLoadedMetadata={() => { setNativeDuration(Number.isFinite(element?.duration) ? element!.duration : 0); if (element) element.volume = gain(); if (resume) { resume = false; void play() } }}
       onTimeUpdate={() => { if (!busy()) setTime(start + (element?.currentTime ?? 0)) }}
       onPlay={() => { setPlaying(true); active() }} onPause={() => { setPlaying(false); active() }} onEnded={ended} />
-    <Show when={props.interactive !== false}>
+    <Show when={props.interactive !== false && (!props.decodeWaveform || !failure())}>
       <div class="audio-transport-row">
         <ProductIconButton label={message(playing() ? 'audioPreview.pause' : 'audioPreview.play')} icon={playing() ? Pause : Play}
           pending={busy()} disabled={!src() || !!failure()} onClick={() => {
