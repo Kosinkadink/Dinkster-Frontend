@@ -1752,7 +1752,6 @@
   "palette.connection.from": "来自 {port}",
   "palette.category.expand": "展开 {category}",
   "palette.category.mostRelevant": "最相关",
-  "palette.category.navigation": "节点类别",
   "palette.filter.category": "类别",
   "palette.filter.categories": "筛选类别",
   "palette.filter.findCategory": "查找类别",

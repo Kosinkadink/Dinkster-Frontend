@@ -1726,7 +1726,6 @@
   "palette.connection.from": "from {port}",
   "palette.category.expand": "Expand {category}",
   "palette.category.mostRelevant": "Most relevant",
-  "palette.category.navigation": "Node categories",
   "palette.category.recentAll": "Recent / all",
   "palette.category.uncategorized": "Uncategorized",
   "palette.dialog.addCompatibleNode": "Add a compatible node",

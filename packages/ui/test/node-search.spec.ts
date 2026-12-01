@@ -188,7 +188,7 @@ test('list filters keep plain names, directional pin shapes and whole-list input
   const wire = page.getByTestId('node-search-list-wire')
   await expect(wire.getByRole('group', { name: 'Input: image list', exact: true })).toHaveText('image list')
   await expect(wire.locator('.dinkster-search-chip .dinkster-search-chip-dot')).toHaveAttribute('data-shape', 'diamond')
-  await expect(wire.getByRole('option')).toHaveText(['Image List to Batchinto images', 'Image Statsinto image'])
+  await expect(wire.getByRole('option')).toHaveText(['Image Statsinto image', 'Image List to Batchinto images'])
 })
 
 test('picked requirements keep order, require all types and support individual or empty-query Backspace removal', async ({ page }, testInfo) => {
