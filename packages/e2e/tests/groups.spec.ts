@@ -426,6 +426,8 @@ test('edits a nested frame group through its menu without changing the parent gr
   await openGroupMenu()
   await page.locator('[data-item-id="core.group.rename"]').click()
   await expect(page.getByTestId('context-menu')).toBeHidden()
+  await expect(page.getByTestId('group-prompt-input')).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('nested-group-rename.png'), animations: 'disabled' })
   await page.getByTestId('group-prompt-input').fill('Loaders')
   await page.getByTestId('group-prompt-input').press('Enter')
   await expect.poll(async () => (await documentState()).view.graphs.leaf!.groups!.work!.title).toBe('Loaders')
