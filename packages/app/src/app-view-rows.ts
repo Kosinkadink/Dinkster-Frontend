@@ -118,8 +118,6 @@ function resolveRow(
       input.origin.kind === 'selector' && entry.inputId.startsWith(`${input.origin.construct}.`))
     return dormant ? undefined : { kind: 'stale', entry, reason: `input '${entry.inputId}' no longer exists` }
   }
-  if (item.kept !== undefined && elabInputsOf(elaborated).some((input) =>
-    input.origin.kind === 'selector' && entry.inputId.startsWith(`${input.origin.construct}.`))) return undefined
   const valueKey = valueKeyOf(item)
   const linked = connectivity.isInputConnected(item.address.port as string)
   const spec = item.spec.widget
