@@ -3204,16 +3204,6 @@ export class CanvasRenderer {
       ctx.save()
       ctx.font = `${t.fontSize}px ${t.fontFamily}`
       ctx.textBaseline = 'middle'
-      if (node.regionKind === 'repeat') {
-        const wall = canvasPaintTokens.region.wallWidth
-        ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (sceneNode.frame.depth + 1) / 3))
-        const top = node.y + o.dy + node.layout.headerHeight + node.frame!.stripHeight
-        const height = node.layout.height - node.layout.headerHeight - node.frame!.stripHeight
-        ctx.fillRect(node.x + o.dx, top, wall, height)
-        ctx.fillRect(node.x + o.dx + node.layout.width - wall, top, wall, height)
-        ctx.fillRect(node.x + o.dx, node.y + o.dy + node.layout.height - canvasPaintTokens.region.inset,
-          node.layout.width, canvasPaintTokens.region.inset)
-      }
       for (const pin of node.layout.pins) {
         const x = node.x + o.dx + (pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width))
         const y = node.y + o.dy + pin.y
@@ -4207,10 +4197,14 @@ export class CanvasRenderer {
 
     // Body/header colors are pre-mixed into one opaque color so mode alpha is
     // applied exactly once. Unrecognized paint outranks identity color.
+    const headerColor = selected ? t.colors.nodeSelectedHeader : t.colors.nodeHeader
+    const repeatFrame = node.frame !== undefined && node.regionKind === 'repeat'
     ctx.beginPath()
     ctx.roundRect(node.x, node.y, l.width, l.height, t.cornerRadius)
     ctx.fillStyle = unrecognized
       ? tintHex(t.colors.nodeBody, t.colors.error, canvasPaintTokens.node.errorBodyTint)
+      : repeatFrame
+        ? nodeColor === undefined ? headerColor : tintHex(headerColor, nodeColor, canvasPaintTokens.node.identityHeaderTint)
       : node.frame !== undefined
         ? tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
         : nodeColor === undefined ? t.colors.nodeBody : tintHex(t.colors.nodeBody, nodeColor, canvasPaintTokens.node.identityBodyTint)
@@ -4219,7 +4213,19 @@ export class CanvasRenderer {
       const stripHeight = node.frame.stripHeight
       ctx.save()
       ctx.clip()
-      if (stripHeight > 0) {
+      if (repeatFrame) {
+        const wall = canvasPaintTokens.region.wallWidth
+        const top = node.y + l.headerHeight + stripHeight
+        ctx.beginPath()
+        ctx.rect(node.x + wall, top, l.width - wall * 2,
+          l.height - l.headerHeight - stripHeight - canvasPaintTokens.region.inset)
+        ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
+        ctx.fill()
+        ctx.strokeStyle = t.colors.nodeIdleOutline
+        ctx.lineWidth = canvasPaintTokens.region.stroke
+        ctx.stroke()
+        ctx.clip()
+      } else if (stripHeight > 0) {
         ctx.fillStyle = t.colors.nodeBody
         ctx.fillRect(node.x, node.y + l.headerHeight, l.width, stripHeight)
       }
@@ -4232,7 +4238,6 @@ export class CanvasRenderer {
     // Header.
     ctx.beginPath()
     ctx.roundRect(node.x, node.y, l.width, l.headerHeight, [t.cornerRadius, t.cornerRadius, 0, 0])
-    const headerColor = selected ? t.colors.nodeSelectedHeader : t.colors.nodeHeader
     ctx.fillStyle = unrecognized
       ? tintHex(headerColor, t.colors.error, canvasPaintTokens.node.errorHeaderTint)
       : nodeColor === undefined ? headerColor : tintHex(headerColor, nodeColor, canvasPaintTokens.node.identityHeaderTint)

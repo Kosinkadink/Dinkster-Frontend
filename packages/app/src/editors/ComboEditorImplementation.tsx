@@ -11,7 +11,7 @@ import { clampComboHighlight, comboMenuEntries, comboRenderWindow, scrollComboHi
 import { Icon } from '../Icon.js'
 import { useAppMessage } from '../locale.js'
 import { failureMessage } from '../request-failure.js'
-import { ProductActionFooter } from '../ProductForm.js'
+import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
 import { ProductButton, ProductTextInput } from '../ProductControls.js'
 import { withMaterializeFrames, type WidgetEditorImplementationProps, type WidgetEditorProps, type WidgetEditorState } from '../WidgetEditorController.js'
 import { ComboOptionsEditor } from './ComboOptionsEditor.js'
@@ -149,6 +149,7 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
   const ed = props.state
   const multi = props.multi
   const spec = ed.spec!
+  const repeat = ed.target.kind === 'input' && ed.target.repeatPin !== undefined
   const message = useAppMessage()
   const [query, setQuery] = createSignal('')
   const [index, setIndex] = createSignal(0)
@@ -235,10 +236,11 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
   return <Show when={!authoring()} fallback={props.renderOptionsEditor?.(availableOptions(), (options) => {
     if (options !== undefined) setAuthoredOptions(options.map((value) => ({ value, label: value })))
     setAuthoring(false)
-  })}><div ref={(el) => { root = el; props.bindPopover(el) }} class="widget-editor floating-surface widget-editor-popover combo-dropdown" classList={{ 'multi-combo-dropdown': multi }} data-testid={multi ? 'multi-combo-dropdown' : 'combo-dropdown'} data-editor-target={ed.target.kind} data-remote={remote()?.state ?? 'static'} data-chip={multi ? spec.options['chip'] === true ? 'true' : spec.options['chip'] === false ? 'false' : 'absent' : undefined} data-editor-surface="popover" role="dialog" aria-label={message('choiceList.editLabel', { label: ed.label })} style={props.popoverStyle}>
-    <props.header />
+  })}><div ref={(el) => { root = el; props.bindPopover(el); if (repeat) queueMicrotask(() => el.focus()) }} tabindex={repeat ? 0 : undefined} onKeyDown={repeat ? onKeyDown : undefined} class="widget-editor floating-surface widget-editor-popover combo-dropdown" classList={{ 'multi-combo-dropdown': multi }} data-testid={multi ? 'multi-combo-dropdown' : 'combo-dropdown'} data-repeat-choice={repeat ? '' : undefined} data-editor-target={ed.target.kind} data-remote={remote()?.state ?? 'static'} data-chip={multi ? spec.options['chip'] === true ? 'true' : spec.options['chip'] === false ? 'false' : 'absent' : undefined} data-editor-surface="popover" role="dialog" aria-label={message('choiceList.editLabel', { label: ed.label })} style={props.popoverStyle}>
+    <Show when={!repeat}><props.header /></Show>
+    <Show when={repeat && props.commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>
     <Show when={multi}><div class="multi-combo-values" data-testid="multi-combo-values"><For each={values()} fallback={<span class="combo-status">{message('choiceList.noneSelected')}</span>}>{(value, valueIndex) => <button type="button" class="multi-combo-value" classList={{ chip: spec.options['chip'] === true }} data-testid="multi-combo-value" data-oov={oov(value)} aria-label={message('choiceList.remove', { label: label(value) })} onClick={() => mutateValues((current) => current.filter((_item, candidate) => candidate !== valueIndex()))}>{label(value)}</button>}</For></div></Show>
-    <ProductTextInput id={multi ? 'multi-combo-search-control' : 'combo-search-control'} aria-label={message('choiceList.search')} spellcheck={false} data-testid={multi ? 'multi-combo-search' : 'combo-search'} placeholder={multi && typeof spec.options['placeholder'] === 'string' ? spec.options['placeholder'] : message('choiceList.searchPlaceholder')} ref={(el) => queueMicrotask(() => el.focus())} value={query()} onInput={(event) => { highlightSource = 'keyboard'; setQuery(event.currentTarget.value); setIndex(0) }} onKeyDown={onKeyDown} />
+    <Show when={!repeat}><ProductTextInput id={multi ? 'multi-combo-search-control' : 'combo-search-control'} aria-label={message('choiceList.search')} spellcheck={false} data-testid={multi ? 'multi-combo-search' : 'combo-search'} placeholder={multi && typeof spec.options['placeholder'] === 'string' ? spec.options['placeholder'] : message('choiceList.searchPlaceholder')} ref={(el) => queueMicrotask(() => el.focus())} value={query()} onInput={(event) => { highlightSource = 'keyboard'; setQuery(event.currentTarget.value); setIndex(0) }} onKeyDown={onKeyDown} /></Show>
     <Show when={folder().length > 0}><div class="combo-folder-navigation" data-testid="combo-folder-navigation"><ProductButton size="compact" aria-label={message('choiceList.parent')} onMouseDown={(event) => event.preventDefault()} onClick={() => openFolder(folder().slice(0, -1))}><Icon icon={ChevronLeft} />{message('choiceList.back')}</ProductButton><span>{folder().join(' / ')}</span></div></Show>
     <Show when={remoteStatus()}>{(status) => <div class="combo-status" data-tone={retryRemote() && !refreshing() ? 'error' : 'busy'} role="status">{status()}</div>}</Show>
     <Show when={ed.target.kind === 'local' ? ed.target.list : undefined}>{(list) => <div class="combo-status" data-tone="error" role="status" data-testid="combo-lookup-state">{message(list().state === 'stale' ? 'choiceList.refreshFailed' : list().state === 'paused' ? 'choiceList.paused' : 'choiceList.loadFailed')}</div>}</Show>
@@ -251,6 +253,7 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
           {entry.kind === 'folder'
             ? <><Icon icon={Folder} /><span>{entry.label}</span><Icon icon={ChevronRight} /></>
             : <span class="combo-option-copy"><strong>{entry.option.label}</strong><Show when={entry.option.info !== undefined || (query().trim() !== '' && entry.option.folder !== undefined)}><span class="combo-option-info">{[query().trim() !== '' ? entry.option.folder : undefined, entry.option.info].filter(Boolean).join(' - ')}</span></Show></span>}
+          <Show when={repeat && entry.kind === 'option' && entry.option.value === ed.initial}><Icon icon={Check} /></Show>
         </button>}
       </For>
       <Show when={window().hiddenAfter > 0}>
