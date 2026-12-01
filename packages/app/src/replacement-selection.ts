@@ -27,6 +27,7 @@ import {
   netSinkKey,
   occurrenceDynamicView,
   occurrenceKey,
+  planOccurrenceLinkCommand,
   projectedParentTypes,
   resolveBoundaryRoute,
   resolveWidgetTap,
@@ -212,6 +213,7 @@ export function replacementSlotMappings(
     readonly scene: Scene
     readonly wire: SceneLink
     readonly incoming: boolean
+    readonly disconnect?: CommandInvocation
   }[]
   readonly stable: boolean
 } {
@@ -685,7 +687,7 @@ export function replacementSlotMappings(
         },
       }))
     const callerNets: { graphId: string; netId: string }[] = []
-    const callerLosses: { graphId: string; scene: Scene; wire: SceneLink; incoming: boolean }[] = []
+    const callerLosses: { graphId: string; scene: Scene; wire: SceneLink; incoming: boolean; disconnect?: CommandInvocation }[] = []
     let prospective: WorkflowDocument | undefined
     let prospectiveResolve: SchemaResolver | undefined
     const previousResolve = documentResolver(document, resolve)
@@ -695,6 +697,7 @@ export function replacementSlotMappings(
       node: GraphDef['nodes'][string],
       direction: 'input' | 'output',
       address: { port: string } | { tap: string },
+      onMixed?: (owner: OccurrenceRef) => void,
     ) => {
       const hasAddress = (item: NodeSchema, source: WorkflowDocument, resolver: SchemaResolver, rootGraph: string, path: readonly string[]) => {
         const owner = source.graphs[caller.id]!
@@ -722,16 +725,26 @@ export function replacementSlotMappings(
       const next = prospectiveResolve!(node.type)
       if (next === undefined) return false
       const states = (definitionPaths.get(caller.id) ?? [{ rootGraph: caller.id, path: [] }]).map(({ rootGraph, path }) => ({
+        rootGraph,
+        path,
         previous: hasAddress(previous, document, previousResolve, rootGraph, path),
         next: hasAddress(next, prospective!, prospectiveResolve!, rootGraph, path),
       }))
       const loses = states.some((state) => state.previous && !state.next)
       // A stored delivery is shared by every use. Never remove it globally
       // when a surviving use still needs it.
-      if (loses && states.some((state) => state.next)) occurrenceCleanupStable = false
+      if (loses && states.some((state) => state.next)) {
+        const lost = states.filter((state) => state.previous && !state.next)
+        if (
+          onMixed !== undefined && direction === 'input' && 'port' in address &&
+          lost.every((state) => state.rootGraph === document.root && state.path.length > 0)
+        ) {
+          for (const { path } of lost) onMixed({ instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path[path.length - 1]!) })
+        } else occurrenceCleanupStable = false
+      }
       return loses && !states.some((state) => state.next)
     }
-    const losesEnd = (caller: GraphDef, end: SceneLinkEnd, direction: 'input' | 'output') => {
+    const losesEnd = (caller: GraphDef, end: SceneLinkEnd, direction: 'input' | 'output', onMixed?: (owner: OccurrenceRef) => void) => {
       if (end.kind !== 'port' && end.kind !== 'widgetTap') return false
       const side = end.kind === 'widgetTap' || direction === 'input' ? 'inputs' : 'outputs'
       return (
@@ -747,6 +760,7 @@ export function replacementSlotMappings(
             caller.nodes[end.node]!,
             end.kind === 'widgetTap' ? 'input' : direction,
             end.kind === 'widgetTap' ? { tap: end.input } : end,
+            onMixed,
           ))
       )
     }
@@ -755,7 +769,7 @@ export function replacementSlotMappings(
         rows.map((row) => JSON.stringify([row.graphId ?? graph.id, row.side, row.itemId])).sort(),
         [...unbinds.keys()].sort(),
         callerNets.map((item) => JSON.stringify([item.graphId, item.netId])).sort(),
-        callerLosses.map((item) => JSON.stringify([item.graphId, item.wire.id, item.incoming])).sort(),
+        callerLosses.map((item) => JSON.stringify([item.graphId, item.wire.id, item.incoming, item.disconnect?.params])).sort(),
       ])
     const visited = new Set<string>()
     let stable = false
@@ -801,6 +815,7 @@ export function replacementSlotMappings(
       unbinds.clear()
       callerNets.length = 0
       callerLosses.length = 0
+      const disconnected = createTransactionBuilder(document)
       const invalidBindings: { graphId: string; side: 'inputs' | 'outputs'; itemId: string; binding: NodeBoundaryBinding }[] = []
       for (const caller of Object.values(document.graphs)) {
         for (const side of ['inputs', 'outputs'] as const) {
@@ -909,10 +924,31 @@ export function replacementSlotMappings(
             x2: 0,
             y2: 0,
           }
+          const mixedOwners = new Map<string, OccurrenceRef>()
           const outgoing = losesEnd(caller, wire.from, 'output')
-          if (outgoing || losesEnd(caller, wire.to, 'input'))
+          const incoming = !outgoing && losesEnd(caller, wire.to, 'input', (owner) => mixedOwners.set(occurrenceKey(owner), owner))
+          if (outgoing || incoming) {
             if (!callerLosses.some((item) => item.graphId === caller.id && item.wire.id === wire.id))
               callerLosses.push({ graphId: caller.id, scene: callerScene, wire, incoming: !outgoing })
+          } else {
+            for (const owner of mixedOwners.values()) {
+              const link = wire.netId === undefined
+                ? { kind: 'definition' as const, graphId: caller.id, linkId: caller.links[wire.id]!.id }
+                : { kind: 'definitionNetSink' as const, graphId: caller.id, netId: caller.nets[wire.netId]!.id, to: delivery.to as PortRef }
+              const planned = planOccurrenceLinkCommand(disconnected.current, documentResolver(disconnected.current, resolve), {
+                command: 'occurrence.link.disconnect', owner, bodyGraph: caller.id, link,
+              })
+              if (
+                planned === undefined ||
+                executeCommand(registry.get(planned.invocation.command)!, disconnected.current,
+                  planned.invocation.params, disconnected, { kind: 'initial' }).some((item) => item.severity === 'error')
+              ) {
+                occurrenceCleanupStable = false
+                continue
+              }
+              callerLosses.push({ graphId: caller.id, scene: callerScene, wire, incoming: true, disconnect: planned.invocation })
+            }
+          }
         }
         for (const { graphId, side, itemId, binding } of unbinds.values()) {
           if (graphId !== caller.id || rows.some((row) => row.graphId === graphId && row.side === side && row.itemId === itemId)) continue
@@ -1642,6 +1678,8 @@ export function replacementSelectionInvocation(
   const graphId = graph.id
   if (!plan.stable) return undefined
   const invocations: CommandInvocation[] = [
+    // Snapshot-backed occurrence commands run before the definition changes.
+    ...plan.callerLosses.flatMap((loss) => loss.disconnect === undefined ? [] : [loss.disconnect]),
     {
       command: 'node.add',
       params: {
@@ -1671,7 +1709,8 @@ export function replacementSelectionInvocation(
     removedCallerNets.add(`${graphId}:${netId}`)
     invocations.push({ command: 'net.remove', params: { graphId, netId } })
   }
-  for (const { graphId: callerGraph, wire, incoming } of plan.callerLosses) {
+  for (const { graphId: callerGraph, wire, incoming, disconnect } of plan.callerLosses) {
+    if (disconnect !== undefined) continue
     if (wire.boundary) continue
     if (wire.netId !== undefined && removedCallerNets.has(`${callerGraph}:${wire.netId}`)) continue
     if (wire.netId === undefined) invocations.push({ command: 'graph.deleteItems', params: { graphId: callerGraph, linkIds: [wire.id] } })

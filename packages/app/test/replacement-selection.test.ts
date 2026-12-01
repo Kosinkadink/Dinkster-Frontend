@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  asNodeId,
   buildGraphConnectivity,
   coreCommandRegistry,
   deriveBoundarySchema,
@@ -2296,6 +2297,7 @@ describe('replace a node or selection', () => {
     ['b', undefined, 'enclosing'],
     ['b', undefined, 'nested-forwarded'],
     ['b', undefined, 'nested-mixed'],
+    ['b', undefined, 'nested-mixed-net'],
     ['b', undefined, 'nested-saved'],
     ['b', undefined, 'nested-local'],
     ['b', undefined, 'nested-trigger'],
@@ -2313,7 +2315,8 @@ describe('replace a node or selection', () => {
     const localTrigger = delivery === 'nested-trigger'
     const localOutputs = delivery === 'nested-outputs'
     const closedNested = delivery === 'nested-local' || localTrigger || localOutputs
-    const forwardedNested = delivery === 'enclosing' || delivery === 'nested-forwarded' || delivery === 'nested-mixed' || delivery === 'nested-saved'
+    const mixed = delivery === 'nested-mixed' || delivery === 'nested-mixed-net'
+    const forwardedNested = delivery === 'enclosing' || delivery === 'nested-forwarded' || mixed || delivery === 'nested-saved'
     const dependent = delivery?.startsWith('dependent') === true || localTrigger || localOutputs
     const reactivating = delivery?.startsWith('dependent-reactivating') === true
     const viaNet = delivery === 'net' || delivery?.endsWith('-net') === true
@@ -2408,7 +2411,7 @@ describe('replace a node or selection', () => {
               source: { id: 'source', type: 'source', values: {} },
             },
             links:
-              delivery === 'direct' || forwardedNested || delivery === 'nested-local' || (dependent && !viaNet)
+              !viaNet && (delivery === 'direct' || forwardedNested || delivery === 'nested-local' || dependent)
                 ? {
                     caller: link('caller', 'source', 'value', 'instance', callerPort),
                     ...(delivery === 'dependent' || delivery === 'dependent-reactivating' || delivery === 'dependent-oscillating' || localTrigger || localOutputs
@@ -2425,6 +2428,7 @@ describe('replace a node or selection', () => {
                     source: { node: 'source', port: 'value' },
                     sinks: [
                       { node: 'instance', port: callerPort },
+                      ...(mixed ? [{ node: 'explicit', port: 'publicMode.bias' }] : []),
                       ...(dependent ? [{ node: 'instance', port: 'publicAux.gain' }] : []),
                       ...(reactivating ? [{ node: 'instance', port: 'publicAux2.gain' }] : []),
                     ],
@@ -2459,7 +2463,8 @@ describe('replace a node or selection', () => {
                 ...(delivery === 'enclosing' ? { dynamic: { forwardedMode: { selected: 'a' } } } : {}),
                 ...(localOutputs ? { dynamic: { forwardedOuts: { members: ['out0'], seq: 1 } } } : {}),
               },
-              overridden: { id: 'overridden', type: '#parent', values: {}, dynamic: { forwardedMode: { selected: delivery === 'nested-mixed' ? 'a' : 'b' } } },
+              overridden: { id: 'overridden', type: '#parent', values: {}, dynamic: { forwardedMode: { selected: mixed ? 'a' : 'b' } } },
+              ...(mixed && viaNet ? { inheritedAgain: { id: 'inheritedAgain', type: '#parent', values: {} } } : {}),
             },
             links: {},
             nets: {},
@@ -2475,9 +2480,7 @@ describe('replace a node or selection', () => {
         document.graphs.parent!.nodes.instance!,
         buildGraphConnectivity(document.graphs.parent!)(document.graphs.parent!.nodes.instance!.id),
       )
-    if (delivery === 'nested-mixed' || delivery === 'nested-saved' || delivery === 'dependent-oscillating' || localTrigger || localOutputs) {
-      if (delivery === 'nested-saved')
-        expect(occurrenceDynamicView(test.document, resolve, ['kept', 'instance'], 'savedWrapper').dynamic.get('secondary')?.mode?.selected).toBe('a')
+    if (delivery === 'dependent-oscillating' || localTrigger || localOutputs) {
       if (localTrigger)
         expect(occurrenceDynamicView(test.document, resolve, ['inherited', 'instance']).inputPorts.get('secondary')).toContain('trigger')
       if (localOutputs)
@@ -2495,7 +2498,7 @@ describe('replace a node or selection', () => {
       document.graphs.g0!.nodes.secondary!.dynamic?.mode?.selected
     expect(effectivePick(test.document, ['instance'], 'parent')).toBe(callerPick ?? survivor)
     expect(effectivePick(test.document, ['inherited', 'instance'], 'outer')).toBe(delivery === 'enclosing' ? 'a' : callerPick ?? survivor)
-    expect(effectivePick(test.document, ['overridden', 'instance'], 'outer')).toBe(delivery === 'nested-local' ? survivor : 'b')
+    expect(effectivePick(test.document, ['overridden', 'instance'], 'outer')).toBe(mixed ? 'a' : delivery === 'nested-local' ? survivor : 'b')
     const plan = test.replace(['primary'], target)
     expect(shown(test.store.doc).choices?.publicMode).toBe(callerPick ?? survivor)
     if (dependent)
@@ -2511,8 +2514,8 @@ describe('replace a node or selection', () => {
           ? delivery === 'dependent-boundary'
             ? 1
             : 2
-          : delivery === 'direct' || delivery === 'net' || delivery === 'nested-local' || delivery === 'nested-forwarded'
-            ? 1
+          : delivery === 'direct' || delivery === 'net' || delivery === 'nested-local' || delivery === 'nested-forwarded' || delivery === 'nested-saved' || mixed
+            ? mixed && viaNet ? 2 : 1
             : 0
         : 0,
     )
@@ -2524,7 +2527,7 @@ describe('replace a node or selection', () => {
           : test.document.graphs.parent!.links,
     )
     expect(test.store.doc.graphs.parent!.nets.caller?.sinks ?? []).toEqual(
-      lost && viaNet
+      lost && viaNet && !mixed
         ? reactivating
           ? [{ node: 'instance', port: 'publicAux.gain' }]
           : []
@@ -2544,10 +2547,32 @@ describe('replace a node or selection', () => {
     expect(test.store.doc.graphs.g0!.nodes.secondary!.dynamic).toEqual({ mode: { selected: survivor } })
     expect(effectivePick(test.store.doc, ['instance'], 'parent')).toBe(callerPick ?? survivor)
     expect(effectivePick(test.store.doc, ['inherited', 'instance'], 'outer')).toBe(delivery === 'enclosing' ? 'a' : callerPick ?? survivor)
-    expect(effectivePick(test.store.doc, ['overridden', 'instance'], 'outer')).toBe(delivery === 'nested-local' ? survivor : 'b')
+    expect(effectivePick(test.store.doc, ['overridden', 'instance'], 'outer')).toBe(mixed ? 'a' : delivery === 'nested-local' ? survivor : 'b')
     expect(test.store.doc.graphs.outer).toEqual(test.document.graphs.outer)
+    if (mixed || delivery === 'nested-saved') {
+      const removed = effectiveOccurrenceTopology(test.store.doc, resolve, { instancePath: [], node: asNodeId('inherited') })
+      const kept = delivery === 'nested-saved'
+        ? effectiveOccurrenceTopology({ ...test.store.doc, root: test.store.doc.graphs.savedWrapper!.id }, resolve, { instancePath: [], node: asNodeId('kept') })
+        : effectiveOccurrenceTopology(test.store.doc, resolve, { instancePath: [], node: asNodeId('overridden') })
+      const isCallerWire = (wire: (typeof kept.links)[number]) =>
+        'node' in wire.to.endpoint && wire.to.endpoint.node === 'instance' && 'port' in wire.to.endpoint && wire.to.endpoint.port === callerPort
+      expect(removed.links.filter(isCallerWire)).toHaveLength(0)
+      expect(kept.links.filter(isCallerWire)).toHaveLength(1)
+      expect(test.store.doc.occurrenceTopologies?.inherited?.suppressedDeliveries).toEqual([
+        viaNet ? { kind: 'netSink', netId: 'caller', to: { node: 'instance', port: callerPort } } : { kind: 'link', linkId: 'caller' },
+      ])
+      if (mixed && viaNet) {
+        expect(effectiveOccurrenceTopology(test.store.doc, resolve, { instancePath: [], node: asNodeId('inheritedAgain') }).links.filter(isCallerWire)).toHaveLength(0)
+        expect(kept.links.some((wire) => 'node' in wire.to.endpoint && wire.to.endpoint.node === 'explicit')).toBe(true)
+      }
+      if (delivery === 'nested-saved') {
+        expect(effectivePick(test.store.doc, ['kept', 'instance'], 'savedWrapper')).toBe('a')
+        expect(test.store.doc.graphs.savedWrapper).toEqual(test.document.graphs.savedWrapper)
+      }
+    }
     test.undo()
     expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
   })
 
   it.each([
