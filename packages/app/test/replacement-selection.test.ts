@@ -823,6 +823,56 @@ describe('replace a node or selection', () => {
     expect(test.store.doc).toEqual(test.document)
   })
 
+  it.each([false, true])('refuses unsupported parent widget-tap deliveries without removing their row, wildcard=%s', (wildcard) => {
+    const old = schema('old', [{ ...input('in', 'BOOLEAN'), ...(wildcard ? { type: { kind: 'wildcard' as const } } : {}) }])
+    const target = schema('target', [
+      {
+        kind: 'choice',
+        id: 'mode',
+        required: true,
+        shared: [],
+        leader: '"active"',
+        options: [{ key: 'active', rows: [input('image', 'IMAGE')] }],
+      },
+    ])
+    const source = schema('source', [{ ...input('flag', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }])
+    const test = fixture(
+      [old, target, source],
+      { old: 'old' },
+      [],
+      { boundary: { body: [{ kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'old', port: 'in' } }] } },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Parent',
+            nextOrdinal: 0,
+            nodes: {
+              instance: { id: 'instance', type: '#g0', values: {} },
+              source: { id: 'source', type: 'source', values: { flag: true } },
+            },
+            links: { incoming: { id: 'incoming', from: { node: 'source', tap: 'flag' }, to: { node: 'instance', port: 'incoming' } } },
+            nets: {},
+            reroutes: {},
+          },
+        },
+      },
+      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+    )
+    const selection = new Set(['old'])
+    const plan = replacementSlotMappings(
+      test.scene(test.document),
+      selection,
+      target,
+      test.document.graphs.g0!,
+      (type) => [old, target, source].find((item) => item.type === type),
+      test.document,
+    )
+    expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
+    expect(test.store.doc).toEqual(test.document)
+  })
+
   it('drops an incompatible secondary input binding without changing the authoritative primary', () => {
     const old = schema('old', [{ ...input('value', 'BOOLEAN'), type: { kind: 'wildcard' } }])
     const keeper = schema('keeper', [input('flag', 'BOOLEAN')])

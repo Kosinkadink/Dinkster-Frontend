@@ -202,6 +202,7 @@ export function replacementSlotMappings(
   const occurrenceGraphs: GraphDef[] = []
   const occurrenceOwners = new Map<GraphDef, OccurrenceRef>()
   const occurrenceInputs = new Map<GraphDef, ReturnType<typeof projectedParentTypes>['constraints']>()
+  const occurrenceInputTargets: PortRef[] = []
   const topologies = { ...document.occurrenceTopologies }
   const visit = (parent: GraphDef, path: readonly string[], ancestors: ReadonlySet<string>): void => {
     for (const node of Object.values(parent.nodes)) {
@@ -243,10 +244,14 @@ export function replacementSlotMappings(
         nets: {},
       })
       occurrenceOwners.set(occurrenceGraphs[occurrenceGraphs.length - 1]!, topology.owner)
-      occurrenceInputs.set(
-        occurrenceGraphs[occurrenceGraphs.length - 1]!,
-        projectedParentTypes(document, resolve, effective, graph.id).constraints,
-      )
+      const projection = projectedParentTypes(document, resolve, effective, graph.id)
+      occurrenceInputs.set(occurrenceGraphs[occurrenceGraphs.length - 1]!, projection.constraints)
+      for (const link of effective.projectedParentLinks) {
+        if (link.to.graphId !== graph.id || !isPortEndpoint(link.to.endpoint)) continue
+        const target = link.to.endpoint
+        occurrenceInputTargets.push(target)
+        if (!projection.types.has(link.identity)) occurrenceSolvingStable = false
+      }
     }
     const relevant = Object.values(topology.links).filter((link) =>
       [link.from, link.to].some((end) => end.kind === 'body' && 'node' in end.endpoint && selection.has(end.endpoint.node)),
@@ -929,14 +934,10 @@ export function replacementSlotMappings(
       stable &&
       occurrenceStable &&
       (!needsSolving || occurrenceSolvingStable) &&
-      ![...occurrenceInputs.values()].some((constraints) =>
-        constraints.some(
-          (constraint) =>
-            selection.has(constraint.to.node) &&
-            !mappings.some(
-              (mapping) => mapping.direction === 'input' && mapping.node === constraint.to.node && mapping.port === constraint.to.port,
-            ),
-        ),
+      !occurrenceInputTargets.some(
+        (target) =>
+          selection.has(target.node) &&
+          !mappings.some((mapping) => mapping.direction === 'input' && mapping.node === target.node && mapping.port === target.port),
       ) &&
       !boundaryItems(graph.boundary, 'inputs').some((item) =>
         item.alsoBinds?.some((binding) => binding.kind === 'construct' && selection.has(binding.node)),
