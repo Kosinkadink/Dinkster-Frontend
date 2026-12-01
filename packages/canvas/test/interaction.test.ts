@@ -1645,7 +1645,7 @@ describe('occurrence region index pins', () => {
     const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', source: 'v3', category: 'test', isOutputNode: false,
       body: [
         { kind: 'input', id: 'value', optional: false, type: { kind: 'concrete', name: 'FLOAT' } },
-        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'FLOAT' } },
+        { kind: 'output', id: 'result', displayName: 'Updated value', type: { kind: 'concrete', name: 'FLOAT' } },
       ] }
     const resolve = (type: string) => type === 'Pass' ? schema : undefined
     const base = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'carry-drag', root: 'root', graphs: {
@@ -1704,7 +1704,7 @@ describe('occurrence region index pins', () => {
     harness.fire('pointermove', -500, 800)
     harness.fire('pointerup', -500, 800)
     expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
-      { kind: 'output', id: 'result', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
+      { kind: 'output', id: 'result', displayName: 'Updated value', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
     ])
     expect(store.doc.graphs[parentGraph]).toEqual(paired.graphs[parentGraph])
     expect(sceneOf().links.some((link) => link.boundary && link.to.kind === 'boundary' && link.to.item === 'result')).toBe(false)

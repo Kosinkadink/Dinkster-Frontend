@@ -750,8 +750,10 @@ function unbindParams(doc: WorkflowDocument, params: JsonObject, context: Comman
   const resolve = schemaResolverForCommand(doc, context)
   if (resolve === undefined) return params
   const schema = deriveBoundarySchema(def, documentResolver(doc, resolve), undefined, (node) => documentNodeResolver(doc, resolve)(def.id, node)).schema
-  const type = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === params.itemId)?.type
-  return type === undefined ? params : { ...params, retainType: type as unknown as Json }
+  const output = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === params.itemId)
+  return output === undefined ? params : { ...params, retainType: output.type as unknown as Json,
+    ...(output.displayName === undefined ? {} : { retainName: output.displayName }),
+  }
 }
 
 const boundaryUnbind: CommandDefinition = {
@@ -782,6 +784,8 @@ const boundaryUnbind: CommandDefinition = {
         const shape = validateGraphDefShape({ ...def, boundary } as unknown as Json)
         if (shape.length > 0) return [err('params.invalid', `boundary.unbind: ${shape[0]!.message}`)]
         tx.set([...path, 'binds'], binding)
+        if (found.item.displayName === undefined && typeof prepared.retainName === 'string')
+          tx.set([...path, 'displayName'], prepared.retainName)
       }
       return []
     }
