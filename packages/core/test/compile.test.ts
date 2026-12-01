@@ -1244,17 +1244,22 @@ describe('small flow nodes', () => {
     }
   })
 
-  it('rejects Unpack outputs outside the stored count and malformed output names', () => {
+  it('keeps wired Unpack positions past the count and rejects invalid output names', () => {
     for (const port of ['items.2', 'items.02', 'items.512', 'items.2.unknown']) {
       const document = dynDoc({
         nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count: 2 } },
           sink: { type: 'dinkster.utilities.has_value' } },
         links: [[['unpack', port], ['sink', 'value']]],
       })
+      const before = structuredClone(document)
       const result = compile({ ...compileInput(document), resolve,
         graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
-      expect(result.ok).toBe(false)
+      expect(result.ok, port).toBe(port === 'items.2')
+      if (result.ok) expect(result.artifact.dinksterGraph?.nodes.sink).toMatchObject({
+        inputs: { value: { $absent: expect.anything() } },
+      })
       if (!result.ok) expect(result.diagnostics.some((d) => d.code === 'compile.port.unknownOutput')).toBe(true)
+      expect(document).toEqual(before)
     }
     const forwarded = dynDoc({
       nodes: { box: { type: '#inner' }, sink: { type: 'dinkster.utilities.has_value' } },
@@ -1262,10 +1267,14 @@ describe('small flow nodes', () => {
       subgraphs: { inner: { nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count: 2 } } },
         boundary: { outputs: [{ id: 'third', binds: { kind: 'port', node: 'unpack', port: 'items.2' } }] } } },
     })
+    const before = structuredClone(forwarded)
     const throughBoundary = compile({ ...compileInput(forwarded), resolve,
       graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
-    expect(throughBoundary.ok).toBe(false)
-    if (!throughBoundary.ok) expect(throughBoundary.diagnostics.some((d) => d.code === 'compile.port.unknownOutput')).toBe(true)
+    expect(throughBoundary.ok).toBe(true)
+    if (throughBoundary.ok) expect(throughBoundary.artifact.dinksterGraph?.nodes.sink).toMatchObject({
+      inputs: { value: { $absent: expect.anything() } },
+    })
+    expect(forwarded).toEqual(before)
   })
 
   it('shrinks estimated Unpack outputs without editing stored counts and replays the submitted decision', () => {
