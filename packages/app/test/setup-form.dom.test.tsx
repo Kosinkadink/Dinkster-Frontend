@@ -324,11 +324,17 @@ it.each(['projects', 'editor'] as const)('shows only the reviewed build versions
   document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(versions()).toEqual([
-    ['Python', '3.14.1'], ['PyTorch', '2.14.0+cpu'], ['CUDA', 'Not used'], ['Dinkster', '0.0.19.dev125'],
+    ['Python', '3.14.1'], ['PyTorch', '2.14.0+cpu'], ['Dinkster', '0.0.19.dev125'],
+  ])
+  button('Change build').click()
+  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="NVIDIA graphics"]')!.click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(versions()).toEqual([
+    ['Python', '3.13.8'], ['PyTorch', '2.14.1+cu132'], ['CUDA', '13.2'], ['Dinkster', '0.0.19.dev125'],
   ])
   missing = true
   button('Change build').click()
-  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="NVIDIA graphics"]')!.click()
+  document.querySelector<HTMLElement>('[role="menuitemcheckbox"][aria-label="CPU only"]')!.click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('details')).toBeNull()
   expect(document.body.textContent).not.toContain('3.14.1')

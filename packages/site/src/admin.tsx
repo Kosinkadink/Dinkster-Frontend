@@ -28,6 +28,7 @@ import {
   ProductSection,
   ProductSelect,
   ProductShell,
+  ProductSearchInput,
   ProductTextInput,
   ProductToast,
   PageLoadError,
@@ -494,10 +495,10 @@ export function adminView(options: AdminOptions) {
                               >
                                 <span class="dinkster-templates-search">
                                   <ProductIcon icon={Search} />
-                                  <ProductTextInput
+                                  <ProductSearchInput
+                                    clearLabel="Clear account search"
                                     aria-label="Search accounts"
                                     placeholder="Search accounts"
-                                    type="search"
                                     value={search()}
                                     onInput={(event) =>
                                       setSearch(event.currentTarget.value)

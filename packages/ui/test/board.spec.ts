@@ -2,6 +2,37 @@ import { expect, test } from '@playwright/test'
 
 test.use({ hasTouch: true })
 
+test('empty board actions create editable notes and media and return after undo', async ({
+  page,
+}) => {
+  await page.goto('/#board')
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  const start = page.locator('.dinkster-board-start')
+  await expect(start).toContainText(
+    'Drag pictures, video or sound onto the board',
+  )
+  await expect(
+    start.getByRole('button', { name: 'Add workflow', exact: true }),
+  ).toHaveCount(0)
+  await start.getByRole('button', { name: 'Add note', exact: true }).click()
+  const text = page.getByRole('textbox', { name: 'Note text', exact: true })
+  await expect(text).toBeFocused()
+  await text.fill('Try the wider shot')
+  await text.press('Tab')
+  await expect(page.locator('[data-kind="note"]')).toContainText(
+    'Try the wider shot',
+  )
+  await expect(start).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(start).toBeVisible()
+  await start.getByRole('button', { name: 'Add media', exact: true }).click()
+  await expect(page.locator('[data-kind="picture"]')).toHaveCount(1)
+  await expect(start).toHaveCount(0)
+  await page.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(start).toBeVisible()
+})
+
 test('wheel zoom anchors the pointer, the shared mode pans, and Ctrl still zooms', async ({
   page,
 }) => {

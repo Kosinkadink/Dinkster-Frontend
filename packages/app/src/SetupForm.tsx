@@ -297,7 +297,7 @@ export function SetupForm(props: {
               <ProductFacts label={message('setup.buildVersions')} items={[
                 { label: message('setup.python'), value: details().python },
                 { label: message('setup.pytorch'), value: details().pytorch },
-                { label: message('setup.cuda'), value: details().cuda ?? message('setup.cudaNotUsed') },
+                ...(details().cuda ? [{ label: message('setup.cuda'), value: details().cuda! }] : []),
                 { label: message('shell.applicationTitle'), value: details().dinkster },
               ]} />
             </ProductDisclosure>
