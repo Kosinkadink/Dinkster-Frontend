@@ -183,12 +183,17 @@ test('simultaneous split panes paint and edit their own connection worlds regard
   await page.keyboard.press('Escape')
   await selectView(a, 'App')
   await selectView(b, 'App')
-  await expect(a.getByTestId('app-view-widget-preview')).toHaveAttribute('data-widget-view', 'pane-proof.viewA')
-  await expect(b.getByTestId('app-view-widget-preview')).toHaveAttribute('data-widget-view', 'pane-proof.viewB')
+  for (const pane of [a, b]) {
+    await expect(pane.getByTestId('app-view-readonly')).toHaveText('Edit on the canvas')
+    await expect(pane.getByTestId('app-view-widget-preview')).toHaveCount(0)
+  }
+  await capture(page, 'extension-split-app-fallbacks')
+  await selectView(a, 'Graph')
+  await selectView(b, 'Graph')
   await a.locator('.tab-select', { hasText: 'Pane A' }).click()
   await expect(painted(a)).toHaveAttribute('data-extension-world', 'World A')
   await expect(painted(b)).toHaveAttribute('data-extension-world', 'World B')
-  await capture(page, 'extension-split-app-worlds')
+  await capture(page, 'extension-split-graph-worlds-after-app')
 })
 
 test('a frozen pane keeps snapshot A widgets while its live sibling advances to snapshot B', async ({ page }) => {
