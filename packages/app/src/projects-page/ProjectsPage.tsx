@@ -7,6 +7,7 @@
  */
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Eye from 'lucide-solid/icons/eye'
@@ -149,8 +150,10 @@ export interface ProjectsPageShell {
     | { readonly projectId: string; readonly line: string; readonly reason?: string; readonly failed?: string; readonly showLog?: boolean }
     | undefined
   readonly selectedProjectId: () => string | undefined
+  readonly editorProjectName: () => string | undefined
   openProject(projectId: string, installation?: PageInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
+  returnToEditor(): void
   cancelOpening(): void
 }
 
@@ -430,7 +433,15 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
       <ProductWindowToolbar
         title={message('shell.applicationControls')}
         platform="linux"
-        brand={<Show when={!logoInLeftBar()}>{logo()}</Show>}
+        brand={<>
+          <Show when={!logoInLeftBar()}>{logo()}</Show>
+          <Show when={props.shell.editorProjectName()}>{(name) => (
+            <ProductButton data-tooltip-label={message('projects.action.returnToEditor')}
+              onClick={() => props.shell.returnToEditor()}>
+              <ProductIcon icon={ArrowLeft} />{name()}
+            </ProductButton>
+          )}</Show>
+        </>}
         search={<></>}
         actions={<></>}
       />
@@ -644,7 +655,9 @@ export function ProjectsView(props: {
     const time = projectTime(project)
     const opened = time === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time) })
     const count = page.value()?.unsaved.get(project.id) ?? 0
-    return count > 0 ? `${opened} - ${message(count === 1 ? 'projects.unsaved.one' : 'projects.unsaved.many', { count })}` : opened
+    if (count === 0) return opened
+    const unsaved = message(count === 1 ? 'projects.unsaved.one' : 'projects.unsaved.many', { count })
+    return time === null ? unsaved : `${opened} - ${unsaved}`
   }
 
   const [entries, setEntries] = createStore<ProductProjectEntry[]>([])

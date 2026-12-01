@@ -86,7 +86,7 @@ export interface BoardCardItem {
   readonly controllers?: Readonly<Record<string, ControllerMode>>
   /** Only new, never manually resized cards may refit when their controls change. */
   readonly autoSize?: boolean
-  readonly continuedFrom?: { readonly itemId: string; readonly inputKey: string }
+  readonly continuedFrom?: readonly { readonly itemId: string; readonly inputKey: string }[]
 }
 
 export type BoardItem = (BoardMediaItem | BoardNoteItem | BoardSectionItem | BoardCardItem) & {
@@ -245,11 +245,13 @@ export function readBoardItem(id: string, value: Json | undefined): BoardItem | 
     if (!isObject(values)) return fail('item.invalid', `${where}: card values must be an object`)
     const autoSize = value['autoSize']
     if (autoSize !== undefined && typeof autoSize !== 'boolean') return fail('item.invalid', `${where}: card autoSize must be a boolean`)
-    const continuedFrom = value['continuedFrom']
-    if (continuedFrom !== undefined && (!isObject(continuedFrom) ||
-      Object.keys(continuedFrom).length !== 2 ||
-      typeof continuedFrom['itemId'] !== 'string' || !ITEM_ID.test(continuedFrom['itemId']) ||
-      typeof continuedFrom['inputKey'] !== 'string' || continuedFrom['inputKey'] === '')) {
+    const stored = value['continuedFrom']
+    const continuedFrom = stored === undefined ? undefined : Array.isArray(stored) ? stored : [stored]
+    if (continuedFrom !== undefined && (continuedFrom.some((reference) => !isObject(reference) ||
+      Object.keys(reference).length !== 2 ||
+      typeof reference['itemId'] !== 'string' || !ITEM_ID.test(reference['itemId']) ||
+      typeof reference['inputKey'] !== 'string' || reference['inputKey'] === '') ||
+      new Set(continuedFrom.map((reference) => (reference as { inputKey: string }).inputKey)).size !== continuedFrom.length)) {
       return fail('item.invalid', `${where}: card continuation reference is invalid`)
     }
     const controllers = value['controllers']

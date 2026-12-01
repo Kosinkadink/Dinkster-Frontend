@@ -408,7 +408,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     const marker = document.createElement('span')
     marker.className = 'dinkster-canvas-field-baseline'
     label.append(marker)
-    const scale = Math.max(1, placement().scale)
+    const scale = placement().rowScale
     const row = label.parentElement!.getBoundingClientRect()
     const fontSize = Number.parseFloat(getComputedStyle(label).fontSize)
     const baseline = row.top + row.height / 2 + fontSize * canvasPaintTokens.type.capHeight * scale / 2
@@ -436,6 +436,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
       <CanvasRowField
         look={inRow.look}
         rowWidth={placement().rowWidth}
+        rowScale={placement().rowScale}
         label={ed.label}
         value={draft()}
         onInput={(value) => {
@@ -457,7 +458,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         {...(fill() === undefined ? {} : { fill: fill()! })}
         {...(inRow.controllerMode !== undefined ? { mark: <CanvasSeedModeIcon mode={mode()!} /> }
           : automatic !== undefined && emptied() ? { mark: <span>{message('automaticField.auto')}</span> } : {})}
-        zoomed={placement().scale > 1}
+        zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
         {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}

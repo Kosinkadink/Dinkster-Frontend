@@ -1,4 +1,4 @@
-import { For, Show, createSignal, onMount } from 'solid-js'
+import { For, Show, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
 import {
@@ -15,12 +15,14 @@ import {
   ProductNotice,
   ProductPanelMessage,
   ProductPage,
+  ProductPageLoad,
+  PageLoadError,
+  createPageLoad,
   ProductSection,
   ProductSelect,
   ProductShell,
   ProductTextArea,
   ProductTextInput,
-  ProductTextButton,
   ProductToast,
 } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
@@ -82,9 +84,8 @@ const isWsl = (value: string) =>
 
 function Environments() {
   const bridge = window.dinksterProjects
-  const [environments, setEnvironments] = createSignal<
-    readonly DesktopEnvironment[]
-  >([])
+  const page = createPageLoad<readonly DesktopEnvironment[]>()
+  const environments = () => page.value() ?? []
   const [values, setValues] = createSignal({ ...defaults })
   const [assignedGpus, setAssignedGpus] = createSignal<readonly string[]>([])
   const [remote, setRemote] = createSignal({
@@ -92,9 +93,9 @@ function Environments() {
     url: '',
     channel: 'stable',
   })
-  const [busy, setBusy] = createSignal(false)
+  const [operationBusy, setBusy] = createSignal(false)
+  const busy = () => operationBusy() || page.pending()
   const [error, setError] = createSignal<string>()
-  const [loadFailed, setLoadFailed] = createSignal(false)
   const [notification, setNotification] = createSignal<{ message: string }>()
   const [removing, setRemoving] = createSignal<DesktopEnvironment>()
   const [bindingBaseline, setBindingBaseline] = createSignal('')
@@ -200,8 +201,7 @@ function Environments() {
       await action(bridge)
       setError(undefined)
     } catch (cause) {
-      if (action === refresh) setLoadFailed(true)
-      else setError(
+      if (cause !== page.error()) setError(
         cause instanceof Error
           ? cause.message
           : 'The environment operation failed. Review the environment before retrying.',
@@ -210,13 +210,19 @@ function Environments() {
       setBusy(false)
     }
   }
-  const refresh = async (host: EnvironmentBridge) => {
-    setEnvironments((await host.list()).projects)
-    setLoadFailed(false)
+  const readEnvironments = async (host = bridge) => {
+    try {
+      if (!host) throw new Error('Desktop bridge unavailable')
+      return (await host.list()).projects
+    } catch {
+      throw new PageLoadError('Could not load environments')
+    }
   }
-  onMount(() => {
-    void perform(refresh)
-  })
+  const refresh = async (host: EnvironmentBridge) => {
+    await page.load(() => readEnvironments(host))
+    if (page.error()) throw page.error()
+  }
+  void page.load(() => readEnvironments())
 
   const checkSandbox = async (host: EnvironmentBridge) => {
     const check = ++sandboxCheck
@@ -566,8 +572,9 @@ function Environments() {
         title="Environments"
         description="Projects live in the library. Manage the environment they run on here, or connect to a remote engine."
       >
-        <Show when={loadFailed()}><ProductPanelMessage tone="error" message="Could not load environments"
-          action={<ProductTextButton label="Try again" disabled={busy()} onClick={() => void perform(refresh)} />} /></Show>
+        <ProductPageLoad page={page} read={() => readEnvironments()}
+          loadingLabel="Loading environments" arrival="fade">
+        <div class="dinkster-stack">
         <Show when={error()}>
           {(message) => (
             <ProductErrorBanner onDismiss={() => setError(undefined)}>
@@ -578,16 +585,13 @@ function Environments() {
         <Show when={busy()}>
           <ProductLoading label="Waiting for Desktop to finish the environment operation..." />
         </Show>
-        <Show when={!loadFailed()}>
         <ProductSection title="Saved environments">
           <ProductList label="Saved environments">
             <For
               each={environments()}
               fallback={
                 <ProductListRow
-                  title={
-                    busy() ? 'Loading environments...' : 'No environments yet'
-                  }
+                  title="No environments yet"
                 />
               }
             >
@@ -1177,7 +1181,8 @@ function Environments() {
             Save remote binding
           </ProductButton>
         </ProductDisclosure>
-        </Show>
+        </div>
+        </ProductPageLoad>
         <ProductToast
           notification={notification()}
           onDismiss={() => setNotification(undefined)}
