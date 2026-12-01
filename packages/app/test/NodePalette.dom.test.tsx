@@ -107,25 +107,27 @@ describe('NodePalette shared search', () => {
     } finally { view.dispose() }
   })
 
-  it('browses recent entries and categories, then owns keyboard selection without an incidental commit', async () => {
+  it('opens on recent nodes then names, and filters categories without committing a node', async () => {
     const commit = vi.fn()
     const alpha = entry('alpha', 'Alpha', 'Image/Loaders')
     const beta = entry('beta', 'Beta', 'Image/Transforms')
-    const view = mount(() => [alpha, beta], { recent: ['beta'], onCommit: commit })
+    const gamma = entry('gamma', 'Gamma', 'Audio')
+    const view = mount(() => [gamma, beta, alpha], { recent: ['missing', 'beta'], onCommit: commit })
     try {
       await flush()
       expect(document.activeElement).toBe(view.input)
-      expect(rows(view.root).map((row) => row.textContent)).toEqual(['BetaImage / Transforms', 'Image2'])
-      key(view.input, 'ArrowDown')
-      key(view.input, 'Enter')
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:beta', 'entry:alpha', 'entry:gamma'])
+      expect(view.root.textContent).not.toContain('Node categories')
+      button(view.root, 'Category').click()
+      await flush()
+      button(view.root, 'Image (2)').click()
       expect(commit).not.toHaveBeenCalled()
-      expect(button(view.root, 'All categories')).toBeTruthy()
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:beta', 'entry:alpha'])
       key(view.input, 'ArrowDown')
       key(view.input, 'Enter')
       expect(commit).toHaveBeenCalledExactlyOnceWith(alpha)
-      button(view.root, 'All categories').click()
-      expect(rows(view.root).at(-1)?.dataset.key).toBe('category:Image')
+      button(view.root, 'Remove category: Image').click()
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:beta', 'entry:alpha', 'entry:gamma'])
     } finally { view.dispose() }
   })
 
@@ -213,7 +215,7 @@ describe('NodePalette shared search', () => {
       view.search('')
       key(view.input, 'Backspace')
       expect(chips()).toEqual(['Input: IMAGE', 'Output: LATENT'])
-      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:image', 'entry:both'])
+      expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both', 'entry:image'])
       view.search('in:STRING node')
       expect(rows(view.root).map((row) => row.dataset.key)).toEqual(['entry:both'])
       button(view.root, 'Remove Input: IMAGE').click()
@@ -302,6 +304,7 @@ describe('NodePalette shared search', () => {
       fields: [{ text: 'Image blueprint', weight: 3 }] }
     const remote = { ...entry('remote', 'Remote node'), install: { kind: 'host', action: 'node.previewInstall', params: { type: 'remote', backendId: 'b', schemaKey: 'k' } } } as const satisfies PaletteEntry
     const view = mount(() => [image, entry('text', 'Text node', 'Text', 'STRING'), remote, blueprint], {
+      recent: ['image'],
       anchor: { x: 10, y: 10, worldX: 0, worldY: 0, linkDrop: { seeking: 'in', anchorType: { kind: 'concrete', name: 'IMAGE' } } as PaletteAnchor['linkDrop'] & {} },
       onCommit: commit, onRemoveLinkDrop: remove,
     })

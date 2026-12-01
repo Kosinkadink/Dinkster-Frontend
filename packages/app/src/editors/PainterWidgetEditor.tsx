@@ -1,4 +1,5 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
+import { Check, CircleX, Eraser, Images, X } from 'lucide-solid'
 import { defaultRenditionOf, RequestFailure } from '@dinkster/client'
 import { asNodeId, asPortId, buildRerouteIndex, companionSourcesOf, isAssetRefValue, occurrencesForView, portRefKey } from '@dinkster/core'
 import { ProductColorInput } from '@dinkster/ui'
@@ -245,9 +246,9 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       <ProductField controlId="painter-size" label={message('painterWidget.size')} layout="compact">
         <ProductNumberInput id="painter-size" value={size()} min={1} max={512} integer disabled={busy()} onCommit={(raw) => setSize(Math.max(1, Math.min(512, Number(raw) || 1)))} />
       </ProductField>
-      <ProductButton disabled={busy()} aria-pressed={erase()} onClick={() => setErase(!erase())}>{message('painterWidget.erase')}</ProductButton>
-      <ProductButton disabled={busy()} onClick={() => { canvas.getContext('2d')?.clearRect(0, 0, width, height); ready = baseReady; if (baseReady) setError(undefined) }}>{message('painterWidget.clear')}</ProductButton>
-      <ProductButton disabled={busy()} onClick={() => fileInput.click()}>{message('painterWidget.choose')}</ProductButton>
+      <ProductButton icon={Eraser} disabled={busy()} aria-pressed={erase()} onClick={() => setErase(!erase())}>{message('painterWidget.erase')}</ProductButton>
+      <ProductButton icon={CircleX} disabled={busy()} onClick={() => { canvas.getContext('2d')?.clearRect(0, 0, width, height); ready = baseReady; if (baseReady) setError(undefined) }}>{message('painterWidget.clear')}</ProductButton>
+      <ProductButton icon={Images} disabled={busy()} onClick={() => fileInput.click()}>{message('painterWidget.choose')}</ProductButton>
       <ProductFileInput ref={fileInput} accept="image/*" onChange={(event) => {
         const file = event.currentTarget.files?.[0]
         if (file) void pickFile(file)
@@ -265,8 +266,8 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
     <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
     </div>
     <ProductActionFooter>
-      <ProductButton onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <ProductButton variant="primary" disabled={busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
+      <ProductButton icon={X} onClick={props.close}>{message('common.cancel')}</ProductButton>
+      <ProductButton icon={Check} variant="primary" disabled={busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
     </ProductActionFooter>
   </div>
 }

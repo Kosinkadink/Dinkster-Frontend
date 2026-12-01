@@ -2,7 +2,7 @@ import { chromium, expect } from '../packages/e2e/node_modules/@playwright/test/
 import { mkdirSync, writeFileSync } from 'node:fs'
 
 const [url, out, comparison] = process.argv.slice(2)
-if (!url || !out) throw new Error('Usage: node scripts/capture-library-entries-loading.mjs <site-url> <new-output-directory> [baseline|paging]')
+if (!url || !out) throw new Error('Usage: node scripts/capture-library-entries-loading.mjs <site-url> <new-output-directory> [baseline|paging|stable]')
 for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'DINKSTER_HOME', 'XDG_DATA_HOME', 'TMPDIR']) {
   if (!process.env[key]) throw new Error(`${key} must name a lane-local directory`)
 }
@@ -11,10 +11,10 @@ mkdirSync(out)
 const browser = await chromium.launch({ args: ['--disable-gpu'] })
 const results = []
 try {
-  for (const [width, delay] of comparison === 'paging' ? [] : [[1440, 0], [1440, 1000], [700, 1000]]) {
+  for (const [width, delay] of ['paging', 'stable'].includes(comparison) ? [] : [[1440, 0], [1440, 1000], [700, 1000]]) {
     for (const state of ['ready', 'empty', 'failure']) {
       const name = `${width}-${delay}-${state}`
-      const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: width === 700 ? 'reduce' : 'no-preference', recordVideo: { dir: out } })
+      const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: width === 700 ? 'reduce' : 'no-preference', recordVideo: { dir: out, size: { width, height: 1000 } } })
       const page = await context.newPage()
       const errors = []
       page.on('pageerror', error => errors.push(error.message))
@@ -59,7 +59,7 @@ try {
   for (const width of [1440, 700]) {
     for (const [kind, title] of [['projects', 'Projects'], ['workflows', 'Saved workflows'], ['assets', 'Files']]) {
       const name = `${width}-paging-${kind}`
-      const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: width === 700 ? 'reduce' : 'no-preference', recordVideo: { dir: out } })
+      const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: width === 700 ? 'reduce' : 'no-preference', recordVideo: { dir: out, size: { width, height: 1000 } } })
       const page = await context.newPage()
       const errors = []
       page.on('pageerror', error => errors.push(error.message))
@@ -84,14 +84,25 @@ try {
       if (kind !== 'projects') await page.getByRole('button', { name: 'View assets', exact: true }).click()
       const list = page.getByRole('list', { name: title, exact: true })
       await expect(list).toContainText(`First ${kind}`)
-      await list.getByRole('listitem').evaluate(row => { window.retainedRow = row })
+      await list.getByRole('listitem').evaluate(row => {
+        window.retainedRow = row
+        window.rowPositions = []
+        const sample = () => {
+          if (row.isConnected) window.rowPositions.push(row.getBoundingClientRect().y)
+          requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+      })
       await page.getByRole('button', { name: `Show more ${title.toLowerCase()}`, exact: true }).click()
       await page.waitForTimeout(1000)
       if (comparison !== 'baseline') await expect(page.getByRole('status').filter({ hasText: `Loading ${title.toLowerCase()}` })).toHaveCount(0)
       await expect(list).toContainText(`First ${kind}`)
       await page.screenshot({ path: `${out}/${name}-held.png`, fullPage: true })
       await page.evaluate(() => window.releasePage(false))
-      await expect(page.getByRole('alert')).toHaveText(`Could not load ${title.toLowerCase()} Try again`)
+      const noun = kind === 'workflows' ? 'workflows' : title.toLowerCase()
+      await expect(page.getByRole('alert')).toHaveText(comparison === 'baseline'
+        ? `Could not load ${title.toLowerCase()} Try again`
+        : `Could not load more ${noun} Try again`)
       await page.screenshot({ path: `${out}/${name}-failure.png`, fullPage: true })
       await page.waitForTimeout(500)
       await page.getByRole('button', { name: 'Try again', exact: true }).click()
@@ -100,11 +111,13 @@ try {
       expect(await list.getByRole('listitem').first().evaluate(row => row === window.retainedRow)).toBe(true)
       await page.waitForTimeout(500)
       await page.screenshot({ path: `${out}/${name}-settled.png`, fullPage: true })
+      const positions = await page.evaluate(() => window.rowPositions)
+      if (comparison === 'stable') expect([...new Set(positions)]).toHaveLength(1)
       expect(errors).toEqual([])
       const video = page.video()
       await context.close()
       await video.saveAs(`${out}/${name}.webm`)
-      results.push({ name, errors })
+      results.push({ name, errors, firstRowPositions: [...new Set(positions)], sampledFrames: positions.length })
     }
   }
 } finally { await browser.close() }

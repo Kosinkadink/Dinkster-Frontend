@@ -1,4 +1,7 @@
 import { asNodeId, createSignal, diag, isOutsideStep, ruleProblemRefs, t, type Diagnostic, type DocumentSession, type StoredProblemFix, type StoredSaveTargetFix } from '@dinkster/core'
+import Check from 'lucide-solid/icons/check'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
 import type { MountSettings } from '@dinkster/client'
 import type { AppState, Backend, Tab } from './app-state.js'
 
@@ -37,6 +40,10 @@ export function problemFixLabels(fix: ProblemFix, message: typeof t = t): readon
     message('problemFix.storing'), message('problemFix.checkAgain'),
     ...(fix.offered.kind === 'save-targets' ? [message('problems.action.modelStorage')] : [])]
 }
+
+export const problemFixIcon = (fix: ProblemFix) => fix.state === 'stale' ? RotateCw
+  : fix.offered.kind === 'save-targets' && !fix.offered.defaultReady ? FolderOpen
+  : fix.offered.kind === 'rule' ? undefined : Check
 
 export const problemFixKey = (fix: StoredProblemFix): string => JSON.stringify([
   fix.part.graphId, fix.part.instancePath ?? [], fix.part.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey,
