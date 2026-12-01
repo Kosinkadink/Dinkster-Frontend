@@ -11,14 +11,7 @@ for (const [lossCount, mode] of [
   test(`Replace ${mode} previews ${lossCount} losses, keeps compatible wires, cancels unchanged, and undoes once`, async ({ page }) => {
     await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated replacement test' }))
     await page.route('/api/nodes*', (route) =>
-      route.fulfill({
-        json: {
-          schemaVersion: 1,
-          epoch: 1,
-          dinkster: { version: 'replacement-test', schemaWire: 2 },
-          nodes: {},
-        },
-      }),
+      route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'replacement-test', schemaWire: 2 }, nodes: {} } }),
     )
     await mockProjectPacks(page)
     await page.goto('/')
@@ -159,11 +152,7 @@ for (const [lossCount, mode] of [
                         ...Object.fromEntries(
                           extraInputs.map((input) => [
                             input.id,
-                            {
-                              id: input.id,
-                              from: { node: 'source', port: 'image' },
-                              to: { node: 'old', port: input.id },
-                            },
+                            { id: input.id, from: { node: 'source', port: 'image' }, to: { node: 'old', port: input.id } },
                           ]),
                         ),
                         result: {
@@ -177,13 +166,7 @@ for (const [lossCount, mode] of [
                 ...(constructs.length > 0
                   ? {
                       boundary: {
-                        body: [
-                          {
-                            kind: 'input',
-                            id: 'publicImages',
-                            binds: { kind: 'construct', node: 'old', port: 'images' },
-                          },
-                        ],
+                        body: [{ kind: 'input', id: 'publicImages', binds: { kind: 'construct', node: 'old', port: 'images' } }],
                       },
                     }
                   : {}),
@@ -200,12 +183,7 @@ for (const [lossCount, mode] of [
                     ...(lossCount === 1 ? { copy: { position: { x: 800, y: 420 } } } : {}),
                   },
                   ...(lossCount === 1
-                    ? {
-                        reroutes: {
-                          'detail-head': { position: { x: 700, y: 300 } },
-                          'detail-tail': { position: { x: 740, y: 350 } },
-                        },
-                      }
+                    ? { reroutes: { 'detail-head': { position: { x: 700, y: 300 } }, 'detail-tail': { position: { x: 740, y: 350 } } } }
                     : {}),
                 },
               },
@@ -249,11 +227,11 @@ for (const [lossCount, mode] of [
     await open()
     const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
     if (mode === 'unwired') {
-      await expect(page.getByTestId('node-palette').getByRole('button', { name: /^Remove Takes/ })).toHaveCount(0)
-      await expect(page.getByTestId('node-palette').getByRole('button', { name: /^Remove Gives/ })).toHaveCount(0)
+      await expect(page.getByTestId('node-palette').getByRole('button', { name: /^Remove Input:/ })).toHaveCount(0)
+      await expect(page.getByTestId('node-palette').getByRole('button', { name: /^Remove Output:/ })).toHaveCount(0)
     } else {
-      await expect(page.getByTestId('node-palette').getByRole('button', { name: 'Remove Takes IMAGE' })).toBeVisible()
-      await expect(page.getByTestId('node-palette').getByRole('button', { name: 'Remove Gives IMAGE' })).toBeVisible()
+      await expect(page.getByTestId('node-palette').getByRole('button', { name: 'Remove Input: IMAGE' })).toBeVisible()
+      await expect(page.getByTestId('node-palette').getByRole('button', { name: 'Remove Output: IMAGE' })).toBeVisible()
     }
     await capture('replace-presets-dark')
     await page.keyboard.press('Escape')

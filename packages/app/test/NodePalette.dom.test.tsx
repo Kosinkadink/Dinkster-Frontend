@@ -107,8 +107,8 @@ describe('NodePalette shared search', () => {
     const scene = buildScene({ document: loaded.document!, graphId: 'g0', resolve: (type) => schemas.get(type),
       tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => undefined })
     for (const [selection, expected, chips] of [
-      [['a'], ['entry:first'], ['Takes IMAGE', 'Gives LATENT']],
-      [['a', 'b'], ['entry:replacement'], ['Takes IMAGE', 'Takes MASK', 'Gives STRING']],
+      [['a'], ['entry:first'], ['Input: IMAGE', 'Output: LATENT']],
+      [['a', 'b'], ['entry:replacement'], ['Input: IMAGE', 'Input: MASK', 'Output: STRING']],
       [['unwired'], ['entry:first', 'entry:replacement'], []],
     ] as const) {
       const view = mount(() => [first, candidate], { anchor: {

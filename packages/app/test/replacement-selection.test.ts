@@ -1415,6 +1415,178 @@ describe('replace a node or selection', () => {
     },
   )
 
+  it.each(['IMAGE', 'MASK'])(
+    'keeps projected construct member constraints while replacing from the definition, caller=%s',
+    (callerType) => {
+      const variable = { kind: 'variable' as const, templateId: 'T' }
+      const group: BodyRow = {
+        kind: 'group',
+        id: 'images',
+        value: { ...input('image', 'IMAGE'), type: variable },
+        keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 },
+        grows: 'button',
+        minMembers: 0,
+      }
+      const old = schema('old', [group, output('out', 'IMAGE')])
+      const target = schema('target', [
+        { ...group, id: 'pictures' },
+        { ...output('out', 'IMAGE'), type: variable },
+      ])
+      const source = schema('source', [output('value', callerType)])
+      const sink = schema('sink', [input('value', 'IMAGE')])
+      const test = fixture(
+        [old, target, source, sink],
+        { old: 'old', sink: 'sink' },
+        [link('outgoing', 'old', 'out', 'sink', 'value')],
+        {
+          nodes: {
+            old: { id: 'old', type: 'old', values: {}, dynamic: { images: { members: ['image7'], seq: 8 } } },
+            sink: { id: 'sink', type: 'sink', values: {} },
+          },
+          boundary: { body: [{ kind: 'input', id: 'publicImages', binds: { kind: 'construct', node: 'old', port: 'images' } }] },
+        },
+        {
+          root: 'parent',
+          graphs: {
+            parent: {
+              id: 'parent',
+              name: 'Caller',
+              nextOrdinal: 0,
+              nodes: {
+                instance: { id: 'instance', type: '#g0', values: {}, dynamic: { publicImages: { members: ['image8'], seq: 9 } } },
+                source: { id: 'source', type: 'source', values: {} },
+              },
+              links: { incoming: link('incoming', 'source', 'value', 'instance', 'publicImages.image8') },
+              nets: {},
+              reroutes: {},
+            },
+          },
+        },
+      )
+      const plan = test.replace(['old'], target)
+      expect(plan.losses.map((wire) => wire.id)).toEqual(callerType === 'MASK' ? ['outgoing'] : [])
+      expect(plan.rowLosses).toEqual([])
+      expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
+        { kind: 'input', id: 'publicImages', binds: { kind: 'construct', node: 'n100', port: 'pictures' } },
+      ])
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+      expect(test.store.doc.graphs.g0!.links).toEqual(
+        callerType === 'MASK' ? {} : { outgoing: link('outgoing', 'n100', 'out', 'sink', 'value') },
+      )
+      const resolve = (type: string) => [old, target, source, sink].find((item) => item.type === type)
+      const solved = solveOccurrenceTypes(test.store.doc, resolve, 'g0', ['instance' as never])!
+      expect(solved.resolutionOf('n100' as never, 'T')).toEqual({ kind: 'resolved', name: callerType })
+      expect([...solved.linkVerdicts.values()]).not.toContain('mismatch')
+      test.undo()
+    },
+  )
+
+  it.each(['IMAGE', 'MASK'])('checks caller consumers of retained output constructs from the definition, producer=%s', (producerType) => {
+    const variable = { kind: 'variable' as const, templateId: 'T' }
+    const group: BodyRow = {
+      kind: 'group',
+      id: 'images',
+      value: { ...output('image', 'IMAGE'), type: variable },
+      keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 },
+      grows: 'button',
+      minMembers: 0,
+    }
+    const old = schema('old', [input('in', producerType), group])
+    const target = schema('target', [
+      { ...input('in', producerType), type: variable },
+      { ...group, id: 'pictures' },
+    ])
+    const source = schema('source', [output('value', producerType)])
+    const sink = schema('sink', [input('value', 'IMAGE')])
+    const caller = link('outgoing', 'instance', 'publicImages.image8', 'sink', 'value')
+    const test = fixture(
+      [old, target, source, sink],
+      { old: 'old', source: 'source' },
+      [link('incoming', 'source', 'value', 'old', 'in')],
+      {
+        nodes: {
+          old: { id: 'old', type: 'old', values: {}, dynamic: { images: { members: ['image7', 'image8'], seq: 9 } } },
+          source: { id: 'source', type: 'source', values: {} },
+        },
+        boundary: { body: [{ kind: 'output', id: 'publicImages', binds: { kind: 'construct', node: 'old', port: 'images' } }] },
+      },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Caller',
+            nextOrdinal: 0,
+            nodes: {
+              instance: { id: 'instance', type: '#g0', values: {}, dynamic: { publicImages: { members: ['image8'], seq: 9 } } },
+              sink: { id: 'sink', type: 'sink', values: {} },
+            },
+            links: { outgoing: caller },
+            nets: {},
+            reroutes: {},
+          },
+        },
+      },
+    )
+    const plan = test.replace(['old'], target)
+    expect(plan.losses.map((wire) => wire.id)).toEqual(producerType === 'MASK' ? ['incoming'] : [])
+    expect(plan.rowLosses).toEqual([])
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
+      { kind: 'output', id: 'publicImages', binds: { kind: 'construct', node: 'n100', port: 'pictures' } },
+    ])
+    expect(test.store.doc.graphs.g0!.links).toEqual(
+      producerType === 'MASK' ? {} : { incoming: link('incoming', 'source', 'value', 'n100', 'in') },
+    )
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    const resolve = documentResolver(test.store.doc, (type) => [old, target, source, sink].find((item) => item.type === type))
+    const solved = solveGraphTypes(test.store.doc.graphs.parent!, resolve)
+    expect(solved.linkVerdicts.get('outgoing' as never)).toBe('ok')
+    test.undo()
+  })
+
+  it('does not excuse construct member conflicts introduced by combining selected nodes', () => {
+    const group: BodyRow = {
+      kind: 'group',
+      id: 'images',
+      value: { ...input('image', 'IMAGE'), type: { kind: 'variable', templateId: 'T' } },
+      keys: { kind: 'numbered', prefix: 'image', start: 0, pad: 0 },
+      grows: 'button',
+      minMembers: 0,
+    }
+    const old = schema('old', [group])
+    const target = schema('target', [group, { ...group, id: 'other' }])
+    const image = schema('image', [output('out', 'IMAGE')])
+    const mask = schema('mask', [output('out', 'MASK')])
+    const test = fixture(
+      [old, target, image, mask],
+      { a: 'old', b: 'old', image: 'image', mask: 'mask' },
+      [link('image-feed', 'image', 'out', 'a', 'images.image7'), link('mask-feed', 'mask', 'out', 'b', 'images.image7')],
+      {
+        nodes: Object.fromEntries(
+          [
+            ['a', 'old'],
+            ['b', 'old'],
+            ['image', 'image'],
+            ['mask', 'mask'],
+          ].map(([id, type]) => [
+            id!,
+            { id, type, values: {}, ...(type === 'old' ? { dynamic: { images: { members: ['image7'], seq: 8 } } } : {}) },
+          ]),
+        ),
+        boundary: { body: ['a', 'b'].map((node) => ({ kind: 'input', id: node, binds: { kind: 'construct', node, port: 'images' } })) },
+      },
+      { view: { graphs: {} } },
+    )
+    const resolve = (type: string) => [old, target, image, mask].find((item) => item.type === type)
+    expect([...solveGraphTypes(test.document.graphs.g0!, resolve).linkVerdicts.values()]).toEqual(['ok', 'ok'])
+    const plan = test.replace(['a', 'b'], target)
+    expect(plan.losses.map((wire) => wire.id)).toEqual(['mask-feed'])
+    expect(plan.rowLosses).toEqual([])
+    expect(test.store.doc.graphs.g0!.links).toEqual({ 'image-feed': link('image-feed', 'image', 'out', 'n100', 'images.image7') })
+    expect([...solveGraphTypes(test.store.doc.graphs.g0!, resolve).linkVerdicts.values()]).toEqual(['ok'])
+    test.undo()
+  })
+
   it.each([false, true].flatMap((conflict) => [false, true].map((list) => ({ conflict, list }))))(
     'solves replacement MatchType outputs jointly with incoming wires and caller consumers, conflict=$conflict, list=$list',
     ({ conflict, list }) => {
@@ -1989,7 +2161,7 @@ describe('replace a node or selection', () => {
       kind: 'group',
       id: 'images',
       value: input('image', 'IMAGE'),
-      keys: named ? { kind: 'named', names: ['red', 'blue'] } : { kind: 'numbered', prefix: 'image', start: 0, pad: 0 },
+      keys: named ? { kind: 'named', names: ['red', 'blue', 'green'] } : { kind: 'numbered', prefix: 'image', start: 0, pad: 0 },
       grows: 'button',
       minMembers: 0,
     }
@@ -1999,7 +2171,7 @@ describe('replace a node or selection', () => {
     ])
     const target = schema('target', compatible ? [{ ...group, id: 'pictures' }] : [])
     const remote = schema('remote', [output('out', 'IMAGE')])
-    const caller = link('caller', 'source', 'out', 'instance', named ? 'publicImages.blue' : 'publicImages.image7')
+    const caller = link('caller', 'source', 'out', 'instance', named ? 'publicImages.green' : 'publicImages.image7')
     const test = fixture(
       [old, nested, target, remote],
       { primary: 'old', secondary: 'old' },
@@ -2046,8 +2218,8 @@ describe('replace a node or selection', () => {
               instance: {
                 id: 'instance',
                 type: '#g0',
-                values: named ? { 'publicImages.blue': 'saved caller value' } : {},
-                ...(named ? { dynamic: { publicImages: { members: ['blue'], seq: 0 } } } : {}),
+                values: named ? { 'publicImages.green': 'saved caller value' } : {},
+                dynamic: { publicImages: { members: [named ? 'green' : 'image7'], seq: 8 } },
               },
               source: { id: 'source', type: 'remote', values: {} },
             },

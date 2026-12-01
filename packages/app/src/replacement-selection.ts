@@ -653,7 +653,25 @@ export function replacementSlotMappings(
         )
       )
     })
-  const wires = replacementBoundaryWires(scene.links, selection).filter((wire) => !belongsToLostRow(wire, constructLosses))
+  const wires = replacementBoundaryWires(scene.links, selection).filter((wire) => {
+    if (belongsToLostRow(wire, constructLosses)) return false
+    if (wire.boundary !== true) return true
+    const boundary = wire.from.kind === 'boundary' ? wire.from : wire.to.kind === 'boundary' ? wire.to : undefined
+    const local = wire.from.kind === 'boundary' ? wire.to : wire.from
+    // A whole-construct noodle is rebound by the construct mapping, not a
+    // scalar pin assignment. Its concrete member wires still match below.
+    return (
+      boundary === undefined ||
+      local.kind !== 'port' ||
+      !boundaryItems(graph.boundary, boundary.side).some(
+        (item) =>
+          item.id === boundary.item &&
+          [item.binds, ...(item.alsoBinds ?? [])].some(
+            (binding) => binding.kind === 'construct' && binding.node === local.node && binding.port === local.port,
+          ),
+      )
+    )
+  })
   const adjacent = new Map<string, Set<string>>()
   const connect = (a: string, b: string) => {
     adjacent.set(a, (adjacent.get(a) ?? new Set()).add(b))
@@ -709,13 +727,33 @@ export function replacementSlotMappings(
   )
   const needsSolving =
     occurrenceInputTargets.length > 0 || [...occurrenceOutputs.values()].some((outputs) => outputs.length > 0) || typeDependent
-  const trialGraph = (proposed: readonly ReplacementSlotMapping[], trialDynamic = dynamic, source = graph): GraphDef => {
+  const mappedEndpoint = (
+    end: PortRef,
+    direction: 'input' | 'output',
+    proposed: readonly ReplacementSlotMapping[],
+    includeConstructs = true,
+  ): PortRef | undefined => {
+    if (!selection.has(end.node)) return end
+    const match = proposed.find((item) => item.direction === direction && item.node === end.node && item.port === end.port)
+    const construct =
+      match === undefined && includeConstructs
+        ? constructs.find(
+            (item) =>
+              item.side === (direction === 'input' ? 'inputs' : 'outputs') &&
+              item.node === end.node &&
+              end.port.startsWith(`${item.port}.`),
+          )
+        : undefined
+    const target = match?.target ?? (construct === undefined ? undefined : construct.target + end.port.slice(construct.port.length))
+    return target === undefined ? undefined : { node: asNodeId([...selection][0]!), port: asPortId(target) }
+  }
+  const trialGraph = (
+    proposed: readonly ReplacementSlotMapping[],
+    trialDynamic = dynamic,
+    source = graph,
+    includeConstructs = true,
+  ): GraphDef => {
     const nodeId = asNodeId([...selection][0]!)
-    const endpoint = (end: PortRef, direction: 'input' | 'output'): PortRef | undefined => {
-      if (!selection.has(end.node)) return end
-      const match = proposed.find((item) => item.direction === direction && item.node === end.node && item.port === end.port)
-      return match === undefined ? undefined : { node: nodeId, port: asPortId(match.target) }
-    }
     return {
       ...source,
       nodes: {
@@ -735,20 +773,20 @@ export function replacementSlotMappings(
           if (!affected.has('node' in wire.from ? wire.from.node : `@${wire.from.reroute}`)) return []
           if ('node' in wire.from && 'node' in wire.to && selection.has(wire.from.node) && selection.has(wire.to.node)) return []
           const from = isPortEndpoint(wire.from)
-            ? endpoint(wire.from, 'output')
+            ? mappedEndpoint(wire.from, 'output', proposed, false)
             : isWidgetTapRef(wire.from) && selection.has(wire.from.node)
-              ? endpoint({ node: wire.from.node, port: wire.from.tap }, 'output')
+              ? mappedEndpoint({ node: wire.from.node, port: wire.from.tap }, 'output', proposed, false)
               : wire.from
-          const to = isPortEndpoint(wire.to) ? endpoint(wire.to, 'input') : wire.to
+          const to = isPortEndpoint(wire.to) ? mappedEndpoint(wire.to, 'input', proposed, false) : wire.to
           return from === undefined || to === undefined ? [] : [[id, { ...wire, from, to }]]
         }),
         ...Object.entries(callerContexts.get(source)?.links ?? {}),
         ...(occurrenceOutputs.get(source) ?? []).flatMap(({ from, to, id }) => {
           if (!affected.has(from.node)) return []
           const mapped = isPortEndpoint(from)
-            ? endpoint(from, 'output')
+            ? mappedEndpoint(from, 'output', proposed, includeConstructs)
             : selection.has(from.node)
-              ? endpoint({ node: from.node, port: from.tap }, 'output')
+              ? mappedEndpoint({ node: from.node, port: from.tap }, 'output', proposed, includeConstructs)
               : from
           return mapped === undefined ? [] : [[id, { id, from: mapped, to }]]
         }),
@@ -758,10 +796,10 @@ export function replacementSlotMappings(
         ...Object.fromEntries(
           Object.entries(source.nets).flatMap(([id, net]) => {
             if (!affected.has(net.source.node)) return []
-            const source = endpoint(net.source, 'output')
+            const source = mappedEndpoint(net.source, 'output', proposed, false)
             if (source === undefined) return []
             const sinks = net.sinks.flatMap((sink) => {
-              const to = endpoint(sink, 'input')
+              const to = mappedEndpoint(sink, 'input', proposed, false)
               return to === undefined ? [] : [to]
             })
             return [[id, { ...net, source, sinks }]]
@@ -777,7 +815,9 @@ export function replacementSlotMappings(
   )
   const baselines = needsSolving
     ? [graph, ...occurrenceGraphs].map((source) => {
-        const baselineGraph = trialGraph([], dynamic, source)
+        // Replacement-retained construct deliveries can introduce conflicts;
+        // they must not become pre-existing mismatch exemptions.
+        const baselineGraph = trialGraph([], dynamic, source, false)
         const sourceDocument = { ...document, graphs: { ...document.graphs, [source.id]: source } }
         return {
           source,
@@ -884,11 +924,8 @@ export function replacementSlotMappings(
       }
       const projectedInputs = (occurrenceInputs.get(source) ?? []).flatMap((constraint) => {
         if (!affected.has(constraint.to.node)) return []
-        if (!selection.has(constraint.to.node)) return [constraint]
-        const mapping = proposed.find(
-          (item) => item.direction === 'input' && item.node === constraint.to.node && item.port === constraint.to.port,
-        )
-        return mapping === undefined ? [] : [{ ...constraint, to: { node: asNodeId([...selection][0]!), port: asPortId(mapping.target) } }]
+        const to = mappedEndpoint(constraint.to, 'input', proposed)
+        return to === undefined ? [] : [{ ...constraint, to }]
       })
       const baseConnectivity = buildGraphConnectivity(trial)
       if (
@@ -1275,7 +1312,10 @@ export function replacementSlotMappings(
           !mappings.some((mapping) => mapping.direction === 'input' && mapping.node === target.node && mapping.port === target.port) &&
           !boundaryItems(graph.boundary, 'inputs').some((item) =>
             [item.binds, ...(item.alsoBinds ?? [])].some(
-              (binding) => binding.kind === 'port' && binding.node === target.node && binding.port === target.port,
+              (binding) =>
+                (binding.kind === 'port' || binding.kind === 'construct') &&
+                binding.node === target.node &&
+                (binding.port === target.port || (binding.kind === 'construct' && target.port.startsWith(`${binding.port}.`))),
             ),
           ),
       ),
@@ -1393,6 +1433,21 @@ export function replacementSelectionInvocation(
         params: { graphId, side: 'inputs', itemId: item.id, node: binding.node, port: binding.port },
       })
     }
+  }
+  for (const row of plan.rowLosses.filter((row) => row.side === 'outputs')) {
+    const item = boundaryItems(graph.boundary, 'outputs').find((item) => item.id === row.itemId)!
+    const binding = item.binds
+    if (binding.kind !== 'port' && binding.kind !== 'construct' && binding.kind !== 'widgetTap') continue
+    invocations.push({
+      command: 'boundary.unbind',
+      params: {
+        graphId,
+        side: 'outputs',
+        itemId: item.id,
+        node: binding.node,
+        ...(binding.kind === 'widgetTap' ? { tap: binding.tap } : { port: binding.port }),
+      },
+    })
   }
   invocations.push({
     command: 'node.remove',
