@@ -512,7 +512,10 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
     .find(node => node.source?.nodeId === 'nested' && node.source.instancePath[0] === 'first')!.id)
   await select([nestedId])
   await page.keyboard.press('Escape')
+  await page.getByTestId('graph-canvas').click({ position: { x: 1500, y: 700 } })
   await page.screenshot({ path: test.info().outputPath('nested-frame-before-flatten.png'), animations: 'disabled' })
+  await select([nestedId])
+  await page.keyboard.press('Escape')
   await page.keyboard.press('Control+Shift+F')
   await expect.poll(async () => (await activeDoc(page)).graphs.body!.nodes.nested).toBeUndefined()
   const nestedFlattened = await activeDoc(page)
@@ -528,6 +531,7 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
     return { groups: scene.groups.map(({ x, y, width, height }) => ({ x, y, width, height })),
       reroutes: scene.reroutes.map(({ x, y }) => ({ x, y })) }
   })).toEqual(bodyMarksBefore)
+  await page.getByTestId('graph-canvas').click({ position: { x: 1500, y: 700 } })
   await page.screenshot({ path: test.info().outputPath('nested-frame-flattened.png'), animations: 'disabled' })
   await page.keyboard.press('Control+z')
   const nestedUndone = await activeDoc(page)
