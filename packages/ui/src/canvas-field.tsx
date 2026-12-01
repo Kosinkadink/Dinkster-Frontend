@@ -508,6 +508,8 @@ export function CanvasRowField(
     /** Use a one-row textarea to retain and navigate stored line breaks. */
     textareaRef?: (element: HTMLTextAreaElement) => void
     inputLabel: string
+    inputInvalid?: boolean | undefined
+    inputDescribedBy?: string | undefined
     placeholder?: string
     /** A number gets the minus and plus steppers. */
     onStep?: (direction: -1 | 1, fast: boolean) => void
@@ -526,6 +528,8 @@ export function CanvasRowField(
       type="text"
       value={props.value}
       aria-label={props.inputLabel}
+      aria-invalid={props.inputInvalid || undefined}
+      aria-describedby={props.inputDescribedBy}
       placeholder={props.placeholder}
       autocomplete="off"
       spellcheck={false}
@@ -706,7 +710,7 @@ export function CanvasClosedRow(props: {
     <Show when={props.onStep} fallback={
       <button type="button" class="dinkster-canvas-field-row dinkster-canvas-closed-row" data-steppers="false"
         {...(props.choice === true ? { 'aria-haspopup': 'listbox' as const } : {})} onClick={() => props.onOpen()}>
-        <span class="dinkster-canvas-field-label">{props.label}</span>
+        <span class="dinkster-canvas-field-label" data-tooltip-label={props.label} data-tooltip-visible-label>{props.label}</span>
         <span class="dinkster-canvas-closed-row-value">{props.value}</span>
         <Show when={props.choice === true}>
           <span class="dinkster-canvas-closed-row-chevron"><StepGlyph path={CHEVRON_PATH} /></span>
@@ -736,7 +740,7 @@ export function CanvasClosedRow(props: {
             drag = undefined
             if (!moved) props.onOpen()
           }}>
-          <span class="dinkster-canvas-field-label">{props.label}</span>
+          <span class="dinkster-canvas-field-label" data-tooltip-label={props.label} data-tooltip-visible-label>{props.label}</span>
           <span class="dinkster-canvas-closed-row-value">{props.value}</span>
         </button>
         {stepper(1)}

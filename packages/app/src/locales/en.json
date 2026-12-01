@@ -1677,7 +1677,7 @@
   "resources.nextStart": "Applies the next time the engine starts.",
   "resources.otherLimits": "Other limits",
   "resources.disk": "Disk",
-  "resources.invalidBudget": "Enter a size or an expression.",
+  "resources.invalidBudget": "Enter a size in B, KB, MB, GB or TB.",
   "resources.memoryLimit": "Memory limit",
   "resources.automatic": "Automatic",
   "resources.cardLimit": "Memory limit, {name}",

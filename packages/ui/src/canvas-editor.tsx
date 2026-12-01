@@ -10,7 +10,7 @@ import Trash2 from 'lucide-solid/icons/trash-2'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { CanvasClosedRow, CanvasRowField, CanvasSideLink, CanvasSidePart } from './canvas-field.js'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
-import { ProductButton, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
+import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
 import { ProductProgress } from './messages.js'
 import { useFieldFocus } from './field-focus.js'
 import { useProductStrings } from './strings.js'
@@ -430,17 +430,29 @@ export function CanvasEditorNumber(props: {
   format?: (value: number | undefined, editing: boolean) => string
   parse?: (text: string) => number | undefined
   draggable?: boolean
+  invalidMessage?: string
   onChange?: (value: number) => void
 }) {
   const [open, setOpen] = createSignal(false)
   const [text, setText] = createSignal('')
   const [width, setWidth] = createSignal(0)
+  const [invalid, setInvalid] = createSignal(false)
+  const errorId = createUniqueId()
+  const error = () => invalid() ? props.invalidMessage : undefined
   let slot!: HTMLDivElement
   const format = (value: number | undefined, editing = false) => props.format ? props.format(value, editing) : value === undefined ? '' : value.toFixed(props.precision ?? 0)
   const parse = (text: string) => props.parse ? props.parse(text) : Number(text)
   const clamp = (value: number) => Math.min(props.max ?? Infinity, Math.max(props.min ?? -Infinity, value))
   const store = (value: number) => {
     if (Number.isFinite(value)) props.onChange?.(clamp(value))
+  }
+  const finish = () => {
+    if (text() === format(props.value, true)) { setOpen(false); return }
+    const value = parse(text())
+    if (value === undefined || !Number.isFinite(value)) { setInvalid(true); return }
+    setInvalid(false)
+    store(value)
+    setOpen(false)
   }
   const stepped = (from: number, direction: -1 | 1, fast: boolean) =>
     clamp(from + direction * (props.step ?? 1) * (fast ? 10 : 1))
@@ -462,9 +474,7 @@ export function CanvasEditorNumber(props: {
     <div class="dinkster-canvas-editor-field-slot" ref={slot}
       onFocusOut={(event) => {
         if (open() && !slot.contains(event.relatedTarget as Node | null)) {
-          const value = parse(text())
-          if (value !== undefined) store(value)
-          setOpen(false)
+          finish()
         }
       }}>
       <CanvasClosedRow label={props.label} value={format(props.value)} onOpen={begin} onStep={step}
@@ -477,15 +487,16 @@ export function CanvasEditorNumber(props: {
           label={props.label}
           value={text()}
           inputLabel={props.label}
-          onInput={setText}
+          inputInvalid={!!error()}
+          inputDescribedBy={error() ? errorId : undefined}
+          onInput={(text) => { setText(text); setInvalid(false) }}
           onStep={stepText}
           inputRef={(element) => queueMicrotask(() => { element.focus(); element.select() })}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
-              const value = parse(text())
-              if (value !== undefined) { store(value); setOpen(false) }
+              finish()
             }
-            else if (event.key === 'Escape') setOpen(false)
+            else if (event.key === 'Escape') { setInvalid(false); setOpen(false) }
             else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
               event.preventDefault()
               stepText(event.key === 'ArrowUp' ? 1 : -1, event.shiftKey)
@@ -493,6 +504,7 @@ export function CanvasEditorNumber(props: {
           }}
         />
       </Show>
+      <Show when={error()}><ProductFieldError id={errorId}>{error()}</ProductFieldError></Show>
     </div>
   )
 }

@@ -1703,7 +1703,7 @@
   "resources.limits": "限制",
   "resources.otherLimits": "其他限制",
   "resources.disk": "磁盘",
-  "resources.invalidBudget": "请输入大小或表达式。",
+  "resources.invalidBudget": "请输入以 B、KB、MB、GB 或 TB 为单位的大小。",
   "resources.memoryLimit": "显存限制",
   "resources.automatic": "自动",
   "resources.cardLimit": "显存限制，{name}",
