@@ -1054,6 +1054,39 @@ describe('buildScene', () => {
     }
   })
 
+  it('keeps a wireless carried input on its frame wall but hides unrelated wireless inputs', () => {
+    const type = { kind: 'concrete', name: 'INT' } as const
+    const schema: NodeSchema = { type: 'Work', displayName: 'Work', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'first', type, optional: false },
+        { kind: 'input', id: 'other', type, optional: false },
+        { kind: 'output', id: 'next', type },
+      ] }
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'wireless-carry', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        loop: { id: 'loop', type: '#body', values: { $times: 3, first: 1, other: 7 }, region: {
+          kind: 'repeat', countPort: '$times', statePorts: ['first'], outputRoles: { next: { kind: 'state', statePort: 'first' } },
+        } },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+        nodes: { work: { id: 'work', type: 'Work', values: {} } }, boundary: { body: [
+          { kind: 'input', id: 'first', displayName: 'Starting value', promoted: true, wireHidden: true,
+            binds: { kind: 'port', node: 'work', port: 'first' } },
+          { kind: 'input', id: 'other', promoted: true, wireHidden: true, binds: { kind: 'port', node: 'work', port: 'other' } },
+          { kind: 'output', id: 'next', binds: { kind: 'port', node: 'work', port: 'next' } },
+        ] } },
+    }, view: { graphs: { root: { nodes: { loop: { position: { x: 0, y: 0 }, frame: { open: true } } } } } } }).document!
+    const stored = JSON.stringify(document)
+    const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema),
+      tokens: defaultTokens, measure, widgetMeasure })
+    const frame = scene.nodes.find((node) => node.id === 'loop')!
+    expect(frame.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'first')).toMatchObject({
+      label: 'Starting value', x: 0, innerX: canvasPaintTokens.region.wallWidth,
+    })
+    expect(frame.layout.pins.some((pin) => pin.direction === 'in' && pin.portId === 'other')).toBe(false)
+    expect(JSON.stringify(document)).toBe(stored)
+  })
+
   it('inner subgraph definitions render standalone by graph id', () => {
     const scene = sceneOf('exec-subgraph', 'g1')
     expect(scene.nodes.map((n) => n.id)).toEqual(['n0'])

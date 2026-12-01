@@ -2568,8 +2568,10 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       if (link.from.kind === 'boundary') pinY.set(`in:${link.from.item}`, link.y2 + offsetY - node.y)
       if (link.to.kind === 'boundary') pinY.set(`out:${link.to.item}`, link.y1 + offsetY - node.y)
     }
+    const carriedInputs = new Set(node.node.region?.kind === 'repeat'
+      ? node.node.region.statePorts ?? [] : [])
     const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')
-      .filter((item) => item.wireHidden === true && !scene.links.some((link) =>
+      .filter((item) => item.wireHidden === true && !carriedInputs.has(item.id) && !scene.links.some((link) =>
         link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
       .map((item) => item.id as string))
     const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
