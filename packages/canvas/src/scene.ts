@@ -33,6 +33,7 @@ import {
   formatReadOnlyValue,
   type ElaborateOptions,
   hasPreviewSurface,
+  innerConstructAddress,
   inputsOf,
   isOccurrenceKeyWithin,
   isPortEndpoint,
@@ -42,6 +43,7 @@ import {
   netSinkKey,
   netViewPositions,
   occurrenceDynamicView,
+  outerConstructAddress,
   portAddressKey,
   portRefKey,
   projectedParentTypes,
@@ -70,6 +72,8 @@ import {
   type GraphDefId,
   type Json,
   type LinkEndpoint,
+  type LookupCallSpec,
+  type MaterializeFrame,
   type NodeData,
   type NodeProgress,
   type NodeSchema,
@@ -90,6 +94,7 @@ import {
   REGION_INDEX_SLOT,
   TITLE_START,
   layoutNode,
+  memberSpans,
   type BoundarySlotInfo,
   type LayoutRow,
   type NodeLayout,
@@ -331,6 +336,7 @@ export interface SceneBoundaryNode {
    */
   readonly fields?: {
     readonly node: NodeData
+    readonly elaborated?: ElaboratedInterface
     /** Rows wired outside the subgraph: dimmed and not editable, with the arriving value when the document fixes it. */
     readonly wired: Readonly<Record<string, { readonly value?: Json }>>
     /** Boundary item id -> value key of its first row, the one its pin and wire belong to. */
@@ -341,7 +347,8 @@ export interface SceneBoundaryNode {
 /** The Inputs panel as a node face, so its field rows hit, paint and edit as a node's do. */
 export function boundaryFieldNode(bnode: SceneBoundaryNode): SceneNode | undefined {
   if (bnode.fields === undefined) return undefined
-  return { id: boundarySceneId(bnode.side), x: bnode.x, y: bnode.y, layout: bnode.layout, node: bnode.fields.node, isSubgraph: true }
+  return { id: boundarySceneId(bnode.side), x: bnode.x, y: bnode.y, layout: bnode.layout, node: bnode.fields.node,
+    ...(bnode.fields.elaborated === undefined ? {} : { elaborated: bnode.fields.elaborated }), isSubgraph: true }
 }
 
 /**
@@ -432,6 +439,8 @@ export interface SceneLink {
    * commands, never link commands, so these are not link hit targets.
    */
   readonly boundary?: true
+  /** Concrete target input -> Inputs panel row for this construct binding. */
+  readonly boundaryFields?: Readonly<Record<string, string>>
   /** Effective owner identity used by drilled occurrence gestures. */
   readonly effectiveIdentity?: EffectiveLinkIdentity
   /** Every delivery represented by a coincident projected boundary alias. */
@@ -810,11 +819,15 @@ export function updateSceneNodeValues(
           typeof node.values[key] !== 'number' || !Number.isFinite(node.values[key]) ||
           (old.values[key] !== undefined && (typeof old.values[key] !== 'number' || !Number.isFinite(old.values[key])))) return undefined
     }
-    if (!structuralEqual(existing.elaborated, elaborateInterface(schema, node, EMPTY_CONNECTIVITY, {
+    const elaborated = elaborateInterface(schema, node, EMPTY_CONNECTIVITY, {
       ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
-    }))) return undefined
+    })
+    if (existing.elaborated === undefined) return undefined
+    const { formulaValues: _beforeValues, ...beforeInterface } = existing.elaborated
+    const { formulaValues: _afterValues, ...afterInterface } = elaborated
+    if (!structuralEqual(beforeInterface, afterInterface)) return undefined
     changed = true
-    nodes.push({ ...existing, node })
+    nodes.push({ ...existing, node, elaborated })
   }
   return changed ? { ...scene, nodes } : scene
 }
@@ -1752,7 +1765,9 @@ export function buildScene(input: BuildSceneInput): Scene {
     }
     const outsideRows = new Map<string, Extract<LayoutRow, { kind: 'widget' }>[]>()
     const outsideSpaces = new Map<string, NonNullable<BoundarySlotInfo['editorSpaces']>>()
+    const outsideTrees = new Map<string, NodeLayout>()
     const panelView = graphView?.inputsPanel
+    let fieldElaborated: ElaboratedInterface | undefined
     if (derived !== undefined && fieldOwners.size > 0) {
       // A nested promotion can own its value and chosen view farther out
       // than the immediately entered node.
@@ -1769,7 +1784,13 @@ export function buildScene(input: BuildSceneInput): Scene {
       const fieldSchema = (ownerNode !== undefined && ownerGraph !== undefined
         ? resolveNode(ownerGraph.id, ownerNode, input.occurrence!.owner.instancePath)
         : resolveNode(def.id, fieldNode)) ?? derived
+      const ownerDynamic = ownerNode === undefined ? undefined
+        : occurrenceDynamicView(input.document, input.resolve, input.occurrence!.owner.instancePath).dynamic.get(ownerNode.id) ?? ownerNode.dynamic
+      const flatSchema = { ...fieldSchema, body: inputsOf(fieldSchema).filter((item) => fieldOwners.has(item.id)) }
+      fieldElaborated = elaborateShown(flatSchema, { ...fieldNode, ...(ownerDynamic !== undefined ? { dynamic: ownerDynamic } : {}) },
+        EMPTY_CONNECTIVITY, fieldNode.id, undefined, fieldRepresentations, false)
       const outside = layoutNode(fieldSchema, fieldNode, input.tokens, measure, input.widgetMeasure, {
+        elaborated: fieldElaborated,
         ...(input.seedControllerEnabled !== undefined ? { seedControllerEnabled: input.seedControllerEnabled } : {}),
         widgetRepresentations: fieldRepresentations,
         ...(ownerView?.textLines !== undefined ? { textBoxLines: ownerView.textLines } : {}),
@@ -1797,15 +1818,209 @@ export function buildScene(input: BuildSceneInput): Scene {
           construct: row.recordSelection?.inputId ?? row.valueKey, valueKey: owner.valueKey,
         } }])
       }
+      // Whole constructs below use their inner occurrence's elaboration,
+      // not this flat field node's definition-default dynamic state.
+      fieldElaborated = { ...fieldElaborated,
+        items: elabInputsOf(fieldElaborated).filter((item) => outsideRows.has(item.spec.id)),
+      }
+    }
+    for (const item of boundaryItems(def.boundary, 'inputs')) {
+      const binding = item.binds
+      if (binding.kind !== 'construct') continue
+      const inner = nodes.find((candidate) => candidate.id === binding.node)
+      if (inner === undefined) continue
+      const under = (key: string): boolean => key === binding.port || key.startsWith(`${binding.port}.`)
+      const panelKey = (key: string): string => `${item.id}${key.slice(binding.port.length)}`
+      const rekey = (key: string, from: string, to: string): string => {
+        const prefix = key.match(/^(group|member|option):/)?.[0] ?? ''
+        const address = key.slice(prefix.length)
+        return address === from || address.startsWith(`${from}.`)
+          ? `${prefix}${to}${address.slice(from.length)}` : key
+      }
+      const schema = resolveNode(def.id, inner.node, sourcePath)
+      if (schema === undefined) continue
+      const innerView = viewNodes[inner.id]
+      const source = layoutNode(schema, inner.node, input.tokens, measure, input.widgetMeasure, {
+        ...(inner.elaborated !== undefined ? { elaborated: inner.elaborated } : {}),
+        fieldStatus: Object.fromEntries(Object.entries(input.fieldStatus?.[boundarySceneId('inputs')] ?? {})
+          .filter(([key]) => key === item.id || key.startsWith(`${item.id}.`))
+          .map(([key, height]) => [rekey(key, item.id, binding.port), height])),
+        ...(innerView?.views !== undefined ? { widgetRepresentations: innerView.views } : {}),
+        ...(innerView?.textLines !== undefined ? { textBoxLines: innerView.textLines } : {}),
+        sectionOverrides: Object.fromEntries(Object.entries(panelView?.sections ?? {}).map(([key, state]) => [
+          rekey(key, item.id, binding.port), state.collapsed,
+        ])),
+        editorsStartFolded: true,
+        editorUnfolded: Object.fromEntries(Object.entries(panelView?.editors ?? {}).map(([key, state]) => [
+          rekey(key, item.id, binding.port), state.unfolded,
+        ])),
+      })
+      const belongs = (row: LayoutRow): boolean => {
+        switch (row.kind) {
+          case 'widget': case 'editorSpace': return under(row.inputId)
+          case 'fieldStatus': return under(row.valueKey)
+          case 'section': return under(row.sectionId.replace(/^(group|member|option):/, ''))
+          case 'growth': case 'member': return under(row.construct)
+          case 'ports': return under(row.input?.portId ?? '') || under(row.output?.portId ?? '')
+          case 'note': return under(row.noteId)
+          case 'button': return under(row.buttonId)
+          case 'fallback': return false
+        }
+      }
+      const first = source.rows.findIndex(belongs)
+      const last = source.rows.reduce((found, row, index) => belongs(row) ? index : found, -1)
+      const structural = Object.entries(inner.elaborated?.rowLookupDependencies ?? {})
+        .flatMap(([key, sites]) => under(key) ? sites.map((site) => ({ ...site, call: {
+          ...site.call, nodeType: site.call.nodeType ?? inner.node.type,
+        } })) : [])
+      if (structural.length > 0) {
+        const retained: ElaboratedInterface = fieldElaborated ?? { items: [], formulaValues: {}, submissionValues: [], constructs: [], groups: [], diagnostics: [] }
+        fieldElaborated = { ...retained, lookupDependencies: [...(retained.lookupDependencies ?? []), ...structural] }
+      }
+      if (first < 0) continue
+      const owners = input.occurrenceView?.valueOwners?.get(inner.id)
+      const ownerOf = (key: string) => {
+        const exact = owners?.get(key)
+        if (exact !== undefined) return exact
+        const path = input.occurrence === undefined ? [] : [...input.occurrence.owner.instancePath, input.occurrence.owner.node]
+        let graph = input.document.graphs[input.document.root]!
+        const ancestors = path.flatMap((id) => {
+          const node = graph.nodes[id]
+          const child = node?.type.startsWith('#') ? input.document.graphs[node.type.slice(1)] : undefined
+          if (node === undefined || child === undefined) return []
+          const step = { graph, node, child }
+          graph = child
+          return [step]
+        })
+        let owner = { graphId: def.id, nodeId: inner.id, valueKey: key }
+        // Offered members do not yet have a projected value owner. Resolve
+        // their stable keys through the same crossing map as stored members.
+        for (const step of ancestors.reverse()) {
+          const exposure = boundaryItems(step.child.boundary, 'inputs').flatMap((candidate) =>
+            [candidate.binds, ...(candidate.alsoBinds ?? [])].flatMap((binding) =>
+              binding.kind === 'construct' && binding.node === owner.nodeId &&
+              (owner.valueKey === binding.port || owner.valueKey.startsWith(`${binding.port}.`))
+                ? [{ item: candidate, binding }] : []))[0]
+          if (exposure === undefined) break
+          const mapped = outerConstructAddress(step.child, exposure.binding, exposure.item.id, owner.valueKey,
+            (node) => resolveNode(step.child.id, node))
+          if (mapped === undefined) break
+          owner = { graphId: step.graph.id, nodeId: step.node.id, valueKey: mapped }
+        }
+        return owner
+      }
+      const ownedFrames = (frames: readonly MaterializeFrame[]): readonly MaterializeFrame[] => frames.map((frame) => {
+        const target = ownerOf(frame.construct)
+        return { ...frame, construct: target.valueKey, members: frame.members.map((member) => {
+          const key = ownerOf(`${frame.construct}.${member}`).valueKey
+          return key.slice(target.valueKey.length + 1)
+        }) }
+      })
+      const boxes = (source.boxes ?? []).filter((box) => box.first >= first && box.last <= last)
+      const top = Math.min(source.rows[first]!.y, ...boxes.map((box) => box.y))
+      const bottom = Math.max(...source.rows.slice(first, last + 1).map((row) => row.y + row.height), ...boxes.map((box) => box.y + box.height))
+      const rows = source.rows.slice(first, last + 1).map((row): LayoutRow => {
+        const grip = 'reorder' in row ? row.reorder : undefined
+        const gripOwner = grip === undefined ? undefined : ownerOf(grip.construct)
+        const memberOwner = grip === undefined ? undefined : ownerOf(`${grip.construct}.${grip.member}`)
+        const reorder = grip === undefined ? {} : memberOwner?.nodeId === gripOwner?.nodeId && memberOwner?.graphId === gripOwner?.graphId
+          ? { reorder: { ...grip, owner: { graphId: gripOwner!.graphId, nodeId: gripOwner!.nodeId, construct: gripOwner!.valueKey },
+            ownerMember: memberOwner!.valueKey.slice(gripOwner!.valueKey.length + 1),
+            ownerOffset: memberSpans(source, grip.construct).filter((span) => {
+              const owner = ownerOf(`${grip.construct}.${span.member}`)
+              return owner.nodeId !== gripOwner!.nodeId || owner.graphId !== gripOwner!.graphId
+            }).length,
+          } } : { reorder: { ...grip, alone: true as const } }
+        const moved = { ...row, ...reorder, y: row.y - top, ...('top' in row ? { top: row.top - top } : {}) }
+        if (row.kind === 'widget') {
+          const owner = ownerOf(row.valueKey)
+          const key = panelKey(row.valueKey)
+          if (Object.hasOwn(inner.node.values, row.valueKey)) fieldValues[key] = inner.node.values[row.valueKey]!
+          if (inner.node.controllers?.[row.valueKey] !== undefined) fieldControllers[key] = inner.node.controllers[row.valueKey]!
+          return { ...row, ...reorder, y: row.y - top, inputId: panelKey(row.inputId), valueKey: key,
+            familyOwner: { graphId: owner.graphId, nodeId: owner.nodeId, construct: row.valueKey, valueKey: owner.valueKey },
+            ...(row.materialize === undefined ? {} : { materialize: ownedFrames(row.materialize) }),
+            ...(row.optionsTarget === undefined ? {} : { optionsTarget: {
+              ...row.optionsTarget, construct: ownerOf(row.optionsTarget.construct).valueKey,
+              owner: { graphId: owner.graphId, nodeId: owner.nodeId, construct: ownerOf(row.optionsTarget.construct).valueKey },
+              ...(row.optionsTarget.materialize === undefined ? {} : { materialize: ownedFrames(row.optionsTarget.materialize) }),
+            } }),
+          }
+        }
+        if (row.kind === 'growth') {
+          const owner = ownerOf(row.construct)
+          return { ...row, y: row.y - top, editOwner: { graphId: owner.graphId, nodeId: owner.nodeId, construct: owner.valueKey },
+            frames: ownedFrames(row.frames),
+          }
+        }
+        if (row.kind === 'section') return { ...row, y: row.y - top, top: row.top - top,
+          sectionId: rekey(row.sectionId, binding.port, item.id),
+        }
+        if (row.kind === 'editorSpace') return { ...row, y: row.y - top, inputId: panelKey(row.inputId), valueKey: panelKey(row.valueKey) }
+        if (row.kind === 'fieldStatus') return { ...row, y: row.y - top, valueKey: panelKey(row.valueKey) }
+        if (row.kind === 'ports') return { ...row, ...reorder, y: row.y - top,
+          editOwner: { graphId: def.id, nodeId: inner.id, construct: binding.port },
+          ...(row.input !== undefined ? { input: { ...row.input, portId: panelKey(row.input.portId) } } : {}),
+          ...(row.output !== undefined ? { output: { ...row.output, portId: panelKey(row.output.portId) } } : {}),
+        }
+        return moved
+      })
+      outsideTrees.set(item.id, { ...source, headerHeight: 0, height: bottom - top,
+        rows, pins: [], boxes: boxes.map((box) => ({ ...box, y: box.y - top, first: box.first - first, last: box.last - first })),
+      })
+      outsideRows.set(item.id, rows.filter((row): row is Extract<LayoutRow, { kind: 'widget' }> => row.kind === 'widget'))
+      if (inner.elaborated !== undefined) {
+        const drawn = new Set(rows.flatMap((row) => row.kind === 'widget' ? [row.inputId] : []))
+        const nativeCall = (call: LookupCallSpec): LookupCallSpec => ({ ...call, nodeType: call.nodeType ?? inner.node.type })
+        const fields = elabInputsOf(inner.elaborated).filter((field) => under(field.address.port) && drawn.has(panelKey(field.address.port)))
+          .map((field) => ({ ...field, address: { port: panelKey(field.address.port) },
+            spec: { ...field.spec, id: panelKey(field.spec.id) },
+            ...(field.looked === undefined ? {} : { looked: Object.fromEntries(Object.entries(field.looked).map(([key, state]) => [key,
+              'call' in state && state.call !== undefined ? { ...state, call: nativeCall(state.call) } : state,
+            ])) }),
+            ...(field.automatic?.call === undefined ? {} : { automatic: { ...field.automatic, call: nativeCall(field.automatic.call) } }),
+            ...(field.automaticIfEmptied?.call === undefined ? {} : { automaticIfEmptied: { ...field.automaticIfEmptied, call: nativeCall(field.automaticIfEmptied.call) } }),
+            ...(field.automaticIfEmptiedLookups === undefined ? {} : { automaticIfEmptiedLookups: field.automaticIfEmptiedLookups.map((site) => ({ ...site, call: nativeCall(site.call) })) }),
+            ...(field.lookupDependencies === undefined ? {} : { lookupDependencies: field.lookupDependencies.map((site) => ({ ...site, call: nativeCall(site.call) })) }),
+          }))
+        const retained: ElaboratedInterface = fieldElaborated ?? { items: [], formulaValues: {}, submissionValues: [], constructs: [], groups: [], diagnostics: [] }
+        fieldElaborated = { ...retained, items: [...retained.items, ...fields],
+          lookupDependencies: [...(retained.lookupDependencies ?? []), ...fields.flatMap((field) => field.lookupDependencies ?? [])],
+        }
+      }
     }
     // A value the owner receives by a wire outside the subgraph is not
     // edited here; a document literal on that wire is shown instead.
     const wiredFields: Record<string, { value?: Json }> = {}
+    const receivingSources = input.occurrence === undefined ? undefined : companionSourcesOf(def, undefined, undefined, input.resolve, {
+      document: input.document, instancePath: [...input.occurrence.owner.instancePath, input.occurrence.owner.node],
+    })
     const drivenByGraph = new Map<string, ReturnType<typeof companionSourcesOf>>()
     for (const row of [...outsideRows.values()].flat()) {
+      const receiving = boundaryItems(def.boundary, 'inputs').flatMap((item) => {
+        const binding = item.binds
+        if (binding.kind !== 'construct' && binding.kind !== 'port') return []
+        const port = binding.kind === 'construct'
+          ? row.valueKey.startsWith(`${item.id}.`) ? row.familyOwner?.construct : undefined
+          : binding.kind === 'port' && row.valueKey === item.id ? binding.port : undefined
+        if (binding.kind === 'construct' && row.familyOwner?.graphId !== def.id && port !== undefined &&
+          baseConnectivityOf(binding.node).isInputConnected(port)) return []
+        const source = port === undefined ? undefined : receivingSources?.get(binding.node)?.get(port)
+        return source === undefined ? [] : [source]
+      })[0]
+      if (receiving !== undefined) {
+        wiredFields[row.valueKey] = receiving.kind === 'literal' ? { value: receiving.value } : {}
+        continue
+      }
       const owner = row.familyOwner
       const graph = owner === undefined ? undefined : input.document.graphs[owner.graphId]
-      if (owner === undefined || owner.graphId === def.id || graph === undefined || owner.valueKey === undefined) continue
+      if (owner === undefined || graph === undefined || owner.valueKey === undefined) continue
+      if (owner.graphId === def.id) {
+        const value = fieldValues[row.valueKey]
+        if (ownerNode !== undefined && [...outsideTrees.values()].some((tree) => tree.rows.includes(row)))
+          wiredFields[row.valueKey] = value !== undefined ? { value } : {}
+        continue
+      }
       if (!drivenByGraph.has(graph.id)) drivenByGraph.set(graph.id, companionSourcesOf(graph, undefined, undefined, input.resolve))
       const driven = drivenByGraph.get(graph.id)!.get(owner.nodeId)?.get(owner.valueKey)
       if (driven !== undefined) wiredFields[row.valueKey] = driven.kind === 'literal' ? { value: driven.value } : {}
@@ -1837,8 +2052,13 @@ export function buildScene(input: BuildSceneInput): Scene {
           side === 'inputs'
             ? derivedInputs.find((s) => s.id === item.id)
             : derivedOutputs.find((s) => s.id === item.id)
-        const label = boundaryLabel(item, spec?.displayName, defaults, roles)
         const fields = side === 'inputs' ? outsideRows.get(item.id) : undefined
+        const tree = side === 'inputs' ? outsideTrees.get(item.id) : undefined
+        const constructHead = tree?.rows.find((row) =>
+          (row.kind === 'section' && row.sectionId === `group:${item.id}`) || (row.kind === 'widget' && row.inputId === item.id))
+        const inheritedLabel = constructHead !== undefined && 'label' in constructHead ? constructHead.label : undefined
+        const label = boundaryLabel(item,
+          (tree === undefined ? fields?.[0]?.label : undefined) ?? spec?.displayName ?? inheritedLabel, defaults, roles)
         const editorSpaces = fields === undefined ? undefined : outsideSpaces.get(item.id)
         const fieldStatus = fields === undefined ? undefined : input.fieldStatus?.[boundarySceneId('inputs')]
         const pinless = side === 'inputs' && item.wireHidden === true
@@ -1849,6 +2069,9 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(spec !== undefined ? { type: spec.type } : {}),
           ...(spec?.kind === 'input' && spec.acceptsList ? { acceptsList: true as const } : {}),
           ...(fields !== undefined ? { fields: pinless ? fields.map((field, index) => index === 0 ? { ...field, subgraphMark: { item: item.id, label } } : field) : fields } : {}),
+          ...(tree !== undefined ? { tree: { ...tree, rows: tree.rows.map((row) =>
+            (row.kind === 'section' && row.sectionId === `group:${item.id}`) || (row.kind === 'widget' && row.inputId === item.id)
+              ? { ...row, label, ...(pinless ? { subgraphMark: { item: item.id, label } } : {}) } : row) } } : {}),
           ...(editorSpaces !== undefined ? { editorSpaces } : {}),
           ...(fieldStatus !== undefined ? { fieldStatus } : {}),
           ...(pinless ? { pinless: true as const } : {}),
@@ -1890,8 +2113,13 @@ export function buildScene(input: BuildSceneInput): Scene {
     const outputsPos = viewBoundary?.outputs?.position ?? { x: maxX + BOUNDARY_GAP, y: minY }
     const inputsNode: SceneBoundaryNode = {
       side: 'inputs', x: inputsPos.x, y: inputsPos.y, layout: inputsLayout,
-      ...(outsideRows.size > 0 ? { fields: { node: fieldNode, wired: wiredFields,
-        heads: Object.fromEntries([...outsideRows].map(([itemId, rows]) => [itemId, rows[0]!.valueKey])) } } : {}),
+      ...(outsideRows.size > 0 || fieldElaborated !== undefined ? { fields: { node: fieldNode, wired: wiredFields,
+        ...(fieldElaborated === undefined ? {} : { elaborated: { ...fieldElaborated,
+          lookupDependencies: [...new Map((fieldElaborated.lookupDependencies ?? []).map((site) => [
+            JSON.stringify([site.call.nodeType, site.call.lookup, site.call.args]), site,
+          ])).values()],
+        } }),
+        heads: Object.fromEntries([...outsideRows].flatMap(([itemId, rows]) => rows[0] === undefined ? [] : [[itemId, rows[0].valueKey]])) } } : {}),
     }
     const outputsNode: SceneBoundaryNode = { side: 'outputs', x: outputsPos.x, y: outputsPos.y, layout: outputsLayout }
     boundaryNodes.push(inputsNode, outputsNode)
@@ -1948,7 +2176,12 @@ export function buildScene(input: BuildSceneInput): Scene {
       // Real port only: excludes the same-id widget tap pin (see the
       // endpoint resolver above).
       const pin = node.layout.pins.find((p) => p.direction === direction && p.portId === key && p.widgetTap !== true)
-      if (!pin) return undefined
+      if (!pin) {
+        if (binds.kind !== 'construct') return undefined
+        const row = node.layout.rows.find((row) => row.kind === 'section' ? row.sectionId === `group:${key}`
+          : row.kind === 'widget' && row.inputId === key)
+        return row === undefined ? undefined : { x: edgeX, y: node.y + row.y + row.height / 2, end }
+      }
       return { x: edgeX, y: node.y + pin.y, end }
     }
 
@@ -1994,7 +2227,9 @@ export function buildScene(input: BuildSceneInput): Scene {
     const pinlessRowAnchor = (itemId: string): { x: number; y: number } | undefined => {
       const head = inputsNode.fields?.heads[itemId]
       const row = inputsNode.layout.rows.find((candidate) =>
-        candidate.kind === 'widget' ? head !== undefined && candidate.valueKey === head : candidate.kind === 'ports' && candidate.output?.portId === itemId)
+        candidate.kind === 'widget' ? head !== undefined && candidate.valueKey === head
+          : candidate.kind === 'section' ? candidate.sectionId === `group:${itemId}`
+            : candidate.kind === 'ports' && (candidate.output?.portId === itemId || candidate.input?.portId === itemId))
       return row === undefined ? undefined : { x: inputsNode.x + inputsNode.layout.width, y: inputsNode.y + row.y + input.tokens.rowHeight / 2 }
     }
     for (const item of boundaryItems(def.boundary, 'inputs')) {
@@ -2005,6 +2240,20 @@ export function buildScene(input: BuildSceneInput): Scene {
       // primary (the boundary pin fans out to every bound inner input).
       const bindings = [item.binds, ...(item.alsoBinds ?? [])]
       bindings.forEach((b, i) => {
+        const boundaryFields: Record<string, string> | undefined = b.kind === 'construct' ? {} : undefined
+        if (boundaryFields !== undefined && b.kind === 'construct' && item.binds.kind === 'construct') {
+          const primary = item.binds
+          const resolve = (node: NodeData) => resolveNode(def.id, node, sourcePath)
+          for (const row of byId.get(b.node)?.layout.rows ?? []) {
+            if (row.kind !== 'widget') continue
+            if (baseConnectivityOf(b.node).isInputConnected(row.address.port)) continue
+            const outer = outerConstructAddress(def, b, item.id, row.valueKey, resolve)
+            const port = outer === undefined ? b === primary ? row.valueKey : undefined
+              : innerConstructAddress(def, primary, item.id, outer, resolve)
+            if (port === undefined || !(port === primary.port || port.startsWith(`${primary.port}.`))) continue
+            boundaryFields[`${b.node}\u0000${row.inputId}`] = `${item.id}${port.slice(primary.port.length)}`
+          }
+        }
         const projected = projectedAnchors('in', item, b)
         const fallback = innerAnchor(b, 'in')
         // A local driver replaces the boundary value in this occurrence.
@@ -2031,6 +2280,7 @@ export function buildScene(input: BuildSceneInput): Scene {
             ...(type === undefined ? {} : { fromType: type }),
             ...(typeName !== undefined ? { typeName } : {}),
             boundary: true,
+            ...(boundaryFields === undefined ? {} : { boundaryFields }),
             ...(item.wireHidden === true ? { hidden: true as const } : {}),
             ...(identities.length === 1 ? { effectiveIdentity: identities[0] } : {}),
             ...(identities.length > 0 ? { effectiveIdentities: identities } : {}),
@@ -2038,17 +2288,30 @@ export function buildScene(input: BuildSceneInput): Scene {
         })
       })
     }
-    // The inner fields of an input drawn without its wire carry the mark.
+    // Retained fields show their occurrence value without making an active
+    // delivery. Inputs drawn without their wire also carry the mark.
     for (const item of boundaryItems(def.boundary, 'inputs')) {
       const label = markLabels.get(item.id)
-      if (label === undefined) continue
+      if (label === undefined && item.binds.kind !== 'construct' && item.promoted !== true) continue
       for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
-        if (b.kind !== 'port') continue
+        if (b.kind !== 'port' && b.kind !== 'construct') continue
         const index = nodes.findIndex((candidate) => candidate.id === b.node)
         const target = nodes[index]
         if (target === undefined) continue
-        const rows = target.layout.rows.map((row) => row.kind === 'widget' && row.address.port === b.port
-          ? { ...row, subgraphMark: { item: item.id, label } } : row)
+        const rows = target.layout.rows.map((row): LayoutRow => {
+          if (b.kind === 'construct' && 'reorder' in row && row.reorder !== undefined &&
+            (row.reorder.construct === b.port || row.reorder.construct.startsWith(`${b.port}.`)) &&
+            !def.nodes[b.node]?.dynamic?.[row.reorder.construct]?.members?.includes(row.reorder.member))
+            row = { ...row, reorder: { ...row.reorder, alone: true } }
+          if (row.kind === 'section' && b.kind === 'construct' && row.sectionId === `group:${b.port}`)
+            return { ...row, ...(label !== undefined ? { subgraphMark: { item: item.id, label } } : {}) }
+          if (row.kind !== 'widget' || !(row.address.port === b.port || (b.kind === 'construct' && row.address.port.startsWith(`${b.port}.`)))) return row
+          return { ...row, ...(b.kind === 'construct' ? { readOnly: true as const, boundaryOwned: true as const } : {}),
+            ...(b.kind === 'port' && row.kept !== undefined && row.derivedValue === undefined && Object.hasOwn(fieldValues, item.id)
+              ? { derivedValue: fieldValues[item.id]! } : {}),
+            ...(label !== undefined && (b.kind === 'port' || row.inputId === b.port) ? { subgraphMark: { item: item.id, label } } : {}),
+          }
+        })
         nodes[index] = { ...target, layout: { ...target.layout, rows } }
       }
     }
