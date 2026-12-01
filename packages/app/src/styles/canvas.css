@@ -399,7 +399,7 @@
 
 .widget-editor-popover.markdown-editor { width: min(480px, calc(100% - 8px)); }
 .markdown-editor-preview { min-height: 80px; max-height: 300px; overflow: auto; overflow-wrap: anywhere; }
-.markdown-editor .product-text-area { min-height: 160px; resize: vertical; font-family: var(--dinkster-font-mono); }
+.markdown-editor .product-text-area { min-height: 160px; font-family: var(--dinkster-font-mono); }
 
 
 .video-edit-editor { display: grid; gap: var(--dinkster-space-12); }
@@ -442,6 +442,7 @@
   min-width: 0;
   overflow: auto;
 }
+.widget-editor-host-ui:has(> .dinkster-resize-handle) > .widget-editor-host-ui-content { padding-bottom: var(--dinkster-space-24); }
 .widget-editor-host-ui-content > .host-ui-group { width: 100%; }
 .widget-editor-host-ui-content .host-ui-row { flex-wrap: wrap; }
 .widget-editor-host-ui-content .host-ui-column { align-items: stretch; gap: var(--dinkster-space-8); }

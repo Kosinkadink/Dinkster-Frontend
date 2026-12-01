@@ -66,13 +66,12 @@ interface AssetPreview {
 
 function AssetVideoPreview(props: {
   readonly preview: AssetPreview
-  readonly onError: (error?: unknown) => void
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
 }) {
   const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
   return <div class="asset-video-preview" data-testid="asset-video-preview">
     <VideoPreview media={{ kind: 'video', src: props.preview.src, ...(props.preview.mime ? { mime: props.preview.mime } : {}) }}
-      preferences={preferences()} onPreferences={setPreferences} onMediaError={() => props.onError()}
+      preferences={preferences()} onPreferences={setPreferences}
       onDimensions={(dimensions) => {
         if (dimensions.width > 0 && dimensions.height > 0) props.onDimensions(dimensions)
       }} />
@@ -709,19 +708,21 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
 
   props.setDismissBlocked(assetUploading)
   props.setRequestClose((finish) => { assetUploadAbort?.abort(); finish() })
-  const renderFooter = (summary?: () => JSX.Element, validFolder: () => boolean = () => true, available: () => boolean = connected) => <ProductActionFooter
+  const renderFooter = (summary?: () => JSX.Element, validFolder: () => boolean = () => true, available: () => boolean = connected, canUpload: () => boolean = available) => <ProductActionFooter
     status={<div class="asset-import-line">
       <Show when={available() && !usesLogicalModelSource()}>
+        <Show when={canUpload()}>
         <ProductTextButton data-testid="asset-upload-trigger" ref={(element) => { assetUploadTrigger = element }}
           label={assetUploading() ? 'Uploading...' : message(nativeImport() || policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}
           disabled={assetUploading() || !validFolder()} onClick={() => assetUploadInput?.click()} />
+        </Show>
         {summary?.()}
         <Show when={nativeImport() === false && policy.label}>{(label) => <span>{message('assets.quickList.limit', { size: label() })}</span>}</Show>
       </Show>
     </div>}>
     <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
       accept={Array.isArray(ed.spec?.options['accept']) ? (ed.spec!.options['accept'] as string[]).join(',') : ''}
-      disabled={assetUploading() || !available() || usesLogicalModelSource() || !validFolder()}
+      disabled={assetUploading() || !available() || !canUpload() || usesLogicalModelSource() || !validFolder()}
       onCancel={() => { setDestination(readUploadDestination(String(uploadBackend.id), project)); restoreAssetUploadFocus() }}
       onChange={(event) => {
         const files = Array.from(event.currentTarget.files ?? [])
@@ -1018,21 +1019,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                       />
                     </Show>
                   }>
-                    <Show when={!assetPreviewFailed()} fallback={
-                      <div class="asset-preview asset-preview-fallback" data-testid="asset-video-fallback" role="status">
-                        <span>Video preview unavailable.</span>
-                        <PreviewDownload class="" download={preview()} label="Download video" />
-                      </div>
-                    }>
-                      <AssetVideoPreview
-                        preview={preview()}
-                        onError={(error) => {
-                          if (error !== undefined) setAssetError(failureMessage(error, 'Video preview unavailable.'))
-                          setAssetPreviewFailed(true)
-                        }}
-                        onDimensions={setAssetPreviewDims}
-                      />
-                    </Show>
+                    <AssetVideoPreview
+                      preview={preview()}
+                      onDimensions={setAssetPreviewDims}
+                    />
                   </Show>
                   </Show>
                 )}

@@ -94,7 +94,18 @@ export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFin
       const tag = el.tagName.toLowerCase()
       const singleLine = tag === 'select' || tag === 'button' || (tag === 'input' && (el as HTMLInputElement).type !== 'file')
       if (role !== 'option' && singleLine && raw.height > 48) {
-        findings.push({ element: describe(el), finding: `control stretched to ${Math.round(raw.height)}px tall (maximum 48px)` })
+        const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        const rects: DOMRect[] = []
+        while (text.nextNode()) {
+          const node = text.currentNode
+          if (!node.textContent?.trim() || getComputedStyle(node.parentElement!).visibility === 'hidden') continue
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          rects.push(...Array.from(range.getClientRects()).filter((rect) => rect.width > 0 && rect.height > 0))
+        }
+        rects.sort((a, b) => a.top - b.top)
+        const multiline = rects.length > 0 && rects.some((rect) => rect.top >= rects[0]!.bottom)
+        if (!multiline) findings.push({ element: describe(el), finding: `control stretched to ${Math.round(raw.height)}px tall (maximum 48px)` })
       }
     }
 

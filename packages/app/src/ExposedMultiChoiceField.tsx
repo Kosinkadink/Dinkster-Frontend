@@ -1,14 +1,12 @@
 import { jsonSameValue, semanticDesignTokens, type Json } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
-import { ChevronDown } from 'lucide-solid'
 import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { AppState, Backend } from './app-state.js'
 import { comboOptions, type ParamRow } from './app-view-rows.js'
 import { ComboPicker, createComboChoices } from './editors/ComboEditorImplementation.js'
-import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
-import { ProductButton } from './ProductControls.js'
+import { ProductChoiceField } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
 
 export function ExposedMultiChoiceField(props: {
@@ -69,13 +67,13 @@ export function ExposedMultiChoiceField(props: {
     return Array.isArray(props.row.value) ? props.row.value.map((value) => options.find((option) => jsonSameValue(option.value, value))?.label ?? String(value)).join(', ') : ''
   }
   return <>
-    <ProductButton ref={button} class="app-view-control" aria-labelledby={props.labelId}
+    <ProductChoiceField ref={button} class="app-view-control" aria-labelledby={props.labelId}
       aria-haspopup="dialog" aria-expanded={opened() !== undefined} data-testid="exposed-multi-choice"
       onClick={() => {
         if (opened()) { if (!pending()) clickAway?.(); return }
         setError(undefined)
         setOpened({ row: props.row, backend: props.backend, current: props.captureCurrent() })
-      }}>{labels() || message('choiceList.noneSelected')}<Icon icon={ChevronDown} /></ProductButton>
+      }}>{labels() || message('choiceList.noneSelected')}</ProductChoiceField>
     <Show when={opened()}>{(owner) => {
       const session = owner()
       const row = session.row
