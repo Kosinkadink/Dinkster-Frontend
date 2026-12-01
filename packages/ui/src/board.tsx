@@ -283,7 +283,7 @@ export function ProductBoardResultBar(props: {
       </div>}</For></dl>
     </Show>
     <div class="dinkster-board-result-bar">
-    <Show when={props.onUseValues}>{(use) => <ProductButton fill="solid" onClick={use()}>
+    <Show when={props.onUseValues}>{(use) => <ProductButton intent="add" onClick={use()}>
       <ProductIcon icon={CopyCheck} />Use these values
     </ProductButton>}</Show>
     <Show when={props.continuation}>{(continuation) => <>
@@ -1435,14 +1435,14 @@ export function ProductBoard(props: ProductBoardProps) {
                               onMount(() => { resize.observe(caption); resize.observe(surface); place() })
                               onCleanup(() => resize.disconnect())
                             }}>
-                            <div class="dinkster-board-caption">
+                            <Show when={!compared()}><div class="dinkster-board-caption">
                               <span class="dinkster-board-caption-name" data-tooltip-label={media().asset.name} data-tooltip-visible-label>{media().asset.name}</span>
                               <Show when={facts()}>
                                 {(value) => <span>{value()}</span>}
                               </Show>
-                            </div>
+                            </div></Show>
                             <Show when={!compared()} fallback={<div class="dinkster-board-take"><div class="dinkster-board-result-bar">
-                              <ProductButton fill="solid" onClick={() => props.onCompare?.(compared()!)}>
+                              <ProductButton intent="add" onClick={() => props.onCompare?.(compared()!)}>
                                 <ProductIcon icon={Columns2} />Compare
                               </ProductButton>
                               <span class="dinkster-board-result-divider" role="separator" />
