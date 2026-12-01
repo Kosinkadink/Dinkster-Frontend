@@ -250,6 +250,7 @@ export function replacementSlotMappings(
   const occurrenceOwners = new Map<GraphDef, OccurrenceRef>()
   const occurrenceInputs = new Map<GraphDef, ReturnType<typeof projectedParentTypes>['constraints']>()
   const occurrenceInputTargets: PortRef[] = []
+  const unresolvedOccurrenceInputs: LinkEndpoint[] = []
   const occurrenceOutputs = new Map<
     GraphDef,
     readonly { readonly from: PortRef | WidgetTapRef; readonly to: LinkEndpoint; readonly id: string }[]
@@ -466,7 +467,7 @@ export function replacementSlotMappings(
       for (const link of effective.projectedParentLinks) {
         if (link.to.graphId !== graph.id) continue
         if (isPortEndpoint(link.to.endpoint)) occurrenceInputTargets.push(link.to.endpoint)
-        if (!projection.types.has(link.identity)) occurrenceSolvingStable = false
+        if (!projection.types.has(link.identity)) unresolvedOccurrenceInputs.push(link.to.endpoint)
       }
     }
     const relevant = Object.values(topology.links).filter((link) =>
@@ -601,6 +602,28 @@ export function replacementSlotMappings(
       }),
     ),
   ]
+  const unresolvedInputsRemoved = (proposed: readonly ReplacementSlotMapping[]) => {
+    const rows = rowLossesFor(proposed)
+    return unresolvedOccurrenceInputs.every(
+      (target) =>
+        isPortEndpoint(target) &&
+        selection.has(target.node) &&
+        rows.some(
+          (row) =>
+            row.side === 'inputs' &&
+            boundaryItems(graph.boundary, 'inputs').some(
+              (item) =>
+                item.id === row.itemId &&
+                [item.binds, ...(item.alsoBinds ?? [])].some(
+                  (binding) =>
+                    (binding.kind === 'port' || binding.kind === 'construct') &&
+                    binding.node === target.node &&
+                    (binding.port === target.port || (binding.kind === 'construct' && target.port.startsWith(`${binding.port}.`))),
+                ),
+            ),
+        ),
+    )
+  }
   const callerLossesFor = (
     rowLosses: typeof constructLosses,
     proposed: readonly ReplacementSlotMapping[],
@@ -1048,7 +1071,8 @@ export function replacementSlotMappings(
     )
   const trialCommands = projectsReplacementState ? coreCommandRegistry() : undefined
   const acceptsMappings = (proposed: readonly ReplacementSlotMapping[]): boolean | undefined => {
-    if (baselines.length === 0 || !proposed.every((item) => item.wires.every(solvableWire))) return undefined
+    if (baselines.length === 0 || !proposed.every((item) => item.wires.every(solvableWire)) || !unresolvedInputsRemoved(proposed))
+      return undefined
     const trialDynamic = structuredClone(preservedDynamic)
     for (const item of proposed) {
       const pin = targetPins.get(`${item.direction}:${item.target}`)
@@ -1496,6 +1520,7 @@ export function replacementSlotMappings(
       constructPromotionStable &&
       occurrenceStable &&
       (!needsSolving || occurrenceSolvingStable) &&
+      unresolvedInputsRemoved(mappings) &&
       !unresolvedProjectedOutputs &&
       !occurrenceInputTargets.some(
         (target) =>

@@ -2691,7 +2691,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const item = scene.nodes.find((node) => node.id === sceneEndId(local))?.elaborated?.items.find(
         (item) => (item.kind === 'input' || item.kind === 'output') && item.address.port === port,
       )
-      const slot = item?.kind === 'input' || item?.kind === 'output' ? item.spec.displayName ?? item.spec.id : port
+      const boundary = local.kind === 'reroute' && remote.kind === 'boundary'
+        ? boundaryItems(owner.document.graphs[scene.graphId]?.boundary, remote.side).find((item) => item.id === remote.item)
+        : undefined
+      const slot = item?.kind === 'input' || item?.kind === 'output' ? item.spec.displayName ?? item.spec.id : boundary?.displayName ?? boundary?.id ?? port
       const node = [...new Set(remoteNames(scene, remote, incoming))].join(', ') || sceneEndId(remote)
       const type = incoming ? wire.fromType : wire.toType ?? wire.fromType
       const paint = type === undefined ? undefined : presentedType(defaultTokens, type)

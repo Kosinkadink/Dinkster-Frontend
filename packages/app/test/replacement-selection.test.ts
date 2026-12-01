@@ -366,17 +366,24 @@ describe('replace a node or selection', () => {
     'discloses a removed ancestor branch and cleans up unsupported taps, routed=$routed widget=$widget',
     ({ routed, widget }) => {
       const mode = { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }
-      const old = schema('old', [mode])
+      const old = schema('old', [mode, output('value', 'BOOLEAN')])
       const keeper = schema('keeper', [widget ? mode : input('mode', 'BOOLEAN')])
-      const target = schema('target', [])
+      const target = schema('target', [output('value', 'BOOLEAN')])
       const remote = schema('remote', [input('flag', 'BOOLEAN')])
       const test = fixture(
         [old, keeper, target, remote],
         { old: 'old' },
         [],
-        { boundary: { body: [{ kind: 'input', id: 'mode', promoted: true, binds: { kind: 'port', node: 'old', port: 'mode' } }] } },
         {
-          root: routed ? 'g0' : 'top',
+          boundary: {
+            body: [
+              { kind: 'input', id: 'mode', promoted: true, binds: { kind: 'port', node: 'old', port: 'mode' } },
+              { kind: 'output', id: 'published', binds: { kind: 'port', node: 'old', port: 'value' } },
+            ],
+          },
+        },
+        {
+          root: 'top',
           graphs: {
             parent: {
               id: 'parent',
@@ -436,6 +443,9 @@ describe('replace a node or selection', () => {
         ...(widget ? [] : [['outer', 'published']]),
       ])
       expect(plan.callerLosses).toHaveLength((widget ? 1 : 3) + (routed ? 1 : 0))
+      expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
+        { kind: 'output', id: 'published', binds: { kind: 'port', node: 'n100', port: 'value' } },
+      ])
       expect(test.store.doc.graphs.parent!.boundary!.body).toEqual([
         { kind: 'input', id: 'forwarded', promoted: true, binds: { kind: 'port', node: 'keeper', port: 'mode' } },
       ])
