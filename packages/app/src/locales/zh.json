@@ -1493,6 +1493,8 @@
   "executionLog.empty.noExecution": "未选择运行",
   "executionLog.empty.noRecords": "无日志记录",
   "executionLog.field.node": "节点",
+  "problems.unreadableNode": "Dinkster 无法读取此节点。请更新 Dinkster 以使用它。",
+  "problems.unreadableNodePack": "它来自 {pack}。",
   "executionLog.field.run": "运行",
   "executionLog.level.error": "错误",
   "executionLog.level.info": "信息",

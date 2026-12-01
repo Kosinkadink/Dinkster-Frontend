@@ -5283,6 +5283,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphId,
           resolve,
           schemasPending: reg === undefined,
+          ...(shown?.unreadableNodes === undefined ? {} : {
+            missingNodeTitles: new Map([...shown.unreadableNodes].map(([type, node]) => [type, node.displayName ?? message('executionLog.field.node')])),
+          }),
           // A hidden row shows while its stored value has a problem, as Problems lists it.
           storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey) &&
             storedValueProblems(valueRegistry, graphId, row, value).some((d) => d.severity !== 'info'),
@@ -5775,7 +5778,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : undefined
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter((diagnostic) =>
-          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation')),
+          diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.code === 'schema.unreadableNode')),
         scene: instanceDiagnostics(),
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),

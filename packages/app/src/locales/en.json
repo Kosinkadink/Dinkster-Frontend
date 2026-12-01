@@ -1467,6 +1467,8 @@
   "executionLog.empty.noExecution": "No run chosen",
   "executionLog.empty.noRecords": "No log records",
   "executionLog.field.node": "Node",
+  "problems.unreadableNode": "Dinkster cannot read this node. Update Dinkster to use it.",
+  "problems.unreadableNodePack": "It comes from {pack}.",
   "executionLog.field.run": "Run",
   "executionLog.level.error": "Error",
   "executionLog.level.info": "info",
