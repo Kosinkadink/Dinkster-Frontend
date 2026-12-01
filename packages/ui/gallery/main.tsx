@@ -19,6 +19,7 @@ import {
   CircleAlert,
   Download,
   Ellipsis,
+  Grid2X2,
   LayoutList,
   PanelLeft,
   PanelBottom,
@@ -126,6 +127,7 @@ import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
 import { BoardContinuationGallery } from './board-continuation.js'
+import { BoardTakesGallery } from './board-takes.js'
 import { BoardPresenceGallery } from './board-presence.js'
 import { BoardLinesGallery } from './board-lines.js'
 import { ResultPicturesGallery } from './result-pictures.js'
@@ -181,7 +183,9 @@ function Section(props: {
 function SegmentedStates() {
   const [scope, setScope] = createSignal('all')
   const [range, setRange] = createSignal('day')
+  const [view, setView] = createSignal('list')
   return (
+    <>
     <Section title="Unavailable choices" components="ProductSegmented">
       <div><ProductSegmented label="Runs scope" value={scope()} onChange={setScope} options={[
         { value: 'workflow', label: 'This workflow', disabled: 'A page is in front, not a workflow.' },
@@ -197,6 +201,13 @@ function SegmentedStates() {
         { value: 'all', label: 'All workflows' },
       ]} /></div>
     </Section>
+    <Section title="File views" components="ProductSegmented">
+      <ProductSegmented label="File view" value={view()} onChange={setView} options={[
+        { value: 'list', label: 'List', icon: LayoutList },
+        { value: 'grid', label: 'Grid', icon: Grid2X2 },
+      ]} />
+    </Section>
+    </>
   )
 }
 
@@ -691,6 +702,7 @@ function Gallery() {
             </Match>
             <Match when={route() === '#board-continuation'}>
               <BoardContinuationGallery />
+              <BoardTakesGallery />
             </Match>
             <Match when={route() === '#board-presence'}>
               <BoardPresenceGallery />

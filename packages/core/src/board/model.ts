@@ -86,11 +86,19 @@ export interface BoardCardItem {
   readonly controllers?: Readonly<Record<string, ControllerMode>>
   /** Only new, never manually resized cards may refit when their controls change. */
   readonly autoSize?: boolean
-  readonly continuedFrom?: { readonly itemId: string; readonly inputKey: string }
+  readonly continuedFrom?: readonly { readonly itemId: string; readonly inputKey: string }[]
 }
 
 export type BoardItem = (BoardMediaItem | BoardNoteItem | BoardSectionItem | BoardCardItem) & {
   readonly sectionId?: string
+}
+
+export type BoardTake = {
+  readonly card: string
+  readonly items: readonly string[]
+  /** Resolved exposed values at submission, shared by every result of this run. */
+  readonly values?: JsonObject
+  readonly names?: Readonly<Record<string, string>>
 }
 
 export interface BoardDocument {
@@ -100,7 +108,7 @@ export interface BoardDocument {
   readonly items: Readonly<Record<string, BoardItem>>
   readonly order: readonly string[]
   /** Delivered runs outlive removed cards/results, so replay never restores dismissed media. */
-  readonly runs?: Readonly<Record<string, { readonly card: string; readonly items: readonly string[] }>>
+  readonly runs?: Readonly<Record<string, BoardTake>>
 }
 
 export const emptyBoard = (): BoardDocument =>
@@ -245,11 +253,13 @@ export function readBoardItem(id: string, value: Json | undefined): BoardItem | 
     if (!isObject(values)) return fail('item.invalid', `${where}: card values must be an object`)
     const autoSize = value['autoSize']
     if (autoSize !== undefined && typeof autoSize !== 'boolean') return fail('item.invalid', `${where}: card autoSize must be a boolean`)
-    const continuedFrom = value['continuedFrom']
-    if (continuedFrom !== undefined && (!isObject(continuedFrom) ||
-      Object.keys(continuedFrom).length !== 2 ||
-      typeof continuedFrom['itemId'] !== 'string' || !ITEM_ID.test(continuedFrom['itemId']) ||
-      typeof continuedFrom['inputKey'] !== 'string' || continuedFrom['inputKey'] === '')) {
+    const stored = value['continuedFrom']
+    const continuedFrom = stored === undefined ? undefined : Array.isArray(stored) ? stored : [stored]
+    if (continuedFrom !== undefined && (continuedFrom.some((reference) => !isObject(reference) ||
+      Object.keys(reference).length !== 2 ||
+      typeof reference['itemId'] !== 'string' || !ITEM_ID.test(reference['itemId']) ||
+      typeof reference['inputKey'] !== 'string' || reference['inputKey'] === '') ||
+      new Set(continuedFrom.map((reference) => (reference as { inputKey: string }).inputKey)).size !== continuedFrom.length)) {
       return fail('item.invalid', `${where}: card continuation reference is invalid`)
     }
     const controllers = value['controllers']
@@ -311,7 +321,10 @@ export function loadBoard(input: unknown): BoardLoadResult {
     if (!isObject(runs)) return { diagnostics: [fail('runs.invalid', 'runs must be an object')] }
     for (const [job, run] of Object.entries(runs)) {
       if (!text(job, 2048) || job.length === 0 || !isObject(run) ||
-        Object.keys(run).length !== 2 || typeof run['card'] !== 'string' || !ITEM_ID.test(run['card']) ||
+        Object.keys(run).some((key) => !['card', 'items', 'values', 'names'].includes(key)) ||
+        (run['values'] !== undefined && !isObject(run['values'])) ||
+        (run['names'] !== undefined && (!isObject(run['names']) || !Object.values(run['names']).every((name) => typeof name === 'string'))) ||
+        typeof run['card'] !== 'string' || !ITEM_ID.test(run['card']) ||
         !Array.isArray(run['items']) || run['items'].length > BOARD_MAX_ITEMS ||
         new Set(run['items']).size !== run['items'].length ||
         !run['items'].every((id) => typeof id === 'string' && ITEM_ID.test(id))) {

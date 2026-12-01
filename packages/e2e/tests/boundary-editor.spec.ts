@@ -232,13 +232,13 @@ test('boundary edits await acceptance and preserve refused drafts for retry', {
 test('root prompt reopens definitions and the panel follows the drilled tab', async ({ page }) => {
   await expect(page.locator('[data-entry-id="image"]')).toBeVisible()
 
-  const drilledTabId = await page.evaluate(() => {
+  const drilledTabId = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string } | undefined
       createWorkflow(): unknown
     }
     const drilled = app.activeTab()!.id
-    app.createWorkflow()
+    await app.createWorkflow()
     return drilled
   })
   await expect(boundaryTab(page).getByTestId('panel-indicator')).toHaveCount(0)

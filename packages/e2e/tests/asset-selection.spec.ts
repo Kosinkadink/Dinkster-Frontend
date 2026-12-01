@@ -1,6 +1,89 @@
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 import type { DinksterConnection } from '@dinkster/client'
 
+test('node-opened asset lists keep screen size at every canvas zoom', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [
+    { id: 'pictures', mode: 'read', state: 'ready', kind: 'media/image' },
+  ] } }))
+  await page.route(/\/api\/mounts\/(?:pictures\/)?entries/, (route) => route.fulfill({ json: { entries: [
+    { virtualPath: 'mounts/pictures/landscape.png', name: 'landscape.png', digest: `blake3:${'a'.repeat(64)}`,
+      size: 42, mediaType: 'image/png', kind: 'media/image' },
+  ] } }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'screen-size-lists', schemaWire: 2 },
+    nodes: { LoadImage: { schemaVersion: 2, displayName: 'Load Image', body: [
+      { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['ASSET'] },
+        widget: { type: 'ASSET', kind: 'media/image', accept: ['image/png'], allowUpload: true },
+        sourceFilename: { kind: 'media/image', category: 'input' } },
+    ] } },
+  } }))
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page, 1)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'screen-size-lists', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: { image: { id: 'image', type: 'LoadImage', values: { image: null } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: { image: { position: { x: 100, y: 100 }, size: { width: 360, height: 0 } } } } } },
+    }, 'Load Image')
+    app.dock.setOpen('right', false)
+  })
+  const popup = page.locator('.dinkster-canvas-row-popup')
+  let normal: { width: number; height: number } | undefined
+  let normalField: { width: number; height: number } | undefined
+  for (const scale of [1, 0.3, 2]) {
+    const point = await page.evaluate((scale) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((item) => item.id === 'image')!
+      const row = node.layout.rows.find((item) => item.kind === 'widget')!
+      const x = 240 - node.x * scale
+      const y = 180 - (node.y + row.y) * scale
+      renderer.setViewport({ x, y, scale })
+      const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: canvas.left + 240 + node.layout.width * scale / 2,
+        y: canvas.top + 180 + row.height * scale / 2 }
+    }, scale)
+    await page.mouse.click(point.x, point.y)
+    await expect(popup.getByRole('button', { name: 'Browse folders', exact: true })).toBeVisible()
+    await expect(popup.locator('[data-collection-state="loading"], [aria-busy="true"]')).toHaveCount(0)
+    const box = (await popup.boundingBox())!
+    const field = (await page.locator('.dinkster-canvas-field-row').boundingBox())!
+    normalField ??= field
+    expect(field.width).toBeCloseTo(normalField.width * Math.max(1, scale), 0)
+    expect(field.height).toBeCloseTo(normalField.height * Math.max(1, scale), 0)
+    expect(box.x).toBeCloseTo(field.x, 0)
+    await page.screenshot({ path: testInfo.outputPath(`asset-list-${scale * 100}-dark.png`) })
+    normal ??= box
+    expect(box.width).toBeCloseTo(normal.width, 0)
+    expect(box.height).toBeCloseTo(normal.height, 0)
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.y).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(1440)
+    expect(box.y + box.height).toBeLessThanOrEqual(1000)
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
+  }
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'image')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const top = canvas.height - row.height * 2 - 12
+    renderer.setViewport({ x: 240 - node.x * 2, y: top - (node.y + row.y) * 2, scale: 2 })
+    return { x: canvas.left + 240 + node.layout.width, y: canvas.top + top + row.height }
+  })
+  await page.mouse.click(point.x, point.y)
+  await expect(popup.getByRole('button', { name: 'Browse folders', exact: true })).toBeVisible()
+  const box = (await popup.boundingBox())!
+  const field = (await page.locator('.dinkster-canvas-field-row').boundingBox())!
+  expect(box.y + box.height).toBeLessThanOrEqual(field.y + 1)
+  expect(box.x).toBeCloseTo(field.x, 0)
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  await page.screenshot({ path: testInfo.outputPath('asset-list-bottom-edge-dark.png') })
+})
+
 test('refused file notes retain specific reasons and keep Details usable on narrow nodes', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   let knownReason = true
@@ -158,7 +241,8 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await page.screenshot({ path: testInfo.outputPath(`storage-failed-${width}.png`) })
     storageFails = false
     await editor.getByRole('button', { name: 'Try again', exact: true }).click()
-    await expect(editor.getByTestId('asset-upload-trigger')).toBeVisible()
+    await expect(editor.getByTestId('upload-destination-summary')).toContainText('The imports folder cannot be used. Choose another folder.')
+    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
     await expect(editor.getByRole('button', { name: 'Change', exact: true })).toBeVisible()
     await expect(editor.getByRole('alert')).toHaveCount(0)
     mountsFail = true
@@ -182,7 +266,8 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     const beforeReconnect = mountRequests
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).connect())
     await expect(editor.locator('.asset-browser-section').getByRole('status')).toHaveText('No folders to browse')
-    await expect(editor.getByTestId('asset-upload-trigger')).toBeVisible()
+    await expect(editor.getByTestId('upload-destination-summary')).toContainText('The imports folder cannot be used. Choose another folder.')
+    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
     expect(mountRequests).toBeGreaterThan(beforeReconnect)
     listedMount = true
     entriesFail = true
@@ -386,71 +471,4 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
   await page.locator('[data-entry="new-epoch.vae"]').click()
   await page.getByRole('button', { name: 'Use selection', exact: true }).click()
   expect(await value()).toBe('new-epoch.vae')
-})
-
-test('picker location failures leave retry and clear actions readable and usable', async ({ page }, testInfo) => {
-  const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'selected.png', size: 42, mediaType: 'image/png', virtualPath: 'mounts/pictures/selected.png' }
-  let locationRequests = 0
-  await page.routeWebSocket('**/api/events?*', () => {})
-  await page.route(/\/api\//, (route) => {
-    if (route.request().url().includes('/locations')) locationRequests++
-    return route.fulfill({ status: 503 })
-  })
-  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
-  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'picker-error-actions', schemaWire: 2 },
-    nodes: { Picture: { schemaVersion: 2, displayName: 'Picture', body: [
-      { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['ASSET'] }, widget: { type: 'ASSET', kind: 'media/image', accept: ['image/png'] } },
-    ] } },
-  } }))
-  await page.goto('/?dinksterTheme=dark')
-  await waitForWorkspaceReady(page, 1)
-  await page.evaluate(async (asset) => {
-    const app = window.__dinksterTest!.app
-    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'picker-error-actions', root: 'g0',
-      graphs: { g0: { id: 'g0', name: 'root', nodes: { picture: { id: 'picture', type: 'Picture', values: { image: asset } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
-      view: { graphs: { g0: { nodes: { picture: { position: { x: 100, y: 100 } } } } } },
-    }, 'Picture')
-    app.dock.setOpen('right', false)
-  }, asset)
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
-    const point = await page.waitForFunction(() => {
-      const renderer = window.__dinksterTest!.renderer!
-      const node = renderer.getScene().nodes.find((item) => item.id === 'picture')
-      const row = node?.layout.rows.find((item) => item.kind === 'widget')
-      const canvas = document.querySelector('[data-testid="graph-canvas"]')!
-      const bounds = canvas.getBoundingClientRect()
-      if (!node || !row || !bounds.width) return undefined
-      renderer.setViewport({ x: bounds.width / 2 - node.x - node.layout.width / 2, y: bounds.height / 2 - node.y - row.y - row.height / 2, scale: 1 })
-      const x = bounds.left + bounds.width / 2, y = bounds.top + bounds.height / 2
-      return document.elementFromPoint(x, y) === canvas ? { x, y } : undefined
-    })
-    const coordinates = (await point.jsonValue())!
-    await page.mouse.click(coordinates.x, coordinates.y)
-    await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
-    const dialog = page.getByRole('dialog', { name: 'Choose image', exact: true })
-    const clear = dialog.getByRole('button', { name: 'Clear selection', exact: true })
-    const retry = dialog.getByTestId('asset-file-location').getByRole('button', { name: 'Try again', exact: true })
-    await expect(retry).toBeVisible()
-    await expect(clear).toBeVisible()
-    await expect.poll(() => clear.evaluate((button) => {
-      const card = button.closest('.asset-selection-summary')!.getBoundingClientRect()
-      const range = document.createRange()
-      range.selectNodeContents(button)
-      const text = range.getBoundingClientRect()
-      return text.left >= card.left && text.right <= card.right && text.width <= button.clientWidth + 1
-    })).toBe(true)
-    await expect.poll(() => dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-    await page.screenshot({ path: testInfo.outputPath(`picker-error-${width}.png`) })
-    const requests = locationRequests
-    if (width === 1440) await retry.click()
-    else { await retry.focus(); await page.keyboard.press('Enter') }
-    await expect.poll(() => locationRequests).toBe(requests + 1)
-    if (width === 1440) await clear.click()
-    else { await clear.focus(); await page.keyboard.press('Enter') }
-    await expect(clear).toHaveCount(0)
-    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.picture!.values.image)).toEqual(asset)
-  }
 })

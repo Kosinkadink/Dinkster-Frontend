@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import type { CollectionPageRequest, CollectionSource, MessageParams } from '@dinkster/core'
-import { PageLoadError, ProductIconButton, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { PageLoadError, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -253,8 +253,8 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
               </div>
             </Show>
             <div ref={views} class="asset-view-switch" role="group" aria-label={message('assets.view.label')}>
-              <ProductIconButton icon={List} label={message('assets.view.names')} aria-pressed={mode() === 'list'} onClick={() => setMode('list')} />
-              <ProductIconButton icon={Grid2X2} label={message('assets.view.pictures')} aria-pressed={mode() === 'grid'} onClick={() => setMode('grid')} />
+              <ProductSegmented label={message('assets.view.label')} value={mode()} onChange={(value) => setMode(value as 'list' | 'grid')}
+                options={[{ value: 'list', label: message('assets.view.list'), icon: List }, { value: 'grid', label: message('assets.view.grid'), icon: Grid2X2 }]} />
             </div>
           </nav>
         </>}}

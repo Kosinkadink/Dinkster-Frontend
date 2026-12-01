@@ -4,10 +4,12 @@ import { DinksterConnection } from '@dinkster/client'
 import { AppState } from '../src/app-state.js'
 
 const LIVE_URL = process.env['DINKSTER_LIVE_URL']
+const nativeFetch = globalThis.fetch
 
 beforeEach(() => {
   vi.stubGlobal('location', new URL('http://localhost/'))
   vi.stubGlobal('localStorage', new Window().localStorage)
+  if (LIVE_URL) vi.stubGlobal('fetch', (url: string, init?: RequestInit) => nativeFetch(new URL(url, LIVE_URL), init))
 })
 afterEach(() => vi.unstubAllGlobals())
 
@@ -27,7 +29,7 @@ describe.skipIf(!LIVE_URL)('live native regions', () => {
     expect(registry.graphFeatures).toContain('regions')
     backend.registry.set(registry)
 
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     app.setTabTarget(tab.id, backend.id)
     const root = tab.store.doc.root
     const created = await app.createRegion(tab, root, { x: 0, y: 0 }, kind)

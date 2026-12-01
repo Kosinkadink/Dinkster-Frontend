@@ -712,6 +712,8 @@
 .collection-entry:has(.asset-file-name) { text-align: left; }
 .collection-items.grid .collection-text:has(.asset-file-name) { flex: none; width: 100%; }
 .collection-items.grid .asset-entry-metadata { flex-wrap: wrap; row-gap: 2px; }
+.collection-items.grid .asset-image-metadata { flex-wrap: nowrap; }
+.collection-items.grid .asset-image-metadata .collection-badge { display: none; }
 .collection-items.grid .asset-entry-metadata .collection-badges { justify-content: flex-start; min-width: 0; }
 
 .collection-items.grid .collection-title {

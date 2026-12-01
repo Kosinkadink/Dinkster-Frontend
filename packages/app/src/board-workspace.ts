@@ -1,6 +1,6 @@
 import {
-  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, elabInputsOf, elaborateInterface, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
-  type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
+  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, effectiveWidgetDefault, elabInputsOf, elaborateInterface, emptyBoard, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
+  type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type BoardTake, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
 } from '@dinkster/core'
 import type { AssetUploadDestination, DinksterConnection, LibraryRecord } from '@dinkster/client'
 import type { CollabTransport } from './collab.js'
@@ -10,10 +10,12 @@ import { importAssetFile } from './asset-browser/import-file.js'
 import { buildParamRows, parameterValueCommand, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { assetGuessCandidateToRef } from './dialog-requests.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
+import { DUPLICATE_BOARD_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
+import type { SharedWorkerTabConnection } from './workspace-worker-connection.js'
 
 type BoardConnection = Pick<DinksterConnection, 'uploadMediaAsset' | 'checkAssetAvailability' |
   'uploadAsset' | 'createLibraryRecord' | 'patchLibraryRecord' | 'getLibraryRecord' | 'fetchAssetText' |
-  'listLocalAssets' | 'guessAssets' | 'fetchMountSettings' | 'uploadNamedAsset' | 'uploadLatentAsset'> &
+  'listLibrary' | 'listLocalAssets' | 'guessAssets' | 'fetchMountSettings' | 'uploadNamedAsset' | 'uploadLatentAsset'> &
   Partial<Pick<DinksterConnection, 'fetchBlueprintBody'>>
 
 export interface BoardMediaFile {
@@ -37,15 +39,17 @@ export interface BoardEntry {
 }
 
 /** Compatibility follows the exposed face, not node names or hidden inputs. */
+export function cardInputAcceptsMedia(row: ParamRow, asset: BoardAsset): boolean {
+  if (row.kind !== 'live' || !parameterValueEditable(row) || row.derived || row.spec === undefined || !isAssetWidgetInput(row.item.spec) || row.spec.selection === true) return false
+  const accept = row.spec.options['accept']
+  return isCompatible({ ...asset, id: asset.digest, source: { id: 'board', label: 'Board' } },
+    Array.isArray(accept) ? accept.filter((value): value is string => typeof value === 'string') : [], row.spec.kind)
+}
+
 function cardMediaInput(document: WorkflowDocument, asset: BoardAsset,
   resolve: (type: string) => NodeSchema | undefined,
 ) {
-  return buildParamRows(document, documentResolver(document, resolve)).find((row) => {
-    if (row.kind !== 'live' || row.linked || row.derived || row.spec === undefined || !isAssetWidgetInput(row.item.spec) || row.spec.selection === true) return false
-    const accept = row.spec.options['accept']
-    return isCompatible({ ...asset, id: asset.digest, source: { id: 'board', label: 'Board' } },
-      Array.isArray(accept) ? accept.filter((value): value is string => typeof value === 'string') : [], row.spec.kind)
-  })
+  return buildParamRows(document, documentResolver(document, resolve)).find((row) => cardInputAcceptsMedia(row, asset))
 }
 
 function cardFace(document: WorkflowDocument, kind: BoardCardItem['kind'], name: string,
@@ -91,6 +95,36 @@ export function cardEditorWrites(row: Extract<ParamRow, { kind: 'live' }>, docum
     if (!writes.has(valueKey)) writes.set(valueKey, { ...row.entry, inputId: input.spec.id })
   }
   return writes
+}
+
+/** Capture the same resolved face the card displays, including editor companion inputs. */
+export function boardTakeValues(document: WorkflowDocument, resolve: (type: string) => NodeSchema | undefined) {
+  const values: Record<string, Json> = {}
+  const names: Record<string, string> = {}
+  for (const row of buildParamRows(document, documentResolver(document, resolve))) {
+    if (row.kind !== 'live') continue
+    if (!row.editor && row.value !== undefined) {
+      const key = exposedKey(row.entry)
+      values[key] = row.value
+      names[key] = row.label
+    }
+    const writes = cardEditorWrites(row, document, resolve)
+    if (!writes.size) continue
+    const schema = documentResolver(document, resolve)(row.node.type)
+    const graph = document.graphs[row.entry.graphId]!
+    const inputs = schema ? elabInputsOf(elaborateInterface(schema, row.node, buildGraphConnectivity(graph)(row.node.id))) : []
+    for (const [valueKey, entry] of writes) {
+      const input = inputs.find((input) => valueKeyOf(input) === valueKey)
+      const stored = row.node.values[valueKey]
+      const value = stored !== undefined ? stored : input?.automatic?.value ??
+        (input?.spec.widget ? effectiveWidgetDefault(input.spec.widget) : undefined)
+      if (value === undefined) continue
+      const key = exposedKey(entry)
+      values[key] = value
+      names[key] ??= entry.inputId === row.entry.inputId ? row.label : entry.inputId
+    }
+  }
+  return { values, names }
 }
 
 /** Apply exposed overrides and private advancing controls without changing source bytes. */
@@ -190,6 +224,8 @@ export class BoardWorkspace {
   private readonly saving = new Map<BoardEntry, Promise<void>>()
   private readonly opening = new Map<string, object>()
   private readonly titles = new Map<string, string>()
+  private nameAuthority: SharedWorkerTabConnection | undefined
+  private registeredNames = new Map<string, string>()
   private epoch = 0
   private disposed = false
 
@@ -227,7 +263,25 @@ export class BoardWorkspace {
         subscriptions.set(entry, () => { for (const stop of stops) stop() })
       }
       this.changed.update((value) => value + 1)
+      void this.syncNames().catch((error: unknown) => {
+        this.options.onConflict(entries[0]?.id ?? '', error instanceof Error ? error.message : String(error))
+      })
     })
+  }
+
+  async connectNameAuthority(connection: SharedWorkerTabConnection | undefined): Promise<void> {
+    this.nameAuthority = connection
+    this.registeredNames.clear()
+    await this.syncNames()
+  }
+
+  private syncNames(): Promise<string | undefined> {
+    const current = new Map(this.entries.get().map((entry) => [entry.id, entry.title]))
+    const entries = [...current].filter(([id, title]) => this.registeredNames.get(id) !== title)
+      .map(([id, title]) => ({ id, title }))
+    const removals = [...this.registeredNames.keys()].filter((id) => !current.has(id))
+    this.registeredNames = current
+    return this.nameAuthority?.boardNames({ entries, removals }) ?? Promise.resolve(undefined)
   }
 
   isDirty(id: string): boolean {
@@ -255,6 +309,7 @@ export class BoardWorkspace {
     const snapshot = entry.session.doc
     const title = entry.title
     const link = this.saved.get(entry.id)
+    if (link?.record.name !== title) await this.assertNameAvailable(entry, title)
     const digest = await connection.uploadAsset(JSON.stringify(snapshot))
     if (!current()) throw new Error('Board changed while saving')
     let record: LibraryRecord
@@ -307,6 +362,46 @@ export class BoardWorkspace {
     } finally { if (this.opening.get(key) === token) this.opening.delete(key) }
   }
 
+  async create(baseUrl: string): Promise<BoardEntry> {
+    const connection = this.options.mediaConnection(baseUrl)
+    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    const records = await savedDocumentNames(connection, BOARD_MEDIA_TYPE)
+    if (this.options.mediaConnection(baseUrl) !== connection) throw new Error('Board backend changed')
+    const document = emptyBoard()
+    const unavailable = [...records.map((record) => record.name), ...this.entries.get().map((entry) => entry.title)]
+    const authority = this.nameAuthority
+    const title = authority ? await authority.boardNames({ entries: [], removals: [],
+      claim: { id: document.lineage, title: 'Untitled board', allocate: true, unavailable } })
+      : lowestFreeName('Untitled board', unavailable)
+    try {
+      if (this.options.mediaConnection(baseUrl) !== connection || this.nameAuthority !== authority) throw new Error('Board backend changed')
+      return this.open(document, title, baseUrl)
+    } catch (error) {
+      await authority?.boardNames({ entries: [], removals: [document.lineage] })
+      throw error
+    }
+  }
+
+  private async assertNameAvailable(entry: BoardEntry, title: string): Promise<void> {
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    const records = await savedDocumentNames(connection, BOARD_MEDIA_TYPE)
+    const link = this.saved.get(entry.id)
+    if (records.some((record) => record.name === title &&
+      !(link?.connection === connection && link.record.id === record.id)) ||
+      this.entries.get().some((other) => other !== entry && other.title === title))
+      throw new Error(DUPLICATE_BOARD_NAME)
+    if (!this.entries.get().includes(entry)) throw new Error('Board changed while checking its name')
+    const authority = this.nameAuthority
+    await authority?.boardNames({ entries: [], removals: [],
+      claim: { id: entry.id, title, unavailable: records.filter((record) =>
+        !(link?.connection === connection && link.record.id === record.id)).map((record) => record.name) } })
+    if (!this.entries.get().includes(entry)) {
+      await authority?.boardNames({ entries: [], removals: [entry.id] })
+      throw new Error('Board changed while checking its name')
+    }
+  }
+
   open(document: BoardDocument, title: string | undefined, baseUrl: string): BoardEntry {
     if (this.disposed) throw new Error('Board workspace is closed')
     const existing = this.entries.get().find((entry) => entry.id === document.lineage)
@@ -337,11 +432,22 @@ export class BoardWorkspace {
     const entry = this.mediaEntry(id)
     if (!this.canRename(id)) throw new Error('This Board cannot be renamed')
     if (!isValidCollabTitle(title)) throw new Error('Board names must be non-blank and at most 200 characters')
-    if (entry.shared) {
-      await this.options.transport.rename!(entry.baseUrl, entry.shared.descriptor.sessionId, title)
-    } else {
-      this.titles.set(JSON.stringify([entry.baseUrl, id]), title)
-      this.entries.update((entries) => [...entries])
+    if (title === entry.title) return
+    try {
+      await this.assertNameAvailable(entry, title)
+      if (!this.entries.get().includes(entry)) throw new Error('Board changed while renaming')
+      if (this.entries.get().some((other) => other !== entry && other.title === title))
+        throw new Error(DUPLICATE_BOARD_NAME)
+      if (entry.shared) {
+        await this.options.transport.rename!(entry.baseUrl, entry.shared.descriptor.sessionId, title)
+      } else {
+        this.titles.set(JSON.stringify([entry.baseUrl, id]), title)
+        this.entries.update((entries) => [...entries])
+      }
+    } catch (error) {
+      const current = this.entries.get().find((candidate) => candidate.id === id)
+      await this.nameAuthority?.boardNames({ entries: current ? [{ id, title: current.title }] : [], removals: current ? [] : [id] })
+      throw error
     }
   }
 
@@ -437,7 +543,7 @@ export class BoardWorkspace {
         throw new Error('The selected result file is unavailable')
       const inputKey = exposedKey(input.entry)
       values = { [inputKey]: assetMultiSelect(input.item.spec.type) ? [asset] : asset }
-      continuedFrom = { itemId: origin.id, inputKey }
+      continuedFrom = [{ itemId: origin.id, inputKey }]
       x = origin.rect.x + origin.rect.width + 24
       y = origin.rect.y
       for (;;) {
@@ -460,6 +566,32 @@ export class BoardWorkspace {
     }] } })
     if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
     return result.created[0]!
+  }
+
+  async wireResult(id: string, itemId: string, cardId: string, inputKey: string,
+    resolve: (type: string) => NodeSchema | undefined,
+    stillWanted: () => boolean = () => true,
+  ): Promise<void> {
+    const entry = this.mediaEntry(id)
+    const origin = entry.session.doc.items[itemId]
+    const card = entry.session.doc.items[cardId]
+    if (!origin || !('asset' in origin) || !card || (card.kind !== 'workflow' && card.kind !== 'blueprint'))
+      throw new Error('The result or card is no longer on this Board')
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    const current = () => !this.disposed && stillWanted() && this.entries.get().includes(entry) &&
+      entry.session.doc.items[itemId] === origin && entry.session.doc.items[cardId] === card &&
+      this.options.mediaConnection(entry.baseUrl) === connection
+    const asset = await this.resolveMediaAsset(id, itemId, current)
+    if (!asset || !current()) return
+    const document = await this.loadCard(id, cardId, resolve, current)
+    if (!current()) return
+    const row = buildParamRows(document, documentResolver(document, resolve)).find((row) => exposedKey(row.entry) === inputKey)
+    if (!row || row.kind !== 'live' || !cardInputAcceptsMedia(row, asset))
+      throw new Error('This field cannot take the selected result')
+    const result = entry.session.dispatch({ command: 'board.card.input', params: {
+      id: cardId, input: row.entry, value: assetMultiSelect(row.item.spec.type) ? [asset] : asset, resultItemId: itemId,
+    } })
+    if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
   }
 
   /** A private compile/control snapshot; neither source bytes nor editing tabs are changed. */
@@ -558,7 +690,7 @@ export class BoardWorkspace {
     readonly project: string
     readonly baseUrl: string
     readonly assets: readonly BoardAsset[]
-    readonly run?: { readonly job: string; readonly card: string; readonly places?: readonly BoardRect[] }
+    readonly run?: Omit<BoardTake, 'items'> & { readonly job: string; readonly places?: readonly BoardRect[] }
   }, point: { readonly x: number; readonly y: number }): Promise<readonly string[]> {
     const entry = this.mediaEntry(id)
     if (source.project !== this.options.project || source.baseUrl !== entry.baseUrl)
@@ -749,10 +881,10 @@ export class BoardWorkspace {
     return items
   }
 
-  private commitMedia(entry: BoardEntry, items: readonly BoardItemInput[], run?: { readonly job: string; readonly card: string }): readonly string[] {
+  private commitMedia(entry: BoardEntry, items: readonly BoardItemInput[], run?: Omit<BoardTake, 'items'> & { readonly job: string }): readonly string[] {
     const result = entry.session.dispatch(run === undefined
       ? { command: 'board.item.add', params: { items } }
-      : { command: 'board.run.add', params: { job: run.job, card: run.card, items } })
+      : { command: 'board.run.add', params: { ...run, items } })
     if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
     return result.created
   }

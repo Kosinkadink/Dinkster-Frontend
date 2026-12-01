@@ -249,8 +249,7 @@ describe('workflow-open requirements', () => {
     await app.checkProjectNeeds(backend)
     expect(app.projectNeedsReview.get()).toBeUndefined()
     for (let index = 0; index < 5; index++) {
-      app.createWorkflow()
-      await Promise.resolve()
+      await app.createWorkflow()
       expect(app.projectNeedsReview.get()).toBeUndefined()
     }
     const empty = app.activeTab()!
