@@ -1012,7 +1012,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           <div role="group" class="region-role-controls" data-tooltip-session="region-output-role" aria-label={`Output ${itemName(row())} role`}>
             <For each={['gather', 'compact', 'flatten'] as const}>
               {(role) => (
-                <button
+                <ProductButton size="compact"
                   type="button"
                   class="boundary-button"
                   data-region-output={item().id}
@@ -1028,12 +1028,12 @@ export function BoundaryPanel(props: { app: AppState }) {
                   onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role })}
                 >
                   {role}
-                </button>
+                </ProductButton>
               )}
             </For>
             <For each={region().statePorts ?? []}>
               {(statePort) => (
-                <button
+                <ProductButton size="compact"
                   type="button"
                   class="boundary-button"
                   data-region-output={item().id}
@@ -1046,10 +1046,10 @@ export function BoundaryPanel(props: { app: AppState }) {
                   onClick={() => regionDispatch('region.setOutputRole', { outputId: item().id, role: 'state', statePort })}
                 >
                   state: {statePort}
-                </button>
+                </ProductButton>
               )}
             </For>
-            <button
+            <ProductButton size="compact"
               type="button"
               class="boundary-button"
               data-region-output={item().id}
@@ -1064,7 +1064,7 @@ export function BoundaryPanel(props: { app: AppState }) {
               })}
             >
               continuation
-            </button>
+            </ProductButton>
           </div>
         }
       >
@@ -1075,7 +1075,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             ['broadcast', 'Capture'],
           ] as const}>
             {([role, label]) => (
-              <button
+              <ProductButton size="compact"
                 type="button"
                 class="boundary-button"
                 data-region-input={item().id}
@@ -1086,7 +1086,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                 onClick={() => regionDispatch('region.setPortRole', { side: 'input', portId: item().id, role })}
               >
                 {label}
-              </button>
+              </ProductButton>
             )}
           </For>
         </div>
@@ -1510,7 +1510,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                   <span class="region-control-label">Binding</span>
                   <For each={['zip', 'cross', 'broadcast'] as const}>
                     {(binding) => (
-                      <button
+                      <ProductButton size="compact"
                         type="button"
                         class="boundary-button"
                         data-region-binding={binding}
@@ -1520,7 +1520,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                         onClick={() => regionDispatch('region.setBinding', { binding })}
                       >
                         {binding}
-                      </button>
+                      </ProductButton>
                     )}
                   </For>
                 </div>

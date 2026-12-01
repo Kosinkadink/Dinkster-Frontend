@@ -660,6 +660,8 @@ export interface BuildSceneInput {
    * may still have one: it is marked `schemaPending`, not missing.
    */
   readonly schemasPending?: boolean
+  /** Presentation-only names for declarations the host cannot read. */
+  readonly missingNodeTitles?: ReadonlyMap<string, string>
   readonly renderVirtualNode?: (node: NodeData) => VirtualNodeRenderModel | undefined
   readonly tokens: DesignTokens
   readonly measure: TextMeasurer
@@ -1244,7 +1246,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(elaborated !== undefined ? { elaborated } : {}),
         })
       : missingLayout(
-          node,
+          node.title !== undefined || !input.missingNodeTitles?.has(node.type) ? node : { ...node, title: input.missingNodeTitles.get(node.type)! },
           input.tokens,
           measure,
           missingConnections(def, node.id),

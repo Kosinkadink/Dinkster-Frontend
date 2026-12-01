@@ -22,7 +22,6 @@ test('completed text previews preserve exact strings after running and reloading
   )).toBe(true)
   await page.evaluate(async (expected) => {
     const app = window.__dinksterTest!.app
-    app.settings.set('dinkster.theme', 'dark')
     const ids = Object.keys(expected)
     const diagnostics = await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'text-preview-live', root: 'g0',

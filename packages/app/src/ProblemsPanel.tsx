@@ -288,7 +288,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const containingGroup = groupId === undefined ? undefined : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
       const context = [...parents, ...(containingGroup === undefined ? [] : [containingGroup])].join(' / ') ||
         (group.graphId === doc.root ? undefined : graph?.name)
-      return { key: group.key, title: node?.title || schema?.displayName || node?.type || message('problems.scope.workflow'),
+      const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
+      return { key: group.key, title: node?.title || schema?.displayName ||
+        (unreadable === undefined ? node?.type : unreadable.displayName ?? message('executionLog.field.node')) || message('problems.scope.workflow'),
         ...(context === undefined ? {} : { context: message('problems.inGroup', { group: context }) }), lines: view }
     })
   })

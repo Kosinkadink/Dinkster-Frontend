@@ -335,6 +335,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
               class="tab-select"
               role="tab"
               data-tooltip-label={props.tooltip?.(tab) ?? tab.title}
+              data-tooltip-picture={tab.editorKind === 'graph' ? '' : undefined}
               aria-label={label(tab)}
               aria-selected={tab.id === props.activeId}
               aria-controls={props.panelId ?? 'workflow-editor-panel'}

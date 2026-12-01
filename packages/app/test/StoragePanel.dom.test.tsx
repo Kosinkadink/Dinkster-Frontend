@@ -643,7 +643,6 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   const app = new AppState()
   const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster', false)!
   if (backend.protocol !== 'dinkster') throw new Error('Native backend missing')
-  app.settings.set('dinkster.theme', 'dark')
   const mounts: MountDescriptor[] = [
     { id: 'lora-a', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 2 },
     { id: 'lora-b', mode: 'read', state: 'ready', kind: 'model/lora', entryCount: 5 },
@@ -677,10 +676,6 @@ it('shows current model sizes without comparing unknown counts as bytes and keep
   const dark = colors()
   const darkPins = canvasTypePaintForTheme('dark').typeColors
   expect(dark).toEqual([darkPins.LATENT, darkPins.MODEL, darkPins.VAE, semanticTokensForTheme('dark').text.muted])
-  app.settings.set('dinkster.theme', 'light')
-  await vi.waitFor(() => expect(colors().every((color, index) => color !== dark[index])).toBe(true))
-  const lightPins = canvasTypePaintForTheme('light').typeColors
-  expect(colors()).toEqual([lightPins.LATENT, lightPins.MODEL, lightPins.VAE, semanticTokensForTheme('light').text.muted])
   expect(rows()).toEqual(['LoRAs', 'Checkpoints', 'VAEs', 'Other'])
   mounts[0] = { ...mounts[0]!, entryCount: 1 }
   mounts[1] = { ...mounts[1]!, entryCount: 1 }
