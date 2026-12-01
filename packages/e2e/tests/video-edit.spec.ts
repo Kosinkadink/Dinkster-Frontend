@@ -349,7 +349,7 @@ test('execution snapshots refuse VIDEO_EDIT writes and changing editor views', a
     const execution = [...app.store.executions.get().values()].find((item) => item.ref.prompt === 'video-editor-run')!
     return app.openExecutionView(execution.ref)
   })).toBe(true)
-  await expect(page.getByTestId('views-switcher')).toBeDisabled()
+  await expect(page.getByTestId('views-switcher')).toHaveCount(0)
   expect(await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     return (await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'edit', inputId: 'trim', value: {} } })).ok
