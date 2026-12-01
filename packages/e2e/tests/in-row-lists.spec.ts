@@ -24,14 +24,15 @@ const STYLES = [
 // Over the 300-entry render window, with numbers for values.
 const MANY = Array.from({ length: 1000 }, (_, index) => ({ value: index * 10, label: `item ${index}` }))
 
-async function openLists(page: Page, values: Record<string, unknown> = {}): Promise<void> {
+async function openLists(page: Page, values: Record<string, unknown> = {}, width = 1280): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'inrow-lists', schemaWire: 2, graphFeatures: ['decimalInt'] }, nodes: {},
   } }))
-  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.setViewportSize({ width, height: 800 })
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await page.evaluate(async ({ styles, many, values }) => {
+  await page.evaluate(async ({ styles, many, values, width }) => {
+    if (width === 390) for (const side of ['left', 'right', 'bottom'] as const) window.__dinksterTest!.app.dock.setOpen(side, false)
     const widget = (id: string, widgetType: string, defaultValue: unknown, options: Record<string, unknown> = {}) => ({
       kind: 'input', id, type: { kind: 'concrete', name: widgetType }, optional: false,
       widget: { widgetType, options, default: defaultValue },
@@ -54,8 +55,19 @@ async function openLists(page: Page, values: Record<string, unknown> = {}): Prom
       view: { graphs: { g0: { nodes: { n1: { position: { x: 100, y: 100 } } } } } },
     } as never, 'Lists')
     window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 150, scale: 1 })
-  }, { styles: STYLES, many: MANY, values })
+  }, { styles: STYLES, many: MANY, values, width })
   await waitForWorkspaceReady(page)
+  if (width === 390) {
+    await page.evaluate(async () => {
+      await document.fonts.ready
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes[0]!
+      const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      const scale = Math.min(1, (canvas.width - 24) / node.layout.width)
+      renderer.setViewport({ x: (canvas.width - node.layout.width * scale) / 2 - node.x * scale, y: 0, scale })
+    })
+  }
 }
 
 const value = (page: Page, key: string) => page.evaluate((key) => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values[key], key)
@@ -127,7 +139,7 @@ test('walking with Tab and Shift+Tab through an open list never changes the choi
 })
 
 test('a saved value missing from the options is kept and marked, never offered as an option', async ({ page }) => {
-  await openLists(page, { style: 'style-retired' })
+  await openLists(page, { style: 'style-retired' }, 390)
   const style = await rowPoint(page, 'style')
   await page.mouse.click(style.x, style.y)
   await expect(options(page)).toHaveCount(4)
@@ -141,6 +153,15 @@ test('a saved value missing from the options is kept and marked, never offered a
   const closed = page.getByTestId('row-focus')
   await expect(closed.locator('.dinkster-canvas-side-facts')).toContainText('style-retired')
   await expect(closed.locator('.dinkster-canvas-side-problem')).toContainText('Not in the current list')
+  await expect(closed.locator('dt')).toHaveText(['Saved', 'Default'])
+  await expect.poll(async () => {
+    const canvas = await page.getByTestId('graph-canvas').boundingBox()
+    const row = await closed.getByTestId('canvas-row-focus').boundingBox()
+    const side = await closed.locator('.dinkster-canvas-field-side').boundingBox()
+    return !!canvas && !!row && !!side && row.x >= canvas.x && side.x >= canvas.x
+      && row.x + row.width <= canvas.x + canvas.width
+      && side.x + side.width <= canvas.x + canvas.width
+  }).toBe(true)
   await page.mouse.click(style.x, style.y)
   await options(page).nth(1).click()
   await expect.poll(() => value(page, 'style')).toBe('style-landscape')

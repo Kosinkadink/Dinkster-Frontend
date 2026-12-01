@@ -1895,16 +1895,22 @@ export function App(props: {
     </div>
   )
   const problemFixesChanged = useSignal(app.problemFixes.changed)
+  const extensionsChanged = useSignal(app.extensionRevision)
   // The indicator always counts the full list, regardless of the selection filter.
   const problemDiagnostics = (): readonly Diagnostic[] => {
     boundaryStateTick()
     backendsTick()
     settingsTick()
     problemFixesChanged()
+    extensionsChanged()
     const tab = activeTab()
     const execution = activeExecution()
+    const owned = visibleProblems(problems(), new Set([activeTabId()]))
     const others = [
-      ...visibleProblems(problems(), new Set([activeTabId()])),
+      ...owned,
+      ...app.extensions.packs().flatMap((pack) => pack.diagnostics).filter((diagnostic) =>
+        !owned.some((problem) =>
+          problem.code === diagnostic.code && problem.message === diagnostic.message)),
       ...(tab?.execution ? execution?.artifact?.diagnostics ?? [] : []),
       ...(execution === undefined ? [] : executionProblemDiagnostics(execution)),
     ]
@@ -2069,7 +2075,7 @@ export function App(props: {
       id: 'extensions', get title() { return message('shell.panel.extensions.title') }, icon: Blocks,
       placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 20,
       toggleTestId: 'extensions-toggle',
-      component: () => <ExtensionsPanel host={app.extensions} />,
+      component: () => <ExtensionsPanel host={app.extensions} showProblem={(diagnostic) => app.showProblem(diagnostic)} />,
     }),
     registerBuiltinPanel({
       id: 'boundary', get title() { return message('shell.panel.boundary.title') },

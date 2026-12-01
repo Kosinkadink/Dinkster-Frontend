@@ -873,7 +873,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   }
   await openDock(page, 'extensions-toggle')
   await expect(page.getByTestId('extensions-empty')).toBeVisible()
-  await expect(page.getByTestId('extensions-empty')).toHaveText('No packs installed')
+  await expect(page.getByTestId('extensions-empty')).toHaveText('No extensions')
   await page.screenshot({ path: testInfo.outputPath('extensions-empty.png'), animations: 'disabled' })
   await page.route('**/collection-visual/api/history?*', (route) => route.fulfill({ status: 503, body: 'History fixture unavailable' }))
   await openRail(page, 'Runs')
@@ -1947,7 +1947,6 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await row.getByTestId('profile-token-save').click()
   await expect(fixture).toHaveAttribute('data-saved-token', 'true')
   await expect(row.getByTestId('profile-token-editor-input')).toBeHidden()
-  await row.getByTestId('profile-connect').click()
   await expect(row.getByTestId('profile-connect')).toBeDisabled()
   await expect(row.getByTestId('profile-connect')).toHaveText('Try again')
   await capture('connecting')

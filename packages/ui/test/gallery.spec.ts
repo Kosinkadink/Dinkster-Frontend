@@ -1910,6 +1910,16 @@ test('product resize handles retain content, axes and CSS limits with pointer an
   await expect(notes).toHaveCSS('height', '272px')
   await expect(notes).toHaveValue('Keep this edited paragraph while resizing.')
 
+  const edge = (await vertical.boundingBox())!
+  await page.mouse.move(edge.x + 2, edge.y + edge.height / 2)
+  await expect(vertical).toHaveCSS('cursor', 'ns-resize')
+  await page.mouse.down()
+  await page.mouse.move(edge.x + 2, edge.y + edge.height / 2 - 32)
+  await page.mouse.up()
+  await expect(notes).toHaveCSS('height', '240px')
+  expect(await notes.evaluate((element) => element.clientWidth)).toBe(width)
+  await expect(notes).toHaveValue('Keep this edited paragraph while resizing.')
+
   const handle = page.getByRole('button', { name: 'Resize panel', exact: true })
   const panel = page.locator('[data-example="panel"]')
   const box = (await handle.boundingBox())!
@@ -1923,5 +1933,5 @@ test('product resize handles retain content, axes and CSS limits with pointer an
   await page.keyboard.press('ArrowDown')
   await expect(panel).toHaveCSS('width', '342px')
   await expect(panel).toHaveCSS('height', '226px')
-  await expect(page.getByRole('button', { name: 'Resize unavailable panel' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Resize unavailable panel' })).toHaveCount(0)
 })
