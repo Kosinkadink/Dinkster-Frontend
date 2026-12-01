@@ -164,14 +164,9 @@
   height: 28px;
   padding: 3px 7px;
   overflow: hidden;
-  color: inherit;
-  background: var(--dinkster-surface-raised);
-  border: 1px solid var(--dinkster-border-subtle);
   border-radius: 4px;
-  cursor: pointer;
   font-size: 0;
 }
-.node-output-pager button:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
 .node-output-pager button.node-output-page-previous::after { content: '<'; font-size: 15px; }
 .node-output-pager button.node-output-page-next::after { content: '>'; font-size: 15px; }
 .node-output-pager button.node-output-position { min-width: 58px; height: auto; min-height: 28px; font-size: 12px; }

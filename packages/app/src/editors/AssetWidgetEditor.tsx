@@ -811,14 +811,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <div class="asset-match-candidates">
                   <For each={assetMatchCandidates()}>
                     {(candidate) => (
-                      <button type="button" data-testid="asset-match-candidate" disabled={assetUploading()} onClick={() => pickMatchedAsset(candidate)}>
+                      <ProductButton size="compact" type="button" data-testid="asset-match-candidate" disabled={assetUploading()} onClick={() => pickMatchedAsset(candidate)}>
                         <span class="asset-match-candidate-copy">
                           <strong>{candidate.name}</strong>
                           <span>{candidate.virtualPath}</span>
                         </span>
                         <span class="asset-match-candidate-size">{formatByteSize(candidate.size!)}</span>
                         <code data-tooltip-label={candidate.digest} data-tooltip-visible-label>{candidate.digest}</code>
-                      </button>
+                      </ProductButton>
                     )}
                   </For>
                 </div>

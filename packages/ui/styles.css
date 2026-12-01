@@ -1328,12 +1328,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-side-row-switch[data-on='true'] { background: var(--dinkster-border-focus); }
 .dinkster-canvas-side-row-switch[data-on='true']::after { left: calc(var(--dinkster-space-8) + var(--dinkster-space-4) * 3 / 4); }
 .dinkster-canvas-side-actions { display: flex; gap: var(--dinkster-space-4); margin-top: var(--dinkster-space-8); }
-.dinkster-canvas-side-action { flex: 1 1 0; min-width: 0; box-sizing: border-box; height: var(--dinkster-input-canvas-height); padding: 0 var(--dinkster-space-8); border: var(--dinkster-border-width) solid var(--dinkster-border-box); border-top-color: var(--dinkster-button-lit-edge); border-radius: var(--dinkster-radius-small); background: var(--dinkster-button-face); box-shadow: 0 var(--dinkster-border-width) 0 var(--dinkster-button-shade); color: var(--dinkster-text-primary); font: inherit; cursor: pointer; }
-.dinkster-canvas-side-action:not(:disabled):hover { background: var(--dinkster-button-face-hover); }
-.dinkster-canvas-side-action:not(:disabled):active { border-top-color: var(--dinkster-border-box); background: var(--dinkster-button-face-pressed); box-shadow: none; color: var(--dinkster-text-secondary); }
-.dinkster-canvas-side-action[data-primary='true'] { border-color: var(--dinkster-accent-border); background: var(--dinkster-accent-background); color: var(--dinkster-accent-foreground); }
-.dinkster-canvas-side-action:disabled { opacity: 0.5; cursor: default; }
-.dinkster-canvas-side-action:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: var(--dinkster-border-width); }
+.dinkster-canvas-side-actions > .dinkster-button { flex: 1 1 0; min-width: 0; box-sizing: border-box; height: var(--dinkster-input-canvas-height); min-height: 0; padding: 0 var(--dinkster-space-8); border-radius: var(--dinkster-radius-small); }
+.dinkster-canvas-side-actions > .dinkster-button:is(:disabled, [aria-disabled='true']) { opacity: 0.5; cursor: default; }
+.dinkster-canvas-side-actions > .dinkster-button:focus-visible { outline-offset: var(--dinkster-border-width); }
 .dinkster-canvas-side-representation { margin-top: var(--dinkster-space-4); padding-top: var(--dinkster-space-4); border-top: var(--dinkster-border-width) solid var(--dinkster-border-divider); pointer-events: auto; }
 .dinkster-canvas-side-representation:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .dinkster-canvas-side-representation-line[data-open='true'] { visibility: hidden; }
@@ -1658,11 +1655,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-editor-buttons .dinkster-button { box-sizing: border-box; min-height: 0; height: var(--dinkster-input-canvas-height); padding-block: 0; }
 /* The canvas overlays sit outside the page root, so an editor dims its own disabled buttons. */
 :is(.dinkster-canvas-editor-buttons, .dinkster-canvas-recorder) .dinkster-button:disabled { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
-/* A row of an editor's buttons: each raised as the node's own buttons are drawn (a face with a lit top edge and a
-   line of shade under it), the row split evenly between them. Pressed, the face sinks: no lit edge, no shade. */
-:is(.dinkster-canvas-editor, .dinkster-canvas-editor-section-rows) > .dinkster-canvas-editor-buttons > .dinkster-button { flex: 1 1 0; justify-content: center; border: var(--dinkster-border-width) solid var(--dinkster-border-box); border-top-color: var(--dinkster-button-lit-edge); border-radius: var(--dinkster-radius-small); background: var(--dinkster-button-face); box-shadow: 0 var(--dinkster-border-width) 0 var(--dinkster-button-shade); }
-:is(.dinkster-canvas-editor, .dinkster-canvas-editor-section-rows) > .dinkster-canvas-editor-buttons > .dinkster-button:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-button-face-hover); }
-:is(.dinkster-canvas-editor, .dinkster-canvas-editor-section-rows) > .dinkster-canvas-editor-buttons > .dinkster-button:not(:disabled, [aria-disabled='true']):active { border-top-color: var(--dinkster-border-box); background: var(--dinkster-button-face-pressed); box-shadow: none; color: var(--dinkster-text-secondary); }
+:is(.dinkster-canvas-editor, .dinkster-canvas-editor-section-rows) > .dinkster-canvas-editor-buttons > .dinkster-button { flex: 1 1 0; justify-content: center; border-radius: var(--dinkster-radius-small); }
 .dinkster-canvas-editor-section > summary { gap: calc(var(--dinkster-space-4) * 1.5); padding: 0 var(--dinkster-space-8); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-secondary); list-style: none; cursor: pointer; user-select: none; }
 .dinkster-canvas-editor-section > summary:hover { color: var(--dinkster-text-primary); }
 .dinkster-canvas-editor-section > summary::-webkit-details-marker { display: none; }
@@ -1899,7 +1892,7 @@ button.dinkster-row-main { cursor: pointer; }
 .lens-menu-heading { margin-top: 5px; padding: 7px; color: var(--dinkster-text-disabled); border-top: 1px solid var(--dinkster-border-subtle); font-size: var(--dinkster-type-metadata-size); text-transform: uppercase; }
 .lens-menu > .lens-menu-heading:first-child { margin-top: 0; border-top: 0; }
 /* A gallery frame holding the canvas chrome over a piece of canvas. */
-/* Run keeps its green outline and the runs list beside it takes the canvas bars' subtle outline. When Run is off only Run quiets; the list still works and keeps its look. */
+/* Run keeps its green role with a dim fill. When Run is off only Run quiets; the list still works and keeps its look. */
 .workflow-queue-control {
   position: relative;
   font-size: var(--dinkster-type-body-size);
@@ -1925,9 +1918,9 @@ button.dinkster-row-main { cursor: pointer; }
   gap: var(--dinkster-space-8);
   padding: var(--dinkster-space-8) var(--dinkster-space-12);
   color: var(--dinkster-success-foreground);
-  border-color: var(--dinkster-success-rest-border);
+  border-color: transparent;
   border-radius: var(--dinkster-radius-control) 0 0 var(--dinkster-radius-control);
-  background: var(--dinkster-success-background);
+  background: var(--dinkster-success-button-fill);
 }
 .workflow-queue-submit svg { width: 15px; height: 15px; }
 .workflow-queue-toggle {
@@ -1944,9 +1937,9 @@ button.dinkster-row-main { cursor: pointer; }
   background: var(--dinkster-surface-panel);
   font-size: var(--dinkster-type-metadata-size);
 }
-/* Run fills with its own green, quietly: 12% under the pointer and 20% while pressed. The list beside it takes the neutral hover. */
-.workflow-queue-submit:hover:not(:disabled) { border-color: var(--dinkster-success-border); background: var(--dinkster-success-wash); }
-.workflow-queue-submit:active:not(:disabled) { border-color: var(--dinkster-success-border); background: var(--dinkster-success-wash-pressed); }
+/* Run's fill strengthens without adding an outline. The list beside it takes the neutral hover. */
+.workflow-queue-submit:hover:not(:disabled) { background: var(--dinkster-success-wash); }
+.workflow-queue-submit:active:not(:disabled) { background: var(--dinkster-success-wash-pressed); }
 .workflow-queue-toggle:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
 .workflow-queue-toggle:is(:active, [aria-expanded='true']) { background: var(--dinkster-interaction-pressed); }
 .workflow-queue-buttons :is(.workflow-queue-submit, .workflow-queue-toggle):focus-visible,
