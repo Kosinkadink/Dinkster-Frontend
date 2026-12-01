@@ -1474,7 +1474,7 @@
   "problems.unreadableNodePack": "It comes from {pack}.",
   "executionLog.field.run": "Run",
   "executionLog.level.error": "Error",
-  "executionLog.level.info": "info",
+  "executionLog.level.info": "Info",
   "executionLog.level.warning": "Warning",
   "executionLog.filter.all": "All",
   "executionLog.filter.warning": "Warnings",

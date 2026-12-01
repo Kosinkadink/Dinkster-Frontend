@@ -132,7 +132,7 @@ test('App and Run copy the shown records and Run opens on the newest without a p
   await expect(page.getByTestId('log-copy').filter({ visible: true })).toHaveText('Copied')
   const copied = await page.evaluate(() => navigator.clipboard.readText())
   expect(copied.split('\n')).toHaveLength(10)
-  expect(copied.split('\n')[0]).toMatch(/^\d\d:\d\d:\d\d \| schema \| info \| Catalog record 1$/)
+  expect(copied.split('\n')[0]).toMatch(/^\d\d:\d\d:\d\d \| schema \| Info \| Catalog record 1$/)
   expect(copied.split('\n')[4]).toContain('| schema | Warning | Catalog record 5')
   expect(copied).not.toContain('sc...ma')
   if (proofDir) {
@@ -163,6 +163,7 @@ test('App and Run copy the shown records and Run opens on the newest without a p
   await page.getByRole('option', { name: 'Run', exact: true }).click()
   await expect(page.getByTestId('execution-log-run-select')).toHaveCount(0)
   await expect(page.getByTestId('execution-log-empty')).toContainText('No runs yet')
+  await expect(page.locator('.execution-log [data-testid="log-copy"]')).toHaveCount(0)
   if (proofDir) await page.screenshot({ path: join(proofDir, 'never-run.png'), animations: 'disabled' })
 })
 
@@ -173,16 +174,17 @@ test('run name returns in full when the Log has room again', async ({ page }) =>
   await page.getByTestId('bottom-panel-toggle').click()
   await page.getByTestId('log-scope').click()
   await page.getByRole('option', { name: 'Run', exact: true }).click()
-  const label = page.locator('.execution-log-run-label .dinkster-middle-text')
+  const label = page.locator('.execution-log-run-name')
   await expect(label).toHaveText(name)
   const suffix = await page.locator('.execution-log-run-label > span:last-child').innerText()
+  await expect.poll(() => label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
   await page.setViewportSize({ width: 760, height: 1000 })
-  await expect(label).toHaveText(/^Northern.*\.\.\..*panorama$/)
+  await expect.poll(() => label.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
   await expect(label).toHaveAttribute('data-tooltip-label', name)
   await expect(page.locator('.execution-log-run-label > span:last-child')).toHaveText(suffix)
   await page.setViewportSize({ width: 1600, height: 1000 })
   await expect(label).toHaveText(name)
-  await expect(label).not.toHaveAttribute('data-tooltip-label')
+  await expect.poll(() => label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
 })
 
 test('execution log panel shows live records and changes mounted chrome locale', async ({ page, request }) => {

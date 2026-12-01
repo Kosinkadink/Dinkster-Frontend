@@ -9,7 +9,7 @@ import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount,
 import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
-import { ProductLogRow, ProductMiddleText, ProductProgress } from '@dinkster/ui'
+import { ProductLogRow, ProductProgress } from '@dinkster/ui'
 import { LogCopyButton, LogTimestamp } from './ActivityLog.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
@@ -277,7 +277,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
         <label class="execution-log-run">
           <ProductSelect testId="execution-log-run-select" ariaLabel={message('executionLog.field.run')} selectedId={execution()?.key ?? ''} options={runOptions()} onSelect={(option) => setSelectedKey(option.value)}
             selectedLabel={<Show when={execution()}>{(entry) =>
-              <span class="execution-log-run-label"><ProductMiddleText text={entry().workflowName ?? message('executionLog.field.run')} /><span>{message('executionLog.run.suffix', {
+              <span class="execution-log-run-label"><span class="execution-log-run-name" data-tooltip-label={entry().workflowName ?? message('executionLog.field.run')} data-tooltip-visible-label>{entry().workflowName ?? message('executionLog.field.run')}</span><span>{message('executionLog.run.suffix', {
                 time: (locale(), formatDate(entry().startedAt ?? entry().queuedAt, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })),
                 status: message(`executionLog.status.${entry().status}`),
               })}</span></span>
@@ -317,7 +317,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
           </For>
         </div>
         </Show>
-        <LogCopyButton list={() => list} />
+        <Show when={visibleRows().length > 0}><LogCopyButton list={() => list} /></Show>
       </div>
       <div
         class="execution-log-list dinkster-log-feed"

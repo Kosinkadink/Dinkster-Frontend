@@ -136,7 +136,7 @@ export function ActivityLog(props: ActivityLogProps) {
         <Show when={props.onClear}><ProductButton icon={CircleX} variant="ghost" size="compact" class="log-clear" data-testid="logs-clear" onClick={props.onClear}>
           {message('shell.action.clear')}
         </ProductButton></Show>
-        <LogCopyButton list={() => list} />
+        <Show when={entries().length > 0}><LogCopyButton list={() => list} /></Show>
       </div>
       <div
         class="activity-log-list dinkster-log-feed"
