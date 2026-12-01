@@ -182,6 +182,7 @@ test('run name returns in full when the Log has room again', async ({ page }) =>
   await expect.poll(() => label.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true)
   await expect(label).toHaveAttribute('data-tooltip-label', name)
   await expect(page.locator('.execution-log-run-label > span:last-child')).toHaveText(suffix)
+  if (proofDir) await page.screenshot({ path: join(proofDir, 'run-narrow.png'), animations: 'disabled' })
   await page.setViewportSize({ width: 1600, height: 1000 })
   await expect(label).toHaveText(name)
   await expect.poll(() => label.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
