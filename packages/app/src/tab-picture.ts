@@ -24,8 +24,7 @@ export function tabPicture(app: AppState, tabId: string): TooltipContent['pictur
   canvas.width = Math.round(width * dpr)
   canvas.height = Math.round(height * dpr)
   ctx.scale(dpr, dpr)
-  const theme = app.settings.get<string>('dinkster.theme') === 'light' ? 'light' : 'dark'
-  const tokens = { ...defaultTokens, colors: canvasColorsForTheme(theme), ...canvasTypePaintForTheme(theme) }
+  const tokens = { ...defaultTokens, colors: canvasColorsForTheme('dark'), ...canvasTypePaintForTheme('dark') }
   if (board) {
     drawMinimapGraph(ctx, {
       width, height, tokens,

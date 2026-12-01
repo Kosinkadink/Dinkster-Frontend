@@ -13,7 +13,6 @@ test('workflow tab help previews that document without activating it and preserv
   await waitForWorkspaceReady(page)
   const ids = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    app.settings.set('dinkster.theme', 'dark')
     app.registerSchemas([{ type: 'PreviewNode', displayName: 'Preview node', category: 'test', source: 'v3', isOutputNode: false, body: [] }])
     const open = async (title: string, count: number) => {
       await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: title, root: 'g0',
@@ -97,7 +96,6 @@ test('Board tab help previews current content without activating the Board', asy
   await page.waitForFunction(() => window.__dinksterTest?.app !== undefined)
   const ids = await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.settings.set('dinkster.theme', 'dark')
     app.settings.set('features.board.enabled', true)
     const open = (lineage: string, title: string, count: number) => {
       const items = Array.from({ length: count }, (_, i) => ({

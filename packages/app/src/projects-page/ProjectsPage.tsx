@@ -375,14 +375,11 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
     const detach = attachDomTooltips(frame, tooltips)
     const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible))
     let locale = settings.get<string>('dinkster.locale')
-    let theme = settings.get<string>('dinkster.theme')
     const publishAppearance = settings.changed.subscribe(() => {
       const nextLocale = settings.get<string>('dinkster.locale')
-      const nextTheme = settings.get<string>('dinkster.theme')
-      if (nextLocale === locale && nextTheme === theme) return
+      if (nextLocale === locale) return
       locale = nextLocale
-      theme = nextTheme
-      // Boot owns appearance, including the desktop's automatic language.
+      // Boot owns the desktop's automatic language.
       window.dispatchEvent(new StorageEvent('storage', { key: SETTINGS_STORAGE_KEY }))
     })
     const receiveStorage = (event: StorageEvent) => settings.refreshFromStorage(event.key)

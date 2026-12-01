@@ -9,7 +9,6 @@ import { currentProjectPerson, openProjectEditor, restoreProjectEditor } from '.
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale, bindPersistedLocale } from './locale.js'
-import { bindTheme, bindPersistedTheme } from './theme.js'
 import { activeProjectId, initializeProjectScope, projectIdFromSearch, PROJECT_URL_PARAM, validProjectId } from './projects.js'
 import type { CanvasTestHandles } from './test-bridge.js'
 import './fonts.css'
@@ -20,7 +19,6 @@ import './styles.css'
 // that touches storage) constructs. Under the always-on process the shell
 // sets it again before each editor it mounts.
 initializeProjectScope(projectIdFromSearch(globalThis.location?.search ?? ''))
-const disposeBootTheme = bindPersistedTheme()
 
 // Show a minimal centered indicator while fonts and window context load.
 // It appears only after 150ms (no flash on a fast boot), names what it is
@@ -77,7 +75,7 @@ async function bootstrap(): Promise<void> {
   const home = projectsPage === undefined ? undefined : await readHomeStatus()
   hideBoot()
   if (home !== undefined && projectsPage !== undefined) {
-    // The projects page shares the editor's frame; it follows the persisted theme and language.
+    // The projects page shares the editor's language.
     bindPersistedLocale(globalThis.localStorage, document.documentElement, navigator.language, desktopLocale)
     render(() => <Shell home={home} page={projectsPage!} mountEditor={async (projectId, host, shell, projectName) => {
       const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, shell, projectName)
@@ -88,7 +86,6 @@ async function bootstrap(): Promise<void> {
     revealRoot()
     return
   }
-  disposeBootTheme()
   const project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
   if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow)
   else await startEditor(root, desktopLocale, desktopWindow, undefined)
@@ -111,7 +108,6 @@ async function startProjectEditor(
   }
   initializeProjectScope(projectId, `opening-${uuidv4()}`)
   const pending = new AppState()
-  pending.settings.set('dinkster.theme', document.documentElement.dataset['theme'] ?? 'dark')
   const original = pending.activeTab()!
   let current = pending
   let disposeEditor = (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, pending, { shareWorkspace: false })).dispose
@@ -181,7 +177,6 @@ async function startEditor(
   app: AppState = new AppState(),
   options: { readonly shareWorkspace?: boolean; readonly stillWanted?: () => boolean } = {},
 ): Promise<{ readonly app: AppState; readonly dispose: () => void }> {
-  const disposeTheme = bindTheme(app.settings)
   const disposeLocale = bindLocale(app.settings, document.documentElement, navigator.language, desktopLocale)
   // Browser tests reach the app as soon as it exists; they wait for
   // readiness through it, not for the kept node tables below.
@@ -196,7 +191,6 @@ async function startEditor(
   ])
   if (options.stillWanted?.() === false) {
     disposeLocale()
-    disposeTheme()
     app.dispose()
     return { app, dispose: () => {} }
   }
@@ -220,7 +214,6 @@ async function startEditor(
       disposed = true
       disposeRender()
       disposeLocale()
-      disposeTheme()
     },
   }
 }
