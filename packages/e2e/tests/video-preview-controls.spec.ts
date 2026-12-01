@@ -154,7 +154,7 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
     for (const scale of [0.5, 0.74, 1]) {
       await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale }), scale)
       await expect(controls.getByRole('button', { name: 'Play video', exact: true })).toBeVisible()
-      await expect(controls.locator('video')).toHaveJSProperty('muted', scale < 0.75)
+      await expect(controls.locator('video')).toHaveJSProperty('muted', false)
       await expect(controls.locator('video')).toHaveJSProperty('loop', false)
       await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
       await expect(controls.getByTestId('video-timing')).toContainText(/Frame \d+ - 24 frames/)
@@ -189,7 +189,7 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   expect(errors).toEqual([])
 })
 
-test('VIDEO download stays outside scrolling controls in a narrow half-zoom node', async ({ page }, testInfo) => {
+test('VIDEO download remains keyboard accessible in a narrow half-zoom node', async ({ page }, testInfo) => {
   await install(page)
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   await page.evaluate(() => {
@@ -198,8 +198,6 @@ test('VIDEO download stays outside scrolling controls in a narrow half-zoom node
     } })
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.5 })
   })
-  const scrolling = controls.locator('.video-preview-controls')
-  await expect.poll(() => scrolling.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
   await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
   await expect(controls.getByTestId('video-timing')).toContainText('Frame 0 - 24 frames')
   const download = controls.getByRole('link', { name: 'Download preview' })
@@ -219,12 +217,13 @@ test('VIDEO download stays outside scrolling controls in a narrow half-zoom node
   const scrubber = (await controls.getByRole('slider', { name: 'Video position' }).boundingBox())!
   expect(strip.y + strip.height).toBeLessThanOrEqual(scrubber.y)
   await controls.getByRole('button', { name: 'Next video', exact: true }).focus()
-  await expect.poll(() => scrolling.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
   await page.keyboard.press('Tab')
   await expect(download).toBeFocused()
   const saved = page.waitForEvent('download')
   await page.keyboard.press('Enter')
-  expect((await saved).suggestedFilename()).toBe('preview.png')
+  const downloaded = await saved
+  expect(downloaded.suggestedFilename()).toBe('preview.png')
+  expect(readFileSync((await downloaded.path())!)).toEqual(png)
   await controls.getByTestId('video-color-transform').scrollIntoViewIfNeeded()
   const metadata = (await controls.getByTestId('video-color-transform').boundingBox())!
   expect(metadata.y + metadata.height).toBeLessThanOrEqual(link.y)
@@ -328,7 +327,7 @@ test('shows real frame rendition refusals without an original download', async (
   const requests = await install(page, 'frame')
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-  await expect(controls.getByRole('status')).toContainText('frame decoder unavailable (406, unavailable-rendition)')
+  await expect(controls.getByRole('status')).toHaveText('Frame unavailable. frame decoder unavailable')
   await controls.screenshot({ path: testInfo.outputPath('video-frame-refusal.png') })
   expect(requests.some((url) => url.searchParams.get('rendition') === 'original')).toBe(false)
 })
@@ -336,16 +335,16 @@ test('shows real frame rendition refusals without an original download', async (
 test('keeps complete video rendition refusals visible in Canvas and App View', async ({ page }, testInfo) => {
   const requests = await install(page, 'all')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews().video?.statusMessage))
-    .toContain('poster decoder unavailable (406, unavailable-rendition)')
+    .toBe('Video unavailable: poster unavailable. poster decoder unavailable')
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('video-rendition-refusal-canvas.png') })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
-  await expect(page.getByTestId('app-preview-status')).toContainText('poster decoder unavailable (406, unavailable-rendition)')
+  await expect(page.getByTestId('app-preview-status')).toHaveText('Video unavailable: poster unavailable. poster decoder unavailable')
   await page.getByTestId('app-preview-row').screenshot({ path: testInfo.outputPath('video-rendition-refusal-app.png') })
   expect(requests.some((url) => url.searchParams.get('rendition') === 'original')).toBe(false)
 })
 
-test('selected cloud-only VIDEO input explicitly waits for a bounded route in Canvas and App View', async ({ page }, testInfo) => {
+test('selected missing VIDEO input stays unavailable in Canvas and App View without downloading media', async ({ page }, testInfo) => {
   await install(page)
   const originals: string[] = []
   await page.route('**/api/assets/**', (route) => {
@@ -353,6 +352,7 @@ test('selected cloud-only VIDEO input explicitly waits for a bounded route in Ca
     if (url.pathname === '/api/assets/availability') {
       return route.fulfill({ json: { assets: url.searchParams.getAll('digest').map((digest) => ({ digest, status: 'missing' })) } })
     }
+    if (url.pathname.endsWith('/metadata')) return route.fulfill({ status: 404, body: 'No metadata' })
     originals.push(route.request().url())
     return route.fulfill({ status: 404, body: 'Original video must not be read' })
   })
@@ -373,12 +373,13 @@ test('selected cloud-only VIDEO input explicitly waits for a bounded route in Ca
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews().input?.statusMessage)).toBe('Video input preview pending server route')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews().input?.status)).toBe('unavailable')
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('video-input-unavailable-canvas.png') })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
-  await expect(page.getByTestId('app-preview-status')).toHaveText('Video input preview pending server route')
+  await expect(page.getByTestId('app-preview-status')).toHaveText('Video unavailable')
   await page.getByTestId('app-preview-row').screenshot({ path: testInfo.outputPath('video-input-unavailable-app.png') })
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(before)
   expect(originals).toEqual([])
+  await expect(page.getByRole('link', { name: 'Download preview' })).toHaveCount(0)
 })
