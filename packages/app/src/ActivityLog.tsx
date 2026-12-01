@@ -58,9 +58,9 @@ export function LogCopyButton(props: { readonly list: () => HTMLDivElement | und
     }
   }
   return <>
-    <ProductButton variant="ghost" size="compact" class="log-copy" data-testid="log-copy"
+    <ProductButton icon={Copy} variant="ghost" size="compact" class="log-copy" data-testid="log-copy"
       labels={[message('log.copy'), message('log.copied')]} onClick={() => void copy()}>
-      <span class="log-copy-label"><Copy class="dinkster-icon" aria-hidden="true" />{message(copied() ? 'log.copied' : 'log.copy')}</span>
+      {message(copied() ? 'log.copied' : 'log.copy')}
     </ProductButton>
     <Show when={error()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('log.copyFailed')}</ProductErrorBanner></Show>
   </>

@@ -30,8 +30,6 @@
 .execution-log-level-toggle > span { color: var(--dinkster-text-muted); font-variant-numeric: tabular-nums; }
 .log-clear:hover { color: var(--dinkster-danger-foreground); }
 .log-copy { margin-inline-start: auto; }
-.log-copy-label { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); }
-.log-copy .dinkster-action-label-reserve { padding-inline-start: calc(var(--dinkster-icon-size) + var(--dinkster-space-4)); }
 .execution-log-controls:has(.execution-log-levels) .log-copy { margin-inline-start: 0; }
 .execution-log .dinkster-log-source,
 .activity-log .dinkster-log-source { white-space: normal; overflow-wrap: anywhere; }
