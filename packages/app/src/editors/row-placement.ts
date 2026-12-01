@@ -47,11 +47,15 @@ export function rowPlacement(
     width: rowWidth * zoom,
     height: (row.rect.height + grow * 2) * zoom,
   }
+  if (!closed) {
+    screen.width = Math.min(screen.width, bounds.width)
+    screen.x = Math.max(bounds.x, Math.min(screen.x, bounds.x + bounds.width - screen.width))
+  }
   // From the box's top to the node's edges, at the box's normal size.
   const local = scale / zoom
   return {
     ...(row.sideEdges === undefined ? {} : { sideEdges: row.sideEdges }),
-    rowWidth,
+    rowWidth: screen.width / zoom,
     screen,
     scale,
     ...canvasSideLayout(screen, bounds, side, scale,
