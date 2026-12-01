@@ -1639,6 +1639,54 @@ describe('occurrence region index pins', () => {
     harness.controller.dispose()
   })
 
+  it.each([false, true])('carries a body output dropped on either face of a Repeat entering pin (inner=%s)', (inner) => {
+    const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', source: 'v3', category: 'test', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', optional: false, type: { kind: 'concrete', name: 'FLOAT' } },
+        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'FLOAT' } },
+      ] }
+    const resolve = (type: string) => type === 'Pass' ? schema : undefined
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'carry-drag', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+        loop: { id: 'loop', type: '#body', values: { feed: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        sibling: { id: 'sibling', type: '#body', values: { feed: 7 }, region: { kind: 'repeat', countPort: '$times' } },
+      }, links: {}, nets: {}, reroutes: {} },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Pass', values: {} } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [
+          { kind: 'input', id: 'feed', displayName: 'Starting value', binds: { kind: 'port', node: 'work', port: 'value' } },
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'result' } },
+        ] } },
+    }, view: { graphs: { root: { nodes: { loop: { position: { x: 20, y: 30 }, frame: { open: true } },
+      sibling: { position: { x: 900, y: 30 } } } }, body: { nodes: { work: { position: { x: 0, y: 50 } } } } } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry())
+    const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+    })
+    const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
+      const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      return outcome
+    } })
+    const scene = sceneOf()
+    const frame = scene.nodes.find((node) => node.id === 'loop')!
+    const entry = frame.layout.pins.find((pin) => pin.portId === 'feed')!
+    const work = scene.nodes.find((node) => node.source?.nodeId === 'work')!
+    const result = work.layout.pins.find((pin) => pin.direction === 'out')!
+    const from = { x: work.x + (result.x ?? work.layout.width), y: work.y + result.y }
+    const to = { x: frame.x + (inner ? entry.innerX! : entry.x ?? 0), y: frame.y + entry.y }
+    harness.fire('pointerdown', from.x, from.y)
+    harness.fire('pointermove', to.x, to.y)
+    harness.fire('pointerup', to.x, to.y)
+    expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', countPort: '$times',
+      statePorts: ['feed'], outputRoles: { result: { kind: 'state', statePort: 'feed' } } })
+    expect(store.doc.graphs.root!.nodes.sibling).toEqual(document.graphs.root!.nodes.sibling)
+    expect(store.doc.graphs.body).toEqual(document.graphs.body)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(document)
+    harness.controller.dispose()
+  })
+
   it.each([false, true])('authors and disconnects occurrence-local Until with real commands (entered=%s)', (entered) => {
     const schema: NodeSchema = { type: 'Check', displayName: 'Check size', source: 'v3', category: 'test', isOutputNode: false,
       body: [{ kind: 'output', id: 'done', type: { kind: 'concrete', name: 'BOOLEAN' } }] }

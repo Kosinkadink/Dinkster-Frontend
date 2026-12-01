@@ -2539,7 +2539,11 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const offsetX = node.x + origin.x
     const offsetY = node.y + origin.y
     const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0), origin.x + right + edgePad)
-    const minHeight = origin.y + bottom + verticalPad
+    const carriedPairs = node.regionKind === 'repeat'
+      ? Object.values(node.node.region?.outputRoles ?? {}).filter((role) => role.kind === 'state').length : 0
+    const returnRoom = carriedPairs === 0 ? 0 : canvasPaintTokens.region.returnLine.inset
+      + carriedPairs * canvasPaintTokens.region.returnLine.trackGap
+    const minHeight = origin.y + bottom + verticalPad + returnRoom
     const width = Math.max(minWidth, view?.width ?? 0)
     const height = Math.max(minHeight, view?.height ?? 0)
     const scopedId = (kind: string, id: string): string => JSON.stringify(['frame', node.id, kind, id])

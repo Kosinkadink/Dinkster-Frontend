@@ -1429,6 +1429,39 @@ describe('region commands and atomic composition', () => {
     expect(each.dispatch({ command: 'region.setCarriedPair', params: { ...params, inputId: 'item', carried: true } }).ok).toBe(false)
   })
 
+  it('carries a dragged body result with deterministic output reuse, replacement and atomic undo', () => {
+    for (const choices of [[], ['gather'], ['gather', 'last'], ['gather', 'compact'], ['last', 'last']] as const) {
+      const original = structuredClone(documentWith({ kind: 'repeat', countPort: '$times', outputRoles:
+        Object.fromEntries(choices.map((kind, index) => [`leaving${index}`, { kind }])) }))
+      const child = original.graphs.body!
+      ;(child as { boundary: unknown }).boundary = boundaryOf(boundaryItems(child.boundary, 'inputs'),
+        choices.map((_, index) => ({ id: `leaving${index}` as never,
+          binds: { kind: 'port' as const, node: 'n0' as never, port: 'out_other' as never } })))
+      const store = new DocumentStore(original, coreCommandRegistry())
+      const carry = (port: string) => store.dispatch({ command: 'region.setCarriedPair', params: {
+        graphId: 'root', nodeId: 'n0', inputId: 'other', carried: true, from: { node: 'n0', port },
+      } })
+      const outcome = carry('out_other')
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      const expected = choices.length === 1 ? 'leaving0' : choices[1] === 'last' && choices[0] !== 'last' ? 'leaving1' : 'out_other'
+      expect(store.doc.graphs.root!.nodes.n0!.region!.outputRoles![expected]).toEqual({ kind: 'state', statePort: 'other' })
+      for (let index = 0; index < choices.length; index++) if (`leaving${index}` !== expected) {
+        expect(store.doc.graphs.root!.nodes.n0!.region!.outputRoles![`leaving${index}`]).toEqual({ kind: choices[index] })
+      }
+      const paired = store.doc
+      if (expected === 'out_other') expect(boundaryItems(paired.graphs.body!.boundary, 'outputs').at(-1)!.displayName).toBe('other')
+      expect(carry('out_state').ok).toBe(true)
+      expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs').find((item) => item.id === expected)!.binds)
+        .toEqual({ kind: 'port', node: 'n0', port: 'out_state' })
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(paired)
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(original)
+      expect(store.redo()).toBe(true)
+      expect(store.doc).toEqual(paired)
+    }
+  })
+
   it('switches Repeat to lists and back without losing the count, and undoes its wire and promotion together', () => {
     const doc = structuredClone(documentWith({ kind: 'repeat', countPort: '$times' }))
     const root = doc.graphs.root!

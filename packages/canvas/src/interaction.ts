@@ -2623,7 +2623,7 @@ export class InteractionController {
     // From an output: seek inputs (or reroutes to drive, or the Outputs
     // boundary panel to expose the value).
     const targets = this.compatibleTargets(scene, hit.type, 'in', hit.node.id, undefined, false,
-      hit.pin.repeatControl === 'round' ? hit.node.id : undefined)
+      hit.pin.repeatControl === 'round' ? hit.node.id : undefined, true)
     return {
       kind: 'link',
       presenceOrigin: { kind: 'port', node: hit.node.id, port: hit.portId, side: 'out' },
@@ -3170,6 +3170,7 @@ export class InteractionController {
     excludeReroute?: string,
     acceptsList = false,
     insideFrame?: string,
+    allowCarry = false,
   ): Set<string> {
     const keys = new Set<string>()
     const origin = scene.nodes.find((node) => node.id === excludeNode)
@@ -3177,6 +3178,15 @@ export class InteractionController {
       if (node.id === excludeNode) continue
       if (insideFrame !== undefined && node.source?.frameId !== insideFrame) continue
       for (const pin of node.layout.pins) {
+        if (direction === 'in' && origin?.source?.frameId === node.id && node.regionKind === 'repeat' &&
+            pin.direction === 'in' && pin.repeatControl === undefined) {
+          if (allowCarry && !node.node.region?.elementPorts?.includes(pin.portId) &&
+              linkTypesCompatible(scene, type, pin.innerType ?? pin.type)) {
+            keys.add(dropTargetKey(node.id, pin.portId, 'in'))
+            keys.add(dropTargetKey(node.id, pin.portId, 'out'))
+          }
+          continue
+        }
         if (pin.innerX !== undefined && origin?.source?.frameId === node.id && pin.direction !== direction) {
           const innerType = pin.innerType ?? pin.type
           const ok = direction === 'in' ? linkTypesCompatible(scene, type, innerType)
@@ -3840,7 +3850,8 @@ export class InteractionController {
         if (list !== undefined) this.hoveredLine = { nodeId: list.node.id, key: list.line.key, ...(list.row !== undefined ? { listRow: list.row } : {}) }
         else if (hit.kind === 'pin' || hit.kind === 'widgetTap') this.showFoldedLine(hit)
         else this.hoveredLine = undefined
-        const explicitPin = hit.kind === 'pin' && hit.direction === g.seeking &&
+        const explicitPin = hit.kind === 'pin' &&
+          (hit.direction === g.seeking || hit.innerFace && hit.pin.direction === 'in' && g.fromPort !== undefined) &&
           g.dropTargets.has(dropTargetKey(hit.node.id, hit.portId, hit.direction))
           ? hit
           : hit.kind === 'widgetTap' && g.seeking === 'out' &&
@@ -4557,10 +4568,22 @@ export class InteractionController {
     const rerouteLegal = hit.kind === 'reroute' && g.dropTargets.has(rerouteTargetKey(hit.reroute.id))
     const pinLegal =
       hit.kind === 'pin' &&
-      hit.direction === g.seeking &&
+      (hit.direction === g.seeking || hit.innerFace && hit.pin.direction === 'in' && g.fromPort !== undefined) &&
       g.dropTargets.has(dropTargetKey(hit.node.id, hit.portId, hit.direction))
     const tapLegal = hit.kind === 'widgetTap' && g.seeking === 'out' &&
       g.dropTargets.has(dropTargetKey(hit.node.id, hit.pin.portId, 'out', true))
+
+    if (pinLegal && hit.node.regionKind === 'repeat' && hit.node.frame !== undefined &&
+        hit.pin.direction === 'in' && hit.pin.repeatControl === undefined && g.fromPort !== undefined) {
+      const source = scene.nodes.find((node) => node.id === g.fromPort!.node)?.source
+      if (source?.frameId === hit.node.id) {
+        this.host.dispatch(composeBatch(scene.graphId, [g.fixedMaterialize], [{ command: 'region.setCarriedPair', params: {
+          graphId: hit.node.source?.graphId ?? scene.graphId, nodeId: hit.node.node.id,
+          inputId: hit.portId, carried: true, from: { node: source.nodeId, port: g.fromPort.port },
+        } }]))
+        return
+      }
+    }
 
     const frameBoundary = g.frameBoundary ?? (pinLegal && hit.innerFace ? {
       frameId: hit.node.id, side: hit.pin.direction === 'in' ? 'inputs' as const : 'outputs' as const, item: hit.portId,

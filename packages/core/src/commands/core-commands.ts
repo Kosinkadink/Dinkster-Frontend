@@ -294,9 +294,10 @@ const regionSetRepeat: CommandDefinition = {
 
 const regionSetCarriedPair: CommandDefinition = {
   id: 'region.setCarriedPair',
-  run(doc, params, tx) {
-    if (!isObj(params) || typeof params.inputId !== 'string' || typeof params.outputId !== 'string' || typeof params.carried !== 'boolean')
-      return [err('params.invalid', 'region.setCarriedPair: expected inputId, outputId and carried')]
+  run(doc, params, tx, context) {
+    if (!isObj(params) || typeof params.inputId !== 'string' || typeof params.carried !== 'boolean' ||
+        (typeof params.outputId !== 'string' && !(params.carried && isPortRef(params.from))))
+      return [err('params.invalid', 'region.setCarriedPair: expected inputId, carried and outputId or from')]
     const found = regionNode(doc, params, 'region.setCarriedPair')
     if (Array.isArray(found)) return found
     const { graphId, nodeId, region } = found as { graphId: string; nodeId: string; region: RegionContract }
@@ -305,25 +306,46 @@ const regionSetCarriedPair: CommandDefinition = {
     const childId = subgraphDefIdOf(node.type)
     const child = childId === undefined ? undefined : doc.graphs[childId]
     const input = boundaryItems(child?.boundary, 'inputs').find((item) => item.id === params.inputId)
-    const output = boundaryItems(child?.boundary, 'outputs').find((item) => item.id === params.outputId)
-    if (!input || !output) return [err('boundary.itemMissing', 'Carry to next round requires an entering and a leaving pin')]
+    if (!input || !child) return [err('boundary.itemMissing', 'Carry to next round requires an entering pin')]
     if (params.carried && region.elementPorts?.includes(params.inputId))
       return [err('region.eachItemCannotCarry', 'An each item pin cannot carry a value to the next round')]
-    if (params.carried && region.untilOutput === params.outputId)
+    let outputId = params.outputId
+    if (params.carried && isPortRef(params.from)) {
+      const from = params.from
+      const outputs = boundaryItems(child.boundary, 'outputs')
+      const paired = outputs.find((item) => {
+        const role = region.outputRoles?.[item.id]
+        return role?.kind === 'state' && role.statePort === params.inputId
+      })
+      const matches = outputs.filter((item) => item.binds.kind === 'port' &&
+        item.binds.node === from.node && item.binds.port === from.port && item.id !== region.untilOutput)
+      const last = matches.filter((item) => region.outputRoles?.[item.id]?.kind === 'last')
+      const reuse = paired ?? (matches.length === 1 ? matches[0] : last.length === 1 ? last[0] : undefined)
+      const diagnostics = executeCommand(BOUNDARY_COMMANDS.find((command) =>
+        command.id === (reuse === undefined ? 'boundary.addItem' : 'boundary.setBinding'))!, tx.current, {
+        graphId: child.id, side: 'outputs', node: from.node, port: from.port,
+        ...(reuse === undefined ? { displayName: input.displayName ?? input.id } : { itemId: reuse.id }),
+      }, tx, context)
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+      outputId = reuse?.id ?? boundaryItems(tx.current.graphs[child.id]?.boundary, 'outputs').at(-1)!.id
+    }
+    const output = boundaryItems(tx.current.graphs[child.id]?.boundary, 'outputs').find((item) => item.id === outputId)
+    if (!output) return [err('boundary.itemMissing', 'Carry to next round requires a leaving pin')]
+    if (params.carried && region.untilOutput === outputId)
       return [err('region.untilCannotCarry', 'The until pin cannot carry a value to the next round')]
     const states = new Set(region.statePorts ?? [])
     const roles = { ...(region.outputRoles ?? {}) }
     // Replacing a pair leaves its old right pin as a last-value output.
     for (const [id, role] of Object.entries(roles)) {
-      if (role.kind === 'state' && (role.statePort === params.inputId || id === params.outputId)) {
+      if (role.kind === 'state' && (role.statePort === params.inputId || id === outputId)) {
         states.delete(role.statePort)
         roles[id] = { kind: 'last' }
       }
     }
     if (params.carried) {
       states.add(params.inputId)
-      roles[params.outputId] = { kind: 'state', statePort: params.inputId }
-    } else roles[params.outputId] = { kind: 'last' }
+      roles[output.id] = { kind: 'state', statePort: params.inputId }
+    } else roles[output.id] = { kind: 'last' }
     const next = { ...region, outputRoles: roles } as Record<string, Json>
     if (states.size > 0) next.statePorts = [...states]
     else delete next.statePorts

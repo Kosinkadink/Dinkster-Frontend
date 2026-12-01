@@ -2469,7 +2469,7 @@ export class CanvasRenderer {
         scale: animation.from.scale + (animation.to.scale - animation.from.scale) * eased,
       })
     }
-    const animateExecution = (this.hasRunningNodes || this.hasBusyButtons) && !this.reducedMotion
+    const animateExecution = (this.hasRunningNodes || this.hasBusyButtons || this.hasAnimatedCarryLines()) && !this.reducedMotion
     if (animateExecution) {
       this.animationTimeMs = timestamp
       this.dirty = true
@@ -2642,16 +2642,17 @@ export class CanvasRenderer {
       this.clearGraphTiles()
       this.graphTileSurface = undefined
     }
+    const animateCarry = this.hasAnimatedCarryLines()
     if (
       typeof OffscreenCanvas !== 'undefined' &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
-      !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size
+      !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size
     ) {
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       this.drawGraphTiles(ctx, pixelWidth, pixelHeight, pixelWidth / w, pixelHeight / h)
       ctx.restore()
-    } else if (typeof OffscreenCanvas !== 'undefined' && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
+    } else if (typeof OffscreenCanvas !== 'undefined' && !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       this.drawGraphUncached(ctx, pixelWidth, pixelHeight, pixelWidth / w, pixelHeight / h)
@@ -2828,6 +2829,7 @@ export class CanvasRenderer {
       const node = this.nodeForPaint(sceneNode)
       const o = off(node.id)
       this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
+      this.drawCarryLines(ctx, node, o.dx, o.dy)
     }
 
     // Groups draw first: rectangles UNDER links and nodes.
@@ -4123,6 +4125,61 @@ export class CanvasRenderer {
       ctx.textAlign = 'left'
       paintCenteredText(ctx, text, x, y, t.titleFontSize)
     }
+    ctx.restore()
+  }
+
+  private hasAnimatedCarryLines(): boolean {
+    return !this.reducedMotion && this.scene.nodes.some((node) => node.frame !== undefined && node.regionKind === 'repeat' &&
+      Object.values(node.node.region?.outputRoles ?? {}).some((role) => role.kind === 'state') && this.carryLineActive(node))
+  }
+
+  private carryLineActive(node: SceneNode): boolean {
+    return this.overlay.selection?.has(node.id) === true || this.overlay.hoveredNode === node.id ||
+      this.nodeStates[node.id]?.state === 'running'
+  }
+
+  private drawCarryLines(ctx: CanvasRenderingContext2D, node: SceneNode, dx: number, dy: number): void {
+    if (node.regionKind !== 'repeat') return
+    const paint = canvasPaintTokens.region.returnLine
+    const roles = Object.entries(node.node.region?.outputRoles ?? {}).filter(([, role]) => role.kind === 'state')
+    ctx.save()
+    ctx.translate(node.x + dx, node.y + dy)
+    ctx.lineWidth = paint.stroke
+    ctx.lineCap = 'round'
+    roles.forEach(([outputId, role], index) => {
+      if (role.kind !== 'state') return
+      const input = node.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === role.statePort)
+      const output = node.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === outputId)
+      if (input?.innerX === undefined || output?.innerX === undefined) return
+      const inset = paint.inset + index * paint.trackGap
+      const sideInset = Math.min(paint.trackGap, (canvasPaintTokens.region.wallWidth - paint.inset) / roles.length) * (index + 1)
+      const left = input.innerX - sideInset
+      const right = output.innerX + sideInset
+      const bottom = node.layout.height - canvasPaintTokens.region.footHeight - inset
+      const radius = Math.min(paint.radius, sideInset, (bottom - Math.max(input.y, output.y)) / 2)
+      if (radius <= 0) return
+      ctx.strokeStyle = presentedType(this.tokens, output.innerType ?? output.type).color
+      ctx.setLineDash([paint.dot, paint.gap])
+      ctx.lineDashOffset = this.reducedMotion || !this.carryLineActive(node) ? 0 : -this.animationTimeMs * paint.speed
+      ctx.beginPath()
+      ctx.moveTo(output.innerX, output.y)
+      ctx.arcTo(right, output.y, right, bottom, radius)
+      ctx.arcTo(right, bottom, left, bottom, radius)
+      ctx.arcTo(left, bottom, left, input.y, radius)
+      ctx.arcTo(left, input.y, input.innerX, input.y, radius)
+      ctx.lineTo(input.innerX, input.y)
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.lineDashOffset = 0
+      for (const fraction of [0.3, 0.7]) {
+        const x = right - (right - left) * fraction
+        ctx.beginPath()
+        ctx.moveTo(x + paint.arrowSize, bottom - paint.arrowSize)
+        ctx.lineTo(x, bottom)
+        ctx.lineTo(x + paint.arrowSize, bottom + paint.arrowSize)
+        ctx.stroke()
+      }
+    })
     ctx.restore()
   }
 

@@ -325,6 +325,16 @@ export const canvasPaintTokens = {
     fontReduction: 2,
     labelInset: canvasSemanticTokens.space[16],
     titleGap: canvasSemanticTokens.space[8],
+    returnLine: {
+      trackGap: canvasSemanticTokens.space[8],
+      inset: canvasSemanticTokens.space[8],
+      radius: canvasSemanticTokens.space[8],
+      stroke: 1.5,
+      dot: 1,
+      gap: 5,
+      speed: 0.025,
+      arrowSize: 4,
+    },
   },
   pin: {
     dividerScreen: 1,
