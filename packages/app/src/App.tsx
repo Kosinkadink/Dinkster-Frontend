@@ -395,10 +395,11 @@ export function App(props: {
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
-  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects'>
+  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'recovery'>
 }) {
   useFieldFocus()
   const app = props.app
+  const homeRecovery = props.shell?.recovery
   onCleanup(() => app.dispose())
   const browserParams = new URLSearchParams(window.location.search)
   const browserWindowContext: DesktopWindowContext = browserParams.get('dinksterWorkflow')
@@ -1486,7 +1487,7 @@ export function App(props: {
         ])
       } finally { setRetrying(false) }
     }
-    return <Show when={disconnected() || error()} fallback={props.children}>
+    return <Show when={(!homeRecovery || homeRecovery.state() === 'ready') && (disconnected() || error())} fallback={props.children}>
       <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
         <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
       } />
@@ -3668,6 +3669,14 @@ export function App(props: {
         )}
       </Show>
 
+      <Show when={homeRecovery?.state() === 'failed'}>
+        <div class="dinkster-root">
+          <ProductErrorBanner onDismiss={() => homeRecovery?.retry()}>
+            {message('shell.opening.notAnswering')}{' '}
+            <ProductTextButton label={message('common.tryAgain')} onClick={() => homeRecovery?.retry()} />
+          </ProductErrorBanner>
+        </div>
+      </Show>
       <div class="body" ref={bodyElement} onPointerDown={beginPanelDrag}>
         <IconBar
           hidden={!activityBarVisible()}
@@ -3850,6 +3859,7 @@ export function App(props: {
 
       <Show when={!panelDrag()?.started && tabDrag() === undefined ? tooltip() : undefined}>{(tip) => <ShellTooltip tip={tip()} />}</Show>
       <StatusBar app={app} backend={activeBackend} tab={activeTab} problems={problemsIndicator}
+        recovery={homeRecovery}
         setupStatus={setupStatus}
         visible={statusBarVisible} placement={placementStatus}
         context={() => {

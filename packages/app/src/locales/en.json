@@ -1274,6 +1274,7 @@
   "shell.status.connection.connecting": "connecting",
   "shell.status.connection.disconnected": "disconnected",
   "shell.status.connection.reconnecting": "reconnecting",
+  "shell.status.restarting": "Dinkster is restarting",
   "backendsPanel.connection.connected": "Connected",
   "backendsPanel.connection.connecting": "Connecting",
   "backendsPanel.connection.disconnected": "Not connected",

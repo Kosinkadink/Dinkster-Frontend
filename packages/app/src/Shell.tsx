@@ -33,6 +33,7 @@ import {
 } from './shell-route.js'
 import { useAppMessage } from './locale.js'
 import { ProjectsPage } from './projects-page/ProjectsPage.js'
+import { createHomeRecovery, type HomeRecovery } from './home-recovery.js'
 
 export const SHELL_FADE_MS = 260
 const ENGINE_POLL_MS = 250
@@ -54,6 +55,7 @@ export interface ProjectOpening {
 }
 
 export interface ShellNavigation {
+  readonly recovery?: HomeRecovery
   readonly view: Accessor<ShellView>
   readonly opening: Accessor<ProjectOpening | undefined>
   /** The project the page shows selected: the open or opening one. */
@@ -99,6 +101,7 @@ export function Shell(props: {
   readonly navigate?: (url: string) => void
 }): JSX.Element {
   const message = useAppMessage()
+  const recovery = createHomeRecovery(props.home, async (installation) => { await postJson('/supervisor/engine', installation) })
   const [view, setView] = createSignal<ShellView>(viewFromUrl(new URL(location.href)))
   const [pageShown, setPageShown] = createSignal(view().kind === 'projects')
   const [pageOpaque, setPageOpaque] = createSignal(view().kind === 'projects')
@@ -117,7 +120,7 @@ export function Shell(props: {
 
   const factsFor = async (root: string | undefined): Promise<InstallationFrontend | undefined> => {
     if (root === undefined) return undefined
-    facts ??= readInstallationFrontends().catch(() => new Map())
+    facts ??= recovery.read(readInstallationFrontends).catch(() => new Map())
     return (await facts).get(root)
   }
 
@@ -247,7 +250,7 @@ export function Shell(props: {
 
   const openInstallationEngine = async (installation: ProjectInstallation): Promise<void> => {
     if (sameInstallation(openInstallation, installation)) return
-    const answer = await postJson('/supervisor/engine', installation)
+    const answer = await recovery.read(() => postJson('/supervisor/engine', installation))
     if (answer.error !== undefined) throw new RequestFailure('POST', '/supervisor/engine', 200, answer.message ?? answer.error)
     openInstallation = installation
   }
@@ -267,8 +270,11 @@ export function Shell(props: {
       await openInstallationEngine(installation)
       let status: HomeStatus | undefined
       while (run === attempt) {
-        status = await readHomeStatus()
-        if (status === undefined) throw new RequestFailure('GET', '/supervisor/status')
+        status = await recovery.read(async () => {
+          const answer = await readHomeStatus()
+          if (answer === undefined) throw new RequestFailure('GET', '/supervisor/status')
+          return answer
+        })
         if (status?.state === 'failed') throw new RequestFailure('GET', '/supervisor/status', 200, status.detail)
         if (status?.state === 'ready' && status.installationFrontend !== undefined) {
           // Any answer will do; a page of another origin is opaque here.
@@ -298,7 +304,7 @@ export function Shell(props: {
       if (starting && initialProjectName === undefined) {
         // Home serves the library now; during engine startup it may refuse project reads.
         const connection = new DinksterConnection({ id: asConnectionId('project-opening'), baseUrl: '', clientId: 'project-opening' })
-        initialProjectName = (await connection.getProject(projectId)).name
+        initialProjectName = (await recovery.read(() => connection.getProject(projectId))).name
         if (run !== attempt) return
       }
       if (installation !== undefined) await openInstallationEngine(installation)
@@ -318,7 +324,7 @@ export function Shell(props: {
       release = holdOldEditor()
     }
     try {
-      await mount(projectId, run, initialProjectName)
+      await recovery.read(() => mount(projectId, run, initialProjectName))
       await projectNamed(run)
     } catch (error) {
       if (run !== attempt) return
@@ -349,9 +355,10 @@ export function Shell(props: {
 
   const open = async (projectId: string, installation?: ShellInstallation, projectName?: string): Promise<void> => {
     const run = ++attempt
+    setOpening({ projectId, line: message('shell.opening.here') })
     if (installation === undefined) {
       try {
-        installation = await readProjectInstallation(projectId)
+        installation = await recovery.read(() => readProjectInstallation(projectId))
       } catch (error) {
         if (run !== attempt) return
         push({ kind: 'projects', newProject: false })
@@ -374,6 +381,7 @@ export function Shell(props: {
   }
 
   const navigation: ShellNavigation = {
+    recovery,
     view,
     opening,
     selectedProjectId: () => opening()?.projectId ?? editorProject() ?? (view().kind === 'editor' ? activeProjectId() : undefined),
@@ -415,7 +423,7 @@ export function Shell(props: {
         void open(current.projectId, installation)
       }
     } catch {
-      if (run === attempt && view() === current) void open(current.projectId)
+      // An unreachable Home is not a changed project. Keep its mounted editor and drafts.
     }
   }
 

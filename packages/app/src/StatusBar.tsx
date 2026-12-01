@@ -18,6 +18,7 @@ import { useAppMessage } from './locale.js'
 import type { PanelIndicator } from './panels.js'
 import { useSignal } from './solid-adapter.js'
 import type { SetupStatus } from './SetupForm.js'
+import type { HomeRecovery } from './home-recovery.js'
 
 interface BackgroundTask { readonly key: string; readonly backend: string; readonly text: string }
 
@@ -106,6 +107,7 @@ function MemoryItem(props: { readonly backend: Backend; readonly connected: () =
 }
 
 export function StatusBar(props: {
+  readonly recovery?: HomeRecovery | undefined
   readonly app: AppState
   readonly backend: () => Backend
   readonly tab: () => Tab | undefined
@@ -163,12 +165,15 @@ export function StatusBar(props: {
   const runLabel = () => `${props.tab()?.title}: ${busy() ? activityLabel() : message('shell.status.noActivity')}${props.tab()?.execution === undefined ? '' : ` - ${message('shell.status.frozen')}`}${runWords() === '' ? '' : ` - ${runWords()}`}`
   const connection = () => {
     backendTick()
+    if (props.backend().id === 'local' && props.recovery && props.recovery.state() !== 'ready') return props.recovery.state()
     const supervisor = props.backend().supervisor.get()
     if (noEngineOpen(supervisor) || supervisor?.state === 'stopped') return 'no-engine'
     if (supervisor?.state === 'starting' || supervisor?.state === 'failed') return supervisor.state
     return backendConnectionStatus(props.backend())
   }
   const connectionWords = () => {
+    if (connection() === 'restarting') return message('shell.status.restarting')
+    if (props.backend().id === 'local' && props.recovery?.state() === 'failed') return ''
     if (props.setupStatus?.() !== undefined) return message(props.setupStatus() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')
     switch (connection()) {
       case 'no-engine': return message('shell.engine.notRunning')
