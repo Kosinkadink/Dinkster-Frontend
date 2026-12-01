@@ -29,6 +29,11 @@
 .execution-log-level-toggle[aria-pressed='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
 .execution-log-level-toggle > span { color: var(--dinkster-text-muted); font-variant-numeric: tabular-nums; }
 .log-clear:hover { color: var(--dinkster-danger-foreground); }
+.log-copy { margin-inline-start: auto; }
+.log-copy-label { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); }
+.execution-log-controls:has(.execution-log-levels) .log-copy { margin-inline-start: 0; }
+.execution-log .dinkster-log-source,
+.activity-log .dinkster-log-source { white-space: normal; overflow-wrap: anywhere; }
 
 .execution-log-list,
 .activity-log-list { flex: 1; min-height: 0; margin: var(--dinkster-space-4) var(--dinkster-space-12) var(--dinkster-space-12); overflow-y: auto; overscroll-behavior: contain; padding: var(--dinkster-space-8) 0; touch-action: pan-y; user-select: text; }

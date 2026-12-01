@@ -1,5 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import type { ExecutionState } from '@dinkster/client'
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { evidencePath } from './evidence-output.js'
 
@@ -15,6 +16,15 @@ interface Seed {
   readonly execution: { readonly connection: string; readonly prompt: string }
   readonly firstNode: string
   readonly lastNode: string
+}
+
+interface LogFixtureApp {
+  readonly connection: { disconnect(): void }
+  readonly store: { readonly executions: {
+    get(): Map<string, ExecutionState>
+    set(value: ReadonlyMap<string, ExecutionState>): void
+  } }
+  readonly logs: { set(value: readonly { timestamp: number; severity: 'info' | 'warn'; source: string; message: string }[]): void }
 }
 
 /** Open a workflow, register a run, and feed it log events plus one error report. */
@@ -94,13 +104,73 @@ async function seedRun(page: Page, workflowName = 'Execution log proof'): Promis
   return seed
 }
 
+test('App and Run copy the shown records and Run opens on the newest without a placeholder', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await seedRun(page, 'Harbor panorama')
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app as unknown as LogFixtureApp
+    app.connection.disconnect()
+    const first = [...app.store.executions.get().values()][0]!
+    app.store.executions.set(new Map([
+      [first.key, { ...first, queuedAt: 1000 }],
+      ['newest', { ...first, key: 'newest', workflowName: 'Mountain sunrise', queuedAt: 2000,
+        logs: [{ timestamp: 2001, level: 'info', message: 'Newest run output', seq: 1 }], errors: [] }],
+    ]))
+  })
+  await page.getByTestId('bottom-panel-toggle').click()
+  const scope = page.getByTestId('log-scope')
+  await scope.click()
+  await page.getByRole('option', { name: 'App', exact: true }).click()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app as unknown as LogFixtureApp
+    app.logs.set(Array.from({ length: 10 }, (_, index) => ({ timestamp: 1000 + index * 1000,
+      severity: index === 4 ? 'warn' : 'info', source: 'schema', message: `Catalog record ${index + 1}` })))
+    document.querySelector<HTMLButtonElement>('.activity-log [data-testid="log-copy"]')!.click()
+  })
+  await expect(page.getByTestId('log-copy').filter({ visible: true })).toHaveText('Copied')
+  const copied = await page.evaluate(() => navigator.clipboard.readText())
+  expect(copied.split('\n')).toHaveLength(10)
+  expect(copied.split('\n')[0]).toMatch(/^\d\d:\d\d:\d\d \| schema \| info \| Catalog record 1$/)
+  expect(copied.split('\n')[4]).toContain('| schema | Warning | Catalog record 5')
+  expect(copied).not.toContain('sc...ma')
+  if (proofDir) {
+    await page.screenshot({ path: join(proofDir, 'app.png'), animations: 'disabled' })
+    console.log(`COPIED LOG:\n${copied}`)
+  }
+  await scope.click()
+  await page.getByRole('option', { name: 'Run', exact: true }).click()
+  await expect(page.getByTestId('execution-log-run-select')).toContainText('Mountain sunrise')
+  await page.getByTestId('execution-log-run-select').click()
+  const options = page.getByRole('option')
+  await expect(options).toHaveCount(2)
+  await expect(options.nth(0)).toContainText('Mountain sunrise')
+  await expect(options.nth(1)).toContainText('Harbor panorama')
+  await options.nth(1).click()
+  await page.getByTestId('log-copy').filter({ visible: true }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('loading checkpoint shards')
+  await page.getByTestId('execution-log-level-warning').click()
+  await page.getByTestId('log-copy').filter({ visible: true }).click()
+  const filtered = await page.evaluate(() => navigator.clipboard.readText())
+  expect(filtered.split('\n')).toHaveLength(1)
+  expect(filtered).toContain('| Run | Warning | low free vram')
+  await page.getByTestId('execution-log-level-all').click()
+  if (proofDir) await page.screenshot({ path: join(proofDir, 'run.png'), animations: 'disabled' })
+  await page.evaluate(() => (window.__dinksterTest!.app as unknown as LogFixtureApp).store.executions.set(new Map()))
+  await scope.click()
+  await page.getByRole('option', { name: 'Run', exact: true }).click()
+  await expect(page.getByTestId('execution-log-run-select')).toHaveCount(0)
+  await expect(page.getByTestId('execution-log-empty')).toContainText('No runs yet')
+  if (proofDir) await page.screenshot({ path: join(proofDir, 'never-run.png'), animations: 'disabled' })
+})
+
 test('run name returns in full when the Log has room again', async ({ page }) => {
   const name = 'Northern observatory calibration and photogrammetry expedition - final copper-wing panorama'
   await page.setViewportSize({ width: 1600, height: 1000 })
   await seedRun(page, name)
   await page.getByTestId('bottom-panel-toggle').click()
   await page.getByTestId('log-scope').click()
-  await page.getByRole('option', { name: 'This run', exact: true }).click()
+  await page.getByRole('option', { name: 'Run', exact: true }).click()
   const label = page.locator('.execution-log-run-label .dinkster-middle-text')
   await expect(label).toHaveText(name)
   const suffix = await page.locator('.execution-log-run-label > span:last-child').innerText()
@@ -122,7 +192,7 @@ test('execution log panel shows live records and changes mounted chrome locale',
   const seed = await seedRun(page)
   await page.getByTestId('bottom-panel-toggle').click()
   await page.getByTestId('log-scope').click()
-  await page.getByRole('option', { name: 'This run', exact: true }).click()
+  await page.getByRole('option', { name: 'Run', exact: true }).click()
   await expect(page.getByTestId('execution-log-panel')).toBeVisible()
 
   const rows = page.getByTestId('execution-log-row')
@@ -198,7 +268,7 @@ test('execution log panel shows live records and changes mounted chrome locale',
   await expect(rows.nth(1)).toContainText('CUDA out of memory while decoding latents')
   await expect(rows.nth(0)).toHaveAttribute('data-origin', 'stdout')
   await expect(rows.nth(1)).toHaveAttribute('data-level', 'error')
-  await expect(page.getByTestId('execution-log-node').first()).toHaveAttribute('title', /auf Leinwand zeigen\]/)
+  await expect(page.getByTestId('execution-log-node').first()).toHaveAttribute('data-tooltip-label', /auf Leinwand zeigen\]/)
   await page.getByTestId('execution-log-run-select').click()
   await expect(page.getByRole('option').first()).toContainText('[STATUS-FEHLER]')
   await expect(page.getByRole('listbox', { name: '[Lauf]', exact: true })).not.toContainText(seed.execution.prompt)
@@ -219,7 +289,7 @@ test('tail follow pauses on scroll-up and resumes from the jump button', async (
   const seed = await seedRun(page)
   await page.getByTestId('bottom-panel-toggle').click()
   await page.getByTestId('log-scope').click()
-  await page.getByRole('option', { name: 'This run', exact: true }).click()
+  await page.getByRole('option', { name: 'Run', exact: true }).click()
   await expect(page.getByTestId('execution-log-panel')).toBeVisible()
 
   await page.evaluate(({ execution }) => {
