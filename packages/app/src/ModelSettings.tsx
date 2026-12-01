@@ -1,4 +1,14 @@
 import { createEffect, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Eye from 'lucide-solid/icons/eye'
+import Copy from 'lucide-solid/icons/copy'
+import Folder from 'lucide-solid/icons/folder'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import Pencil from 'lucide-solid/icons/pencil'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import X from 'lucide-solid/icons/x'
+import Plus from 'lucide-solid/icons/plus'
+import Save from 'lucide-solid/icons/save'
 import type { DinksterConnection, ModelLocation, ModelSettingsState } from '@dinkster/client'
 import { ProductButton, ProductCheckbox, ProductTextInput } from './ProductControls.js'
 import { ProductField, ProductNotice } from './ProductForm.js'
@@ -187,7 +197,7 @@ export function ModelSettings(props: {
     <div class="runtime-settings-body">
       <div class="runtime-settings-toolbar">
         <div><h3>{message('modelSettings.title')}</h3><p>{message('modelSettings.description', { machine: props.backendLabel })}</p></div>
-        <Show when={props.editLocation === undefined}><ProductButton disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton></Show>
+        <Show when={props.editLocation === undefined}><ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton></Show>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
       <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
@@ -205,7 +215,7 @@ export function ModelSettings(props: {
             <Show when={current().hiddenModels?.length} fallback={<p>{message('modelVisibility.empty')}</p>}>
               <ol class="project-folder-list"><For each={current().hiddenModels}>{(model) => <li>
                 <div class="project-folder-facts"><strong>{model.name}</strong><span>{model.kind}</span></div>
-                <ProductButton disabled={disabled()} onClick={() => void perform(() => props.visibilityConnection!.unhideModel(model.identities[0]!))}>{message('modelVisibility.show')}</ProductButton>
+                <ProductButton icon={Eye} disabled={disabled()} onClick={() => void perform(() => props.visibilityConnection!.unhideModel(model.identities[0]!))}>{message('modelVisibility.show')}</ProductButton>
               </li>}</For></ol>
             </Show>
           </section>
@@ -230,10 +240,10 @@ export function ModelSettings(props: {
                 <label class="project-folder-shared"><ProductCheckbox checked={location().enabled} disabled={disabled() || location().visibility === 'always-on'} ariaLabel={message('modelSettings.enabled', { folder: locationId })} onChange={(enabled) => void perform(() => props.connection.setModelLocationEnabled(locationId, enabled))} />{message('modelSettings.enabled', { folder: locationId })}</label>
               </div>
               <div class="project-folder-actions">
-                <ProductButton disabled={busy()} onClick={() => void copy(location().path)}>{message('assetLocation.copy')}</ProductButton>
-                <Show when={nativeChoice() && desktopFileBridge()?.revealModelLocation}><ProductButton disabled={busy()} onClick={() => void reveal(locationId)}>{message('modelSettings.reveal')}</ProductButton></Show>
-                <ProductButton disabled={disabled()} onClick={() => { setEditing(locationId); editRevision = current().revision; setId(locationId); setPath(location().path); setKind(location().kind ?? ''); setWritable(location().mode === 'readwrite'); setRemoving(undefined) }}>{message('modelSettings.edit')}</ProductButton>
-                <ProductButton disabled={disabled()} onClick={() => setRemoving(locationId)}>{message('modelSettings.remove')}</ProductButton>
+                <ProductButton icon={Copy} disabled={busy()} onClick={() => void copy(location().path)}>{message('assetLocation.copy')}</ProductButton>
+                <Show when={nativeChoice() && desktopFileBridge()?.revealModelLocation}><ProductButton icon={FolderOpen} disabled={busy()} onClick={() => void reveal(locationId)}>{message('modelSettings.reveal')}</ProductButton></Show>
+                <ProductButton icon={Pencil} disabled={disabled()} onClick={() => { setEditing(locationId); editRevision = current().revision; setId(locationId); setPath(location().path); setKind(location().kind ?? ''); setWritable(location().mode === 'readwrite'); setRemoving(undefined) }}>{message('modelSettings.edit')}</ProductButton>
+                <ProductButton icon={Trash2} disabled={disabled()} onClick={() => setRemoving(locationId)}>{message('modelSettings.remove')}</ProductButton>
               </div>
             </li>
           }}</For>
@@ -241,21 +251,21 @@ export function ModelSettings(props: {
         <Show when={removing()}><div class="project-folder-removal">
           <ProductNotice tone="warning">{message('modelSettings.removeNotice', { folder: removing()! })}</ProductNotice>
           <div class="project-folder-actions">
-            <ProductButton disabled={busy()} onClick={() => setRemoving(undefined)}>{message('projectFolders.cancel')}</ProductButton>
-            <ProductButton variant="danger" disabled={disabled()} onClick={remove}>{message('modelSettings.remove')}</ProductButton>
+            <ProductButton icon={X} disabled={busy()} onClick={() => setRemoving(undefined)}>{message('projectFolders.cancel')}</ProductButton>
+            <ProductButton icon={Trash2} variant="danger" disabled={disabled()} onClick={remove}>{message('modelSettings.remove')}</ProductButton>
           </div>
         </div></Show>
         </Show>
         <Show when={current().changesAllowed}><form class="model-location-form" onSubmit={(event) => { event.preventDefault(); void add() }}>
           <h4>{message(editing() ? 'modelSettings.edit' : 'modelSettings.add')}</h4>
           <Show when={editing()}><ProductNotice tone="warning">{message('modelSettings.editNotice')}</ProductNotice></Show>
-          <Show when={nativeChoice()}><ProductButton type="button" disabled={disabled()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</ProductButton></Show>
+          <Show when={nativeChoice()}><ProductButton icon={Folder} type="button" disabled={disabled()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</ProductButton></Show>
           <ProductField controlId="model-location-id" label={message('desktopManagement.folders.mountName')} layout="stack"><ProductTextInput id="model-location-id" value={id()} readOnly={editing() !== undefined} disabled={disabled()} required onInput={(event) => setId(event.currentTarget.value)} /></ProductField>
           <ProductField controlId="model-location-path" label={message('modelSettings.path')} layout="stack"><ProductTextInput id="model-location-path" value={path()} disabled={disabled()} required onInput={(event) => setPath(event.currentTarget.value)} /></ProductField>
           <ProductField controlId="model-location-kind" label={message('projectFolders.purpose')} description={message('modelSettings.kindHint')} layout="stack"><ProductTextInput id="model-location-kind" aria-describedby="model-location-kind-description" value={kind()} disabled={disabled()} onInput={(event) => setKind(event.currentTarget.value)} /></ProductField>
           <label class="project-folder-shared"><ProductCheckbox checked={writable()} disabled={disabled()} ariaLabel={message('modelSettings.writable')} onChange={setWritable} />{message('modelSettings.writable')}</label>
-          <ProductButton type="submit" variant="primary" disabled={disabled() || !id().trim() || !path().trim() || !changed()}>{message(editing() ? 'modelSettings.save' : 'modelSettings.add')}</ProductButton>
-          <Show when={editing() && props.editLocation === undefined}><ProductButton type="button" disabled={busy()} onClick={resetForm}>{message('projectFolders.cancel')}</ProductButton></Show>
+          <ProductButton icon={editing() ? Save : Plus} type="submit" variant="primary" disabled={disabled() || !id().trim() || !path().trim() || !changed()}>{message(editing() ? 'modelSettings.save' : 'modelSettings.add')}</ProductButton>
+          <Show when={editing() && props.editLocation === undefined}><ProductButton icon={X} type="button" disabled={busy()} onClick={resetForm}>{message('projectFolders.cancel')}</ProductButton></Show>
         </form></Show>
       </>}</Show>
     </div>

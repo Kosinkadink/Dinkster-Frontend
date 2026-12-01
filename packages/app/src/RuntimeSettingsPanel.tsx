@@ -1,5 +1,11 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onCleanup, onMount, Show } from 'solid-js'
 import LockKeyhole from 'lucide-solid/icons/lock-keyhole'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import Plus from 'lucide-solid/icons/plus'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Check from 'lucide-solid/icons/check'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { createPageLoad, PageLoadError, ProductPageLoad, ProductLoading, ProductIcon, ProductPanelMessage, ProductSelect as SharedProductSelect, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
 import {
   RuntimeSettingsError,
@@ -294,12 +300,12 @@ function CategoryEditor(props: {
               controlId={fieldId(`argument-${row().id}`)}
               label={message('runtimeSettings.worker.argument', { number: index + 1 })}
               layout="compact"
-              actions={<ProductButton size="compact" type="button" aria-label={message('runtimeSettings.worker.removeArgument', { number: index + 1 })} onClick={() => syncComfyArgs(comfyArgRows().filter((item) => item.id !== row().id))}>{message('runtimeSettings.action.remove')}</ProductButton>}
+              actions={<ProductButton icon={Trash2} size="compact" type="button" aria-label={message('runtimeSettings.worker.removeArgument', { number: index + 1 })} onClick={() => syncComfyArgs(comfyArgRows().filter((item) => item.id !== row().id))}>{message('runtimeSettings.action.remove')}</ProductButton>}
             >
               <ProductTextInput id={fieldId(`argument-${row().id}`)} aria-label={message('runtimeSettings.worker.input', { number: index + 1 })} value={row().value} onInput={(event) => syncComfyArgs(comfyArgRows().map((item) => item.id === row().id ? { ...item, value: event.currentTarget.value } : item))} />
             </ProductField>
           )}</Index>
-          <ProductButton size="compact" type="button" class="product-form-add" onClick={() => syncComfyArgs([...comfyArgRows(), { id: ++comfyArgRowId, value: '' }])}>{message('runtimeSettings.worker.addArgument')}</ProductButton>
+          <ProductButton icon={Plus} size="compact" type="button" class="product-form-add" onClick={() => syncComfyArgs([...comfyArgRows(), { id: ++comfyArgRowId, value: '' }])}>{message('runtimeSettings.worker.addArgument')}</ProductButton>
         </Show>
         <Show when={props.category === 'jobs'}>
           <ProductField controlId={fieldId('maximum-running')} label={message('runtimeSettings.jobs.maximumRunning')} layout="stack">
@@ -327,17 +333,17 @@ function CategoryEditor(props: {
                 controlId={fieldId(`level-${row().id}`)}
                 label={message('runtimeSettings.logging.level')}
                 layout="compact"
-                actions={<ProductButton size="compact" type="button" aria-label={message('runtimeSettings.logging.removeOverride', { logger: row().name || message('runtimeSettings.logging.newLogger') })} onClick={() => syncLogging(logging()['level'], loggingRows().filter((item) => item.id !== row().id))}>{message('runtimeSettings.action.remove')}</ProductButton>}
+                actions={<ProductButton icon={Trash2} size="compact" type="button" aria-label={message('runtimeSettings.logging.removeOverride', { logger: row().name || message('runtimeSettings.logging.newLogger') })} onClick={() => syncLogging(logging()['level'], loggingRows().filter((item) => item.id !== row().id))}>{message('runtimeSettings.action.remove')}</ProductButton>}
               >
                 <ProductTextInput id={fieldId(`level-${row().id}`)} aria-label={message('runtimeSettings.logging.logLevel', { logger: row().name || message('runtimeSettings.logging.newLogger') })} value={row().level} onInput={(event) => syncLogging(logging()['level'], loggingRows().map((item) => item.id === row().id ? { ...item, level: event.currentTarget.value } : item))} />
               </ProductField>
             </div>
           )}</Index>
-          <ProductButton size="compact" type="button" class="product-form-add" onClick={() => syncLogging(logging()['level'], [...loggingRows(), { id: ++loggingRowId, name: '', level: 'info' }])}>{message('runtimeSettings.logging.addOverride')}</ProductButton>
+          <ProductButton icon={Plus} size="compact" type="button" class="product-form-add" onClick={() => syncLogging(logging()['level'], [...loggingRows(), { id: ++loggingRowId, name: '', level: 'info' }])}>{message('runtimeSettings.logging.addOverride')}</ProductButton>
         </Show>
         <ProductActionFooter status={message(saving() ? 'runtimeSettings.status.savingChanges' : dirty() ? 'runtimeSettings.status.unsavedChanges' : 'runtimeSettings.status.clean')}>
-          <ProductButton size="compact" type="button" disabled={!dirty() || saving()} onClick={reset}>{message('runtimeSettings.action.reset')}</ProductButton>
-          <ProductButton size="compact" type="submit" variant="primary" disabled={!dirty() || saving()}>{message(saving() ? 'runtimeSettings.status.saving' : 'runtimeSettings.action.apply')}</ProductButton>
+          <ProductButton icon={RotateCcw} size="compact" type="button" disabled={!dirty() || saving()} onClick={reset}>{message('runtimeSettings.action.reset')}</ProductButton>
+          <ProductButton icon={Check} labels={[message('runtimeSettings.status.saving'), message('runtimeSettings.action.apply')]} size="compact" type="submit" variant="primary" disabled={!dirty() || saving()}>{message(saving() ? 'runtimeSettings.status.saving' : 'runtimeSettings.action.apply')}</ProductButton>
         </ProductActionFooter>
       </fieldset>
       <Show when={error()}><ProductNotice tone="error" detail={<Show when={rejected()}>{(detail) => message('runtimeSettings.error.rejectedFlag', { flag: detail().offendingFlag, owner: detail().owner })}</Show>}>{error()}</ProductNotice></Show>
@@ -434,7 +440,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
 
   return (
     <Show when={props.settingsPage} fallback={<section class="runtime-settings" data-testid="runtime-settings" aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
-      <Show when={props.alwaysOpen !== true}><ProductButton size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
+      <Show when={props.alwaysOpen !== true}><ProductButton icon={ChevronRight} size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
       <Show when={open()}>
         <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.status.loading')}>
         <Show when={page.value()?.failure} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
@@ -442,7 +448,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
         <div class="runtime-settings-body">
           <Show when={data()}><div class="runtime-settings-toolbar">
             <div><Show when={props.alwaysOpen === true}><h3>{message('runtimeSettings.panel.title')}</h3></Show><p>{message('runtimeSettings.panel.description')}</p></div>
-            <ProductButton size="compact" type="button" disabled={loading()} aria-label={message('runtimeSettings.action.refreshAriaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backendLower') })} onClick={() => void load()}>{message(loading() ? 'runtimeSettings.status.refreshing' : 'runtimeSettings.action.refresh')}</ProductButton>
+            <ProductButton icon={RotateCw} labels={[message('runtimeSettings.status.refreshing'), message('runtimeSettings.action.refresh')]} size="compact" type="button" disabled={loading()} aria-label={message('runtimeSettings.action.refreshAriaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backendLower') })} onClick={() => void load()}>{message(loading() ? 'runtimeSettings.status.refreshing' : 'runtimeSettings.action.refresh')}</ProductButton>
           </div></Show>
           <Show when={data()}>{(settings) => (
             <>

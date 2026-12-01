@@ -99,6 +99,7 @@ function Button(
     intent: ProductRole | undefined
     fill: ProductFill | 'quiet'
     pending?: boolean | undefined
+    icon?: LucideIcon | undefined
     iconOnly?: boolean
   },
 ) {
@@ -107,6 +108,7 @@ function Button(
     'intent',
     'fill',
     'pending',
+    'icon',
     'iconOnly',
     'disabled',
     'onClick',
@@ -151,9 +153,10 @@ function Button(
         else if (handler) handler[0](handler[1], event)
       }}
     >
-      <Show when={local.pending}>
+      <Show when={local.pending && !local.icon}>
         <span class="dinkster-spinner" aria-hidden="true" />
       </Show>
+      <Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
       {local.children}
     </button>
   )
@@ -163,6 +166,8 @@ export function ProductButton(
   props: ButtonAttributes & {
     intent?: ProductRole
     fill?: ProductFill
+    icon?: LucideIcon | undefined
+    labels?: readonly string[] | undefined
     pending?: boolean
     /** panel: as tall as a list row, for the dense settings of a side panel. */
     density?: 'panel'
@@ -173,6 +178,9 @@ export function ProductButton(
     'fill',
     'pending',
     'density',
+    'icon',
+    'labels',
+    'children',
   ])
   return (
     <Button
@@ -181,7 +189,10 @@ export function ProductButton(
       intent={local.intent}
       fill={local.fill ?? 'outline'}
       pending={local.pending}
-    />
+      icon={local.icon}
+    >
+      <ProductActionLabel labels={local.labels}>{local.children}</ProductActionLabel>
+    </Button>
   )
 }
 

@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import type { AssetLocation, DinksterConnection } from '@dinkster/client'
+import { Copy, FolderOpen } from 'lucide-solid'
 import { PageLoadError, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
@@ -81,7 +82,7 @@ export function AssetFileLocation(props: {
     <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
       action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => void load()} /> : undefined} />}</Show>
     <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
-    <Show when={canReveal()}><Show when={props.compact} fallback={<ProductButton type="button" disabled={busy()} onClick={() => void act()}>{message('assetLocation.reveal')}</ProductButton>}>
+    <Show when={canReveal()}><Show when={props.compact} fallback={<ProductButton icon={FolderOpen} type="button" disabled={busy()} onClick={() => void act()}>{message('assetLocation.reveal')}</ProductButton>}>
       <Show when={locations().length > 0}>
         <Show when={locations().length > 1} fallback={<ProductTextButton label={message('assets.selection.reveal')} disabled={busy()} onClick={() => void act(undefined, locations()[0]!)} />}>
           <ProductMenu label={message('assets.selection.reveal')} textAction disabled={busy()}
@@ -96,7 +97,7 @@ export function AssetFileLocation(props: {
     </Show></Show>
     <Show when={props.compact} fallback={<For each={locations()}>{(location) => <div class="asset-file-location-path">
         <code>{location.path}</code>
-        <ProductButton type="button" disabled={busy()} onClick={() => void act(location.path)}>{message('assetLocation.copy')}</ProductButton>
+        <ProductButton icon={Copy} type="button" disabled={busy()} onClick={() => void act(location.path)}>{message('assetLocation.copy')}</ProductButton>
     </div>}</For>}>
       <Show when={locations().length > 0}>
         <Show when={locations().length > 1} fallback={<ProductTextButton label={message('assets.selection.copyPath')} disabled={busy()} onClick={() => void act(locations()[0]!.path)} />}>

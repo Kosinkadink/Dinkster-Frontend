@@ -100,6 +100,7 @@ import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { RequestFailure } from '@dinkster/client'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
+import { Check, ChevronLeft, ChevronRight, Images, LayoutGrid, Link, RotateCcw } from 'lucide-solid'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import FolderPlus from 'lucide-solid/icons/folder-plus'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
@@ -313,7 +314,7 @@ function AppViewColorPicker(props: {
             <div class="product-color-grid" aria-label={message('appView.color.presets')}>
               <For each={presets}>{(color) => <ProductButton type="button" disabled={pending()} aria-label={message('appView.color.select', { color })} style={{ background: color }} onClick={() => void commit(color)} />}</For>
             </div>
-            <ProductButton type="button" variant="primary" disabled={pending() || !/^#[0-9a-f]{6}$/i.test(draft())} onClick={() => void commit(draft())}>{message('appView.color.apply')}</ProductButton>
+            <ProductButton icon={Check} type="button" variant="primary" disabled={pending() || !/^#[0-9a-f]{6}$/i.test(draft())} onClick={() => void commit(draft())}>{message('appView.color.apply')}</ProductButton>
             <Show when={refusal()}>{(text) => <ProductNotice tone="error">{text()}</ProductNotice>}</Show>
           </div>
         </Portal>
@@ -1825,7 +1826,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <div class="app-layout-format-toolbar" aria-label={message('appView.text.formatting')}>
             <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.bold')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('**', '**', message('appView.text.boldPlaceholder'))}>B</ProductButton>
             <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.italic')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('*', '*', message('appView.text.italicPlaceholder'))}><em>I</em></ProductButton>
-            <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.link')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('[', '](https://)', message('appView.text.linkPlaceholder'))}>{message('appView.text.link')}</ProductButton>
+            <ProductButton icon={Link} size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.link')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('[', '](https://)', message('appView.text.linkPlaceholder'))}>{message('appView.text.link')}</ProductButton>
             <span>{message('appView.text.formattingHint')}</span>
           </div>
           <div onFocusOut={(event) => {
@@ -1920,7 +1921,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
           }} onCommit={(value, current) => commit(liveRow(), value, current)} />}
         asset={<AssetControl />}
-        video={<ProductButton type="button" aria-label={message('appView.control.editVideo', { label: liveRow().label })}
+        video={<ProductButton icon={Pencil} type="button" aria-label={message('appView.control.editVideo', { label: liveRow().label })}
           onClick={() => openVideoEditor(liveRow())}>{message('appView.control.editTrimCrop')}</ProductButton>} />
     }
     return (
@@ -2218,10 +2219,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               event.preventDefault(); event.stopPropagation(); pageImage(event.key === 'ArrowRight' ? 1 : -1)
             }
           }}>
-            <ProductButton size="compact" type="button" aria-label={message('appView.images.previous')} disabled={selected().index === 0} onClick={() => pageImage(-1)}>{message('appView.images.previousShort')}</ProductButton>
+            <ProductButton icon={ChevronLeft} size="compact" type="button" aria-label={message('appView.images.previous')} disabled={selected().index === 0} onClick={() => pageImage(-1)}>{message('appView.images.previousShort')}</ProductButton>
             <span aria-live="polite">{selected().index + 1} / {selected().count}</span>
-            <ProductButton size="compact" type="button" aria-label={message('appView.images.next')} disabled={selected().index >= selected().count - 1} onClick={() => pageImage(1)}>{message('appView.images.nextShort')}</ProductButton>
-            <ProductButton size="compact" type="button" onClick={openImages}>{message('appView.images.openViewer')}</ProductButton>
+            <ProductButton icon={ChevronRight} size="compact" type="button" aria-label={message('appView.images.next')} disabled={selected().index >= selected().count - 1} onClick={() => pageImage(1)}>{message('appView.images.nextShort')}</ProductButton>
+            <ProductButton icon={Images} size="compact" type="button" onClick={openImages}>{message('appView.images.openViewer')}</ProductButton>
           </div>
         }</Show>
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
@@ -2636,7 +2637,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             >{message('appView.breakpoint.mobile')}</ProductButton>
           </div>
           <Show when={documentLayout()?.mobile.customized === true}>
-            <ProductButton size="compact"
+            <ProductButton icon={RotateCcw} size="compact"
               type="button"
               class="app-layout-reset-mobile"
               data-testid="app-layout-reset-mobile"
@@ -2736,7 +2737,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
                           >
                             <Show when={arrange() && topLevel()}>
                               <div class="app-layout-flow-toolbar">
-                                <ProductButton size="compact"
+                                <ProductButton icon={LayoutGrid} size="compact"
                                   type="button"
                                   data-testid="app-layout-grid-place"
                                   aria-label={message('appView.grid.place', { label: flowLabel(item()) })}

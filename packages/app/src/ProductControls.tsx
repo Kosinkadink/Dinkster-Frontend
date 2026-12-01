@@ -1,6 +1,6 @@
-import { splitProps, type JSX } from 'solid-js'
-import { ProductActionLabel, ProductResizeHandle, useProductSpellcheck } from '@dinkster/ui'
-import { ChevronDown } from 'lucide-solid'
+import { Show, splitProps, type JSX } from 'solid-js'
+import { ProductActionLabel, ProductIcon, ProductResizeHandle, useProductSpellcheck } from '@dinkster/ui'
+import { ChevronDown, type LucideIcon } from 'lucide-solid'
 import { useAppMessage } from './locale.js'
 
 export type ProductButtonVariant = 'primary' | 'secondary' | 'accent' | 'danger' | 'ghost'
@@ -19,9 +19,10 @@ export function ProductButton(props: JSX.ButtonHTMLAttributes<HTMLButtonElement>
   readonly variant?: ProductButtonVariant
   readonly size?: ProductControlSize
   readonly loading?: boolean
+  readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[] | undefined
 }) {
-  const [local, button] = splitProps(props, ['variant', 'size', 'loading', 'class', 'children', 'disabled', 'labels'])
+  const [local, button] = splitProps(props, ['variant', 'size', 'loading', 'icon', 'class', 'children', 'disabled', 'labels'])
   return (
     <button
       {...button}
@@ -30,7 +31,7 @@ export function ProductButton(props: JSX.ButtonHTMLAttributes<HTMLButtonElement>
       data-size={local.size ?? 'control'}
       aria-busy={local.loading === true ? 'true' : button['aria-busy']}
       disabled={local.disabled === true || local.loading === true}
-    ><ProductActionLabel labels={local.labels}>{local.children}</ProductActionLabel></button>
+    ><Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show><ProductActionLabel labels={local.labels}>{local.children}</ProductActionLabel></button>
   )
 }
 

@@ -5,6 +5,7 @@ import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
 import Check from 'lucide-solid/icons/check'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import X from 'lucide-solid/icons/x'
@@ -1180,7 +1181,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
       <div class="widget-commit-content" inert={props.commitPending()} aria-busy={props.commitPending()}>
       <Show when={filesVisited()}><div class="asset-editor-mode" hidden={!browseFiles()}>
         <Show when={ed.spec?.selection === true}>
-          <ProductButton onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
+          <ProductButton icon={ArrowLeft} onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
         </Show>
         <AssetFilePicker {...props} state={file() === undefined ? ed : { ...ed, stagedFile: file()! }}
           visible={browseFiles()}

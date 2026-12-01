@@ -2273,7 +2273,7 @@ export function App(props: {
           <ProductEmptyState tone="error" testId="workflow-session-recovery"
             title={message('shell.workflow.recovery.failed')}
             hint={message('shell.workflow.recovery.description')}
-            action={<ProductButton variant="primary" loading={recovering()} onClick={() => void recover()}>
+            action={<ProductButton icon={Workflow} variant="primary" loading={recovering()} onClick={() => void recover()}>
               {message('shell.workflow.recovery.action')}
             </ProductButton>} />
         }>
@@ -3329,14 +3329,14 @@ export function App(props: {
             <div class="detached-workspace-state" data-testid="detached-workspace-state">
               <h2>{message('shell.workflow.detached.title')}</h2>
               <p>{message('shell.workflow.detached.description')}</p>
-              <ProductButton variant="primary" type="button" onClick={() => app.createWorkflow()}>{message('shell.workflow.new')}</ProductButton>
+              <ProductButton icon={Workflow} variant="primary" type="button" onClick={() => app.createWorkflow()}>{message('shell.workflow.new')}</ProductButton>
             </div>
           </Show>
           <Show when={managedContext().kind === 'workflow' && !paneActiveTab()}>
             <div class="detached-workspace-state" data-testid="detached-workflow-missing">
               <h2>{message('shell.workflow.unavailable.title')}</h2>
               <p>{message('shell.workflow.unavailable.description')}</p>
-              <ProductButton type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
+              <ProductButton icon={PanelTop} type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
             </div>
           </Show>
           <div class="canvas-stage-toolbar" ref={(toolbar) => {
@@ -3485,7 +3485,7 @@ export function App(props: {
             </Show>
             <h1>{message('shell.panel.unavailable.title')}</h1>
             <p>{message('shell.panel.unavailable.description')}</p>
-            <ProductButton type="button" data-testid="redock-window" onClick={redockCurrentWindow}>
+            <ProductButton icon={PanelTop} type="button" data-testid="redock-window" onClick={redockCurrentWindow}>
               {message('shell.window.moveToMain')}
             </ProductButton>
           </section>
@@ -3500,7 +3500,7 @@ export function App(props: {
                 {(indicator) => <PanelIndicatorBadge indicator={indicator} />}
               </Show>
             </h1>
-            <ProductButton variant="ghost" size="compact" type="button" class="shell-panel-header-action" data-testid="redock-window" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
+            <ProductButton icon={PanelTop} variant="ghost" size="compact" type="button" class="shell-panel-header-action" data-testid="redock-window" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
           </header>
           <div class="native-panel-window-content">
             {panel.component({

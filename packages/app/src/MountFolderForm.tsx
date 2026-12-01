@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
+import Folder from 'lucide-solid/icons/folder'
 import type { MountDescriptor, MountGrantOptions } from '@dinkster/client'
 import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductPathInput, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
@@ -124,18 +125,18 @@ export function MountFolderForm(props: {
           <ProductTextInput id="desktop-mount-path" value={mountPath()} onInput={(event) => enterPath(event.currentTarget.value)} required />
           <label for="desktop-mount-id">{message('desktopManagement.folders.mountName')}</label>
           <ProductTextInput id="desktop-mount-id" value={mountId()} onInput={(event) => setMountId(event.currentTarget.value)} required />
-          <ProductButton type="submit" variant="primary" disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
+          <ProductButton icon={Folder} type="submit" variant="primary" disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
         </form>
       }>
         <div class="desktop-management-actions">
-          <ProductButton type="button" disabled={busy()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</ProductButton>
+          <ProductButton icon={Folder} type="button" disabled={busy()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</ProductButton>
         </div>
         <Show when={mountPath()}>
           <form class="desktop-mount-form" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
             <label for="desktop-mount-id">{message('desktopManagement.folders.mountName')}</label>
             <ProductTextInput id="desktop-mount-id" value={mountId()} onInput={(event) => setMountId(event.currentTarget.value)} required />
             <code>{mountPath()}</code>
-            <ProductButton type="submit" variant="primary" disabled={busy() || !mountId().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
+            <ProductButton icon={Folder} type="submit" variant="primary" disabled={busy() || !mountId().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
           </form>
         </Show>
       </Show>

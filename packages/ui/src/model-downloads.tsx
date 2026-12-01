@@ -12,6 +12,8 @@ import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Folder from 'lucide-solid/icons/folder'
+import X from 'lucide-solid/icons/x'
+import type { LucideIcon } from 'lucide-solid'
 import { ProductFacts } from './account.js'
 import {
   ProductButton,
@@ -25,6 +27,7 @@ import { ProductMenu } from './menu.js'
 
 interface RowAction {
   readonly label: string
+  readonly icon?: LucideIcon | undefined
   readonly onClick: () => void
   readonly disabled?: boolean
 }
@@ -426,12 +429,13 @@ export function ProductModelDownloads(props: {
           {props.footer}
         </p>
         <div class="dinkster-actions">
-          <ProductButton onClick={props.onClose}>
+          <ProductButton icon={X} onClick={props.onClose}>
             {props.closeLabel}
           </ProductButton>
           <Show when={props.primary}>
             {(primary) => (
               <ProductButton
+                icon={primary().icon}
                 fill="solid"
                 disabled={primary().disabled === true}
                 onClick={() => primary().onClick()}

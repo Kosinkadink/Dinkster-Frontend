@@ -1,5 +1,8 @@
 import { Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup } from 'solid-js'
-import { ProductButton, ProductField, ProductTextInput } from './controls.js'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Save from 'lucide-solid/icons/save'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import { ProductActionLabel, ProductButton, ProductField, ProductTextInput } from './controls.js'
 import { ProductSelect } from './select.js'
 import { ProductConfirmation, ProductDialog, ProductErrorBanner } from './messages.js'
 import { useProductStrings } from './strings.js'
@@ -107,13 +110,15 @@ export function ProductSecretDialog(props: {
   return (
     <ProductDialog title={removing() ? strings.removeSecretTitle.replace('{name}', name()) : strings.setSecretTitle} onDismiss={cancel} pending={pending()} size="confirmation"
       secondaryAction={removing() || presence()?.source !== 'account' || scope() !== 'account' ? undefined :
-        <ProductButton data-remove-on-hover disabled={pending()} onClick={() => {
+        <ProductButton icon={Trash2} data-remove-on-hover disabled={pending()} onClick={() => {
           clear()
           setFailure(undefined)
           setRemoving(true)
         }}>{strings.secretRemove}</ProductButton>}
-      action={removing() ? undefined : <ProductButton type="submit" form={formId} fill="solid" disabled={!canSave()} pending={pending()}>
-        {pending() ? strings.secretSaving : failure() !== undefined ? strings.tryAgain : useSaved() ? strings.secretUse : strings.secretSave}
+      action={removing() ? undefined : <ProductButton icon={!pending() && failure() !== undefined ? RotateCw : Save} type="submit" form={formId} fill="solid" disabled={!canSave()} pending={pending()}>
+        <ProductActionLabel labels={[strings.secretSaving, strings.tryAgain, strings.secretUse, strings.secretSave]}>
+          {pending() ? strings.secretSaving : failure() !== undefined ? strings.tryAgain : useSaved() ? strings.secretUse : strings.secretSave}
+        </ProductActionLabel>
       </ProductButton>}>
       <Show when={removing()} fallback={<form id={formId} class="dinkster-stack" autocomplete="off" noValidate onSubmit={save} aria-busy={pending()}>
         <Show when={failure()}>
@@ -142,7 +147,7 @@ export function ProductSecretDialog(props: {
         </ProductField>
       </form>}>
         <ProductConfirmation surface="inherit" consequence={presence()?.fallback ? strings.secretRemoveFallback : strings.secretRemoveMissing}
-          actionLabel={strings.secretRemoveConfirm} intent="remove" pending={pending()} error={failure()}
+          actionLabel={strings.secretRemoveConfirm} actionIcon={Trash2} intent="remove" pending={pending()} error={failure()}
           onCancel={() => { if (!pending()) { setFailure(undefined); setRemoving(false) } }}
           onConfirm={() => { void remove() }} />
       </Show>
