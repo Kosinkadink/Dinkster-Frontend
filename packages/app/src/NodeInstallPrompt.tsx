@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, Show } from 'solid-js'
-import { PackInstallError, type PackInstallPlan, type PackPreparationProgress } from '@dinkster/client'
+import { PackInstallError, PackPreparationError, type PackInstallPlan, type PackPreparationProgress } from '@dinkster/client'
 import type { AppState } from './app-state.js'
 import type { CatalogNode } from './node-catalog.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -45,7 +45,10 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     return current
   }
   const failure = (error: unknown) => {
-    if (!disposed) setStatus(error instanceof PackInstallError && error.status === 404
+    if (disposed) return
+    const explanation = error instanceof PackPreparationError || error instanceof Error &&
+      [message('search.installBackendChanged'), message('projectNeeds.changed')].includes(error.message)
+    setStatus(explanation ? error.message : error instanceof PackInstallError && error.status === 404
       ? message('search.installUnavailable') : failureMessage(error))
   }
   const review = async () => {

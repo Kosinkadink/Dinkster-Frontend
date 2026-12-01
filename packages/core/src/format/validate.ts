@@ -114,12 +114,14 @@ function checkTypeExpr(c: ShapeChecker, v: unknown, path: string): void {
       return
     case 'record':
       c.str(v['name'], `${path}.name`, { nonEmpty: true })
+      if (v['displayName'] !== undefined) c.str(v['displayName'], `${path}.displayName`)
       if (v['templateId'] !== undefined) c.str(v['templateId'], `${path}.templateId`, { nonEmpty: true })
       if (c.arr(v['fields'], `${path}.fields`)) v['fields'].forEach((field, i) => {
         const at = `${path}.fields[${i}]`
         if (!c.obj(field, at)) return
         c.str(field['id'], `${at}.id`, { nonEmpty: true })
         c.str(field['name'], `${at}.name`, { nonEmpty: true })
+        if (field['displayName'] !== undefined) c.str(field['displayName'], `${at}.displayName`)
         c.bool(field['optional'], `${at}.optional`)
         checkTypeExpr(c, field['type'], `${at}.type`)
       })
@@ -263,6 +265,10 @@ function checkBoundaryEntries(c: ShapeChecker, entries: readonly unknown[], path
       checkBoundaryItem(c, entry, p, kind === 'input' ? 'inputs' : 'outputs')
       if (entry['ownRow'] !== undefined && (kind !== 'output' || entry['ownRow'] !== true))
         c.fail(`${p}.ownRow`, 'must be true when present, and only on an output')
+    } else if (kind === 'button') {
+      c.str(entry['id'], `${p}.id`, { nonEmpty: true })
+      c.str(entry['node'], `${p}.node`, { nonEmpty: true })
+      c.str(entry['button'], `${p}.button`, { nonEmpty: true })
     } else if (kind === 'section') {
       if (c.str(entry['id'], `${p}.id`, { nonEmpty: true })) {
         if (sectionIds.has(entry['id'])) c.fail(`${p}.id`, `duplicate section id '${entry['id']}'`)
@@ -286,7 +292,7 @@ function checkBoundaryEntries(c: ShapeChecker, entries: readonly unknown[], path
         })
       }
     } else {
-      c.fail(`${p}.kind`, "must be 'input', 'output', 'section' or 'line'")
+      c.fail(`${p}.kind`, "must be 'input', 'output', 'button', 'section' or 'line'")
     }
   })
 }
@@ -710,7 +716,16 @@ function checkGraphView(c: ShapeChecker, v: unknown, path: string): void {
       c.optExt(b['ext'], `${p}.ext`)
     }
   }
-  if (v['inputsPanel'] !== undefined && c.obj(v['inputsPanel'], `${path}.inputsPanel`)) checkEditorViews(c, v['inputsPanel'], `${path}.inputsPanel`)
+  if (v['inputsPanel'] !== undefined && c.obj(v['inputsPanel'], `${path}.inputsPanel`)) {
+    const panel = v['inputsPanel']
+    checkEditorViews(c, panel, `${path}.inputsPanel`)
+    if (panel['sections'] !== undefined && c.obj(panel['sections'], `${path}.inputsPanel.sections`)) {
+      for (const [key, section] of Object.entries(panel['sections'])) {
+        const p = `${path}.inputsPanel.sections.${key}`
+        if (c.obj(section, p)) c.bool(section['collapsed'], `${p}.collapsed`)
+      }
+    }
+  }
   c.optExt(v['ext'], `${path}.ext`)
 }
 

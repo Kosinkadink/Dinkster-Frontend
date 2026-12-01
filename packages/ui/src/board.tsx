@@ -4,28 +4,26 @@ import {
   createEffect,
   createMemo,
   createSignal,
-  createUniqueId,
   onCleanup,
   onMount,
   type Accessor,
   type JSX,
 } from 'solid-js'
-import {
-  Ellipsis,
-  Images,
-  MousePointer2,
-  Pause,
-  Play,
-  Plus,
-  Redo2,
-  SlidersHorizontal,
-  SquareDashed,
-  Square,
-  Trash2,
-  Type,
-  Undo2,
-  Workflow,
-} from 'lucide-solid'
+import ArrowRight from 'lucide-solid/icons/arrow-right'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
+import Images from 'lucide-solid/icons/images'
+import MousePointer2 from 'lucide-solid/icons/mouse-pointer-2'
+import Pause from 'lucide-solid/icons/pause'
+import Play from 'lucide-solid/icons/play'
+import Plus from 'lucide-solid/icons/plus'
+import Redo2 from 'lucide-solid/icons/redo-2'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
+import SquareDashed from 'lucide-solid/icons/square-dashed'
+import Square from 'lucide-solid/icons/square'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import Type from 'lucide-solid/icons/type'
+import Undo2 from 'lucide-solid/icons/undo-2'
+import Workflow from 'lucide-solid/icons/workflow'
 import {
   BOARD_MIN_SIDE,
   boardDropSection,
@@ -39,24 +37,54 @@ import {
   type BoardSession,
 } from '@dinkster/core'
 import {
-  canvasPaintTokens,
   clampScale,
   touchNavViewport,
   wheelNavigationViewport,
+  type WheelNavigationMode,
 } from '@dinkster/canvas'
 import {
   ProductButton,
   ProductIcon,
   ProductIconButton,
   ProductTextArea,
+  ProductTextButton,
   ProductTextInput,
 } from './controls.js'
 import { ProductAudioWaveform } from './audio-waveform.js'
 import { useFieldFocus } from './field-focus.js'
-import { ProductMenu } from './menu.js'
-import { ProductProgress } from './messages.js'
+import { ProductMenu, type ProductMenuItem } from './menu.js'
+import { ProductPanelMessage, ProductProgress } from './messages.js'
 import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
+
+const boardKindIcons = { media: Images, workflow: Workflow, note: Type }
+
+export function ProductBoardPresence(props: {
+  readonly people: readonly { readonly id: string; readonly name: string; readonly initial?: string }[]
+  readonly summary: string
+  readonly followLabel: string
+  readonly onFollow?: ((id: string) => void) | undefined
+}) {
+  const avatar = (person: { readonly name: string; readonly initial?: string }) =>
+    <span class="dinkster-avatar" data-initial={person.initial ?? person.name.slice(0, 1).toUpperCase()} aria-hidden="true" />
+  return <Show when={props.people[0]}>{(first) =>
+    <div class="dinkster-board-presence" onPointerDown={(event) => event.stopPropagation()} onDblClick={(event) => event.stopPropagation()}>
+      {avatar(first())}
+      <span class="dinkster-board-presence-summary" data-tooltip-label={props.summary} data-tooltip-visible-label>{props.summary}</span>
+      <Show when={props.onFollow}>
+        <Show when={props.people.length > 1} fallback={
+          <ProductTextButton label={props.followLabel} onClick={() => props.onFollow?.(first().id)} />
+        }>
+          <ProductMenu label={props.followLabel} textAction items={props.people.map((person) => ({
+            label: person.name,
+            labelContent: <span class="dinkster-board-presence-person">{avatar(person)}{person.name}</span>,
+            onSelect: () => props.onFollow?.(person.id),
+          }))} />
+        </Show>
+      </Show>
+    </div>
+  }</Show>
+}
 
 /** Shared card chrome; the source owner supplies exposed controls and run state. */
 export function ProductBoardCard(props: {
@@ -70,16 +98,19 @@ export function ProductBoardCard(props: {
   readonly onRun: () => void
   readonly onStop: () => void
   readonly onOpen?: (() => void) | undefined
+  readonly openBlueprint?: boolean
   readonly onChooseInputs?: (() => void) | undefined
   readonly onOpenLastRun?: (() => void) | undefined
   readonly onContentHeight?: ((height: number) => void) | undefined
+  readonly onInputPosition?: ((key: string, offset: number | undefined) => void) | undefined
   readonly onRemove: () => void
 }) {
   let card!: HTMLDivElement
   let fields!: HTMLDivElement
   onMount(() => {
-    if (!props.onContentHeight) return
+    if (!props.onContentHeight && !props.onInputPosition) return
     let frame = 0
+    let reported: string[] = []
     const measure = () => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
@@ -100,18 +131,32 @@ export function ProductBoardCard(props: {
           parseFloat(style.borderTopWidth) +
           parseFloat(style.borderBottomWidth)
         props.onContentHeight?.(height)
+        const bounds = card.getBoundingClientRect()
+        const scale = bounds.height / card.offsetHeight
+        const rows = [...fields.querySelectorAll<HTMLElement>('[data-board-input-key]')]
+        const keys = rows.map((row) => row.dataset['boardInputKey']!)
+        for (const key of reported) if (!keys.includes(key)) props.onInputPosition?.(key, undefined)
+        for (const row of rows) {
+          const rect = row.getBoundingClientRect()
+          const middle = (rect.top + rect.bottom) / 2
+          props.onInputPosition?.(row.dataset['boardInputKey']!, (middle - bounds.top) / scale)
+        }
+        reported = keys
       })
     }
     const observer = new ResizeObserver(measure)
     observer.observe(fields)
     observer.observe(card.querySelector('header')!)
     observer.observe(card.querySelector('footer')!)
+    fields.parentElement!.addEventListener('scroll', measure)
     createEffect(() => {
       void props.error
       measure()
     })
     onCleanup(() => {
       observer.disconnect()
+      fields.parentElement!.removeEventListener('scroll', measure)
+      for (const key of reported) props.onInputPosition?.(key, undefined)
       cancelAnimationFrame(frame)
     })
   })
@@ -146,8 +191,8 @@ export function ProductBoardCard(props: {
             ...(props.onOpen
               ? [
                   {
-                    label: 'Open workflow',
-                    icon: Workflow,
+                    label: props.openBlueprint ? 'Open blueprint' : 'Open workflow',
+                    icon: props.openBlueprint ? BlueprintIcon : Workflow,
                     onSelect: props.onOpen,
                   },
                 ]
@@ -211,9 +256,49 @@ export function ProductBoardCard(props: {
   )
 }
 
+/** Working actions below one selected result; both menu entrances share one list. */
+export function ProductBoardResultBar(props: {
+  readonly continuation?: {
+    readonly kind: BoardMediaItem['kind']
+    readonly recent: readonly ProductMenuItem[]
+    readonly onChooseWorkflow: () => void
+    readonly onChooseBlueprint: () => void
+  } | undefined
+  readonly onOpenWorkflow?: (() => void) | undefined
+  readonly onRemove: () => void
+  readonly actionsRef?: ((open: () => void) => void) | undefined
+}) {
+  return <div class="dinkster-board-result-bar" onPointerDown={(event) => event.stopPropagation()}
+    onKeyDown={(event) => event.stopPropagation()}>
+    <Show when={props.continuation}>{(continuation) => <>
+      <ProductMenu label="Continue with" icon={ArrowRight} fill="quiet"
+        heading={`Workflows that take a ${continuation().kind}`}
+        items={[
+          ...(continuation().recent.length ? continuation().recent : [{ note: 'None in this project' }]),
+          'separator',
+          { label: 'Choose a workflow...', icon: Workflow, onSelect: continuation().onChooseWorkflow },
+          { label: 'Choose a blueprint...', icon: BlueprintIcon, onSelect: continuation().onChooseBlueprint },
+        ]} />
+      <span class="dinkster-board-result-divider" role="separator" />
+    </>}</Show>
+    <Show when={props.onOpenWorkflow}>{(open) => <ProductButton fill="quiet"
+      onClick={open()}><ProductIcon icon={Workflow} />Open workflow</ProductButton>}</Show>
+    <ProductMenu label="Result actions" icon={Ellipsis} iconOnly fill="quiet"
+      ref={(control) => props.actionsRef?.(control.open)}
+      items={[{ label: 'Remove from board', icon: Trash2, onSelect: props.onRemove }]} />
+  </div>
+}
+
 export interface ProductBoardProps {
   readonly store: BoardSession
   readonly fill?: boolean
+  readonly start?: {
+    readonly message: string
+    readonly media: string
+    readonly workflow: string
+    readonly note: string
+  }
+  readonly wheelNavigationMode?: WheelNavigationMode
   readonly pendingRuns?: readonly {
     readonly job: string
     readonly card: string
@@ -232,6 +317,13 @@ export interface ProductBoardProps {
   readonly card?: (
     item: Accessor<BoardCardItem>,
     remove: () => void,
+    inputPosition: (key: string, offset: number | undefined, value: () => unknown) => void,
+  ) => JSX.Element
+  readonly result?: (
+    item: Accessor<BoardMediaItem>,
+    select: (id: string) => void,
+    remove: () => void,
+    actionsRef: (open: () => void) => void,
   ) => JSX.Element
   /** Absent when the source kind is unavailable; cancellation resolves without an id. */
   readonly onAddCard?: {
@@ -546,18 +638,73 @@ export function ProductBoard(props: ProductBoardProps) {
   useFieldFocus()
   const [document, setDocument] = createSignal(props.store.doc)
   const [selected, setSelected] = createSignal<string>()
+  const [inputPositions, setInputPositions] = createSignal<ReadonlyMap<string, { offset: number; value: () => unknown }>>(new Map())
   const [editingSection, setEditingSection] = createSignal<string>()
   const [editingNote, setEditingNote] = createSignal<string>()
   const [tool, setTool] = createSignal<'select' | 'note' | 'section'>('select')
   const [camera, setCamera] = createSignal({ x: 16, y: 80, scale: 1 })
+  const [gridBounds, setGridBounds] = createSignal({ x: 0, y: 0, width: 0, height: 0, density: 1 })
   let surface!: HTMLDivElement
-  const gridId = createUniqueId()
-  const gridSpacing = () => {
-    const grid = canvasPaintTokens.grid
-    let spacing: number = grid.spacing
-    while (spacing * camera().scale < grid.minScreenSpacing) spacing *= 2
-    return spacing * camera().scale
-  }
+  let toolbar!: HTMLDivElement
+  onMount(() => {
+    const corner = surface.querySelector('.canvas-corner-controls')
+    let resolution: MediaQueryList | undefined
+    const measure = () => {
+      const bounds = surface.getBoundingClientRect()
+      const density = window.devicePixelRatio
+      setGridBounds({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height, density })
+      resolution?.removeEventListener('change', measure)
+      resolution = window.matchMedia(`(resolution: ${density}dppx)`)
+      resolution.addEventListener('change', measure, { once: true })
+      const tools = toolbar.getBoundingClientRect()
+      const controls = corner?.getBoundingClientRect()
+      const bottom = controls && tools.right + 8 > controls.left
+        ? surface.getBoundingClientRect().bottom - controls.top + 8
+        : 10
+      toolbar.style.bottom = `${bottom}px`
+    }
+    const resize = new ResizeObserver(measure)
+    resize.observe(surface)
+    resize.observe(toolbar)
+    if (corner) resize.observe(corner)
+    window.addEventListener('resize', measure)
+    onCleanup(() => {
+      resize.disconnect()
+      window.removeEventListener('resize', measure)
+      resolution?.removeEventListener('change', measure)
+    })
+  })
+  const gridMarks = createMemo(() => {
+    const view = camera()
+    const bounds = gridBounds()
+    let spacing = 48
+    while (spacing * view.scale < 20) spacing *= 2
+    spacing *= view.scale
+    const pixel = 1 / bounds.density
+    // The center occupies one device pixel; whole-pixel arms make the total extent odd.
+    const radius = Math.max(
+      Math.ceil((5 * bounds.density - 1) / 2),
+      Math.round((7 * view.scale * bounds.density - 1) / 2),
+    ) * pixel
+    const snapX = (x: number) => Math.round((x + bounds.x) * bounds.density) / bounds.density - bounds.x
+    const snapY = (y: number) => Math.round((y + bounds.y) * bounds.density) / bounds.density - bounds.y
+    const startX = ((view.x + spacing / 2) % spacing + spacing) % spacing - spacing
+    const startY = ((view.y + spacing / 2) % spacing + spacing) % spacing - spacing
+    const marks: string[] = []
+    // Draw in screen space: fractional SVG pattern tiles are resampled even with crispEdges.
+    for (let y = startY; y < bounds.height + radius; y += spacing) {
+      const middleY = snapY(y)
+      const top = middleY - radius
+      const bottom = middleY + radius + pixel
+      for (let x = startX; x < bounds.width + radius; x += spacing) {
+        const middleX = snapX(x)
+        const left = middleX - radius
+        const right = middleX + radius + pixel
+        marks.push(`M ${left} ${middleY} H ${middleX} V ${top} h ${pixel} V ${middleY} H ${right} v ${pixel} H ${middleX + pixel} V ${bottom} h ${-pixel} V ${middleY + pixel} H ${left} Z`)
+      }
+    }
+    return marks.join(' ')
+  })
   const [preview, setPreview] = createSignal<{
     id: string
     rect: BoardItem['rect']
@@ -582,6 +729,20 @@ export function ProductBoard(props: ProductBoardProps) {
   const addCard = async (kind: 'workflow' | 'blueprint') => {
     const id = await props.onAddCard?.[kind]?.(center())
     if (id && props.store.doc.items[id]) setSelected(id)
+  }
+  const addNote = () => {
+    const at = center()
+    const result = props.store.dispatch({
+      command: 'board.item.add',
+      params: {
+        items: [{ kind: 'note', text: '', rect: { x: at.x - 130, y: at.y - 60, width: 260, height: 120 } }],
+      },
+    })
+    if (result.ok) {
+      setSelected(result.created[0])
+      setEditingNote(result.created[0])
+    }
+    setTool('select')
   }
   const zoom = (factor: number) => {
     const view = camera()
@@ -699,7 +860,7 @@ export function ProductBoard(props: ProductBoardProps) {
     if (event.button !== 0 && event.button !== 1) return
     if (
       (event.target as Element).closest(
-        '[data-board-item], .dinkster-board-toolbar, .canvas-corner-controls',
+        '[data-board-item], .dinkster-board-start, .dinkster-board-toolbar, .canvas-corner-controls',
       )
     )
       return
@@ -807,6 +968,26 @@ export function ProductBoard(props: ProductBoardProps) {
       ]
     })
   })
+  const continuations = createMemo(() => Object.values(document().items).flatMap((card) => {
+    if (card.kind !== 'workflow' && card.kind !== 'blueprint') return []
+    const reference = card.continuedFrom
+    if (!reference) return []
+    const origin = document().items[reference.itemId]
+    if (!origin || !('asset' in origin)) return []
+    const position = inputPositions().get(JSON.stringify([card.id, reference.inputKey]))
+    if (!position) return []
+    const value = position.value()
+    const files = Array.isArray(value) ? value : [value]
+    if (!files.some((file) => file !== null && typeof file === 'object' && !Array.isArray(file) &&
+      file['digest'] === origin.asset.digest)) return []
+    const from = itemRect(origin)
+    const to = itemRect(card)
+    const startX = from.x + from.width
+    const startY = from.y + from.height / 2
+    const endY = to.y + position.offset
+    const bend = (startX + to.x) / 2
+    return [{ id: card.id, path: `M ${startX} ${startY} C ${bend} ${startY}, ${bend} ${endY}, ${to.x} ${endY}` }]
+  }))
   let touches:
     | readonly [{ x: number; y: number }, { x: number; y: number }]
     | undefined
@@ -880,7 +1061,7 @@ export function ProductBoard(props: ProductBoardProps) {
               pageHeight: bounds.height,
               ctrlKey: event.ctrlKey,
             },
-            'pan',
+            props.wheelNavigationMode ?? 'zoom',
           ),
         )
       }}
@@ -942,24 +1123,7 @@ export function ProductBoard(props: ProductBoardProps) {
       }}
     >
       <svg class="dinkster-board-world" width="100%" height="100%">
-        <defs>
-          <pattern
-            id={gridId}
-            class="dinkster-board-grid"
-            patternUnits="userSpaceOnUse"
-            x={camera().x - gridSpacing() / 2}
-            y={camera().y - gridSpacing() / 2}
-            width={gridSpacing()}
-            height={gridSpacing()}
-          >
-            <circle
-              cx={gridSpacing() / 2}
-              cy={gridSpacing() / 2}
-              r={canvasPaintTokens.grid.dotRadius * camera().scale}
-            />
-          </pattern>
-        </defs>
-        <rect width="100%" height="100%" fill={`url(#${gridId})`} />
+        <path class="dinkster-board-grid" d={gridMarks()} />
         <g
           transform={`translate(${camera().x} ${camera().y}) scale(${camera().scale})`}
         >
@@ -968,6 +1132,7 @@ export function ProductBoard(props: ProductBoardProps) {
               const item = () => document().items[id]!
               const initialItem = item()
               let element!: HTMLDivElement
+              let openActions: (() => void) | undefined
               const [metadata, setMetadata] = createSignal<{
                 width?: number
                 height?: number
@@ -1016,6 +1181,13 @@ export function ProductBoard(props: ProductBoardProps) {
                     onDblClick={() => {
                       if (item().kind === 'note') setEditingNote(id)
                     }}
+                    onContextMenu={(event) => {
+                      if (!props.result || !('asset' in item())) return
+                      event.preventDefault()
+                      event.stopPropagation()
+                      setSelected(id)
+                      queueMicrotask(() => { if (selected() === id) openActions?.() })
+                    }}
                   >
                     <Show
                       when={((item) =>
@@ -1030,6 +1202,16 @@ export function ProductBoard(props: ProductBoardProps) {
                             params: { ids: [id] },
                           })
                           if (selected() === id) setSelected(undefined)
+                        }, (key, offset, value) => {
+                          const positionKey = JSON.stringify([id, key])
+                          const previous = inputPositions().get(positionKey)
+                          if (previous?.offset === offset && previous?.value === value) return
+                          setInputPositions((positions) => {
+                            const next = new Map(positions)
+                            if (offset === undefined) next.delete(positionKey)
+                            else next.set(positionKey, { offset, value })
+                            return next
+                          })
                         })
                       }
                     </Show>
@@ -1146,11 +1328,17 @@ export function ProductBoard(props: ProductBoardProps) {
                     <Show when={selected() === id}>
                       <Show when={((item) => 'asset' in item && item)(item())}>
                         {(media) => (
-                          <div class="dinkster-board-caption">
-                            {media().asset.name}
-                            <Show when={facts()}>
-                              {(value) => <span>{value()}</span>}
-                            </Show>
+                          <div class="dinkster-board-result-caption">
+                            <div class="dinkster-board-caption">
+                              {media().asset.name}
+                              <Show when={facts()}>
+                                {(value) => <span>{value()}</span>}
+                              </Show>
+                            </div>
+                            {props.result?.(media, setSelected, () => {
+                              props.store.dispatch({ command: 'board.item.remove', params: { ids: [id] } })
+                              setSelected(undefined)
+                            }, (open) => { openActions = open })}
                           </div>
                         )}
                       </Show>
@@ -1247,6 +1435,8 @@ export function ProductBoard(props: ProductBoardProps) {
               </For>
             )}
           </For>
+          <For each={continuations()}>{(line) => <path class="dinkster-board-history"
+            data-board-continuation={line.id} d={line.path} />}</For>
           <For each={history()}>
             {(line) => (
               <path
@@ -1258,7 +1448,33 @@ export function ProductBoard(props: ProductBoardProps) {
           </For>
         </g>
       </svg>
+      <Show when={Object.keys(document().items).length === 0}>
+        <div class="dinkster-board-start">
+          <ProductPanelMessage message={<>
+            <span>{props.start?.message ?? 'Drag pictures, video or sound onto the board, from Assets or from your computer. A workflow added here runs on the board and its results land beside it.'}</span>
+            <span class="dinkster-board-start-actions">
+              <Show when={props.onAddMedia}>
+                <ProductButton intent="add" onClick={() => props.onAddMedia?.(center())}>
+                  <ProductIcon icon={boardKindIcons.media} />
+                  {props.start?.media ?? 'Add media'}
+                </ProductButton>
+              </Show>
+              <Show when={props.onAddCard?.workflow}>
+                <ProductButton intent="add" onClick={() => void addCard('workflow')}>
+                  <ProductIcon icon={boardKindIcons.workflow} />
+                  {props.start?.workflow ?? 'Add workflow'}
+                </ProductButton>
+              </Show>
+              <ProductButton intent="add" onClick={addNote}>
+                <ProductIcon icon={boardKindIcons.note} />
+                {props.start?.note ?? 'Add note'}
+              </ProductButton>
+            </span>
+          </>} />
+        </div>
+      </Show>
       <div
+        ref={toolbar}
         class="dinkster-board-toolbar"
         role="toolbar"
         aria-label="Board tools"
@@ -1271,7 +1487,7 @@ export function ProductBoard(props: ProductBoardProps) {
         />
         <ProductIconButton
           label="Add note"
-          icon={Type}
+          icon={boardKindIcons.note}
           aria-pressed={tool() === 'note'}
           onClick={() => setTool('note')}
         />
@@ -1297,7 +1513,7 @@ export function ProductBoard(props: ProductBoardProps) {
                 ? [
                     {
                       label: 'Media',
-                      icon: Images,
+                      icon: boardKindIcons.media,
                       onSelect: () => props.onAddMedia?.(center()),
                     },
                   ]
@@ -1306,7 +1522,7 @@ export function ProductBoard(props: ProductBoardProps) {
                 ? [
                     {
                       label: 'Workflow',
-                      icon: Workflow,
+                      icon: boardKindIcons.workflow,
                       onSelect: () => void addCard('workflow'),
                     },
                   ]

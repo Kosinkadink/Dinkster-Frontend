@@ -22,10 +22,10 @@ import {
   type ProblemKind,
   type RowProblemMap,
 } from './badges.js'
-import { controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
+import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
-import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows } from './layout.js'
+import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   boundarySceneId,
@@ -1058,8 +1058,9 @@ export class CanvasRenderer {
   private reducedMotion = false
   private animationTimeMs = 0
   private paintTime = performance.now()
-  private readonly placements = new Map<string, number>()
+  private readonly placements = new Map<string, { started: number; fromWire: boolean }>()
   private readonly wirePlacements = new Map<string, number>()
+  private readonly placementWires = new Map<string, { wire: GhostLink | { readonly linkId: string }; ghost?: PlacementGhost }>()
   private readonly folds = new Map<string, { from: NodeLayout; to: NodeLayout; started: number; initial?: FoldPaint }>()
   private readonly foldPaint = new Map<string, FoldPaint>()
   private previewChecker: CanvasPattern | null | undefined
@@ -1111,6 +1112,10 @@ export class CanvasRenderer {
     if (!animate || this.reducedMotion) {
       this.placements.clear()
       this.wirePlacements.clear()
+      if (!animate && this.placementWires.size > 0) {
+        this.placementWires.clear()
+        this.invalidate()
+      }
       this.folds.clear()
       this.foldPaint.clear()
     } else {
@@ -1121,7 +1126,7 @@ export class CanvasRenderer {
       for (const id of this.folds.keys()) if (!newNodes.has(id)) this.folds.delete(id)
       for (const node of this.scene.nodes) {
         const before = oldNodes.get(node.id)
-        if (before === undefined) this.placements.set(node.id, now)
+        if (before === undefined) this.placements.set(node.id, { started: now, fromWire: this.placementWires.has(node.id) })
         else if (before.layout !== node.layout && foldChanged(before.layout, node.layout)) {
           const active = this.folds.get(node.id)
           const initial = active === undefined ? undefined : foldForPaint(active.from, active.to, now - active.started, active.initial)
@@ -1135,6 +1140,7 @@ export class CanvasRenderer {
       const oldLinks = new Set(previous.links.map((link) => link.id))
       for (const link of this.scene.links) {
         if (!oldLinks.has(link.id) &&
+            !this.placementWires.has(sceneEndId(link.from)) && !this.placementWires.has(sceneEndId(link.to)) &&
             (this.placements.has(sceneEndId(link.from)) || this.placements.has(sceneEndId(link.to)))) {
           this.wirePlacements.set(link.id, now)
         }
@@ -1142,6 +1148,7 @@ export class CanvasRenderer {
       const newLinks = new Set(this.scene.links.map((link) => link.id))
       for (const id of this.wirePlacements.keys()) if (!newLinks.has(id)) this.wirePlacements.delete(id)
     }
+    for (const node of this.scene.nodes) this.placementWires.delete(node.id)
     this.updatePresentation()
     this.refreshDetailMinScale()
     this.refreshConnectivity()
@@ -1188,9 +1195,9 @@ export class CanvasRenderer {
   }
 
   nodePresentationForPaint(nodeId: string): { opacity: number; scale: number } {
-    const started = this.placements.get(nodeId)
-    const progress = started === undefined ? 1 : productMotionProgress((this.paintTime - started) / productMotion.nodePlace, productMotion.easeOutCurve)
-    return { opacity: progress, scale: productMotion.nodeScale + (1 - productMotion.nodeScale) * progress }
+    const placement = this.placements.get(nodeId)
+    const progress = placement === undefined ? 1 : productMotionProgress((this.paintTime - placement.started) / productMotion.nodePlace, productMotion.easeOutCurve)
+    return { opacity: progress, scale: placement?.fromWire ? 1 : productMotion.nodeScale + (1 - productMotion.nodeScale) * progress }
   }
 
   rowPresentationForPaint(nodeId: string, row: LayoutRow): { opacity: number; scale: number; clip?: { y: number; height: number } } {
@@ -1201,6 +1208,13 @@ export class CanvasRenderer {
   }
 
   private overlay: OverlayState = {}
+
+  /** Hold the wire and optional outlined preview until the placement's edit reaches the scene. */
+  setPlacementWire(nodeId: string, wire: GhostLink | { readonly linkId: string } | undefined, ghost?: PlacementGhost): void {
+    if (wire === undefined) this.placementWires.delete(nodeId)
+    else this.placementWires.set(nodeId, { wire, ...(ghost === undefined ? {} : { ghost }) })
+    this.invalidate()
+  }
 
   getOverlay(): OverlayState {
     return this.overlay
@@ -1696,6 +1710,18 @@ export class CanvasRenderer {
     const width = row.width ?? node.layout.width - row.inset * 2
     if (this.lensCapabilities.widgetRowAffordance?.(node, row) === undefined) return width
     return Math.max(0, widgetRowAffordanceRect(width, this.tokens.rowHeight).x - CONTROLLER_CHIP_TEXT_GAP)
+  }
+
+  /** Hidden steppers leave the whole automatic readout available for inspection. */
+  widgetRowStepperZone(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>, driven?: { readonly value?: Json }): number {
+    const display = this.widgetPaintState(node, row, driven)
+    if (display.companion !== undefined || row.automatic === undefined) return this.tokens.rowGeometry.stepperZone
+    const ctx = this.canvas.getContext('2d')!
+    ctx.save()
+    ctx.font = `${this.tokens.fontSize}px ${this.tokens.fontFamily}`
+    const layout = automaticNumberLayout(row, display.value, this.widgetContentWidth(node, row), this.tokens, ctx)
+    ctx.restore()
+    return layout?.stepperZone ?? this.tokens.rowGeometry.stepperZone
   }
 
   /** The value and wire state shared by field painting and label-mark hit testing. */
@@ -2509,30 +2535,36 @@ export class CanvasRenderer {
     // field shows that value arriving rather than its own dormant one.
     const panelFieldValues = new Map<string, Json>()
     const panel = this.scene.boundaryNodes.find((bnode) => bnode.side === 'inputs' && bnode.fields !== undefined)
-    const sentValue = (from: SceneLinkEnd): Json | undefined => {
+    const sentValue = (from: SceneLinkEnd, to: Extract<SceneLinkEnd, { kind: 'port' }>, fields: Readonly<Record<string, string>> | undefined): Json | undefined => {
       if (panel === undefined || from.kind !== 'boundary' || from.side !== 'inputs') return undefined
-      const key = panel.fields!.heads[from.item]
+      const key = fields === undefined ? panel.fields!.heads[from.item] : fields[`${to.node}\u0000${to.port}`]
       const row = panel.layout.rows.find((candidate) => candidate.kind === 'widget' && candidate.valueKey === key)
       // A dropdown that leads options stays the inner node's editor of the
       // occurrence's choice, as a selector row bound to the boundary does.
       if (row?.kind !== 'widget' || row.selector !== undefined) return undefined
       const wired = panel.fields!.wired
       return Object.hasOwn(wired, row.valueKey) ? wired[row.valueKey]!.value
-        : panel.fields!.node.values[row.valueKey] ?? effectiveWidgetDefault(row.spec)
+        : panel.fields!.node.values[row.valueKey] ?? row.automatic?.value ?? effectiveWidgetDefault(row.spec)
     }
     // Inner inputs each sent value reaches, directly or through reroutes.
     const viaReroute = new Set<string>()
-    let pending = this.scene.links.flatMap((link) => {
-      const value = sentValue(link.from)
-      return value === undefined ? [] : [{ value, to: link.to }]
-    })
+    let pending = this.scene.links.flatMap((link) => link.from.kind === 'boundary' && link.from.side === 'inputs'
+      ? [{ from: link.from, to: link.to, fields: link.boundaryFields }] : [])
     while (pending.length > 0) {
       const next: typeof pending = []
-      for (const { value, to } of pending) {
-        if (to.kind === 'port') panelFieldValues.set(`${to.node}\u0000${to.port}`, value)
+      for (const { from, to, fields } of pending) {
+        if (to.kind === 'port') {
+          const targets = fields === undefined ? [to] : Object.keys(fields)
+            .filter((key) => key === `${to.node}\u0000${to.port}` || key.startsWith(`${to.node}\u0000${to.port}.`))
+            .map((key) => ({ ...to, port: key.slice(to.node.length + 1) }))
+          for (const target of targets) {
+            const value = sentValue(from, target, fields)
+            if (value !== undefined) panelFieldValues.set(`${target.node}\u0000${target.port}`, value)
+          }
+        }
         else if (to.kind === 'reroute' && !viaReroute.has(to.reroute)) {
           viaReroute.add(to.reroute)
-          for (const link of this.scene.links) if (link.from.kind === 'reroute' && link.from.reroute === to.reroute) next.push({ value, to: link.to })
+          for (const link of this.scene.links) if (link.from.kind === 'reroute' && link.from.reroute === to.reroute) next.push({ from, to: link.to, fields })
         }
       }
       pending = next
@@ -2543,8 +2575,8 @@ export class CanvasRenderer {
   private updatePresentation(): void {
     this.paintTime = performance.now()
     this.foldPaint.clear()
-    for (const [id, started] of this.placements) {
-      if (this.paintTime - started >= productMotion.nodePlace) this.placements.delete(id)
+    for (const [id, placement] of this.placements) {
+      if (this.paintTime - placement.started >= productMotion.nodePlace) this.placements.delete(id)
     }
     for (const [id, started] of this.wirePlacements) {
       if (this.paintTime - started >= productMotion.wireDelay + productMotion.wireDraw) this.wirePlacements.delete(id)
@@ -2672,7 +2704,7 @@ export class CanvasRenderer {
     // between them. Overlay transitions also invalidate cached empty tiles.
     const skipEmpty = scale <= cache.detailMaxScale && this.getDetailLevel() !== 'overview' &&
       this.scene.groups.length === 0 && this.scene.reroutes.length === 0 && this.scene.netStubs.length === 0 && this.scene.boundaryNodes.length === 0 &&
-      !overlay.selection?.size && !overlay.ghostLink && !overlay.ghostLinks && !overlay.hoveredLine &&
+      !this.placementWires.size && !overlay.selection?.size && !overlay.ghostLink && !overlay.ghostLinks && !overlay.hoveredLine &&
       !overlay.marquee && !overlay.groupResizeGhost && !overlay.placementGhost
     const pixelX = Math.round(x * densityX)
     const pixelY = Math.round(y * densityY)
@@ -3206,6 +3238,13 @@ export class CanvasRenderer {
       ctx.restore()
     }
 
+    for (const { wire } of this.placementWires.values()) {
+      if ('linkId' in wire) continue
+      ctx.save()
+      this.drawLink(ctx, wire.x1, wire.y1, wire.x2, wire.y2, wire.typeName)
+      ctx.restore()
+    }
+
     this.drawLineList(ctx)
 
     if (this.overlay.ghostLinks) {
@@ -3245,8 +3284,9 @@ export class CanvasRenderer {
       }
     }
 
-    if (this.overlay.placementGhost) {
-      const g = this.overlay.placementGhost
+    const placementGhosts = [...this.placementWires.values()].flatMap(({ ghost }) => ghost === undefined ? [] : [ghost])
+    if (this.overlay.placementGhost) placementGhosts.push(this.overlay.placementGhost)
+    for (const g of placementGhosts) {
       ctx.save()
       ctx.globalAlpha = canvasPaintTokens.overlay.placementOpacity
       ctx.fillStyle = this.tokens.colors.nodeBody
@@ -3597,6 +3637,8 @@ export class CanvasRenderer {
     const t = this.tokens
     const scale = this.viewport.scale
     ctx.save()
+    const selected = this.overlay.selection
+    if (selected?.size) ctx.globalAlpha *= [...selected].map((id) => this.nodePresentationForPaint(id).opacity).reduce((a, b) => Math.max(a, b))
     ctx.beginPath()
     const top = tl.rows[0]?.panel
     const bottom = tl.rows[1]?.panel
@@ -3654,7 +3696,7 @@ export class CanvasRenderer {
       const r = entry
       const active = r.button.active === true
       ctx.save()
-      if (r.button.disabled === true) ctx.globalAlpha = paint.disabledOpacity
+      if (r.button.disabled === true) ctx.globalAlpha *= paint.disabledOpacity
       ctx.beginPath()
       ctx.roundRect(r.x, r.y, r.size, r.size, paint.buttonRadius / scale)
       ctx.fillStyle = active ? t.colors.selection : t.colors.widgetBackground
@@ -3959,7 +4001,6 @@ export class CanvasRenderer {
   ): void {
     const t = this.tokens
     const l: NodeLayout = sceneNode.layout
-    const fold = this.foldPaint.get(sceneNode.id)
     const decoration = this.nodeDecorations[sceneNode.id]
     const nodeColor = decoration?.color ?? sceneNode.color
     const title = decoration?.status === undefined ? l.title : `${l.title} (${decoration.status})`
@@ -3974,6 +4015,7 @@ export class CanvasRenderer {
     const unrecognized = node.unrecognized === true || node.missingSchema === true
     const scale = this.viewport.scale
     const contentDetail = detailLevel !== 'overview'
+    const selectionStrokeWidth = screenAwareStroke(SELECTION_OUTLINE_STROKE_WIDTH, scale, canvasPaintTokens.toolbox.selectionMinScreenStroke)
     const pinRadius = detailRadius(t.pinRadius, scale, detailLevel)
 
     if (this.overlay.bodyDropNode === node.id) {
@@ -4173,6 +4215,37 @@ export class CanvasRenderer {
       )
     }
 
+    this.drawNodeContent(ctx, sceneNode, node, detailLevel, undefined, view)
+    // Whole constructs have no data socket, but a drawn binding still
+    // ends visibly at the node edge, like an ordinary promoted field.
+    for (const row of l.rows) {
+      const port = row.kind === 'section' && row.box === 'group' ? row.sectionId.slice('group:'.length)
+        : row.kind === 'widget' && row.lead === true ? row.inputId : undefined
+      if (port === undefined || !this.connectedInputPins.has(`${node.id}\u0000${port}`) ||
+        this.wirelessBoundaryInputPins.has(`${node.id}\u0000${port}`) ||
+        l.pins.some((pin) => pin.direction === 'in' && pin.widgetTap !== true && pin.portId === port)) continue
+      paintTypedPin(ctx, t, { kind: 'wildcard' }, node.x, node.y + row.y + row.height / 2, scale, false, 'in', detailRadius(t.pinRadius, scale, detailLevel))
+    }
+  }
+
+  /** Node rows share their painter with the entered subgraph's Inputs panel. */
+  private drawNodeContent(
+    ctx: CanvasRenderingContext2D,
+    sceneNode: SceneNode,
+    node: SceneNode,
+    detailLevel: CanvasDetailLevel,
+    panel?: SceneBoundaryNode,
+    view?: Readonly<{ y: number; h: number }>,
+  ): void {
+    const t = this.tokens
+    const l = node.layout
+    const fold = this.foldPaint.get(sceneNode.id)
+    const scale = this.viewport.scale
+    const contentDetail = detailLevel !== 'overview'
+    const pinRadius = detailRadius(t.pinRadius, scale, detailLevel)
+    const nodeColor = this.nodeDecorations[sceneNode.id]?.color ?? sceneNode.color
+    const progress = this.nodeStates[sceneNode.id]
+
     // Compact rows are content-tier detail; their pins paint independently.
     if (contentDetail) {
       if (fold !== undefined) {
@@ -4182,6 +4255,7 @@ export class CanvasRenderer {
         ctx.clip()
       }
       ctx.font = `${t.fontSize}px ${t.fontFamily}`
+      ctx.textBaseline = 'middle'
       const boxPaint = canvasPaintTokens.node.box
       const closedHeight = t.rowHeight - t.rowGeometry.fieldInsetY * 2
       const boxHovered = (id: string): boolean =>
@@ -4318,11 +4392,9 @@ export class CanvasRenderer {
         ctx.stroke()
       }
       /** A remove cross centered on `cy`, its right edge at `right`. */
-      const paintCross = (right: number, cy: number, disabled: boolean): void => {
+      const paintCross = (right: number, cy: number): void => {
         const cross = boxPaint.cross
         const cx = right - cross.size / 2
-        const alpha = ctx.globalAlpha
-        if (disabled) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
         ctx.strokeStyle = t.colors.boxCount
         ctx.lineWidth = cross.stroke
         ctx.beginPath()
@@ -4331,7 +4403,6 @@ export class CanvasRenderer {
         ctx.moveTo(cx + cross.size / 2, cy - cross.size / 2)
         ctx.lineTo(cx - cross.size / 2, cy + cross.size / 2)
         ctx.stroke()
-        ctx.globalAlpha = alpha
       }
       /** Six dots in two columns: a member's grip, centered on (`cx`, `cy`). */
       const paintGrip = (grip: MemberGrip, cx: number, cy: number): void => {
@@ -4369,7 +4440,7 @@ export class CanvasRenderer {
         const rowY = node.y + row.y
         // A field outside this tile cannot contribute pixels; its pins and
         // enclosing boxes still paint through their independent paths.
-        if (cullFields && row.kind === 'widget' &&
+        if (cullFields && view !== undefined && row.kind === 'widget' &&
             (rowY + row.height + rowPad < view.y || rowY - rowPad > view.y + view.h)) continue
         const clip = fold?.rowClip.get(row)
         if (clip !== undefined) {
@@ -4386,7 +4457,7 @@ export class CanvasRenderer {
         if (skippedRows) ctx.globalAlpha *= canvasPaintTokens.node.skippedRowOpacity
         ctx.globalAlpha *= fold?.rowOpacity.get(row) ?? 1
         if ((row.kind === 'widget' || row.kind === 'ports' || row.kind === 'button') && row.crossInset !== undefined && row.remove !== undefined) {
-          paintCross(node.x + l.width - row.crossInset, rowY + t.rowHeight / 2, row.remove.disabledReason !== undefined)
+          paintCross(node.x + l.width - row.crossInset, rowY + t.rowHeight / 2)
         }
         if ((row.kind === 'widget' || row.kind === 'ports') && row.reorder !== undefined) {
           paintGrip(row.reorder, node.x + row.reorder.gripX, rowY + t.rowHeight / 2)
@@ -4452,6 +4523,11 @@ export class CanvasRenderer {
             textRight -= boxPaint.dotRadius * 2 + boxPaint.dotGap
           }
           const textX = arrowX + boxPaint.arrow.halfWidth + boxPaint.labelGap
+          if (row.subgraphMark !== undefined) {
+            const rect = sectionSubgraphMarkRect(row, l.width, t, (text) => ctx.measureText(text).width)
+            paintToolboxIcon(ctx, 'subgraph', node.x + rect.x, node.y + rect.y, rect.size, t.colors.subgraphMark)
+            textRight = Math.min(textRight, node.x + rect.x - canvasPaintTokens.widget.subgraphMark.gap)
+          }
           ctx.fillStyle = textColor
           ctx.textAlign = 'left'
           paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, textRight - textX)), textX, cy, t.fontSize)
@@ -4466,7 +4542,7 @@ export class CanvasRenderer {
           // the cross as far from the outline as a one-row member's does.
           const textX = left + boxPaint.stroke + boxPaint.labelGap + boxPaint.gripWidth + boxPaint.labelGap
           if (row.reorder !== undefined) paintGrip(row.reorder, node.x + row.reorder.gripX, cy)
-          if (row.crossInset !== undefined && row.remove !== undefined) paintCross(node.x + l.width - row.crossInset, cy, row.remove.disabledReason !== undefined)
+          if (row.crossInset !== undefined && row.remove !== undefined) paintCross(node.x + l.width - row.crossInset, cy)
           ctx.fillStyle = t.colors.label
           ctx.textAlign = 'left'
           paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, right - boxPaint.cross.reserve - textX)), textX, cy, t.fontSize)
@@ -4484,8 +4560,12 @@ export class CanvasRenderer {
           ctx.textAlign = 'left'
           const unit = row.lookup === undefined ? row.height : row.height / noteLookupRows(row.lookup)
           ctx.fillText(fitText(ctx, row.text.replace(/[\r\n]+/g, ' '), Math.max(0, room)), textX, rowY + unit / 2)
-          if (row.lookup !== undefined) this.paintNoteLookup(ctx, row.lookup, textX, rowY + unit, unit, room,
-            this.overlay.hoveredButton?.nodeId === node.id && this.overlay.hoveredButton.key === `lookup:${row.noteId}`)
+          if (row.lookup !== undefined) {
+            const retry = noteLookupRetryRect(row, l.width)
+            this.paintNoteLookup(ctx, row.lookup, textX, rowY + unit, unit, room,
+              this.overlay.hoveredButton?.nodeId === node.id && this.overlay.hoveredButton.key === `lookup:${row.noteId}`,
+              retry === undefined ? undefined : { x: node.x + retry.x, y: node.y + retry.y + retry.height / 2 })
+          }
         } else if (row.kind === 'button') {
           {
             const paint = this.buttonPaint[sceneNode.id]?.[row.buttonId]
@@ -4556,7 +4636,7 @@ export class CanvasRenderer {
             ctx.globalAlpha = rowAlpha
           }
         } else if (row.kind === 'widget') {
-          this.drawFieldRow(ctx, sceneNode, node, row)
+          this.drawFieldRow(ctx, sceneNode, node, row, panel?.fields?.wired[row.valueKey])
         }
         if (clip !== undefined) ctx.restore()
       }
@@ -4568,6 +4648,8 @@ export class CanvasRenderer {
       }
       if (fold !== undefined) ctx.restore()
     }
+
+    if (panel !== undefined) return
 
     const preview = this.previews[node.id]
     const outputText = this.outputTexts[node.id]
@@ -5055,7 +5137,7 @@ export class CanvasRenderer {
       if (row.inactive) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
     }
     const companionAlpha = ctx.globalAlpha
-    if (connected && !row.disabled) ctx.globalAlpha *= canvasPaintTokens.widget.connectedOpacity
+    if ((connected || row.boundaryOwned) && !row.disabled) ctx.globalAlpha *= canvasPaintTokens.widget.connectedOpacity
     const hovered = !row.readOnly && !row.disabled && row.viewId !== 'core.compositor' &&
       this.overlay.hoveredWidget?.nodeId === sceneNode.id &&
       this.overlay.hoveredWidget.valueKey === row.valueKey
@@ -5166,18 +5248,16 @@ export class CanvasRenderer {
       const chip = controllerChipRect(widgetWidth, t.rowHeight, t.rowGeometry)
       const x = node.x + row.inset + chip.x
       const y = rowY + chip.y
-      const chipAlpha = ctx.globalAlpha
-      if (connected) ctx.globalAlpha = chipAlpha * canvasPaintTokens.widget.connectedControllerOpacity
       ctx.fillStyle = t.colors.widgetRaised
       ctx.fillRect(x, y, chip.width, chip.height)
       ctx.strokeStyle = t.colors.selection
       ctx.strokeRect(x, y, chip.width, chip.height)
       const icon = chip.width * canvasPaintTokens.controller.chipIconRatio
       paintSeedControllerIcon(ctx, row.controllerMode, x + (chip.width - icon) / 2, y + (chip.height - icon) / 2, icon, t.colors.label, isComboWidgetInput({ widget: row.spec }))
-      ctx.globalAlpha = chipAlpha
     }
     const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
-    if (numeric && row.derivedValue === undefined && !row.ghost && !row.readOnly && !row.disabled) {
+    if (numeric && row.derivedValue === undefined && !row.ghost && !row.readOnly && !row.disabled
+      && this.widgetRowStepperZone(sceneNode, row, driven) > 0) {
       // Edge glyphs reserve only the small bump zones; the broad center
       // remains the familiar editor activation target.
       const cy = rowY + t.rowHeight / 2 + (t.crispEdges ? canvasPaintTokens.widget.pixelCenter : 0)
@@ -5456,11 +5536,10 @@ export class CanvasRenderer {
    * edge and `rowY` the space's top, in world coordinates.
    */
   /**
-   * A lookup note's state line, one row under its text: the shared spinner
-   * while loading (drawn still) or an info mark, and its words, dimmed; then
-   * Try again on the row below when the call can be asked again.
+   * A lookup note's state line and its retry action. Stale answers warn at
+   * full strength; other informational states keep their quiet appearance.
    */
-  private paintNoteLookup(ctx: CanvasRenderingContext2D, line: NoteLookupLine, x: number, top: number, unit: number, room: number, hovered: boolean): void {
+  private paintNoteLookup(ctx: CanvasRenderingContext2D, line: NoteLookupLine, x: number, top: number, unit: number, room: number, hovered: boolean, retry?: { x: number; y: number }): void {
     const t = this.tokens
     const alpha = ctx.globalAlpha
     const paint = canvasPaintTokens.node.lookupNote
@@ -5477,33 +5556,37 @@ export class CanvasRenderer {
       ctx.arc(x + r, cy, r, -Math.PI / 2, 0)
       ctx.stroke()
     } else {
-      ctx.strokeStyle = t.colors.label
+      ctx.strokeStyle = line.tone === 'warning' ? t.colors.warningMark : t.colors.label
       ctx.beginPath()
       ctx.arc(x + r, cy, r, 0, Math.PI * 2)
       ctx.stroke()
-      ctx.fillStyle = t.colors.label
+      ctx.fillStyle = line.tone === 'warning' ? t.colors.warningMark : t.colors.label
       ctx.textAlign = 'center'
       const font = ctx.font
       ctx.font = `${Math.round(r * paint.glyphScale)}px ${t.fontFamily}`
-      ctx.fillText('i', x + r, cy + paint.glyphNudge)
+      ctx.fillText(line.tone === 'warning' ? '!' : 'i', x + r, cy + paint.glyphNudge)
       ctx.font = font
     }
     const gap = r * 2 + paint.textGap
-    ctx.globalAlpha = alpha * GHOST_ALPHA
-    ctx.fillStyle = t.colors.label
+    ctx.globalAlpha = line.tone === 'warning' ? alpha : alpha * GHOST_ALPHA
+    ctx.fillStyle = line.tone === 'warning' ? t.colors.value : t.colors.label
     ctx.textAlign = 'left'
     ctx.fillText(fitText(ctx, line.text, Math.max(0, room - gap)), x + gap, cy)
     ctx.globalAlpha = alpha
-    if (line.retry === undefined) return
-    const label = translate('canvas.lookup.tryAgain')
-    const ry = cy + unit
-    if (hovered) {
-      ctx.fillStyle = t.colors.buttonHover
-      const inset = paint.hoverInset
-      ctx.fillRect(x - inset, ry - unit / 2 + inset, ctx.measureText(label).width + inset * 2, unit - inset * 2)
-    }
-    ctx.fillStyle = t.colors.rowLink
-    ctx.fillText(fitText(ctx, label, room), x, ry)
+    if (retry === undefined) return
+    const label = fitText(ctx, translate('canvas.lookup.tryAgain'), room - (retry.x - x))
+    const ry = retry.y
+    ctx.fillStyle = hovered ? t.colors.value : t.colors.label
+    ctx.fillText(label, retry.x, ry)
+    ctx.save()
+    ctx.strokeStyle = t.colors.valueMark
+    ctx.lineWidth = paint.retryUnderline.stroke
+    ctx.setLineDash([...paint.retryUnderline.dash])
+    ctx.beginPath()
+    ctx.moveTo(retry.x, ry + paint.retryUnderline.offset)
+    ctx.lineTo(retry.x + ctx.measureText(label).width, ry + paint.retryUnderline.offset)
+    ctx.stroke()
+    ctx.restore()
   }
 
   private paintEditorSpace(
@@ -5612,19 +5695,9 @@ export class CanvasRenderer {
       // node outside. Ghost rows (the trailing "expose..." affordance)
       // render dimmed.
       const face = boundaryFieldNode(bnode)
+      if (face !== undefined) this.drawNodeContent(ctx, face, { ...face, x, y }, detailLevel, bnode)
       this.problemMarkAlpha = ctx.globalAlpha
       for (const row of l.rows) {
-        if (row.kind === 'widget' && face !== undefined) {
-          this.drawFieldRow(ctx, face, { ...face, x, y }, row,
-            bnode.fields!.wired[row.valueKey])
-          ctx.font = `${t.fontSize}px ${t.fontFamily}`
-          ctx.textBaseline = 'middle'
-          continue
-        }
-        if (row.kind === 'editorSpace') {
-          this.paintEditorSpace(ctx, x, y + row.y, row, l.width)
-          continue
-        }
         if (row.kind !== 'ports') continue
         const rowY = y + row.y
         const slot = row.input ?? row.output
@@ -5635,6 +5708,7 @@ export class CanvasRenderer {
           ctx.lineWidth = screenAwareStroke(paint.focusStroke, scale, paint.focusStroke)
           ctx.stroke()
         }
+        if (face !== undefined) continue
         const dim = slot?.ghost === true
         if (dim) ctx.globalAlpha = GHOST_ALPHA
         if (row.input) {

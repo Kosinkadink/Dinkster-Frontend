@@ -1,10 +1,11 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
-import { ChevronRight } from 'lucide-solid'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { RuntimeSettingsError } from '@dinkster/client'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
 import { ProductButton, ProductByteSizeInput, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductIcon, ProductPanelMessage, ProductResourceUsage, ProductTextButton, type ProductResourceSample, type ProductResourceSegment } from '@dinkster/ui'
 import { MemoryStatusController } from './memory-status.js'
+import { graphicsCardName } from './graphics-card-name.js'
 import { ProductSlider } from './ProductSlider.js'
 import { useSignal } from './solid-adapter.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
@@ -168,7 +169,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         <Show when={status() && stale()}><ProductPanelMessage tone="warning" message={message('resources.stale')} /></Show>
         <For each={cards()}>{(device, index) => {
           const row = () => status()!.memoryGovernor![device]!
-          const name = () => row().measured?.gpuName ?? device
+          const name = () => graphicsCardName(row().measured?.gpuName ?? device)
           return <section class="dinkster-resource-card" aria-label={name()}>
             <header class="dinkster-resource-card-heading"><strong>{name()}<Show when={cards().length > 1}><span class="dinkster-metadata"> {message('resources.cardPosition', { number: index() + 1, count: cards().length })}</span></Show></strong><Show when={cardUsed(row()) !== undefined}>{usedOfTotal(cardUsed(row())!, row().measured!.totalBytes)}</Show></header>
             <Show when={row().measured}>{(measured) => <ProductResourceUsage label={message('resources.cardMemory', { name: name() })} total={measured().totalBytes} segments={segments(device)} samples={history()[device] ?? []} now={clock()} {...(limit(device) === undefined ? {} : { limit: limit(device)! })} format={formatByteSize} historyLabel={message('resources.history')} limitLabel={message('resources.limit')} compact={cards().length > 1} />}</Show>
@@ -182,7 +183,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               <div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div>
               <For each={models(device).map((model) => model.key)}>{(key) => {
                 const model = () => models(device).find((entry) => entry.key === key)!
-                return <div class="dinkster-resource-model"><span title={model().item.displayName}>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton intent="remove" fill="quiet" data-resource-release disabled={pending() || stale()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={() => {
+                return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton intent="remove" fill="quiet" data-resource-release disabled={pending() || stale()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={() => {
                   const selected = model()
                   void act(() => connection().unloadMemory(device, selected.consumer, selected.item.itemId))
                 }}>{message('resources.unload')}</ProductButton>}><span>{message('resources.inUse')}</span></Show></span></div>
@@ -202,7 +203,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
             <For each={cards()}>{(device) => {
               const row = () => status()!.memoryGovernor![device]!
               return <div class="dinkster-stack">
-                <Show when={cards().length > 1}><strong>{row().measured?.gpuName ?? device}</strong></Show>
+                <Show when={cards().length > 1}><strong>{graphicsCardName(row().measured?.gpuName ?? device)}</strong></Show>
                 <ProductFacts label={message('resources.cardDetails', { device })} items={[
                   ...(row().peakUsedBytes === undefined || row().peakUsedBytes === null ? [] : [{ label: message('resources.peak'), value: <span class="dinkster-resource-peak"><ProductButton fill="quiet" disabled={stale() || pending()} onClick={() => void act(() => connection().resetMemoryPeak(device))}>{message('resources.reset')}</ProductButton>{formatByteSize(row().peakUsedBytes!)}</span> }]),
                   ...(row().measured === null ? [] : [{ label: message('resources.freeOnCard'), value: formatByteSize(row().measured!.driverFreeBytes ?? row().measured!.freeBytes) }]),
@@ -224,7 +225,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         <Show when={granted('memory-budgets') || granted('memory-headroom') || granted('aimdo-policy')}>
           <ProductDisclosure title={message('resources.limits')}>
             <Show when={granted('aimdo-policy')}><RuntimeSettingsPanel connection={connection()} backendLabel={props.backend.label} categories={['aimdo-policy']} alwaysOpen /></Show>
-            <Show when={granted('memory-budgets')}><For each={cards()}>{(device) => <div class="dinkster-resource-limit-control"><span>{cards().length > 1 ? message('resources.cardLimit', { name: status()!.memoryGovernor![device]!.measured?.gpuName ?? device }) : message('resources.memoryLimit')}</span><ProductSlider ariaLabel={message('resources.cardLimit', { name: device })} min={0} max={status()!.memoryGovernor![device]!.measured!.totalBytes} step={64 * 1024 ** 2} value={budgetValue(device)} disabled={pending() || stale()} onInput={(value) => setBudgetDraft((current) => ({ ...current, [device]: value }))} onCommit={(value) => void update('memory-budgets', { ...settings()!.settings['memory-budgets']!.value as Record<string, unknown>, [device]: value })} /><span>{budgetDraft()[device] === undefined && limit(device) === undefined ? message('resources.automatic') : formatByteSize(budgetValue(device))}</span></div>}</For></Show>
+            <Show when={granted('memory-budgets')}><For each={cards()}>{(device) => <div class="dinkster-resource-limit-control"><span>{cards().length > 1 ? message('resources.cardLimit', { name: graphicsCardName(status()!.memoryGovernor![device]!.measured?.gpuName ?? device) }) : message('resources.memoryLimit')}</span><ProductSlider ariaLabel={message('resources.cardLimit', { name: device })} min={0} max={status()!.memoryGovernor![device]!.measured!.totalBytes} step={64 * 1024 ** 2} value={budgetValue(device)} disabled={pending() || stale()} onInput={(value) => setBudgetDraft((current) => ({ ...current, [device]: value }))} onCommit={(value) => void update('memory-budgets', { ...settings()!.settings['memory-budgets']!.value as Record<string, unknown>, [device]: value })} /><span>{budgetDraft()[device] === undefined && limit(device) === undefined ? message('resources.automatic') : formatByteSize(budgetValue(device))}</span></div>}</For></Show>
             <Show when={granted('memory-budgets') && otherBudgets().length > 0}>
               <div class="dinkster-stack">
                 <strong>{message('resources.otherLimits')}</strong>

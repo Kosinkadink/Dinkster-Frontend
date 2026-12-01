@@ -285,6 +285,316 @@ catalogTest('secret rows save and remove through the selected connection without
   expect(writes).toEqual(['save', 'remove', 'save', 'save', 'save'])
 })
 
+async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
+  const machines = [
+    { name: 'local', status: 'connected', machineId: 'local', trusted: true, canChangeTrust: false },
+    { name: 'Studio', status: 'connected', machineId: null, trusted: false, canChangeTrust: false },
+    { name: 'RipperPC', status: 'connected', machineId: 'machine-ripper-7f3a', trusted: false, canChangeTrust: offersTrust },
+  ]
+  const trustWrites: unknown[] = []
+  const jobs: unknown[] = []
+  await page.addInitScript(() => localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'dark' } })))
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'machine-trust-fixture', schemaWire: 2 }, nodes: {
+      PublishImage: { schemaVersion: 2, nodeType: 'PublishImage', displayName: 'Publish image', category: 'test', outputNode: true,
+        body: [{ kind: 'input', id: 'credential', label: 'Image host', type: { kind: 'concrete', types: ['STRING'] },
+          pin: false, secret: true, default: 'image-host' }] },
+    },
+  } }))
+  await page.route('/api/projects/default', (route) => route.fulfill({ json: { project: {
+    id: 'default', name: 'Default', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
+    environment: null, accountProject: null,
+  } } }))
+  await page.route('/api/projects/default/needs', (route) => route.fulfill({ json: { packs: [], installed: [], extra: [], unknown: [] } }))
+  await page.route('/api/account', (route) => route.fulfill({ json: {
+    available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: true,
+    profile: null, signIn: { state: 'idle' }, principalRevision: 'account-a',
+  } }))
+  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
+  await page.route('/api/secrets', (route) => route.fulfill({ json: { names: ['image-host'], canManageDeployment: false } }))
+  await page.route('/api/secrets/image-host', (route) => route.fulfill({ json: {
+    name: 'image-host', set: true, source: 'account', fallback: false, canManageDeployment: false,
+  } }))
+  await page.route('/api/jobs', (route) => {
+    jobs.push(route.request().postDataJSON())
+    const ripper = machines.find((machine) => machine.name === 'RipperPC')!
+    return ripper.trusted ? route.fulfill({ status: 202, json: { jobRef: 'job-trusted' } }) : route.fulfill({ status: 409, json: {
+      error: 'secrets-not-ready', problems: [{
+        code: 'machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+        machine: 'RipperPC', ...(offersTrust ? { action: 'Trust this machine' } : {}), nodeId: 'upload', inputId: 'credential',
+      }],
+    } })
+  })
+  await page.route('/api/machines', (route) => route.fulfill({ json: { machines } }))
+  await page.route('/api/machines/*/trust', (route) => {
+    const body = route.request().postDataJSON() as { machineId: string; trusted: boolean }
+    expect(new URL(route.request().url()).pathname).toBe('/api/machines/RipperPC/trust')
+    trustWrites.push(body)
+    const machine = machines.find((entry) => entry.machineId === body.machineId)
+    if (machine === undefined || trustWrites.length === 1) {
+      // The machine under this name was replaced after the list was read.
+      machines.find((entry) => entry.name === 'RipperPC')!.machineId = 'machine-ripper-8b21'
+      return route.fulfill({ status: 409, json: { error: 'The machine changed. Refresh before changing trust' } })
+    }
+    machine.trusted = body.trusted
+    return route.fulfill({ json: machine })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.backends.get()[0]!.connection.accountStatus()
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'untrusted-machine', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Publish', nextOrdinal: 2,
+        nodes: { upload: { id: 'upload', type: 'PublishImage', values: { credential: 'image-host' } } },
+        links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: { upload: { position: { x: 120, y: 120 }, size: { width: 420, height: 0 } } } } } },
+    }, 'Publish image')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'upload'))
+  await page.getByRole('tab', { name: /^Problems/ }).click()
+  const panel = page.getByTestId('problems-panel')
+  await expect(panel.getByTestId('problem-box-line')).toHaveCount(0)
+  await page.getByTestId('queue-button').click()
+  await expect(page.locator('.dinkster-toast-message[data-kind="error"]')).toContainText('Run refused')
+  const refusal = panel.getByTestId('problem-box-line').filter({ hasText: 'RipperPC is not trusted to use the secret "image-host".' })
+  await expect(refusal).toContainText('Image host')
+  await refusal.locator('.problem-box-text').click()
+  const box = page.getByTestId('problem-box')
+  await expect(box).toContainText('Image host: RipperPC is not trusted to use the secret "image-host".')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['upload'] ?? {})).toEqual({ credential: 'error' })
+  return { panel, box, refusal, trustWrites, jobs }
+}
+
+catalogTest('a secret refused on an untrusted machine offers Trust this machine until the person trusts it', async ({ page }, testInfo) => {
+  const { panel, box, refusal, trustWrites, jobs } = await openUntrustedSecretRun(page, true)
+  await expect(box.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
+  await expect(refusal.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
+  // Beside a wrapped sentence the action would read as part of it, so it takes
+  // its own line at the right; a quoted name moves to the next line whole.
+  await expect(box.locator('.problem-box-quoted')).toHaveText('"image-host".')
+  await expect.poll(() => box.evaluate((element) => {
+    const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()
+    const message = element.querySelector('.problem-box-message')!
+    const text = rect('.problem-box-text')
+    const action = rect('.problem-box-actions')
+    const line = rect('[data-testid="problem-box-line"]')
+    return {
+      messageWraps: message.getClientRects().length > 1,
+      quotedOnOneLine: rect('.problem-box-quoted').height <= parseFloat(getComputedStyle(message).lineHeight) + 0.5,
+      actionBelow: action.y >= text.y + text.height - 1,
+      actionAtRight: line.right - action.right < 12,
+    }
+  })).toEqual({ messageWraps: true, quotedOnOneLine: true, actionBelow: true, actionAtRight: true })
+  await page.screenshot({ path: testInfo.outputPath('untrusted-machine-node.png'), animations: 'disabled' })
+  await box.screenshot({ path: testInfo.outputPath('untrusted-machine-node-box.png'), animations: 'disabled' })
+  await panel.screenshot({ path: testInfo.outputPath('untrusted-machine-problems.png'), animations: 'disabled' })
+  const settings = page.getByTestId('machine-trust-settings')
+  const control = settings.getByRole('switch', { name: 'Trust RipperPC', exact: true })
+  await refusal.getByRole('button', { name: 'Trust this machine', exact: true }).click()
+  await expect(control).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+  await refusal.locator('.problem-box-text').click()
+  await box.getByRole('button', { name: 'Trust this machine', exact: true }).click()
+  await expect(control).toBeFocused()
+  await expect(control).toHaveAttribute('aria-checked', 'false')
+  await expect(settings.locator('[data-machine="local"]')).toContainText('This machine')
+  await expect(settings.locator('[data-machine="local"]')).toContainText('Trusted')
+  await expect(settings.locator('[data-machine="Studio"]')).toContainText('Cannot be trusted')
+  await expect(settings.getByRole('switch')).toHaveCount(1)
+  expect(trustWrites).toEqual([])
+  await page.screenshot({ path: testInfo.outputPath('untrusted-machine-settings.png'), animations: 'disabled' })
+  await page.keyboard.press('Space')
+  const changedLine = settings.locator('[data-machine="RipperPC"] .dinkster-field-error')
+  await expect(changedLine).toHaveText('RipperPC changed while this page was open. Trust was not changed.')
+  await expect(changedLine.locator('svg')).toHaveCount(1)
+  await expect(control).toHaveAttribute('aria-checked', 'false')
+  await expect(refusal).toHaveCount(1)
+  await expect(control).toBeFocused()
+  await page.screenshot({ path: testInfo.outputPath('untrusted-machine-changed.png'), animations: 'disabled' })
+  await page.keyboard.press('Space')
+  await expect(control).toHaveAttribute('aria-checked', 'true')
+  expect(trustWrites).toEqual([{ machineId: 'machine-ripper-7f3a', trusted: true }, { machineId: 'machine-ripper-8b21', trusted: true }])
+  await expect(changedLine).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(settings).toHaveCount(0)
+  await expect(refusal).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['upload'] ?? {})).toEqual({})
+  await page.getByTestId('queue-button').click()
+  await expect.poll(() => jobs.length).toBe(2)
+  await expect.poll(() => page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return app.executionsForTab(app.activeTab()!).length
+  })).toBe(1)
+  await expect(refusal).toHaveCount(0)
+})
+
+catalogTest('a secret refused on a machine the person may not trust shows the refusal without an action', async ({ page }, testInfo) => {
+  const { box, refusal } = await openUntrustedSecretRun(page, false)
+  await expect(box.getByRole('button')).toHaveCount(0)
+  await expect(refusal.getByRole('button', { name: 'Trust this machine', exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('untrusted-machine-no-action.png'), animations: 'disabled' })
+})
+
+catalogTest('a machine signed in to the person\'s account stops being trusted only after a confirmed press', async ({ page }, testInfo) => {
+  let signedIn = true
+  const machines = [
+    { name: 'local', status: 'connected', machineId: 'local', trusted: true, trustSource: 'local', canChangeTrust: false, canStopTrust: false },
+    { name: 'RipperPC', status: 'connected', machineId: 'machine-ripper-7f3a', trusted: true, trustSource: 'marked', canChangeTrust: true, canStopTrust: false },
+    { name: 'TravelLaptop', status: 'connected', machineId: 'machine-laptop-41c9', trusted: true, trustSource: 'account', canChangeTrust: false, canStopTrust: true },
+    { name: 'OfficePC', status: 'disconnected', machineId: 'machine-office-93d0', trusted: true, trustSource: 'marked', canChangeTrust: true, canStopTrust: false },
+    { name: 'OldLaptop', status: 'disconnected', machineId: null, trusted: false, trustSource: null, canChangeTrust: false, canStopTrust: false },
+    { name: 'dinkster-cloud', status: 'connected', machineId: 'service-cloud-02', trusted: true, trustSource: 'service', canChangeTrust: false, canStopTrust: false },
+    { name: 'Studio', status: 'connected', machineId: null, trusted: false, trustSource: null, canChangeTrust: false, canStopTrust: false },
+  ]
+  const stopWrites: unknown[] = []
+  const trustWrites: unknown[] = []
+  await page.addInitScript(() => localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'dark' } })))
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'machine-stop-trust-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.route('/api/account', (route) => route.fulfill({ json: {
+    available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn,
+    profile: null, signIn: { state: 'idle' },
+    machinesUrl: 'https://account.example.test/account/security#signed-in-computers',
+  } }))
+  await page.route('/api/machines', (route) => route.fulfill({ json: { machines } }))
+  await page.route('/api/machines/*/trust', (route) => {
+    expect(route.request().method()).toBe('PUT')
+    expect(new URL(route.request().url()).pathname).toBe('/api/machines/OfficePC/trust')
+    trustWrites.push(route.request().postDataJSON())
+    // The engine answers an unmarked machine that is not connected as one without an identity.
+    const office = machines.find((machine) => machine.name === 'OfficePC')!
+    Object.assign(office, { machineId: null, trusted: false, trustSource: null, canChangeTrust: false })
+    return route.fulfill({ json: office })
+  })
+  await page.route('/api/machines/*/stop-trust', (route) => {
+    expect(route.request().method()).toBe('POST')
+    expect(new URL(route.request().url()).pathname).toBe('/api/machines/TravelLaptop/stop-trust')
+    stopWrites.push(route.request().postDataJSON())
+    if (stopWrites.length === 1) return route.fulfill({ status: 503, json: { error: 'Cannot reach your account. Try again' } })
+    if (stopWrites.length === 2) return route.fulfill({ status: 500, json: { error: 'revocation failed: upstream 502' } })
+    // The engine answers a stopped machine as one the person may mark again.
+    Object.assign(machines[2]!, { trusted: false, trustSource: null, canChangeTrust: true, canStopTrust: false })
+    return route.fulfill({ json: machines[2] })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.getByTestId('settings-button').click()
+  await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Machines', exact: true }).click()
+  const settings = page.getByTestId('machine-trust-settings')
+  const laptop = settings.locator('[data-machine="TravelLaptop"]')
+  const stopButton = laptop.getByRole('button', { name: 'Stop trusting', exact: true })
+  const rowStop = laptop.locator('.dinkster-setting-row').getByRole('button', { name: 'Stop trusting', exact: true })
+  const confirmation = laptop.locator('.dinkster-confirmation')
+  const accountLink = settings.getByRole('link', { name: 'Computers signed in to your account', exact: true })
+  await expect(accountLink).toHaveAttribute('href', 'https://account.example.test/account/security#signed-in-computers')
+  await expect(accountLink).toHaveAttribute('target', '_blank')
+  await expect(accountLink).toHaveAttribute('rel', 'noopener noreferrer')
+  await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
+  for (const width of [1280, 360, 390, 430, 640, 641]) {
+    await page.setViewportSize({ width, height: width > 640 ? 900 : 844 })
+    await page.screenshot({ path: testInfo.outputPath(`account-computers-${width}.png`), animations: 'disabled' })
+  }
+  for (const width of [390, 430]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect.poll(() => settings.evaluate((element) => {
+      const row = (name: string) => element.querySelector(`[data-machine="${name}"]`)!
+      const right = row('TravelLaptop').querySelector('button')!.getBoundingClientRect().right
+      const textRect = (name: string) => {
+        const range = document.createRange()
+        range.selectNodeContents(row(name).querySelector('output')!)
+        return range.getBoundingClientRect()
+      }
+      const studio = row('Studio')
+      const details = studio.querySelector('.dinkster-setting-copy')!.getBoundingClientRect()
+      const insecure = studio.querySelector('output')!.getBoundingClientRect()
+      return {
+        statesAtRight: ['local', 'TravelLaptop', 'dinkster-cloud'].every((name) => Math.abs(textRect(name).right - right) < 1),
+        switchesAtRight: ['RipperPC', 'OfficePC'].every((name) => Math.abs(row(name).querySelector('[role="switch"]')!.getBoundingClientRect().right - right) < 1),
+        insecureBelow: insecure.top >= details.bottom,
+        insecureFullWidth: Math.abs(insecure.left - details.left) < 1 && Math.abs(insecure.right - right) < 1,
+        insecureLeftAligned: Math.abs(textRect('Studio').left - details.left) < 1,
+      }
+    })).toEqual({ statesAtRight: true, switchesAtRight: true, insecureBelow: true, insecureFullWidth: true, insecureLeftAligned: true })
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })).toBeVisible()
+  await expect(settings.locator('.dinkster-settings-note').first()).toHaveText('A node that uses a secret runs only on a trusted machine.')
+  await expect(settings.locator('[data-machine="local"] output')).toHaveText('Trusted')
+  await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
+  await expect(settings.locator('[data-machine="dinkster-cloud"] output')).toHaveText('Trusted, Dinkster service')
+  const offline = settings.locator('[data-machine="OldLaptop"]')
+  await expect(offline).toContainText('Not connected')
+  await expect(offline.locator('.dinkster-setting-control')).toHaveText('')
+  await expect(offline.locator('output, [role="switch"], button')).toHaveCount(0)
+  const studio = settings.locator('[data-machine="Studio"]')
+  await expect(studio.locator('output')).toHaveText('Cannot be trusted: it is not connected securely.')
+  await expect(studio.getByRole('button')).toHaveCount(0)
+  await expect(settings.getByRole('button', { name: 'Stop trusting', exact: true })).toHaveCount(1)
+  await expect(stopButton).toHaveAttribute('data-role', 'remove')
+  const office = settings.locator('[data-machine="OfficePC"]')
+  const officeSwitch = office.getByRole('switch', { name: 'Trust OfficePC', exact: true })
+  await expect(office).toContainText('Not connected')
+  await expect(officeSwitch).toHaveAttribute('aria-checked', 'true')
+  await expect(settings.getByRole('switch')).toHaveCount(2)
+  await expect(settings.getByRole('switch', { name: 'Trust RipperPC', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await settings.screenshot({ path: testInfo.outputPath('stop-trust-list.png'), animations: 'disabled' })
+  await officeSwitch.click()
+  await expect(officeSwitch).toHaveCount(0)
+  await expect(office.locator('.dinkster-setting-control')).toHaveText('')
+  await expect(office.locator('output, button, .dinkster-confirmation')).toHaveCount(0)
+  await expect(office).toContainText('Not connected')
+  expect(trustWrites).toEqual([{ machineId: 'machine-office-93d0', trusted: false }])
+  await settings.screenshot({ path: testInfo.outputPath('stop-trust-office-off.png'), animations: 'disabled' })
+  await laptop.screenshot({ path: testInfo.outputPath('stop-trust-signed-in-row.png'), animations: 'disabled' })
+  await studio.screenshot({ path: testInfo.outputPath('stop-trust-not-secure-row.png'), animations: 'disabled' })
+
+  await stopButton.click()
+  await expect(confirmation.getByRole('heading')).toHaveCount(0)
+  await expect(confirmation).toHaveText(/^TravelLaptop will be signed out of your account\./)
+  await expect(confirmation.getByRole('button')).toHaveText(['Cancel', 'Stop trusting'])
+  await expect(rowStop).toHaveCount(0)
+  await expect(laptop.getByText('Stop trusting', { exact: true })).toHaveCount(1)
+  await settings.screenshot({ path: testInfo.outputPath('stop-trust-confirmation.png'), animations: 'disabled' })
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(confirmation).toHaveCount(0)
+  await expect(stopButton).toBeVisible()
+  expect(stopWrites).toEqual([])
+
+  await stopButton.click()
+  await confirmation.getByRole('button', { name: 'Stop trusting', exact: true }).click()
+  await expect(confirmation).toContainText('Could not reach your account. TravelLaptop is still trusted.')
+  await expect(confirmation).not.toContainText('Try again')
+  await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
+  await settings.screenshot({ path: testInfo.outputPath('stop-trust-unreachable.png'), animations: 'disabled' })
+
+  await confirmation.getByRole('button', { name: 'Stop trusting', exact: true }).click()
+  await expect(confirmation).toContainText('Could not stop trusting TravelLaptop.')
+  await expect(confirmation).not.toContainText('upstream')
+  await expect(confirmation).not.toContainText('Could not reach your account')
+
+  await confirmation.getByRole('button', { name: 'Stop trusting', exact: true }).click()
+  await expect(confirmation).toHaveCount(0)
+  await expect(laptop.getByRole('switch', { name: 'Trust TravelLaptop', exact: true })).toHaveAttribute('aria-checked', 'false')
+  await expect(laptop.getByRole('button', { name: 'Stop trusting', exact: true })).toHaveCount(0)
+  expect(stopWrites).toEqual(Array(3).fill({ machineId: 'machine-laptop-41c9' }))
+  await settings.screenshot({ path: testInfo.outputPath('stop-trust-stopped.png'), animations: 'disabled' })
+  signedIn = false
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await page.getByTestId('settings-button').click()
+  await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Machines', exact: true }).click()
+  await expect(settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })).toBeVisible()
+  await expect(accountLink).toHaveCount(0)
+})
+
 catalogTest('optional numeric bounds preserve zero, clear independently and show only genuine defaults', async ({ page }, testInfo) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'optional-number', schemaWire: 2 },
@@ -308,7 +618,7 @@ catalogTest('optional numeric bounds preserve zero, clear independently and show
   const field = page.locator('.widget-in-row-field input')
   await expect(field).toHaveValue('')
   const side = page.locator('.dinkster-canvas-field-side')
-  await expect.soft(side).not.toContainText('default')
+  await expect.soft(side).not.toContainText('Default')
   await page.screenshot({ path: testInfo.outputPath('bound-without-default.png') })
   await field.fill('0')
   await field.press('Enter')
@@ -331,7 +641,7 @@ catalogTest('optional numeric bounds preserve zero, clear independently and show
     await expect(field).toHaveCount(1)
   }
   await open('maximum')
-  await expect.soft(side).not.toContainText('default')
+  await expect.soft(side).not.toContainText('Default')
   await field.fill('10')
   await field.press('Enter')
   await expect(field).toHaveCount(0)
@@ -354,7 +664,7 @@ catalogTest('optional numeric bounds preserve zero, clear independently and show
   for (const [key, value] of [['step', '1'], ['default', '0']] as const) {
     await open(key)
     await expect(field).toHaveValue(value)
-    await expect(side).toContainText('default')
+    await expect(side).toContainText('Default')
     await field.press('Escape')
   }
 })

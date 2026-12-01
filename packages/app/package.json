@@ -5,11 +5,11 @@
   "type": "module",
   "description": "Dinkster shell (M0): SolidJS validation spike - tabs, queue rail, canvas host, live backend loop.",
   "scripts": {
-    "dev": "pnpm --filter @dinkster/ui build && vite",
-    "build": "pnpm -w check:raw-controls && node ../../scripts/check-uuid-calls.mjs && node ../../scripts/check-canvas-literals.mjs && pnpm --filter @dinkster/ui build && vite build && node --import tsx ../../scripts/check-production-build.mjs",
+    "dev": "pnpm --filter @dinkster/ui build:assets && vite",
+    "build": "pnpm -w check:raw-controls && node ../../scripts/check-uuid-calls.mjs && node ../../scripts/check-canvas-literals.mjs && pnpm --filter @dinkster/ui build:assets && vite build && node --import tsx ../../scripts/check-production-build.mjs",
     "preview": "vite preview",
-    "test": "pnpm --filter @dinkster/ui build && vitest run && vitest run --config vitest.component.config.ts",
-    "test:watch": "pnpm --filter @dinkster/ui build && vitest",
+    "test": "pnpm --filter @dinkster/ui build:assets && vitest run && vitest run --config vitest.component.config.ts",
+    "test:watch": "pnpm --filter @dinkster/ui build:assets && vitest",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

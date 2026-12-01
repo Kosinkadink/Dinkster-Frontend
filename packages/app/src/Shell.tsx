@@ -23,6 +23,7 @@ import {
   openPath,
   readHomeStatus,
   readInstallationFrontends,
+  readProjectInstallation,
   urlForView,
   viewFromUrl,
   type HomeStatus,
@@ -57,7 +58,7 @@ export interface ShellNavigation {
   readonly opening: Accessor<ProjectOpening | undefined>
   /** The project the page shows selected: the open or opening one. */
   readonly selectedProjectId: Accessor<string | undefined>
-  /** Without an installation, the project opens on the installation that is open. */
+  /** Without an installation, read the project's saved installation from Home. */
   openProject(projectId: string, installation?: ShellInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
   cancelOpening(): void
@@ -350,9 +351,20 @@ export function Shell(props: {
 
   const open = async (projectId: string, installation?: ShellInstallation, projectName?: string): Promise<void> => {
     const run = ++attempt
-    const path = openPath(await factsFor((installation ?? openInstallation)?.root))
+    if (installation === undefined) {
+      try {
+        installation = await readProjectInstallation(projectId)
+      } catch (error) {
+        if (run !== attempt) return
+        push({ kind: 'projects', newProject: false })
+        setOpening({ projectId, line: message('shell.opening.here'), reason: detailOf(error), failed: message('shell.opening.unavailable') })
+        if (!pageShown() || !pageOpaque()) await fadePage(true)
+        return
+      }
+    }
+    const path = installation === undefined ? { kind: 'unavailable' as const } : openPath(await factsFor(installation.root))
     if (run !== attempt) return
-    const target = installation ?? openInstallation
+    const target = installation
     if (path.kind === 'own' && target !== undefined) return openElsewhere(projectId, { ...target, ...installation }, path.reason, run)
     if (path.kind === 'unavailable') {
       push({ kind: 'projects', newProject: false })
@@ -394,20 +406,38 @@ export function Shell(props: {
     }
   }
 
+  const resumeEditor = async (): Promise<void> => {
+    const current = view()
+    if (current.kind !== 'editor' || pageShown() || opening() || document.visibilityState === 'hidden') return
+    const run = attempt
+    try {
+      const installation = await readProjectInstallation(current.projectId)
+      if (run !== attempt || view() !== current) return
+      if (installation === undefined || !sameInstallation(openInstallation, installation)) {
+        void open(current.projectId, installation)
+      }
+    } catch {
+      if (run === attempt && view() === current) void open(current.projectId)
+    }
+  }
+
   onMount(() => {
     window.addEventListener('popstate', follow)
+    window.addEventListener('focus', resumeEditor)
+    document.addEventListener('visibilitychange', resumeEditor)
     // The page restored from the back-forward cache after leaving on the frame colour.
     const restored = (event: PageTransitionEvent) => {
       if (!event.persisted) return
-      attempt += 1
-      setOpening(undefined)
       void cover(false)
+      follow()
     }
     window.addEventListener('pageshow', restored)
     onCleanup(() => {
       attempt += 1
       pageFade += 1
       window.removeEventListener('popstate', follow)
+      window.removeEventListener('focus', resumeEditor)
+      document.removeEventListener('visibilitychange', resumeEditor)
       window.removeEventListener('pageshow', restored)
       disposeEditor?.()
     })

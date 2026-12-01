@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from '../../e2e/visual.js'
 import { chooseOption } from '../../e2e/choices.js'
 import axe from 'axe-core'
+import { build } from 'vite'
+import solid from 'vite-plugin-solid'
+import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 
 declare global {
   interface Window {
@@ -19,6 +23,105 @@ const expectNoAxeViolations = async (page: Page) => {
     ),
   ).toEqual([])
 }
+
+for (const control of [
+  { name: 'button', selector: '.dinkster-page .dinkster-button:visible', route: '#controls', key: 'Space' },
+  { name: 'switch', selector: '.dinkster-switch', route: '#settings-section', key: 'Space' },
+  { name: 'list row', selector: 'button.dinkster-row-main', route: '#lists', key: 'Space' },
+  { name: 'workflow tab', selector: '.tab-select[tabindex="0"]', route: '#page-tabs', key: 'Home' },
+  { name: 'section tab', selector: '.product-tab[tabindex="0"]', route: '#controls', key: 'Home' },
+  { name: 'editor resize line', selector: '.dinkster-canvas-editor-resize', route: '?page=in-node-editors#canvas', key: 'ArrowDown' },
+]) {
+  test(`the ${control.name} ring follows keyboard and pointer without losing focus`, async ({ page }) => {
+    await page.goto(`/${control.route}`)
+    if (control.name === 'section tab') {
+      const result = await build({
+        configFile: false,
+        plugins: [solid()],
+        build: { write: false, lib: {
+          entry: fileURLToPath(new URL('./fixtures/control-focus.tsx', import.meta.url)),
+          name: 'controlFocus', formats: ['iife'],
+        } },
+      })
+      const output = Array.isArray(result) ? result[0] : result
+      if (!output || !('output' in output)) throw new Error('Missing control focus bundle')
+      const script = output.output.find((item) => item.type === 'chunk')
+      if (!script) throw new Error('Missing control focus script')
+      await page.addStyleTag({ content: await readFile(new URL('../../app/src/styles/product-controls.css', import.meta.url), 'utf8') })
+      await page.addScriptTag({ content: script.code })
+      await page.evaluate(() => {
+        (window as typeof window & { controlFocus: { mount: () => void } }).controlFocus.mount()
+      })
+    }
+    const target = page.locator(control.selector).first()
+    await target.focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(target).toBeFocused()
+    await page.keyboard.press(control.key)
+    await expect(target).toHaveCSS('outline-style', 'solid')
+    await expect(target).toHaveCSS('outline-width', '1px')
+    const ringColor = await target.evaluate((element) => getComputedStyle(element).outlineColor)
+    await target.click()
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'none')
+    await page.keyboard.press(control.key)
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'solid')
+    await expect(target).toHaveCSS('outline-width', '1px')
+    await expect(target).toHaveCSS('outline-color', ringColor)
+    // A press outside the control also clears the ring without requiring blur.
+    await page.getByRole('heading').first().dispatchEvent('pointerdown')
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'none')
+    if (control.name === 'section tab') {
+      const curve = page.getByRole('application', { name: 'Curve' })
+      const border = curve.locator('.dinkster-canvas-curve-border')
+      await curve.focus()
+      await page.keyboard.press('ArrowRight')
+      await expect(border).toHaveCSS('stroke', 'rgb(164, 181, 183)')
+      await page.getByRole('heading').first().dispatchEvent('pointerdown')
+      await expect(curve).toBeFocused()
+      await expect(border).toHaveCSS('stroke', 'rgb(116, 136, 139)')
+      await page.keyboard.press('ArrowRight')
+      await expect(curve).toBeFocused()
+      await expect(border).toHaveCSS('stroke', 'rgb(164, 181, 183)')
+    }
+  })
+}
+
+test('resource history stays named for assistive technology without browser tooltip titles', async ({ page }) => {
+  await page.goto('/#resource-usage')
+  const card = page.getByRole('region', { name: 'Compact card memory', exact: true })
+  const history = card.getByRole('img', { name: /^Last 2 minutes/ })
+  await expect(history).toHaveAccessibleName(/8 GB.*14 GB.*12 GB/)
+  await history.hover()
+  await expect(history.locator('title')).toHaveCount(0)
+})
+
+test('tab and presence names show full-name help only when clipped', async ({ page }) => {
+  for (const [route, selector, name] of [
+    ['page-tabs', '.tab-select', 'Diner shot'],
+    ['board-presence', '.dinkster-board-presence-summary', 'Sam is inside'],
+  ] as const) {
+    await page.goto(`/#${route}`)
+    await page.clock.install()
+    const target = page.locator(selector).filter({ hasText: name }).first()
+    const label = route === 'page-tabs' ? target.locator('.tab-title') : target
+    await target.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    await page.mouse.move(0, 0)
+    await label.evaluate((element) => {
+      element.style.maxWidth = '24px'
+    })
+    await target.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveText(name)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+  }
+})
 
 test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
   await page.goto('/#controls')
@@ -176,6 +279,51 @@ test('stacked form values start on the same line in app and site densities', asy
       expect(origin.left).toBe(origins[0]!.left)
     }
   }
+})
+
+test('asset names keep both ends visible after the bundled font loads', async ({ page }) => {
+  let releaseFonts!: () => void
+  const fonts = new Promise<void>((resolve) => { releaseFonts = resolve })
+  await page.route('**/*.woff2', async (route) => { await fonts; await route.continue() })
+  try {
+    await page.setViewportSize({ width: 390, height: 900 })
+    await page.goto('/#controls', { waitUntil: 'domcontentloaded' })
+    const field = page.getByLabel('Long picture name', { exact: true })
+    await expect(field).toContainText('...')
+    expect(await page.evaluate(() => document.fonts.status)).toBe('loading')
+    releaseFonts()
+    await page.evaluate(() => document.fonts.ready)
+    await expect.poll(() => field.evaluate((element) => {
+      const text = element.querySelector('.dinkster-middle-text')!
+      const range = document.createRange()
+      range.selectNodeContents(text.firstElementChild!)
+      return range.getBoundingClientRect().width <= text.clientWidth
+    })).toBe(true)
+    await expect(field).toHaveText(/^A landscape .*\.\.\..*sunrise\.png$/)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await expect(field).toHaveText('A landscape overlooking the coast with mountains in the distance at sunrise.png')
+  } finally { releaseFonts() }
+})
+
+test('search clearing updates results and returns focus to the editable query', async ({ page }) => {
+  await page.goto('/#search-field')
+  const query = page.getByRole('searchbox', { name: 'Search pictures', exact: true })
+  const clear = page.getByRole('button', { name: 'Clear picture search', exact: true })
+  await expect(query).toHaveValue('Portrait')
+  await query.fill('Landscape')
+  await expect(page.getByText('Matching: Landscape', { exact: true })).toBeVisible()
+  await query.press('Tab')
+  await expect(clear).toBeFocused()
+  await clear.press('Enter')
+  await expect(query).toHaveValue('')
+  await expect(query).toBeFocused()
+  await expect(page.getByText('All pictures', { exact: true })).toBeVisible()
+  await expect(clear).toBeHidden()
+  await query.fill('A second search')
+  await clear.click()
+  await expect(query).toHaveValue('')
+  await expect(query).toBeFocused()
+  await expect(page.getByText('All pictures', { exact: true })).toBeVisible()
 })
 
 test('single-line fields match their density while site dialogs keep app field sizing', async ({ page }) => {
@@ -429,7 +577,10 @@ for (const width of [1280, 390]) {
       await page.goto(`/#${section}`)
       await page.evaluate(() => document.fonts.ready)
       await expect(page.getByRole('main')).toBeVisible()
-      if (section === 'confirmations') expect(await page.evaluate(() => window.scrollY)).toBe(0)
+      if (section === 'confirmations') {
+        expect(await page.evaluate(() => window.scrollY)).toBe(0)
+        await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
+      }
       if (section === 'lists') {
         const heading = page.getByRole('list', { name: 'Storage model folders', exact: true }).locator('.dinkster-row-heading')
         const name = await heading.locator('strong').boundingBox()
@@ -1322,6 +1473,24 @@ test('forms retain edits after refusal and disable save after undo and successfu
   await page.getByText('Show my email on my profile', { exact: true }).click()
   await expect(page.getByLabel('Show my email on my profile')).not.toBeChecked()
   await expect(save).toBeDisabled()
+
+  await page.goto('/#form-actions')
+  const accountName = page.getByRole('textbox', { name: 'Account name', exact: true })
+  const undo = page.getByRole('button', { name: 'Undo changes', exact: true })
+  await expect(save).toHaveCount(0)
+  await expect(undo).toHaveCount(0)
+  await accountName.fill('Morgan')
+  await expect(save).toBeEnabled()
+  await undo.click()
+  await expect(accountName).toHaveValue('Alex Morgan')
+  await expect(save).toHaveCount(0)
+  await accountName.fill('Saved name')
+  await save.click()
+  await expect(save).toHaveCount(0)
+  await accountName.fill('Other name')
+  await undo.click()
+  await expect(accountName).toHaveValue('Saved name')
+  await expect(undo).toHaveCount(0)
 })
 
 test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
@@ -1776,4 +1945,47 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   await expect(page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes')).toBeInViewport()
   await page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes').click()
   await expect(page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes')).toHaveAttribute('aria-checked', 'false')
+})
+
+test('product resize handles retain content, axes and CSS limits with pointer and keyboard', async ({ page }) => {
+  await page.goto('/#resize')
+  const notes = page.getByRole('textbox', { name: 'Notes', exact: true })
+  const vertical = page.getByRole('button', { name: 'Resize notes', exact: true })
+  await notes.fill('Keep this edited paragraph while resizing.')
+  const width = await notes.evaluate((element) => element.clientWidth)
+  await vertical.focus()
+  await page.keyboard.press('ArrowLeft')
+  expect(await notes.evaluate((element) => element.clientWidth)).toBe(width)
+  await page.keyboard.press('ArrowDown')
+  await expect(notes).toHaveCSS('height', '176px')
+  for (let index = 0; index < 10; index++) await page.keyboard.press('ArrowDown')
+  await expect(notes).toHaveCSS('height', '288px')
+  await page.keyboard.press('ArrowUp')
+  await expect(notes).toHaveCSS('height', '272px')
+  await expect(notes).toHaveValue('Keep this edited paragraph while resizing.')
+
+  const edge = (await vertical.boundingBox())!
+  await page.mouse.move(edge.x + 2, edge.y + edge.height / 2)
+  await expect(vertical).toHaveCSS('cursor', 'ns-resize')
+  await page.mouse.down()
+  await page.mouse.move(edge.x + 2, edge.y + edge.height / 2 - 32)
+  await page.mouse.up()
+  await expect(notes).toHaveCSS('height', '240px')
+  expect(await notes.evaluate((element) => element.clientWidth)).toBe(width)
+  await expect(notes).toHaveValue('Keep this edited paragraph while resizing.')
+
+  const handle = page.getByRole('button', { name: 'Resize panel', exact: true })
+  const panel = page.locator('[data-example="panel"]')
+  const box = (await handle.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2 + 38, box.y + box.height / 2 + 50)
+  await page.mouse.up()
+  await expect(panel).toHaveCSS('width', '358px')
+  await expect(panel).toHaveCSS('height', '210px')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowDown')
+  await expect(panel).toHaveCSS('width', '342px')
+  await expect(panel).toHaveCSS('height', '226px')
+  await expect(page.getByRole('button', { name: 'Resize unavailable panel' })).toHaveCount(0)
 })

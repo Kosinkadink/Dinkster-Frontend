@@ -9,13 +9,18 @@ import {
   type Accessor,
   type JSX,
 } from 'solid-js'
-import { ChevronRight, Menu, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Menu from 'lucide-solid/icons/menu'
 import components from '@dinkster/branding/components' with { type: 'json' }
 import symbolUrl from '../../../branding/svg/dinkster-symbol-color.svg?url'
 import wordmarkUrl from '../../../branding/svg/dinkster-wordmark-color-dark.svg?url'
 import lightWordmarkUrl from '../../../branding/svg/dinkster-wordmark-color-light.svg?url'
+import shellSymbol from '../../../branding/svg/dinkster-symbol-color.svg?raw'
+import shellWordmark from '../../../branding/svg/dinkster-wordmark-color-dark.svg?raw'
 import { ProductIcon } from './controls.js'
 import { useProductStrings } from './strings.js'
+import { useFieldFocus } from './field-focus.js'
 
 export function ProductBrandMark() {
   return <img class="dinkster-brand-mark" src={symbolUrl} alt="" />
@@ -356,8 +361,24 @@ export function ProductShell(props: {
   contentDensity?: 'app' | 'site' | undefined
   children: JSX.Element
 }) {
+  useFieldFocus()
   const strings = useProductStrings()
   const [open, setOpen] = createSignal(false)
+  const [paintReady, setPaintReady] = createSignal(false)
+  onMount(() => {
+    let disposed = false
+    const reveal = () => { if (!disposed) setPaintReady(true) }
+    const timeout = window.setTimeout(reveal, 200)
+    void Promise.all([
+      document.fonts.load('400 1em "Noto Sans"'),
+      document.fonts.load('700 1em "Noto Sans"'),
+      document.fonts.load('400 1em "Noto Sans Mono"'),
+    ]).then(reveal, reveal)
+    onCleanup(() => {
+      disposed = true
+      window.clearTimeout(timeout)
+    })
+  })
   const navigationId = createUniqueId()
   let navigationToggle!: HTMLButtonElement
   let sidebar!: HTMLElement
@@ -397,6 +418,7 @@ export function ProductShell(props: {
   return (
     <div
       class="dinkster-shell"
+      data-paint-ready={paintReady()}
       data-navigation={props.navigation.length > 0}
       onKeyDown={(event) => {
         // A dialog or menu that is handling Escape keeps it.
@@ -429,8 +451,8 @@ export function ProductShell(props: {
                 <ProductIcon icon={Menu} />
               </button>
             </Show>
-            <ProductBrandMark />
-            <ProductWordmark />
+            <span class="dinkster-brand-mark" aria-hidden="true" innerHTML={shellSymbol.replaceAll('id="', 'id="shell-symbol-').replaceAll('url(#', 'url(#shell-symbol-')} />
+            <span class="dinkster-wordmark" role="img" aria-label="Dinkster" innerHTML={shellWordmark.replaceAll('id="', 'id="shell-wordmark-').replaceAll('url(#', 'url(#shell-wordmark-')} />
             <strong class="dinkster-brand-title">{props.title}</strong>
           </div>
           {props.account}
@@ -524,13 +546,14 @@ export function ProductPage(props: {
 }
 
 export function ProductSection(props: {
+  id?: string
   title: string
   description?: string
   children: JSX.Element
 }) {
   const id = createUniqueId()
   return (
-    <section class="dinkster-stack" aria-labelledby={id}>
+    <section id={props.id} class="dinkster-stack" aria-labelledby={id}>
       <h2 id={id} class="dinkster-heading">
         {props.title}
       </h2>
@@ -571,6 +594,7 @@ export function ProductListRow(props: {
   testId?: string
   dataAttributes?: Readonly<Record<`data-${string}`, string | undefined>>
 }) {
+  useFieldFocus()
   const detailsId = createUniqueId()
   const expandable = () => props.expanded !== undefined
   const copy = () => <>

@@ -77,7 +77,7 @@ import { subgraphMarkRect } from './registry-painter.js'
 import { hitTestToolbox, insideToolbox, type ToolboxButtonRect } from './toolbox.js'
 import { hitTest, hitTestRerouteRevealZone, hoveredNodeAt, minimizeArrowRect, pinPosition, previewEdgeShown, PIN_HIT_RADIUS, type Hit, type HitOptions, type ResizeHandle } from './hit.js'
 import { canvasPaintTokens, IN_NODE_EDITORS, type DesignTokens } from './tokens.js'
-import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
+import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
 import { PointerTrace, type PointerTraceEntry, type PointerTraceReason } from './pointer-trace.js'
 import { touchNavViewport } from './touch-nav.js'
 import { wheelNavigationViewport, type WheelNavigationMode } from './zoom.js'
@@ -480,6 +480,8 @@ export interface InteractionHost {
     readonly materialize: readonly MaterializeStep[]
     readonly input: { readonly x: number; readonly y: number; readonly nodeTop: number; readonly nodeBottom: number }
   }): void
+  /** A fresh wire released on a pin whose type does not fit; no edit is made. */
+  onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr): void
   /** Double-click on an ordinary link; the host chooses reroute vs node splice. */
   onLinkDoubleClick?(context: LinkDoubleClickContext, screenX: number, screenY: number): void
   /**
@@ -3095,8 +3097,16 @@ export class InteractionController {
     const tokens = this.renderer.getDesignTokens()
     const display = this.renderer.widgetPaintState(hit.node, hit.row, hit.bnode?.fields?.wired[hit.row.valueKey])
     const arriving = display.companion !== undefined && !drawsPassedValueAsEditor(hit.row, display.companion, tokens)
-    const rect = subgraphMarkRect(hit.row, hit.width, tokens.rowHeight, tokens, arriving, isNumberRow(hit.row))
+    const rect = subgraphMarkRect(hit.row, hit.width, tokens.rowHeight, tokens, arriving, isNumberRow(hit.row),
+      this.renderer.widgetRowStepperZone(hit.node, hit.row, hit.bnode?.fields?.wired[hit.row.valueKey]))
     return hit.localX >= rect.x && hit.localX <= rect.x + rect.size && hit.localY >= rect.y && hit.localY <= rect.y + rect.size
+  }
+
+  private sectionMarkContains(hit: Extract<Hit, { kind: 'section' }>, wx: number, wy: number): boolean {
+    if (hit.row.subgraphMark === undefined) return false
+    const rect = sectionSubgraphMarkRect(hit.row, hit.node.layout.width, this.renderer.getDesignTokens(), (text) => this.renderer.measureWidgetText(text))
+    return wx >= hit.node.x + rect.x && wx <= hit.node.x + rect.x + rect.size &&
+      wy >= hit.node.y + rect.y && wy <= hit.node.y + rect.y + rect.size
   }
 
   /**
@@ -3253,6 +3263,7 @@ export class InteractionController {
       && this.controllerChipContains(hit)
     const wiredPanelMark = this.wiredPanelFieldAt(hit, w.x, w.y)
     const subgraphMark = hit?.kind === 'widget' && this.subgraphMarkContains(hit) ? hit.row.subgraphMark
+      : hit?.kind === 'section' && this.sectionMarkContains(hit, w.x, w.y) ? hit.row.subgraphMark
       : wiredPanelMark?.row.subgraphMark
     const note = !overview && hit?.kind === 'body' ? hit.node.layout.rows.find((row): row is Extract<LayoutRow, { kind: 'note' }> =>
       row.kind === 'note' && row.text !== '' &&
@@ -3670,6 +3681,7 @@ export class InteractionController {
             this.host.onSubgraphMarkActivate?.(g.hit.row.subgraphMark!.item)
             return
           }
+          if (g.hit.row.readOnly && g.hit.row.familyOwner !== undefined) return
           const bindingOk = (link: SceneLink) => g.hit.row.selector === undefined || link.boundary !== true
           const connected = Object.hasOwn(g.hit.bnode?.fields?.wired ?? {}, g.hit.row.valueKey) || scene.links.some(
             (link) => bindingOk(link) && link.to.kind === 'port' && link.to.node === g.hit.node.id && link.to.port === g.hit.row.inputId,
@@ -3692,8 +3704,8 @@ export class InteractionController {
             return
           }
           const numeric = isNumberRow(row)
-          const stepperZone = this.renderer.getDesignTokens().rowGeometry.stepperZone
-          const direction = g.hit.localX <= stepperZone
+          const stepperZone = this.renderer.widgetRowStepperZone(g.hit.node, row, g.hit.bnode?.fields?.wired[row.valueKey])
+          const direction = stepperZone === 0 ? 0 : g.hit.localX <= stepperZone
             ? -1
             : g.hit.localX >= g.hit.width - stepperZone ? 1 : 0
           if (numeric && row.derivedValue === undefined && !row.ghost && direction !== 0) {
@@ -3752,11 +3764,15 @@ export class InteractionController {
       case 'section':
         this.pushOverlay()
         if (!g.moved) {
+          if (this.sectionMarkContains(g.hit, w.x, w.y)) {
+            this.host.onSubgraphMarkActivate?.(g.hit.row.subgraphMark!.item)
+            return
+          }
           this.host.dispatch({
             command: 'view.setSectionCollapsed',
             params: {
               graphId: scene.graphId,
-              nodeId: g.hit.node.id,
+              ...(g.hit.bnode !== undefined ? { inputsPanel: true } : { nodeId: g.hit.node.id }),
               sectionId: g.hit.row.sectionId,
               collapsed: !g.hit.row.collapsed,
             },
@@ -3777,11 +3793,11 @@ export class InteractionController {
           this.host.dispatch({
             command: 'dynamic.moveMember',
             params: {
-              graphId: scene.graphId,
-              nodeId: g.hit.node.id,
-              construct: g.hit.grip.construct,
-              member: g.hit.grip.member,
-              index: g.index,
+              graphId: g.hit.grip.owner?.graphId ?? scene.graphId,
+              nodeId: g.hit.grip.owner?.nodeId ?? g.hit.node.id,
+              construct: g.hit.grip.owner?.construct ?? g.hit.grip.construct,
+              member: g.hit.grip.ownerMember ?? g.hit.grip.member,
+              index: Math.max(0, g.index - (g.hit.grip.ownerOffset ?? 0)),
             },
           })
         }
@@ -3795,8 +3811,8 @@ export class InteractionController {
           this.host.dispatch({
             command: 'dynamic.materialize',
             params: {
-              graphId: scene.graphId,
-              nodeId: g.hit.node.id,
+              graphId: g.hit.row.editOwner?.graphId ?? scene.graphId,
+              nodeId: g.hit.row.editOwner?.nodeId ?? g.hit.node.id,
               frames: g.hit.row.frames.map((f) => ({ ...f, members: [...f.members] })),
             },
           })
@@ -3808,7 +3824,7 @@ export class InteractionController {
         return
       case 'memberRemove':
         this.pushOverlay()
-        if (!g.moved && g.hit.remove.disabledReason === undefined) this.host.onMemberRemove?.(g.hit)
+        if (!g.moved) this.host.onMemberRemove?.(g.hit)
         return
       case 'node': {
         if (!g.moved) {
@@ -4535,6 +4551,19 @@ export class InteractionController {
       g.intoPort ??
       (g.intoReroute !== undefined ? { reroute: g.intoReroute } : undefined)
     if (!dropEnd) {
+      if (g.moved && hit.kind === 'pin' && hit.direction === g.seeking &&
+          hit.node.id !== (g.fromPort?.node ?? g.intoPort?.node ?? g.fromTap?.node)) {
+        const from = g.seeking === 'in' ? g.anchorType : hit.type
+        const to = g.seeking === 'in' ? hit.type : g.anchorType
+        const into = g.intoPort
+        const fixedInput = into === undefined ? undefined : scene.nodes
+          .find((node) => node.id === into.node)?.layout.pins
+          .find((pin) => pin.direction === 'in' && pin.portId === into.port)
+        const input = admittedInputType(to, (g.seeking === 'in' ? hit.pin : fixedInput)?.acceptsList === true, cardinalityOf(from))
+        if (!linkTypesCompatible(scene, from, input)) {
+          this.host.onLinkDropTypeMismatch?.(from, input)
+        }
+      }
       const boundarySide = hit.kind === 'boundary-pin' ? hit.bnode.side : this.boundaryOfBodyHit(hit)?.side
       const unsupportedBoundarySource: BoundaryExposureSource | undefined =
         g.fromTap !== undefined && boundarySide === 'inputs'
@@ -5286,7 +5315,7 @@ export class InteractionController {
     hit: Hit | undefined,
     titleControl: { readonly minimize?: string; readonly badge?: { readonly nodeId: string; readonly badgeId: string } } = {},
   ): void {
-    if (this.host.frozen?.()) hit = undefined
+    if (this.host.frozen?.() && hit?.kind !== 'button' && hit?.kind !== 'growth') hit = undefined
     const pin = hit?.kind === 'pin' || hit?.kind === 'widgetTap' ? hit : undefined
     const widget = hit?.kind === 'widget' ? hit : undefined
     const boxNode = hit?.kind === 'section' ? hit.node.id : undefined

@@ -35,7 +35,8 @@ const widgetRows = (page: Page, nodeId: string) =>
 async function widgetPoint(page: Page, nodeId: string, valueKey: string): Promise<{ x: number; y: number }> {
   return page.evaluate(({ nodeId, valueKey }) => {
     const r = window.__dinksterTest!.renderer!
-    const node = r.getScene().nodes.find((n) => n.id === nodeId)!
+    const node = nodeId === 'inputs' ? r.getScene().boundaryNodes.find((n) => n.side === 'inputs')!
+      : r.getScene().nodes.find((n) => n.id === nodeId)!
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === valueKey)!
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = r.getViewport()
@@ -86,6 +87,7 @@ test.beforeEach(async ({ page }) => {
       {
         type: 'Mode', displayName: 'Mode', category: 'test', source: 'v3', isOutputNode: true,
         body: [
+          { kind: 'input', id: 'title', type: STRING, optional: false, widget: { widgetType: 'STRING', options: {}, default: 'Title' } },
           {
             kind: 'choice', id: 'mode', displayName: 'Mode', required: true, shared: [],
             options: [
@@ -93,6 +95,7 @@ test.beforeEach(async ({ page }) => {
               { key: 'text', rows: [{ kind: 'input', id: 'words', type: STRING, optional: false, widget: { widgetType: 'STRING', options: {}, default: '' } }] },
             ],
           },
+          { kind: 'input', id: 'tail', type: STRING, optional: false, widget: { widgetType: 'STRING', options: {}, default: 'Tail' } },
           { kind: 'output', id: 'out', type: IMAGE },
         ],
       },
@@ -189,13 +192,33 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   ])
   // The outer pick reaches the inner choice.
   await expect.poll(() => widgetRows(page, 'm')).toEqual([
+    { key: 'title', label: expect.any(String), value: 'Title' },
     { key: 'mode', label: expect.any(String), value: 'text' },
     { key: 'mode.words', label: expect.any(String), value: 'portrait' },
+    { key: 'tail', label: expect.any(String), value: 'Tail' },
   ])
   await shot(page, 'entered')
 
-  // Picking inside writes the subgraph node's pick, never the definition's.
-  const leader = await widgetPoint(page, 'm', 'mode')
+  const title = await widgetPoint(page, 'm', 'title')
+  await page.mouse.click(title.x, title.y)
+  const text = page.locator('.widget-in-row-field input')
+  await expect(text).toHaveValue('Title')
+  await text.press('Tab')
+  // Forwarded rows remain keyboard stops for inspecting their read-only state.
+  await expect(text).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toContainText('Read-only')
+  await page.keyboard.press('Tab')
+  await expect(text).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toContainText('Read-only')
+  await page.keyboard.press('Tab')
+  await expect(text).toHaveValue('Tail')
+  await text.press('Escape')
+
+  // The effective inner choice is read-only. Its Inputs face owns edits.
+  const innerLeader = await widgetPoint(page, 'm', 'mode')
+  await page.mouse.click(innerLeader.x, innerLeader.y)
+  await expect(page.getByRole('option', { name: 'image', exact: true })).toHaveCount(0)
+  const leader = await widgetPoint(page, 'inputs', 'look')
   await page.mouse.click(leader.x, leader.y)
   const option = page.getByRole('option', { name: 'image', exact: true })
   await expect(option).toBeVisible()
@@ -203,13 +226,15 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['i0']!.dynamic?.['look']?.selected).toBe('image')
   expect((await activeDoc(page)).graphs['sub']!.nodes['m']!.dynamic?.['mode']?.selected).toBe('image')
   await expect.poll(() => widgetRows(page, 'm')).toEqual([
+    { key: 'title', label: expect.any(String), value: 'Title' },
     { key: 'mode', label: expect.any(String), value: 'image' },
     { key: 'mode.strength', label: expect.any(String), value: 0.3 },
+    { key: 'tail', label: expect.any(String), value: 'Tail' },
   ])
   // A field the subgraph node does not store yet is still its own: the edit
   // lands outside, and the definition keeps nothing.
   await page.getByTestId('graph-canvas').focus()
-  const strength = await widgetPoint(page, 'm', 'mode.strength')
+  const strength = await widgetPoint(page, 'inputs', 'look.strength')
   await page.mouse.click(strength.x, strength.y)
   const editor = page.getByTestId('widget-editor').locator('input')
   await expect(editor).toBeVisible()
@@ -244,6 +269,7 @@ test('the subgraph node shows the whole group and choice; entering shows definit
   await expect(page.locator('[data-item-id="core.boundary.showWhole.mode"]')).toHaveCount(0)
   await page.keyboard.press('Escape')
 
+  await expect(page.getByTestId('graph-canvas')).toBeFocused()
   await page.keyboard.press('Control+z')
   await expect.poll(async () => (await activeDoc(page)).graphs['sub']!.boundary).toEqual(before)
 })
@@ -293,4 +319,86 @@ test('a subgraph node does not offer to clear a variant its definition picks ins
   // Where the definition picks nothing, clearing gives none, as on a plain node.
   await expect(await clearOn('b')).toHaveAttribute('aria-disabled', 'false')
   await page.keyboard.press('Escape')
+})
+
+test('entered whole-group file imports reserve space only for their own alias', async ({ page }) => {
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [], importMount: 'uploads' } }))
+  let refuse!: () => void
+  const response = new Promise<void>((resolve) => { refuse = resolve })
+  await page.route('**/api/assets/media?*', async (route) => {
+    await response
+    await route.fulfill({ status: 400, json: { error: 'unsupported-media', message: 'Unsupported image' } })
+  })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'FileGroup', displayName: 'File group', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{
+        kind: 'group', id: 'files', displayName: 'Files',
+        value: { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: true,
+          widget: { widgetType: 'ASSET', options: { accept: ['image/png'] }, default: null } },
+        keys: { kind: 'numbered', prefix: 'f', start: 0, pad: 0 }, grows: 'link', minMembers: 0, maxMembers: 4,
+      }],
+    }] as never)
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'lineage-file-import-alias', root: 'g0',
+      graphs: {
+        g0: { id: 'g0', name: 'root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 100,
+          nodes: { i0: { id: 'i0', type: '#sub', values: {}, dynamic: { outer: { members: ['f0'] }, files: { members: ['f0'] } } } } },
+        sub: { id: 'sub', name: 'Files', links: {}, nets: {}, reroutes: {}, nextOrdinal: 100,
+          nodes: {
+            first: { id: 'first', type: 'FileGroup', values: {} },
+            second: { id: 'second', type: 'FileGroup', values: {} },
+          },
+          boundary: { body: [
+            { kind: 'input', id: 'outer', binds: { kind: 'construct', node: 'first', port: 'files' } },
+            { kind: 'input', id: 'files', binds: { kind: 'construct', node: 'second', port: 'files' } },
+          ] },
+        },
+      },
+      view: { graphs: {
+        g0: { nodes: { i0: { position: { x: 200, y: 160 } } } },
+        sub: { nodes: { first: { position: { x: 430, y: 140 } }, second: { position: { x: 720, y: 140 } } } },
+      } },
+    } as never, 'FileImports')
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.lineage)).toBe('lineage-file-import-alias')
+  await identityViewport(page)
+  const mark = await subgraphMarkPoint(page, 'i0')
+  await page.mouse.dblclick(mark.x, mark.y)
+  await identityViewport(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.85 }))
+  const point = await widgetPoint(page, 'inputs', 'outer.f0')
+  await page.mouse.click(point.x, point.y)
+  const quickList = page.locator('[data-editor-surface="asset-quick-list"]')
+  await expect(quickList.getByRole('textbox')).toBeVisible()
+  const before = await activeDoc(page)
+  await quickList.locator('input[type="file"]').setInputFiles({
+    name: 'boundary.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'),
+  })
+  const status = page.getByTestId('asset-field-import-status')
+  await expect(status).toHaveCount(1)
+  await expect(status).toBeVisible()
+  const statusRows = () => page.evaluate(() => {
+    const panel = window.__dinksterTest!.renderer!.getScene().boundaryNodes.find((node) => node.side === 'inputs')!
+    const rows = panel.layout.rows as readonly { kind: string; valueKey?: string; height: number }[]
+    return rows.flatMap((row) => row.kind === 'fieldStatus' ? [{ key: row.valueKey, height: row.height }] : [])
+  })
+  await expect.poll(statusRows).toEqual([{ key: 'outer.f0', height: expect.any(Number) }])
+  const pendingHeight = (await statusRows())[0]!.height
+  if (proofDir) await page.screenshot({ path: join(proofDir, 'file-import-pending.png') })
+  refuse()
+  await expect(status).toHaveAttribute('data-phase', 'refused')
+  await expect.poll(async () => (await statusRows()).map((row) => row.key)).toEqual(['outer.f0'])
+  expect((await statusRows())[0]!.height).toBeLessThan(pendingHeight)
+  expect(await activeDoc(page)).toEqual(before)
+  if (proofDir) await page.screenshot({ path: join(proofDir, 'file-import-refused.png') })
+  await status.getByRole('button', { name: 'Details', exact: true }).click()
+  const details = page.getByRole('dialog', { name: 'File not added', exact: true })
+  await expect(details).toBeVisible()
+  await expect(details).toContainText('Unsupported image')
+  if (proofDir) await page.screenshot({ path: join(proofDir, 'file-import-details.png') })
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
 })

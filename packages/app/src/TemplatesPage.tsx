@@ -338,6 +338,7 @@ export function TemplatesPage(props: {
       group={group()}
       onGroup={setGroup}
       searchLabel={message('templatesPage.search')}
+      clearSearchLabel={message('common.clearSearch')}
       search={search()}
       onSearch={(value) => {
         if (value.trim() !== '' && search().trim() === '') setGroup('all')

@@ -11,17 +11,15 @@ import {
   untrack,
   type JSX,
 } from 'solid-js'
-import {
-  Check,
-  ChevronDown,
-  ExternalLink,
-  FolderOpen,
-  LayoutGrid,
-  LogOut,
-  Plus,
-  User,
-  type LucideIcon,
-} from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import LayoutGrid from 'lucide-solid/icons/layout-grid'
+import LogOut from 'lucide-solid/icons/log-out'
+import Plus from 'lucide-solid/icons/plus'
+import User from 'lucide-solid/icons/user'
 import { Dynamic } from 'solid-js/web'
 import { ProductIcon, ProductTextButton, ProductTextInput, type ProductRole } from './controls.js'
 import { useProductStrings } from './strings.js'
@@ -102,6 +100,8 @@ function Menu(props: {
   fitTo?: (() => HTMLElement | undefined) | undefined
   busy?: boolean
   title?: string | undefined
+  heading?: string | undefined
+  ref?: ((control: { open: () => void }) => void) | undefined
   attention?: ProductAttention | undefined
   filter?: { label: string; placeholder?: string } | undefined
   onTrigger?: (() => void) | undefined
@@ -240,6 +240,7 @@ function Menu(props: {
       focusInitialItem(last)
     })
   }
+  props.ref?.({ open: () => show() })
   const showContext = (x: number, y: number, host: Element) => {
     contextHost = host
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
@@ -434,6 +435,9 @@ function Menu(props: {
               </div>
             )}
           </Show>
+          <Show when={props.heading}>
+            {(heading) => <div class="dinkster-menu-note" role="presentation">{heading()}</div>}
+          </Show>
           <Show when={props.identity}>
             {(identity) => (
               <div
@@ -567,7 +571,7 @@ function Menu(props: {
 
 export function ProductContextMenu(props: {
   label: string
-  items: readonly (ProductMenuItem | 'separator')[]
+  items: readonly MenuEntry[]
   onActivate?: (() => void) | undefined
   children: JSX.Element
 }) {
@@ -581,7 +585,9 @@ export function ProductMenu(props: {
   labelContent?: JSX.Element
   triggerName?: string
   title?: string
-  items: readonly (ProductMenuItem | 'separator')[]
+  items: readonly MenuEntry[]
+  heading?: string | undefined
+  ref?: ((control: { open: () => void }) => void) | undefined
   identity?: MenuIdentity
   icon?: LucideIcon
   iconOnly?: boolean
@@ -616,6 +622,8 @@ export function ProductMenu(props: {
       fitTo={props.fitTo}
       attention={props.attention}
       title={props.title}
+      heading={props.heading}
+      ref={props.ref}
       filter={props.filter}
     >
       <Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>

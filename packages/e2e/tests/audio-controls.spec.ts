@@ -79,7 +79,7 @@ test('recorded audio downloads only on click in Canvas and App View', async ({ p
     expect(requests).toBe(appView ? 1 : 0)
     if (!appView) {
       await link.click()
-      await expect(page.getByRole('alert')).toHaveText('Download failed: Recorded output request failed (404)')
+      await expect(page.getByRole('alert')).toHaveText('The download could not be completed.')
       await page.locator('.node-media-overlay').screenshot({ path: info.outputPath('audio-download-refusal.png') })
       refuse = false
     }
@@ -116,9 +116,6 @@ test('waveform, window scrub, batch, local loop/gain and App playback', async ({
   const position = transport.getByRole('slider', { name: 'Audio position', exact: true })
   await expect(position).toBeVisible()
   await expect(position).toHaveCount(1)
-  await expect(transport).toContainText('Channels: 6')
-  await expect(transport).toContainText('Layout: 5.1')
-  await expect(transport).toContainText('Sample rate (Hz): 48000')
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
   const bounds = (await position.boundingBox())!
   await page.mouse.click(bounds.x + bounds.width * 0.25, bounds.y + bounds.height / 2)
@@ -140,11 +137,12 @@ test('waveform, window scrub, batch, local loop/gain and App playback', async ({
   await transport.getByRole('button', { name: 'Play audio' }).click()
   await expect(transport.getByRole('button', { name: 'Pause audio' })).toBeVisible()
   await transport.getByRole('button', { name: 'Pause audio' }).click()
-  await transport.getByRole('checkbox', { name: 'Loop' }).check()
-  await transport.getByRole('slider', { name: 'Audio gain', exact: true }).press('Home')
+  await transport.getByRole('button', { name: 'Loop', exact: true }).click()
+  await expect(transport.getByRole('button', { name: 'Loop', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await transport.getByRole('slider', { name: 'Preview volume', exact: true }).press('Home')
   expect(await transport.locator('audio').evaluate((el) => (el as HTMLAudioElement).volume)).toBe(0)
   await transport.getByRole('button', { name: 'Next audio batch' }).click()
-  await expect(transport).toContainText('Batch 2/3')
+  await expect(transport).toContainText('2 of 3')
   await expect.poll(() => requests.some((url) => url.searchParams.get('batch') === '1')).toBe(true)
   expect(requests.every((url) => !url.searchParams.has('element'))).toBe(true)
   await expect(transport).not.toContainText('Waveform: sampled peaks (not exhaustive)')
@@ -219,7 +217,7 @@ for (const denied of [true, false]) test(`recording asset flow, permission denie
     expect(uploads).toBe(0)
   } else {
     await expect(recorder).toContainText('Recording microphone')
-    await expect(recorder.getByTestId('audio-recorded-bytes')).toHaveText(/Recorded [1-9][0-9]* bytes/)
+    await expect(recorder.getByTestId('audio-recorded-bytes')).toHaveText(/^Recorded [1-9][0-9]*(?:\.[0-9]+)? (?:B|KB|MB)$/)
     await recorder.getByRole('button', { name: 'Stop recording' }).click()
     await expect(recorder.getByRole('button', { name: 'Save recording' })).toBeVisible()
     await recorder.getByRole('button', { name: 'Save recording' }).click()

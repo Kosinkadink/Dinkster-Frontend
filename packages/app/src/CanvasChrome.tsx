@@ -1,6 +1,17 @@
 import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from 'solid-js'
 import type { CommandOutcome } from '@dinkster/core'
-import { AppWindow, Bookmark, ChevronDown, Focus, Frame, Layers, Map as MapIcon, MessageCircleWarning, Palette, Route, Workflow, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import AppWindow from 'lucide-solid/icons/app-window'
+import Bookmark from 'lucide-solid/icons/bookmark'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import Focus from 'lucide-solid/icons/focus'
+import Frame from 'lucide-solid/icons/frame'
+import Layers from 'lucide-solid/icons/layers'
+import MapIcon from 'lucide-solid/icons/map'
+import MessageCircleWarning from 'lucide-solid/icons/message-circle-warning'
+import Palette from 'lucide-solid/icons/palette'
+import Route from 'lucide-solid/icons/route'
+import Workflow from 'lucide-solid/icons/workflow'
 import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from './editors.js'
 import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
@@ -78,7 +89,7 @@ export function CanvasViewControls(props: {
   const lensNamed = () => props.activeLens.id !== 'standard'
   return (
     <div class="canvas-view-controls" classList={{ drilled: props.drilled }}>
-      <div class="canvas-view-control">
+      <Show when={!props.disabled}><div class="canvas-view-control">
         <ProductButton variant="ghost"
           ref={viewTrigger}
           type="button"
@@ -88,7 +99,6 @@ export function CanvasViewControls(props: {
           aria-label={message('canvas.viewControls.view.label', { view: viewLabel() })}
           aria-haspopup="menu"
           aria-expanded={props.viewMenuOpen}
-          disabled={props.disabled}
           onClick={props.onToggleViewMenu}
         ><Icon icon={appActive() ? AppWindow : Workflow} /></ProductButton>
         <Show when={props.viewMenuOpen}>
@@ -121,7 +131,7 @@ export function CanvasViewControls(props: {
           </div>
         </Show>
       </div>
-      <span class="canvas-chrome-divider" aria-hidden="true" />
+      <span class="canvas-chrome-divider" aria-hidden="true" /></Show>
       <div class="canvas-view-control">
         <ProductButton variant="ghost"
           type="button"

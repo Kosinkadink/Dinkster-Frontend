@@ -187,6 +187,26 @@ it('retires account caches and the event stream on verified identity changes, ne
   connection.disconnect()
 })
 
+it('reads a machine sign-in and its code only through the code route', async () => {
+  const base = { available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: false, profile: null }
+  let status: Record<string, unknown> = { ...base, signIn: { state: 'pending', machineSignIn: true, computerName: 'studio-pc' } }
+  const requests: string[] = []
+  const connection = new DinksterConnection({ id: C0, baseUrl: 'http://native', clientId: 'browser',
+    fetchFn: async (url, init) => {
+      requests.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`)
+      return url.endsWith('/api/account/sign-in/code') ? jsonResponse(200, { code: 'KQ7M-2XPD' }) : jsonResponse(200, status)
+    },
+  })
+  expect(await connection.accountStatus()).toMatchObject({ signIn: 'pending', machineSignIn: { computerName: 'studio-pc' } })
+  expect(requests).toEqual(['GET /api/account'])
+  expect(await connection.accountSignInCode()).toBe('KQ7M-2XPD')
+  expect(requests.at(-1)).toBe('POST /api/account/sign-in/code')
+  status = { ...base, signIn: { state: 'pending' } }
+  expect(await connection.accountStatus()).not.toHaveProperty('machineSignIn')
+  status = { ...base, signIn: { state: 'failed', error: 'account-sign-in-expired' } }
+  expect(await connection.accountStatus()).toMatchObject({ signIn: 'failed', signInError: 'account-sign-in-expired' })
+})
+
 it('rejects a progress upload retired by an account change and accepts a new upload', async () => {
   let revision = 'local'
   const requests: UploadRequest[] = []
@@ -1586,7 +1606,9 @@ describe('promptToDinksterGraph', () => {
     const resolve = documentResolver(document, effective.resolve)
     const solved = solveGraphTypes(document.graphs[document.root]!, resolve)
     expect([...solved.linkVerdicts.values()]).toEqual([accepted ? 'ok' : 'mismatch'])
-    expect(solved.diagnostics.filter((problem) => problem.code === 'solve.linkMismatch').map((problem) => problem.severity)).toEqual(accepted ? [] : ['error'])
+    const mismatchCode = source.startsWith('list<') && !destination.startsWith('list<') ? 'solve.listIntoScalar' : 'solve.linkMismatch'
+    expect(solved.diagnostics.map((problem) => problem.code)).toEqual(accepted ? [] : [mismatchCode])
+    expect(solved.diagnostics.map((problem) => problem.severity)).toEqual(accepted ? [] : ['error'])
     for (const graphFeatures of [[], ['regions']]) {
       const run = (target: string) => compile({
         document, revision: 1, resolve, connection: C0, schemaHash: effective.hash,
@@ -1595,7 +1617,7 @@ describe('promptToDinksterGraph', () => {
       })
       const affected = run('sink')
       expect(affected.ok, JSON.stringify(affected)).toBe(accepted)
-      if (!affected.ok) expect(affected.diagnostics.some((problem) => problem.code === 'compile.inputTypeMismatch')).toBe(true)
+      if (!affected.ok) expect(affected.diagnostics.some((problem) => problem.code === (mismatchCode === 'solve.linkMismatch' ? 'compile.inputTypeMismatch' : mismatchCode))).toBe(true)
       expect(run('independent').ok).toBe(true)
       expect(compile({ document, revision: 1, resolve, connection: C0, schemaHash: effective.hash,
         scope: { kind: 'full' }, graphFeatures }).ok).toBe(accepted)
@@ -1660,7 +1682,8 @@ describe('promptToDinksterGraph', () => {
         const result = compile({ document, revision: 1, resolve, connection: C0, schemaHash: effective.hash, graphFeatures,
           scope: { kind: 'partial', targets: [{ instancePath, node: asNodeId('admit') }] } })
         expect(result.ok, JSON.stringify(result)).toBe(admitted)
-        if (!result.ok) expect(result.diagnostics.filter((problem) => problem.code === 'compile.inputTypeMismatch').map((problem) => problem.anchor?.occurrence)).toEqual([{ instancePath, node: 'admit' }])
+        const mismatchCode = !accepted && admittedType.startsWith('list<') ? 'solve.scalarIntoList' : 'compile.inputTypeMismatch'
+        if (!result.ok) expect(result.diagnostics.filter((problem) => problem.code === mismatchCode).map((problem) => problem.anchor?.occurrence)).toEqual([{ instancePath, node: 'admit' }])
       }
     }
   })
@@ -2933,6 +2956,38 @@ describe('submit', () => {
       models: [{ name: 'wan_2.1_vae.safetensors', kind: 'model/vae' }] })
   })
 
+  it('anchors each secret refusal to its node and input with the machine it names', async () => {
+    const { conn } = submitHarness(
+      (url, init) => nodesRoute(url) ??
+        (url.endsWith('/api/jobs') && init?.method === 'POST'
+          ? jsonResponse(409, {
+              error: 'secrets-not-ready',
+              problems: [
+                { code: 'machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+                  machine: 'RipperPC', action: 'Trust this machine', nodeId: 'n1', inputId: 'a' },
+                { code: 'machine-not-trusted', message: 'Studio is not trusted to use the secret "image-host".',
+                  machine: 'Studio', nodeId: 'n0', inputId: 'a' },
+              ],
+            })
+          : undefined),
+    )
+    await conn.fetchSchemas()
+    const result = await conn.submit(chainArtifact())
+    if (result.ok) throw new Error('unreachable')
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'error', code: 'validation.machine-not-trusted', message: 'RipperPC is not trusted to use the secret "image-host".',
+        anchor: { occurrence: { instancePath: [], node: 'n1' }, port: { node: 'n1', port: 'a' } },
+        data: { runtimeId: 'n1', inputId: 'a', machine: 'RipperPC', action: 'Trust this machine' },
+      }),
+      expect.objectContaining({
+        code: 'validation.machine-not-trusted',
+        anchor: { occurrence: { instancePath: [], node: 'n0' }, port: { node: 'n0', port: 'a' } },
+        data: { runtimeId: 'n0', inputId: 'a', machine: 'Studio' },
+      }),
+    ])
+  })
+
 })
 
 // ---------------------------------------------------------------------------
@@ -3767,6 +3822,99 @@ describe('websocket', () => {
 
 describe('workflow library wire', () => {
   const DIGEST = 'blake3:' + 'a'.repeat(64)
+  it.each(['disconnect', 'account change'])('discards held upload proof after %s and permits fresh proof', async (cancel) => {
+    vi.useFakeTimers()
+    const browser = { location: { origin: 'https://editor.example' } }
+    Object.assign(browser, { top: browser, self: browser })
+    vi.stubGlobal('window', browser)
+    vi.stubGlobal('fetch', async () => jsonResponse(200, { proof: 'private-proof' }))
+    let enter!: () => void
+    let release!: (response: Response) => void
+    const entered = new Promise<void>((resolve) => { enter = resolve })
+    const held = new Promise<Response>((resolve) => { release = resolve })
+    const limits = { generic: 16777216, 'media/image': 268435456, 'media/audio': 1073741824,
+      'media/video': 1073741824, 'media/model3d': 1073741824, 'data/latent': 1073741824 }
+    let revision = 'local'
+    let hold = true
+    const conn = new DinksterConnection({ id: C0, baseUrl: 'https://engine.example', clientId: 'proof',
+      webSocketFactory: () => ({ binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null,
+        send() {}, close() {} }),
+      fetchFn: async (url, init) => {
+        if (url.endsWith('/api/account')) return jsonResponse(200, {
+          available: true, canStartSignIn: true, signInUnavailableReason: null,
+          signedIn: false, profile: null, signIn: { state: 'idle' }, principalRevision: revision,
+        })
+        if (url.endsWith('/local-upload-challenge')) return jsonResponse(200, { challenge: 'challenge', port: 54321 })
+        if (url.endsWith('/local-upload-redeem')) {
+          if (hold) { enter(); return held }
+          return jsonResponse(200, { capability: 'fresh-capability', expiresIn: 300 })
+        }
+        const proved = new Headers(init?.headers).get('X-Dinkster-Local-Upload')
+        return jsonResponse(200, currentNodesPayload({ version: 'test', localUploadProof: true,
+          uploadLimits: proved ? {} : limits, uploadLimitsPartial: !!proved, uploadLimitsDefault: limits }))
+      },
+    })
+    try {
+      conn.connect()
+      await conn.accountStatus()
+      const pending = conn.fetchSchemas()
+      await entered
+      if (cancel === 'disconnect') conn.disconnect()
+      else { revision = 'verified-account'; await conn.accountStatus() }
+      release(jsonResponse(200, { capability: 'stale-capability', expiresIn: 300 }))
+      if (cancel === 'disconnect') expect((await pending).uploadLimits).toEqual(limits)
+      else await expect(pending).rejects.toThrow('schema fetch invalidated by server reconnect')
+      const generation = conn.uploadPolicyGeneration.get()
+      await vi.advanceTimersByTimeAsync(300000)
+      expect(conn.uploadPolicyGeneration.get()).toBe(generation)
+      hold = false
+      conn.connect()
+      expect((await conn.fetchSchemas()).uploadLimits).toEqual({})
+    } finally {
+      conn.disconnect()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+  it.each([true, false])('keeps File streaming and persistent policy safe with local proof=%s', async (local) => {
+    const browser = { location: { origin: 'https://editor.example' } }
+    Object.assign(browser, { top: browser, self: browser })
+    vi.stubGlobal('window', browser)
+    vi.stubGlobal('fetch', async () => {
+      if (!local) throw new TypeError('loopback listener unavailable')
+      return jsonResponse(200, { proof: 'private-proof' })
+    })
+    const limits = { generic: 16777216, 'media/image': 268435456, 'media/audio': 1073741824,
+      'media/video': 1073741824, 'media/model3d': 1073741824, 'data/latent': 1073741824 }
+    let kept: DinksterNodesPayload | undefined
+    const file = new File(['file'], 'example.bin')
+    Object.defineProperty(file, 'arrayBuffer', { value: () => { throw new Error('must stream') } })
+    let received: RequestInit | undefined
+    const conn = new DinksterConnection({ id: asConnectionId('proof'), baseUrl: 'https://engine.example', clientId: 'proof',
+      keepSchemas: (payload) => { kept = payload },
+      fetchFn: async (url, init) => {
+        if (url.endsWith('/local-upload-challenge')) return jsonResponse(200, { challenge: 'challenge', port: 54321 })
+        if (url.endsWith('/local-upload-redeem')) return jsonResponse(200, { capability: 'upload-capability', expiresIn: 300 })
+        if (url.endsWith('/api/nodes')) {
+          const proved = new Headers(init?.headers).has('X-Dinkster-Local-Upload')
+          return jsonResponse(200, currentNodesPayload({ version: 'test', localUploadProof: true,
+            uploadLimits: proved ? {} : limits, uploadLimitsPartial: proved, uploadLimitsDefault: limits }))
+        }
+        received = init
+        return jsonResponse(201, { digest: DIGEST })
+      },
+    })
+    try {
+      expect((await conn.fetchSchemas()).uploadLimits).toEqual(local ? {} : limits)
+      expect((kept?.dinkster as { uploadLimits?: unknown }).uploadLimits).toEqual(limits)
+      await expect(conn.uploadAsset(file)).resolves.toBe(DIGEST)
+      expect(received?.body).toBe(file)
+      expect(new Headers(received?.headers).get('X-Dinkster-Local-Upload')).toBe(local ? 'upload-capability' : null)
+    } finally {
+      conn.disconnect()
+      vi.unstubAllGlobals()
+    }
+  })
   const MEDIA_ASSET = {
     digest: DIGEST,
     name: 'server-name.png',

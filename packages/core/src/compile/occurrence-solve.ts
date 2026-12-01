@@ -42,7 +42,7 @@ function projectTypeThroughRegionInputs(document: WorkflowDocument, link: Effect
   return projected
 }
 
-function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolver, options: OccurrenceSolveOptions) {
+export function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolver, options: OccurrenceSolveOptions = {}) {
   const resolveDocumentNode = documentNodeResolver(document, resolve)
   const types = new Map<EffectiveLinkIdentity, TypeExpr>()
   type ProjectionSolve = {
@@ -96,7 +96,7 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
     const item = child?.boundary && boundaryItems(child.boundary, 'outputs').find((item) => item.id === port)
     if (!node || node.region || !child || !item) return undefined
     const owner = { instancePath: path, node: nodeId }
-    const resolved = resolveOccurrenceLinkEndpoint(document, owner, {
+    const resolved = resolveOccurrenceLinkEndpoint(document, resolve, owner, {
       kind: 'boundary', occurrence: owner, address: { port: asPortId(item.id) },
       route: [{ graph: child.id, boundaryId: item.id, binding: item.binds }],
     }, 'from').endpoint

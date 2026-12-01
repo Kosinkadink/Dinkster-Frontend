@@ -35,6 +35,74 @@ test.beforeEach(async ({ page }) => {
   await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
 })
 
+test('wheel scrolls overflowing tab rows without changing the workspace', async ({ page }) => {
+  const row = page.locator('.workflow-tablist').first()
+  const scroll = () => row.evaluate((element) => element.scrollLeft)
+  // Rows that fit leave the event and its default behavior alone.
+  expect(await row.evaluate((element) => element.dispatchEvent(new WheelEvent('wheel', {
+    deltaY: 120, bubbles: true, cancelable: true,
+  })))).toBe(true)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    for (let index = 1; index <= 24; index++) {
+      const created = app.createWorkflow()
+      app.renameTab(created.id, `#${String(index).padStart(2, '0')}`)
+    }
+  })
+  await expect.poll(() => row.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+  await row.evaluate((element) => { element.scrollLeft = 0 })
+  await row.hover({ position: { x: 180, y: 15 } })
+  const workspace = () => page.evaluate(() => ({
+    tabs: window.__dinksterTest!.app.tabs.get().map((entry) => entry.id),
+    active: window.__dinksterTest!.app.activeTabId.get(),
+    viewport: window.__dinksterTest!.renderer?.getViewport(),
+    page: [window.scrollX, window.scrollY],
+  }))
+  const before = await workspace()
+  await page.screenshot({ path: evidencePath('tabs-wheel', 'workflow-before.png') })
+  await page.mouse.wheel(0, 240)
+  await expect.poll(scroll).toBe(240)
+  await page.screenshot({ path: evidencePath('tabs-wheel', 'workflow-after.png') })
+  await page.mouse.wheel(0, -90)
+  await expect.poll(scroll).toBe(150)
+  await page.mouse.wheel(110, 0)
+  await expect.poll(scroll).toBe(260)
+  // Preserve the horizontal component of a trackpad gesture without adding Y.
+  await page.mouse.wheel(60, -10)
+  await expect.poll(scroll).toBe(320)
+  await page.mouse.wheel(10, -60)
+  await expect.poll(scroll).toBe(330)
+  await page.mouse.wheel(0, 100_000)
+  const end = await row.evaluate((element) => element.scrollWidth - element.clientWidth)
+  await expect.poll(scroll).toBe(end)
+  expect(await row.evaluate((element) => element.dispatchEvent(new WheelEvent('wheel', {
+    deltaY: 120, bubbles: true, cancelable: true,
+  })))).toBe(false)
+  await page.mouse.wheel(0, 120)
+  expect(await scroll()).toBe(end)
+  await page.mouse.wheel(0, -100_000)
+  await expect.poll(scroll).toBe(0)
+  await page.mouse.wheel(0, -120)
+  expect(await scroll()).toBe(0)
+  expect(await workspace()).toEqual(before)
+
+  await page.setViewportSize({ width: 320, height: 760 })
+  await page.getByTestId('topbar-search').click()
+  const searchTabs = page.locator('.dinkster-search-tabs').first()
+  await expect.poll(() => searchTabs.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+  const selected = await searchTabs.locator('[aria-selected="true"]').textContent()
+  await searchTabs.hover({ position: { x: 60, y: 10 } })
+  await page.screenshot({ path: evidencePath('tabs-wheel', 'search-before.png') })
+  await page.mouse.wheel(0, 80)
+  await expect.poll(() => searchTabs.evaluate((element) => element.scrollLeft)).toBe(80)
+  await page.screenshot({ path: evidencePath('tabs-wheel', 'search-after.png') })
+  await page.mouse.wheel(-30, 0)
+  await expect.poll(() => searchTabs.evaluate((element) => element.scrollLeft)).toBe(50)
+  await page.mouse.wheel(0, -50)
+  await expect.poll(() => searchTabs.evaluate((element) => element.scrollLeft)).toBe(0)
+  expect(await searchTabs.locator('[aria-selected="true"]').textContent()).toBe(selected)
+})
+
 test('sub-threshold movement remains an activating click', async ({ page }) => {
   const select = tab(page, 'Subgraph').locator('.tab-select')
   const point = await center(select)

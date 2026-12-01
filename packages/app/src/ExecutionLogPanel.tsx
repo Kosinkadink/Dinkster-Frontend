@@ -264,7 +264,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
         size="compact"
         class="execution-log-node"
         data-testid="execution-log-node"
-        title={message('executionLog.title.showNode', { id: nodeTitle(entry, id) })}
+        data-tooltip-label={message('executionLog.title.showNode', { id: nodeTitle(entry, id) })}
         onClick={() => props.onFocusNode?.(entry, id)}
       >
         <ProductMiddleText text={nodeTitle(entry, id)} />

@@ -16,13 +16,15 @@ import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asRerouteId } 
 import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../src/schema/derive-boundary.js'
 import { type GroupSpec, type InputSpec, type NodeSchema, type OutputSpec, type TypeExpr } from '../src/schema/model.js'
-import { solveGraphTypes, type SolveOptions } from '../src/schema/solve.js'
+import { solveGraphTypes, typeProblemWords, type SolveOptions } from '../src/schema/solve.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
+import { typeDisplayNamesForCatalog } from '../src/schema/type-presentation.js'
 import { elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY } from '../src/schema/elaborate.js'
 import { projectedParentTypes, solveOccurrenceTypes } from '../src/compile/occurrence-solve.js'
 import { documentResolver } from '../src/compile/compile.js'
-import { registerCatalog } from '../src/i18n/index.js'
+import { registerCatalog, setLocale } from '../src/i18n/index.js'
 import english from '../../app/src/locales/en.json'
+import chinese from '../../app/src/locales/zh.json'
 
 registerCatalog('en', english)
 
@@ -97,6 +99,87 @@ const defOf = (parts: {
 const n = asNodeId
 
 describe('declared record connections', () => {
+  it('formats group counts through the active locale plural rules', () => {
+    registerCatalog('zh', chinese)
+    try {
+      for (const [count, value, name, plural] of [
+        [0, 'a group of 0 values', 'group of 0 values', 'groups of 0 values'],
+        [1, 'a group of 1 value', 'group of 1 value', 'groups of 1 value'],
+        [2, 'a group of 2 values', 'group of 2 values', 'groups of 2 values'],
+      ] as const) {
+        const tuple: TypeExpr = { kind: 'tuple', elements: Array.from({ length: count }, () => concrete('INT')) }
+        expect(['value', 'name', 'plural', 'one'].map((form) => typeProblemWords(tuple, form as 'value' | 'name' | 'plural' | 'one'))).toEqual([value, name, plural, value])
+      }
+      setLocale('zh')
+      expect([0, 1, 2].map((count) => typeProblemWords({ kind: 'tuple', elements: Array.from({ length: count }, () => concrete('INT')) }))).toEqual([
+        '0 \u4e2a\u503c\u7ec4\u6210\u7684\u4e00\u7ec4', '1 \u4e2a\u503c\u7ec4\u6210\u7684\u4e00\u7ec4', '2 \u4e2a\u503c\u7ec4\u6210\u7684\u4e00\u7ec4',
+      ])
+    } finally {
+      setLocale('en')
+    }
+  })
+
+  it.each([
+    [undefined, ['a record', 'record', 'records', 'one record']],
+    ['Generation settings', ['a Generation settings record', 'Generation settings record', 'Generation settings records', 'one Generation settings record']],
+  ] as const)('uses record display words in every form and in solver problems (%s)', (displayName, expected) => {
+    const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: {
+      kind: 'record', types: ['pack.bundle'], fields: [], ...(displayName === undefined ? {} : { displayName }),
+    } }] } as never).schema!
+    const record = elabOutputsOf(elaborateInterface(source, { values: {} }, EMPTY_CONNECTIVITY))[0]!.spec.type
+    const forms = ['value', 'name', 'plural', 'one'] as const
+    expect(forms.map((form) => typeProblemWords(record, form))).toEqual(expected)
+    const names = typeDisplayNamesForCatalog(new Map([['pack.bundle', 'pack']]), new Set(['pack']), [source])
+    expect(forms.map((form) => typeProblemWords(concrete('pack.bundle'), form, names))).toEqual(expected)
+    expect(typeProblemWords(list(record))).toBe(`a list of ${expected[2]}`)
+    const sink = schemaOf('Int', [input('in', concrete('INT'))])
+    const graph = defOf({ nodes: { source: { type: 'Source' }, sink: { type: 'Int' } }, links: {
+      wrong: { from: ['source', 'out'], to: ['sink', 'in'] },
+    } })
+    const result = solveGraphTypes(graph, (type) => type === 'Source' ? source : sink)
+    expect(result.linkVerdicts.get('wrong' as never)).toBe('mismatch')
+    expect(result.diagnostics.map((problem) => problem.message)).toEqual([`Int: Expected a whole number; got ${expected[0]}.`])
+    const target: TypeExpr = { kind: 'record', name: 'private.target', fields: [], displayName: 'Wanted' }
+    const outer = (name: string, value: TypeExpr): TypeExpr => ({ kind: 'record', name, fields: [
+      { id: `${name}.field`, name: 'value', type: value, optional: false },
+    ] })
+    for (const [from, to, message] of [
+      [list(record), list(list(target)), `In needs a list of Wanted records, but Source sends ${expected[0]}.`],
+      [outer('private.source', record), outer('private.sink', list(target)), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
+      [list(outer('private.source', record)), list(outer('private.sink', list(target))), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
+      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', list(target)), 'In needs a list of Wanted records in its field Value, but Source sends a group of 1 value.'],
+      [outer('private.source', list(record)), outer('private.sink', { kind: 'tuple', elements: [target] }), `In needs a group of 1 value in its field Value, but Source sends a list of ${expected[2]}.`],
+      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', { kind: 'tuple', elements: [list(target)] }), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
+    ] as const) {
+      const producer = schemaOf('Source', [output('out', from)])
+      const consumer = schemaOf('Sink', [input('in', to)])
+      const solved = solveGraphTypes(graph, (type) => type === 'Source' ? producer : consumer)
+      expect(solved.linkVerdicts.get('wrong' as never)).toBe('mismatch')
+      expect(solved.diagnostics.map((problem) => problem.message)).toEqual([`Sink: ${message}`])
+    }
+    for (const fieldDisplayName of [undefined, 'Sampling options']) {
+      const decode = (nodeType: string, output: boolean, value: unknown) => parseDinksterSchema(nodeType, { body: [{
+        kind: output ? 'output' : 'input', id: output ? 'out' : 'seed', label: output ? 'Generator' : 'Configuration',
+        type: { kind: 'record', types: [`private.${nodeType.toLowerCase()}`], fields: [{
+          id: `${nodeType}-field`, name: 'sampleValues', displayName: fieldDisplayName, type: value, optional: false,
+        }] },
+      }] } as never).schema!
+      const producer = decode('Source', true, { kind: 'record', types: ['private.provided'], fields: [], displayName })
+      const consumer = decode('Sink', false, { kind: 'list', element: { kind: 'record', types: ['private.wanted'], fields: [], displayName } })
+      for (const withAcceptance of [false, true]) {
+        const decodedGraph = defOf({ nodes: { source: { type: 'Source' }, sink: { type: 'Sink' } }, links: {
+          wrong: { from: ['source', 'out'], to: ['sink', 'seed'] },
+        } })
+        const solved = solveGraphTypes(decodedGraph, Object.assign((type: string) => type === 'Source' ? producer : consumer,
+          withAcceptance ? { typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }) } : {}))
+        expect(solved.linkVerdicts.get('wrong' as never)).toBe('mismatch')
+        expect(solved.diagnostics.map((problem) => problem.message)).toEqual([
+          `Sink: Configuration needs a list of ${expected[2]} in its field ${fieldDisplayName ?? 'Sample Values'}, but Source sends ${expected[0]}.`,
+        ])
+      }
+    }
+  })
+
   it.each([false, true])('binds a generated Change to its complete producer record through independent subgraph instances (catalog=%s)', (withAcceptance) => {
     const atom = (name: string) => ({ kind: 'concrete', types: [name] })
     const field = (id: string, name: string, type: unknown) => ({ id, name, type, optional: false })
@@ -218,7 +301,7 @@ describe('declared record connections', () => {
     catalog['Subset'] = decode('Subset', [{ kind: 'input', id: 'record', type: record('consumer.bundle', [field('foreign-id', 'settings', record('consumer.settings', [field('foreign-seed', 'seed', atom('FLOAT'))]))]), required: true }])
     result = solve()
     expect(result.linkVerdicts.get('structural' as never)).toBe('mismatch')
-    expect(result.diagnostics.some((problem) => problem.code === 'solve.recordMismatch' && problem.message.includes('seed') && problem.message.includes('INT') && problem.message.includes('FLOAT'))).toBe(true)
+    expect(result.diagnostics.some((problem) => problem.code === 'solve.recordMismatch' && problem.message.includes('Seed') && problem.message.includes('a whole number') && problem.message.includes('a number'))).toBe(true)
   })
 })
 
@@ -609,24 +692,26 @@ describe('solver: closed lists as atoms', () => {
 })
 
 describe('solver: structural cardinality errors', () => {
-  it('list into scalar is an ERROR (not an advisory warning)', () => {
+  it.each([false, true])('list into scalar is an ERROR (catalog=%s)', (withAcceptance) => {
     const def = defOf({
       nodes: { src: { type: 'ListImageSrc' }, sink: { type: 'ImageSink' } },
       links: { l0: { from: ['src', 'out'], to: ['sink', 'in'] } },
     })
-    const s = solveGraphTypes(def, resolve)
+    const s = solveGraphTypes(def, Object.assign((type: string) => resolve(type),
+      withAcceptance ? { typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }) } : {}))
     expect(s.linkVerdicts.get('l0' as never)).toBe('mismatch')
     const d = s.diagnostics.find((x) => x.code === 'solve.listIntoScalar')
     expect(d?.severity).toBe('error')
     expect(d?.anchor?.link).toBe('l0')
   })
 
-  it('scalar into list is an ERROR', () => {
+  it.each([false, true])('scalar into list is an ERROR (catalog=%s)', (withAcceptance) => {
     const def = defOf({
       nodes: { src: { type: 'ImageSrc' }, sink: { type: 'ListImageSink' } },
       links: { l0: { from: ['src', 'out'], to: ['sink', 'in'] } },
     })
-    const s = solveGraphTypes(def, resolve)
+    const s = solveGraphTypes(def, Object.assign((type: string) => resolve(type),
+      withAcceptance ? { typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }) } : {}))
     expect(s.linkVerdicts.get('l0' as never)).toBe('mismatch')
     expect(s.diagnostics.find((x) => x.code === 'solve.scalarIntoList')?.severity).toBe('error')
   })

@@ -67,13 +67,59 @@ const project = (id: string, name: string, created: string, lastOpenedAt: string
 const stable: PageInstallation = { root: '/home/u/Dinkster/Stable', engine: 'main', name: 'Stable' }
 const nightly: PageInstallation = { root: '/home/u/Dinkster/Nightly', engine: 'main', name: 'Nightly' }
 
+it.each(['projects', 'installations'] as const)('shows saved installation names and unnamed folders on mounted %s', async (page) => {
+  const retainedRoot = `${stable.root}/retained`
+  const installationId = '/home/u/Dinkster/current'
+  const otherRoot = '/home/u/Dinkster/unrelated'
+  const requestedRoots: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: unknown) => {
+    const url = new URL(String(input), 'http://localhost')
+    const path = url.pathname
+    if (url.searchParams.has('root')) requestedRoots.push(url.searchParams.get('root')!)
+    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: { root: retainedRoot, engine: 'main', name: 'Feature branch', installationId } })
+    if (path === '/supervisor/installations') return Response.json({ installations: [
+      { root: stable.root, name: 'Feature branch', installationId }, { root: nightly.root },
+      { root: otherRoot, name: 'Feature branch', installationId: '/home/u/Dinkster/other-current' },
+    ] })
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  }))
+  const data = { ...source([project('p-valley', 'Valley', hoursAgo(1))]), installations: processSource().installations }
+  const navigation = shell()
+  const dispose = render(() => page === 'projects'
+    ? <ProjectsView shell={navigation} source={data} />
+    : <InstallationsView source={data} />, document.body)
+  try {
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Feature branch'))
+    if (page === 'projects') {
+      button('Change')!.click()
+      await vi.waitFor(() => expect(document.body.textContent).toContain('Nightly'))
+    } else {
+      expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('Nightly')
+      expect(document.querySelectorAll('[data-project-selection]')).toHaveLength(3)
+      expect(document.querySelector('[data-project-selection]')?.textContent).toContain('Running')
+      expect(requestedRoots).toContain(stable.root)
+      expect(requestedRoots).not.toContain(retainedRoot)
+    }
+    expect(button('Stable')).toBeUndefined()
+    const installations = await data.installations()
+    expect(installations.all.map((row) => row.root)).toEqual([stable.root, nightly.root, otherRoot])
+    expect(installations.open).toEqual({ root: stable.root, engine: 'main', name: 'Feature branch' })
+  } finally { dispose() }
+})
+
 function source(projects: readonly LibraryProject[]): ProjectsSource {
+  const bindings = new Map<string, string>()
   return {
     listProjects: async () => projects,
     registerProject: async (id, name) => project(id, name, new Date(NOW).toISOString()),
     renameProject: async (entry, name) => ({ ...entry, name, revision: entry.revision + 1 }),
     deleteProject: async (entry) => ({ ...entry, deleted: true, revision: entry.revision + 1, modified: new Date(NOW).toISOString() }),
     restoreProject: async (entry) => ({ ...entry, deleted: false, revision: entry.revision + 1 }),
+    projectInstallation: async (id) => bindings.get(id) ?? stable.root,
+    selectInstallation: async (entry, root) => {
+      bindings.set(entry.id, root)
+      return { ...entry, revision: entry.revision + 1 }
+    },
     listWorkflows: async () => [],
     needs: async () => ({ packs: [], extra: [], unknown: [] }),
     listOutputs: async (id) =>
@@ -281,7 +327,7 @@ it('keeps recorded facts with their selected installation through late replies, 
         : Response.json({ root: nightly.root, space: { allocatedBytes: size, observedAllocatedBytes: 17, complete: size !== null, store: '/shared/software' } })
     }
     if (url.pathname.endsWith('/facts')) {
-      if (url.searchParams.get('root') === stable.root) return stableRead
+      if (url.searchParams.get('root') === stable.root) return stableRead.then((response) => response.clone())
       return nightlyUnavailable
         ? Response.json({ error: 'facts-unavailable', message: 'Selected snapshot cannot be read' }, { status: 503 })
         : Response.json({ root: nightly.root, host: { kind: 'wsl', distribution: 'Dinkster-Desktop' }, current: noBuild ? null : 7,
@@ -355,6 +401,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('Not known')
   expect(facts().textContent).not.toContain('17 B')
   expect(facts().textContent).not.toContain('0 B')
+  expect(facts().textContent).not.toContain('Includes the shared software store')
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
@@ -469,7 +516,7 @@ it('offers setup only after a failed installations read recovers to a known empt
 
 it('reads saved sandbox authority per installation and keeps unavailable prerequisites distinct from off', async () => {
   let available = false
-  let detail = 'bubblewrap is missing; Install bubblewrap, then check again.'
+  let detail = 'AppArmor restricts unprivileged user namespaces (Ubuntu 24.04+ default); Repair the sandbox tools, then check again.'
   const saved = new Map([[stable.root, false], [nightly.root, true]])
   let finishWrite: () => void = () => {}
   let writes = 0
@@ -494,10 +541,13 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   await settle()
   const toggle = () => document.querySelector<HTMLButtonElement>('[role="switch"]')!
   expect(toggle()).toBeNull()
-  expect(document.body.textContent).toContain('Off: packs run with your own access')
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing.')
-  expect(document.querySelector('details')?.textContent).toContain('Install bubblewrap, then check again.')
-  expect(document.querySelector('details')?.textContent).not.toContain('bubblewrap is missing')
+  expect(document.body.textContent).not.toContain('Off: packs run with your own access')
+  expect(document.body.textContent).toContain('Not available on this computer')
+  expect(document.querySelector('[role="note"]')).toBeNull()
+  expect(document.querySelector('details')?.open).toBe(false)
+  expect(document.querySelector('summary')?.textContent).toBe('How to make it available')
+  expect(document.querySelector('details')?.textContent).toContain('Ubuntu blocks what the sandbox needs.')
+  expect(document.querySelector('details')?.textContent).toContain(detail)
   expect(document.body.textContent).not.toContain('This installation does not start until this is fixed or the sandbox is turned off.')
   available = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
@@ -516,15 +566,16 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(document.body.textContent).not.toContain('Changes apply when the engine restarts.')
   expect(document.body.textContent).not.toContain('Off: packs run with your own access')
   available = false
-  detail = 'bubblewrap is missing.'
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(toggle().disabled).toBe(false)
   expect(document.body.textContent).toContain('This installation does not start until this is fixed or the sandbox is turned off.')
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available: bubblewrap is missing.')
-  expect(document.body.textContent).not.toContain('Install bubblewrap, then check again.')
-  expect(document.querySelector('details')).toBeNull()
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs.')
+  expect(document.querySelector('details')?.open).toBe(false)
+  expect(document.querySelector('summary')?.textContent).toBe('Details')
+  expect(document.querySelector('details p')?.textContent).toBe(detail)
+  expect(document.body.textContent?.split(detail)).toHaveLength(2)
   toggle().click()
   expect(toggle()).toBeNull()
   finishWrite()
@@ -534,8 +585,8 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   detail = ''
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Check again')!.click()
   await settle()
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Not available.')
-  expect(document.querySelector('details')).toBeNull()
+  expect(document.querySelector('[role="note"]')).toBeNull()
+  expect(document.querySelector('details')?.textContent).toContain('The sandbox could not start on this computer.')
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[0]!.click()
   await settle()
   expect(toggle().getAttribute('aria-checked')).toBe('true')
@@ -747,7 +798,8 @@ it.each([
   { required: ['a', 'b'], extra: [], unknown: 0, text: '2 needed by its workflows', names: 'a\nb' },
   { required: ['a', 'b'], extra: [], unknown: 2, text: 'At least 2 needed. 2 workflows not checked yet', names: 'a\nb' },
   { required: [], extra: [], unknown: 0, text: 'None needed', names: null },
-  { required: [], extra: [], unknown: 2, text: 'Not known yet. 2 workflows not checked', names: null },
+  { required: [], extra: [], unknown: 2, text: 'Not known yet. 2 workflows not checked yet', names: null },
+  { required: [], extra: ['c', 'd', 'c'], unknown: 1, text: '2 added. 1 workflow not checked yet', names: 'c\nd' },
   { required: [], extra: ['c'], unknown: 0, text: 'None needed, 1 added', names: 'c' },
 ])('shows project pack facts, not installation state: $text', async ({ required, extra, unknown, text, names }) => {
   render(() => <ProjectsView shell={shell()} source={{
@@ -977,6 +1029,7 @@ it('loads Default details without retry when the initial account status arrives 
       : path === '/api/library' ? { records: [] }
       : path === '/api/projects/default/outputs' ? { assets: [], cursor: null }
       : path === '/api/projects/default/usage' ? { outputs: 0, bytes: 0 }
+      : path === '/supervisor/projects/default/installation' ? { root: stable.root }
       : {}, { status: path === '/api/nodes/provisional' ? 404 : 200 })
   }))
   const navigation = shell()
@@ -1041,8 +1094,9 @@ it('explains a failed open with the project name and tries again on the installa
     failed: 'Nightly did not start',
     reason: 'port 3639 is taken',
   })
-  localStorage.setItem('dinkster.p.p-valley.projectsPage.runsOn', nightly.root)
-  render(() => <ProjectsView shell={navigation} source={source(projects)} />, document.body)
+  const data = source(projects)
+  data.projectInstallation = async () => nightly.root
+  render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
   expect(document.body.textContent).toContain('Nightly did not start, so Valley matte paintings could not open.')
   const row = document.querySelector('[role="option"][data-state="failed"]')!
@@ -1210,7 +1264,8 @@ it('keeps the chosen installation, starting contents and one project identity ac
   ])
   expect([...stored.values()][0]?.name).toBe('My revised film')
   expect(rows().filter((row) => row?.startsWith('My revised film'))).toHaveLength(1)
-  expect(localStorage.getItem(`dinkster.p.${saved!.id}.projectsPage.runsOn`)).toBe(nightly.root)
+  expect(await data.projectInstallation(saved!.id)).toBe(nightly.root)
+  expect(localStorage.getItem(`dinkster.p.${saved!.id}.projectsPage.runsOn`)).toBeNull()
   installationsUnavailable = false
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
@@ -1251,12 +1306,93 @@ it('refuses an invalid workflow file and preserves a valid file as the starting 
   expect(created).toEqual({ filesFolder: '/configured/projects/workflow-project', startWith: { kind: 'workflow', name: 'Scene', content } })
 })
 
+it('renames an installation everywhere and keeps empty or refused saves in the shared dialog', async () => {
+  let name = 'Feature branch'
+  let refused = true
+  let saves = 0
+  vi.stubGlobal('fetch', vi.fn(async (input: unknown, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname === '/supervisor/installations/name') {
+      saves++
+      if (refused) return Response.json({ message: 'Could not save this name.' }, { status: 503 })
+      name = (JSON.parse(init!.body as string) as { name: string }).name
+      return Response.json({ root: stable.root, name })
+    }
+    if (url.pathname === '/supervisor/status') return Response.json({ state: 'ready', open: { ...stable, name } })
+    if (url.pathname === '/supervisor/installations') return Response.json({ installations: [{ ...stable, name }, nightly] })
+    if (url.pathname === '/supervisor/projects/default/installation') return Response.json({ root: stable.root })
+    if (url.pathname === '/api/account') return Response.json({ available: false, canStartSignIn: false, signInUnavailableReason: 'account-unavailable', signedIn: false, profile: null, signIn: { state: 'idle' } })
+    if (url.pathname === '/api/projects') return Response.json({ items: [project('default', 'Default', hoursAgo(1))], cursor: null })
+    if (url.pathname === '/api/library') return Response.json({ records: [] })
+    if (url.pathname.endsWith('/needs')) return Response.json({ packs: [], extra: [], unknown: [] })
+    if (url.pathname.endsWith('/outputs')) return Response.json({ assets: [], cursor: null })
+    if (url.pathname.endsWith('/usage') && url.pathname.startsWith('/api/')) return Response.json({ outputs: 0, bytes: 0 })
+    return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
+  }))
+  render(() => <ProjectsPage shell={shell()} />, document.body)
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Feature branch'))
+  document.querySelector<HTMLButtonElement>('[data-testid="projects-place-installations"]')!.click()
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="Installation actions"]')).not.toBeNull())
+  document.querySelector<HTMLButtonElement>('[aria-label="Installation actions"]')!.click()
+  expect(document.querySelector('[role="menuitem"]')?.textContent).toBe('Rename')
+  menuItem('Rename')!.click()
+  await settle()
+  expect(document.querySelector('dialog')?.textContent).toContain('Rename installation')
+  expect(button('Save')!.disabled).toBe(false)
+  button('Save')!.click()
+  await settle()
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(saves).toBe(0)
+  document.querySelector<HTMLButtonElement>('[aria-label="Installation actions"]')!.click()
+  menuItem('Rename')!.click()
+  await settle()
+  const input = document.querySelector<HTMLInputElement>('dialog input')!
+  expect(input.value).toBe('Feature branch')
+  const enter = async (value: string) => {
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    button('Save')!.click()
+    await settle()
+  }
+  await enter('   ')
+  expect(document.querySelector('dialog')?.textContent).toContain('Enter a name.')
+  expect(name).toBe('Feature branch')
+  await enter('  Nightly  ')
+  expect(document.querySelector('dialog')?.textContent).toContain('Could not save this name.')
+  expect(input.value).toBe('  Nightly  ')
+  refused = false
+  button('Save')!.click()
+  await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+  expect(name).toBe('Nightly')
+  expect(document.querySelector('.dinkster-projects-list')?.textContent).not.toContain('Feature branch')
+  expect(document.querySelector('.installations-page-detail h2')?.textContent).toBe('Nightly')
+  expect(document.querySelector('[data-testid="projects-engine-status"]')?.textContent).toContain('Nightly')
+  document.querySelector<HTMLButtonElement>('[data-testid="projects-place-projects"]')!.click()
+  await vi.waitFor(() => expect(document.querySelector('.dinkster-project-facts')?.textContent).toContain('Nightly'))
+  expect(document.querySelector('.dinkster-project-facts')?.textContent).not.toContain('Feature branch')
+})
+
 it('renames the selected project at the revision it read', async () => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
   const data = source(projects)
   const renamed = vi.spyOn(data, 'renameProject')
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
+  document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+  menuItem('Rename')!.click()
+  await settle()
+  expect(button('Save')!.disabled).toBe(false)
+  button('Save')!.click()
+  await settle()
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(renamed).not.toHaveBeenCalled()
+  document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+  menuItem('Rename')!.click()
+  await settle()
+  document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  await settle()
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(renamed).not.toHaveBeenCalled()
   document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
   menuItem('Rename')!.click()
   await settle()
@@ -1683,6 +1819,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
   const failure = operation === 'stop' ? 'Could not confirm that the engine stopped.' : 'Could not confirm that the engine restarted.'
   let engine: EngineState = 'starting'
   let sandboxPacks = operation === 'stop'
+  let runningSandbox = false
   let posts = 0
   let finish: (response: Response) => void = () => {}
   let reply = new Promise<Response>((resolve) => { finish = resolve })
@@ -1698,6 +1835,11 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
       { id: 2, generation: 2, kind: 'activation', reason: 'update', timestamp: '2026-11-21T12:00:00Z', snapshot: { engine: { version: '0.2' } } },
     ] })
     if (init?.method === 'PUT') sandboxPacks = JSON.parse(String(init.body)).sandboxPacks
+    if (String(input).includes('/installations/facts?')) return Response.json({
+      root: stable.root, host: { kind: 'local' }, current: 1,
+      build: { version: '0.0.19', variant: 'linux-cpu', label: 'CPU only' },
+      engines: [{ name: stable.engine, state: engine, sandboxPacks: runningSandbox }],
+    })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks, available: true, detail: '' })
   })
   const changes: EngineState[] = []
@@ -1706,7 +1848,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
   try {
     await settle()
     if (operation === 'restart') {
-      expect(button(label)!.disabled).toBe(false)
+      expect(button(label)).toBeUndefined()
       document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
       await settle()
       expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
@@ -1741,6 +1883,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
       && failure.serverMessage === 'DISTINCTIVE_STOP_RAW_DETAIL')).toBe(true)
     reply = new Promise<Response>((resolve) => { finish = resolve })
     button(label)!.click()
+    runningSandbox = sandboxPacks
     engine = operation === 'stop' ? 'stopped' : 'starting'
     finish(Response.json({ state: engine }))
     await settle()
@@ -1756,6 +1899,7 @@ it.each(['stop', 'restart'] as const)('%s targets only the selected open engine 
     ])
     expect(changes.at(-1)).toBe(engine)
     if (operation === 'restart') {
+      expect(button(label)).toBeUndefined()
       document.querySelector<HTMLButtonElement>('[role="switch"]')!.click()
       await settle()
       expect(button(label)!.disabled).toBe(false)

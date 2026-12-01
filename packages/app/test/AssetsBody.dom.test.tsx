@@ -37,7 +37,7 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
 
 describe('Assets dock body', () => {
   it('keeps a numbered filename ending when space is short and leaves short names whole', async () => {
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(180)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 180.5, 20))
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       measureText: (text: string) => ({ width: text.length * 10 }),
     } as unknown as CanvasRenderingContext2D)
@@ -183,8 +183,8 @@ describe('Assets dock body', () => {
       }
       expect(rows[0]!.querySelector('time')?.dateTime).toBe('2023-11-14T22:13:20.000Z')
       expect(rows[1]!.querySelector('time')?.dateTime).toBe('1970-01-01T00:00:00.000Z')
-      expect(rows[0]!.querySelector('.asset-entry-folder')?.textContent).toBe('landscape')
-      expect(rows[1]!.querySelector('.asset-entry-folder')?.textContent).toBe('portrait')
+      expect(rows[0]!.querySelector('.asset-entry-folder .dinkster-visually-hidden')?.textContent).toBe('landscape')
+      expect(rows[1]!.querySelector('.asset-entry-folder .dinkster-visually-hidden')?.textContent).toBe('portrait')
       expect(root.querySelector('[data-testid="asset-selection-summary"]')).toBeNull()
       root.querySelector<HTMLButtonElement>('[aria-label="Pictures"]')!.click()
       expect(rows[0]!.textContent).toContain('1024 x 256')
@@ -438,7 +438,7 @@ describe('Assets dock body', () => {
     })
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
-    const folders = () => [...root.querySelectorAll('.asset-entry-folder')].map((node) => node.textContent)
+    const folders = () => [...root.querySelectorAll('.asset-entry-folder .dinkster-visually-hidden')].map((node) => node.textContent)
     const depth = (recursive: boolean) => {
       const input = root.querySelector<HTMLInputElement>(`[aria-label="Folder depth"] input[value="${recursive}"]`)!
       input.checked = true; input.dispatchEvent(new Event('change', { bubbles: true }))
@@ -548,11 +548,13 @@ describe('Assets dock body', () => {
 })
 
 describe('Shared asset selection', () => {
-  it.each(['selection', 'engine'])('ignores a pending hide completion after changing %s', async (change) => {
+  it.each(['selection', 'engine', 'unchanged'])('keeps hide and Show scoped with %s selection context', async (change) => {
     const item = (name: string) => assetEntryOf({ id: name, name, kind: 'model/checkpoint', digest: `blake3:${'a'.repeat(64)}`,
       virtualPath: `mounts/models/${name}`, rawRef: { digest: `blake3:${'a'.repeat(64)}`, virtualPath: `mounts/models/${name}` }, source: { id: 'mount:models', label: 'Models' } })
     let finish!: () => void
-    const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {} as never }, fetchAssetLocationDetails: async () => [] }
+    const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {
+      hiddenModels: [{ name: 'first.safetensors', kind: 'model/checkpoint', identities: ['local-file-identity'] }],
+    } as never }, unhideModel: vi.fn().mockResolvedValue({}), fetchAssetLocationDetails: async () => [] }
     const second = { ...first, hideModel: vi.fn() }
     const [connection, setConnection] = createSignal(first)
     const [entry, setEntry] = createSignal(item('first.safetensors'))
@@ -561,14 +563,24 @@ describe('Shared asset selection', () => {
     const dispose = render(() => <AssetEntrySelection entry={entry()} adapters={[]} backendId="native" connection={connection()} visibilityConnection={connection()} backendUrl="" onVisibilityChanged={changed} />, root)
     try {
       const button = () => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="model-visibility-action"] button')].find((row) => row.textContent === 'Hide in this project')!
-      button().click(); button().click()
-      expect(button().getAttribute('aria-disabled')).toBe('true')
+      button().click()
+      expect(button().disabled).toBe(true)
       expect(button().getAttribute('aria-busy')).toBe('true')
       if (change === 'engine') setConnection(second)
-      else setEntry(item('second.safetensors'))
+      else if (change === 'selection') setEntry(item('second.safetensors'))
       finish(); await Promise.resolve(); await Promise.resolve()
+      if (change === 'unchanged') {
+        expect(root.textContent).toContain('Hidden from this project: first.safetensors')
+        expect(root.querySelector('.dinkster-confirmation')).toBeNull()
+        expect(button()).toBeUndefined()
+        ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Show')!.click()
+        await Promise.resolve(); await Promise.resolve()
+        expect(button()).toBeDefined()
+        expect(first.unhideModel).toHaveBeenCalledWith('local-file-identity')
+        return
+      }
       expect(changed).not.toHaveBeenCalled()
-      expect(root.textContent).not.toContain('Hidden in this project.')
+      expect(root.textContent).not.toContain('Hidden from this project:')
       expect(second.hideModel).not.toHaveBeenCalled()
     } finally { dispose() }
   })

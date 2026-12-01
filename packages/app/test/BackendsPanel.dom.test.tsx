@@ -2,10 +2,14 @@
 
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ConnectionStatus } from '@dinkster/client'
+import { parseSupervisorStatus, type ConnectionStatus } from '@dinkster/client'
 import { registerCatalog, setLocale, type Signal } from '@dinkster/core'
 import { AppState } from '../src/app-state.js'
 import { BackendsPanel } from '../src/BackendsPanel.js'
+import { ProblemsPanel } from '../src/ProblemsPanel.js'
+import { createConnectionProfile } from '../src/connection-profiles.js'
+import { useSignal } from '../src/solid-adapter.js'
+import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 
 const disposers: (() => void)[] = []
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
@@ -28,6 +32,110 @@ afterEach(() => {
 })
 
 describe('BackendsPanel', () => {
+  it('localizes engine failure reasons, retains full diagnostics in Log and omits redundant state detail', () => {
+    const { app, root } = mount()
+    const backend = app.backends.get()[0]!
+    const engine = () => [...root.querySelectorAll('dt')].find((label) => label.textContent === 'Engine')!.nextElementSibling!
+    backend.supervisor.set({ protocol: 1, state: 'ready', detail: 'Engine healthy' })
+    expect(engine().textContent).toBe('Ready')
+    for (const state of ['starting', 'ready', 'stopped'] as const) {
+      backend.supervisor.set({ protocol: 1, state, detail: state })
+      expect(engine().textContent).toBe(state[0]!.toUpperCase() + state.slice(1))
+    }
+    for (const [state, detail] of [
+      ['starting', 'Waiting for the engine endpoint'],
+      ['ready', 'Connected through the local gateway'],
+    ] as const) {
+      backend.supervisor.set({ protocol: 1, state, detail })
+      expect(engine().textContent).toContain(detail)
+    }
+    backend.supervisor.set({ protocol: 1, state: 'ready' })
+    expect(engine().textContent).toBe('Ready')
+    const detail = 'engine exited during startup (exit code 2)'
+    for (const [code, wording] of [
+      ['engine-exited-during-startup', 'Stopped while starting'],
+      ['engine-exited', 'Stopped unexpectedly'],
+      ['startup-timeout', 'Did not finish starting'],
+      ['engine-unresponsive', 'Stopped answering'],
+      ['startup-failed', 'Could not start'],
+      ['future-reason', 'Could not start'],
+    ]) {
+      backend.supervisor.set(parseSupervisorStatus({ protocol: 1, state: 'failed', detail, reason: { code } }))
+      expect(engine().textContent).toBe(`Failed${wording}`)
+    }
+    backend.supervisor.set({ protocol: 1, state: 'failed', detail: 'an exception with private paths' })
+    expect(engine().textContent).toBe('FailedCould not start')
+    expect(app.logs.get().filter((entry) => entry.message === detail)).toHaveLength(1)
+    expect(app.logs.get().at(-1)).toMatchObject({ severity: 'error', message: 'an exception with private paths' })
+    backend.supervisor.set({ protocol: 1, state: 'starting' })
+    backend.supervisor.set({ protocol: 1, state: 'failed', detail })
+    expect(app.logs.get().filter((entry) => entry.message === detail)).toHaveLength(2)
+  })
+
+  it('explains discovery failures for added and saved addresses and reveals their own Problems entry', async () => {
+    createConnectionProfile('Studio', 'http://saved.test')
+    const { app, root } = mount(prepareWorkflowApp(new AppState()))
+    app.createWorkflow()
+    const problemRoot = document.createElement('div')
+    document.body.append(problemRoot)
+    disposers.push(render(() => {
+      const diagnostics = useSignal(app.problems)
+      return <ProblemsPanel app={app} diagnostics={diagnostics} compatSkips={() => []} />
+    }, problemRoot))
+    const saved = root.querySelector('[data-connection="http://saved.test"]')!
+    saved.querySelector<HTMLButtonElement>('button[aria-controls]')!.click()
+    const originalFetch = globalThis.fetch
+    try {
+      for (const [index, [status, suffix, details]] of ([
+        [undefined, 'unanswered', false],
+        [200, 'unrecognized', true],
+        [401, 'access', false],
+        [403, 'access', false],
+        [404, 'unrecognized', true],
+        [429, 'server', true],
+        [500, 'server', true],
+      ] as const).entries()) {
+        globalThis.fetch = async (url) => {
+          if (status === undefined) throw new TypeError('Failed to fetch')
+          if (String(url).endsWith('/supervisor/status')) return Response.json({}, { status: 404 })
+          return new Response(status === 200 ? '<html>Not an engine</html>' : '{}', {
+            status, headers: { 'Content-Type': status === 200 ? 'text/html' : 'application/json' },
+          })
+        }
+        const addSentence = suffix === 'unanswered' ? 'Nothing answered at this address.'
+          : suffix === 'access' ? 'This address refused access.'
+          : suffix === 'server' ? 'The server at this address reported an error.'
+          : 'This address did not answer as a Dinkster engine.'
+        const savedSentence = suffix === 'unanswered' ? 'Nothing answered at Studio.'
+          : suffix === 'access' ? 'Studio refused access.'
+          : suffix === 'server' ? 'The server at Studio reported an error.'
+          : 'Studio did not answer as a Dinkster engine.'
+        button(root, 'Add backend').click()
+        const input = root.querySelector<HTMLInputElement>('[data-testid="backend-url-input"]')!
+        const address = `http://added-${index}.test`
+        input.value = address
+        input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+        input.closest('form')!.requestSubmit()
+        await vi.waitFor(() => expect(root.querySelector('#backend-add-error')?.textContent).toContain(addSentence))
+        const action = root.querySelector<HTMLButtonElement>('#backend-add-error button')
+        expect(action !== null).toBe(details)
+        if (action) {
+          action.click()
+          await vi.waitFor(() => expect(document.activeElement?.textContent).toContain(address))
+        }
+        button(root, 'Cancel').click()
+        saved.querySelector<HTMLButtonElement>('[data-testid="profile-connect"]')!.click()
+        await vi.waitFor(() => expect(saved.querySelector('[role="alert"]')?.textContent).toContain(savedSentence))
+        const savedAction = [...saved.querySelectorAll<HTMLButtonElement>('[role="alert"] button')].find((action) => action.textContent === 'Show in Problems')
+        expect(savedAction !== undefined).toBe(details)
+        if (savedAction) {
+          savedAction.click()
+          await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('http://saved.test'))
+        }
+      }
+    } finally { globalThis.fetch = originalFetch }
+  })
+
   it('confirms running or queued engine work, cancels safely and restarts an idle engine immediately', async () => {
     const { app, root } = mount()
     const backend = app.backends.get()[0]!
@@ -84,7 +192,7 @@ describe('BackendsPanel', () => {
     const app = new AppState()
     const backend = app.addBackend('http://studio.test:8188', 'Studio', false, 'dinkster')!
     ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
-    backend.schemaState.set({ status: 'error', message: '502 Bad Gateway' })
+    backend.schemaState.set({ status: 'error', reason: 'server', message: '502 Bad Gateway' })
     vi.spyOn(app, 'refreshBackendSchemas').mockImplementation(async () => {
       backend.schemaState.set({ status: 'ready' })
     })
@@ -95,18 +203,18 @@ describe('BackendsPanel', () => {
     const row = root.querySelector(`[data-connection="${backend.id}"]`)!
     const toggle = row.querySelector<HTMLButtonElement>('button[aria-controls]')!
     expect(toggle.textContent).toContain('Studio')
-    expect(toggle.textContent).toContain('node types not read')
+    expect(toggle.textContent).toContain('nodes not loaded')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     toggle.click()
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(row.textContent).toContain('http://studio.test:8188')
-    expect(row.querySelector('[role="alert"]')?.textContent).toContain('Could not load the backend')
+    expect(row.querySelector('[role="alert"]')?.textContent).toContain('The server at Studio reported an error.')
     expect(row.textContent).not.toContain('502 Bad Gateway')
     expect(button(row, 'Connect')).toBeUndefined()
     button(row, 'Try again').click()
     await flush()
     expect(row.textContent).not.toContain('502 Bad Gateway')
-    expect(toggle.textContent).not.toContain('node types not read')
+    expect(toggle.textContent).not.toContain('nodes not loaded')
     expect(root.querySelector('[data-connection="local"]')?.textContent).toContain('This computer')
   })
 
@@ -231,6 +339,7 @@ describe('BackendsPanel', () => {
       'backendsPanel.action.restarting': '[RESTARTING]',
       'backendsPanel.action.restart': '[RESTART ENGINE]',
       'backendsPanel.connection.reconnecting': '[RECONNECTING]',
+      'backendsPanel.engine.failure.start': '[COULD NOT START]',
       'backendsPanel.notice.schemaFailed': '[SCHEMA FAILED: {message}]',
       'backendsPanel.title': '[BACKEND CONNECTIONS]',
       'raw.engine.detail': '[TRANSLATED ENGINE DETAIL]',
@@ -261,7 +370,9 @@ describe('BackendsPanel', () => {
     expect(input.value).toBe('http://entered.example.test:7000/raw')
     expect(card.textContent).toContain('[RECONNECTING]')
     expect(card.textContent).not.toContain('raw.schema.failure')
-    expect(card.textContent).toContain('raw.engine.detail')
+    expect(card.textContent).toContain('[COULD NOT START]')
+    expect(card.textContent).not.toContain('raw.engine.detail')
+    expect(app.logs.get().some((entry) => entry.message === 'raw.engine.detail')).toBe(true)
     expect(card.textContent).toContain('Raw backend label')
     expect(card.textContent).not.toContain('[TRANSLATED ENGINE DETAIL]')
     expect(card.textContent).not.toContain('[TRANSLATED BACKEND LABEL]')
@@ -302,7 +413,7 @@ describe('BackendsPanel', () => {
     const enter = (value: string) => { input.value = value; input.dispatchEvent(new InputEvent('input', { bubbles: true })) }
     enter('/')
     input.closest('form')!.requestSubmit()
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('already connected')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This is the same backend as Local.')
     expect(discover).not.toHaveBeenCalled()
     enter('http://new.test:9000')
     input.closest('form')!.requestSubmit()
@@ -323,7 +434,7 @@ describe('BackendsPanel', () => {
     next.value = 'http://new.test:9000/'
     next.dispatchEvent(new InputEvent('input', { bubbles: true }))
     next.closest('form')!.requestSubmit()
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('already connected')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This is the same backend as New.')
     expect(discover).toHaveBeenCalledTimes(2)
   })
 })

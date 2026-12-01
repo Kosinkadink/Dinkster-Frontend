@@ -16,7 +16,7 @@
  *   artifact's provenance. Unknown ids (backend graph expansion) are kept.
  */
 
-import type { RuntimeErrorDetail } from '../diagnostics.js'
+import type { Diagnostic, RuntimeErrorDetail } from '../diagnostics.js'
 import type { ConnectionId, ExecutionRef } from '../ids.js'
 import type { ExecutionArm } from '../schema/model.js'
 
@@ -346,6 +346,8 @@ export type NormalizedEvent =
       readonly timestamp: number
       readonly runtimeNodeId?: string
       readonly detail: RuntimeErrorDetail
+      /** Individual admission refusals retain their stable codes and input identities. */
+      readonly diagnostics?: readonly Diagnostic[]
     }
   | { readonly kind: 'interrupted' | 'cancelled'; readonly execution: ExecutionRef; readonly timestamp: number }
   | { readonly kind: 'completed'; readonly execution: ExecutionRef; readonly timestamp: number }

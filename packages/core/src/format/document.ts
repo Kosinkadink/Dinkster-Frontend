@@ -429,8 +429,7 @@ export interface BoundaryItem {
   /**
    * Presentation only: the input still drives its bound fields exactly as a
    * wired one does, but no wire is drawn from the Inputs panel and the panel
-   * row has no pin. Valid only on an input the instance shows as a field (a
-   * promoted 'port' binding). Never semantic:
+   * row has no pin. Valid on a promoted field or a whole construct. Never semantic:
    * compile and the cache key ignore it.
    */
   readonly wireHidden?: true
@@ -466,6 +465,14 @@ export interface BoundaryOutputEntry extends BoundaryItem {
   readonly ownRow?: true
 }
 
+/** A declared button forwarded from one inner node, with no value or wire. */
+export interface BoundaryButtonEntry {
+  readonly kind: 'button'
+  readonly id: string
+  readonly node: NodeId
+  readonly button: string
+}
+
 /** A box that opens and closes. Layout only: it opens no scope. */
 export interface BoundarySectionEntry {
   readonly kind: 'section'
@@ -484,7 +491,7 @@ export interface BoundaryLineEntry {
   readonly rows: readonly BoundaryInputEntry[]
 }
 
-export type BoundaryEntry = BoundaryInputEntry | BoundaryOutputEntry | BoundarySectionEntry | BoundaryLineEntry
+export type BoundaryEntry = BoundaryInputEntry | BoundaryOutputEntry | BoundaryButtonEntry | BoundarySectionEntry | BoundaryLineEntry
 
 /**
  * A subgraph definition's boundary: one ordered body in the order the
@@ -520,6 +527,11 @@ export function boundaryItemsWithPaths(
 export const boundaryItems = (boundary: Boundary | undefined, side: 'inputs' | 'outputs'): readonly BoundaryItem[] =>
   boundaryItemsWithPaths(boundary, side).map(({ item }) => item)
 
+/** Buttons in body order, including those inside layout sections. */
+export const boundaryButtons = (boundary: Boundary | undefined): readonly BoundaryButtonEntry[] =>
+  (boundary?.body ?? []).flatMap((entry) => entry.kind === 'button' ? [entry]
+    : entry.kind === 'section' ? boundaryButtons({ body: entry.rows }) : [])
+
 const entryOf = (item: BoundaryItem, side: 'inputs' | 'outputs'): BoundaryInputEntry | BoundaryOutputEntry =>
   side === 'inputs' ? { ...item, kind: 'input' } : { ...item, kind: 'output' }
 
@@ -536,9 +548,14 @@ export const boundaryOf = (inputs: readonly BoundaryItem[], outputs: readonly Bo
 export function mapBoundaryItems(
   boundary: Boundary,
   map: (item: BoundaryItem, side: 'inputs' | 'outputs', index: number) => BoundaryItem | undefined,
+  mapButton: (entry: BoundaryButtonEntry) => BoundaryButtonEntry | undefined = (entry) => entry,
 ): Boundary {
   const next = { inputs: 0, outputs: 0 }
   const visit = (entries: readonly BoundaryEntry[]): BoundaryEntry[] => entries.flatMap((entry): BoundaryEntry[] => {
+    if (entry.kind === 'button') {
+      const mapped = mapButton(entry)
+      return mapped === undefined ? [] : [mapped]
+    }
     if (entry.kind === 'section') return [{ ...entry, rows: visit(entry.rows) }]
     if (entry.kind === 'line') {
       const rows = visit(entry.rows) as BoundaryInputEntry[]
@@ -859,6 +876,7 @@ export interface GraphViewState {
    * subgraph node outside. Absent = folded, at the editor's own height.
    */
   readonly inputsPanel?: {
+    readonly sections?: Readonly<Record<string, { readonly collapsed: boolean }>>
     readonly editors?: Readonly<Record<string, { readonly unfolded: boolean }>>
     readonly pictureHeights?: Readonly<Record<string, number>>
   }

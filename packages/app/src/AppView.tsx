@@ -4,7 +4,7 @@
  *
  * This file intentionally imports nothing from
  * @dinkster/canvas. It reads the same DocumentSession, resolves the same
- * schema registry, writes through the same node.setValue command, and
+ * schema registry, writes through the same widget value commands, and
  * queues through the same AppState.queue path as the graph editor - an
  * exposed value edited here is the identical document write a canvas
  * widget edit produces.
@@ -15,8 +15,7 @@
  * commit/reorder/rename dispatches.
  *
  * Inline control coverage: INT/FLOAT, STRING (single/multiline), BOOLEAN,
- * COLOR, and static/remote COMBO. ASSET and selector-derived rows remain
- * read-only with an "edit on canvas" hint.
+ * COLOR, ASSET, and static/remote COMBO, including a node's own selector.
  */
 
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
@@ -42,13 +41,15 @@ import {
   uuidv4,
   inputsOf,
   isCanonicalUnsafeInteger,
+  isAssetWidgetInput,
+  isComboWidgetInput,
   isNumberWidget,
   type CommandOutcome,
   type ExposedParameter,
   type ExposedPreview,
   type Json,
 } from '@dinkster/core'
-import type { RefreshableScopedClient } from '@dinkster/client'
+import type { LookupClient, RefreshableScopedClient } from '@dinkster/client'
 import {
   buildParamRows,
   buildPreviewRows,
@@ -59,11 +60,13 @@ import {
   moveExposedInvocation,
   moveExposedPreviewInvocation,
   numberAttr,
+  parameterValueCommand,
+  parameterValueEditable,
   previewRuntimeMapping,
   type ParamRow,
   type PreviewRow,
 } from './app-view-rows.js'
-import type { AppState, Tab } from './app-state.js'
+import { isReadOnlyTab, type AppState, type Tab } from './app-state.js'
 import type { EditorHostContext } from './editors.js'
 import { useSignal } from './solid-adapter.js'
 import { isTextTarget } from './settings.js'
@@ -75,8 +78,10 @@ import { CancelExecutionButton } from './CancelExecutionButton.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductSelect, type ProductSelectOption } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
-import { ProductNotice } from './ProductForm.js'
+import { ProductFieldMessage, ProductNotice } from './ProductForm.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
+import { ExposedAssetField } from './ExposedAssetField.js'
+import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
@@ -90,7 +95,7 @@ import {
   type NodePreviewSurface,
 } from './node-previews.js'
 import { parseAppViewText } from './app-view-text.js'
-import { lookupAnswersOf } from './lookup-demand.js'
+import { LookupDemand, lookupAnswersOf } from './lookup-demand.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { RequestFailure } from '@dinkster/client'
@@ -318,7 +323,7 @@ function AppViewColorPicker(props: {
 }
 
 function isComboParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
-  return row.spec?.widgetType === 'COMBO'
+  return isComboWidgetInput(row.item.spec)
 }
 
 export function isBooleanParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
@@ -356,7 +361,9 @@ export function ExposedParameterInput(props: {
   readonly onError: (message: string | undefined) => void
   readonly onDraftActive: (active: boolean) => void
   readonly combo: JSX.Element
+  readonly multiCombo?: JSX.Element
   readonly video?: JSX.Element
+  readonly asset?: JSX.Element
 }) {
   const message = useAppMessage()
   const spec = () => props.row.spec!
@@ -404,7 +411,9 @@ export function ExposedParameterInput(props: {
       <AppViewColorPicker value={stringValue()} draftScopeId={props.draftScopeId} label={props.row.label} onCommit={props.onCommit} />
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
+    <Match when={spec().widgetType === 'MULTI_COMBO'}>{props.multiCombo}</Match>
     <Match when={isVideoParameter(props.row)}>{props.video}</Match>
+    <Match when={isAssetWidgetInput(props.row.item.spec)}>{props.asset}</Match>
   </Switch>
 }
 
@@ -456,12 +465,20 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       const backend = props.app.backendForTab(tab)
       return backend.protocol === 'dinkster' ? backend.connection.assetUrl(digest) : undefined
     },
+    inputVideoAvailable: async (digest, signal) => {
+      const tab = activeTab()
+      if (tab === undefined) return false
+      const backend = props.app.backendForTab(tab)
+      return backend.protocol === 'dinkster' && (await backend.connection.checkAssetAvailability([digest], {
+        scope: 'local', ...(signal === undefined ? {} : { signal }),
+      }))[0]?.status === 'available'
+    },
     onDecoded: () => setPreviewTick((value) => value + 1),
     validateMediaRendition: validateBrowserMediaRendition,
   })
   onCleanup(() => previewLoader.dispose?.())
 
-  const frozen = (): boolean => activeTab()?.execution !== undefined
+  const frozen = (): boolean => isReadOnlyTab(activeTab())
 
   /**
    * Arrange mode shows the authoring tools (reorder, rename, remove); use
@@ -573,20 +590,43 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     onCleanup(unsubscribe)
   })
 
-  const rows = createMemo((): readonly ParamRow[] => {
+  const resolvedRows = createMemo((): readonly ParamRow[] => {
     docTick()
     extensionsTick()
     const tab = activeTab()
     if (!tab) return []
     const reg = registry()
     const resolve = reg ? (type: string) => reg.resolve(type) : undefined
-    // An automatic lookup field shows the answer the canvas holds; a frozen
-    // view of a run calls no lookups.
     lookupTick()
     const backend = props.app.backendForTab(tab)
-    return buildParamRows(tab.store.doc, resolve, tab.execution === undefined ? lookupAnswersOf(backend.lookups) : undefined,
-      tab.execution === undefined ? backend.fileFacts.read : undefined)
+    return buildParamRows(tab.store.doc, resolve, !isReadOnlyTab(tab) ? lookupAnswersOf(backend.lookups) : undefined,
+      !isReadOnlyTab(tab) ? backend.fileFacts.read : undefined, true)
   })
+  const rows = createMemo(() => resolvedRows().filter((row) => row.kind !== 'live' || row.item.spec.hidden !== true))
+
+  const lookupDemands = new Map<LookupClient, LookupDemand>()
+  createEffect(() => {
+    backendsTick()
+    const tab = activeTab()
+    const lookups = tab !== undefined && !isReadOnlyTab(tab) && registry() !== undefined
+      ? props.app.backendForTab(tab).lookups : undefined
+    for (const [client, demand] of lookupDemands) {
+      if (client === lookups) continue
+      demand.dispose()
+      lookupDemands.delete(client)
+    }
+    if (lookups === undefined || tab === undefined) return
+    let demand = lookupDemands.get(lookups)
+    if (demand === undefined) lookupDemands.set(lookups, (demand = new LookupDemand(lookups)))
+    demand.show(resolvedRows().flatMap((row) => row.kind !== 'live' || row.item.kept !== undefined ? [] : [{
+      nodeType: row.node.type,
+      node: JSON.stringify([tab.id, row.entry.graphId, row.entry.nodeId, row.entry.inputId]),
+      items: row.item.spec.hidden === true ? [] : [row.item],
+      // A hidden field still asks for the dependencies that can reveal it.
+      ...(row.item.lookupDependencies === undefined ? {} : { lookupDependencies: row.item.lookupDependencies }),
+    }]))
+  })
+  onCleanup(() => { for (const demand of lookupDemands.values()) demand.dispose() })
 
   const previewCandidates = createMemo((): readonly PreviewRow[] => {
     docTick()
@@ -612,11 +652,11 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const tab = activeTab()
     if (tab === undefined) return []
     const boundExec = props.app.executionForTab(tab)
-    const live = tab.execution !== undefined || boundExec?.artifact === undefined
+    const live = isReadOnlyTab(tab) || boundExec?.artifact === undefined
       ? undefined
       : props.app.compileTabCached(tab)
     const liveArtifact = live?.ok ? live.artifact : undefined
-    const retained = tab.execution === undefined && boundExec !== undefined && props.app.overlayModeForTab(tab) === 'latest'
+    const retained = !isReadOnlyTab(tab) && boundExec !== undefined && props.app.overlayModeForTab(tab) === 'latest'
       ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, [], registry()?.resolve)
       : undefined
     const exec = retained?.execution ?? boundExec
@@ -647,7 +687,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         runtimeIds,
         runtimeIdsOf: mapping?.own,
         running: runtimeIds.some((runtimeId) => exec?.nodes[runtimeId]?.state === 'running'),
-        frozen: tab.execution !== undefined,
+        frozen: isReadOnlyTab(tab),
         exactProducer,
         ...(retained === undefined ? {} : { retainedRuntimeIds: retained.retainedRuntimeIds }),
         companionSources: companionSourcesOf(def, undefined, (nodeId, inputId) => {
@@ -856,7 +896,9 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   /** All controls converge on the same undoable document command. */
   const commit = async (row: Extract<ParamRow, { kind: 'live' }>, value: Json, stillWanted: () => boolean = () => true): Promise<boolean> => {
     const tab = activeTab()
-    if (!tab || frozen()) return false
+    const current = rows().find((candidate) => exposedKey(candidate.entry) === exposedKey(row.entry))
+    if (!tab || !stillWanted() || current?.kind !== 'live' || !editable(current)) return false
+    row = current
     if (row.spec !== undefined) {
       const error = widgetCommitError(widgetRegistry().kind(row.spec.widgetType), value, row.spec)
       if (error !== undefined) {
@@ -868,15 +910,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const store = tab.store
     const owner = commitOwner
     try {
-      const outcome = await props.app.dispatchTo(tab, {
-        command: 'node.setValue',
-        params: {
-          graphId: row.entry.graphId,
-          nodeId: row.entry.nodeId,
-          inputId: row.valueKey,
-          value,
-        },
-      })
+      const outcome = await props.app.dispatchTo(tab, parameterValueCommand(row, value))
       if (!live || !stillWanted() || owner !== commitOwner || activeTab() !== tab || tab.store !== store) return false
       if (!outcome.ok) setError(row.entry, outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))
       return outcome.ok
@@ -1298,7 +1332,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       : row.spec ? comboOptions(row.spec) : []
   }
 
-  const ComboControl = (controlProps: { readonly row: Extract<ParamRow, { kind: 'live' }> }) => {
+  const ComboControl = (controlProps: { readonly row: Extract<ParamRow, { kind: 'live' }>; readonly problemId?: string | undefined }) => {
     const options = () => optionsFor(controlProps.row)
     const selected = () => options().findIndex((option) => option.value === controlProps.row.value)
     const selectOptions = (): readonly ProductSelectOption<Json>[] => [
@@ -1309,11 +1343,13 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       class="app-view-control"
       testId="app-view-combo"
       ariaLabel={controlProps.row.label}
+      ariaDescribedBy={controlProps.problemId}
       options={selectOptions()}
       selectedId={selected() === -1 ? 'oov' : String(selected())}
       dataAttributes={{
         'data-remote': controlProps.row.spec?.remote ? (remoteFor(controlProps.row)?.state ?? 'idle') : 'static',
         'data-param-select': rowKey(controlProps.row.entry),
+        'data-tone': controlProps.problemId === undefined ? undefined : 'warning',
       }}
       onFocus={() => loadRemoteOptions(controlProps.row)}
       onPointerDown={() => loadRemoteOptions(controlProps.row)}
@@ -1363,11 +1399,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       rect: { x: 0, y: 0, width: 0, height: 0 },
     })
   }
-  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'VIDEO_EDIT'])
+  const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'VIDEO_EDIT', 'ASSET'])
   const editable = (row: Extract<ParamRow, { kind: 'live' }>): boolean =>
     !frozen() &&
-    !row.linked &&
-    !row.derived &&
+    parameterValueEditable(row) &&
     row.spec !== undefined &&
     editableKinds.has(row.spec.widgetType)
 
@@ -1376,7 +1411,11 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       ? message('appView.readOnly.linked')
       : row.derived
         ? message('appView.readOnly.derived')
-        : message('appView.readOnly.unsupported')
+        : row.item.kept !== undefined
+          ? row.item.kept
+          : row.item.disabled || row.item.readOnly
+            ? (row.item.disabled && row.item.disabledReason) || message('storagePanel.readOnly')
+            : message('appView.readOnly.unsupported')
 
   const display = (value: Json | undefined): string => {
     return value === undefined ? message('appView.value.unset') : typeof value === 'string' ? value : JSON.stringify(value)
@@ -1789,24 +1828,27 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <ProductButton size="compact" type="button" disabled={edit.pending()} aria-label={message('appView.text.link')} onPointerDown={(event) => event.preventDefault()} onClick={() => wrap('[', '](https://)', message('appView.text.linkPlaceholder'))}>{message('appView.text.link')}</ProductButton>
             <span>{message('appView.text.formattingHint')}</span>
           </div>
-          <ProductTextArea
-            ref={editor}
-            class="app-layout-text-input"
-            data-testid="app-layout-text-input"
-            aria-label={message('appView.text.content')}
-            value={draft()}
-            readOnly={edit.pending()}
-            aria-invalid={edit.refusal() !== undefined}
-            aria-describedby={edit.refusal() === undefined ? undefined : edit.noticeId}
-            onInput={(event) => setDraft(event.currentTarget.value)}
-            onBlur={commitDraft}
-            onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                event.preventDefault()
-                commitDraft()
-              }
-            }}
-          />
+          <div onFocusOut={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) commitDraft()
+          }}>
+            <ProductTextArea
+              ref={editor}
+              class="app-layout-text-input"
+              data-testid="app-layout-text-input"
+              aria-label={message('appView.text.content')}
+              value={draft()}
+              readOnly={edit.pending()}
+              aria-invalid={edit.refusal() !== undefined}
+              aria-describedby={edit.refusal() === undefined ? undefined : edit.noticeId}
+              onInput={(event) => setDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                  event.preventDefault()
+                  commitDraft()
+                }
+              }}
+            />
+          </div>
         </div>
       </Show>
     )
@@ -1820,6 +1862,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   }) => {
     const row = () => controlProps.flow.row
     const liveRow = (): Extract<ParamRow, { kind: 'live' }> => row() as Extract<ParamRow, { kind: 'live' }>
+    const comboControl = (): boolean => isComboParameter(liveRow())
     const videoControl = (): boolean => isVideoParameter(liveRow())
     const booleanControl = (): boolean => isBooleanParameter(liveRow())
     const listControl = (): boolean => isListParameter(liveRow())
@@ -1831,6 +1874,16 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           ? formatReadOnlyWidgetValue(value, spec) : formatReadOnlyValue(value)
     }
     const accessibleLabelId = `app-view-control-${createUniqueId()}`
+    const optionProblemId = `app-view-option-problem-${createUniqueId()}`
+    const optionProblem = () => {
+      const current = row()
+      if (current.kind !== 'live' || current.linked || current.derived) return undefined
+      const spec = current.spec
+      if (!comboControl() || spec?.looked?.options === undefined) return undefined
+      const kind = widgetRegistry().kind(spec.widgetType)
+      if (kind === undefined || !kind.valueSchema.validate(current.value, spec)) return undefined
+      return kind.validate(current.value, spec).find((problem) => problem.code === 'widget.COMBO.unknownOption')
+    }
     const label = (): string => {
       const current = row()
       return current.kind === 'live' ? current.label : (current.entry.label ?? current.entry.inputId)
@@ -1844,11 +1897,29 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         if (tab) props.app.dispatchTo(tab, moveExposedInvocation(row().entry, controlProps.flow.registryIndex + delta))
       }
     }
+    const AssetControl = () => <ExposedAssetField row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId}
+      disabled={!editable(liveRow())}
+      captureCurrent={() => {
+        const tab = activeTab()!
+        const store = tab.store
+        const registry = props.app.registryForTab(tab)
+        const owner = commitOwner
+        return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
+      }} onCommit={(value, current) => commit(liveRow(), value, current)} />
     const InlineControl = () => {
       return <ExposedParameterInput row={liveRow()} labelId={accessibleLabelId} draftScopeId={draftScopeId}
         onCommit={(value, current) => commit(liveRow(), value, current)}
         onError={(error) => setError(liveRow().entry, error)} onDraftActive={inlineDraftActive}
-        combo={<ComboControl row={liveRow()} />}
+        combo={<ComboControl row={liveRow()} problemId={optionProblem() === undefined ? undefined : optionProblemId} />}
+        multiCombo={<ExposedMultiChoiceField app={props.app} row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId}
+          captureCurrent={() => {
+            const tab = activeTab()!
+            const store = tab.store
+            const registry = props.app.registryForTab(tab)
+            const owner = commitOwner
+            return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
+          }} onCommit={(value, current) => commit(liveRow(), value, current)} />}
+        asset={<AssetControl />}
         video={<ProductButton type="button" aria-label={message('appView.control.editVideo', { label: liveRow().label })}
           onClick={() => openVideoEditor(liveRow())}>{message('appView.control.editTrimCrop')}</ProductButton>} />
     }
@@ -1973,13 +2044,17 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <Show
               when={editable(liveRow())}
               fallback={
-                <p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
-                  <Show when={productControl() && !booleanControl()}>{readOnlyValue()}</Show>
+                <><Show when={isAssetWidgetInput(liveRow().item.spec)}><AssetControl /></Show>
+                <p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec) ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
+                  <Show when={productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec)}>{readOnlyValue()}</Show>
                   <span class="app-view-hint">{readOnlyHint(liveRow())}</span>
-                </p>
+                </p></>
               }
             >
               <Show when={!booleanControl() && !videoControl()}><InlineControl /></Show>
+            </Show>
+            <Show when={optionProblem()}>
+              {(problem) => <ProductFieldMessage id={optionProblemId} tone="warning" testId="app-view-option-problem">{problem().message}</ProductFieldMessage>}
             </Show>
             <Show when={errors().get(rowKey(row().entry))}>
               {(message) => <ProductFieldError testId="app-view-error">{message()}</ProductFieldError>}
@@ -2024,7 +2099,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       const selected = output()
       const tab = activeTab()
       const execution = tab === undefined ? undefined : props.app.executionForTab(tab)
-      if (selected !== undefined && execution !== undefined) setViewer({ output: selected, provenance: executionOutputProvenance(execution, props.app.backendFor(execution.ref.connection)) })
+      if (selected !== undefined && execution !== undefined) setViewer({ output: selected, provenance: executionOutputProvenance(execution, props.app.backendFor(execution.ref.connection), props.app.backends.get().length > 1) })
     }
     createEffect(() => {
       const current = viewer()
@@ -2585,23 +2660,24 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               item: { id: freshLayoutId('group'), kind: 'group', title: message('appView.content.defaultGroup'), children: [] },
             })}
           ><Icon icon={FolderPlus} /> {message('appView.content.group')}</ProductButton>
-          <ProductButton size="compact"
-            type="button"
-            data-testid="app-layout-add-queue"
-            disabled={queueTargetOptions().length === 0}
-            onClick={() => {
-              const target = queueTargetOptions()[0]
-              if (target === undefined) return
-              dispatchLayout('app.layout.add', {
-                item: {
-                  id: freshLayoutId('queue'),
-                  kind: 'queue',
-                  label: message('appView.queue.defaultLabel'),
-                  targets: [{ graphId: target.graphId, nodeId: target.nodeId }],
-                },
-              })
-            }}
-          ><Icon icon={Play} /> {message('appView.content.queue')}</ProductButton>
+          <Show when={queueTargetOptions().length > 0}>
+            <ProductButton size="compact"
+              type="button"
+              data-testid="app-layout-add-queue"
+              onClick={() => {
+                const target = queueTargetOptions()[0]
+                if (target === undefined) return
+                dispatchLayout('app.layout.add', {
+                  item: {
+                    id: freshLayoutId('queue'),
+                    kind: 'queue',
+                    label: message('appView.queue.defaultLabel'),
+                    targets: [{ graphId: target.graphId, nodeId: target.nodeId }],
+                  },
+                })
+              }}
+            ><Icon icon={Play} /> {message('appView.content.queue')}</ProductButton>
+          </Show>
         </div>
       </Show>
       <Show

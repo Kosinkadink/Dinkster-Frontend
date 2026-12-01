@@ -1014,21 +1014,28 @@ export function deriveSceneOverlays(args: {
   const recordedProducerArgs = {
     execNodes: exec?.nodes,
     frozen: args.frozen,
-    runtimeIdsOf: (nodeId: string) => draftAffected.has(nodeId) ? [] : ownRuntimeIds?.(nodeId) ?? [],
+    runtimeIdsOf: (nodeId: string, path?: readonly string[]) => {
+      if (path === undefined || JSON.stringify(path) === JSON.stringify(instancePath)) return draftAffected.has(nodeId) ? [] : ownRuntimeIds?.(nodeId) ?? []
+      if (exec === undefined) return []
+      return occurrencesForView({ instancePath: path, runtimeIds: new Set(Object.keys(exec.nodes)), toSource: executionToSource }).own.get(nodeId) ?? []
+    },
     exactProducer: args.exactProducer,
     retainedRuntimeIds: args.retainedRuntimeIds,
     ...(exec?.artifact?.provenance.outputAliases !== undefined
       ? { outputAliases: exec.artifact.provenance.outputAliases }
       : {}),
   }
-  const currentProducerValue = (nodeId: string, outputId: string): Json | undefined => {
-    const display = recordedProducerDisplay(recordedProducerArgs, nodeId, outputId, true)
+  const currentProducerValue = (nodeId: string, outputId: string, path?: readonly string[]): Json | undefined => {
+    const display = recordedProducerDisplay(recordedProducerArgs, nodeId, outputId, true, path)
     return display?.stale === true ? undefined : display?.value
   }
   const estimates =
     mirrorsOn && !args.frozen && args.def !== undefined && args.resolveSchema !== undefined
       ? deriveMirrorEstimates(args.def, args.resolveSchema, {
           producerValue: currentProducerValue,
+          ...(args.doc === undefined || instancePath === undefined ? {} : {
+            occurrence: { document: args.doc, instancePath },
+          }),
         })
       : undefined
 
@@ -1046,6 +1053,7 @@ export function deriveSceneOverlays(args: {
 
   const derived = deriveCompanions({
     def: args.def,
+    ...(args.doc === undefined || instancePath === undefined ? {} : { occurrence: { document: args.doc, instancePath } }),
     ...recordedProducerArgs,
     tapValueOf,
     resolveSchema: args.resolveSchema,

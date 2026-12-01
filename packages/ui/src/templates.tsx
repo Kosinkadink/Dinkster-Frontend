@@ -6,8 +6,11 @@ import {
   createUniqueId,
   type JSX,
 } from 'solid-js'
-import { Check, ChevronLeft, Download, Search } from 'lucide-solid'
-import { ProductIcon, ProductTextButton, ProductTextInput } from './controls.js'
+import Check from 'lucide-solid/icons/check'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import Download from 'lucide-solid/icons/download'
+import Search from 'lucide-solid/icons/search'
+import { ProductIcon, ProductTextButton, ProductSearchInput } from './controls.js'
 import { ProductPageAnswer, ProductPageLoad } from './page-load-content.js'
 import type { createPageLoad } from './page-load.js'
 import { ProductPanelMessage } from './messages.js'
@@ -181,6 +184,7 @@ export function ProductTemplatesPage<T>(props: {
   group: string
   onGroup: (id: string) => void
   searchLabel: string
+  clearSearchLabel: string
   search: string
   onSearch: (value: string) => void
   /** The way out, such as a "Blank workflow" button. */
@@ -339,8 +343,8 @@ export function ProductTemplatesPage<T>(props: {
           <div class="dinkster-templates-bar">
             <span class="dinkster-templates-search">
               <ProductIcon icon={Search} />
-              <ProductTextInput
-                type="search"
+              <ProductSearchInput
+                clearLabel={props.clearSearchLabel}
                 aria-label={props.searchLabel}
                 placeholder={props.searchLabel}
                 value={props.search}

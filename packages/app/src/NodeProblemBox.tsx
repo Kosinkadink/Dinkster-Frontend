@@ -13,6 +13,7 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
   const actionLabel = (action: ProblemBoxAction): string => action === 'set-secret'
     ? message('problems.action.setSecret')
     : action === 'replace-secret' ? message('problems.action.replaceSecret')
+    : action === 'trust-machine' ? message('problems.action.trustMachine')
     : action === 'edit-field' ? message('problemBox.editField')
     : action === 'review-model' ? message('problems.action.reviewModel')
     : action === 'model-management' ? message('problems.action.modelManagement')
@@ -26,7 +27,11 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     kind: line.kind,
     ...(line.row === undefined ? {} : { row: line.row }),
     ...(line.rowName === undefined ? {} : { rowName: line.rowName }),
-    message: line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
+    message: line.problem?.diagnostic.code === 'validation.list-into-scalar' || line.problem?.diagnostic.code === 'solve.listIntoScalar'
+      ? message('problemBox.listIntoSingle')
+      : line.problem?.diagnostic.code === 'validation.scalar-into-list' || line.problem?.diagnostic.code === 'solve.scalarIntoList'
+      ? message('problemBox.singleIntoList')
+      : line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
       ? line.problem.diagnostic.hiddenRequiredField !== undefined
         ? message('problemBox.requiredHidden')
         : message('problemBox.required', { label: line.rowName.charAt(0).toUpperCase() + line.rowName.slice(1) })
