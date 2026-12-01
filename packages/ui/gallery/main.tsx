@@ -95,6 +95,7 @@ import {
   ProductTextListEditor,
   ProductTextButton,
   ProductTextInput,
+  ProductSearchInput,
   ProductToast,
   reportProductEvent,
   type ProductRole,
@@ -212,6 +213,7 @@ function Gallery() {
   const [activity, setActivity] = createSignal('No action yet')
   const [sizeLimit, setSizeLimit] = createSignal(10000000000)
   const [memoryBudget, setMemoryBudget] = createSignal<number | string>()
+  const [searchQuery, setSearchQuery] = createSignal('Portrait')
   const [loading, setLoading] = createSignal(false)
   const [quietType, setQuietType] = createSignal('Any type')
   const [formMount, setFormMount] = createSignal('input')
@@ -284,6 +286,8 @@ function Gallery() {
             ? 'Tooltips'
             : route() === '#resize'
             ? 'Resize surfaces'
+            : route() === '#search-field'
+            ? 'Search field'
             : route() === '#toasts'
             ? 'Toast stack'
             : route() === '#signed-out'
@@ -711,6 +715,13 @@ function Gallery() {
             </Match>
             <Match when={route() === '#resize'}>
               <ResizeGallery />
+            </Match>
+            <Match when={route() === '#search-field'}>
+              <Section title="Search field" components="ProductSearchInput, ProductField, ProductIconButton">
+                <ProductField label="Search pictures" description={searchQuery() ? `Matching: ${searchQuery()}` : 'All pictures'}>
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear picture search" placeholder="Search pictures" value={searchQuery()} onInput={(event) => setSearchQuery(event.currentTarget.value)} />}
+                </ProductField>
+              </Section>
             </Match>
             <Match when={route() === '#tooltips'}>
               <TooltipsGallery />
