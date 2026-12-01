@@ -1425,6 +1425,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const executions = useSignal(props.app.store.executions)
   const overlayPins = useSignal(props.app.overlayPins)
   const lenses = useSignal(props.app.lenses)
+  const backends = useSignal(props.app.backends)
   const backendsTick = useSignal(props.app.backendsTick)
   const tabTargets = useSignal(props.app.tabTargets)
   const settingsTick = useSignal(props.app.settings.changed)
@@ -8528,11 +8529,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         <div class="canvas-import-choice">
           <p>{message('canvasImport.description', { name: choice.name })}</p>
           <Show when={choice.maxBytes !== undefined}><p data-testid="canvas-import-limit">{message('canvasImport.limit', { size: formatByteSize(choice.maxBytes!) })}</p></Show>
-          <UploadDestination connection={choice.backend.connection} machine={choice.backend.label}
+          <UploadDestination connection={choice.backend.connection} machine={choice.backend.label} multipleMachines={backends().length > 1}
             value={canvasDestination()} onChange={setCanvasDestination} />
           <ProductActionFooter>
-            <ProductButton type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
             <ProductButton type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
+            <ProductButton type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
           </ProductActionFooter>
         </div>
       </ModalSurface>}</Show>
