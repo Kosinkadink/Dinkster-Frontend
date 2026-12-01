@@ -13,7 +13,6 @@ export function VideoPreview(props: {
   readonly preferences?: VideoPreferences | undefined
   readonly onPreferences?: ((preferences: VideoPreferences) => void) | undefined
   readonly onActiveChange?: ((active: boolean) => void) | undefined
-  readonly onMediaError?: (() => void) | undefined
   readonly onDimensions?: (dimensions: { width: number; height: number }) => void
   readonly poster?: string | undefined
   readonly ariaLabel?: string | undefined
@@ -294,7 +293,6 @@ export function VideoPreview(props: {
               releaseThumbs()
               setDecodeFailed(true)
               props.onActiveChange?.(focused)
-              props.onMediaError?.()
             }} />
         <Show when={frame()}>{(url) => <img class="video-preview-frame" src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })} onError={() => { releaseFrame(); setError('frame') }} />}</Show>
         <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><img src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
