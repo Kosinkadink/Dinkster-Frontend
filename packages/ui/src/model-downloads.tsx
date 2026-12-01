@@ -181,6 +181,7 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
         <Show when={needs()}>
           {(entry) => (
             <ProductTextButton
+              icon={entry().action.icon}
               label={entry().action.label}
               disabled={entry().action.disabled === true}
               onClick={() => entry().action.onClick()}
@@ -203,6 +204,7 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
             <Show when={entry().factsAction}>
               {(action) => (
                 <ProductTextButton
+                  icon={action().icon}
                   label={action().label}
                   disabled={action().disabled === true}
                   onClick={action().onClick}
@@ -227,6 +229,7 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
               <Show when={entry().stop}>
                 {(stop) => (
                   <ProductTextButton
+                    icon={stop().icon}
                     label={stop().label}
                     disabled={stop().disabled === true}
                     onClick={() => stop().onClick()}
@@ -242,6 +245,7 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
           <div class="dinkster-model-download-failure" role="alert">
             <span>{entry().reason}</span>
             <ProductTextButton
+              icon={entry().action.icon}
               label={entry().action.label}
               disabled={entry().action.disabled === true}
               onClick={() => entry().action.onClick()}

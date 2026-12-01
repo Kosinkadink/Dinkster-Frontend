@@ -15,6 +15,7 @@ import {
 } from '@dinkster/core'
 import { createMemo, createUniqueId, For, Match, onCleanup, Show, Switch } from 'solid-js'
 import { ProductButton } from './ProductControls.js'
+import { declaredButtonIcon } from '@dinkster/ui'
 import type { CommandRegistry } from './settings.js'
 
 const HOST_UI_CONTRIBUTION_ID = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
@@ -115,6 +116,7 @@ function HostUiNode(props: { readonly node: HostUiNodeV1; readonly commands: Com
       }
       return <>
         <ProductButton
+          icon={declaredButtonIcon(node().icon)}
           variant="ghost"
           size="compact"
           class={`host-ui-action ${toneClass()}`}

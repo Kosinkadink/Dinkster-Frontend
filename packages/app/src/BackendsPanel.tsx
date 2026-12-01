@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
-import { Plug, Server, Trash2, X } from 'lucide-solid'
+import { FolderOpen, Plug, Server, Trash2, X } from 'lucide-solid'
 import type { Diagnostic } from '@dinkster/core'
 import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
@@ -196,7 +196,7 @@ function BackendRow(props: {
             <Show when={props.backend} keyed>{(backend) => <>
               <Show when={supervisor() !== undefined}><ProductTextButton disabled={busy()} onClick={() => { void restart() }} data-testid="backend-engine-restart" label={message(busy() ? 'backendsPanel.action.restarting' : 'backendsPanel.action.restart')} /></Show>
               <div class="backend-row-destinations">
-                <Show when={props.onOpenStorage}><ProductTextButton onClick={() => props.onOpenStorage?.(backend)} label={message('storagePanel.title')} /></Show>
+                <Show when={props.onOpenStorage}><ProductTextButton icon={FolderOpen} onClick={() => props.onOpenStorage?.(backend)} label={message('storagePanel.title')} /></Show>
                 <Show when={props.onOpenResources}><ProductTextButton onClick={() => props.onOpenResources?.(backend)} label={message('backendsPanel.resources')} /></Show>
                 <Show when={props.onOpenSettings}><ProductTextButton onClick={() => props.onOpenSettings?.(backend)} label={message('shell.panel.settings.title')} /></Show>
               </div>

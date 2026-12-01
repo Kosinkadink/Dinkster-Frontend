@@ -278,7 +278,7 @@ export function ModelSettings(props: {
       <SharedField label={message('storagePanel.mountFolder')} description={message('storagePanel.modelFolderHint')} error={error()}>
         {(attributes) => <div class="dinkster-actions">
           <SharedInput {...attributes} value={path()} disabled={disabled()} required onInput={(event) => enterPath(event.currentTarget.value)} />
-          <Show when={nativeChoice()}><ProductTextButton label={message('storagePanel.choose')} disabled={disabled()} onClick={() => void choose()} /></Show>
+          <Show when={nativeChoice()}><ProductTextButton icon={Folder} label={message('storagePanel.choose')} disabled={disabled()} onClick={() => void choose()} /></Show>
         </div>}
       </SharedField>
       <SharedField label={message('storagePanel.usedBy')}>

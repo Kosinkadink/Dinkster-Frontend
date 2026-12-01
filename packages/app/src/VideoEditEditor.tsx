@@ -5,6 +5,7 @@ import type { VideoEditSource } from './video-edit-context.js'
 import { failureMessage } from './request-failure.js'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import { Icon } from './Icon.js'
 import { ProductButton, ProductCheckbox } from './ProductControls.js'
 import { ProductActionFooter, ProductNotice } from './ProductForm.js'
@@ -221,7 +222,7 @@ export function VideoEditEditor(props: VideoEditEditorProps) {
         <ProductNotice tone="status">Preview color transform: {frame().color ?? thumbs().color ?? preview().color}</ProductNotice>
       </Show>
       <Show when={!features().has('crop') && frame().url}>{(url) => <img class="video-edit-source-frame" src={url()} alt="Selected source frame" onError={() => setDecodeError('The source frame could not be displayed.')} />}</Show>
-      <ProductButton type="button" size="compact" disabled={!previewAvailable()} onClick={() => setPlayPreview((value) => !value)}>
+      <ProductButton icon={playPreview() ? X : undefined} labels={['Close bounded preview', 'Load bounded source preview']} type="button" size="compact" disabled={!previewAvailable()} onClick={() => setPlayPreview((value) => !value)}>
         {playPreview() ? 'Close bounded preview' : 'Load bounded source preview'}
       </ProductButton>
       <Show when={preview().error}><ProductNotice tone="status">{preview().error}</ProductNotice></Show>
@@ -293,7 +294,7 @@ export function VideoEditEditor(props: VideoEditEditorProps) {
             <ProductButton type="button" size="compact" disabled={dimensions() === undefined} onClick={() => ratioCrop(16 / 9)}>16:9</ProductButton>
             <ProductButton type="button" size="compact" disabled={dimensions() === undefined} onClick={() => ratioCrop(4 / 3)}>4:3</ProductButton>
             <ProductButton type="button" size="compact" disabled={dimensions() === undefined} onClick={() => ratioCrop(1)}>1:1</ProductButton>
-            <ProductButton type="button" size="compact" disabled={dimensions() === undefined} onClick={() => updateCrop({ x: 0, y: 0, width: 0, height: 0 })}>Full frame</ProductButton>
+            <ProductButton icon={RotateCcw} type="button" size="compact" disabled={dimensions() === undefined} onClick={() => updateCrop({ x: 0, y: 0, width: 0, height: 0 })}>Full frame</ProductButton>
           </div>
         </section>
       </Show>

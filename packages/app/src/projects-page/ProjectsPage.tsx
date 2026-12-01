@@ -12,6 +12,11 @@ import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Eye from 'lucide-solid/icons/eye'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import File from 'lucide-solid/icons/file'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import LayoutTemplate from 'lucide-solid/icons/layout-template'
+import X from 'lucide-solid/icons/x'
+import Trash2 from 'lucide-solid/icons/trash-2'
 import ImageIcon from 'lucide-solid/icons/image'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import Server from 'lucide-solid/icons/server'
@@ -734,7 +739,7 @@ export function ProjectsView(props: {
         label: message('projects.facts.filesFolder'),
         value: <ProductPageAnswer page={page}><ProductPath value={(project().filesFolder ?? project().folder)!} /></ProductPageAnswer>,
         action: <Show when={installations()?.openFolder}>
-          <ProductTextButton label={message('projects.facts.showInFolder')} onClick={() => {
+          <ProductTextButton icon={ExternalLink} label={message('projects.facts.showInFolder')} onClick={() => {
             setFolderFailed(undefined)
             props.source.openFolder(project().id).catch(() => setFolderFailed(project().id))
           }} />
@@ -798,6 +803,8 @@ export function ProjectsView(props: {
                   />
                   <Show when={installation() && !firstRun()}>
                     <ProductButton
+                      icon={FolderOpen}
+                      labels={[message('projects.action.tryAgain'), message('projects.action.open'), message('projects.action.opening')]}
                       fill="solid"
                       data-testid="projects-open"
                       onClick={() => open(project())}
@@ -808,8 +815,8 @@ export function ProjectsView(props: {
                 </>
               }
             >
-              <ProductButton onClick={() => props.shell.cancelOpening()}>{message('projects.action.cancel')}</ProductButton>
-              <ProductButton fill="solid" pending>
+              <ProductButton icon={X} onClick={() => props.shell.cancelOpening()}>{message('projects.action.cancel')}</ProductButton>
+              <ProductButton icon={FolderOpen} labels={[message('projects.action.tryAgain'), message('projects.action.open'), message('projects.action.opening')]} fill="solid" pending>
                 {message('projects.action.opening')}
               </ProductButton>
             </Show>
@@ -984,7 +991,7 @@ export function ProjectsView(props: {
             title={message('projects.delete.title', { project: project().name })}
             consequence={message('projects.delete.consequence')}
             error={dialogError()}
-            actionLabel={message('projects.delete.action')}
+            actionIcon={Trash2} actionLabel={message('projects.delete.action')}
             intent="remove"
             pending={busy()}
             onConfirm={() => void remove(project())}
@@ -1175,7 +1182,7 @@ export function ProjectsView(props: {
           <Show when={startChoice() === 'workflow'}>
             <ProductField label={message('projects.new.workflowFile')} error={workflowError() ?? ''}>{(attributes) => <div class="dinkster-project-form-path">
               <span>{workflowFile()?.name ?? message('projects.new.noWorkflow')}</span>
-              <ProductButton {...attributes} disabled={creationLocked()} onClick={() => workflowInput.click()}>{message('projects.new.chooseWorkflow')}</ProductButton>
+              <ProductButton icon={File} {...attributes} disabled={creationLocked()} onClick={() => workflowInput.click()}>{message('projects.new.chooseWorkflow')}</ProductButton>
               <ProductFileInput ref={workflowInput} accept=".json,application/json" disabled={creationLocked()} onChange={(event) => {
                 const file = event.currentTarget.files?.[0]
                 event.currentTarget.value = ''
@@ -1192,13 +1199,13 @@ export function ProjectsView(props: {
           <span>{message('projects.new.template')}</span>
           <div class="dinkster-project-form-path" role="group" aria-label={message('projects.new.template')}>
             <span classList={{ 'dinkster-description': !templateChoice() }}>{templateChoice()?.name ?? message('projects.new.noTemplate')}</span>
-            <ProductTextButton label={message(templateChoice() ? 'projects.facts.change' : 'projects.new.choose')} disabled={creationLocked()}
+            <ProductTextButton icon={LayoutTemplate} label={message(templateChoice() ? 'projects.facts.change' : 'projects.new.choose')} disabled={creationLocked()}
               onClick={() => { void refreshTemplates().then((catalog) => { if (catalog && !creationLocked()) setPickingTemplate(true) }) }} />
           </div>
         </Show>
         <div class="dinkster-actions">
-          <ProductButton disabled={creating()} onClick={cancelCreation}>{message('projects.action.cancel')}</ProductButton>
-          <ProductButton type="submit" intent="add" fill="solid" disabled={name().trim() === '' || !filesFolder().trim() || !startingContents() || (startChoice() === 'template' && !templateCatalog()) || creating() || readingWorkflow() || choosingFolder()}>
+          <ProductButton icon={X} disabled={creating()} onClick={cancelCreation}>{message('projects.action.cancel')}</ProductButton>
+          <ProductButton icon={FolderOpen} type="submit" intent="add" fill="solid" disabled={name().trim() === '' || !filesFolder().trim() || !startingContents() || (startChoice() === 'template' && !templateCatalog()) || creating() || readingWorkflow() || choosingFolder()}>
             {message('projects.new.create')}
           </ProductButton>
         </div>

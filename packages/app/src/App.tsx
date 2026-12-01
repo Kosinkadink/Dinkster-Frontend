@@ -17,6 +17,8 @@ import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from 
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
+import Check from 'lucide-solid/icons/check'
+import Trash2 from 'lucide-solid/icons/trash-2'
 import Images from 'lucide-solid/icons/images'
 import Blocks from 'lucide-solid/icons/blocks'
 import Library from 'lucide-solid/icons/library'
@@ -78,7 +80,7 @@ import { ImportAssetResolutionDialog } from './ImportAssetResolutionDialog.js'
 import { ModalSurface } from './ModalSurface.js'
 import { attachDomTooltips, resolveCanvasTooltip, TooltipController, type DomTooltipTarget } from './tooltips.js'
 import { activateProblem, ProblemsPanel, type ProblemFixActions } from './ProblemsPanel.js'
-import { problemFixIsImmediate, problemFixLabel, problemFixLabels } from './problem-fixes.js'
+import { problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels } from './problem-fixes.js'
 import { useSelectionContext } from './selection-context.js'
 import { RegionIterationInspector } from './RegionIterationInspector.js'
 import { regionIterationInventory } from './region-iteration.js'
@@ -1945,6 +1947,7 @@ export function App(props: {
       if (fix === undefined) return undefined
       return {
         label: problemFixLabel(fix, message),
+        icon: problemFixIcon(fix),
         labels: problemFixLabels(fix, message),
         disabled: fix.state === 'storing',
         run: () => {
@@ -1965,6 +1968,7 @@ export function App(props: {
       const storing = fixes.some((fix) => fix.state === 'storing')
       return {
         label: message(storing ? 'problemFix.storing' : 'problemFix.fixAll'),
+        icon: Check,
         labels: [message('problemFix.fixAll'), message('problemFix.storing')],
         disabled: storing,
         run: () => app.problemFixes.apply(tab, fixes, { noWait: true }),
@@ -2295,7 +2299,7 @@ export function App(props: {
       <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
         <div class="template-empty-canvas" data-testid="template-empty-canvas">
           <span>{message('templatesEntry.addNode')}</span>
-          <span>{message('templatesEntry.or')}{' '}<ProductTextButton label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
+          <span>{message('templatesEntry.or')}{' '}<ProductTextButton icon={LayoutTemplate} label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
         </div>
       </Show>
     </div>
@@ -3523,7 +3527,7 @@ export function App(props: {
             modalId="close-tab"
             testId="close-tab-dialog"
             intent="remove"
-            actionLabel={message('shell.close.discard')}
+            actionIcon={Trash2} actionLabel={message('shell.close.discard')}
             onCancel={() => setPendingClose(undefined)}
             onConfirm={confirmPendingClose}
           />
@@ -3537,7 +3541,7 @@ export function App(props: {
           testId="close-other-tabs-dialog"
           items={pending.filter(isDirty).map((tab) => ({ name: tab.title, outcome: message('shell.close.unsaved') }))}
           intent="remove"
-          actionLabel={message('shell.close.discard')}
+          actionIcon={Trash2} actionLabel={message('shell.close.discard')}
           onCancel={() => setPendingCloseOthers(undefined)}
           onConfirm={confirmCloseOthers}
         />

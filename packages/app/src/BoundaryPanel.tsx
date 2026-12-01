@@ -1346,7 +1346,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             <div class="boundary-remove-confirm" role="group" data-testid="boundary-remove-confirm">
               <ProductConfirmation title={message('boundaryPanel.remove.question', { name: itemName(row()), subgraph: context()!.def.name })}
                 consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
-                actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
+                actionIcon={Trash2} actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
                 error={notice()?.key === rowKey(row()) ? message('boundaryPanel.remove.failed', { name: itemName(row()), reason: notice()!.text }) : undefined}
                 onCancel={() => { setNotice(undefined); setConfirmingRemove(undefined) }} onConfirm={() => void remove(row())} />
             </div>
@@ -1607,7 +1607,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                     <div class="boundary-remove-confirm" role="group">
                       <ProductConfirmation title={message('boundaryPanel.remove.question', { name: buttonName(button().id), subgraph: context()!.def.name })}
                         consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
-                        actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
+                        actionIcon={Trash2} actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
                         error={notice()?.key === `button:${button().id}` ? message('boundaryPanel.remove.failed', { name: buttonName(button().id), reason: notice()!.text }) : undefined}
                         onCancel={() => { setNotice(undefined); setConfirmingRemove(undefined) }}
                         onConfirm={() => void dispatch('boundary.hideButton', { itemId: button().id }, `button:${button().id}`)} />

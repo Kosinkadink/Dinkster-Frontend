@@ -11,7 +11,8 @@ import {
   useContext,
   type JSX,
 } from 'solid-js'
-import type { LucideIcon } from 'lucide-solid'
+import { Icon as LucideBaseIcon, type IconNode, type LucideIcon } from 'lucide-solid'
+import { buttonIconNodes } from '@dinkster/canvas'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Clock from 'lucide-solid/icons/clock'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
@@ -51,6 +52,12 @@ type ButtonAttributes = Omit<
 /** Follows `icon`, so a control can swap its icon with its state, as Record becomes Stop. */
 export function ProductIcon(props: { icon: LucideIcon }) {
   return <Dynamic component={props.icon} class="dinkster-icon" aria-hidden="true" />
+}
+
+/** Resolve the same named icons used by declared canvas buttons. */
+export function declaredButtonIcon(name: string | undefined): LucideIcon | undefined {
+  const nodes = buttonIconNodes(name)
+  return nodes ? (props) => <LucideBaseIcon {...props} iconNode={nodes as IconNode} /> : undefined
 }
 
 export function ProductRunActivity(props: {
@@ -329,7 +336,7 @@ export function ProductTextButton(
   props: Omit<ButtonAttributes, 'children'> & {
     label: string
     labels?: readonly string[] | undefined
-    icon?: LucideIcon
+    icon?: LucideIcon | undefined
     intent?: ProductRole
   },
 ) {

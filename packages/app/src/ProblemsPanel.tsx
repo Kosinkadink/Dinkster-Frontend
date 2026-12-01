@@ -1,5 +1,10 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show } from 'solid-js'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Eye from 'lucide-solid/icons/eye'
+import Copy from 'lucide-solid/icons/copy'
+import Check from 'lucide-solid/icons/check'
+import X from 'lucide-solid/icons/x'
+import type { LucideIcon } from 'lucide-solid'
 import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, occurrenceDynamicView, subgraphDefIdOf, type Diagnostic, type ImportedNodePackResolution } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
 import { problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
@@ -37,6 +42,7 @@ export function activateProblem(app: AppState, diagnostic: Diagnostic,
 
 export interface ProblemFixAction {
   readonly label: string
+  readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
   readonly disabled?: boolean
   readonly run: () => void | Promise<void>
@@ -270,7 +276,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const diagnostic = lines[index]!.problem.diagnostic
         const fix = props.fixes?.forProblem(diagnostic)
         return fix === undefined ? { ...line, kind: diagnostic.severity === 'info' ? 'info' as const : line.kind }
-          : { ...line, actions: fix.disabled ? [] : [{ id: 'apply-problem-fix', label: fix.label,
+          : { ...line, actions: fix.disabled ? [] : [{ id: 'apply-problem-fix', label: fix.label, icon: fix.icon,
             ...(fix.labels === undefined ? {} : { labels: fix.labels }) }] }
       })
       const groupId = group.nodeId === undefined ? undefined : doc.view.graphs[group.graphId]?.groupMembership?.nodes[group.nodeId]
@@ -300,7 +306,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const fixAll = () => {
     if (blocks().length === 0 || missingPacks().length > 0 || missingModels() !== undefined) return undefined
     const action = props.fixes?.all([...new Set(groups().flatMap((group) => group.lines.map((line) => line.diagnostic)))])
-    return action === undefined || action.disabled ? undefined : { label: action.label, run: () => void runFix(action) }
+    return action === undefined || action.disabled ? undefined : { label: action.label, icon: action.icon, run: () => void runFix(action) }
   }
 
   return (
@@ -364,7 +370,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
                   </li>
                 )}</For>
               </ul>
-              <ProductButton variant="secondary" size="compact"
+              <ProductButton icon={Eye} variant="secondary" size="compact"
                 disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
                 onClick={() => void planInstall(pack)}>{message('problems.importedPacks.planOne')}</ProductButton>
             </section>
@@ -375,7 +381,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
               <pre>{plan().review}</pre>
               <Show when={plan().commands}>{(commands) => <>
                 <pre>{commands().join('\n')}</pre>
-                <ProductButton variant="secondary" size="compact" onClick={async () => {
+                <ProductButton icon={Copy} labels={[message('problems.importedPacks.copied'), message('problems.importedPacks.copyCommands')]} variant="secondary" size="compact" onClick={async () => {
                   const review = install()
                   setCommandsCopied(false)
                   try {
@@ -400,17 +406,17 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           </Show>
           <ProductActionFooter>
             <Show when={install()?.phase === 'review'} fallback={
-              <ProductButton variant="secondary" size="compact"
+              <ProductButton icon={Eye} variant="secondary" size="compact"
                 disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
                 onClick={() => void planInstall()}>{message('problems.importedPacks.plan')}</ProductButton>
             }>
               <Show when={install()?.apply}>
-                <ProductButton variant="primary" size="compact"
+                <ProductButton icon={Check} variant="primary" size="compact"
                   onClick={() => void install()?.apply?.()}>{message('problems.importedPacks.confirm')}</ProductButton>
               </Show>
             </Show>
             <Show when={install()?.phase === 'review' || install()?.phase === 'planning'}>
-              <ProductButton variant="ghost" size="compact"
+              <ProductButton icon={X} variant="ghost" size="compact"
                 onClick={() => { preparationController?.abort(); setInstall(undefined) }}>{message('problems.importedPacks.cancel')}</ProductButton>
             </Show>
           </ProductActionFooter>
@@ -424,7 +430,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
               <ProductIcon icon={ChevronRight} />
               <span>{message(missing().models.length === 1 ? 'problems.modelsMissingOne' : 'problems.modelsMissing', { count: missing().models.length })}</span>
             </ProductButton>
-            <ProductButton variant="secondary" size="compact" onClick={() => props.app.reviewModelDownload(missing().tab)}>
+            <ProductButton icon={Eye} variant="secondary" size="compact" onClick={() => props.app.reviewModelDownload(missing().tab)}>
               {message('problems.action.reviewModel')}
             </ProductButton>
           </div>
