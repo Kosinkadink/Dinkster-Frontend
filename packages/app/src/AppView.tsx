@@ -42,6 +42,7 @@ import {
   inputsOf,
   isCanonicalUnsafeInteger,
   isAssetWidgetInput,
+  isComboWidgetInput,
   isNumberWidget,
   type CommandOutcome,
   type ExposedParameter,
@@ -322,7 +323,7 @@ function AppViewColorPicker(props: {
 }
 
 function isComboParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {
-  return row.spec?.widgetType === 'COMBO'
+  return isComboWidgetInput(row.item.spec)
 }
 
 export function isBooleanParameter(row: Extract<ParamRow, { kind: 'live' }>): boolean {

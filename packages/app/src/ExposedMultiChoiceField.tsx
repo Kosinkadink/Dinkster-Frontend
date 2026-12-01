@@ -96,7 +96,8 @@ export function ExposedMultiChoiceField(props: {
           return false
         } finally { if (live) setPending(false) }
       }
-      return <Portal><div ref={layer} class="dinkster-root palette-layer widget-popover-layer">
+      return <Portal><div ref={layer} class="dinkster-root palette-layer widget-popover-layer"
+        onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
         <ComboPicker multi state={{ graphId: row.entry.graphId, label: row.label, spec: row.spec!, initial: row.value,
           target: { kind: 'local', commit: (value) => { void commit(value) }, cancel: close } }}
           bindPopover={(element) => { popover = element; queueMicrotask(place) }} popoverStyle={{}}
