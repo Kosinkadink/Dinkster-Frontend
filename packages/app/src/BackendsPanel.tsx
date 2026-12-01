@@ -1,4 +1,4 @@
-import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import type { Diagnostic } from '@dinkster/core'
 import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
@@ -13,7 +13,7 @@ import { useSignal } from './solid-adapter.js'
 import { failureMessage } from './request-failure.js'
 import { EngineRestartConfirmation, engineHasRunningOrQueuedWork } from './EngineRestartConfirmation.js'
 
-function ConnectionFailureMessage(props: { readonly app: AppState; readonly diagnostic?: Diagnostic | undefined; readonly name?: string | undefined }) {
+function ConnectionFailureMessage(props: { readonly app: AppState; readonly diagnostic?: Diagnostic | undefined; readonly name?: string | undefined; readonly duplicateName?: string | undefined }) {
   const message = useAppMessage()
   const problems = useSignal(props.app.problems)
   const kind = () => {
@@ -27,7 +27,10 @@ function ConnectionFailureMessage(props: { readonly app: AppState; readonly diag
   }
   const showDetails = () => ['unrecognized', 'server', 'addFailed'].includes(kind()) && props.diagnostic !== undefined &&
     problems().some((problem) => problem.code === props.diagnostic!.code && problem.message === props.diagnostic!.message)
-  return <span>{message(props.name === undefined ? `backendsPanel.error.${kind()}`
+  const duplicateName = () => props.duplicateName ?? (typeof props.diagnostic?.data?.['name'] === 'string' ? props.diagnostic.data['name'] : undefined)
+  return <span>{kind() === 'duplicate' || props.duplicateName !== undefined
+    ? message(duplicateName() ? 'backendsPanel.error.duplicateNamed' : 'backendsPanel.error.duplicate', { name: duplicateName() ?? '' })
+    : message(props.name === undefined ? `backendsPanel.error.${kind()}`
     : `connectionProfiles.error.${kind() === 'addFailed' ? 'connect' : kind()}`, { name: props.name ?? '' })}
     <Show when={showDetails()}>{' '}<ProductTextButton label={message('backendsPanel.action.showProblem')} onClick={() => props.app.showProblem(props.diagnostic!)} /></Show>
   </span>
@@ -73,6 +76,11 @@ function BackendRow(props: {
   onCleanup(() => { retired = true })
   const status = () => { props.tick(); return props.backend ? backendConnectionStatus(props.backend) : 'disconnected' }
   const connectionStatus = () => { props.tick(); return props.backend?.connection.status.get() ?? 'disconnected' }
+  createEffect(() => {
+    if (connectionStatus() !== 'connected') return
+    setConnectFailed(false)
+    setConnectionFailure(undefined)
+  })
   const registry = () => { props.tick(); return props.backend?.registry.get() }
   const schemaState = () => { props.tick(); return props.backend?.schemaState.get() }
   const supervisor = () => { props.tick(); return props.backend?.supervisor.get() }
@@ -93,6 +101,7 @@ function BackendRow(props: {
   const remove = async () => {
     const backend = props.backend
     if (!await props.connections.remove(props.url)) return
+    props.app.clearBackendConnectionProblems(props.url)
     if (backend && props.app.backends.get().includes(backend)) props.app.removeBackend(backend.id)
     props.onCancelRemove()
   }
@@ -130,7 +139,7 @@ function BackendRow(props: {
         ...(props.backend !== props.defaultBackend ? [{ label: message('backendsPanel.action.remove'), intent: 'remove' as const, disabled: props.connections.busy(), onSelect: () => { setOpened(true); props.onRemove() } }] : []),
       ]} /></Show>}
   >
-    <Show when={!props.removing && (error() || connectFailed())}><ProductErrorBanner onDismiss={() => { setError(''); setConnectFailed(false) }}>{connectFailed() ? <ConnectionFailureMessage app={props.app} diagnostic={connectionFailure()} name={props.name} /> : error()}</ProductErrorBanner></Show>
+    <Show when={!props.removing && error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
     <Show when={props.removing} fallback={<>
           <Show when={connectionStatus() === 'connected' && schemaState()?.status === 'error'}><ProductPanelMessage tone="error" message={message('panel.backendLoadFailed')} action={
             <ProductTextButton disabled={busy()} onClick={() => { void perform(() => props.app.refreshBackendSchemas(props.backend!)) }} data-testid="backend-schema-retry" label={message('common.tryAgain')} />
@@ -141,7 +150,9 @@ function BackendRow(props: {
           ]} />
           <div class="backend-row-actions">
             <Show when={connectionStatus() !== 'connected'}>
-              <ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')} action={
+              <ProductPanelMessage tone={connectFailed() ? 'error' : 'warning'} message={connectFailed()
+                ? <ConnectionFailureMessage app={props.app} diagnostic={connectionFailure()} name={props.name} />
+                : message('panel.engineNotConnected')} action={
                 <ProductTextButton data-testid="profile-connect" disabled={busy() || props.connections.busy()} onClick={() => { void perform(connect) }} label={message('common.tryAgain')} />
               } />
             </Show>
@@ -184,6 +195,13 @@ export function BackendsPanel(props: {
   const [discovering, setDiscovering] = createSignal(false)
   const [addError, setAddError] = createSignal('')
   const [addFailure, setAddFailure] = createSignal<Diagnostic>()
+  const [duplicateName, setDuplicateName] = createSignal<string>()
+  const addProblemsOwner = Symbol('backend-add-form')
+  const cancelAdd = () => {
+    props.app.clearProblems(addProblemsOwner)
+    setAdding(false); setUrl(''); setName(''); setToken(''); setAddError(''); setAddFailure(undefined); setDuplicateName(undefined)
+  }
+  onCleanup(() => props.app.clearProblems(addProblemsOwner))
   let panel!: HTMLElement
   onMount(() => {
     const fit = () => {
@@ -210,9 +228,13 @@ export function BackendsPanel(props: {
     if (discovering() || connections.busy()) return
     setAddError('')
     setAddFailure(undefined)
+    setDuplicateName(undefined)
     if (!url().trim()) { setAddError('backendsPanel.error.addressRequired'); return }
     const candidate = canonicalBackendUrl(url())
-    if (addresses().includes(candidate)) { setAddError('backendsPanel.error.duplicate'); return }
+    if (addresses().includes(candidate)) {
+      setDuplicateName(backends().find((backend) => canonicalBackendUrl(backend.baseUrl) === candidate)?.label ?? connections.matching(candidate)[0]?.name)
+      setAddError('backendsPanel.error.duplicate'); return
+    }
     if (!candidate) return
     if ((!candidate.startsWith('/') || token().trim()) && !validProfileUrl(candidate)) { setAddError('connectionProfiles.error.address'); return }
     setDiscovering(true)
@@ -221,16 +243,19 @@ export function BackendsPanel(props: {
       // A failed probe keeps the new profile reachable for retry or token removal.
       if (token().trim() && !await connections.saveToken(candidate, name() || candidate, token().trim())) return
       const label = name().trim() || (validProfileUrl(candidate) ? new URL(candidate).host : candidate)
-      const added = await props.app.addBackendByUrl(candidate, { label, onFailure: setAddFailure })
-      if (added) { setUrl(''); setName(''); setToken(''); setAdding(false) }
+      const added = await props.app.addBackendByUrl(candidate, { label, problemOwner: addProblemsOwner, onFailure: setAddFailure })
+      if (added) cancelAdd()
       else setAddError('backendsPanel.error.addFailed')
     } catch { setAddError('backendsPanel.error.addFailed') }
-    finally { setDiscovering(false) }
+    finally {
+      setDiscovering(false)
+      if (!panel.isConnected) props.app.clearProblems(addProblemsOwner)
+    }
   }
   return <section ref={panel} class="backends-panel" data-testid="backends-panel" aria-label={message('backendsPanel.title')}>
     <div class="backend-toolbar">
       <span class="dinkster-metadata">{message('backendsPanel.count', { count: addresses().length })}</span>
-      <ProductButton intent="add" aria-expanded={adding()} disabled={discovering()} onClick={() => setAdding(!adding())}>{message('backendsPanel.addBackend')}</ProductButton>
+      <ProductButton intent="add" aria-expanded={adding()} disabled={discovering()} onClick={() => { if (adding()) cancelAdd(); else setAdding(true) }}>{message('backendsPanel.addBackend')}</ProductButton>
     </div>
     <Show when={!removingUrl() && connections.error()}><ProductErrorBanner onDismiss={connections.dismissError}>{connections.error()}</ProductErrorBanner></Show>
     <Show when={adding()}><form class="backend-add-form" onSubmit={(event) => { event.preventDefault(); void add() }}>
@@ -240,8 +265,8 @@ export function BackendsPanel(props: {
           aria-describedby={addError() ? 'backend-add-error' : undefined}
           onInput={(event) => { setUrl(event.currentTarget.value); setAddError('') }} />
       </ProductField>
-      <Show when={addError()}><ProductFieldError id="backend-add-error">{addError() === 'backendsPanel.error.addFailed'
-        ? <ConnectionFailureMessage app={props.app} diagnostic={addFailure()} /> : message(addError())}</ProductFieldError></Show>
+      <Show when={addError()}><ProductFieldError id="backend-add-error">{addError() === 'backendsPanel.error.addFailed' || addError() === 'backendsPanel.error.duplicate'
+        ? <ConnectionFailureMessage app={props.app} diagnostic={addFailure()} duplicateName={duplicateName()} /> : message(addError())}</ProductFieldError></Show>
       <ProductField controlId="backend-name" label={message('connectionProfiles.label.name')} metadata={message('backendsPanel.optional')} layout="stack">
         <ProductTextInput id="backend-name" data-testid="profile-name-input" placeholder={nameHint()} value={name()} disabled={discovering()} onInput={(event) => setName(event.currentTarget.value)} />
       </ProductField>
@@ -249,7 +274,7 @@ export function BackendsPanel(props: {
         <ProductTextInput id="backend-token" data-testid="profile-token-input" type="password" autocomplete="off" value={token()} disabled={discovering()} onInput={(event) => setToken(event.currentTarget.value)} />
       </ProductField></Show>
       <div class="dinkster-actions">
-        <ProductButton disabled={discovering()} onClick={() => { setAdding(false); setUrl(''); setName(''); setToken(''); setAddError('') }}>{message('common.cancel')}</ProductButton>
+        <ProductButton disabled={discovering()} onClick={cancelAdd}>{message('common.cancel')}</ProductButton>
         <ProductButton data-testid="backend-add" type="submit" intent="add" fill="solid" pending={discovering()} disabled={connections.busy()}>{message(discovering() ? 'connectionProfiles.action.connecting' : 'connectionProfiles.action.connect')}</ProductButton>
       </div>
     </form></Show>
