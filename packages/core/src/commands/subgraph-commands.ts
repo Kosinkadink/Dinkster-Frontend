@@ -54,7 +54,7 @@ import {
   type ResolvedGeometryItem,
 } from '../lifecycle/planner.js'
 import { planFlattenOccurrenceTopology, type FlattenOccurrenceTopologyPlan } from '../compile/effective-topology.js'
-import { innerConstructAddress, matchBoundaryItem } from '../compile/crossing.js'
+import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem } from '../compile/crossing.js'
 import type { NodeSchema } from '../schema/model.js'
 import { canonicalJson } from '../compile/hash.js'
 import { resolveWidgetTap } from '../schema/derive-boundary.js'
@@ -66,7 +66,7 @@ import { belongsToGroup, initialGroupMembership, remapGroupMembership } from '..
 import { decodeModePanelConfig, MODE_PANEL_TYPE } from '../surfaces/mode-panel.js'
 import { planSubgraphDefinitionCleanup } from '../lifecycle/definition-cleanup.js'
 import { NET_VIEWS_EXT_KEY, netViewToJson, parseNetViewPosition, type NetViewGeometry } from '../format/net-views.js'
-import { boundaryItems, boundaryOf, mapBoundaryItems } from '../format/document.js'
+import { boundaryButtons, boundaryItems, boundaryOf, mapBoundaryItems, type BoundaryButtonEntry } from '../format/document.js'
 
 const err = (code: string, message: string): Diagnostic => diag('error', 'command', code, message)
 const warn = (code: string, message: string): Diagnostic => diag('warning', 'command', code, message)
@@ -776,6 +776,8 @@ const subgraphExtract: CommandDefinition = {
       }
     }
 
+    const innerButtons: BoundaryButtonEntry[] = []
+    const innerBoundaryIds = new Set([...innerBoundaryInputs, ...innerBoundaryOutputs].map((item) => item.id as string))
     let parentBoundary = parent.boundary
     if (parentBoundary !== undefined) {
       const inputs = [...boundaryItems(parentBoundary, 'inputs')]
@@ -793,7 +795,15 @@ const subgraphExtract: CommandDefinition = {
           }
         }
       }
-      parentBoundary = mapBoundaryItems(parentBoundary, (_item, side, index) => (side === 'inputs' ? inputs : outputs)[index])
+      parentBoundary = mapBoundaryItems(parentBoundary, (_item, side, index) => (side === 'inputs' ? inputs : outputs)[index], (entry) => {
+        const innerNode = nodeIds.get(entry.node)
+        if (innerNode === undefined) return entry
+        let id = entry.id
+        for (let suffix = 2; innerBoundaryIds.has(id); suffix++) id = `${entry.id}_${suffix}`
+        innerBoundaryIds.add(id)
+        innerButtons.push({ ...entry, id, node: asNodeId(innerNode) })
+        return { ...entry, node: asNodeId(occurrenceId), button: id }
+      })
     }
 
     const parentNodes: Record<string, NodeData> = { ...parent.nodes }
@@ -809,7 +819,7 @@ const subgraphExtract: CommandDefinition = {
       links: innerLinks,
       nets: innerNets,
       reroutes: innerReroutes,
-      boundary: boundaryOf(innerBoundaryInputs, innerBoundaryOutputs),
+      boundary: { body: [...boundaryOf(innerBoundaryInputs, innerBoundaryOutputs).body, ...innerButtons] },
       nextOrdinal: innerCursor.nextOrdinal,
       ...(innerCursor.actorCursors !== undefined ? { actorCursors: innerCursor.actorCursors } : {}),
     }
@@ -1417,7 +1427,7 @@ const subgraphFlatten: CommandDefinition = {
       return [lifecycleError('subgraph.flatten.extensionStateUnsupported', 'subgraph.flatten: occurrence-owned extension state has no flattened owner', graphId, instancePath, nodeId)]
     }
     const boundaryInputs = new Map(boundaryItems(body.boundary, 'inputs').map((item) => [item.id, item]))
-    const boundaryOutputs = new Map(boundaryItems(body.boundary, 'outputs').map((item) => [item.id, item]))
+    const boundaryOutputItems = boundaryOutputCandidates(body.boundary)
     if ([...boundaryItems(body.boundary, 'inputs'), ...boundaryItems(body.boundary, 'outputs')].some((item) =>
       item.ext !== undefined && Object.keys(item.ext).length > 0)) {
       return [lifecycleError('subgraph.flatten.boundaryExtensionUnsupported', 'subgraph.flatten: body boundary extension state has no flattened owner', graphId, instancePath, nodeId)]
@@ -1502,7 +1512,7 @@ const subgraphFlatten: CommandDefinition = {
         if (!match.ok) return [lifecycleError('subgraph.lifecycle.boundaryUnresolved', `subgraph.flatten: input '${link.to.port}' has no unique body boundary route`, graphId, instancePath, nodeId, link.to)]
       }
       if (isPortEndpoint(link.from) && link.from.node === nodeId) {
-        const match = matchBoundaryItem(boundaryItems(body.boundary, 'outputs'), link.from)
+        const match = matchBoundaryItem(boundaryOutputItems, link.from)
         if (!match.ok) return [lifecycleError('subgraph.lifecycle.boundaryUnresolved', `subgraph.flatten: output '${link.from.port}' has no unique body boundary route`, graphId, instancePath, nodeId, link.from)]
       }
       if (isWidgetTapRef(link.from) && link.from.node === nodeId) {
@@ -1515,7 +1525,7 @@ const subgraphFlatten: CommandDefinition = {
       }
     }
     for (const net of Object.values(parent.nets)) {
-      if (net.source.node === nodeId && !matchBoundaryItem(boundaryItems(body.boundary, 'outputs'), net.source).ok) {
+      if (net.source.node === nodeId && !matchBoundaryItem(boundaryOutputItems, net.source).ok) {
         return [lifecycleError('subgraph.lifecycle.boundaryUnresolved', `subgraph.flatten: net source '${net.source.port}' has no unique body boundary route`, graphId, instancePath, nodeId, net.source)]
       }
       for (const sink of net.sinks) {
@@ -1582,10 +1592,11 @@ const subgraphFlatten: CommandDefinition = {
     // Where one of the subgraph node's ports lands: under a construct it
     // shows whole, the matching row of each inner construct.
     const plannedSchemas = params.schemaSnapshot as unknown as Readonly<Record<string, NodeSchema>>
-    const targetsAt = (item: BoundaryItem, outerPort: string): readonly BoundaryBinding[] | undefined => {
-      const targets = targetsFor(item)
-      if (item.binds.kind !== 'construct') return targets
-      const authored = [item.binds, ...(item.alsoBinds ?? [])]
+    const targetsAt = (item: BoundaryItem, outerPort: string, side: 'input' | 'output'): readonly BoundaryBinding[] | undefined => {
+      if (item.binds.kind !== 'construct') return targetsFor(item)
+      // Input aliases receive the same fields, but only the primary produces outputs.
+      const authored = [item.binds, ...(side === 'input' ? item.alsoBinds ?? [] : [])]
+      const targets = authored.map((binding) => remapBinding(binding, nodeIds, rerouteIds))
       const mapped = targets.map((target, index): BoundaryBinding | undefined => {
         const binding = authored[index]!
         if (binding.kind !== 'construct' || target.kind !== 'construct') return target
@@ -1600,8 +1611,8 @@ const subgraphFlatten: CommandDefinition = {
       if (seen.has(key)) return undefined
       seen.add(key)
       if (isPortEndpoint(endpoint) && endpoint.node === nodeId) {
-        const match = matchBoundaryItem(boundaryItems(body.boundary, 'outputs'), endpoint)
-        const targets = match.ok ? targetsAt(match.item, endpoint.port) : undefined
+        const match = matchBoundaryItem(boundaryOutputItems, endpoint)
+        const targets = match.ok ? targetsAt(match.item, endpoint.port, 'output') : undefined
         return targets?.length === 1 ? redirectFrom(endpointFromBinding(targets[0]!), seen) : undefined
       }
       return endpoint
@@ -1646,8 +1657,8 @@ const subgraphFlatten: CommandDefinition = {
       let from = link.from
       if (isPortEndpoint(from) && from.node === nodeId) {
         fromShellOutput.add(id)
-        const match = matchBoundaryItem(boundaryItems(body.boundary, 'outputs'), from)
-        const targets = match.ok ? targetsAt(match.item, from.port) : undefined
+        const match = matchBoundaryItem(boundaryOutputItems, from)
+        const targets = match.ok ? targetsAt(match.item, from.port, 'output') : undefined
         if (targets === undefined) {
           return [lifecycleError('subgraph.flatten.stateUnresolved', `subgraph.flatten: output '${from.port}' has an unmapped materialized route`, graphId, instancePath, nodeId, from)]
         }
@@ -1664,7 +1675,7 @@ const subgraphFlatten: CommandDefinition = {
       }
       if (isPortEndpoint(link.to) && link.to.node === nodeId) {
         const match = matchBoundaryItem(boundaryItems(body.boundary, 'inputs'), link.to)
-        const targets = match.ok ? targetsAt(match.item, link.to.port) : undefined
+        const targets = match.ok ? targetsAt(match.item, link.to.port, 'input') : undefined
         if (targets === undefined) {
           return [lifecycleError('subgraph.flatten.stateUnresolved', `subgraph.flatten: input '${link.to.port}' has no materialized target`, graphId, instancePath, nodeId, link.to)]
         }
@@ -1722,8 +1733,8 @@ const subgraphFlatten: CommandDefinition = {
       if (occurrencePlan !== undefined && net.source.node === nodeId) continue
       let source = net.source
       if (source.node === nodeId) {
-        const match = matchBoundaryItem(boundaryItems(body.boundary, 'outputs'), source)
-        const targets = match.ok ? targetsAt(match.item, source.port) : undefined
+        const match = matchBoundaryItem(boundaryOutputItems, source)
+        const targets = match.ok ? targetsAt(match.item, source.port, 'output') : undefined
         if (targets === undefined) {
           return [lifecycleError('subgraph.flatten.stateUnresolved', `subgraph.flatten: net source '${source.port}' has no materialized target`, graphId, instancePath, nodeId, source)]
         }
@@ -1746,7 +1757,7 @@ const subgraphFlatten: CommandDefinition = {
         else if (occurrencePlan !== undefined) continue
         else {
           const match = matchBoundaryItem(boundaryItems(body.boundary, 'inputs'), sink)
-          const targets = match.ok ? targetsAt(match.item, sink.port) : undefined
+          const targets = match.ok ? targetsAt(match.item, sink.port, 'input') : undefined
           if (targets === undefined) {
             return [lifecycleError('subgraph.flatten.stateUnresolved', `subgraph.flatten: net sink '${sink.port}' has no materialized target`, graphId, instancePath, nodeId, sink)]
           }
@@ -1821,7 +1832,13 @@ const subgraphFlatten: CommandDefinition = {
         }
         outputs.push(rewritten)
       }
-      boundary = mapBoundaryItems(boundary, (_item, side, index) => (side === 'inputs' ? inputs : outputs)[index])
+      boundary = mapBoundaryItems(boundary, (_item, side, index) => (side === 'inputs' ? inputs : outputs)[index], (entry) => {
+        if (entry.node !== nodeId) return entry
+        const source = boundaryButtons(body.boundary).find((button) => button.id === entry.button)
+        const target = source === undefined ? undefined : nodeIds.get(source.node)
+        if (source === undefined || target === undefined) return entry
+        return { ...entry, node: asNodeId(target), button: source.button }
+      })
     }
 
     for (const [id, link] of Object.entries(links)) {

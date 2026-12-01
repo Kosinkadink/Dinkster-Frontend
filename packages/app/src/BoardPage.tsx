@@ -278,12 +278,12 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       onRequestClose={cancelImport} closeLabel={t('canvasImport.cancel')}>
       <div class="canvas-import-choice">
         <p>{t('canvasImport.description', { name: request.files.map((file) => file.name).join(', ') })}</p>
-        <UploadDestination connection={request.backend.connection} machine={request.backend.label}
+        <UploadDestination connection={request.backend.connection} machine={request.backend.label} multipleMachines={backends().length > 1}
           value={destination()} disabled={busy()} onChange={setDestination} />
         <ProductActionFooter>
+          <ProductButton type="button" onClick={cancelImport}>{t('canvasImport.cancel')}</ProductButton>
           <ProductButton type="button" variant="primary" data-testid="board-import-confirm" loading={busy()}
             onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton>
-          <ProductButton type="button" onClick={cancelImport}>{t('canvasImport.cancel')}</ProductButton>
         </ProductActionFooter>
       </div>
     </ModalSurface>}</Show>

@@ -4,45 +4,48 @@
  * advisory; structural invariants are what document commands enforce.
  */
 
-import { canonicalTypeIdOf, cardinalityOf, listTypeId, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type Cardinality, type TypeExpr } from './model.js'
-import { typeProblemWords, type TypeDisplayNames } from './type-presentation.js'
+import { canonicalTypeIdOf, cardinalityOf, listTypeId, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type Cardinality, type RecordField, type TypeExpr } from './model.js'
 
 export const containsRecord = (type: TypeExpr): boolean => type.kind === 'record' ||
   ((type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') && containsRecord(type.element)) ||
   (type.kind === 'tuple' && type.elements.some(containsRecord))
 
 /** Declared fields are checked without reading values or converting their types. */
-export function recordConnectionProblem(from: TypeExpr, to: TypeExpr, names?: TypeDisplayNames): string | undefined {
-  if (from.kind === 'wildcard' || from.kind === 'variable' || to.kind === 'wildcard' || to.kind === 'variable') return undefined
-  if (to.kind === 'record') {
-    if (from.kind !== 'record') return `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`
-    const sameRecord = from.name === to.name
-    for (const wanted of to.fields) {
-      const found = from.fields.find((field) => sameRecord ? field.id === wanted.id : field.name === wanted.name)
-      if (found === undefined) return `Missing record field: ${wanted.name}.`
-      const nested = recordConnectionProblem(found.type, wanted.type, names)
-      if (nested !== undefined) return `Record field '${wanted.name}': ${nested}`
-      if (wanted.type.kind !== 'record' && !recordFieldTypeFits(found.type, wanted.type)) {
-        if (containsRecord(found.type) || containsRecord(wanted.type)) {
-          return `Record field '${wanted.name}': Expected ${typeProblemWords(wanted.type, 'value', names)}; got ${typeProblemWords(found.type, 'value', names)}.`
+export function recordConnectionProblem(
+  from: TypeExpr,
+  to: TypeExpr,
+): { readonly expected: TypeExpr; readonly actual?: TypeExpr; readonly fields: readonly RecordField[] } | undefined {
+  const visit = (actual: TypeExpr, expected: TypeExpr, fields: readonly RecordField[]): ReturnType<typeof recordConnectionProblem> => {
+    if (actual.kind === 'wildcard' || actual.kind === 'variable' || expected.kind === 'wildcard' || expected.kind === 'variable') return undefined
+    if (expected.kind === 'record') {
+      if (actual.kind !== 'record') return { expected, actual, fields }
+      const sameRecord = actual.name === expected.name
+      for (const wanted of expected.fields) {
+        const found = actual.fields.find((field) => sameRecord ? field.id === wanted.id : field.name === wanted.name)
+        const path = [...fields, wanted]
+        if (found === undefined) return { expected: wanted.type, fields: path }
+        const nested = visit(found.type, wanted.type, path)
+        if (nested !== undefined) return nested
+        if (wanted.type.kind !== 'record' && !recordFieldTypeFits(found.type, wanted.type)) {
+          return { expected: wanted.type, actual: found.type, fields: path }
         }
-        return `Record field '${wanted.name}': Expected ${canonicalTypeIdOf(wanted.type)}, got ${canonicalTypeIdOf(found.type)}.`
+      }
+    } else if (actual.kind === 'record' && !['wildcard', 'variable', 'union'].includes(expected.kind)) {
+      return { expected, actual, fields }
+    } else if (actual.kind === expected.kind) {
+      if ((actual.kind === 'list' || actual.kind === 'asset' || actual.kind === 'stream') && 'element' in expected) {
+        return visit(actual.element, expected.element!, fields)
+      }
+      if (actual.kind === 'tuple' && expected.kind === 'tuple' && actual.elements.length === expected.elements.length) {
+        for (const [index, element] of actual.elements.entries()) {
+          const problem = visit(element, expected.elements[index]!, fields)
+          if (problem !== undefined) return problem
+        }
       }
     }
-  } else if (from.kind === 'record' && !['wildcard', 'variable', 'union'].includes(to.kind)) {
-    return `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`
-  } else if (from.kind === to.kind) {
-    if ((from.kind === 'list' || from.kind === 'asset' || from.kind === 'stream') && 'element' in to) {
-      return recordConnectionProblem(from.element, to.element!, names)
-    }
-    if (from.kind === 'tuple' && to.kind === 'tuple' && from.elements.length === to.elements.length) {
-      for (const [index, element] of from.elements.entries()) {
-        const problem = recordConnectionProblem(element, to.elements[index]!, names)
-        if (problem !== undefined) return problem
-      }
-    }
+    return undefined
   }
-  return undefined
+  return visit(from, to, [])
 }
 
 export const recordFieldTypeFits = (from: TypeExpr, to: TypeExpr): boolean => {

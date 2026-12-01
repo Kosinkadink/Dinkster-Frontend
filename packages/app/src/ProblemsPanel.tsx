@@ -204,6 +204,26 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     return tab === undefined ? [] : groupNodeProblems(listedDiagnostics(), tab.store.doc, currentGraphId(tab), viewInstancePath(tab))
   })
+  const problemReveal = useSignal(props.app.problemReveal)
+  createEffect(() => {
+    const diagnostic = problemReveal()
+    if (diagnostic === undefined) return
+    setSelectionOnly(false)
+    const matches = (candidate: Diagnostic) => candidate.origin === diagnostic.origin &&
+      candidate.code === diagnostic.code && candidate.message === diagnostic.message
+    const group = groups().find((group) => group.lines.some((line) => matches(line.diagnostic)))
+    const line = group?.lines.find((line) => matches(line.diagnostic))
+    if (group === undefined || line === undefined) return
+    queueMicrotask(() => {
+      if (!panel.isConnected || props.app.problemReveal.get() !== diagnostic) return
+      const block = [...panel.querySelectorAll<HTMLElement>('.dinkster-problem-block')].find((block) => block.dataset['key'] === group.key)
+      const target = [...block?.querySelectorAll<HTMLElement>('.problem-box-line') ?? []].find((target) => target.dataset['key'] === problemBoxLineKey(line))
+      if (target === undefined) return
+      target.scrollIntoView({ block: 'nearest' })
+      target.focus({ preventScroll: true })
+      props.app.problemReveal.set(undefined)
+    })
+  })
   const blocks = createMemo(() => {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) return []
@@ -277,26 +297,6 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return { ...diagnostic, anchor: { ...diagnostic.anchor,
       occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) } } }
   }
-  const reveal = useSignal(props.app.problemReveal)
-  createEffect(() => {
-    const requested = reveal()
-    if (requested === undefined) return
-    setSelectionOnly(false)
-    const line = groups().flatMap((group) => group.lines).find(({ diagnostic }) =>
-      diagnostic.origin === requested.origin && diagnostic.code === requested.code && diagnostic.message === requested.message)
-    if (line === undefined) return
-    blocks()
-    const key = line.diagnostic.data?.['problemFixKey'] ?? problemBoxLineKey(line)
-    queueMicrotask(() => {
-      if (props.app.problemReveal.get() !== requested) return
-      const target = [...panel.querySelectorAll<HTMLElement>('[data-testid="problem-box-line"]')]
-        .find((element) => element.dataset['key'] === key)
-      if (!target) return
-      target.scrollIntoView({ block: 'nearest' })
-      target.focus({ preventScroll: true })
-      props.app.problemReveal.set(undefined)
-    })
-  })
   const fixAll = () => {
     if (blocks().length === 0 || missingPacks().length > 0 || missingModels() !== undefined) return undefined
     const action = props.fixes?.all([...new Set(groups().flatMap((group) => group.lines.map((line) => line.diagnostic)))])

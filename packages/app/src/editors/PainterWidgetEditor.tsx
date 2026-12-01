@@ -11,6 +11,7 @@ import { ProductNumberInput } from '../ProductNumberInput.js'
 import { useAppMessage } from '../locale.js'
 import { failureMessage } from '../request-failure.js'
 import { activeProjectId } from '../projects.js'
+import { useSignal } from '../solid-adapter.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
 import { partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
@@ -20,6 +21,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   const message = useAppMessage()
   const ed = props.editor.ed
   const backend = props.editor.app.backendForTab(ed.tab)
+  const backends = useSignal(props.editor.app.backends)
   const project = activeProjectId()
   const [destination, setDestination] = createSignal(readUploadDestination(String(backend.id), project))
   const revision = ed.tab.store.revision
@@ -259,7 +261,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       onPointerUp={(event) => { if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId); point = undefined }}
       onPointerCancel={() => { point = undefined }} onLostPointerCapture={() => { point = undefined }} />
     </div>
-    <UploadDestination connection={backend.connection} machine={backend.label} value={destination()} disabled={busy()} onChange={setDestination} />
+    <UploadDestination connection={backend.connection} machine={backend.label} multipleMachines={backends().length > 1} value={destination()} disabled={busy()} onChange={setDestination} />
     <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
     </div>
     <ProductActionFooter>

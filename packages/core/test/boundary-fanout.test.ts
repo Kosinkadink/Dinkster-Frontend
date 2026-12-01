@@ -81,6 +81,7 @@ const resolve = withPrimitives((type: string) => schemas[type])
 type End = [node: string, port: string] | { reroute: string }
 type NodeSpec = {
   type: string
+  title?: string
   values?: Record<string, unknown>
   dynamic?: Record<string, unknown>
   mode?: 'active' | 'muted' | 'bypassed'
@@ -107,6 +108,7 @@ const docOf = (graphs: Record<string, GraphSpec>): WorkflowDocument => {
           {
             id: nid,
             type: n.type,
+            ...(n.title !== undefined ? { title: n.title } : {}),
             values: n.values ?? {},
             ...(n.dynamic ? { dynamic: n.dynamic } : {}),
             ...(n.mode ? { mode: n.mode } : {}),
@@ -417,6 +419,168 @@ describe('boundary.addBinding / boundary.removeBinding', () => {
 
   const params = (node: string, port = 'in') => ({ graphId: 'sub', itemId: 'in', node, port })
 
+  it.each(['variable', 'inactive', 'nested', 'nested-led', 'nested-shared-selector', 'nested-variant-selector', 'competing', 'competing-reordered', 'competing-shared', 'competing-shared-reordered'])('uses boundary-facing types even when inner ports are solved or inactive: %s', (scenario) => {
+    const competing = scenario.startsWith('competing')
+    const inactive = !competing && scenario !== 'variable'
+    const variable: TypeExpr = { kind: 'variable', templateId: 'T' }
+    const local: Record<string, NodeSchema> = {
+      Primary: schemaOf('Primary', [input('value', { type: inactive ? IMAGE : variable }), { ...output('out'), type: variable }]),
+      Consumer: schemaOf('Consumer', [input('value', { type: FLOAT })]),
+      Target: inactive ? {
+        ...schemaOf('Target', []),
+        body: [...(scenario === 'nested-led' ? [input('flag', { type: { kind: 'concrete', name: 'BOOLEAN' }, widget: { widgetType: 'BOOLEAN', options: {}, default: false } })] : []),
+          { kind: 'choice', id: 'mode', required: true, shared: [], ...(scenario === 'nested-led' ? { leader: '"b" if flag else "a"' } : {}), options: [
+          { key: 'a', rows: scenario === 'nested-shared-selector' ? [{ kind: 'typeChoice', id: 'source', required: false, typeVariable: 'T', rows: [], variants: [{ key: 'float', type: IMAGE, rows: [] }] }] : [] },
+          { key: 'b', rows: [
+            { kind: 'typeChoice', id: 'source', required: false, typeVariable: 'T', rows: [], variants: [{ key: 'float', type: FLOAT, rows: [] }] },
+            input('amount', { type: scenario.startsWith('nested') ? variable : FLOAT }),
+          ] },
+        ] }],
+      } : schemaOf('Target', [input('value', { type: competing ? IMAGE : { kind: 'concrete', name: 'STRING' } })]),
+    }
+    if (scenario === 'nested-variant-selector') local.Target = {
+      ...schemaOf('Target', []),
+      body: [{ kind: 'typeChoice', id: 'mode', required: false, rows: [], variants: [
+        { key: 'a', type: IMAGE, rows: [{ kind: 'typeChoice', id: 'source', required: false, typeVariable: 'T', rows: [], variants: [{ key: 'float', type: IMAGE, rows: [] }] }] },
+        { key: 'b', type: FLOAT, rows: [
+          { kind: 'typeChoice', id: 'source', required: false, typeVariable: 'T', rows: [], variants: [{ key: 'float', type: FLOAT, rows: [] }] },
+          input('amount', { type: variable }),
+        ] },
+      ] }],
+    }
+    if (competing) local.Primary = {
+      ...schemaOf('Primary', [input('value', { type: variable })]),
+      body: [input('value', { type: variable }), { kind: 'choice', id: 'mode', required: true, shared: [], options: [
+        { key: 'a', rows: [{ kind: 'typeChoice', id: 'imagePicker', required: false, typeVariable: 'T', rows: [], variants: [{ key: 'image', type: IMAGE, rows: [] }] }, input('value', { type: variable })] },
+        { key: 'b', rows: [{ kind: 'typeChoice', id: 'floatPicker', required: false, typeVariable: 'T', rows: [], variants: [{ key: 'float', type: FLOAT, rows: [] }] }, input('value', { type: variable })] },
+      ] }],
+    }
+    const selections = [['mode.imagePicker', { selected: 'image' }], ['mode.floatPicker', { selected: 'float' }]] as const
+    const resolve = (type: string) => local[type]
+    const doc = docOf({ g0: { nodes: {} }, sub: {
+      nodes: { primary: { type: 'Primary', ...(competing ? { dynamic: { mode: { selected: 'a' }, ...Object.fromEntries(scenario.endsWith('reordered') ? [...selections].reverse() : selections) } } : {}) }, consumer: { type: 'Consumer' }, target: { type: 'Target', values: { 'mode.source': 0.5, ...(scenario === 'nested-variant-selector' ? { mode: 0.5 } : {}) }, dynamic: { mode: { selected: 'a' }, 'mode.source': { selected: 'float' } } } },
+      links: competing ? [] : [[['primary', 'out'], ['consumer', 'value']]],
+      boundary: { inputs: [{ id: 'in', binds: bind('primary', competing && scenario.includes('shared') ? 'mode.value' : 'value') }] },
+    } })
+    const store = new DocumentStore(doc, coreCommandRegistry([], resolve), 200, undefined, () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const before = store.doc
+    const port = inactive ? 'mode.amount' : 'value'
+    const outcome = store.dispatch({ command: 'boundary.addBinding', params: params('target', port) })
+    expect(outcome.ok, JSON.stringify(outcome)).toBe(!inactive)
+    if (inactive) {
+      expect(outcome.diagnostics.map((item) => item.code)).toContain('boundary.fanoutTypeMismatch')
+      expect(store.doc).toBe(before)
+      expect(store.canUndo).toBe(false)
+    } else {
+      expect(itemOf(store).alsoBinds).toEqual([bind('target', port)])
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(before)
+      if (competing) {
+        const refused = store.dispatch({ command: 'boundary.addBinding', params: params('consumer', 'value') })
+        expect(refused.ok, JSON.stringify(refused)).toBe(false)
+        expect(refused.diagnostics.map((item) => item.code)).toContain('boundary.fanoutTypeMismatch')
+        expect(store.doc).toEqual(before)
+        expect(store.canUndo).toBe(false)
+      }
+    }
+  })
+
+  it.each([true, false])('drops a replaced option type binding for an inactive target, restricted=%s', (restricted) => {
+    const variable: TypeExpr = { kind: 'variable', templateId: 'T', ...(restricted ? { allowedTypes: [IMAGE] } : {}) }
+    const local: Record<string, NodeSchema> = {
+      Primary: schemaOf('Primary', [input('value', { type: FLOAT })]),
+      Target: { ...schemaOf('Target', []), body: [{ kind: 'choice', id: 'mode', required: true, shared: [], options: [
+        { key: 'a', rows: [{ kind: 'typeChoice', id: 'source', required: false, typeVariable: 'T', rows: [], variants: [
+          { key: 'pick', type: restricted ? FLOAT : IMAGE, rows: [] },
+        ] }] },
+        { key: 'b', rows: [input('amount', { type: variable })] },
+      ] }] },
+    }
+    const resolve = (type: string) => local[type]
+    const doc = docOf({ g0: { nodes: {} }, sub: {
+      nodes: { primary: { type: 'Primary' }, target: { type: 'Target', values: { 'mode.source': 0.5 },
+        dynamic: { mode: { selected: 'a' }, 'mode.source': { selected: 'pick' } } } },
+      boundary: { inputs: [{ id: 'in', binds: bind('primary', 'value') }] },
+    } })
+    const store = new DocumentStore(doc, coreCommandRegistry([], resolve), 200, undefined, () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const before = store.doc
+    const outcome = store.dispatch({ command: 'boundary.addBinding', params: params('target', 'mode.amount') })
+    expect(outcome.ok, JSON.stringify(outcome)).toBe(!restricted)
+    if (restricted) {
+      expect(outcome.diagnostics.map((item) => item.code)).toContain('boundary.fanoutTypeMismatch')
+      expect(store.doc).toBe(before)
+      expect(store.canUndo).toBe(false)
+    } else {
+      expect(itemOf(store).alsoBinds).toEqual([bind('target', 'mode.amount')])
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(before)
+    }
+  })
+
+  it.each(['float', 'image'])('uses only the selected variant to type inactive common rows: %s', (selected) => {
+    const variable: TypeExpr = { kind: 'variable', templateId: 'T' }
+    const local: Record<string, NodeSchema> = {
+      Primary: schemaOf('Primary', [input('value')]),
+      Target: { ...schemaOf('Target', []), body: [{ kind: 'choice', id: 'gate', required: true, shared: [], options: [
+        { key: 'a', rows: [] },
+        { key: 'b', rows: [{ kind: 'typeChoice', id: 'mode', required: false, rows: [input('amount', { type: variable })], variants: [
+          { key: 'float', type: FLOAT, rows: [{ kind: 'typeChoice', id: 'source', required: false, typeVariable: 'T', rows: [], variants: [{ key: 'pick', type: FLOAT, rows: [] }] }] },
+          { key: 'image', type: IMAGE, rows: [{ kind: 'typeChoice', id: 'source', required: false, typeVariable: 'T', rows: [], variants: [{ key: 'pick', type: IMAGE, rows: [] }] }] },
+        ] }] },
+      ] }] },
+    }
+    const resolve = (type: string) => local[type]
+    const doc = docOf({ g0: { nodes: {} }, sub: {
+      nodes: { primary: { type: 'Primary' }, target: { type: 'Target', values: { 'gate.mode': 0.5, 'gate.mode.source': 0.5 },
+        dynamic: { gate: { selected: 'a' }, 'gate.mode': { selected }, 'gate.mode.source': { selected: 'pick' } } } },
+      boundary: { inputs: [{ id: 'in', binds: bind('primary', 'value') }] },
+    } })
+    const store = new DocumentStore(doc, coreCommandRegistry([], resolve), 200, undefined, () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const before = store.doc
+    const outcome = store.dispatch({ command: 'boundary.addBinding', params: params('target', 'gate.mode.amount') })
+    expect(outcome.ok, JSON.stringify(outcome)).toBe(selected === 'image')
+    if (selected === 'float') {
+      expect(outcome.diagnostics.map((item) => item.code)).toContain('boundary.fanoutTypeMismatch')
+      expect(store.doc).toBe(before)
+      expect(store.canUndo).toBe(false)
+    } else {
+      expect(itemOf(store).alsoBinds).toEqual([bind('target', 'gate.mode.amount')])
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(before)
+    }
+  })
+
+  it.each([
+    [{ kind: 'asset', element: IMAGE }, IMAGE, true],
+    [IMAGE, { kind: 'asset', element: IMAGE }, false],
+    [IMAGE, FLOAT, false],
+    [{ kind: 'concrete', name: 'INT' }, { kind: 'concrete', name: 'STRING' }, false],
+  ] as const)('admits additional targets with the directional canvas connection rule: %j to %j', (from, to, accepted) => {
+    const local = {
+      Primary: schemaOf('Primary', [input('value', { type: from })]),
+      Target: schemaOf('Target', [input('value', { type: to, displayName: 'Amount' })]),
+    }
+    const resolve = (type: string) => local[type as keyof typeof local]
+    const doc = docOf({ g0: { nodes: {} }, sub: {
+      nodes: { primary: { type: 'Primary' }, target: { type: 'Target', title: 'Extra prompt' } },
+      boundary: { inputs: [{ id: 'in', displayName: 'Shared amount', binds: bind('primary', 'value') }] },
+    } })
+    const store = new DocumentStore(doc, coreCommandRegistry([], resolve), 200, undefined, () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const before = store.doc
+    const outcome = store.dispatch({ command: 'boundary.addBinding', params: params('target', 'value') })
+    expect(outcome.ok).toBe(accepted)
+    if (accepted) {
+      expect(itemOf(store).alsoBinds).toEqual([bind('target', 'value')])
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(doc)
+    } else {
+      expect(outcome.diagnostics.map((item) => item.code)).toContain('boundary.fanoutTypeMismatch')
+      if (from.kind === 'concrete' && from.name === 'INT') expect(outcome.diagnostics[0]?.message).toBe('Cannot add "Amount" on "Extra prompt" to the subgraph input "Shared amount": the field needs text, but the input sends a whole number.')
+      expect(store.doc).toBe(before)
+      expect(store.canUndo).toBe(false)
+    }
+  })
+
   it('addBinding appends a target and undo restores the exact previous state', () => {
     const store = makeStore({ id: 'in', binds: bind('s1', 'in') })
     const out = store.dispatch({ command: 'boundary.addBinding', params: params('s2') })
@@ -468,7 +632,7 @@ describe('boundary.addBinding / boundary.removeBinding', () => {
 // Node removal cascade
 // ---------------------------------------------------------------------------
 
-describe('node.remove prunes fan-out bindings', () => {
+describe('node.remove retains inert fan-out bindings', () => {
   const makeStore = (item: unknown) =>
     new DocumentStore(
       docOf({
@@ -482,15 +646,15 @@ describe('node.remove prunes fan-out bindings', () => {
     )
   const inputsOfSub = (store: DocumentStore) => boundaryItems((store.doc.graphs['sub'] as GraphDef).boundary, 'inputs')
 
-  it('removing a fan-out target prunes only that route; the item survives', () => {
+  it('removing a fan-out target keeps the row and every route identifiable', () => {
     const store = makeStore({ id: 'in', binds: bind('s1', 'in'), alsoBinds: [bind('s2', 'in'), bind('s3', 'in')] })
     expect(store.dispatch({ command: 'node.remove', params: { graphId: 'sub', nodeIds: ['s2'] } }).ok).toBe(true)
-    expect(inputsOfSub(store)).toEqual([{ kind: 'input', id: 'in', binds: bind('s1', 'in'), alsoBinds: [bind('s3', 'in')] }])
+    expect(inputsOfSub(store)).toEqual([{ kind: 'input', id: 'in', binds: bind('s1', 'in'), alsoBinds: [bind('s2', 'in'), bind('s3', 'in')] }])
   })
 
-  it('removing the PRIMARY target drops the whole boundary item', () => {
+  it('removing the primary target does not retarget the row to its next binding', () => {
     const store = makeStore({ id: 'in', binds: bind('s1', 'in'), alsoBinds: [bind('s2', 'in')] })
     expect(store.dispatch({ command: 'node.remove', params: { graphId: 'sub', nodeIds: ['s1'] } }).ok).toBe(true)
-    expect(inputsOfSub(store)).toEqual([])
+    expect(inputsOfSub(store)).toEqual([{ kind: 'input', id: 'in', binds: bind('s1', 'in'), alsoBinds: [bind('s2', 'in')] }])
   })
 })

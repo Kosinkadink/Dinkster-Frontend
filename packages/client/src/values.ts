@@ -122,6 +122,8 @@ export type RenditionResult =
       readonly previewColorSpace?: string
       /** For example, 'sampled-peak'; not a claim of exhaustive peaks. */
       readonly waveform?: string
+      readonly frameIndex?: number
+      readonly frameTime?: number
     }
   | ValueRefusal
 
@@ -628,6 +630,11 @@ export class DinksterValuesClient {
     const sourceTransfer = res.headers.get('X-Dinkster-Source-Transfer') ?? undefined
     const previewColorSpace = res.headers.get('X-Dinkster-Preview-Color-Space') ?? undefined
     const waveform = res.headers.get('X-Dinkster-Waveform') ?? undefined
+    const frameIndex = res.headers.get('X-Dinkster-Frame-Index')
+    const frameTime = res.headers.get('X-Dinkster-Frame-Time')
+    const framePosition = frameIndex !== null && frameTime !== null &&
+      Number.isSafeInteger(Number(frameIndex)) && Number(frameIndex) >= 0 && Number.isFinite(Number(frameTime))
+      ? { frameIndex: Number(frameIndex), frameTime: Number(frameTime) } : {}
     const result: CachedRendition = {
       bytes,
       mime,
@@ -640,6 +647,7 @@ export class DinksterValuesClient {
       ...(sourceTransfer !== undefined ? { sourceTransfer } : {}),
       ...(previewColorSpace !== undefined ? { previewColorSpace } : {}),
       ...(waveform !== undefined ? { waveform } : {}),
+      ...framePosition,
     }
     const identity = etag ?? advertisedCacheKey ??
       (fingerprint === '' ? undefined : JSON.stringify([fingerprint, servedKind]))

@@ -1,4 +1,4 @@
-import { asLinkId, asNodeId, asPortId, coreCommandRegistry, DocumentStore, elaborateInterface, importLitegraph, parseDinksterSchema, type CompileArtifact, type NodeSchema } from '@dinkster/core'
+import { asLinkId, asNodeId, asPortId, coreCommandRegistry, createSignal, DocumentStore, elaborateInterface, importLitegraph, parseDinksterSchema, type CompileArtifact, type NodeSchema } from '@dinkster/core'
 import { createWidgetRegistry } from '@dinkster/widgets'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -127,6 +127,7 @@ it.each(['apply', 'local', 'failure', 'cancel', 'retarget', 'closed'] as const)(
   let backend = { protocol: 'dinkster', connection }
   const app = {
     widgetRegistry: registry, widgetRegistryForTab: () => registry,
+    backends: createSignal([backend]),
     backendForTab: () => backend,
     dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
   } as unknown as AppState

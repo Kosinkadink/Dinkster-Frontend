@@ -2270,7 +2270,7 @@ describe('Autogrow endpoint reconstruction', () => {
     expect(warnings[0]!.anchor?.occurrence).toEqual({ instancePath: [], node: 'n4' })
     expect(warnings[0]!.message).toBe('n4.items.item0: selected bypass route has no value')
     expect(warnings[0]!.data).toMatchObject({
-      inputIndex: 0, route: ['n4', 'n3'], reason: "producer 'n1' is muted or in an inactive occurrence",
+      inputIndex: 0, route: ['n4', 'n3'], reason: "'Image Source' is muted",
     })
     expect(dead.artifact.prompt.n5!.inputs).toEqual({})
   })

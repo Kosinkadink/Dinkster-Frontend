@@ -10,8 +10,8 @@
  * compile, hashing, submission, or any authoritative path, and every failure
  * degrades to "no estimate" rather than an error surface.
  */
-import { companionSourceOf } from '../companion.js'
-import type { GraphDef, Json } from '../format/document.js'
+import { companionOccurrenceGraph, companionSourceOf } from '../companion.js'
+import type { GraphDef, Json, WorkflowDocument } from '../format/document.js'
 import { asPortId, portRefKey } from '../ids.js'
 import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
 import {
@@ -55,7 +55,9 @@ export interface MirrorEstimateOptions {
    * Current producer values that may safely participate in a new estimate.
    * The caller owns provenance and must omit stale or otherwise unproven data.
    */
-  readonly producerValue?: (nodeId: string, outputId: string) => Json | undefined
+  readonly producerValue?: (nodeId: string, outputId: string, instancePath?: readonly string[]) => Json | undefined
+  /** Resolve incoming boundary deliveries in the exact entered occurrence. */
+  readonly occurrence?: { readonly document: WorkflowDocument; readonly instancePath: readonly string[] }
 }
 
 /** Whether this frontend can evaluate `schema`'s declared mirror. */
@@ -143,7 +145,22 @@ export function deriveMirrorEstimates(
   resolveSchema: (type: string) => NodeSchema | undefined,
   options: MirrorEstimateOptions = {},
 ): MirrorEstimateMap {
+  return deriveGraphMirrorEstimates(def, resolveSchema, options, new Map())
+}
+
+function deriveGraphMirrorEstimates(
+  stored: GraphDef,
+  resolveSchema: (type: string) => NodeSchema | undefined,
+  options: MirrorEstimateOptions,
+  scopes: Map<string, MirrorEstimateMap>,
+): MirrorEstimateMap {
+  const path = options.occurrence?.instancePath
+  const scope = JSON.stringify([stored.id, path])
+  const previous = scopes.get(scope)
+  if (previous !== undefined) return previous
   const estimates = new Map<string, MirrorEstimate>()
+  scopes.set(scope, estimates)
+  const def = options.occurrence === undefined ? stored : companionOccurrenceGraph(stored, resolveSchema, options.occurrence).def
   const resolved = new Set<string>()
   const evaluating = new Set<string>()
   let index: ReturnType<typeof buildRerouteIndex> | undefined
@@ -323,12 +340,25 @@ export function deriveMirrorEstimates(
       let value: Json | undefined
       let preserveFloat = false
       const from = driver?.from ?? index.netSourceOf.get(key)
-      if (from) {
+      if (path !== undefined) {
+        const source = companionSourceOf(stored, { node: node.id, tap: asPortId(item.address.port) }, undefined, tapValueOf, resolveSchema, options.occurrence)
+        if (source?.kind === 'literal') value = source.value
+        else if (source?.kind === 'producer') {
+          const sourcePath = source.instancePath!
+          const graph = options.occurrence!.document.graphs[source.graphId!]
+          value = options.producerValue?.(source.node, source.output, sourcePath)
+            ?? (source.graphId === stored.id && JSON.stringify(sourcePath) === JSON.stringify(path)
+              ? estimateNode(source.node)
+              : graph === undefined ? undefined : deriveGraphMirrorEstimates(graph, resolveSchema, {
+                ...options, occurrence: { document: options.occurrence!.document, instancePath: sourcePath },
+              }, scopes).get(source.node))?.outputs[source.output]
+        }
+      } else if (from) {
         const source = companionSourceOf(def, from, index, tapValueOf, resolveSchema)
         if (source?.kind === 'literal') {
           value = source.value
         } else if (source?.kind === 'producer') {
-          value = options.producerValue?.(source.node, source.output)
+          value = options.producerValue?.(source.node, source.output, path)
             ?? estimateNode(source.node)?.outputs[source.output]
           if (schema.mirror?.grammarVersion === PORTABLE_MATH_EXPRESSION_GRAMMAR_VERSION &&
             typeof value === 'number' && Number.isInteger(value)) {
