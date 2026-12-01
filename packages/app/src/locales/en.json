@@ -1654,6 +1654,7 @@
   "resources.loading": "Loading resources...",
   "resources.stale": "Telemetry is stale. Controls are unavailable until it updates.",
   "resources.cardPosition": "Card {number} of {count}",
+  "resources.cardNumber": "card {number}",
   "resources.cardMemory": "{name} memory",
   "resources.history": "Last 2 minutes",
   "resources.limit": "Limit",
