@@ -106,8 +106,6 @@ export function canvasListBox(row: CanvasBox, bounds: CanvasBox, heading: Canvas
 
 /** Where a list opened in a row goes and how it fits the visible canvas. */
 export interface CanvasListLayout extends CanvasSideLayout {
-  /** Detached side parts slide horizontally to stay on the canvas. */
-  readonly sideLeft?: number
   /** The visible canvas width, at normal size. */
   readonly sideMaxWidth: number
   readonly listPlace: 'below' | 'above'
@@ -170,15 +168,9 @@ export function canvasListLayout(
     Math.max(nodeAbove - offset, 0),
     edges,
   )
-  const sideMaxWidth = bounds.width / zoom
-  const sideLeft = Math.max(
-    (bounds.x - row.x) / zoom,
-    Math.min(0, (bounds.x + bounds.width - row.x) / zoom - Math.min(side.width, sideMaxWidth)),
-  )
   return {
     ...around,
-    ...(around.place === 'below-node' || around.place === 'above-node' ? { sideLeft } : {}),
-    sideMaxWidth,
+    sideMaxWidth: bounds.width / zoom,
     listPlace,
     ...fits,
   }

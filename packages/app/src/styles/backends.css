@@ -20,7 +20,7 @@
   .workflow-queue-submit,
   .workflow-queue-toggle,
   .execution-open,
-  .execution-pin,
+  .run-details-actions .product-button,
   :is(.library-panel[data-source='history'], .library-panel[data-source='runs']) :is(.collection-expand, .collection-action, .collection-source-action),
   .library-detail-actions button { min-height: 44px; }
 }
@@ -53,7 +53,6 @@
 .backend-row-destinations { flex: none; margin-left: auto; }
 .backends-panel > .dinkster-list { flex: none; }
 .backends-panel .dinkster-row-heading { min-height: var(--dinkster-type-body-line); }
-.backends-panel .dinkster-row-action { width: var(--dinkster-type-body-line); }
 .backends-panel .dinkster-row-action > .dinkster-menu-anchor { display: flex; }
 .backends-panel .dinkster-row-main > .dinkster-icon { width: var(--dinkster-space-16); height: var(--dinkster-space-16); margin-top: calc((var(--dinkster-type-body-line) - var(--dinkster-space-16)) / 2); }
 .backends-panel .dinkster-row-details { padding-left: calc(var(--dinkster-space-16) + var(--dinkster-space-8) * 3); }

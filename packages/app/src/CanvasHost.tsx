@@ -978,7 +978,6 @@ export function NodeMediaOverlay(props: {
   readonly scale: number
   readonly opacity?: number
   readonly canvas: HTMLCanvasElement
-  readonly onMediaError?: () => void
   readonly onActiveChange?: (active: boolean) => void
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: (preferences: VideoPreferences) => void
@@ -1008,7 +1007,7 @@ export function NodeMediaOverlay(props: {
           <AudioTransport media={props.media} interactive onActiveChange={(active) => props.onActiveChange?.(active)} />
         }>
           <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
-            onActiveChange={props.onActiveChange} onMediaError={props.onMediaError} />
+            onActiveChange={props.onActiveChange} />
         </Show>
       </NodeMediaWorld>
     </div>
@@ -1587,7 +1586,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly node: EditorWorldRect
     readonly preview: EditorWorldRect
     readonly media: NodePreview & { readonly kind: 'video' | 'audio' | 'model3d'; readonly src: string }
-    readonly onMediaError?: () => void
   }[]>([])
   const [activeCanvasMedia, setActiveCanvasMedia] = createSolidSignal<ReadonlySet<string>>(new Set())
   const [editorSpaces, setEditorSpaces] = createSolidSignal<readonly EditorSpaceItem[]>([])
@@ -1784,7 +1782,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const tab = activeTab()
     const execution = tab === undefined ? undefined : props.app.executionForTab(tab)
     if (execution === undefined) return undefined
-    return executionOutputProvenance(execution, props.app.backendFor(execution.ref.connection))
+    return executionOutputProvenance(execution, props.app.backendFor(execution.ref.connection), props.app.backends.get().length > 1)
   }
   const outputViewer = createMemo(() => {
     const preview = outputViewerPreview()
@@ -5453,7 +5451,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === target.valueKey)
           if (node !== undefined && row?.kind === 'widget' && !row.inert && (row.readOnly || row.disabled || editorDriven)) {
             setRowFocus({ ...rowFocusAt(tab, node, row), ...(editorDriven ? {
-              cancellation: 'A wire now feeds this field. Your edit was not kept.',
+              cancellation: message('fieldSide.wiredEdit'),
             } : {}) })
           }
         }
@@ -6074,7 +6072,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setMediaPreviews(renderer.getScene().nodes.flatMap((node) => {
         if (node.layout.minimized) return []
         const media = previews[node.id]
-        const source = model.previewSources[node.id]
         const preview = node.layout.preview
         // A folded or pending preview is only its caption row.
         const mediaRect = preview === undefined || preview.compact === true
@@ -6088,7 +6085,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
               preview: mediaRect,
               media: media as NodePreview & { readonly kind: 'video' | 'audio' | 'model3d'; readonly src: string },
-              ...(source === undefined ? {} : { onMediaError: () => previewLoader.markUnavailable?.(source) }),
             }]
           : []
       }))
@@ -6502,7 +6498,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(caret === undefined || hit.row.viewId !== 'core.line' ? {} : { caret }),
           ...(hit.row.controllerMode === undefined ? {} : { controllerMode: hit.row.controllerMode }),
           ...(rowRepresentationOf(tab, hit.node, hit.row) === undefined ? {} : { representation: rowRepresentationOf(tab, hit.node, hit.row)! }),
-          ...(automatic === undefined ? {} : { automatic }),
+          ...(automatic === undefined ? {} : { automatic, retryAutomatic: () => {
+            const call = automatic().call
+            if (call === undefined || isReadOnlyTab(tab)) return
+            lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(hit.node.node.type, lookupNodeKey(tab, nodeId), call, () => true)
+          } }),
           ...(rowLookups === undefined ? {} : { lookups: rowLookups }),
         } } : {}),
         initial: widgetKind === undefined ? JSON.stringify(value, null, 2) : value,
@@ -6682,8 +6682,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const item = schema?.body.find((candidate) => candidate.kind === 'input' && candidate.id === row.inputId)
       const driven = rowIsDriven(node.id, row)
       const help = [
-        ...(row.readOnly ? ['Read-only'] : []),
-        ...(row.disabled ? [row.disabledReason || 'Disabled'] : []),
+        ...(row.readOnly ? [message('fieldSide.readOnly')] : []),
+        ...(row.disabled ? [row.disabledReason || message('fieldSide.disabled')] : []),
         ...(!driven && item?.kind === 'input' && item.tooltip ? [item.tooltip] : []),
       ].join('. ') || undefined
       const declared = row.recordSelection !== undefined && row.recordSelection.depth > 0
@@ -6702,8 +6702,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const arriving = !driven ? undefined
         : companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
           ? <CanvasRowAbsence state={companion?.state === 'nothing' ? 'nothing' : 'unknown'} stored={stored} />
-          : <><CanvasSidePart result={`The wire brings ${formatReadOnlyWidgetValue(companion.value, row.spec)}.`} />
-            <CanvasSidePart result={`Stored ${stored}, used again when the wire is removed.`} /></>
+          : <><CanvasSidePart result={message('fieldSide.wireBrings', { value: formatReadOnlyWidgetValue(companion.value, row.spec) })} />
+            <CanvasSidePart result={message('fieldSide.fieldStored', { value: stored })} /></>
       // The default reads as the closed row would read it, in full.
       let defaultText = declared === undefined
         ? undefined
@@ -8196,7 +8196,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   const tab = activeTab()
                   if (tab) props.app.dispatchTo(tab, { command: 'view.setNodeVideo', params: { graphId: currentGraphId(tab), nodeId: id, video } })
                 }}
-                {...(currentItem().onMediaError === undefined ? {} : { onMediaError: currentItem().onMediaError })}
                 onActiveChange={(active) => setCanvasMediaActive(`media:${id}`, active)}
               />
             }>

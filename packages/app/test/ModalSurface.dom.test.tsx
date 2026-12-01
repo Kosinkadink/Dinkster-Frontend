@@ -543,6 +543,11 @@ describe('ASSET widget modal integration', () => {
         cancelFileImport: async () => {},
       }
       const mounted = catalogAssetEditor('file/binary', undefined, null, false, true)
+      const imports = { id: 'imports', path: '/studio/imports', mode: 'readwrite', state: 'ready' }
+      Object.assign(mounted.connection, {
+        fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
+        fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
+      })
       const registry = buildDinksterRegistry(asConnectionId('native'), {
         schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: {}, dinkster: { uploadLimits: {
           generic: 7 * 1024 * 1024, 'media/image': 9 * 1024 * 1024, 'media/audio': 12 * 1024 * 1024,
@@ -1453,7 +1458,7 @@ describe('ASSET widget modal integration', () => {
     unmount()
   })
 
-  it('renders selected video bytes through an owned blob with controls and a download fallback', async () => {
+  it('renders selected video bytes through an owned blob and reports playback failure in the preview', async () => {
     const root = document.createElement('div')
     document.body.append(root)
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
@@ -1515,11 +1520,8 @@ describe('ASSET widget modal integration', () => {
     expect(video.muted).toBe(true)
 
     video.dispatchEvent(new Event('error'))
-    const fallback = root.querySelector<HTMLElement>('[data-testid="asset-video-fallback"]')!
-    expect(fallback.textContent).toContain('Video preview unavailable.')
-    const download = fallback.querySelector<HTMLAnchorElement>('a')!
-    expect(download.getAttribute('href')).toBe('blob:video-preview')
-    expect(download.download).toBe('clip.webm')
+    expect(root.querySelector('[data-testid="asset-video-preview"] [role="alert"]')?.textContent).toBe('This video could not be played.')
+    expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     unmount()
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-preview')
   })
@@ -1628,10 +1630,13 @@ describe('ASSET widget modal integration', () => {
       chooseDirectory: async () => undefined,
       importFile,
     }
+    const imports = { id: 'imports', path: '/studio/imports', mode: 'readwrite', state: 'ready' }
     const app = {
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
       backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
+        fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
+        fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
         uploadMediaAsset,
         fetchAssetBlob: async () => new Blob([new Uint8Array([1, 2, 3])]),
         listMounts: vi.fn().mockResolvedValue([]),

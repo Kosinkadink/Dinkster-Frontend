@@ -3,6 +3,7 @@ import { logWarningBadge, problemBadge, PROBLEM_WARNING_BADGE } from '@dinkster/
 import { afterEach, describe, expect, it } from 'vitest'
 import { bindLocale, bindPersistedLocale, LOCALE_SETTING_ID, registerLocaleSetting } from '../src/locale.js'
 import { SETTINGS_STORAGE_KEY, SettingsRegistry } from '../src/settings.js'
+import { resolveTypedNumber } from '../src/widget-commit.js'
 
 function registry(value?: string): SettingsRegistry {
   const stored = value === undefined
@@ -16,6 +17,21 @@ function registry(value?: string): SettingsRegistry {
 afterEach(() => setLocale('en'))
 
 describe('app locale', () => {
+
+  it('translates the number side part without changing what Enter keeps or corrects', () => {
+    const field = { widgetType: 'INT', options: { min: -7, max: 83, step: 3 } }
+    setLocale('zh-CN')
+    expect(resolveTypedNumber('not numeric', field, 41)).toEqual({
+      kind: 'keep', problem: '\u4e0d\u662f\u6570\u5b57\u3002 Enter \u4fdd\u7559 41\u3002',
+    })
+    expect(resolveTypedNumber('100', field, 41)).toEqual({
+      kind: 'store', value: 83, problem: '\u9ad8\u4e8e 83\u3002Enter \u4f7f\u7528 83\u3002',
+    })
+    setLocale('en')
+    expect(resolveTypedNumber('not numeric', field, 41)).toEqual({
+      kind: 'keep', problem: 'Not a number. Enter keeps 41.',
+    })
+  })
 
   it('uses desktop locale before browser locale in automatic mode', () => {
     const settings = registry()

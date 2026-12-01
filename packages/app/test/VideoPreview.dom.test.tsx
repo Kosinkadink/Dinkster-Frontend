@@ -3,6 +3,9 @@ import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { DinksterValuesClient, type RenditionResult } from '@dinkster/client'
 import { VideoPreview } from '../src/VideoPreview.js'
+import { VideoEditEditor } from '../src/VideoEditEditor.js'
+import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
+import { createPreviewLoader } from '../src/node-previews.js'
 import { videoInspectionFor, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
 import { fetchPeekRendition } from '../src/peek-preview.js'
 
@@ -22,11 +25,26 @@ function deferred<T>() {
 function mount(inspection: VideoInspection) {
   const root = document.createElement('div')
   document.body.append(root)
-  const [media, setMedia] = createSignal<VideoNodePreview>({ kind: 'video', src: 'blob:initial', mime: 'image/png', videoInspection: inspection })
+  const [media, setMedia] = createSignal<VideoNodePreview>({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: inspection })
   const dispose = render(() => <VideoPreview media={media()} preferences={{ autoplay: false, muted: true, loop: true }} />, root)
   disposers.push(dispose)
   return { root, dispose, setMedia }
 }
+
+it('shows frame-step controls only for a preview with frame selection', () => {
+  const inspection: VideoInspection = {
+    index: 0, count: 1, canSelectFrame: false,
+    request: async () => ({ available: false, status: 406, reason: 'unavailable-rendition', error: 'No frames' }),
+    select: async () => { throw new Error('No second video') },
+  }
+  const { root, setMedia } = mount(inspection)
+  const steps = () => root.querySelectorAll('[aria-label="Previous frame"], [aria-label="Next frame"]')
+  expect(steps()).toHaveLength(0)
+  setMedia({ kind: 'video', src: 'blob:with-frames', mime: 'video/mp4', videoInspection: { ...inspection, canSelectFrame: true } })
+  expect(steps()).toHaveLength(2)
+  setMedia({ kind: 'video', src: 'blob:without-frames', mime: 'video/mp4', videoInspection: inspection })
+  expect(steps()).toHaveLength(0)
+})
 
 it.each([
   ['exact', 24, 24, '24 frames', 'Frame 0 - 24 frames', '24 fps'],
@@ -146,7 +164,7 @@ it.each(['success', 'refusal'] as const)('keeps old thumbnail %s bound to the pr
   controls.dispatchEvent(new Event('pointerenter'))
   expect(request).toHaveBeenCalledOnce()
   expect(request.mock.calls[0]![1].signal?.aborted).toBe(true)
-  selected.resolve({ bytes: new ArrayBuffer(1), mime: 'image/png', node: 'n', output: 'second', inspection: next })
+  selected.resolve({ bytes: new ArrayBuffer(1), mime: 'video/mp4', node: 'n', output: 'second', inspection: next })
   await vi.waitFor(() => expect(root.querySelector('.video-preview-navigation')?.textContent).toContain('2 / 2'))
   oldThumbs.resolve(outcome === 'success'
     ? { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'old', kind: 'thumbs', colorTransform: 'old color' }
@@ -193,4 +211,68 @@ it.each(['disposal', 'replacement'] as const)('cancels output selection on %s be
   await expect(selected.mock.results[0]!.value).rejects.toThrow()
   expect(requests.slice(requestCount)).toEqual([])
   expect(root.textContent).not.toContain('Video 2 unavailable')
+})
+
+it('keeps failures scoped to the unusable video or frame and reports editor playback failure once', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValue(new DOMException('Blocked', 'NotAllowedError'))
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const inspection: VideoInspection = {
+    index: 0, count: 2, duration: 1, canSelectFrame: true, thumbnailCount: 4,
+    request: async () => ({ available: false, status: 406, reason: 'unavailable-rendition', error: 'Internal decoder detail' }),
+    select: async () => { throw new Error('Internal selection detail') },
+  }
+  const { root, setMedia } = mount(inspection)
+  const button = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+  button('Play video').click()
+  await Promise.resolve()
+  expect(root.querySelector('[role="alert"]')).toBeNull()
+  root.querySelector('[role="group"]')!.dispatchEvent(new Event('pointerenter'))
+  await Promise.resolve()
+  expect(root.querySelector('[role="alert"]')).toBeNull()
+  button('Next frame').click()
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('This frame could not be shown.'))
+  expect(root.querySelector('[role="alert"] svg')).not.toBeNull()
+  expect(button('Play video').disabled).toBe(false)
+  expect(root.querySelector('[data-testid="video-timing"]')).not.toBeNull()
+  button('Next video').click()
+  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Video 2 could not be loaded.'))
+  expect(button('Next video').disabled).toBe(false)
+  root.querySelector('video')!.dispatchEvent(new Event('error'))
+  expect(root.querySelector('.dinkster-message')?.textContent).toBe('This video could not be played.')
+  expect(root.querySelector('.video-preview-picture, .video-preview-controls, [data-testid="video-timing"]')).toBeNull()
+  expect(root.textContent).not.toMatch(/decoder|selection detail|Autoplay was blocked/)
+  setMedia({ kind: 'video', src: 'blob:recovered', mime: 'video/mp4', videoInspection: inspection })
+  expect(root.querySelector('[role="alert"]')).toBeNull()
+  expect(button('Play video').disabled).toBe(false)
+  setMedia({ kind: 'video', src: 'blob:poster', mime: 'image/png', videoInspection: inspection })
+  expect(root.querySelector('.dinkster-message')?.textContent).toBe('This video could not be played.')
+  expect(root.querySelector('.video-preview-controls')).toBeNull()
+
+  const appView = document.createElement('div')
+  document.body.append(appView)
+  const [revision, setRevision] = createSignal(0)
+  const loader = createPreviewLoader({
+    assetUrlForExecution: () => '', assetUrlForInput: () => undefined,
+    onDecoded: () => setRevision((value) => value + 1),
+  })
+  const source = { key: 'asset:video', load: async (): Promise<VideoNodePreview> => ({ kind: 'video', src: 'blob:app-video', mime: 'video/mp4' }) }
+  disposers.push(loader.dispose)
+  disposers.push(render(() => <AppPreviewSurface ariaLabelledBy="video-title" loader={loader} surface={(() => {
+    revision()
+    const preview = loader.resolve(source)
+    return { source, ...(preview === undefined ? {} : { preview }) }
+  })()} />, appView))
+  await vi.waitFor(() => expect(appView.querySelector('video')).not.toBeNull())
+  appView.querySelector('video')!.dispatchEvent(new Event('error'))
+  expect(appView.querySelector('.dinkster-message')?.textContent).toBe('This video could not be played.')
+  expect(appView.querySelector('.video-preview-controls')).toBeNull()
+
+  const editor = document.createElement('div')
+  document.body.append(editor)
+  disposers.push(render(() => <VideoEditEditor value={{}} spec={{ widgetType: 'VIDEO_EDIT', options: {} }}
+    previewUrl="blob:editor-video" facts={{ width: 1920, height: 1080, duration: 1, fps: 24 }}
+    onCommit={() => {}} onCancel={() => {}} />, editor))
+  editor.querySelector('video')!.dispatchEvent(new Event('error'))
+  expect([...editor.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent)).toEqual(['This video could not be played.'])
+  expect(editor.querySelector('.video-preview-controls')).toBeNull()
 })

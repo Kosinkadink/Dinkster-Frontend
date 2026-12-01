@@ -15,6 +15,7 @@ import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js
 import { ProductButton, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
 import { ProductProgress } from './messages.js'
 import { useFieldFocus } from './field-focus.js'
+import { useProductStrings } from './strings.js'
 
 /**
  * The controls of an editor shown in the node, laid over the space the
@@ -648,6 +649,7 @@ export function CanvasEditorNumbers(props: {
   count: number
   onChange?: (value: readonly number[]) => void
 }) {
+  const strings = useProductStrings()
   const [open, setOpen] = createSignal(false)
   const [text, setText] = createSignal('')
   const [problem, setProblem] = createSignal<string>()
@@ -669,7 +671,7 @@ export function CanvasEditorNumbers(props: {
   const commit = () => {
     const numbers = parse(text())
     if (numbers === undefined) {
-      setProblem(`Type ${props.count} numbers separated by commas`)
+      setProblem(strings.fieldNumbers.replace('{count}', String(props.count)))
       return
     }
     props.onChange?.(numbers)

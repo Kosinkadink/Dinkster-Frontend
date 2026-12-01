@@ -1,8 +1,19 @@
 import { splitProps, type JSX } from 'solid-js'
-import { ProductActionLabel, useProductSpellcheck } from '@dinkster/ui'
+import { ProductActionLabel, ProductResizeHandle, useProductSpellcheck } from '@dinkster/ui'
+import { ChevronDown } from 'lucide-solid'
+import { useAppMessage } from './locale.js'
 
 export type ProductButtonVariant = 'primary' | 'secondary' | 'accent' | 'danger' | 'ghost'
 export type ProductControlSize = 'control' | 'compact'
+
+export function ProductChoiceField(props: Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, 'style'>) {
+  const [local, button] = splitProps(props, ['class', 'children'])
+  return <button {...button} type="button"
+    class={`dinkster-input dinkster-select-trigger${local.class ? ` ${local.class}` : ''}`}>
+    <span class="dinkster-canvas-list-label">{local.children}</span>
+    <ChevronDown class="dinkster-icon" aria-hidden="true" />
+  </button>
+}
 
 export function ProductButton(props: JSX.ButtonHTMLAttributes<HTMLButtonElement> & {
   readonly variant?: ProductButtonVariant
@@ -47,15 +58,24 @@ export function ProductTextInput(props: Omit<JSX.InputHTMLAttributes<HTMLInputEl
 export function ProductTextArea(props: JSX.TextareaHTMLAttributes<HTMLTextAreaElement> & {
   readonly invalid?: boolean
 }) {
-  const [local, textarea] = splitProps(props, ['class', 'invalid'])
+  const [local, textarea] = splitProps(props, ['class', 'invalid', 'ref'])
   const spellcheck = useProductSpellcheck()
+  const message = useAppMessage()
+  let control!: HTMLTextAreaElement
   return (
-    <textarea
-      {...textarea}
-      spellcheck={spellcheck() && (textarea.spellcheck ?? true)}
-      class={`product-text-area${local.class ? ` ${local.class}` : ''}`}
-      aria-invalid={local.invalid === true ? 'true' : textarea['aria-invalid']}
-    />
+    <div class="product-text-area-surface">
+      <textarea
+        {...textarea}
+        ref={(element) => {
+          control = element
+          if (typeof local.ref === 'function') local.ref(element)
+        }}
+        spellcheck={spellcheck() && (textarea.spellcheck ?? true)}
+        class={`product-text-area${local.class ? ` ${local.class}` : ''}`}
+        aria-invalid={local.invalid === true ? 'true' : textarea['aria-invalid']}
+      />
+      <ProductResizeHandle target={() => control} label={message('common.resizeTextArea')} axis="vertical" disabled={textarea.disabled === true} />
+    </div>
   )
 }
 

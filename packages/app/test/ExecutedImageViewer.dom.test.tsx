@@ -1,6 +1,6 @@
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExecutedImageViewer, SavedOutputFiles, executionOutputProvenance } from '../src/ExecutedImageViewer.js'
+import { ExecutedImageViewer, executionOutputProvenance } from '../src/ExecutedImageViewer.js'
 import { type ExecutedImage } from '../src/executed-image-inventory.js'
 
 beforeEach(() => {
@@ -26,28 +26,8 @@ const images: ExecutedImage[] = [
 
 const provenance = {
   backendId: 'backend-with-a-complete-identity', backendLabel: 'Removed render backend', backendAvailable: false,
-  executionId: 'execution-with-a-complete-identity', executionStatus: 'Completed',
+  workflowName: 'Picture', showBackend: false, nodeTitle: () => 'Save image',
 }
-
-describe('SavedOutputFiles', () => {
-  it('shows every written file without ASSET outputs, even when their bytes match', () => {
-    const root = document.createElement('div')
-    document.body.append(root)
-    const files = ['one.png', 'two.png', 'audio.flac'].map((name) => ({
-      nodeId: 'save', digest: `blake3:${'a'.repeat(64)}`, name, size: 12,
-      mediaType: name.endsWith('.png') ? 'image/png' : 'audio/flac', virtualPath: `mounts/renders/${name}`,
-    }))
-    const dispose = render(() => <SavedOutputFiles artifacts={[...files, files[0]!]} images={[]} />, root)
-    expect([...root.querySelectorAll('dl')].map((facts) =>
-      [...facts.querySelectorAll('dd')].map((value) => value.textContent))).toEqual([
-        ['save', 'image/png', 'mounts/renders/one.png'],
-        ['save', 'image/png', 'mounts/renders/two.png'],
-        ['save', 'audio/flac', 'mounts/renders/audio.flac'],
-      ])
-    dispose()
-  })
-
-})
 
 describe('executionOutputProvenance', () => {
   const execution = {
@@ -98,6 +78,9 @@ describe('ExecutedImageViewer', () => {
     mounted.root.querySelector<HTMLButtonElement>('[aria-label="Show all images"]')!.click()
     expect(mounted.root.querySelectorAll('[data-testid="output-viewer-grid"] button')).toHaveLength(2)
     expect(mounted.root.querySelectorAll('[data-testid="output-viewer-grid"] button')[1]?.getAttribute('aria-pressed')).toBe('true')
+    expect(mounted.root.querySelector('[role="toolbar"]')?.textContent).not.toContain('Previous')
+    expect(mounted.root.querySelector('[role="toolbar"]')?.textContent).not.toContain('Next')
+    expect(mounted.root.querySelector('[role="toolbar"]')?.textContent).not.toContain('of 2')
     mounted.root.querySelector<HTMLButtonElement>('[aria-label*="Image 1 of 2"]')!.click()
     expect(mounted.root.querySelector('[data-testid="output-viewer-position"]')?.textContent).toBe('1 / 2')
     mounted.root.querySelector<HTMLButtonElement>('[aria-label="100%"]')!.click()
@@ -107,7 +90,7 @@ describe('ExecutedImageViewer', () => {
     image.dispatchEvent(new Event('load'))
     expect(image.style.width).toBe('640px')
     expect(image.style.height).toBe('480px')
-    expect(mounted.root.querySelector('.output-facts')?.textContent).toContain('Resolution640 x 480')
+    expect(mounted.root.querySelector('.output-facts')?.textContent).toContain('Size640 x 480')
     mounted.root.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click()
     expect(mounted.root.querySelector('[data-testid="output-viewer-image"]')?.getAttribute('data-scale')).toBe('125')
     expect(image.style.width).toBe('800px')
@@ -122,22 +105,44 @@ describe('ExecutedImageViewer', () => {
     mounted.root.querySelector('img')!.dispatchEvent(new Event('error'))
     expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('Image unavailable')
     expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('a.png')
-    expect(mounted.root.querySelector('.output-facts')?.textContent).toContain('Unavailable')
     mounted.dispose()
   })
 
-  it('shows complete execution and selected-output provenance without truncating identities', () => {
-    const mounted = mount()
-    expect(mounted.root.querySelector('[aria-label="Execution provenance"]')?.textContent).toContain(provenance.backendId)
-    expect(mounted.root.querySelector('[aria-label="Execution provenance"]')?.textContent).toContain(provenance.executionId)
-    expect(mounted.root.querySelector('[aria-label="Execution provenance"] [role="status"]')?.textContent).toContain('removed or disconnected')
-    const facts = mounted.root.querySelector('.output-facts')?.textContent ?? ''
-    expect(facts).toContain('node-1')
-    expect(facts).toContain('images')
-    expect(facts).toContain('long/output/path')
-    mounted.root.querySelector('img')!.dispatchEvent(new Event('load'))
-    expect(mounted.root.querySelector('.output-facts')?.textContent).toContain('Available')
-    mounted.dispose()
+  it('names the workflow and producing node without exposing technical identities or single-image paging', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ExecutedImageViewer images={[images[1]!]} initialIndex={0} initialMode="grid" provenance={provenance} onRequestClose={() => {}} />, root)
+    expect(root.querySelector('.dock-title')?.textContent).toBe('Picture')
+    expect(root.querySelector('.output-viewer-details h3')?.textContent).toBe('Save image')
+    expect(root.querySelector('.output-facts')?.textContent).toBe('TypePNGWritten pathmounts/output/ComfyUI_00001.png')
+    expect(root.textContent).not.toContain('blake3:')
+    expect(root.textContent).not.toContain(provenance.backendId)
+    expect(root.querySelector('[aria-label="Previous image"]')).toBeNull()
+    expect(root.querySelector('[aria-label="Next image"]')).toBeNull()
+    expect(root.querySelector('[data-testid="output-viewer-position"]')).toBeNull()
+    expect([...root.querySelectorAll('[role="toolbar"] button')].map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Fit image', '100%', 'Zoom out', 'Zoom in'])
+    dispose()
+  })
+
+  it('shows only usable grid directions and keeps picture order across pages', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const five = Array.from({ length: 5 }, (_, index) => ({ ...images[0]!, key: `picture-${index}`, name: `picture-${index}.png` }))
+    const dispose = render(() => <ExecutedImageViewer images={five} initialIndex={0} initialMode="grid" provenance={provenance} onRequestClose={() => {}} />, root)
+    const toolbar = root.querySelector('[role="toolbar"]')!
+    const button = (label: string) => [...toolbar.querySelectorAll<HTMLButtonElement>('button')].find((element) => element.textContent === label)
+    expect(button('Previous')).toBeUndefined()
+    expect(toolbar.textContent).toContain('1-4 of 5')
+    button('Next')!.click()
+    expect(button('Next')).toBeUndefined()
+    expect(toolbar.textContent).toContain('5-5 of 5')
+    expect(root.querySelector('[data-testid="output-viewer-grid"]')?.textContent).toContain('picture-4.png')
+    expect(root.querySelectorAll('[role="listitem"]')).toHaveLength(1)
+    button('Previous')!.click()
+    expect(button('Previous')).toBeUndefined()
+    expect(root.querySelectorAll('[role="listitem"]')).toHaveLength(4)
+    expect(root.querySelector('[data-testid="output-viewer-grid"]')?.textContent).not.toContain('picture-4.png')
+    dispose()
   })
 
   it('reveals the saved output through its backend identity and reports native failure without leaking paths', async () => {
@@ -233,7 +238,7 @@ describe('ExecutedImageViewer', () => {
     await Promise.resolve(); await Promise.resolve()
     expect(root.querySelectorAll('[role="listitem"]')).toHaveLength(4)
     expect(requests.filter((request) => !request.signal.aborted)).toHaveLength(4)
-    const next = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Next grid page')!
+    const next = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Next')!
     next.click()
     await Promise.resolve(); await Promise.resolve()
     expect(requests.filter((request) => !request.signal.aborted).map((request) => request.index)).toEqual([4, 5, 6, 7])

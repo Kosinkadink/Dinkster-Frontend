@@ -18,7 +18,7 @@ export function UploadDestination(props: {
   readonly picker?: {
     readonly expanded: boolean
     readonly onToggle: () => void
-    readonly footer: (summary: () => JSX.Element, validFolder: () => boolean, available: () => boolean) => JSX.Element
+    readonly footer: (summary: () => JSX.Element, validFolder: () => boolean, available: () => boolean, canUpload: () => boolean) => JSX.Element
   }
 }) {
   const message = useAppMessage()
@@ -106,11 +106,11 @@ export function UploadDestination(props: {
         </ProductPanel>
       </div>
     </Show>
-    {picker.footer(() => <span class="asset-destination-summary" data-testid="upload-destination-summary">
-      <Show when={selected()} fallback={<span>{message('uploadDestination.defaultUnavailable')}</span>}>{(mount) =>
+    {picker.footer(() => <span class="asset-destination-summary" data-testid="upload-destination-summary" data-unavailable={selected() === undefined}>
+      <Show when={selected()} fallback={<span>{message(props.value.mount ? 'uploadDestination.missing' : 'uploadDestination.defaultUnavailable', { mount: props.value.mount ?? '' })}</span>}>{(mount) =>
         <span>{message('uploadDestination.copiedTo', { path: `${mount().id}/${props.value.folder ? `${props.value.folder}/` : ''}` })}</span>}
       </Show>{' '}
       <ProductTextButton label={message('uploadDestination.change')} aria-expanded={picker.expanded} disabled={props.disabled === true} onClick={picker.onToggle} />
-    </span>, () => folderError() === undefined, available)}
+    </span>, () => folderError() === undefined, available, () => selected() !== undefined)}
   </>}</Show>
 }
