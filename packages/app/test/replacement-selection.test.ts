@@ -77,7 +77,14 @@ function fixture(
   const replace = (selected: readonly string[], target: NodeSchema) => {
     const selection = new Set(selected)
     const plan = replacementSlotMappings(scene(store.doc), selection, target, store.doc.graphs.g0!, (type) => byType.get(type), store.doc)
-    const invocation = replacementSelectionInvocation(store.doc.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)
+    const invocation = replacementSelectionInvocation(
+      store.doc.graphs.g0!,
+      selection,
+      target,
+      `n${store.doc.graphs.g0!.nextOrdinal}`,
+      { x: 80, y: 130 },
+      plan,
+    )
     expect(invocation).toBeDefined()
     const outcome = store.dispatch(invocation!)
     expect(outcome.ok ? [] : outcome.diagnostics).toEqual([])
@@ -238,15 +245,39 @@ describe('replace a node or selection', () => {
     test.undo()
   })
 
-  it('refuses an occurrence-owned node atomically without leaving a fresh node or an undo step', () => {
+  it.each(
+    (['input', 'output'] as const).flatMap((direction) =>
+      [false, true].flatMap((lossy) => [false, true].map((net) => ({ direction, lossy, net }))),
+    ),
+  )('replaces occurrence-owned $direction endpoints across uses with one undo, lossy=$lossy, net=$net', ({ direction, lossy, net }) => {
     const source = schema('source', [output('image', 'IMAGE')])
-    const old = schema('old', [input('image', 'IMAGE'), output('image', 'IMAGE')])
-    const target = schema('target', old.body)
+    const old = schema('old', [input('image', 'IMAGE'), input('detail', 'IMAGE'), output('image', 'IMAGE')])
+    const target = schema('target', [
+      input('picture', 'IMAGE'),
+      ...(direction === 'input' ? [input('detail', lossy ? 'MASK' : 'IMAGE')] : []),
+      output('picture', direction === 'output' && lossy ? 'MASK' : 'IMAGE'),
+    ])
+    const local = {
+      id: 'local',
+      from: { kind: 'body', endpoint: direction === 'input' ? { node: 'source', port: 'image' } : { node: 'old', port: 'image' } },
+      to: { kind: 'body', endpoint: direction === 'input' ? { node: 'old', port: 'detail' } : { node: 'sink', port: 'image' } },
+    }
     const test = fixture(
       [source, old, target],
       { source: 'source', old: 'old', sink: 'old' },
-      [link('incoming', 'source', 'image', 'old', 'image')],
-      {},
+      [...(net ? [] : [link('incoming', 'source', 'image', 'old', 'image')]), link('sharedOutput', 'old', 'image', 'sink', 'image')],
+      net
+        ? {
+            nets: {
+              incoming: {
+                id: 'incoming',
+                name: 'Image',
+                source: { node: 'source', port: 'image' },
+                sinks: [{ node: 'old', port: 'image' }],
+              },
+            },
+          }
+        : {},
       {
         root: 'parent',
         graphs: {
@@ -254,7 +285,24 @@ describe('replace a node or selection', () => {
             id: 'parent',
             name: 'Parent',
             nextOrdinal: 0,
-            nodes: { instance: { id: 'instance', type: '#g0', values: {} } },
+            nodes: {
+              instance: { id: 'instance', type: '#g0', values: {} },
+              second: { id: 'second', type: '#g0', values: {} },
+              unrelated: { id: 'unrelated', type: '#other', values: {} },
+            },
+            links: {},
+            nets: {},
+            reroutes: {},
+          },
+          other: {
+            id: 'other',
+            name: 'Unrelated',
+            nextOrdinal: 0,
+            nodes: {
+              old: { id: 'old', type: 'old', values: {} },
+              sink: { id: 'sink', type: 'old', values: {} },
+              source: { id: 'source', type: 'source', values: {} },
+            },
             links: {},
             nets: {},
             reroutes: {},
@@ -264,34 +312,93 @@ describe('replace a node or selection', () => {
           instance: {
             owner: { instancePath: [], node: 'instance' },
             bodyGraph: 'g0',
-            links: {
-              local: {
-                id: 'local',
-                from: { kind: 'body', endpoint: { node: 'old', port: 'image' } },
-                to: { kind: 'body', endpoint: { node: 'sink', port: 'image' } },
-              },
-            },
+            suppressedDeliveries: [
+              { kind: 'link', linkId: 'sharedOutput' },
+              ...(net ? [{ kind: 'netSink', netId: 'incoming', to: { node: 'old', port: 'image' } }] : []),
+            ],
+            links: { local },
             nextOrdinal: 1,
           },
+          second: {
+            owner: { instancePath: [], node: 'second' },
+            bodyGraph: 'g0',
+            nextOrdinal: 1,
+            suppressedDeliveries: [
+              { kind: 'link', linkId: 'sharedOutput' },
+              ...(net ? [{ kind: 'netSink', netId: 'incoming', to: { node: 'old', port: 'image' } }] : []),
+            ],
+            links: { local },
+          },
+          unrelated: { owner: { instancePath: [], node: 'unrelated' }, bodyGraph: 'other', nextOrdinal: 1, links: { local } },
         },
       },
+      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
     )
-    const selection = new Set(['old'])
-    const plan = replacementSlotMappings(
+    const refusal = test.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['old'] } })
+    expect(refusal.ok).toBe(false)
+    const plan = test.replace(['old'], target)
+    expect(plan.losses).toHaveLength(lossy ? (direction === 'input' ? 2 : 3) : 0)
+    if (net) {
+      expect(test.store.doc.graphs.g0!.nets.incoming!.sinks).toEqual([{ node: 'n100', port: 'picture' }])
+      for (const key of ['instance', 'second'])
+        expect(test.store.doc.occurrenceTopologies![key]!.suppressedDeliveries).toContainEqual({
+          kind: 'netSink',
+          netId: 'incoming',
+          to: { node: 'n100', port: 'picture' },
+        })
+      expect(test.scene(test.store.doc).links.some((wire) => wire.netId === 'incoming')).toBe(false)
+    } else expect(test.store.doc.graphs.g0!.links.incoming!.to).toEqual({ node: 'n100', port: 'picture' })
+    if (direction === 'output' && lossy) expect(test.store.doc.graphs.g0!.links.sharedOutput).toBeUndefined()
+    else expect(test.store.doc.graphs.g0!.links.sharedOutput!.from).toEqual({ node: 'n100', port: 'picture' })
+    for (const key of ['instance', 'second']) {
+      expect(test.store.doc.occurrenceTopologies![key]!.links).toEqual(
+        lossy
+          ? {}
+          : {
+              local: {
+                ...test.document.occurrenceTopologies![key]!.links.local,
+                [direction === 'input' ? 'to' : 'from']: {
+                  kind: 'body',
+                  endpoint: { node: 'n100', port: direction === 'input' ? 'detail' : 'picture' },
+                },
+              },
+            },
+      )
+    }
+    expect(test.store.doc.occurrenceTopologies!.unrelated).toEqual(test.document.occurrenceTopologies!.unrelated)
+    test.undo()
+    expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
+    const variable = { kind: 'variable' as const, templateId: 'T' }
+    const correlated = schema('correlated', [
+      { ...input('picture', 'IMAGE'), type: variable },
+      { ...output('picture', 'IMAGE'), type: variable },
+    ])
+    const guarded = replacementSlotMappings(
       test.scene(test.document),
-      selection,
-      target,
+      new Set(['old']),
+      correlated,
       test.document.graphs.g0!,
-      (type) => [source, old, target].find((schema) => schema.type === type),
+      (type) => [source, old, target].find((item) => item.type === type),
       test.document,
     )
-    const outcome = test.store.dispatch(
-      replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)!,
-    )
-    expect(outcome.ok).toBe(false)
-    expect(outcome.diagnostics.map((item) => item.code)).toContain('occurrence.topology.definitionReferenced')
-    expect(test.store.doc).toEqual(test.document)
-    expect(test.store.undo()).toBe(false)
+    expect(
+      replacementSelectionInvocation(test.document.graphs.g0!, new Set(['old']), correlated, 'n101', { x: 80, y: 130 }, guarded),
+    ).toBeUndefined()
+    if (direction === 'output' && !lossy) {
+      const replay = new DocumentStore(test.document, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
+      const selection = new Set(['old'])
+      const outcome = replay.dispatch({
+        ...replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n0-peer', { x: 80, y: 130 }, plan)!,
+        actor: 'peer',
+      })
+      expect(outcome.ok ? [] : outcome.diagnostics).toEqual([])
+      expect(replay.doc.occurrenceTopologies!.second!.links.local!.from).toEqual({
+        kind: 'body',
+        endpoint: { node: 'n0-peer', port: 'picture' },
+      })
+      expect(replay.undo()).toBe(true)
+      expect(replay.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
+    }
   })
 
   it.each([

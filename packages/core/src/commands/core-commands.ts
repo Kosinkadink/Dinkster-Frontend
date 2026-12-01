@@ -479,9 +479,53 @@ const nodeRemove: CommandDefinition = {
     const missing = ids.filter((id) => !def.nodes[id])
     if (missing.length > 0)
       return [err('node.missing', `node.remove: unknown node(s) ${missing.join(', ')}`)]
-    if (occurrenceDeletionConflict(doc, graphId, new Set(ids)))
+    if (params.replacement !== undefined) {
+      const replacement = params.replacement
+      if (!isObj(replacement) || typeof replacement.nodeId !== 'string' || !def.nodes[replacement.nodeId] ||
+          ids.includes(replacement.nodeId) || !Array.isArray(replacement.mappings) || !replacement.mappings.every((mapping) =>
+            isObj(mapping) && typeof mapping.node === 'string' && ids.includes(mapping.node) && typeof mapping.port === 'string' &&
+            typeof mapping.target === 'string' && (mapping.direction === 'input' || mapping.direction === 'output')))
+        return [err('params.invalid', 'node.remove: replacement must identify an existing surviving node and input/output mappings')]
+      const mappings = replacement.mappings as readonly (JsonObject & { node: string; port: string; target: string; direction: string })[]
+      for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
+        for (const [index, suppression] of (topology.suppressedDeliveries ?? []).entries()) {
+          const delivery = suppression.kind === 'netSink' && topology.bodyGraph === graphId ? suppression :
+            suppression.kind === 'projectedLeg' && suppression.delivery.kind === 'netSink' && suppression.delivery.graph === graphId ?
+              suppression.delivery : undefined
+          if (delivery === undefined) continue
+          const mapping = mappings.find((mapping) => mapping.direction === 'input' &&
+            mapping.node === delivery.to.node && mapping.port === delivery.to.port)
+          if (mapping === undefined) continue
+          const path = ['occurrenceTopologies', key, 'suppressedDeliveries', index,
+            ...(suppression.kind === 'projectedLeg' ? ['delivery'] : []), 'to']
+          tx.set(path, { node: replacement.nodeId, port: mapping.target })
+        }
+        if (topology.bodyGraph !== graphId) continue
+        for (const [linkId, link] of Object.entries(topology.links)) {
+          if (link.from.kind !== 'body' || link.to.kind !== 'body') continue
+          const selected = (end: typeof link.from): boolean => end.kind === 'body' && 'node' in end.endpoint && ids.includes(end.endpoint.node)
+          if (!selected(link.from) && !selected(link.to)) continue
+          // Internal work disappears with the selection, even if both ports could map.
+          if (selected(link.from) && selected(link.to)) {
+            tx.remove(['occurrenceTopologies', key, 'links', linkId])
+            continue
+          }
+          const side = selected(link.to) ? 'to' : 'from'
+          const endpoint = link[side]
+          if (endpoint.kind !== 'body' || !isPortEndpoint(endpoint.endpoint)) continue
+          const port = endpoint.endpoint
+          const mapping = mappings.find((mapping) => mapping.direction === (side === 'to' ? 'input' : 'output') &&
+            mapping.node === port.node && mapping.port === port.port)
+          if (mapping === undefined) tx.remove(['occurrenceTopologies', key, 'links', linkId])
+          else tx.set(['occurrenceTopologies', key, 'links', linkId, side], {
+            kind: 'body', endpoint: { node: replacement.nodeId, port: mapping.target },
+          })
+        }
+      }
+    }
+    if (occurrenceDeletionConflict(tx.current, graphId, new Set(ids)))
       return [err('occurrence.topology.definitionReferenced', 'node.remove: an occurrence-local link references a selected node')]
-    deleteCascade(doc, def, graphId, ids, [], [], [], tx)
+    deleteCascade(tx.current, tx.current.graphs[graphId]!, graphId, ids, [], [], [], tx)
     return []
   },
 }

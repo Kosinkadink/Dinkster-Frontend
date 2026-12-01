@@ -166,7 +166,7 @@ function replacementConstructMappings(
 
 /** Match the fresh node's real pins, keeping an old output's entire fan-out together. */
 export function replacementSlotMappings(
-  scene: Pick<Scene, 'nodes' | 'links'>,
+  visibleScene: Pick<Scene, 'nodes' | 'links'>,
   selection: ReadonlySet<string>,
   schema: NodeSchema,
   graph: GraphDef,
@@ -187,6 +187,56 @@ export function replacementSlotMappings(
   }[]
   readonly stable: boolean
 } {
+  const occurrenceWires: SceneLink[] = []
+  let occurrenceStable = true
+  for (const [key, topology] of Object.entries(document.occurrenceTopologies ?? {})) {
+    if (topology.bodyGraph !== graph.id) continue
+    const relevant = Object.values(topology.links).filter((link) =>
+      [link.from, link.to].some((end) => end.kind === 'body' && 'node' in end.endpoint && selection.has(end.endpoint.node)),
+    )
+    if (relevant.length === 0) continue
+    const localScene = buildScene({
+      document,
+      graphId: graph.id,
+      resolve: documentResolver(document, resolve),
+      tokens: defaultTokens,
+      measure: (text) => text.length * 6,
+      widgetMeasure: () => undefined,
+      occurrence: { owner: topology.owner, plannerAvailable: true },
+    })
+    if (
+      relevant.some(
+        (link) =>
+          link.from.kind !== 'body' ||
+          link.to.kind !== 'body' ||
+          !localScene.links.some((wire) => wire.effectiveIdentity?.kind === 'occurrence' && wire.effectiveIdentity.linkId === link.id),
+      )
+    )
+      occurrenceStable = false
+    for (const wire of localScene.links) {
+      if (wire.effectiveIdentity?.kind !== 'occurrence') continue
+      const stored = topology.links[wire.effectiveIdentity.linkId]
+      if (stored?.from.kind !== 'body' || stored.to.kind !== 'body') continue
+      occurrenceWires.push({ ...wire, id: JSON.stringify(['occurrence', key, stored.id]) })
+    }
+  }
+  const definitionWires = !Object.values(document.occurrenceTopologies ?? {}).some((topology) => topology.bodyGraph === graph.id)
+    ? []
+    : buildScene({
+        document,
+        graphId: graph.id,
+        resolve: documentResolver(document, resolve),
+        tokens: defaultTokens,
+        measure: (text) => text.length * 6,
+        widgetMeasure: () => undefined,
+      }).links.filter(
+        (wire) =>
+          (graph.links[wire.id] !== undefined || wire.netId !== undefined) && !visibleScene.links.some((visible) => visible.id === wire.id),
+      )
+  const scene = {
+    ...visibleScene,
+    links: [...visibleScene.links.filter((wire) => wire.effectiveIdentity?.kind !== 'occurrence'), ...definitionWires, ...occurrenceWires],
+  }
   const values = defaultValuesOf(schema) as Record<string, Json>
   const dynamic = { ...initialDynamicStateOf(schema) }
   const { mappings: constructs, losses: rowLosses } = replacementConstructMappings(graph, selection, schema, resolve)
@@ -279,6 +329,13 @@ export function replacementSlotMappings(
   }
   for (const wire of Object.values(graph.links)) {
     connect('node' in wire.from ? wire.from.node : `@${wire.from.reroute}`, 'node' in wire.to ? wire.to.node : `@${wire.to.reroute}`)
+  }
+  for (const wire of occurrenceWires) {
+    if (wire.from.kind === 'boundary' || wire.to.kind === 'boundary') continue
+    connect(
+      wire.from.kind === 'reroute' ? `@${wire.from.reroute}` : wire.from.node,
+      wire.to.kind === 'reroute' ? `@${wire.to.reroute}` : wire.to.node,
+    )
   }
   for (const net of Object.values(graph.nets)) for (const sink of net.sinks) connect(net.source.node, sink.node)
   const affected = new Set(selection)
@@ -651,6 +708,8 @@ export function replacementSlotMappings(
     callerLosses,
     stable:
       stable &&
+      occurrenceStable &&
+      !(occurrenceWires.length > 0 && needsSolving) &&
       !boundaryItems(graph.boundary, 'inputs').some((item) =>
         item.alsoBinds?.some((binding) => binding.kind === 'construct' && selection.has(binding.node)),
       ),
@@ -754,6 +813,13 @@ export function replacementSelectionInvocation(
       })
     }
   }
-  invocations.push({ command: 'node.remove', params: { graphId, nodeIds: [...selection] } })
+  invocations.push({
+    command: 'node.remove',
+    params: {
+      graphId,
+      nodeIds: [...selection],
+      replacement: { nodeId, mappings: plan.mappings.map(({ node, port, target, direction }) => ({ node, port, target, direction })) },
+    },
+  })
   return { command: 'batch', params: { invocations } as unknown as Json }
 }
