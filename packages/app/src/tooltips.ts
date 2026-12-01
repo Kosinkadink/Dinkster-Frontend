@@ -175,9 +175,9 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
   }
   if (t.kind === 'pin' || t.kind === 'boundary-pin') {
     const boundary = t.kind === 'boundary-pin'
-    const direction = boundary ? t.hit.bnode.side === 'inputs' ? 'in' : 'out' : t.hit.direction
+    const input = boundary ? t.hit.bnode.side === 'inputs' : t.hit.direction === 'in'
     const schema = boundary ? undefined : context.resolveSchema?.(t.hit.node.node.type)
-    const port = boundary ? undefined : portSpecOf(schema, t.hit.node.node, direction === 'in' ? 'input' : 'output', t.hit.portId)
+    const port = boundary ? undefined : portSpecOf(schema, t.hit.node.node, input ? 'input' : 'output', t.hit.portId)
     const row = boundary ? t.hit.bnode.layout.rows.find((row: any) =>
       row.kind === 'ports' && (row.input ?? row.output)?.portId === t.hit.item) : undefined
     const pin = boundary ? { label: (row?.input ?? row?.output)?.label ?? t.hit.item } : t.hit.pin
@@ -203,12 +203,12 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
             ? [translate('canvas.hover.type.any')]
             : [translate('canvas.hover.pin.accepts', { type: acceptedTypes.tooltip })]),
       ...matchDescription,
-      ...(direction === 'in' && port?.kind === 'input' ? absentPolicyLine(port) : []),
-      ...(direction === 'out' && pin.maybeAbsent === true ? [translate('canvas.hover.pin.maybeAbsent')] : []),
+      ...(input && port?.kind === 'input' ? absentPolicyLine(port) : []),
+      ...(!input && pin.maybeAbsent === true ? [translate('canvas.hover.pin.maybeAbsent')] : []),
     ]
     const diagnostics = (t.diagnostics ?? []) as readonly Diagnostic[]
     return {
-      title: translate(direction === 'in' ? 'canvas.hover.pin.input' : 'canvas.hover.pin.output', { name: pin.label ?? t.hit.portId }),
+      title: translate(input ? 'canvas.hover.pin.input' : 'canvas.hover.pin.output', { name: pin.label ?? t.hit.portId }),
       lines: [...lines, ...diagnostics.map((diagnostic) => diagnostic.message)],
       ...(owner === undefined ? {} : { lineDetails: { 0: translate('canvas.hover.from', { owner }) } }),
       ...(opts.detailed && port?.tooltip ? { detail: [port.tooltip] } : {}),
