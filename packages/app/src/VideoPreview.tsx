@@ -302,9 +302,11 @@ export function VideoPreview(props: {
           value={position()} disabled={busy() || total() <= 0} onInput={(value) => { void seek(`${value}s`) }} />
         <div class="video-preview-buttons">
           <button type="button" disabled={!canPlay() || busy()} aria-label={message(playing() ? 'videoPreview.pauseLabel' : 'videoPreview.playLabel')} onClick={() => { if (playing()) video?.pause(); else void play() }}>{message(playing() ? 'videoPreview.pause' : 'videoPreview.play')}</button>
-          {/* Pending requests use aria-disabled to retain keyboard focus. */}
-          <ProductIconButton label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-label={message('videoPreview.previousFrame')} data-tooltip-shortcut="," disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(-1)} />
-          <ProductIconButton label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-label={message('videoPreview.nextFrame')} data-tooltip-shortcut="." disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(1)} />
+          <Show when={inspection()?.canSelectFrame === true}>
+            {/* Pending requests use aria-disabled to retain keyboard focus. */}
+            <ProductIconButton label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-label={message('videoPreview.previousFrame')} data-tooltip-shortcut="," disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(-1)} />
+            <ProductIconButton label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-label={message('videoPreview.nextFrame')} data-tooltip-shortcut="." disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(1)} />
+          </Show>
           <For each={['loop', 'muted', 'autoplay'] as const}>{(key) => <button type="button" aria-label={message(`videoPreview.${key}Label`)} aria-pressed={preferences()[key]} onClick={() => changePreference(key)}>{message(`videoPreview.${key}`)}</button>}</For>
         </div>
         <div class="video-preview-readout" data-testid="video-timing">
