@@ -4,6 +4,7 @@ import {
   deriveBoundarySchema,
   documentResolver,
   DocumentStore,
+  elaborateInterface,
   loadDocument,
   occurrenceDynamicView,
   solveGraphTypes,
@@ -1971,6 +1972,125 @@ describe('replace a node or selection', () => {
     expect(plan.rowLosses).toEqual([{ side: direction === 'input' ? 'inputs' : 'outputs', itemId: 'publicImages', label: 'Public images' }])
     expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([])
     test.undo()
+  })
+
+  it.each([
+    ['secondary', true],
+    ['secondary', false],
+    ['primary', true],
+    ['primary', false],
+    ['both', true],
+    ['both', false],
+    ['named-primary', false],
+    ['named-both', true],
+  ] as const)('replaces %s construct fan-out bindings, compatible=%s, keeping surviving rows and callers', (selected, compatible) => {
+    const named = selected.startsWith('named-')
+    const group: BodyRow = {
+      kind: 'group',
+      id: 'images',
+      value: input('image', 'IMAGE'),
+      keys: named ? { kind: 'named', names: ['red', 'blue'] } : { kind: 'numbered', prefix: 'image', start: 0, pad: 0 },
+      grows: 'button',
+      minMembers: 0,
+    }
+    const old = schema('old', [group])
+    const nested = schema('nested', [
+      { kind: 'group', id: 'outer', member: [group], keys: { kind: 'named', names: ['slot'] }, grows: 'button', minMembers: 0 },
+    ])
+    const target = schema('target', compatible ? [{ ...group, id: 'pictures' }] : [])
+    const remote = schema('remote', [output('out', 'IMAGE')])
+    const caller = link('caller', 'source', 'out', 'instance', named ? 'publicImages.blue' : 'publicImages.image7')
+    const test = fixture(
+      [old, nested, target, remote],
+      { primary: 'old', secondary: 'old' },
+      [],
+      {
+        nodes: Object.fromEntries(
+          ['primary', 'secondary'].map((id) => [
+            id,
+            {
+              id,
+              type: selected === 'named-both' && id === 'primary' ? 'nested' : 'old',
+              values: {},
+              dynamic: {
+                [selected === 'named-both' && id === 'primary' ? 'outer.slot.images' : 'images']: {
+                  members: [named ? (id === 'primary' ? 'red' : 'blue') : 'image7'],
+                  seq: 8,
+                },
+                ...(selected === 'named-both' && id === 'primary' ? { outer: { members: ['slot'], seq: 0 } } : {}),
+              },
+            },
+          ]),
+        ),
+        boundary: {
+          body: [
+            {
+              kind: 'input',
+              id: 'publicImages',
+              displayName: 'Public images',
+              binds: { kind: 'construct', node: 'primary', port: selected === 'named-both' ? 'outer.slot.images' : 'images' },
+              alsoBinds: [{ kind: 'construct', node: 'secondary', port: 'images' }],
+            },
+          ],
+        },
+      },
+      {
+        root: 'parent',
+        view: { graphs: {} },
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Parent',
+            nextOrdinal: 0,
+            nodes: {
+              instance: {
+                id: 'instance',
+                type: '#g0',
+                values: named ? { 'publicImages.blue': 'saved caller value' } : {},
+                ...(named ? { dynamic: { publicImages: { members: ['blue'], seq: 0 } } } : {}),
+              },
+              source: { id: 'source', type: 'remote', values: {} },
+            },
+            links: named ? {} : { caller },
+            nets: {},
+            reroutes: {},
+          },
+        },
+      },
+    )
+    const resolve = (type: string) => [old, nested, target, remote].find((schema) => schema.type === type)
+    expect(deriveBoundarySchema(test.document.graphs.g0!, resolve).diagnostics).toEqual([])
+    if (named) {
+      const before = deriveBoundarySchema(test.document.graphs.g0!, resolve).schema!
+      expect(elaborateInterface(before, test.document.graphs.parent!.nodes.instance!).diagnostics).toEqual([])
+      const selection = new Set(selected === 'named-both' ? ['primary', 'secondary'] : ['primary'])
+      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
+      expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
+      return
+    }
+    const selection = selected === 'both' ? ['primary', 'secondary'] : [selected]
+    const plan = test.replace(selection, target)
+    const graph = test.store.doc.graphs.g0!
+    if (compatible || selected !== 'both') {
+      expect(plan.rowLosses).toEqual([])
+      const row = graph.boundary!.body[0]!
+      expect(row).toMatchObject({ id: 'publicImages', displayName: 'Public images' })
+      if (row.kind !== 'input') throw new Error('Expected the public input row')
+      expect([row.binds, ...(row.alsoBinds ?? [])]).toEqual([
+        ...(selected === 'secondary' ? [{ kind: 'construct', node: 'primary', port: 'images' }] : []),
+        ...(compatible ? [{ kind: 'construct', node: 'n100', port: 'pictures' }] : []),
+        ...(selected === 'primary' ? [{ kind: 'construct', node: 'secondary', port: 'images' }] : []),
+      ])
+      expect(test.store.doc.graphs.parent!.links.caller).toEqual(caller)
+    } else {
+      expect(plan.rowLosses).toEqual([{ side: 'inputs', itemId: 'publicImages', label: 'Public images' }])
+      expect(graph.boundary!.body).toEqual([])
+      expect(test.store.doc.graphs.parent!.links).toEqual({})
+    }
+    if (compatible) expect(graph.nodes.n100!.dynamic!.pictures).toEqual({ members: ['image7'], seq: 8 })
+    expect(deriveBoundarySchema(graph, resolve).diagnostics).toEqual([])
+    test.undo()
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
   })
 
   it('prefers same-name slots, preserves complete output fan-out, and lists only unmatched wires', () => {

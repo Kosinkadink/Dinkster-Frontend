@@ -137,42 +137,45 @@ function replacementConstructMappings(
   const losses: { side: 'inputs' | 'outputs'; itemId: string; label: string }[] = []
   for (const side of ['inputs', 'outputs'] as const) {
     for (const item of boundaryItems(graph.boundary, side)) {
-      const binding = item.binds
-      if (binding.kind !== 'construct' || !selection.has(binding.node)) continue
-      const previous = resolve(graph.nodes[binding.node]!.type)
-      const direction = side === 'inputs' ? 'input' : 'output'
-      const before = previous && resolveBoundaryRoute(previous, binding, direction)
-      const beforeRow = before?.ok ? constructRowOf(before.route) : undefined
-      if (!before?.ok || beforeRow === undefined) {
-        losses.push({ side, itemId: item.id, label: item.displayName ?? item.id })
-        continue
-      }
-      const candidates = [
-        binding.port,
-        ...(!binding.port.includes('.')
-          ? scopeRowsOf(schema.body).flatMap((row) =>
-              row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described' ? [row.id] : [],
+      for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+        if (binding.kind !== 'construct' || !selection.has(binding.node)) continue
+        const previous = resolve(graph.nodes[binding.node]!.type)
+        const direction = side === 'inputs' ? 'input' : 'output'
+        const before = previous && resolveBoundaryRoute(previous, binding, direction)
+        const beforeRow = before?.ok ? constructRowOf(before.route) : undefined
+        if (!before?.ok || beforeRow === undefined) continue
+        const candidates = [
+          binding.port,
+          ...(!binding.port.includes('.')
+            ? scopeRowsOf(schema.body).flatMap((row) =>
+                row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described' ? [row.id] : [],
+              )
+            : []),
+        ]
+        const target = candidates.find((port) => {
+          if (
+            mappings.some(
+              (mapping) => mapping.target === port || mapping.target.startsWith(`${port}.`) || port.startsWith(`${mapping.target}.`),
             )
-          : []),
-      ]
-      const target = candidates.find((port) => {
-        if (
-          mappings.some(
-            (mapping) => mapping.target === port || mapping.target.startsWith(`${port}.`) || port.startsWith(`${mapping.target}.`),
           )
-        )
-          return false
-        const after = resolveBoundaryRoute(schema, { ...binding, port: port as typeof binding.port }, direction)
-        const afterRow = after.ok ? constructRowOf(after.route) : undefined
-        return (
-          after.ok &&
-          afterRow !== undefined &&
-          constructShapeKey(beforeRow) === constructShapeKey(afterRow) &&
-          canonicalJson(before.route.hops as unknown as Json) === canonicalJson(after.route.hops as unknown as Json)
-        )
-      })
-      if (target === undefined) losses.push({ side, itemId: item.id, label: item.displayName ?? item.id })
-      else mappings.push({ side, itemId: item.id, node: binding.node, port: binding.port, target })
+            return false
+          const after = resolveBoundaryRoute(schema, { ...binding, port: port as typeof binding.port }, direction)
+          const afterRow = after.ok ? constructRowOf(after.route) : undefined
+          return (
+            after.ok &&
+            afterRow !== undefined &&
+            constructShapeKey(beforeRow) === constructShapeKey(afterRow) &&
+            canonicalJson(before.route.hops as unknown as Json) === canonicalJson(after.route.hops as unknown as Json)
+          )
+        })
+        if (target !== undefined) mappings.push({ side, itemId: item.id, node: binding.node, port: binding.port, target })
+      }
+      if (
+        item.binds.kind === 'construct' &&
+        [item.binds, ...(item.alsoBinds ?? [])].every((binding) => 'node' in binding && selection.has(binding.node)) &&
+        !mappings.some((mapping) => mapping.side === side && mapping.itemId === item.id)
+      )
+        losses.push({ side, itemId: item.id, label: item.displayName ?? item.id })
     }
   }
   return { mappings, losses }
@@ -476,6 +479,32 @@ export function replacementSlotMappings(
   const values = defaultValuesOf(schema) as Record<string, Json>
   const dynamic = { ...initialDynamicStateOf(schema) }
   const { mappings: constructs, losses: constructLosses } = replacementConstructMappings(graph, selection, schema, resolve)
+  const constructPromotionStable = boundaryItems(graph.boundary, 'inputs').every((item) => {
+    const primary = item.binds
+    if (
+      primary.kind !== 'construct' ||
+      !selection.has(primary.node) ||
+      constructs.some(
+        (mapping) =>
+          mapping.side === 'inputs' && mapping.itemId === item.id && mapping.node === primary.node && mapping.port === primary.port,
+      )
+    )
+      return true
+    const survivor =
+      item.alsoBinds?.flatMap((binding) =>
+        binding.kind === 'construct' && !selection.has(binding.node) ? [{ node: binding.node, port: binding.port }] : [],
+      )[0] ?? constructs.find((mapping) => mapping.side === 'inputs' && mapping.itemId === item.id)
+    if (survivor === undefined) return true
+    // The primary's interior members determine the public naming vocabulary
+    // and capacity. Promoting a different inventory can invalidate caller state.
+    const inventory = (binding: { readonly node: string; readonly port: string }) =>
+      Object.fromEntries(
+        Object.entries(graph.nodes[binding.node]!.dynamic ?? {})
+          .filter(([path]) => path === binding.port || path.startsWith(`${binding.port}.`))
+          .map(([path, state]) => [path.slice(binding.port.length), state]),
+      )
+    return canonicalJson(inventory(primary) as unknown as Json) === canonicalJson(inventory(survivor) as unknown as Json)
+  })
   const rowLossesFor = (proposed: readonly ReplacementSlotMapping[]) => [
     ...constructLosses,
     ...(['inputs', 'outputs'] as const).flatMap((side) =>
@@ -1236,6 +1265,7 @@ export function replacementSlotMappings(
     ...callerLossesFor(rowLosses, mappings, dynamic),
     stable:
       stable &&
+      constructPromotionStable &&
       occurrenceStable &&
       (!needsSolving || occurrenceSolvingStable) &&
       !unresolvedProjectedOutputs &&
@@ -1248,9 +1278,6 @@ export function replacementSlotMappings(
               (binding) => binding.kind === 'port' && binding.node === target.node && binding.port === target.port,
             ),
           ),
-      ) &&
-      !boundaryItems(graph.boundary, 'inputs').some((item) =>
-        item.alsoBinds?.some((binding) => binding.kind === 'construct' && selection.has(binding.node)),
       ),
   }
 }
@@ -1278,8 +1305,14 @@ export function replacementSelectionInvocation(
       },
     },
     ...plan.constructs.map(
-      ({ side, itemId, target }): CommandInvocation => ({
-        command: 'boundary.setBinding',
+      ({ side, itemId, node, port, target }): CommandInvocation => ({
+        command:
+          side === 'inputs' &&
+          boundaryItems(graph.boundary, side).some(
+            (item) => item.id === itemId && (item.binds.kind !== 'construct' || item.binds.node !== node || item.binds.port !== port),
+          )
+            ? 'boundary.addBinding'
+            : 'boundary.setBinding',
         params: { graphId, side, itemId, node: nodeId, port: target, construct: true },
       }),
     ),
@@ -1345,7 +1378,16 @@ export function replacementSelectionInvocation(
   // removes the entire boundary item when its primary belongs to the selection.
   for (const item of boundaryItems(graph.boundary, 'inputs')) {
     for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
-      if (binding.kind !== 'port' || !selection.has(binding.node)) continue
+      if ((binding.kind !== 'port' && binding.kind !== 'construct') || !selection.has(binding.node)) continue
+      if (
+        binding === item.binds &&
+        binding.kind === 'construct' &&
+        plan.constructs.some(
+          (mapping) =>
+            mapping.side === 'inputs' && mapping.itemId === item.id && mapping.node === binding.node && mapping.port === binding.port,
+        )
+      )
+        continue
       invocations.push({
         command: 'boundary.unbind',
         params: { graphId, side: 'inputs', itemId: item.id, node: binding.node, port: binding.port },

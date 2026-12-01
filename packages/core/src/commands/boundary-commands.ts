@@ -55,8 +55,8 @@ function findItem(
 //
 // Fan-out: appends an ADDITIONAL inner input target to a boundary INPUT
 // item (BoundaryItem.alsoBinds). Input-side only - an output has exactly
-// one source - and only on a 'port' primary. The new entry is always kind
-// 'port' (one canonical spelling).
+// one source. A construct primary accepts construct targets; a port primary
+// accepts port targets.
 // Whether the target port exists and accepts the boundary type is
 // derivation's job (boundary.unknownPort / boundary.fanoutTypeMismatch);
 // this command validates document structure only.
@@ -71,7 +71,9 @@ const boundaryAddBinding: CommandDefinition = {
       !isObj(params) ||
       typeof params.itemId !== 'string' ||
       typeof params.node !== 'string' ||
-      typeof params.port !== 'string'
+      typeof params.port !== 'string' ||
+      (params.construct !== undefined && typeof params.construct !== 'boolean') ||
+      (params.construct === true && params.viaReroute !== undefined)
     )
       return [
         err(
@@ -90,11 +92,12 @@ const boundaryAddBinding: CommandDefinition = {
           `boundary.addBinding: no boundary input '${params.itemId}' in graph '${String(params.graphId)}' (fan-out is input-side only)`,
         ),
       ]
-    if (found.item.binds.kind !== 'port')
+    const kind = params.construct === true ? 'construct' : 'port'
+    if (found.item.binds.kind !== kind)
       return [
         err(
           'boundary.bindKind',
-          `boundary.addBinding: boundary input '${params.itemId}' binds a '${found.item.binds.kind}'; only a port binding can fan out`,
+          `boundary.addBinding: boundary input '${params.itemId}' binds a '${found.item.binds.kind}'; fan-out targets must have the same binding kind`,
         ),
       ]
     if (!def.nodes[params.node])
@@ -110,9 +113,13 @@ const boundaryAddBinding: CommandDefinition = {
       ]
     const entry = bindingFromParams(params, 'inputs')
     if (entry?.kind !== 'port') return [err('params.invalid', 'boundary.addBinding: params must identify an input port binding')]
+    const binding: NodeBoundaryBinding = kind === 'construct'
+      ? { kind: 'construct', node: entry.node, port: entry.port } : entry
+    if (binding.kind === 'construct' && ownershipConflict(def, binding, found.item.id) !== undefined)
+      return [err('boundary.constructOwned', `boundary.addBinding: construct '${binding.port}' overlaps another boundary exposure`)]
     tx.set(
       [...found.path, 'alsoBinds'],
-      [...(found.item.alsoBinds ?? []), entry] as unknown as Json,
+      [...(found.item.alsoBinds ?? []), binding] as unknown as Json,
     )
     return []
   },

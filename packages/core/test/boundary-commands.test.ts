@@ -152,6 +152,24 @@ describe('boundary item lifecycle commands', () => {
       expect(store.dispatch({ ...invocation, params: { ...invocation.params, ...invalid } }).ok).toBe(false)
       expect(store.doc).toBe(before)
     }
+    const fanout = { command: 'boundary.addBinding', params: {
+      graphId: 'sub', itemId: 'publicImages', node: 'n1', port: 'items', construct: true,
+    } }
+    expect(store.dispatch(fanout).ok).toBe(true)
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')[0]).toEqual({
+      ...expected, alsoBinds: [{ kind: 'construct', node: 'n1', port: 'items' }],
+    })
+    expect(replay.dispatch(fanout).ok).toBe(true)
+    expect(replay.doc).toEqual(store.doc)
+    const withFanout = store.doc
+    for (const invalid of [{ port: 'other' }, { construct: false }, { viaReroute: 'junction' }, { construct: 'construct' }]) {
+      expect(store.dispatch({ ...fanout, params: { ...fanout.params, ...invalid } }).ok).toBe(false)
+      expect(store.doc).toBe(withFanout)
+    }
+    expect(store.dispatch(fanout).ok).toBe(false)
+    expect(store.doc).toBe(withFanout)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
   })
 
   it('preserves explicit junction attachments through add, rebind, undo, and redo', () => {
