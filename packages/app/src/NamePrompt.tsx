@@ -13,11 +13,14 @@
 
 import { createSignal, onCleanup, Show } from 'solid-js'
 import type { CommandOutcome } from '@dinkster/core'
+import { canvasPaintTokens } from '@dinkster/canvas'
 import { ProductNotice } from './ProductForm.js'
 
 export function NamePrompt(props: {
   x: number
   y: number
+  /** Title geometry at normal zoom; pointer-anchored prompts omit it. */
+  title?: { readonly width: number; readonly height: number; readonly fontSize: number; readonly scale: number }
   /** Popover testid; the input gets `${testid}-input`. */
   testid: string
   placeholder: string
@@ -43,7 +46,16 @@ export function NamePrompt(props: {
     }
   }
   return (
-    <div class="net-prompt" data-testid={props.testid} aria-busy={pending()} style={{ left: `${props.x}px`, top: `${props.y}px` }}>
+    <div class="net-prompt" classList={{ 'canvas-title-prompt': props.title !== undefined }} data-testid={props.testid} aria-busy={pending()} style={{
+      left: `${props.x}px`, top: `${props.y}px`,
+      ...(props.title === undefined ? {} : {
+        width: `${props.title.width}px`,
+        '--title-height': `${props.title.height}px`,
+        '--dinkster-canvas-title-size': `${props.title.fontSize}px`,
+        '--dinkster-canvas-title-weight': canvasPaintTokens.type.semiboldWeight,
+        transform: `scale(${Math.max(1, props.title.scale)})`,
+      }),
+    }}>
       <input
         data-testid={`${props.testid}-input`}
         spellcheck={false}

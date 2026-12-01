@@ -13,6 +13,7 @@ import type { ExecutionLogEntry, ExecutionState, LookupClient, PreviewData } fro
 import {
   buildScene,
   groupItemGeometry,
+  GROUP_HEADER_HEIGHT,
   boundarySceneId,
   CanvasRenderer,
   canvasColorsForTheme,
@@ -2437,10 +2438,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
 
   // -- group rename prompt ----------------------------------------------------
-  // Same shape as the net prompt: a text popover anchored at the menu point.
   interface GroupPromptState {
     readonly x: number
     readonly y: number
+    readonly title: { readonly width: number; readonly height: number; readonly fontSize: number }
     readonly groupId: string
     readonly initial: string
   }
@@ -2463,6 +2464,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   interface NodePromptState {
     readonly x: number
     readonly y: number
+    readonly title: GroupPromptState['title']
     readonly nodeId: string
     readonly initial: string
     readonly originalTitle: string
@@ -4718,7 +4720,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           },
         })
       },
-      renameGroup: (params, m) => {
+      renameGroup: (params) => {
         if (refuseFrozenEdit()) return
         const tab = activeTab()
         const groupId =
@@ -4728,7 +4730,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!tab || typeof groupId !== 'string') return
         const group = tab.store.doc.view.graphs[currentGraphId(tab)]?.groups?.[groupId]
         if (!group) return
-        setGroupPrompt({ x: m.x, y: m.y, groupId, initial: group.title })
+        const shown = renderer.getScene().groups.find((candidate) => candidate.id === groupId)
+        if (!shown) return
+        const tokens = renderer.getDesignTokens()
+        const height = tokens.titleFontSize * canvasPaintTokens.type.titleEditorLeading
+        setGroupPrompt({
+          x: shown.x + tokens.padX, y: shown.y + (GROUP_HEADER_HEIGHT - height) / 2,
+          title: { width: shown.width - tokens.padX * 2, height, fontSize: tokens.titleFontSize },
+          groupId, initial: group.title,
+        })
       },
       renameNode: (params, m) => {
         if (refuseFrozenEdit()) return
@@ -4742,8 +4752,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const renameRegistry = props.app.registryForTab(m.tab) ?? props.app.keptRegistryForTab(m.tab)
         const renameResolve = renameRegistry ? documentResolver(m.tab.store.doc, renameRegistry.resolve) : undefined
         const originalTitle = renameResolve?.(node.type)?.displayName ?? node.type
+        const shown = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
+        if (!shown) return
+        const rect = renderer.getNodeTitleRect(shown)
         setNodePrompt({
-          x: m.x, y: m.y, nodeId, initial: node.title ?? originalTitle, originalTitle,
+          x: rect.x, y: rect.y,
+          title: { width: rect.width, height: rect.height, fontSize: renderer.getDesignTokens().titleFontSize },
+          nodeId, initial: node.title ?? originalTitle, originalTitle,
           tab: m.tab, graphId: m.graphId,
         })
       },
@@ -9151,8 +9166,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <Show when={groupPrompt()} keyed>
         {(p) => (
           <NamePrompt
-            x={p.x}
-            y={p.y}
+            x={p.x * editorViewport().scale + editorViewport().x}
+            y={p.y * editorViewport().scale + editorViewport().y}
+            title={{ ...p.title, scale: editorViewport().scale }}
             testid="group-prompt"
             placeholder="Group title..."
             initial={p.initial}
@@ -9165,8 +9181,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <Show when={nodePrompt()} keyed>
         {(p) => (
           <NamePrompt
-            x={p.x}
-            y={p.y}
+            x={p.x * editorViewport().scale + editorViewport().x}
+            y={p.y * editorViewport().scale + editorViewport().y}
+            title={{ ...p.title, scale: editorViewport().scale }}
             testid="node-prompt"
             placeholder="Node title..."
             initial={p.initial}
