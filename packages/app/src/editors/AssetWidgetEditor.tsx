@@ -810,7 +810,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               </section>
             </Show>
             <Show when={connected() && assetError()}>{(message) => <ProductNotice tone="error" testId="asset-error">{message()}</ProductNotice>}</Show>
-            <div class="asset-editor-body" ref={(element) => {
+            <div class="asset-editor-body" data-connected={connected()} ref={(element) => {
               let frame = 0
               const resize = () => {
                 const card = element.querySelector<HTMLElement>('.asset-selection-summary')

@@ -171,6 +171,9 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await expect(editor.getByTestId('asset-selection-summary')).toHaveCount(0)
     await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
     await expect(editor).not.toContainText('Could not load')
+    const offlineBody = await editor.locator('.asset-editor-body').boundingBox()
+    const offlineList = await editor.locator('.asset-browser-section').boundingBox()
+    expect(offlineList!.width).toBeCloseTo(offlineBody!.width, 0)
     await page.screenshot({ path: testInfo.outputPath(`backend-offline-${width}.png`) })
     mountsFail = false
     previewFails = false

@@ -298,6 +298,10 @@
 }
 .asset-editor-body > .asset-browser-section { grid-area: browse; }
 .asset-editor-body > .asset-selection-summary { grid-area: selection; }
+.asset-editor-body[data-connected='false'] {
+  grid-template-areas: 'browse';
+  grid-template-columns: minmax(0, 1fr);
+}
 .asset-selection-summary {
   display: flex;
   min-height: 0;
