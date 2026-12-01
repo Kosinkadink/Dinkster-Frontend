@@ -266,6 +266,12 @@
   padding: var(--dinkster-space-8);
 }
 
+.dinkster-markdown-video:has(.video-preview[data-unavailable='true']) {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
 .dinkster-markdown-video .video-preview-picture {
   aspect-ratio: 16 / 9;
   border-radius: var(--dinkster-radius-control);
