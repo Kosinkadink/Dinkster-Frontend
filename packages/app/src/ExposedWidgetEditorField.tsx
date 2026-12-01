@@ -1,12 +1,12 @@
 import { createEffect, createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { buildGraphConnectivity, defaultValuesOf, elaborateInterface, elabInputsOf, valueKeyOf, type CommandInvocation, type CommandOutcome, type Json } from '@dinkster/core'
+import { buildGraphConnectivity, defaultValuesOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, valueKeyOf, type CommandInvocation, type CommandOutcome, type Json, type JsonObject } from '@dinkster/core'
 import { isCurveValue } from '@dinkster/widgets'
 import { CanvasEditorSpace, ProductDialog, ProductErrorBanner, ProductPanelMessage, ProductSecretDialog, useProductStrings } from '@dinkster/ui'
 import { viewInstancePath, type AppState, type Backend, type Tab } from './app-state.js'
 import { appViewWidgetPresentation, parameterValueCommand, type ParamRow } from './app-view-rows.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
-import { CAMERA_ANGLE_PARTS, CameraAngleSpace, CurveSpace, latestCurveHistogram } from './InNodeEditorSpaces.js'
+import { CAMERA_ANGLE_PARTS, CameraAngleSpace, CurveSpace, SaveTargetSpace, latestCurveHistogram } from './InNodeEditorSpaces.js'
 import { Load3dSpace } from './InNodeLoad3dSpace.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { ProductButton } from './ProductControls.js'
@@ -16,9 +16,9 @@ import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
 
 export const exposedModalEditor = (kind: string | undefined): boolean =>
-  kind === 'SECRET' || kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'VIDEO_EDIT' || exposedEditorSpace(kind)
+  kind === 'SECRET' || kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'VIDEO_EDIT' || kind === 'MOUNT' || exposedEditorSpace(kind)
 
-const exposedEditorSpace = (kind: string | undefined): boolean => kind === 'CURVE' || kind === 'CAMERA_ANGLE_VIEW' || kind === 'LOAD_3D'
+const exposedEditorSpace = (kind: string | undefined): boolean => kind === 'CURVE' || kind === 'CAMERA_ANGLE_VIEW' || kind === 'LOAD_3D' || kind === 'SAVE_TARGET'
 
 export interface ExposedWidgetEditorSession {
   readonly tab: Tab
@@ -104,12 +104,16 @@ export function ExposedWidgetEditorField(props: {
         const row = props.row
         clickAway = exposedEditorSpace(row.spec?.widgetType) ? close : undefined
         const rect = button.getBoundingClientRect()
+        const viewId = appViewWidgetPresentation(row, props.app.widgetRegistry)?.view.id
         setOpened({ ...owner, ed: {
           tab: owner.tab, graphId: row.entry.graphId, label: row.label,
           target: { kind: 'input', nodeId: row.entry.nodeId, valueKey: row.valueKey,
             ...(row.item.parts === undefined ? {} : { parts: row.item.parts }),
             ...(row.item.materialize === undefined ? {} : { materialize: row.item.materialize }) },
           spec: row.spec, declaredType: row.item.spec.type, initial: row.value, multiline: false,
+          ...(viewId === undefined ? {} : { viewId }),
+          ...(viewId === 'core.mount' ? { inRow: { look: 'original' as const, nodeTop: rect.top,
+            nodeBottom: rect.bottom, storedAtOpen: row.value ?? null } } : {}),
           rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
         } })
       }}>
@@ -204,9 +208,29 @@ function ExposedEditorSpace(props: {
     return key !== undefined && connectivity().isInputConnected(key)
   }
   const dispatch = (invocation: CommandInvocation) => {
-    if (!props.owner.current()) return
-    void (props.owner.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(props.owner.tab, invocation))
+    if (!props.owner.current()) return undefined
+    return props.owner.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(props.owner.tab, invocation)
   }
+  const inputs = () => {
+    const schema = props.app.registryForTab(props.owner.tab)?.resolve(node().type)
+    return schema === undefined ? [] : elabInputsOf(elaborateInterface(schema, node(), connectivity()))
+  }
+  const saveTargetParts = (): Parameters<typeof SaveTargetSpace>[0]['parts'] => {
+    if (!props.row.editor || props.row.item.parts?.writes['mount'] === undefined || props.row.item.parts.writes['name'] === undefined) return undefined
+    return Object.fromEntries(['mount', 'name'].map((part) => {
+      const key = props.row.item.parts!.writes[part]!
+      const input = inputs().find((candidate) => valueKeyOf(candidate) === key)
+      return [part, {
+        value: node().values[key] !== undefined ? node().values[key]
+          : input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget)),
+        wired: connectivity().isInputConnected(key),
+        readOnly: input === undefined || input.readOnly || input.inert || input.kept !== undefined || input.derivedValue !== undefined,
+        disabled: input?.disabled === true,
+      }]
+    })) as Parameters<typeof SaveTargetSpace>[0]['parts']
+  }
+  const [mountRevision, setMountRevision] = createSignal(0)
+  if (native !== undefined) onCleanup(native.onMountsChanged(() => setMountRevision((version) => version + 1)))
   const fields = (): Parameters<typeof CameraAngleSpace>[0]['fields'] => {
     const schema = props.app.registryForTab(props.owner.tab)?.resolve(node().type)
     const defaults = schema === undefined ? {} : defaultValuesOf(schema)
@@ -223,6 +247,23 @@ function ExposedEditorSpace(props: {
   return <ProductDialog title={props.row.label} onDismiss={props.close} testId="exposed-editor-space">
     <CanvasEditorSpace>
       <Switch>
+        <Match when={view() === 'core.saveTarget'}>
+          <SaveTargetSpace value={props.row.value} parts={saveTargetParts()} wired={props.row.linked}
+            fetchMounts={(() => { mountRevision(); return native === undefined ? undefined : () => native.fetchMountSettings() })()}
+            queue={() => undefined} commit={async (value) => {
+              const parts = saveTargetParts()
+              if (parts === undefined) return (await dispatch(parameterValueCommand(props.row, value)))?.ok === true
+              if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+              const values: Record<string, Json> = {}
+              for (const [part, name] of [['mount', 'mount'], ['name', 'prefix']] as const) {
+                if (!Object.hasOwn(value, name)) continue
+                if (parts[part].wired || parts[part].readOnly || parts[part].disabled) return false
+                values[props.row.item.parts!.writes[part]!] = (value as JsonObject)[name]!
+              }
+              return (await dispatch(withMaterializeFrames(props.row.entry.graphId, props.row.entry.nodeId, props.row.item.materialize,
+                { command: 'node.setValues', params: { graphId: props.row.entry.graphId, nodeId: props.row.entry.nodeId, values } })))?.ok === true
+            }} />
+        </Match>
         <Match when={view() === 'core.curve'}>
           <CurveSpace value={isCurveValue(props.row.value) ? props.row.value : undefined} options={props.row.spec?.options ?? {}}
             histogramInput={typeof props.row.spec?.options['histogram'] !== 'string' ? 'none'

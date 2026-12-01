@@ -108,6 +108,7 @@ const RAISED_ROW_ICONS: Readonly<Record<string, NonNullable<ToolboxButton['icon'
   'core.painter': 'palette',
   'core.imageCompare': 'columns-2',
   'core.saveTarget': 'folder-output',
+  'core.mount': 'folder-output',
   'core.videoEdit': 'film',
   'core.list': 'list',
   'core.curve': 'spline',
@@ -490,7 +491,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             return
           }
           if (style['role'] === 'comboChevron') {
-            if (row.readOnly || row.disabled) return
+            if (row.readOnly || row.disabled || openerIcon !== undefined) return
             const center = x + edgeActionCenterX(width, 'trailing', geometry)
             const middle = y + rowHeight / 2
             ctx.save()

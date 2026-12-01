@@ -53,6 +53,7 @@ import type { LookupClient, RefreshableScopedClient } from '@dinkster/client'
 import {
   buildParamRows,
   buildPreviewRows,
+  appViewWidgetPresentation,
   appViewQueueScope,
   appViewQueueTargetOptions,
   comboOptions,
@@ -1386,7 +1387,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           ? row.item.kept
           : row.item.disabled || row.item.readOnly
             ? (row.item.disabled && row.item.disabledReason) || message('storagePanel.readOnly')
-            : message('appView.readOnly.unsupported')
+            : `${row.spec?.widgetType ?? row.label} - ${message('appView.readOnly.unsupported')}`
 
   const display = (value: Json | undefined): string => {
     return value === undefined ? message('appView.value.unset') : typeof value === 'string' ? value : JSON.stringify(value)
@@ -1838,6 +1839,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const booleanControl = (): boolean => isBooleanParameter(liveRow())
     const listControl = (): boolean => isListParameter(liveRow())
     const productControl = (): boolean => editableKinds.has(liveRow().spec?.widgetType ?? '') && !editorControl()
+    const summaryOnly = (): boolean => ['core.markdown', 'core.compositor'].includes(appViewWidgetPresentation(liveRow(), widgetRegistry())?.view.id ?? '')
     const readOnlyValue = (): string => {
       const { value, spec } = liveRow()
       return value === undefined ? message('appView.value.unset')
@@ -2028,7 +2030,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           <>
             <Show when={!productControl()}>
-              <Show when={editorControl() && (editable(liveRow()) || liveRow().item.spec.secret === true)} fallback={<AppWidgetPreview row={liveRow()} registry={widgetRegistry()} />}>
+              <Show when={editorControl() && (editable(liveRow()) || liveRow().item.spec.secret === true)} fallback={
+                <Show when={summaryOnly() || editorControl()}><AppWidgetPreview row={liveRow()} registry={widgetRegistry()} /></Show>}>
                 <EditorControl />
               </Show>
             </Show>
@@ -2036,10 +2039,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               when={editable(liveRow())}
               fallback={
                 <><Show when={isAssetWidgetInput(liveRow().item.spec)}><AssetControl /></Show>
-                <p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec) ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
+                <Show when={!summaryOnly()}><p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec) ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
                   <Show when={productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec)}>{readOnlyValue()}</Show>
                   <span class="app-view-hint">{readOnlyHint(liveRow())}</span>
-                </p></>
+                </p></Show></>
               }
             >
               <Show when={!booleanControl() && !editorControl()}><InlineControl /></Show>
