@@ -347,7 +347,7 @@ describe('Assets dock body', () => {
           expect(root.querySelector('[data-testid="asset-preview-caption"]')?.textContent).toBe('640 x 480')
           const details = root.querySelector('[data-testid="asset-rail-details"]')!
           expect(details.textContent).toContain('PNG image')
-          expect([...details.querySelectorAll('dt')].map((label) => label.textContent)).toEqual(['File type', 'Checksum'])
+          expect(details.textContent).toContain('mounts/input/a.png')
           root.querySelector<HTMLInputElement>('input[type="radio"][value="grid"]')!.click()
           expect(localStorage.getItem('dinkster.assetBrowser.view.v1')).toBe('grid')
           expect(root.querySelector('.collection-content > [data-testid="asset-selection-summary"]')).not.toBeNull()
