@@ -163,6 +163,40 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
 
+it('fits long boundary names to the minimum node width in frames and entered views without cutting short names', () => {
+  const names = ['A very long input pin name which must be clipped', 'An equally long output pin name which must be clipped']
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'in', type: { kind: 'concrete', name: 'INT' }, optional: true },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'boundary-names', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body', values: {} } }, links: {}, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, links: {}, nets: {}, reroutes: {},
+      boundary: { body: [
+        { kind: 'input', id: 'input', displayName: names[0], binds: { kind: 'port', node: 'inner', port: 'in' } },
+        { kind: 'output', id: 'output', displayName: names[1], binds: { kind: 'port', node: 'inner', port: 'out' } },
+        { kind: 'output', id: 'short', displayName: 'Short', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 0, y: 0 }, frame: { open: true } } } },
+    body: { nodes: { inner: { position: { x: 10, y: 10 } } } } } } }).document!
+  for (const nodeMinWidth of [defaultTokens.nodeMinWidth, 100]) {
+    const tokens = { ...defaultTokens, nodeMinWidth }
+    for (const graphId of ['root', 'body']) {
+      const scene = buildScene({ document, graphId, resolve: documentResolver(document, () => schema), tokens, measure, widgetMeasure })
+      const labels = paintWithTokens(scene, tokens, (renderer) => renderer.setViewport({ x: 600, y: 100, scale: 0.7 }))
+        .filter((call) => call.method === 'fillText').map((call) => String(call.args[0]))
+      for (const name of names) {
+        const shown = labels.find((label) => label.endsWith('...') && name.startsWith(label.slice(0, -3)))
+        expect(shown, `${graphId}: ${JSON.stringify(labels)}`).toBeDefined()
+        expect(measure(shown!, 'label')).toBeLessThanOrEqual(nodeMinWidth)
+        expect(labels).not.toContain(name)
+      }
+      expect(labels).toContain('Short')
+      if (graphId === 'root') expect(scene.nodes.find((node) => node.id === 'frame')!.frame!.padding!.x)
+        .toBe(nodeMinWidth + 2 * tokens.padX)
+    }
+  }
+})
+
 it('dims a mapped Save header only when both real inputs are wired, open or folded', () => {
   for (const unfolded of [false, true]) {
     for (const wiredParts of [[], ['mount'], ['name'], ['mount', 'name']] as const) {

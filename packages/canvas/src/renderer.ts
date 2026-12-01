@@ -3232,7 +3232,7 @@ export class CanvasRenderer {
         if (!contentDetail || pin.label === undefined) continue
         ctx.fillStyle = t.colors.label
         ctx.textAlign = pin.direction === 'in' ? 'left' : 'right'
-        ctx.fillText(pin.label, x + (pin.direction === 'in' ? t.padX : -t.padX), y - t.fontSize)
+        ctx.fillText(fitText(ctx, pin.label, t.nodeMinWidth), x + (pin.direction === 'in' ? t.padX : -t.padX), y - t.fontSize)
       }
       ctx.restore()
     }
@@ -4689,7 +4689,7 @@ export class CanvasRenderer {
             if (row.input.ghost) ctx.globalAlpha = rowAlpha * GHOST_ALPHA
             if (row.input.inactive) ctx.globalAlpha = rowAlpha * canvasPaintTokens.widget.inactiveOpacity
             ctx.fillStyle = t.colors.label
-            paintPinLabel(ctx, t, row.input.label, node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0), rowY + row.height / 2, 'left')
+            paintPinLabel(ctx, t, panel === undefined ? row.input.label : fitText(ctx, row.input.label, t.nodeMinWidth), node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0), rowY + row.height / 2, 'left')
             ctx.globalAlpha = rowAlpha
           }
           if (row.output) {
@@ -4699,7 +4699,7 @@ export class CanvasRenderer {
             const right = row.crossInset === undefined
               ? node.x + l.width - t.rowGeometry.portLabelInset - (row.nameInset ?? 0)
               : node.x + l.width - row.crossInset - boxPaint.cross.size - boxPaint.cross.fieldGap
-            paintPinLabel(ctx, t, row.output.label, right, rowY + row.height / 2, 'right')
+            paintPinLabel(ctx, t, panel === undefined ? row.output.label : fitText(ctx, row.output.label, t.nodeMinWidth), right, rowY + row.height / 2, 'right')
             ctx.globalAlpha = rowAlpha
           }
         } else if (row.kind === 'widget') {
@@ -5779,11 +5779,11 @@ export class CanvasRenderer {
         if (dim) ctx.globalAlpha = GHOST_ALPHA
         if (row.input) {
           ctx.fillStyle = t.colors.label
-          paintPinLabel(ctx, t, row.input.label, x + t.rowGeometry.portLabelInset, rowY + row.height / 2, 'left')
+          paintPinLabel(ctx, t, fitText(ctx, row.input.label, t.nodeMinWidth), x + t.rowGeometry.portLabelInset, rowY + row.height / 2, 'left')
         }
         if (row.output) {
           ctx.fillStyle = t.colors.label
-          paintPinLabel(ctx, t, row.output.label, x + l.width - t.rowGeometry.portLabelInset, rowY + row.height / 2, 'right')
+          paintPinLabel(ctx, t, fitText(ctx, row.output.label, t.nodeMinWidth), x + l.width - t.rowGeometry.portLabelInset, rowY + row.height / 2, 'right')
         }
         if (dim) ctx.globalAlpha = 1
       }
