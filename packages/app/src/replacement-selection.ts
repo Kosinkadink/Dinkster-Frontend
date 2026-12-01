@@ -267,17 +267,33 @@ export function replacementSlotMappings(
     return false
   }
   const topologies = { ...document.occurrenceTopologies }
-  const visit = (parent: GraphDef, path: readonly string[], ancestors: ReadonlySet<string>): void => {
+  const definitionPaths = new Map<string, readonly { rootGraph: string; path: readonly string[] }[]>([
+    [document.root, [{ rootGraph: document.root, path: [] }]],
+  ])
+  const regionDefinitions = new Set<string>()
+  const visit = (parent: GraphDef, path: readonly string[], ancestors: ReadonlySet<string>, rootGraph = document.root as string): void => {
     for (const node of Object.values(parent.nodes)) {
       const childId = subgraphDefIdOf(node.type)
       const child = childId === undefined ? undefined : document.graphs[childId]
       if (child === undefined || ancestors.has(child.id)) continue
       const owner = { instancePath: path.map(asNodeId), node: node.id }
-      if (child.id === graph.id) topologies[occurrenceKey(owner)] ??= { owner, bodyGraph: child.id, nextOrdinal: 0, links: {} }
-      visit(child, [...path, node.id], new Set([...ancestors, child.id]))
+      definitionPaths.set(child.id, [...(definitionPaths.get(child.id) ?? []), { rootGraph, path: [...path, node.id] }])
+      if (node.region !== undefined || regionDefinitions.has(parent.id)) regionDefinitions.add(child.id)
+      if (rootGraph === document.root && child.id === graph.id)
+        topologies[occurrenceKey(owner)] ??= { owner, bodyGraph: child.id, nextOrdinal: 0, links: {} }
+      visit(child, [...path, node.id], new Set([...ancestors, child.id]), rootGraph)
     }
   }
   visit(document.graphs[document.root]!, [], new Set([document.root]))
+  // Retained definition trees may have explicit picks even while unused by
+  // the workflow root. Their stored uses share the same body deliveries.
+  const referencedDefinitions = new Set(Object.values(document.graphs).flatMap((definition) =>
+    Object.values(definition.nodes).flatMap((node) => subgraphDefIdOf(node.type) ?? [])))
+  for (const definition of Object.values(document.graphs)) {
+    if (definition.id === document.root || referencedDefinitions.has(definition.id)) continue
+    definitionPaths.set(definition.id, [{ rootGraph: definition.id, path: [] }])
+    visit(definition, [], new Set([definition.id]), definition.id)
+  }
   let occurrenceStable = true
   let occurrenceSolvingStable = true
   let unresolvedProjectedOutputs = false
@@ -572,8 +588,9 @@ export function replacementSlotMappings(
     })
     // Promotion follows the survivor's default without pinning inherited
     // caller choices, which would change the survivor's effective state.
-    // Input and output constructs can project per-use state, and child-owned
-    // topology can feed a closed caller too. Nested cleanup requires neither.
+    // Forwarded inputs are checked in each stored use during cleanup.
+    // Output constructs, region iterations and occurrence edits need their
+    // own delivery cleanup rather than a definition-wide deletion.
     return (
       canonicalJson(withoutPick(primaryNode) as unknown as Json) === canonicalJson(withoutPick(survivorNode) as unknown as Json) &&
       Object.values(document.graphs).every((caller) =>
@@ -582,8 +599,9 @@ export function replacementSlotMappings(
             subgraphDefIdOf(node.type) !== graph.id ||
             row.options.some((option) => option.key === node.dynamic?.[item.id]?.selected) ||
             caller.id === document.root ||
-            (boundaryItems(caller.boundary, 'inputs').length === 0 &&
-              boundaryItems(caller.boundary, 'outputs').length === 0 &&
+            (boundaryItems(caller.boundary, 'outputs').length === 0 &&
+              node.region === undefined &&
+              !regionDefinitions.has(caller.id) &&
               Object.keys(document.occurrenceTopologies ?? {}).length === 0),
         ),
       )
@@ -671,22 +689,47 @@ export function replacementSlotMappings(
     let prospective: WorkflowDocument | undefined
     let prospectiveResolve: SchemaResolver | undefined
     const previousResolve = documentResolver(document, resolve)
+    let occurrenceCleanupStable = true
     const losesAddress = (
       caller: GraphDef,
       node: GraphDef['nodes'][string],
       direction: 'input' | 'output',
       address: { port: string } | { tap: string },
     ) => {
-      const hasAddress = (item: NodeSchema, owner: GraphDef) =>
-        'tap' in address
-          ? resolveWidgetTap(item, node, address.tap, buildGraphConnectivity(owner)(node.id)).ok
-          : elaborateInterface(item, node, buildGraphConnectivity(owner)(node.id), { promoteGhosts: false }).items.some(
+      const hasAddress = (item: NodeSchema, source: WorkflowDocument, resolver: SchemaResolver, rootGraph: string, path: readonly string[]) => {
+        const owner = source.graphs[caller.id]!
+        const view = occurrenceDynamicView(source, resolver, path, rootGraph)
+        const current = owner.nodes[node.id]!
+        const effectiveNode = {
+          ...current,
+          values: view.values.get(node.id) ?? current.values,
+          dynamic: view.dynamic.get(node.id) ?? current.dynamic ?? {},
+        }
+        const inputPorts = view.inputPorts.get(node.id) ?? []
+        const connectivity = {
+          ...buildGraphConnectivity(owner)(node.id),
+          isInputConnected: (port: string) => inputPorts.includes(port),
+          inputPorts: () => inputPorts,
+        }
+        return 'tap' in address
+          ? resolveWidgetTap(item, effectiveNode, address.tap, connectivity).ok
+          : elaborateInterface(item, effectiveNode, connectivity, { promoteGhosts: false }).items.some(
               (pin) => (pin.kind === 'input' || pin.kind === 'output') && pin.kind === direction && pin.address.port === address.port,
             )
+      }
       const previous = previousResolve(node.type)
-      if (previous === undefined || !hasAddress(previous, caller)) return false
+      if (previous === undefined) return false
       const next = prospectiveResolve!(node.type)
-      return next !== undefined && !hasAddress(next, prospective!.graphs[caller.id]!)
+      if (next === undefined) return false
+      const states = (definitionPaths.get(caller.id) ?? [{ rootGraph: caller.id, path: [] }]).map(({ rootGraph, path }) => ({
+        previous: hasAddress(previous, document, previousResolve, rootGraph, path),
+        next: hasAddress(next, prospective!, prospectiveResolve!, rootGraph, path),
+      }))
+      const loses = states.some((state) => state.previous && !state.next)
+      // A stored delivery is shared by every use. Never remove it globally
+      // when a surviving use still needs it.
+      if (loses && states.some((state) => state.next)) occurrenceCleanupStable = false
+      return loses && !states.some((state) => state.next)
     }
     const losesEnd = (caller: GraphDef, end: SceneLinkEnd, direction: 'input' | 'output') => {
       if (end.kind !== 'port' && end.kind !== 'widgetTap') return false
@@ -747,6 +790,7 @@ export function replacementSlotMappings(
       )
         break
       prospective = tx.current
+      occurrenceCleanupStable = true
       prospectiveResolve = documentResolver(
         prospective,
         Object.assign((type: string) => (type === schema.type ? schema : resolve(type)), resolve),
@@ -887,7 +931,7 @@ export function replacementSlotMappings(
         }
       }
       if (cleanupKey() === before) {
-        stable = true
+        stable = occurrenceCleanupStable
         break
       }
     }
