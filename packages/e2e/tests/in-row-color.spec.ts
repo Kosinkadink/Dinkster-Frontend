@@ -275,10 +275,12 @@ test('a wired color whose opacity the field drops: the row paints the color used
   await expect(note).toBeVisible()
   await page.mouse.click(fill.x, fill.y)
   await expect(note).toHaveCount(0)
-  // A wired color with nothing to say opens nothing.
+  // A color that keeps opacity uses the shared arriving/stored-value note.
   const tint = await rowPoint(page, 'n1', 'tint')
   await page.mouse.click(tint.x, tint.y)
-  await expect(note).toHaveCount(0)
+  await expect(note).toContainText('The wire brings #3366cc80.')
+  await expect(note).toContainText('Stored #000000, used again when the wire is removed.')
+  await expect(note).not.toContainText('This field does not use opacity')
   await expect(field(page)).toHaveCount(0)
   expect(await value(page, 'fill')).toBe('#000000')
 })
