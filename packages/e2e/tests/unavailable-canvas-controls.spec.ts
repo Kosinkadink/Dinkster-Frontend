@@ -116,3 +116,64 @@ test('a wired seed hides its mode and disconnect restores the stored mode', asyn
   await expect.poll(mode).toEqual({ visible: true, stored: 'increment' })
   await page.screenshot({ path: testInfo.outputPath('seed-disconnected.png') })
 })
+
+test('unavailable run actions explain the refusal without submitting a run', async ({ page }, testInfo) => {
+  let submissions = 0
+  await page.route('**/api/jobs', (route) => {
+    if (route.request().method() === 'POST') submissions++
+    return route.fulfill({ status: 500, json: {} })
+  })
+  for (const kind of ['circle', 'noTargets'] as const) {
+    await page.evaluate(async (kind) => {
+      const test = window.__dinksterTest!
+      const doc = structuredClone(test.app.activeTab()!.store.doc)
+      const graph = doc.graphs.g0!
+      if (kind === 'circle') {
+        const links = {
+          a: { id: 'a', from: { node: 'minimum', port: 'value' }, to: { node: 'extra', port: 'seed' } },
+          b: { id: 'b', from: { node: 'extra', port: 'value' }, to: { node: 'minimum', port: 'seed' } },
+        }
+        graph.links = links
+      } else {
+        graph.links = {}
+        graph.nodes.minimum = { ...graph.nodes.minimum!, mode: 'muted' }
+      }
+      await test.app.openDocument(doc, `Unavailable run: ${kind}`)
+      test.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+      test.controller!.setSelection(['minimum'])
+    }, kind)
+    const reason = kind === 'circle' ? 'Some of these nodes are wired in a circle.' : 'Nothing selected can run.'
+    await expect.poll(() => page.evaluate(() =>
+      window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons.some((entry) => entry.button.id === 'core.queueUpToHere'))).toBe(true)
+    const point = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const button = renderer.getToolboxLayout()!.buttons.find((entry) => entry.button.id === 'core.queueUpToHere')!
+      const viewport = renderer.getViewport()
+      const canvas = document.querySelector<HTMLCanvasElement>('[data-testid=graph-canvas]')!
+      const rect = canvas.getBoundingClientRect()
+      const pixels = canvas.getContext('2d')!.getImageData(button.x * viewport.scale + viewport.x,
+        button.y * viewport.scale + viewport.y, button.size * viewport.scale, button.size * viewport.scale).data
+      let ink = 0
+      for (let index = 0; index < pixels.length; index += 4) {
+        if (Math.max(pixels[index]!, pixels[index + 1]!, pixels[index + 2]!) > 110) ink++
+      }
+      return { x: rect.left + button.x * viewport.scale + viewport.x + button.size * viewport.scale / 2,
+        y: rect.top + button.y * viewport.scale + viewport.y + button.size * viewport.scale / 2, ink }
+    })
+    expect(point.ink).toBeGreaterThan(0)
+    await page.screenshot({ path: testInfo.outputPath(`${kind}-toolbox.png`) })
+    await page.mouse.move(point.x, point.y)
+    await expect(page.getByRole('tooltip')).toContainText('Run up to here')
+    const hover = await page.getByRole('tooltip').innerText()
+    await page.screenshot({ path: testInfo.outputPath(`${kind}-hover.png`) })
+    await page.mouse.click(point.x, point.y)
+    await expect(page.locator('.dinkster-toast-stack').getByText(reason, { exact: true })).toBeVisible()
+    expect(hover).toContain(reason)
+    await page.mouse.move(5, 5)
+    await page.screenshot({ path: testInfo.outputPath(`${kind}-toast.png`) })
+    expect(submissions).toBe(0)
+    expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
+    await page.getByRole('button', { name: 'Dismiss notification', exact: true }).click()
+    await expect(page.locator('.dinkster-toast-message')).toHaveCount(0)
+  }
+})

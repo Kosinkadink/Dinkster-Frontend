@@ -3561,7 +3561,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const tab = activeTab()
       const def = tab?.store.doc.graphs[tab.store.doc.root]
       const selected = def ? [...controller.getSelection()].filter((id) => def.nodes[id]) : []
-      const scopes = hit && !hit.button.disabled && tab
+      const scopes = hit && !hit.button.disabled && hit.button.reason === undefined && tab
         ? props.app.previewSelectionExecutionScopes(tab, selected)
         : undefined
       const scope = hit?.button.id === 'core.queueUpToHere'
@@ -3860,6 +3860,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const tab = activeTab()
         if (!tab || frozen() || hit.button.disabled === true) return
         const b = hit.button
+        if (b.reason !== undefined && (b.id === 'core.queueUpToHere' || b.id === 'core.queueBetween' || b.id === 'core.queueFromHere')) {
+          props.app.showTransientStatus(b.reason, { tone: 'info' }, 'canvas-run-refusal')
+          return
+        }
         if (b.id === 'core.delete') return deleteSelection()
         if (b.id === 'core.extractSubgraph') return void beginExtractSubgraph()
         if (b.id === 'core.flattenSubgraph') return void flattenSelectedSubgraph()
