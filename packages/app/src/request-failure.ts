@@ -10,7 +10,7 @@ export function pageLoadFailure(error: unknown, sentence: string, accessDeniedSe
 
 export function failureMessage(error: unknown, sentence = t('request.failure')): string {
   const reason = failureReason(error)
-  return reason === undefined ? sentence : `${sentence} ${reason}`
+  return reason === undefined ? sentence : sentence === t('request.failure') ? reason : `${sentence} ${reason}`
 }
 
 export function failureReason(error: unknown): string | undefined {

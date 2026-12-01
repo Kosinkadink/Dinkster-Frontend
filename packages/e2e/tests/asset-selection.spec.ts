@@ -1,5 +1,77 @@
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
+test('refused file notes retain specific reasons and keep Details usable on narrow nodes', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  let knownReason = true
+  await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/assets/media*', (route) => route.fulfill({ status: 400,
+    json: knownReason ? { message: 'Unsupported image' } : {},
+  }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'file-note-reasons', schemaWire: 2 },
+    nodes: { File: { schemaVersion: 2, displayName: 'File', body: [
+      { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] },
+        widget: { type: 'ASSET', kind: 'media/image', accept: ['image/png'], allowUpload: true },
+        sourceFilename: { kind: 'media/image', category: 'input' } },
+    ] } },
+  } }))
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page, 1)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'file-note-reasons', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: { file: { id: 'file', type: 'File', values: { file: null } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: { file: { position: { x: 100, y: 100 }, size: { width: 360, height: 0 } } } } } },
+    }, 'File')
+    app.dock.setOpen('right', false)
+    window.__dinksterTest!.renderer!.setViewport({ x: 240, y: 150, scale: 1 })
+  })
+  const upload = async () => {
+    const point = await page.waitForFunction(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((item) => item.id === 'file')
+      const row = node?.layout.rows.find((item) => item.kind === 'widget')
+      if (!node || !row) return undefined
+      const viewport = renderer.getViewport()
+      const rect = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+      return { x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+        y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y }
+    })
+    const { x, y } = (await point.jsonValue())!
+    await page.mouse.click(x, y)
+    const quickList = page.locator('[data-editor-surface="asset-quick-list"]')
+    await expect(quickList.getByRole('textbox')).toBeVisible()
+    await quickList.locator('input[type=file]').setInputFiles({ name: 'refused.png', mimeType: 'image/png', buffer: Buffer.from('refused-image') })
+    await expect(page.getByTestId('asset-field-import-status')).toHaveAttribute('data-phase', 'refused')
+  }
+  await upload()
+  const note = page.getByTestId('asset-field-import-status')
+  const summary = note.locator('.dinkster-canvas-editor-note-summary')
+  const details = note.getByRole('button', { name: 'Details', exact: true })
+  const popup = page.locator('.dinkster-canvas-editor-problem-note')
+  for (const width of [360, 160, 360]) {
+    await page.evaluate((width) => window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'view.setNodeSize',
+      params: { graphId: 'g0', nodeId: 'file', size: { width, height: 0 } } }), width)
+    if (width === 160) await expect(summary).toBeHidden()
+    else await expect(summary).toBeVisible()
+    await expect(details).toBeVisible()
+    await page.screenshot({ path: testInfo.outputPath(`note-${width}.png`) })
+    await details.click()
+    await expect(popup).toContainText('File not added')
+    await expect(popup).toContainText('Unsupported image')
+    await expect(popup).not.toContainText('The action could not be completed.')
+    await page.screenshot({ path: testInfo.outputPath(`details-${width}.png`) })
+    await page.keyboard.press('Escape')
+    await expect(popup).toHaveCount(0)
+  }
+  knownReason = false
+  await upload()
+  await details.click()
+  await expect(popup).toContainText('The action could not be completed.')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.file!.values.file)).toBeNull()
+})
+
 test('file picker distinguishes empty folders, failed lists and selected-file failures', async ({ page }, testInfo) => {
   const asset = { digest: `blake3:${'b'.repeat(64)}`, name: 'selected.png', size: 42, mediaType: 'image/png', virtualPath: 'mounts/pictures/selected.png' }
   let kind = 'media/image'

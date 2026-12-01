@@ -156,7 +156,7 @@ test('proves product upload control and hidden workflow picker lifecycle', async
     { ...png, name: 'first.png' },
     { ...png, name: 'second.png' },
   ])
-  await expect(editor).toContainText('The action could not be completed. The engine reported an error.')
+  await expect(editor).toContainText('The engine reported an error.')
   await expect(trigger).toBeEnabled()
   expect(posts).toBe(4)
   await editor.getByRole('button', { name: 'cancel' }).click()
