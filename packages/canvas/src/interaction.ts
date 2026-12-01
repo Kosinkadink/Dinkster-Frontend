@@ -174,6 +174,33 @@ export function commandForScene(
   }
   if (params.graphId !== scene.graphId) return invocation
   const sourceOf = (id: string) => addedSources.get(id) ?? scene.nodes.find((node) => node.id === id)?.source
+  const endpointSource = (end: JsonObject) => typeof end.node === 'string' ? sourceOf(end.node)
+    : typeof end.reroute === 'string' ? scene.reroutes.find((item) => item.id === end.reroute)?.source : undefined
+  const localEndpoint = (end: JsonObject): JsonObject => {
+    const source = endpointSource(end)
+    return source === undefined ? end : 'nodeId' in source ? { ...end, node: source.nodeId } : { ...end, reroute: source.id }
+  }
+  if (command === 'link.rewire' && typeof params.linkId === 'string' && object(params.to)) {
+    const source = scene.links.find((link) => link.id === params.linkId)?.source
+    if (source !== undefined && source.frameId === endpointSource(params.to)?.frameId)
+      return { command, params: { ...params, graphId: source.graphId, linkId: source.id, to: localEndpoint(params.to) } }
+  }
+  if (command === 'link.rewireSource' && Array.isArray(params.linkIds) && object(params.from)) {
+    const from = endpointSource(params.from)
+    const links = params.linkIds.map((id) => scene.links.find((link) => link.id === id)?.source)
+    if (from !== undefined && links.length > 0 && links.every((link) => link?.frameId === from.frameId))
+      return { command, params: { ...params, graphId: from.graphId, linkIds: links.map((link) => link!.id),
+        from: localEndpoint(params.from),
+      } }
+  }
+  if (command === 'link.connect' && object(params.from) && object(params.to)) {
+    const from = endpointSource(params.from)
+    const to = endpointSource(params.to)
+    if (from !== undefined && to !== undefined && from.frameId === to.frameId)
+      return { command, params: { ...params, graphId: from.graphId,
+        from: localEndpoint(params.from), to: localEndpoint(params.to),
+      } }
+  }
   if ((command === 'link.disconnect' || command === 'reroute.insert') && typeof params.linkId === 'string') {
     const source = scene.links.find((link) => link.id === params.linkId)?.source
     if (source !== undefined) {
@@ -220,11 +247,6 @@ export function commandForScene(
     typeof params.from.node === 'string' && typeof params.to.node === 'string') {
     const from = sourceOf(params.from.node)
     const to = sourceOf(params.to.node)
-    if (from !== undefined && to !== undefined && from.frameId === to.frameId) {
-      return { command, params: { ...params, graphId: from.graphId,
-        from: { ...params.from, node: from.nodeId }, to: { ...params.to, node: to.nodeId },
-      } }
-    }
     if (document !== undefined && (from !== undefined || to !== undefined)) {
       const ancestors = (frameId: string | undefined): string[] => {
         const ids: string[] = []

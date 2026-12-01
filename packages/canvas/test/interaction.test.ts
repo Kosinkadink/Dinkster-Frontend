@@ -520,6 +520,30 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   ])
   expect(store.doc.graphs.root!.links).toEqual({})
   const bodyLink = scene().links.find((link) => link.source?.graphId === 'body' && !link.boundary)!
+  expect(store.dispatch({ command: 'node.add', params: {
+    graphId: 'body', type: 'Amount', position: { x: 700, y: 250 },
+  } }).ok).toBe(true)
+  harness.replaceScene(scene())
+  const alternate = scene().nodes.find((node) => node.source?.graphId === 'body' &&
+    node.source.nodeId !== 'inner' && node.source.nodeId !== 'target')!
+  const alternateInput = alternate.layout.pins.find((pin) => pin.direction === 'in')!
+  harness.fire('pointerdown', target.x, target.y + input.y)
+  harness.fire('pointermove', alternate.x, alternate.y + alternateInput.y)
+  harness.fire('pointerup', alternate.x, alternate.y + alternateInput.y)
+  const linkId = bodyLink.source!.id
+  expect(store.doc.graphs.body!.links[linkId]!.to).toEqual({ node: alternate.source!.nodeId, port: 'amount' })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.links[linkId]!.to).toEqual({ node: 'target', port: 'amount' })
+  harness.replaceScene(scene())
+  const alternateOutput = alternate.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === 'out')!
+  harness.fire('pointerdown', child.x + child.layout.width, child.y + output.y, { shiftKey: true })
+  harness.fire('pointermove', alternate.x + alternate.layout.width, alternate.y + alternateOutput.y, { shiftKey: true })
+  harness.fire('pointerup', alternate.x + alternate.layout.width, alternate.y + alternateOutput.y, { shiftKey: true })
+  expect(store.doc.graphs.body!.links[linkId]!.from).toEqual({ node: alternate.source!.nodeId, port: 'out' })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.links[linkId]!.from).toEqual({ node: 'inner', port: 'out' })
+  expect(store.undo()).toBe(true)
+  harness.replaceScene(scene())
   const insertion = { x: child.x + 285, y: child.y + 85 }
   expect(store.dispatch(commandForScene(scene(), { command: 'reroute.insert', params: {
     graphId: 'root', linkId: bodyLink.id, position: insertion,
@@ -533,6 +557,16 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   harness.fire('pointerup', dot.x + 43, dot.y + 19)
   expect(store.doc.view.graphs.body!.reroutes![rerouteId]!.position).toEqual({ x: 373, y: 134 })
   expect(store.undo()).toBe(true)
+  const beforeReconnect = store.doc
+  expect(store.dispatch(commandForScene(scene(), { command: 'link.connect', params: {
+    graphId: 'root', from: { reroute: dot.id }, to: { node: target.id, port: 'amount' },
+  } })).ok).toBe(true)
+  expect(Object.values(store.doc.graphs.body!.links).map((link) => ({ from: link.from, to: link.to }))).toContainEqual({
+    from: { reroute: rerouteId }, to: { node: 'target', port: 'amount' },
+  })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.links).toEqual(beforeReconnect.graphs.body!.links)
+  expect(store.doc.graphs.root).toEqual(beforeReconnect.graphs.root)
   const downstream = scene().links.find((link) => link.to.kind === 'port' && link.to.node === target.id)!
   expect(store.dispatch(commandForScene(scene(), { command: 'link.disconnect', params: {
     graphId: 'root', linkId: downstream.id,
