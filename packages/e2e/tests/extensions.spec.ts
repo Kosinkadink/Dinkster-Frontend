@@ -260,7 +260,7 @@ test('pack doors render a center editor and right panel through host UI', async 
 })
 
 test('installed pack lists in the Extensions panel and its menu item serves', async ({ page }) => {
-  await expect(page.getByTestId('extensions-empty')).toContainText('No extension packs')
+  await expect(page.getByTestId('extensions-empty')).toHaveText('No packs installed')
   expect(await installDemoPack(page)).toEqual([])
 
   const panel = page.getByTestId('extensions-panel')
