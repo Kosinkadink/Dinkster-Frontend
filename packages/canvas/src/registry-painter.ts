@@ -406,6 +406,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     let sketchLeft = x + valueRight
     let multilineExtraRows = 0
     let multilineVisualRows = 0
+    const valueSquares: (() => void)[] = []
     view.drawCompact(
       {
         rect: (rx, ry, rw, rh, style) => {
@@ -494,6 +495,17 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
           }
           const rectHeight = rh * unitHeight - (multiline ? 0 : geometry.fieldInsetY * 2)
           const rectWidth = style['fixedAspect'] === 'square' ? rectHeight : rw * contentWidth
+          if (!multiline && style['fixedAspect'] === 'square') {
+            const fill = ctx.fillStyle
+            // Place a value's square beside its text, after the text is fitted.
+            valueSquares.push(() => {
+              const left = Math.max(contentStart + rx * contentWidth, labelRight - rectWidth)
+              labelRight = Math.min(labelRight, left - paint.labelValueGap)
+              ctx.fillStyle = fill
+              ctx.fillRect(left, clipTop, rectWidth, clipBottom - clipTop)
+            })
+            return
+          }
           const rectLeft = contentStart + rx * contentWidth
           if (!multiline && style['role'] !== 'curveSample' && rectTop < nameY + tokens.fontSize / 2
             && rectBottom > nameY - tokens.fontSize / 2) {
@@ -692,6 +704,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       { focused: false, connected: args.connected, readonly: true, required: row.optional !== true,
         ...(args.facts === undefined ? {} : { hostFacts: args.facts }) },
     )
+    for (const square of valueSquares) square()
     if (args.editorSummary?.problem !== undefined) paintWidgetProblem(args, args.editorSummary.problem)
     if (!multiline) paintLabel()
     const visibleHeight = Math.max(0, multilineBottom - multilineTop - multilinePadding * 2)
