@@ -11,6 +11,7 @@ import {
   asRerouteId,
   belongsToGroup,
   initialGroupMembership,
+  remapGroupMembership,
   type GroupMembership,
   type GroupItemGeometry,
   boundaryBindingKey,
@@ -580,6 +581,7 @@ export interface SceneGroup {
   readonly width: number
   readonly height: number
   readonly color?: string
+  readonly source?: { readonly graphId: string; readonly id: string; readonly frameId: string; readonly offsetX: number; readonly offsetY: number }
 }
 
 /** Height of a group's title band (world units): drag handle + hit target. */
@@ -2425,7 +2427,11 @@ export function frameBoundsForMoves(
   const frames = scene.nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)
   for (const frame of frames) {
     if (moves.has(frame.id)) continue
-    const children = scene.nodes.filter((node) => node.source?.frameId === frame.id)
+    const children = [
+      ...scene.nodes.map((node) => ({ ...node, width: node.layout.width, height: node.layout.height })),
+      ...scene.groups,
+      ...scene.reroutes.map((dot) => ({ ...dot, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 })),
+    ].filter((item) => item.source?.frameId === frame.id)
     if (!paddings.has(frame.id) && !children.some((node) => moves.has(node.id) || bounds.has(node.id))) continue
     const padding = paddings.get(frame.id) ?? frame.frame!.padding!
     const dx = Math.max(0, padding.x - frame.frame!.padding!.x)
@@ -2433,7 +2439,7 @@ export function frameBoundsForMoves(
     const geometry = children.map((node) => {
       const grown = bounds.get(node.id)
       const move = moves.get(node.id)
-      return grown ?? { x: node.x + (move?.dx ?? 0), y: node.y + (move?.dy ?? 0), width: node.layout.width, height: node.layout.height }
+      return grown ?? { x: node.x + (move?.dx ?? 0), y: node.y + (move?.dy ?? 0), width: node.width, height: node.height }
     })
     const x = Math.min(frame.x - dx, ...geometry.map((item) => item.x - padding.x))
     const y = Math.min(frame.y - dy, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight))
@@ -2456,6 +2462,9 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
   const reroutes = [...scene.reroutes]
   const groups = [...scene.groups]
   const netStubs = [...scene.netStubs]
+  const membership = membershipOf(scene)
+  const groupMembership = { nodes: { ...membership.nodes }, reroutes: { ...membership.reroutes },
+    groups: { ...membership.groups }, boundary: { ...membership.boundary } }
   const frames = new Map<string, SceneNode>()
   for (const node of scene.nodes) {
     if (!open.includes(node)) { nodes.push(node); continue }
@@ -2552,12 +2561,23 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         frameId: r.source === undefined ? node.id : scopedId('node', r.source.frameId),
         offsetX: (r.source?.offsetX ?? 0) + offsetX, offsetY: (r.source?.offsetY ?? 0) + offsetY },
     })))
-    groups.push(...body.groups.map((g) => ({ ...g, id: scopedId('group', g.id), x: g.x + offsetX, y: g.y + offsetY })))
+    groups.push(...body.groups.map((g) => ({ ...g, id: scopedId('group', g.id), x: g.x + offsetX, y: g.y + offsetY,
+      source: { graphId: g.source?.graphId ?? graphId, id: g.source?.id ?? g.id,
+        frameId: g.source === undefined ? node.id : scopedId('node', g.source.frameId),
+        offsetX: (g.source?.offsetX ?? 0) + offsetX, offsetY: (g.source?.offsetY ?? 0) + offsetY },
+    })))
+    const projectedMembership = remapGroupMembership(membershipOf(body), {
+      nodes: new Map(body.nodes.map((item) => [item.id, scopedId('node', item.id)])),
+      reroutes: new Map(body.reroutes.map((item) => [item.id, scopedId('reroute', item.id)])),
+      groups: new Map(body.groups.map((item) => [item.id, scopedId('group', item.id)])),
+      boundary: new Map(),
+    })
+    for (const kind of ['nodes', 'reroutes', 'groups'] as const) Object.assign(groupMembership[kind], projectedMembership[kind])
     netStubs.push(...body.netStubs.map((stub) => ({ ...stub, id: scopedId('netView', stub.id),
       nodeId: scopedId('node', stub.nodeId), pinX: stub.pinX + offsetX, pinY: stub.pinY + offsetY,
       x: stub.x + offsetX, y: stub.y + offsetY })))
   }
-  return { ...scene, nodes, reroutes, groups, netStubs, links: links.map((link) => {
+  return { ...scene, nodes, reroutes, groups, groupMembership, netStubs, links: links.map((link) => {
     const { from: fromEnd, to: toEnd } = link
     const from = fromEnd.kind === 'port' ? frames.get(fromEnd.node) : undefined
     const to = toEnd.kind === 'port' ? frames.get(toEnd.node) : undefined

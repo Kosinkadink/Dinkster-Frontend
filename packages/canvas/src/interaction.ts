@@ -165,6 +165,7 @@ export function commandForScene(
   addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
 ): CommandInvocation {
   if (addedSources.size === 0 && !scene.nodes.some((node) => node.source !== undefined) &&
+    !scene.groups.some((item) => item.source !== undefined) &&
     !scene.reroutes.some((item) => item.source !== undefined) && !scene.links.some((item) => item.source !== undefined)) return invocation
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   const { command, params } = invocation
@@ -248,6 +249,49 @@ export function commandForScene(
     }
     const invocations = [...graphs.values()].map((params) => ({ command, params }))
     return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
+  }
+  if (typeof params.groupId === 'string') {
+    const group = scene.groups.find((item) => item.id === params.groupId)
+    const source = group?.source
+    if (group === undefined || source === undefined) return invocation
+    const bounds = params.bounds
+    const positions = (key: 'positions' | 'reroutes' | 'groups'): JsonObject | undefined => {
+      const entries = params[key]
+      if (!object(entries)) return undefined
+      return Object.fromEntries(Object.entries(entries).map(([id, position]) => {
+        const item = key === 'positions' ? sourceOf(id) : key === 'groups'
+          ? scene.groups.find((item) => item.id === id)?.source : scene.reroutes.find((item) => item.id === id)?.source
+        return [item === undefined ? id : 'nodeId' in item ? item.nodeId : item.id,
+          object(position) && typeof position.x === 'number' && typeof position.y === 'number'
+            ? { x: position.x - (item?.offsetX ?? 0), y: position.y - (item?.offsetY ?? 0) } : position]
+      }))
+    }
+    const routed: CommandInvocation = { command, params: { ...params, graphId: source.graphId, groupId: source.id,
+      ...(object(bounds) && typeof bounds.x === 'number' && typeof bounds.y === 'number'
+        ? { bounds: { ...bounds, x: bounds.x - source.offsetX, y: bounds.y - source.offsetY } } : {}),
+      ...Object.fromEntries((['positions', 'reroutes', 'groups'] as const).flatMap((key) => {
+        const local = positions(key)
+        return local === undefined ? [] : [[key, local]]
+      })),
+    } }
+    if ((command !== 'view.moveGroup' && command !== 'view.setGroupBounds') || !object(bounds) ||
+        typeof bounds.x !== 'number' || typeof bounds.y !== 'number') return routed
+    const moves = new Map([[group.id, { dx: bounds.x - group.x, dy: bounds.y - group.y }]])
+    for (const key of ['positions', 'reroutes', 'groups'] as const) {
+      const entries = params[key]
+      if (!object(entries)) continue
+      for (const [id, position] of Object.entries(entries)) {
+        const item = key === 'positions' ? scene.nodes.find((item) => item.id === id) : key === 'groups'
+          ? scene.groups.find((item) => item.id === id) : scene.reroutes.find((item) => item.id === id)
+        if (item !== undefined && object(position) && typeof position.x === 'number' && typeof position.y === 'number')
+          moves.set(id, { dx: position.x - item.x, dy: position.y - item.y })
+      }
+    }
+    const resized = typeof bounds.width === 'number' && typeof bounds.height === 'number'
+      ? { ...scene, groups: scene.groups.map((item) => item.id === group.id ? { ...item, width: bounds.width as number, height: bounds.height as number } : item) }
+      : scene
+    const invocations = [routed, ...commandsForFrameBounds(scene, frameBoundsForMoves(resized, moves))]
+    return { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
   }
   const movingLink = command === 'link.rewire' && typeof params.linkId === 'string'
     ? scene.links.find((link) => link.id === params.linkId && !link.boundary && link.netId === undefined) : undefined
@@ -474,22 +518,23 @@ export function commandForScene(
         if (object(position) && typeof position.x === 'number' && typeof position.y === 'number')
           moves.set(node.id, { dx: position.x - node.x, dy: position.y - node.y })
       }
-      const grown = frameBoundsForMoves(scene, moves)
-      for (const [id, bounds] of grown) {
-        const node = scene.nodes.find((node) => node.id === id)!
-        const offsetX = node.source?.offsetX ?? 0
-        const offsetY = node.source?.offsetY ?? 0
-        invocations.push({ command: 'view.setNodeSize', params: {
-          graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? id,
-          position: { x: bounds.x - offsetX, y: bounds.y - offsetY },
-          size: { width: bounds.width, height: bounds.height },
-          origin: { x: node.frame!.offsetX - bounds.x, y: node.frame!.offsetY - bounds.y },
-        } })
-      }
+      invocations.push(...commandsForFrameBounds(scene, frameBoundsForMoves(scene, moves)))
     }
     return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
   }
   return invocation
+}
+
+function commandsForFrameBounds(scene: Scene, bounds: ReturnType<typeof frameBoundsForMoves>): Array<{ command: string; params: JsonObject }> {
+  return [...bounds].map(([id, bounds]) => {
+    const frame = scene.nodes.find((item) => item.id === id)!
+    return { command: 'view.setNodeSize', params: {
+      graphId: frame.source?.graphId ?? scene.graphId, nodeId: frame.source?.nodeId ?? id,
+      position: { x: bounds.x - (frame.source?.offsetX ?? 0), y: bounds.y - (frame.source?.offsetY ?? 0) },
+      size: { width: bounds.width, height: bounds.height },
+      origin: { x: frame.frame!.offsetX - bounds.x, y: frame.frame!.offsetY - bounds.y },
+    } }
+  })
 }
 
 /** Whole lines a text box shows now, counting any resize surplus it was given. */

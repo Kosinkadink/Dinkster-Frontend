@@ -662,6 +662,65 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
 })
 
+it('moves and resizes persisted groups inside nested frames without adopting covered nodes', () => {
+  const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-groups', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+      first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+      nodes: { nested: { id: 'nested', type: '#leaf', values: {} } } },
+    leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 1, nets: {}, links: {}, reroutes: { bend: { id: 'bend' } }, nodes: {
+      member: { id: 'member', type: 'Amount', values: {} }, covered: { id: 'covered', type: 'Amount', values: {} },
+    } },
+  }, view: { graphs: {
+    root: { nodes: { first: { position: { x: 500, y: 350 }, frame: { open: true } },
+      second: { position: { x: 2000, y: 350 }, frame: { open: true } } },
+      groupMembership: { nodes: {}, reroutes: {}, groups: {}, boundary: {} } },
+    body: { nodes: { nested: { position: { x: 50, y: 40 }, frame: { open: true } } } },
+    leaf: { nodes: { member: { position: { x: 60, y: 80 } }, covered: { position: { x: 300, y: 100 } } },
+      reroutes: { bend: { position: { x: 200, y: 200 } } },
+      groups: { work: { id: 'work', title: 'Work', bounds: { x: 20, y: 20, width: 650, height: 330 } },
+        child: { id: 'child', title: 'Child', bounds: { x: 40, y: 60, width: 220, height: 220 } } },
+      groupMembership: { nodes: { member: 'child' }, reroutes: { bend: 'child' }, groups: { child: 'work' }, boundary: {} } },
+  } } }).document!
+  const build = (document: WorkflowDocument, graphId: string) => buildScene({ document, graphId, resolve: documentResolver(document, () => schema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => undefined })
+  const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined, undefined, undefined, undefined, undefined,
+    (document, graphId) => groupItemGeometry(build(document, graphId)))
+  const scene = () => build(store.doc, 'root')
+  const before = scene()
+  const group = before.groups.filter((item) => item.title === 'Work').sort((a, b) => a.x - b.x)[0]!
+  const member = before.nodes.find((item) => item.source?.nodeId === 'member')!
+  const covered = before.nodes.find((item) => item.source?.nodeId === 'covered')!
+  expect(nodesInGroup(before, group)).toEqual([member.id])
+  const harness = interactionHarness(before, { dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)) })
+  const dx = -450, dy = -250
+  harness.fire('pointerdown', group.x + 30, group.y + 12)
+  harness.fire('pointermove', group.x + 30 + dx, group.y + 12 + dy)
+  harness.fire('pointerup', group.x + 30 + dx, group.y + 12 + dy)
+  expect(store.doc.view.graphs.leaf!.groups!.work!.bounds).toEqual({ x: -430, y: -230, width: 650, height: 330 })
+  expect(store.doc.view.graphs.leaf!.groups!.child!.bounds).toEqual({ x: -410, y: -190, width: 220, height: 220 })
+  expect(store.doc.view.graphs.leaf!.nodes.member!.position).toEqual({ x: -390, y: -170 })
+  expect(store.doc.view.graphs.leaf!.nodes.covered!.position).toEqual({ x: 300, y: 100 })
+  expect(store.doc.view.graphs.leaf!.reroutes!.bend!.position).toEqual({ x: -250, y: -50 })
+  expect(scene().nodes.find((item) => item.id === covered.id)).toMatchObject({ x: covered.x, y: covered.y })
+  expect(scene().groups.find((item) => item.id === group.id)).toMatchObject({ x: group.x + dx, y: group.y + dy })
+  expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document).toEqual(store.doc)
+  expect(store.undo()).toBe(true)
+  expect(scene()).toEqual(before)
+  harness.replaceScene(scene())
+  harness.fire('pointerdown', group.x + group.width, group.y + group.height)
+  harness.fire('pointermove', group.x + group.width + 85, group.y + group.height + 47)
+  harness.fire('pointerup', group.x + group.width + 85, group.y + group.height + 47)
+  expect(store.doc.view.graphs.leaf!.groups!.work!.bounds).toEqual({ x: 20, y: 20, width: 735, height: 377 })
+  expect(store.doc.view.graphs.leaf!.nodes).toEqual(document.view.graphs.leaf!.nodes)
+  expect(store.undo()).toBe(true)
+  expect(scene()).toEqual(before)
+  harness.controller.dispose()
+})
+
 it('connects through nested frame edges atomically and reuses their boundary pins', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false },
