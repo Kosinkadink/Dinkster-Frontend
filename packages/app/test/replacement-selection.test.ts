@@ -6,6 +6,7 @@ import {
   DocumentStore,
   loadDocument,
   solveGraphTypes,
+  solveOccurrenceTypes,
   type BodyRow,
   type InputSpec,
   type NodeSchema,
@@ -182,7 +183,7 @@ describe('replace a node or selection', () => {
   it.each(
     (['input', 'output'] as const).flatMap((direction) =>
       [false, true].flatMap((constrained) =>
-        (['direct', 'reroute', 'net'] as const).map((transport) => ({ direction, constrained, transport })),
+        (['direct', 'reroute', 'net', 'occurrence'] as const).map((transport) => ({ direction, constrained, transport })),
       ),
     ),
   )('respecializes a remote MatchType $direction through $transport, constrained=$constrained', ({ direction, constrained, transport }) => {
@@ -202,7 +203,7 @@ describe('replace a node or selection', () => {
     const links =
       transport === 'direct'
         ? [crossing]
-        : transport === 'net'
+        : transport === 'net' || transport === 'occurrence'
           ? []
           : [
               { id: 'head', from: crossing.from, to: { reroute: 'r1' } },
@@ -217,6 +218,37 @@ describe('replace a node or selection', () => {
         : transport === 'reroute'
           ? { reroutes: { r1: { id: 'r1' } } }
           : {},
+      transport === 'occurrence'
+        ? {
+            root: 'parent',
+            graphs: {
+              parent: {
+                id: 'parent',
+                name: 'Parent',
+                nextOrdinal: 0,
+                nodes: { instance: { id: 'instance', type: '#g0', values: {} } },
+                links: {},
+                nets: {},
+                reroutes: {},
+              },
+            },
+            occurrenceTopologies: {
+              instance: {
+                owner: { instancePath: [], node: 'instance' },
+                bodyGraph: 'g0',
+                nextOrdinal: 0,
+                links: {
+                  crossing: {
+                    id: 'crossing',
+                    from: { kind: 'body', endpoint: crossing.from },
+                    to: { kind: 'body', endpoint: crossing.to },
+                  },
+                },
+              },
+            },
+          }
+        : {},
+      transport === 'occurrence' ? { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true } : undefined,
     )
     const before = test
       .scene(test.document)
@@ -225,10 +257,21 @@ describe('replace a node or selection', () => {
       )!
     expect(direction === 'input' ? before.fromType : before.toType).toEqual({ kind: 'concrete', name: 'IMAGE' })
     const plan = test.replace(['old'], target)
-    expect(plan.losses.map((wire) => wire.id)).toEqual(constrained ? [before.id] : [])
+    if (transport === 'occurrence') expect(plan.losses).toHaveLength(constrained ? 1 : 0)
+    else expect(plan.losses.map((wire) => wire.id)).toEqual(constrained ? [before.id] : [])
     const after = test.store.doc.graphs.g0!
     const end = { node: 'n100', port: 'value' }
-    if (transport === 'net') {
+    if (transport === 'occurrence') {
+      expect(test.store.doc.occurrenceTopologies!.instance!.links.crossing).toEqual(
+        constrained
+          ? undefined
+          : {
+              id: 'crossing',
+              from: { kind: 'body', endpoint: direction === 'output' ? end : crossing.from },
+              to: { kind: 'body', endpoint: direction === 'input' ? end : crossing.to },
+            },
+      )
+    } else if (transport === 'net') {
       if (direction === 'input') expect(after.nets.crossing!.sinks).toEqual(constrained ? [] : [end])
       else
         expect(after.nets.crossing).toEqual(
@@ -239,7 +282,10 @@ describe('replace a node or selection', () => {
       expect(after.links[before.id]).toEqual(constrained ? undefined : { ...local, [direction === 'input' ? 'to' : 'from']: end })
     }
     expect(after.links.surviving).toEqual(constrained ? surviving : undefined)
-    const solved = solveGraphTypes(after, resolve)
+    const solved =
+      transport === 'occurrence'
+        ? solveOccurrenceTypes(test.store.doc, resolve, 'g0', ['instance' as never])!
+        : solveGraphTypes(after, resolve)
     expect(solved.resolutionOf(after.nodes.remote!.id, 'T')).toEqual({ kind: 'resolved', name: constrained ? 'IMAGE' : 'MASK' })
     expect([...solved.linkVerdicts.values()]).not.toContain('mismatch')
     test.undo()
@@ -373,17 +419,16 @@ describe('replace a node or selection', () => {
       { ...input('picture', 'IMAGE'), type: variable },
       { ...output('picture', 'IMAGE'), type: variable },
     ])
-    const guarded = replacementSlotMappings(
-      test.scene(test.document),
-      new Set(['old']),
-      correlated,
-      test.document.graphs.g0!,
-      (type) => [source, old, target].find((item) => item.type === type),
-      test.document,
-    )
-    expect(
-      replacementSelectionInvocation(test.document.graphs.g0!, new Set(['old']), correlated, 'n101', { x: 80, y: 130 }, guarded),
-    ).toBeUndefined()
+    expect(test.replace(['old'], correlated).losses).toHaveLength(direction === 'input' ? 2 : 0)
+    const resolve = (type: string) => [source, old, target, correlated].find((item) => item.type === type)
+    for (const node of ['instance', 'second']) {
+      const solved = solveOccurrenceTypes(test.store.doc, resolve, 'g0', [node as never])!
+      expect(solved.resolutionOf('n101' as never, 'T')).toEqual(
+        net && direction === 'input' ? { kind: 'unconstrained' } : { kind: 'resolved', name: 'IMAGE' },
+      )
+      expect([...solved.linkVerdicts.values()]).not.toContain('mismatch')
+    }
+    test.undo()
     if (direction === 'output' && !lossy) {
       const replay = new DocumentStore(test.document, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
       const selection = new Set(['old'])
@@ -399,6 +444,91 @@ describe('replace a node or selection', () => {
       expect(replay.undo()).toBe(true)
       expect(replay.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
     }
+  })
+
+  it.each(['same use', 'separate uses', 'suppressed net'] as const)('solves correlated replacement pins in %s', (mode) => {
+    const variable = { kind: 'variable' as const, templateId: 'T' }
+    const old = schema('old', [input('image', 'IMAGE'), output('mask', 'MASK')])
+    const source = schema('source', [output('image', 'IMAGE')])
+    const sink = schema('sink', [input('mask', 'MASK')])
+    const target = schema('target', [
+      { ...input('value', 'IMAGE'), type: variable },
+      { ...output('value', 'MASK'), type: variable },
+    ])
+    const local = (id: string, from: { node: string; port: string }, to: { node: string; port: string }) => ({
+      id,
+      from: { kind: 'body', endpoint: from },
+      to: { kind: 'body', endpoint: to },
+    })
+    const incoming = local('incoming', { node: 'source', port: 'image' }, { node: 'old', port: 'image' })
+    const outgoing = local('outgoing', { node: 'old', port: 'mask' }, { node: 'sink', port: 'mask' })
+    const test = fixture(
+      [old, source, sink, target],
+      { old: 'old', source: 'source', sink: 'sink' },
+      [],
+      mode === 'suppressed net'
+        ? { nets: { images: { id: 'images', name: 'Images', source: incoming.from.endpoint, sinks: [incoming.to.endpoint] } } }
+        : {},
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Parent',
+            nextOrdinal: 0,
+            nodes: { a: { id: 'a', type: '#g0', values: {} }, b: { id: 'b', type: '#g0', values: {} } },
+            links: {},
+            nets: {},
+            reroutes: {},
+          },
+        },
+        occurrenceTopologies: {
+          a: {
+            owner: { instancePath: [], node: 'a' },
+            bodyGraph: 'g0',
+            nextOrdinal: 0,
+            links: mode === 'same use' ? { incoming, outgoing } : mode === 'suppressed net' ? { outgoing } : { incoming },
+            ...(mode === 'suppressed net'
+              ? { suppressedDeliveries: [{ kind: 'netSink', netId: 'images', to: incoming.to.endpoint }] }
+              : {}),
+          },
+          ...(mode === 'same use'
+            ? {}
+            : {
+                b: {
+                  owner: { instancePath: [], node: 'b' },
+                  bodyGraph: 'g0',
+                  nextOrdinal: 0,
+                  links: mode === 'separate uses' ? { outgoing } : {},
+                  ...(mode === 'suppressed net'
+                    ? { suppressedDeliveries: [{ kind: 'netSink', netId: 'images', to: incoming.to.endpoint }] }
+                    : {}),
+                },
+              }),
+        },
+      },
+      { owner: { instancePath: [], node: 'a' as never }, plannerAvailable: true },
+    )
+    const plan = test.replace(['old'], target)
+    expect(plan.losses).toHaveLength(mode === 'same use' ? 1 : 0)
+    const resolve = (type: string) => [old, source, sink, target].find((item) => item.type === type)
+    for (const node of ['a', 'b']) {
+      const solved = solveOccurrenceTypes(test.store.doc, resolve, 'g0', [node as never])!
+      expect([...solved.linkVerdicts.values()]).not.toContain('mismatch')
+      if (node === 'a' || mode === 'separate uses')
+        expect(solved.resolutionOf('n100' as never, 'T')).toEqual({
+          kind: 'resolved',
+          name: node === 'b' || mode === 'suppressed net' ? 'MASK' : 'IMAGE',
+        })
+    }
+    if (mode === 'same use') expect(test.store.doc.occurrenceTopologies!.a!.links.outgoing).toBeUndefined()
+    else
+      expect(test.store.doc.occurrenceTopologies![mode === 'separate uses' ? 'b' : 'a']!.links.outgoing!.from).toEqual({
+        kind: 'body',
+        endpoint: { node: 'n100', port: 'value' },
+      })
+    test.undo()
+    expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
   })
 
   it('refuses routed internal occurrence work even when another use supplies matching external pins', () => {
