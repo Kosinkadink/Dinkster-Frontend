@@ -197,6 +197,7 @@ interface DinksterBridgeTab {
             }
           >
           nextOrdinal: number
+          actorCursors?: Readonly<Record<string, number>>
           boundary?: {
             body: ReadonlyArray<
               | { kind: 'input' | 'output'; id: string; binds: { kind: string; node: string; port?: string; tap?: string } }
