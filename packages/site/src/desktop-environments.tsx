@@ -108,6 +108,7 @@ function Environments() {
     const guard = (event: Event) => {
       if (!busy() || !(event.target instanceof Element)) return
       const target = event.target
+      if (target.closest('.dinkster-refusal')) return
       const label = target.closest('label')
       const control = target.closest<HTMLElement>('[data-desktop-held]') ??
         label?.querySelector<HTMLElement>('[data-desktop-held]') ??
@@ -618,6 +619,21 @@ function Environments() {
   ] as const
   const selectedVariant = () =>
     variants().find((choice) => choice.variant === field('variant'))
+  function Refusal() {
+    return <Show when={refusal()} keyed>{(point) => <ProductRefusal balanced popover="manual"
+      ref={(element) => queueMicrotask(() => {
+        const place = placeFloatingSurface({ surface: element.getBoundingClientRect(),
+          anchor: { left: point.x, right: point.x, top: point.y, bottom: point.y },
+          bounds: { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight },
+          direction: 'block', margin: 12, gap: 6 })
+        element.style.left = `${place.left}px`
+        element.style.top = `${place.top}px`
+        element.style.width = `${place.width}px`
+        element.style.maxHeight = `${place.maxHeight}px`
+      })} onDismiss={() => setRefusal(undefined)}>
+      Desktop is still working. Try again when it is done.
+    </ProductRefusal>}</Show>
+  }
   return (
     <ProductShell
       title="Dinkster Desktop"
@@ -1294,20 +1310,11 @@ function Environments() {
                 Remove the saved binding for {environment().name}? Environment
                 files, projects and snapshots are not deleted.
               </ProductNotice>
+              <Refusal />
             </ProductDialog>
           )}
         </Show>
-        <Show when={refusal()} keyed>{(point) => <ProductRefusal balanced popover="manual"
-          ref={(element) => queueMicrotask(() => {
-            const place = placeFloatingSurface({ surface: element.getBoundingClientRect(),
-              anchor: { left: point.x, right: point.x, top: point.y, bottom: point.y },
-              bounds: { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight },
-              direction: 'block', margin: 12, gap: 6 })
-            element.style.left = `${place.left}px`
-            element.style.top = `${place.top}px`
-          })} onDismiss={() => setRefusal(undefined)}>
-          Desktop is still working. Try again when it is done.
-        </ProductRefusal>}</Show>
+        <Show when={!removing()}><Refusal /></Show>
       </ProductPage>
     </ProductShell>
   )
