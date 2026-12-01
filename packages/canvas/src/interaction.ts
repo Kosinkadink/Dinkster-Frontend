@@ -242,9 +242,15 @@ export function commandForScene(
     const invocations = [...graphs.values()].map((params) => ({ command, params }))
     return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations } }
   }
-  if (command === 'link.connect' && object(params.from) && object(params.to) &&
-    typeof params.from.node === 'string' && typeof params.to.node === 'string') {
-    const from = sourceOf(params.from.node)
+  const movingLink = command === 'link.rewire' && typeof params.linkId === 'string'
+    ? scene.links.find((link) => link.id === params.linkId && !link.boundary && link.netId === undefined) : undefined
+  const fromEndpoint = movingLink?.from.kind === 'port'
+    ? { node: movingLink.from.node, port: movingLink.from.port }
+    : movingLink?.from.kind === 'widgetTap'
+      ? { node: movingLink.from.node, tap: movingLink.from.input } : params.from
+  if ((command === 'link.connect' || movingLink !== undefined) && object(fromEndpoint) && object(params.to) &&
+    typeof fromEndpoint.node === 'string' && typeof params.to.node === 'string') {
+    const from = sourceOf(fromEndpoint.node)
     const to = sourceOf(params.to.node)
     if (document !== undefined && (from !== undefined || to !== undefined)) {
       const ancestors = (frameId: string | undefined): string[] => {
@@ -302,10 +308,18 @@ export function commandForScene(
         }
         return end
       }
-      const fromEnd = expose({ ...params.from, node: params.from.node }, from, fromFrames, 'outputs')
+      const fromEnd = expose({ ...fromEndpoint, node: fromEndpoint.node }, from, fromFrames, 'outputs')
       const toEnd = expose({ ...params.to, node: params.to.node }, to, toFrames, 'inputs')
       const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
-      invocations.push({ command, params: { ...params, graphId, from: fromEnd, to: toEnd } })
+      if (movingLink !== undefined) {
+        const oldGraphId = movingLink.source?.graphId ?? scene.graphId
+        const linkId = movingLink.source?.id ?? movingLink.id
+        if (oldGraphId === graphId) invocations.push({ command, params: { graphId, linkId, to: toEnd } })
+        else invocations.push(
+          { command: 'link.disconnect', params: { graphId: oldGraphId, linkId } },
+          { command: 'link.connect', params: { graphId, from: fromEnd, to: toEnd } },
+        )
+      } else invocations.push({ command, params: { ...params, graphId, from: fromEnd, to: toEnd } })
       return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
     }
   }

@@ -746,6 +746,42 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(driven.undo()).toBe(true)
   expect(driven.doc.graphs.leaf!.links.oldWire?.from).toEqual({ node: 'old', port: 'out' })
   expect(driven.doc.graphs.leaf!.boundary).toBeUndefined()
+  const rewired = new DocumentStore(loadDocument({ ...document, graphs: { ...document.graphs,
+    root: { ...document.graphs.root!, links: { original: { id: 'original',
+      from: { node: 'source', port: 'out' }, to: { node: 'sink', port: 'amount' } } } },
+    leaf: { ...document.graphs.leaf!, nodes: { ...document.graphs.leaf!.nodes,
+      old: { id: 'old', type: 'Amount', values: {} } },
+      links: { inside: { id: 'inside', from: { node: 'inner', port: 'out' }, to: { node: 'old', port: 'amount' } } } },
+  } }).document!, coreCommandRegistry())
+  const rewireScene = () => buildScene({ document: rewired.doc, graphId: 'root',
+    resolve: documentResolver(rewired.doc, () => schema), tokens: defaultTokens, measure: (text) => text.length * 6,
+    widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const rewire = (linkId: string, node: string) => rewired.dispatch(commandForScene(rewireScene(), {
+    command: 'link.rewire', params: { graphId: 'root', linkId, to: { node, port: 'amount' } },
+  }, rewired.doc))
+  const original = rewired.doc
+  expect(rewire('original', inner.id).ok).toBe(true)
+  expect(rewired.doc.graphs.root!.links.original).toEqual({ id: 'original',
+    from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'amount' } })
+  expect(rewired.doc.graphs.leaf!.boundary?.body).toEqual([
+    { kind: 'input', id: 'amount', binds: { kind: 'port', node: 'inner', port: 'amount' } },
+  ])
+  expect(rewired.undo()).toBe(true)
+  expect(rewired.doc).toEqual(original)
+  const insideLink = rewireScene().links.find((link) => link.source?.id === 'inside')!
+  const beforeInvalid = rewired.doc
+  expect(rewire(insideLink.id, 'missing').ok).toBe(false)
+  expect(rewired.doc).toBe(beforeInvalid)
+  expect(rewire(insideLink.id, 'sink').ok).toBe(true)
+  expect(rewired.doc.graphs.leaf!.links).toEqual({})
+  expect(Object.values(rewired.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+    { from: { node: 'frame', port: 'out' }, to: { node: 'sink', port: 'amount' } },
+  ])
+  expect(rewired.undo()).toBe(true)
+  expect(rewired.doc.graphs.root!.links).toEqual(original.graphs.root!.links)
+  expect(rewired.doc.graphs.leaf!.links).toEqual(original.graphs.leaf!.links)
+  expect(rewired.doc.graphs.leaf!.boundary).toBeUndefined()
+  expect(rewired.doc.graphs.body!.boundary).toBeUndefined()
   const searches: LinkDropContext[] = []
   const searchScene = scene()
   const searchHarness = interactionHarness(searchScene, { onLinkDropOnEmpty: (drop) => searches.push(drop) })
