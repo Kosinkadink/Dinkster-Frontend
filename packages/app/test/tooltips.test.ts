@@ -130,7 +130,7 @@ describe('canvas tooltip provider', () => {
       const direction = side === 'inputs' ? 'out' : 'in'
       const slot = { portId: 'model', label: 'The whole boundary name', type: target.hit.type }
       const boundary = { kind: 'boundary-pin', hit: { item: 'model', direction, type: slot.type,
-        bnode: { side, layout: { rows: [{ kind: 'ports', [direction === 'in' ? 'input' : 'output']: slot }] } } } }
+        bnode: { side, layout: { pins: [{ portId: 'model' }], rows: [{ kind: 'ports', [direction === 'in' ? 'input' : 'output']: slot }] } } } }
       const ordinary = { ...target, hit: { ...target.hit, direction: side === 'inputs' ? 'in' : 'out', pin: { label: slot.label } } }
       expect(resolveCanvasTooltip(boundary, { detailed: false }))
         .toEqual(resolveCanvasTooltip(ordinary, { detailed: false }))

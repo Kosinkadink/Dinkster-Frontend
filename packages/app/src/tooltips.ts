@@ -180,8 +180,8 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const port = boundary ? undefined : portSpecOf(schema, t.hit.node.node, input ? 'input' : 'output', t.hit.portId)
     const row = boundary ? t.hit.bnode.layout.rows.find((row: any) =>
       row.kind === 'ports' && (row.input ?? row.output)?.portId === t.hit.item) : undefined
-    const pin = boundary ? t.hit.bnode.layout.pins?.find((pin: any) => pin.portId === t.hit.item)
-      ?? { label: (row?.input ?? row?.output)?.label ?? t.hit.item } : t.hit.pin
+    const boundaryPin = boundary ? t.hit.bnode.layout.pins?.find((pin: any) => pin.portId === t.hit.item) : undefined
+    const pin = boundary ? { ...boundaryPin, label: boundaryPin?.label ?? (row?.input ?? row?.output)?.label ?? t.hit.item } : t.hit.pin
     const type = presentedType({ ...defaultTokens, typeDisplayNames: context.typeDisplayNames }, t.hit.type)
     const matchVariable: string | undefined = pin.matchVariable
     const matchConstraint = pin.matchConstraint as TypeExpr | undefined
