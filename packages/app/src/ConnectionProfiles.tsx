@@ -140,10 +140,10 @@ export function ConnectionCredentialControls(props: {
       <label>{message('connectionProfiles.label.accessTokenFor', { name: props.name })}
         <ProductTextInput data-testid="profile-token-editor-input" type="password" autocomplete="off" value={token()} onInput={(event) => setToken(event.currentTarget.value)} />
       </label>
-      <ProductActionFooter>
+      <div class="dinkster-actions" data-layout="when-dirty">
         <ProductButton disabled={props.connections.busy()} onClick={props.onClose}>{message('common.cancel')}</ProductButton>
         <ProductButton data-testid="profile-token-save" type="submit" fill="solid" disabled={!token().trim() || props.connections.busy()}>{message('connectionProfiles.action.saveToken')}</ProductButton>
-      </ProductActionFooter>
+      </div>
     </form>
   </>
 }
