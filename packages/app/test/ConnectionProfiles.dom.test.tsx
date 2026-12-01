@@ -2,7 +2,8 @@
 
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { registerCatalog, setLocale } from '@dinkster/core'
+import type { ConnectionStatus } from '@dinkster/client'
+import { registerCatalog, setLocale, type Signal } from '@dinkster/core'
 import { BackendsPanel } from '../src/BackendsPanel.js'
 import { createConnectionProfile, listConnectionProfiles } from '../src/connection-profiles.js'
 import { AppState } from '../src/app-state.js'
@@ -84,9 +85,16 @@ describe('Backend saved connections', () => {
       connectionCredentials: vi.fn(async () => ({ custody: true, profiles: [profile.id] })),
       setConnectionCredential: vi.fn(async () => { throw new Error('keychain locked') }),
     })
-    const { root } = mount(bridge)
+    const { root, app } = mount(bridge)
+    const backend = app.addBackend('https://host:8443', 'Studio source', false, 'dinkster')!
+    ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
+    backend.schemaState.set({ status: 'error', reason: 'access', message: 'Access refused' })
     await flush()
-    editToken(root)
+    const row = root.querySelector(`[data-connection="${backend.id}"]`)!
+    row.querySelector<HTMLButtonElement>('button[aria-controls]')!.click()
+    const notice = row.querySelector('[role="alert"]')!
+    expect([...notice.querySelectorAll('button')].map((action) => action.textContent)).toEqual(['Change access token', 'Try again'])
+    notice.querySelector<HTMLButtonElement>('button')!.click()
     ;(root.querySelector('[data-testid="profile-token-clear"]') as HTMLButtonElement).click()
     await flush()
     expect(root.querySelector('[data-testid="backends-panel"]')?.getAttribute('aria-label')).toBe('Backends')
