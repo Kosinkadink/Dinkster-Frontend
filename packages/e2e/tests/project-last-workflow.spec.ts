@@ -34,15 +34,20 @@ test('Projects Open restores only this person and project selection without losi
   let person = 'alice'
   let homeAvailable = true
   let availability: 'saved' | 'deleted' | 'moved' = 'saved'
+  let installationRoot = '/installs/test'
+  let openedRoot = installationRoot
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/supervisor/**', route => {
     const path = new URL(route.request().url()).pathname
     const project = projects.find(candidate => path === `/supervisor/projects/${candidate.id}/installation`)
-    if (project) return route.fulfill({ json: { root: '/installs/test', project } })
+    if (project) return route.fulfill({ json: { root: installationRoot, project } })
+    if (path === '/supervisor/engine' && route.request().method() === 'POST') {
+      openedRoot = route.request().postDataJSON().root
+    }
     return route.fulfill({ json: path.endsWith('/installations')
-      ? { installations: [{ root: '/installs/test', frontend: { wire: 2, selected: null, available: true } }] }
+      ? { installations: ['/installs/test', '/installs/second'].map(root => ({ root, frontend: { wire: 2, selected: null, available: true } })) }
       : path.includes('/setup') ? { activeJob: null }
-        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: 'ready', installations: 1, open: { root: '/installs/test', engine: 'main' } } })
+        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: 'ready', installations: 2, open: { root: openedRoot, engine: 'main' } } })
   })
   await page.route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname
@@ -57,7 +62,7 @@ test('Projects Open restores only this person and project selection without losi
     if (path === '/api/library/chosen') return availability === 'deleted'
       ? route.fulfill({ status: 404 })
       : route.fulfill({ json: {
-        id: 'chosen', scope: 'local', name: 'Selected saved workflow', digest: 'chosen-asset',
+        id: 'chosen', scope: 'local', name: openedRoot === '/installs/second' ? 'Second installation workflow' : 'Selected saved workflow', digest: 'chosen-asset',
         mediaType: 'application/x-dinkster-workflow+json', labels: [], created: 1, modified: 1, revision: 1,
         project: availability === 'moved' ? 'mountains' : 'bookshop',
       } })
@@ -107,6 +112,17 @@ test('Projects Open restores only this person and project selection without losi
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
   await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store.doc as unknown as WorkflowDocument).meta?.description)).toBe('Saved contents')
   expect(await page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+  for (const [index, event] of ['focus', 'visibilitychange', 'popstate', 'pageshow'].entries()) {
+    installationRoot = index % 2 === 0 ? '/installs/second' : '/installs/test'
+    await page.evaluate(event => {
+      if (event === 'visibilitychange') window.document.dispatchEvent(new Event(event))
+      else if (event === 'pageshow') window.dispatchEvent(new PageTransitionEvent(event, { persisted: true }))
+      else window.dispatchEvent(new Event(event))
+    }, event)
+    await expect(page.locator('.tab.active')).toContainText(installationRoot === '/installs/second' ? 'Second installation workflow' : 'Selected saved workflow')
+    await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
+    await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  }
   await page.screenshot({ path: testInfo.outputPath('selected-saved.png') })
 
   await home(page)
