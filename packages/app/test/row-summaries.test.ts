@@ -223,8 +223,8 @@ describe('closed file rows', () => {
       connected: false, tokens: defaultTokens, editorSummary: { thumbnails: [first, second] },
     })
     expect(result.texts.filter((call) => call.text !== LABEL).map((call) => call.text).join(''))
-      .toMatch(/^a-very-[^.]+\.\.\.[^.]+-name\.png \+1$/)
-    expect(result.images).toEqual([first])
+      .toBe('2 assets')
+    expect(result.images).toEqual([])
   })
 })
 
