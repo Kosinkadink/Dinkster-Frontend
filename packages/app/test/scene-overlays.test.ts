@@ -2108,6 +2108,83 @@ describe('last run automatic warnings', () => {
     expect(lastRunAutomaticDiagnostics({ scene: view, execution, instancePath: [] })).toEqual([])
   })
 
+  it('maps region-body records to the inner row and compares its compiled tap without leaking to another frame', () => {
+    const number = (id: string, extra: Record<string, unknown>) =>
+      ({ kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, required: true,
+        widget: { type: 'NUMBER', min: 0, max: 1000 }, ...extra })
+    const registry = parseDinksterNodes({ schemaVersion: 2, dinkster: { schemaWire: 2 }, nodes: {
+      Source: { schemaVersion: 2, nodeType: 'Source', version: 1, displayName: 'Source', category: 'test',
+        body: [number('rate', { default: 48 }), number('fps', { default: 24, automatic: { formula: 'rate / 4' } }),
+          { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } }] },
+      Receiver: { schemaVersion: 2, nodeType: 'Receiver', version: 1, displayName: 'Receiver', category: 'test',
+        body: [number('rate', { default: 1 }), { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } }] },
+    } } as never)
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'region-automatic', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nodes: Object.fromEntries(['first', 'second'].map((id) => [id,
+          { id, type: '#body', values: { rate: [48] }, region: { kind: 'map', elementPorts: ['rate'] } }])),
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+        body: { id: 'body', name: 'Body', nodes: {
+          source: { id: 'source', type: 'Source', values: {} }, receiver: { id: 'receiver', type: 'Receiver', values: {} },
+        }, links: { l0: { id: 'l0', from: { node: 'source', tap: 'fps' }, to: { node: 'receiver', port: 'rate' } } },
+        nets: {}, reroutes: {}, nextOrdinal: 3, boundary: { body: [
+          { kind: 'input', id: 'rate', binds: { kind: 'port', node: 'source', port: 'rate' } },
+          { kind: 'output', id: 'source', binds: { kind: 'port', node: 'source', port: 'value' } },
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'receiver', port: 'value' } },
+        ] } },
+      }, view: { graphs: {} },
+    }).document!
+    const resolve = (type: string) => registry.schemas.get(type)
+    const compiled = compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('c0'), schemaHash: 'h', graphFeatures: ['regions'] })
+    expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+    if (!compiled.ok) return
+    const execution = { ...exec(), artifact: compiled.artifact, automaticValues: [
+      { runtimeNodeId: 'second/source', inputId: 'fps', value: 99, workedOut: false },
+      { runtimeNodeId: 'first/source', inputId: 'fps', value: 24, workedOut: false },
+    ] }
+    const viewed = buildScene({ document: doc, graphId: 'body', resolve, tokens: defaultTokens,
+      occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: false },
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    expect(lastRunAutomaticDiagnostics({ scene: viewed, execution, instancePath: ['first'] })
+      .map((d) => [d.code, d.anchor?.port])).toEqual([
+        ['automatic.lastRunDefault', { node: 'source', port: 'fps' }],
+        ['automatic.lastRunTapDiffers', { node: 'source', port: 'fps' }],
+      ])
+    const frozen = withRecordedAutomaticValues(viewed, execution, ['first'])
+    const row = frozen.nodes.find((node) => node.id === 'source')!.layout.rows
+      .find((row) => row.kind === 'widget' && row.valueKey === 'fps')
+    expect(row).toMatchObject({ automatic: { value: 24, state: 'default' } })
+    expect(lastRunAutomaticDiagnostics({ scene: viewed, execution: { ...execution,
+      automaticValues: execution.automaticValues.slice(0, 1) }, instancePath: ['first'] })).toEqual([])
+    const opened = buildScene({ document: { ...doc, view: { graphs: { root: { nodes: {
+      first: { position: { x: 0, y: 0 }, frame: { open: true } },
+      second: { position: { x: 900, y: 0 }, frame: { open: true } },
+    } } } } }, graphId: 'root', resolve, tokens: defaultTokens,
+    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const firstSource = opened.nodes.find((node) => node.source?.nodeId === 'source' && node.source.instancePath[0] === 'first')!
+    expect(lastRunAutomaticDiagnostics({ scene: opened, execution, instancePath: [] })
+      .filter((d) => d.anchor?.port?.node === firstSource.id).map((d) => d.code))
+      .toEqual(['automatic.lastRunTapDiffers'])
+    expect(withRecordedAutomaticValues(opened, execution, []).nodes.find((node) => node.id === firstSource.id)!.layout.rows
+      .find((row) => row.kind === 'widget' && row.valueKey === 'fps'))
+      .toMatchObject({ automatic: { value: 24, state: 'default' } })
+    const secondSource = opened.nodes.find((node) => node.source?.nodeId === 'source' && node.source.instancePath[0] === 'second')!
+    expect(withRecordedAutomaticValues(opened, execution, []).nodes.find((node) => node.id === secondSource.id)!.layout.rows
+      .find((row) => row.kind === 'widget' && row.valueKey === 'fps'))
+      .toMatchObject({ automatic: { value: 99, state: 'default' } })
+    const round = { ...execution, automaticValues: execution.automaticValues.map((record) => ({
+      ...record, runtimeNodeId: record.runtimeNodeId.replace('/', '[2]/'),
+    })) }
+    expect(lastRunAutomaticDiagnostics({ scene: viewed, execution: round, instancePath: ['first'] })
+      .map((d) => [d.code, d.anchor?.port, d.message])).toEqual([
+        ['automatic.lastRunDefault', { node: 'source', port: 'fps' }, 'The last run could not work out fps and used the default, 24.'],
+        ['automatic.lastRunTapDiffers', { node: 'source', port: 'fps' }, 'The last run used 24 for fps, but Receiver got 12.'],
+      ])
+    expect(withRecordedAutomaticValues(opened, round, []).nodes)
+      .toEqual(withRecordedAutomaticValues(opened, execution, []).nodes)
+  })
+
   it('finds a field promoted to a subgraph node through each boundary it crosses', () => {
     const view = { ...automaticScene({ sub: { fps: 'worked-out', frame_rate: 'worked-out' } }), diagnostics: [] } as unknown as Scene
     const port = (id: string, node: string, inner: string) => ({ kind: 'input', id, binds: { kind: 'port', node, port: inner } })

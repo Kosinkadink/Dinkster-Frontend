@@ -106,7 +106,8 @@ differs, the field carries the warning "The last run used 30 for frame rate,
 but Retime 2 got 24.", listed in Problems. It is one warning for the field,
 naming two nodes ("Retime 2 and Retime 3") or counting more ("3 nodes"), and
 it goes when the user fixes a value or wires the field, or a later run
-replaces the record. Fields on nodes inside a region body are not compared.
+replaces the record. Fields inside a region body use the run's provenance to
+map records and tap comparisons to the inner field of the viewed occurrence.
 
 When the latest run of the open workflow used the default for a field that
 the editor works out now, the field carries the warning "The last run could

@@ -3191,6 +3191,7 @@ function compileImpl(
       const region = regions.get(fn.runtimeId)
       const compiled = prompt[fn.runtimeId]
       if (!compiled) continue
+      toSource[path] = occurrenceKey(fn.occ)
       validationContext.set(path, validationNode(fn))
       if (!region) {
         nodes[nodeId] = {

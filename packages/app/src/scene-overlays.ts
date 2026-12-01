@@ -170,7 +170,6 @@ function eachRecordedAutomaticRow(
   const artifact = execution?.artifact
   if (records.length === 0 || artifact === undefined || instancePath === undefined) return
   const toSource = artifact.provenance.toSource
-  const view = occurrencesForView({ instancePath, runtimeIds: records.map((record) => record.runtimeNodeId), toSource })
   // A field promoted to a subgraph node is recorded on the inner node that
   // ran, under the inner input; the run's own document says which boundary
   // item reaches it, through every subgraph in between.
@@ -189,12 +188,15 @@ function eachRecordedAutomaticRow(
     return inputs.find((item) => item.binds.kind === 'port' && item.binds.node === hop && item.binds.port === port)?.id
   }
   const keyOf = (node: Scene['nodes'][number], record: RecordedAutomatic): string | undefined => {
-    if ((view.own.get(node.id) ?? []).includes(record.runtimeNodeId)) return record.inputId
-    if (!(view.inner.get(node.id) ?? []).includes(record.runtimeNodeId)) return undefined
     const occurrence = documentIdentityOf(record.runtimeNodeId, toSource)?.occurrence
     if (occurrence === undefined) return undefined
-    const hops = [...occurrence.instancePath.slice(instancePath.length + 1), occurrence.node]
-    return boundaryItemOf(defOf(viewedGraph, node.id), hops, record.inputId)
+    const path = node.source?.instancePath ?? instancePath
+    const nodeId = node.source?.nodeId ?? node.id
+    if (!path.every((part, index) => occurrence.instancePath[index] === part)) return undefined
+    if (occurrence.instancePath.length === path.length) return occurrence.node === nodeId ? record.inputId : undefined
+    if (occurrence.instancePath[path.length] !== nodeId) return undefined
+    const hops = [...occurrence.instancePath.slice(path.length + 1), occurrence.node]
+    return boundaryItemOf(defOf(node.source?.graphId ?? viewedGraph, nodeId), hops, record.inputId)
   }
   for (const node of scene.nodes) {
     const recorded = records.flatMap((record) => {
@@ -236,8 +238,17 @@ export function lastRunAutomaticDiagnostics(args: {
   // A node that got the field's value copied in at compile time ran with
   // that value, while the field's own node was worked out again when queued.
   const taps = args.execution?.artifact?.automaticTaps ?? []
-  const differing = (record: RecordedAutomatic) => taps.filter((tap) =>
-    tap.runtimeNodeId === record.runtimeNodeId && tap.inputId === record.inputId && !sameJson(tap.value, record.value))
+  const toSource = args.execution?.artifact?.provenance.toSource
+  const differing = (record: RecordedAutomatic) => {
+    const occurrence = documentIdentityOf(record.runtimeNodeId, toSource)?.occurrence
+    return taps.filter((tap) => {
+      if (tap.inputId !== record.inputId || sameJson(tap.value, record.value)) return false
+      if (tap.runtimeNodeId === record.runtimeNodeId) return true
+      const source = documentIdentityOf(tap.runtimeNodeId, toSource)?.occurrence
+      return occurrence !== undefined && source !== undefined && source.node === occurrence.node &&
+        sameJson(source.instancePath, occurrence.instancePath)
+    })
+  }
   eachRecordedAutomaticRow(args.scene, args.execution, args.instancePath, (record) => differing(record).length > 0, (node, row, record) => {
     // A compile passes one value on for a field, so the nodes that got it
     // share one warning; a group per value keeps any other value apart.

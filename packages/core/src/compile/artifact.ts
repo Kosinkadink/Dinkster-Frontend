@@ -149,11 +149,10 @@ export interface CompileArtifact {
 
 /**
  * An automatic field's value copied into another node, and the node that got
- * it. A field on a node inside a region body is keyed by its occurrence,
- * which is not how the run records it, so it is not compared.
+ * it. Provenance relates a body field's occurrence to its native region path.
  */
 export interface AutomaticTap {
-  /** The runtime node that owns the field, as the run records a node outside region bodies. */
+  /** The flattened runtime occurrence that owns the field. */
   readonly runtimeNodeId: string
   readonly inputId: string
   readonly value: Json
