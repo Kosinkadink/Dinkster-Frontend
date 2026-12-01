@@ -10,6 +10,7 @@ import {
   type JSX,
 } from 'solid-js'
 import {
+  CanvasSideAlternatives,
   CanvasSideLink,
   CanvasSidePart,
   canvasSideLayout,
@@ -479,31 +480,47 @@ export function CanvasColorArriving(props: { arriving: string; used: string }) {
 }
 
 /** What the keyboard does on the picker control it is on, for the side part. */
-export function CanvasColorKeys(props: { control: CanvasColorControl; point: CanvasColorPoint }) {
+export function CanvasColorKeys(props: { control?: CanvasColorControl; point: CanvasColorPoint }) {
   const strings = useProductStrings()
   const percent = (value: number) => Math.round(value * 100)
   return (
-    <Switch>
-      <Match when={props.control === 'square'}>
-        <CanvasColorLine>
-          {strings.fieldSaturationValue.replace('{saturation}', String(percent(props.point.s))).replace('{value}', String(percent(props.point.v)))}
-        </CanvasColorLine>
+    <CanvasSideAlternatives alternatives={[
+      <>
+        <CanvasColorLine>{strings.fieldSaturationValue.replace('{saturation}', '100').replace('{value}', '100')}</CanvasColorLine>
         <CanvasColorLine>{strings.fieldSquareKeys}</CanvasColorLine>
-      </Match>
-      <Match when={props.control === 'hue'}>
-        <CanvasColorLine>{strings.fieldHue.replace('{hue}', String(Math.round(props.point.h)))}</CanvasColorLine>
+      </>,
+      <>
+        <CanvasColorLine>{strings.fieldHue.replace('{hue}', '360')}</CanvasColorLine>
         <CanvasColorLine>{strings.fieldHueKeys}</CanvasColorLine>
-      </Match>
-      <Match when={props.control === 'opacity'}>
-        <CanvasColorLine>{strings.fieldOpacity.replace('{opacity}', String(percent(props.point.a / 255)))}</CanvasColorLine>
+      </>,
+      <>
+        <CanvasColorLine>{strings.fieldOpacity.replace('{opacity}', '100')}</CanvasColorLine>
         <CanvasColorLine>{strings.fieldOpacityKeys}</CanvasColorLine>
-      </Match>
-      <Match when={props.control === 'swatches'}>
-        <CanvasColorLine>
-          {strings.fieldSwatchKeys}
-        </CanvasColorLine>
-      </Match>
-    </Switch>
+      </>,
+      <CanvasColorLine>{strings.fieldSwatchKeys}</CanvasColorLine>,
+    ]}>
+      <Switch>
+        <Match when={props.control === 'square'}>
+          <CanvasColorLine>
+            {strings.fieldSaturationValue.replace('{saturation}', String(percent(props.point.s))).replace('{value}', String(percent(props.point.v)))}
+          </CanvasColorLine>
+          <CanvasColorLine>{strings.fieldSquareKeys}</CanvasColorLine>
+        </Match>
+        <Match when={props.control === 'hue'}>
+          <CanvasColorLine>{strings.fieldHue.replace('{hue}', String(Math.round(props.point.h)))}</CanvasColorLine>
+          <CanvasColorLine>{strings.fieldHueKeys}</CanvasColorLine>
+        </Match>
+        <Match when={props.control === 'opacity'}>
+          <CanvasColorLine>{strings.fieldOpacity.replace('{opacity}', String(percent(props.point.a / 255)))}</CanvasColorLine>
+          <CanvasColorLine>{strings.fieldOpacityKeys}</CanvasColorLine>
+        </Match>
+        <Match when={props.control === 'swatches'}>
+          <CanvasColorLine>
+            {strings.fieldSwatchKeys}
+          </CanvasColorLine>
+        </Match>
+      </Switch>
+    </CanvasSideAlternatives>
   )
 }
 

@@ -256,6 +256,9 @@ export function canvasFieldOutline(
 export interface CanvasSideFact {
   readonly key: string
   readonly value: JSX.Element
+  readonly alternatives?: readonly string[]
+  /** Keep the fact's space while nothing is being inspected. */
+  readonly hidden?: boolean
 }
 
 /** Where an open field's panel, such as a color picker, hangs: under the field or over it. */
@@ -733,9 +736,13 @@ export function CanvasSidePart(props: {
         <dl class="dinkster-canvas-side-facts">
           <For each={props.facts}>
             {(fact) => (
-              <div class="dinkster-canvas-side-fact">
+              <div class="dinkster-canvas-side-fact" data-hidden={fact.hidden === true} aria-hidden={fact.hidden === true ? 'true' : undefined}>
                 <dt>{fact.key}</dt>
-                <dd>{fact.value}</dd>
+                <dd>
+                  <Show when={fact.alternatives} fallback={fact.value}>
+                    {(alternatives) => <CanvasSideAlternatives alternatives={alternatives()}>{fact.value}</CanvasSideAlternatives>}
+                  </Show>
+                </dd>
               </div>
             )}
           </For>
