@@ -519,6 +519,60 @@ describe('region occurrence boundary projection', () => {
 })
 
 describe('region compile lowering', () => {
+  it('lowers Repeat counts, feedback and post-round until without changing ordinary input or output names', () => {
+    for (const [count, until, valid] of [
+      [undefined, false, true], [3, true, true], [0, false, true], [0, true, false],
+      [-1, false, false], [1.5, false, false], ['9007199254740993', false, true],
+    ] as const) {
+      const document = structuredClone(documentWith({ kind: 'repeat', countPort: '$times',
+        statePorts: ['state'], outputRoles: { result: { kind: 'state', statePort: 'state' } },
+        ...(until ? { untilOutput: 'continue' } : {}),
+      }))
+      ;(document.graphs.root!.nodes.n0 as { values: Record<string, Json> }).values = {
+        item: 5, state: 7, other: 11, ...(count === undefined ? {} : { $times: count }),
+      }
+      expect(codes(document)).toEqual([])
+      const schema = documentNodeResolver(document, resolve)('root', document.graphs.root!.nodes.n0!)!
+      expect(schema.body[0]).toMatchObject({ id: '$times', displayName: until ? 'at most' : 'times',
+        type: INTEGER, widget: { widgetType: 'INT', default: 2, options: { min: 0, step: 1 } } })
+      expect(schema.body.find((row) => rowId(row) === 'item')).not.toHaveProperty('displayName', 'Capture')
+      const result = compile({ document, revision: 1, resolve, scope: { kind: 'full' },
+        connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions', 'decimalInt'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(valid)
+      if (!result.ok) continue
+      const entry = result.artifact.dinksterGraph!.nodes.n0!
+      expect(entry).toMatchObject({ region: { kind: 'repeat', countPort: '$times',
+        inputs: { $times: typeof count === 'string' ? { $int: count } : count ?? 2, item: 5, state: 7, other: 11 },
+        outputs: { state: { mode: 'state', source: { node: 'n0', output: 'out_state' } } },
+      } })
+      if ('region' in entry) {
+        expect(entry.region.untilSource).toEqual(until ? { node: 'n0', output: 'out_continue' } : undefined)
+        expect(entry.region.outputs.continue === undefined).toBe(until)
+      }
+    }
+    const wired = structuredClone(documentWith({ kind: 'repeat', countPort: '$times', untilOutput: 'continue' }))
+    ;(wired.graphs.root!.nodes.n0 as { values: Record<string, Json> }).values = { item: 5, state: 7, other: 11 }
+    ;(wired.graphs.root!.nodes as Record<string, unknown>).count = { id: 'count', type: 'Producer', values: {} }
+    ;(wired.graphs.root!.links as Record<string, unknown>).count = {
+      id: 'count', from: { node: 'count', port: 'value' }, to: { node: 'n0', port: '$times' },
+    }
+    const result = compile({ document: wired, revision: 1,
+      resolve: (type) => type === 'Producer' ? { ...producerSchema, body: [{ kind: 'output', id: 'value', type: INTEGER }] } : resolve(type),
+      scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (result.ok) expect(result.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: {
+      countPort: '$times', inputs: { $times: { $link: { node: 'count', output: 'value' } } },
+      untilSource: { node: 'n0', output: 'out_continue' },
+    } })
+
+    const each = compile({ document: documentWith({ kind: 'repeat', elementPorts: ['item'], untilOutput: 'continue' }),
+      revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(each.ok, JSON.stringify(!each.ok && each.diagnostics)).toBe(true)
+    if (each.ok) expect(each.artifact.dinksterGraph!.nodes.n0).toMatchObject({ region: {
+      kind: 'repeat', elementPorts: ['item'], untilSource: { node: 'n0', output: 'out_continue' },
+    } })
+  })
+
   it.each(['active', 'muted', 'bypassed'] as const)('requires executable sinks when the only sink is %s', (mode) => {
     for (const placement of ['direct', 'nested', 'disabled-ancestor'] as const) {
       const nested = placement !== 'direct'

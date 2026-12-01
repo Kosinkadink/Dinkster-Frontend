@@ -151,6 +151,8 @@ function regionFromJson(value: Json | undefined): RegionContract | undefined {
   const region = value as unknown as RegionContract
   return {
     kind: region.kind,
+    ...(region.countPort !== undefined ? { countPort: region.countPort } : {}),
+    ...(region.untilOutput !== undefined ? { untilOutput: region.untilOutput } : {}),
     ...(region.elementPorts !== undefined ? { elementPorts: [...region.elementPorts] } : {}),
     ...(region.statePorts !== undefined ? { statePorts: [...region.statePorts] } : {}),
     ...(region.outputRoles !== undefined ? { outputRoles: structuredClone(region.outputRoles) } : {}),

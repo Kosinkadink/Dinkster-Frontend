@@ -157,7 +157,7 @@ export interface DinksterNodeEntryWire {
   readonly slotVariants?: Readonly<Record<string, string>>
 }
 
-export type DinksterRegionKind = 'map' | 'fold' | 'while'
+export type DinksterRegionKind = 'map' | 'fold' | 'while' | 'repeat'
 export type DinksterRegionBinding = 'zip' | 'cross' | 'broadcast'
 export type DinksterRegionOutputMode = 'gather' | 'compact' | 'state' | 'flatten' | 'last'
 
@@ -169,6 +169,8 @@ export interface DinksterRegionOutputWire {
 
 export interface DinksterRegionWire {
   readonly kind: DinksterRegionKind
+  readonly countPort?: string
+  readonly untilSource?: { readonly node: string; readonly output: string }
   /** Port id -> TypeExpr wire (the same shape the schema wire uses). */
   readonly ports: Readonly<Record<string, Json>>
   /** Ports bound one element per iteration (outer side expects list<T>). Default []. */
@@ -289,7 +291,7 @@ export function typeExprToDinksterWire(t: TypeExpr): Json | undefined {
 // Structural validator
 // ---------------------------------------------------------------------------
 
-const REGION_KINDS: ReadonlySet<string> = new Set(['map', 'fold', 'while'])
+const REGION_KINDS: ReadonlySet<string> = new Set(['map', 'fold', 'while', 'repeat'])
 const OUTPUT_MODES: ReadonlySet<string> = new Set(['gather', 'compact', 'state', 'flatten', 'last'])
 
 export interface DinksterGraphValidationNode {
@@ -599,6 +601,26 @@ function validateRegion(
     shape(`maxIterations must be a positive integer, got ${String(region.maxIterations)}`)
 
   switch (region.kind) {
+    case 'repeat': {
+      if ((region.countPort === undefined) === (elementPorts.length === 0)) shape('repeat requires either a count port or each-item ports')
+      if (region.continueSource !== undefined || region.maxIterations !== undefined) shape('repeat does not take continueSource or maxIterations')
+      if (region.countPort !== undefined) {
+        const port = region.countPort
+        if (!ports.has(port) || elementPorts.includes(port) || statePorts.includes(port)) shape('repeat count must be a declared, independent port', port)
+        try {
+          if (canonicalTypeIdOf(typeExprFromDinksterWire(region.ports[port])) !== 'INT') shape('repeat count must be a whole number', port)
+        } catch { shape('repeat count must be a whole number', port) }
+        const count = region.inputs[port]
+        const decimal = parseDecimalIntegerWire((count ?? null) as Json)
+        const integer = decimal !== undefined ? BigInt(decimal)
+          : typeof count === 'number' && Number.isSafeInteger(count) ? BigInt(count) : undefined
+        if (asDinksterLink(count ?? null) === undefined &&
+            (integer === undefined || integer < (region.untilSource === undefined ? 0n : 1n))) {
+          shape('repeat count must be a nonnegative whole number, or positive with until', port)
+        }
+      }
+      break
+    }
     case 'map':
       if (elementPorts.length === 0) shape('map requires at least one element port')
       if (statePorts.length > 0) shape('map does not take state ports')
@@ -684,6 +706,13 @@ function validateRegion(
   }
 
   if (region.continueSource !== undefined) requireBodySource(region.continueSource, 'continueSource')
+
+  if (region.untilSource !== undefined) {
+    if (region.kind !== 'repeat') shape('untilSource is only available on repeat')
+    requireBodySource(region.untilSource, 'until')
+    const type = bodyOutputType(region, region.untilSource, path, context)
+    if (type !== undefined && canonicalTypeIdOf(type) !== 'BOOLEAN') shape('until must be yes or no')
+  }
 
   // The body is a full nested scope: recurse with this region's ports bound.
   validateScope(region.body, path, ports, context, out)

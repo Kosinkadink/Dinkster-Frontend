@@ -324,7 +324,7 @@ export interface SceneNode {
   /** '#<defId>' instance nodes get the subgraph badge. */
   readonly isSubgraph: boolean
   /** Presentation-only projection of an occurrence-local repetition contract. */
-  readonly regionKind?: 'map' | 'fold' | 'while'
+  readonly regionKind?: 'map' | 'fold' | 'while' | 'repeat'
   /** Set when the document resolver has no schema for the node type. */
   readonly unrecognized?: true
   /** Set when the node's schema could not be resolved (rendered as an error shell). */

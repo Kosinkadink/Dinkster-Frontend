@@ -1712,6 +1712,7 @@ function compileImpl(
           const occ: Occurrence = { instancePath: path, node: node.id }
           const runtimeId = occurrenceKey(occ)
           const elab = elabAt(ctx, node, schema)
+          const count = elab.inputs.find((input) => input.spec.id === node.region?.countPort)
           flat.set(runtimeId, {
             runtimeId,
             occ,
@@ -1719,7 +1720,7 @@ function compileImpl(
             node,
             elab,
             linkedInputs: new Set(),
-            inputs: {},
+            inputs: count === undefined ? {} : { [count.spec.id]: count.spec.widget!.default as Json },
           })
           regions.set(runtimeId, {
             runtimeId,
@@ -3206,6 +3207,7 @@ function compileImpl(
       const child = graphOf(region.childId)!
       const boundarySchema = deriveBoundarySchema(child, resolve, undefined, (inner) => resolveNode(child.id, inner)).schema
       const ports: Record<string, Json> = {}
+      if (contract.countPort !== undefined) ports[contract.countPort] = { kind: 'concrete', types: ['INT'] }
       for (const item of boundarySchema?.body ?? []) {
         if (item.kind !== 'input') continue
         const incoming = nativeInputType(fn, item.id)
@@ -3219,7 +3221,7 @@ function compileImpl(
       }
       const outputs: Record<string, DinksterRegionOutputWire> = {}
       for (const item of boundaryItems(child.boundary, 'outputs')) {
-        if (item.id === contract.continueOutput) continue
+        if (item.id === contract.continueOutput || item.id === contract.untilOutput) continue
         const source = sourceForBoundaryOutput(region, item.id)
         if (!source) continue
         const role = contract.outputRoles?.[item.id]
@@ -3234,10 +3236,15 @@ function compileImpl(
       const continueSource = contract.continueOutput === undefined
         ? undefined
         : sourceForBoundaryOutput(region, contract.continueOutput)
+      const untilSource = contract.untilOutput === undefined
+        ? undefined
+        : sourceForBoundaryOutput(region, contract.untilOutput)
       nodes[nodeId] = {
         region: {
           kind: contract.kind,
           ports,
+          ...(contract.countPort !== undefined ? { countPort: contract.countPort } : {}),
+          ...(untilSource !== undefined ? { untilSource } : {}),
           ...(contract.elementPorts !== undefined ? { elementPorts: contract.elementPorts } : {}),
           ...(contract.statePorts !== undefined ? { statePorts: contract.statePorts } : {}),
           ...(contract.binding !== undefined ? { binding: contract.binding } : {}),
