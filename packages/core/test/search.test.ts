@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { nodeSearchFields, rankSearch, scoreMatch, type SearchField } from '../src/search.js'
+import { createNodeSearch } from '../src/node-search.js'
 
 const f = (text: string, weight = 1): SearchField => ({ text, weight })
 
@@ -129,6 +130,30 @@ describe('rankSearch', () => {
 })
 
 describe('node search terms', () => {
+  it('finds mistyped and reordered node names without losing exact priority or eligibility', () => {
+    const nodes = [
+      { displayName: 'Load Image (Mask)', type: 'mask', category: 'image' },
+      { displayName: 'Load Image', type: 'image', category: 'image' },
+      { displayName: 'KSampler', type: 'sampler', category: 'sampling' },
+      { displayName: 'VAE Decode', type: 'decode', category: 'latent' },
+      { displayName: 'Upscale Image', type: 'upscale', category: 'image' },
+      { displayName: 'Unrelated', type: 'other', category: 'other', searchTerms: ['load image'] },
+    ]
+    const search = createNodeSearch(nodes, nodeSearchFields, (node) => node.displayName)
+    for (const query of ['load iamge', 'load imge', 'load immage', 'load imafe', 'image load', 'lo im', 'load image']) {
+      expect(search(query).slice(0, 2).map((node) => node.type), query).toEqual(['image', 'mask'])
+    }
+    expect(search('ksmapler')[0]?.type).toBe('sampler')
+    expect(search('vae dec')[0]?.type).toBe('decode')
+    expect(search('upscal')[0]?.type).toBe('upscale')
+    expect(search('kslr')).toEqual([])
+    expect(search('load banana')).toEqual([])
+    expect(search('load-image')).toEqual([])
+    expect(search('(').map((node) => node.type)).toEqual(['mask'])
+    expect(search('load image', { filter: (node) => node.type !== 'image', limit: 1 })).toEqual([nodes[0]])
+    expect(search('')).toEqual(nodes)
+  })
+
   it('finds a node by a search term but ranks an exact display name above it', () => {
     const nodes = [
       { displayName: 'CheckpointLoaderSimple', type: 'test.direct', category: 'test' },

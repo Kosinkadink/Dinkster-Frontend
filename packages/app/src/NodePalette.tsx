@@ -12,7 +12,7 @@ import {
 import {
   autoConnectTarget, cardinalityOf, containsRecord, hasKnownLinkDropAnchorType, hintsMatchLinkDrop,
   hintsMatchPortFilters, isDeprecated, parseSearchFilters,
-  rankSearch, schemaInputTypes, schemaMatchesLinkDrop,
+  createNodeSearch, schemaInputTypes, schemaMatchesLinkDrop,
   schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeIdOwner, typeListOwners,
   type Json, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
 } from '@dinkster/core'
@@ -169,6 +169,9 @@ export function NodePalette(props: {
   ]
   const [requirements, setRequirements] = createSignal<readonly { direction: 'takes' | 'gives'; type: string }[]>(initialRequirements())
   const entries = createMemo(() => props.entries())
+  const search = createMemo(() => createNodeSearch(entries(), (entry) => [
+    ...entry.fields, ...(entry.pack === undefined ? [] : [{ text: entry.pack, weight: 1 }]),
+  ], (entry) => entry.name))
   const duplicates = createMemo(() => duplicatePaletteNames(entries()))
   createEffect(on(() => props.anchor, (anchor, previous) => {
     if (previous?.linkDrop !== undefined && anchor.linkDrop === undefined &&
@@ -212,7 +215,10 @@ export function NodePalette(props: {
       return ((filters.inputs?.length ?? 0) + selected.inputs.length === 0 || entry.acceptsAnyType === true) &&
         ((filters.outputs?.length ?? 0) + selected.outputs.length === 0 || entry.givesAnyType === true)
     })
-    if (filters.text !== '') return rankSearch(filters.text, pool, (entry) => entry.fields, { limit: 200, nameOf: (entry) => entry.name })
+    if (filters.text !== '') {
+      const eligible = new Set(pool)
+      return search()(filters.text, { limit: 200, filter: (entry) => eligible.has(entry) })
+    }
     const recent = recentFirst(pool, (entry) => entry.type, props.recentTypes(), entries().length)
     const suggested = props.anchor.linkDrop === undefined ? undefined : props.anchor.suggestedNode?.type
     return suggested === undefined ? recent : [

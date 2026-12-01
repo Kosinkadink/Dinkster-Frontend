@@ -84,6 +84,7 @@ export function UniversalSearch(props: { app: AppState }) {
       return { ...(tab ? { activeTab: { id: tab.id, title: tab.title } } : {}), selection: { nodes: props.app.canvasBridge.get()?.selectedNodes() ?? [] } }
     },
     boost: (provider, item) => {
+      if (provider.id === 'core.nodes' && typed()) return 0
       const index = searchRecents(props.app.settings).indexOf(`${provider.id}:${item.id}`)
       return index < 0 ? 0 : Math.max(0.005, 0.05 - index * 0.005)
     },
