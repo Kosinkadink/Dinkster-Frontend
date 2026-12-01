@@ -1,4 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Component } from 'solid-js'
+import List from 'lucide-solid/icons/list'
+import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import { assetMultiSelect, isAssetWidgetInput, type CollectionEntry, type WidgetSpec, type TypeExpr } from '@dinkster/core'
 import { CanvasRowField, CanvasRowPopup, ProductButton, ProductSegmented, type CanvasBox } from '@dinkster/ui'
 import { Folder, Upload } from 'lucide-solid'
@@ -129,7 +131,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
                 </Show>
                 <span class="asset-scope">{message('assets.order.newest')}</span>
                 <ProductSegmented label={message('assets.view.label')} value={mode()} onChange={(value) => setMode(value as 'list' | 'grid')}
-                  options={[{ value: 'list', label: message('assets.view.names') }, { value: 'grid', label: message('assets.view.pictures') }]} />
+                  options={[{ value: 'list', label: message('assets.view.list'), icon: List }, { value: 'grid', label: message('assets.view.grid'), icon: Grid2X2 }]} />
               </div>}
               entryContent={(entry) => <AssetEntryContent entry={entry()} />}
               initialSelection={matchesStoredAsset}

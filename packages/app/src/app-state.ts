@@ -11449,8 +11449,9 @@ export class AppState {
     return this.boards.placeMedia(entry.id, {
       project: activeProjectId(), baseUrl: backend.baseUrl,
       run: { job, card: origin['card'], places: this.boardResultPlaces(entry, execution),
-        ...(workspaceRecord(origin['values']) ? { values: origin['values'] as JsonObject } : {}),
-        ...(workspaceRecord(origin['names']) ? { names: origin['names'] as Record<string, string> } : {}),
+        ...(workspaceRecord(origin['values']) ? { values: origin['values'] as Record<string, Json> } : {}),
+        ...(workspaceRecord(origin['names']) && Object.values(origin['names']).every((name) => typeof name === 'string')
+          ? { names: origin['names'] as Record<string, string> } : {}),
       },
       assets,
     }, point)
@@ -11530,7 +11531,7 @@ export class AppState {
       this.boardCardSubmissions.set(new Map([...this.boardCardSubmissions.get(), [key, { controller, entry, places }]]))
       document = { ...document, ext: { ...document.ext, 'dinkster.boardCard': {
         board: entry.id, card: cardId, source: card.source, places: places.map((place) => ({ ...place })),
-        ...boardTakeValues(source, registry.resolve),
+        ...boardTakeValues(document, resolve),
       } } }
       const choices = new Map((result.artifact.choices ?? []).map((choice) => [JSON.stringify([choice.graph, choice.selector]), choice.candidate]))
       const recompile = () => compile({ ...input, document, candidateOverride: ({ graph, selector, candidates }) => {
@@ -11555,7 +11556,10 @@ export class AppState {
         const captured = await capture
         if (!current()) return undefined
         if (captured !== document) {
-          document = captured
+          document = { ...captured, ext: { ...captured.ext, 'dinkster.boardCard': {
+            board: entry.id, card: cardId, source: card.source, places: places.map((place) => ({ ...place })),
+            ...boardTakeValues(captured, resolve),
+          } } }
           result = recompile()
           if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
         }

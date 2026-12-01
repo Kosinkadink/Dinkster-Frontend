@@ -93,9 +93,10 @@ export type BoardItem = (BoardMediaItem | BoardNoteItem | BoardSectionItem | Boa
   readonly sectionId?: string
 }
 
-export interface BoardTake {
+export type BoardTake = {
   readonly card: string
   readonly items: readonly string[]
+  /** Resolved exposed values at submission, shared by every result of this run. */
   readonly values?: JsonObject
   readonly names?: Readonly<Record<string, string>>
 }
@@ -322,7 +323,7 @@ export function loadBoard(input: unknown): BoardLoadResult {
       if (!text(job, 2048) || job.length === 0 || !isObject(run) ||
         Object.keys(run).some((key) => !['card', 'items', 'values', 'names'].includes(key)) ||
         (run['values'] !== undefined && !isObject(run['values'])) ||
-        (run['names'] !== undefined && (!isObject(run['names']) || !Object.values(run['names']).every((value) => typeof value === 'string'))) ||
+        (run['names'] !== undefined && (!isObject(run['names']) || !Object.values(run['names']).every((name) => typeof name === 'string'))) ||
         typeof run['card'] !== 'string' || !ITEM_ID.test(run['card']) ||
         !Array.isArray(run['items']) || run['items'].length > BOARD_MAX_ITEMS ||
         new Set(run['items']).size !== run['items'].length ||

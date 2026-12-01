@@ -24,11 +24,14 @@ import Square from 'lucide-solid/icons/square'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Type from 'lucide-solid/icons/type'
 import Undo2 from 'lucide-solid/icons/undo-2'
+import CopyCheck from 'lucide-solid/icons/copy-check'
+import Columns2 from 'lucide-solid/icons/columns-2'
 import Workflow from 'lucide-solid/icons/workflow'
 import {
   BOARD_MIN_SIDE,
   boardDropSection,
   boardPaintOrder,
+  semanticDesignTokens,
   sectionMembers,
   type BoardAsset,
   type BoardCardItem,
@@ -37,6 +40,7 @@ import {
   type BoardRect,
   type BoardSession,
 } from '@dinkster/core'
+import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import {
   clampScale,
   touchNavViewport,
@@ -260,6 +264,8 @@ export function ProductBoardCard(props: {
 
 /** Working actions below one selected result; both menu entrances share one list. */
 export function ProductBoardResultBar(props: {
+  readonly differences?: readonly { readonly name: string; readonly value: string }[] | undefined
+  readonly onUseValues?: (() => void) | undefined
   readonly continuation?: {
     readonly kind: BoardMediaItem['kind']
     readonly recent: readonly ProductMenuItem[]
@@ -270,8 +276,17 @@ export function ProductBoardResultBar(props: {
   readonly onRemove: () => void
   readonly actionsRef?: ((open: () => void) => void) | undefined
 }) {
-  return <div class="dinkster-board-result-bar" onPointerDown={(event) => event.stopPropagation()}
+  return <div class="dinkster-board-take" onPointerDown={(event) => event.stopPropagation()}
     onKeyDown={(event) => event.stopPropagation()}>
+    <Show when={props.differences?.length}>
+      <dl class="dinkster-board-take-values"><For each={props.differences}>{(field) => <div>
+        <dt>{field.name.toLowerCase()}</dt><dd data-tooltip-label={field.value} data-tooltip-visible-label>{field.value}</dd>
+      </div>}</For></dl>
+    </Show>
+    <div class="dinkster-board-result-bar">
+    <Show when={props.onUseValues}>{(use) => <ProductButton intent="add" onClick={use()}>
+      <ProductIcon icon={CopyCheck} />Use these values
+    </ProductButton>}</Show>
     <Show when={props.continuation}>{(continuation) => <>
       <ProductMenu label="Continue with" icon={ArrowRight} fill="quiet"
         heading={`Workflows that take a ${continuation().kind}`}
@@ -283,11 +298,13 @@ export function ProductBoardResultBar(props: {
         ]} />
       <span class="dinkster-board-result-divider" role="separator" />
     </>}</Show>
-    <Show when={props.onOpenWorkflow}>{(open) => <ProductButton fill="quiet"
-      onClick={open()}><ProductIcon icon={Workflow} />Open workflow</ProductButton>}</Show>
     <ProductMenu label="Result actions" icon={Ellipsis} iconOnly fill="quiet"
       ref={(control) => props.actionsRef?.(control.open)}
-      items={[{ label: 'Remove from board', icon: Trash2, onSelect: props.onRemove }]} />
+      items={[
+        ...(props.onOpenWorkflow ? [{ label: 'Open workflow', icon: Workflow, onSelect: props.onOpenWorkflow }] : []),
+        { label: 'Remove from board', icon: Trash2, onSelect: props.onRemove },
+      ]} />
+    </div>
   </div>
 }
 
@@ -340,6 +357,7 @@ export interface ProductBoardProps {
     remove: () => void,
     actionsRef: (open: () => void) => void,
   ) => JSX.Element
+  readonly onCompare?: ((items: readonly BoardMediaItem[]) => void) | undefined
   /** Absent when the source kind is unavailable; cancellation resolves without an id. */
   readonly onAddCard?: {
     readonly workflow?: (point: {
@@ -653,6 +671,16 @@ export function ProductBoard(props: ProductBoardProps) {
   useFieldFocus()
   const [document, setDocument] = createSignal(props.store.doc)
   const [selected, setSelected] = createSignal<string>()
+  const [secondSelected, setSecondSelected] = createSignal<string>()
+  const select = (id: string | undefined) => {
+    setSelected(id)
+    setSecondSelected(undefined)
+  }
+  const compared = createMemo(() => {
+    const first = document().items[selected() ?? '']
+    const second = document().items[secondSelected() ?? '']
+    return first?.kind === 'picture' && second?.kind === 'picture' ? [first, second] : undefined
+  })
   const [wire, setWire] = createSignal<{ item: BoardMediaItem; x: number; y: number }>()
   const [inputPositions, setInputPositions] = createSignal<ReadonlyMap<string, { offset: number; value: () => unknown }>>(new Map())
   const [editingSection, setEditingSection] = createSignal<string>()
@@ -832,7 +860,14 @@ export function ProductBoard(props: ProductBoardProps) {
     resize?: BoardCorner,
   ) => {
     if (event.button !== 0) return
-    setSelected(item.id)
+    if (event.shiftKey && props.onCompare && item.kind === 'picture' &&
+      document().items[selected() ?? '']?.kind === 'picture' && selected() !== item.id) {
+      setSecondSelected(secondSelected() === item.id ? undefined : item.id)
+      event.stopPropagation()
+      event.preventDefault()
+      return
+    }
+    select(item.id)
     if (
       (event.target as Element).closest(
         'input, textarea, button, select, [role="menu"]',
@@ -881,7 +916,7 @@ export function ProductBoard(props: ProductBoardProps) {
     )
       return
     surface.focus({ preventScroll: true })
-    setSelected(undefined)
+    select(undefined)
     setEditingNote(undefined)
     if (tool() !== 'select' && event.button === 0) {
       event.preventDefault()
@@ -1127,7 +1162,7 @@ export function ProductBoard(props: ProductBoardProps) {
             return
           }
           setEditingSection(undefined)
-          setSelected(undefined)
+          select(undefined)
           setTool('select')
           surface.focus({ preventScroll: true })
           return
@@ -1233,7 +1268,7 @@ export function ProductBoard(props: ProductBoardProps) {
                     class="dinkster-board-item"
                     data-board-item={id}
                     data-kind={item().kind}
-                    data-selected={selected() === id}
+                    data-selected={selected() === id || secondSelected() === id}
                     data-drop-target={
                       preview()?.moving &&
                       document().items[preview()!.id] !== undefined &&
@@ -1434,20 +1469,52 @@ export function ProductBoard(props: ProductBoardProps) {
                         </div>
                       )}
                     </Show>
-                    <Show when={selected() === id}>
-                      <Show when={((item) => 'asset' in item && item)(item())}>
+                    <Show when={selected() === id || secondSelected() === id}>
+                      <Show when={selected() === id && ((item) => 'asset' in item && item)(item())}>
                         {(media) => (
-                          <div class="dinkster-board-result-caption">
-                            <div class="dinkster-board-caption">
-                              {media().asset.name}
+                          <div class="dinkster-board-result-caption"
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onKeyDown={(event) => event.stopPropagation()}
+                            ref={(caption) => {
+                              const place = () => {
+                                const scale = camera().scale
+                                const bounds = surface.getBoundingClientRect()
+                                const anchor = element.getBoundingClientRect()
+                                const placement = placeFloatingSurface({
+                                  surface: { width: caption.offsetWidth * scale, height: caption.offsetHeight * scale },
+                                  anchor, bounds, direction: 'inline',
+                                  margin: semanticDesignTokens.space[8], gap: semanticDesignTokens.space[16] * scale,
+                                })
+                                caption.style.left = `${(placement.left - anchor.left) / scale}px`
+                                caption.style.top = `${(placement.top - anchor.top) / scale}px`
+                              }
+                              createEffect(() => { camera(); item(); queueMicrotask(place) })
+                              const resize = new ResizeObserver(place)
+                              onMount(() => { resize.observe(caption); resize.observe(surface); place() })
+                              onCleanup(() => resize.disconnect())
+                            }}>
+                            <Show when={!compared()}><div class="dinkster-board-caption">
+                              <span class="dinkster-board-caption-name" data-tooltip-label={media().asset.name} data-tooltip-visible-label>{media().asset.name}</span>
                               <Show when={facts()}>
                                 {(value) => <span>{value()}</span>}
                               </Show>
-                            </div>
-                            {props.result?.(media, setSelected, () => {
+                            </div></Show>
+                            <Show when={!compared()} fallback={<div class="dinkster-board-take"><div class="dinkster-board-result-bar">
+                              <ProductButton intent="add" onClick={() => props.onCompare?.(compared()!)}>
+                                <ProductIcon icon={Columns2} />Compare
+                              </ProductButton>
+                              <span class="dinkster-board-result-divider" role="separator" />
+                              <ProductMenu label="Selected results actions" icon={Ellipsis} iconOnly fill="quiet"
+                                items={[{ label: 'Remove from board', icon: Trash2, onSelect: () => {
+                                  props.store.dispatch({ command: 'board.item.remove', params: { ids: compared()!.map((item) => item.id) } })
+                                  select(undefined)
+                                } }]} />
+                            </div></div>}>
+                            {props.result?.(media, select, () => {
                               props.store.dispatch({ command: 'board.item.remove', params: { ids: [id] } })
-                              setSelected(undefined)
+                              select(undefined)
                             }, (open) => { openActions = open })}
+                            </Show>
                           </div>
                         )}
                       </Show>

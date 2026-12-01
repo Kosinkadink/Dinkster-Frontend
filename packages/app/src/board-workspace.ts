@@ -1,6 +1,6 @@
 import {
-  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, elabInputsOf, elaborateInterface, emptyBoard, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
-  type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
+  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, effectiveWidgetDefault, elabInputsOf, elaborateInterface, emptyBoard, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
+  type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type BoardTake, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
 } from '@dinkster/core'
 import type { AssetUploadDestination, DinksterConnection, LibraryRecord } from '@dinkster/client'
 import type { CollabTransport } from './collab.js'
@@ -36,25 +36,6 @@ export interface BoardEntry {
     readonly session: SharedBoardSession
     readonly presence: PresenceChannel
   }
-}
-
-/** Resolved exposed values are shared by stored takes and changed-card detection. */
-export function boardTakeValues(document: WorkflowDocument, resolve: (type: string) => NodeSchema | undefined) {
-  const values: Record<string, Json> = {}
-  const names: Record<string, string> = {}
-  for (const row of buildParamRows(document, documentResolver(document, resolve))) {
-    if (row.kind !== 'live' || row.value === undefined) continue
-    const key = exposedKey(row.entry)
-    values[key] = row.value
-    names[key] = row.label
-    for (const [valueKey, input] of cardEditorWrites(row, document, resolve)) {
-      const value = row.node.values[valueKey]
-      if (value === undefined) continue
-      values[exposedKey(input)] = value
-      names[exposedKey(input)] = valueKey
-    }
-  }
-  return { values, names }
 }
 
 /** Compatibility follows the exposed face, not node names or hidden inputs. */
@@ -114,6 +95,36 @@ export function cardEditorWrites(row: Extract<ParamRow, { kind: 'live' }>, docum
     if (!writes.has(valueKey)) writes.set(valueKey, { ...row.entry, inputId: input.spec.id })
   }
   return writes
+}
+
+/** Capture the same resolved face the card displays, including editor companion inputs. */
+export function boardTakeValues(document: WorkflowDocument, resolve: (type: string) => NodeSchema | undefined) {
+  const values: Record<string, Json> = {}
+  const names: Record<string, string> = {}
+  for (const row of buildParamRows(document, documentResolver(document, resolve))) {
+    if (row.kind !== 'live') continue
+    if (!row.editor && row.value !== undefined) {
+      const key = exposedKey(row.entry)
+      values[key] = row.value
+      names[key] = row.label
+    }
+    const writes = cardEditorWrites(row, document, resolve)
+    if (!writes.size) continue
+    const schema = documentResolver(document, resolve)(row.node.type)
+    const graph = document.graphs[row.entry.graphId]!
+    const inputs = schema ? elabInputsOf(elaborateInterface(schema, row.node, buildGraphConnectivity(graph)(row.node.id))) : []
+    for (const [valueKey, entry] of writes) {
+      const input = inputs.find((input) => valueKeyOf(input) === valueKey)
+      const stored = row.node.values[valueKey]
+      const value = stored !== undefined ? stored : input?.automatic?.value ??
+        (input?.spec.widget ? effectiveWidgetDefault(input.spec.widget) : undefined)
+      if (value === undefined) continue
+      const key = exposedKey(entry)
+      values[key] = value
+      names[key] ??= entry.inputId === row.entry.inputId ? row.label : entry.inputId
+    }
+  }
+  return { values, names }
 }
 
 /** Apply exposed overrides and private advancing controls without changing source bytes. */
@@ -679,8 +690,7 @@ export class BoardWorkspace {
     readonly project: string
     readonly baseUrl: string
     readonly assets: readonly BoardAsset[]
-    readonly run?: { readonly job: string; readonly card: string; readonly places?: readonly BoardRect[];
-      readonly values?: Readonly<Record<string, Json>>; readonly names?: Readonly<Record<string, string>> }
+    readonly run?: Omit<BoardTake, 'items'> & { readonly job: string; readonly places?: readonly BoardRect[] }
   }, point: { readonly x: number; readonly y: number }): Promise<readonly string[]> {
     const entry = this.mediaEntry(id)
     if (source.project !== this.options.project || source.baseUrl !== entry.baseUrl)
@@ -871,8 +881,7 @@ export class BoardWorkspace {
     return items
   }
 
-  private commitMedia(entry: BoardEntry, items: readonly BoardItemInput[], run?: { readonly job: string; readonly card: string;
-    readonly values?: Readonly<Record<string, Json>>; readonly names?: Readonly<Record<string, string>> }): readonly string[] {
+  private commitMedia(entry: BoardEntry, items: readonly BoardItemInput[], run?: Omit<BoardTake, 'items'> & { readonly job: string }): readonly string[] {
     const result = entry.session.dispatch(run === undefined
       ? { command: 'board.item.add', params: { items } }
       : { command: 'board.run.add', params: { ...run, items } })

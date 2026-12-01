@@ -120,10 +120,9 @@ export function planBoardCommand(
       if (!addition.ok) return addition
       const forward: PatchOp[] = [...addition.forward]
       if (board.runs === undefined) forward.push({ op: 'add', path: ['runs'], value: {} })
-      forward.push({ op: 'add', path: ['runs', job], value: { card, items: [...addition.created],
-        ...(values === undefined ? {} : { values: owned(values) }),
-        ...(names === undefined ? {} : { names: owned(names) }),
-      } })
+      forward.push({ op: 'add', path: ['runs', job], value: owned({ card, items: [...addition.created],
+        ...(values === undefined ? {} : { values }), ...(names === undefined ? {} : { names }),
+      }) })
       return { ok: true, forward, created: addition.created }
     }
     case 'board.item.add': {
