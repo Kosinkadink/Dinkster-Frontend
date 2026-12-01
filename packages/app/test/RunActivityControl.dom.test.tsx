@@ -140,26 +140,6 @@ describe('ChosenRun', () => {
     view.unmount()
   })
 
-  it('offers Inspect run only when the owner has an inspection, and no Delete record without a delete', async () => {
-    const [inspectOpen, setInspectOpen] = createSignal(false)
-    const root = document.createElement('div')
-    document.body.append(root)
-    const unmount = render(() => (
-      <ChosenRun name="Long run" facts={[]} detailsOpen={false} onDetails={() => {}}
-        inspectOpen={inspectOpen()} onInspect={setInspectOpen} onCopyDetails={() => {}} />
-    ), root)
-    const items = () => [...document.querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent?.trim())
-    root.querySelector<HTMLButtonElement>('button[aria-label="More for Long run"]')!.click()
-    await settle()
-    expect(items()).toEqual(['Details', 'Inspect run', 'Copy details'])
-    menuItem('Inspect run').click()
-    expect(inspectOpen()).toBe(true)
-    root.querySelector<HTMLButtonElement>('button[aria-label="More for Long run"]')!.click()
-    await settle()
-    expect(items()).toContain('Hide inspection')
-    unmount()
-  })
-
   it('says why an interrupted run stopped and offers Run again', () => {
     const runAgain = vi.fn()
     const view = mount({ reason: 'The engine stopped while this was running.', runAgain })

@@ -25,7 +25,7 @@ import {
 import { controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
-import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows } from './layout.js'
+import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   boundarySceneId,
@@ -977,7 +977,7 @@ export function sceneVisualBounds(
 }
 
 /** Core's sparse world-anchored grid uses the same layer door as packs. */
-export function canvasGridLayer(tokens: DesignTokens): CanvasLayerContribution {
+export function canvasGridLayer(tokens: DesignTokens, paint: Readonly<{ spacing: number; minScreenSpacing: number; dotRadius: number }> = canvasPaintTokens.grid): CanvasLayerContribution {
   let pattern: CanvasPattern | null | undefined
   let patternSpacing = 0
   let patternPixels = 0
@@ -988,7 +988,6 @@ export function canvasGridLayer(tokens: DesignTokens): CanvasLayerContribution {
     order: -1000,
     draw: ({ context, viewport, colors }) => {
       const gridDot = colors?.gridDot ?? tokens.colors.gridDot
-      const paint = canvasPaintTokens.grid
       let spacing: number = paint.spacing
       while (spacing * viewport.scale < paint.minScreenSpacing) spacing *= 2
       const pixels = Math.max(1, Math.ceil(spacing * viewport.scale * (globalThis.devicePixelRatio ?? 1)))
@@ -1068,6 +1067,7 @@ export class CanvasRenderer {
   private graphTileTransform = ''
   private graphTileSurface: OffscreenCanvas | undefined
   private canvasLayers: readonly CanvasLayerContribution[] = []
+  private readonly frameGrid: CanvasLayerContribution
   private canvasLayerNodes: readonly CanvasLayerNode[] = []
   private canvasLayerError: (id: string, error: unknown) => void = () => {}
   private readonly failedCanvasLayers = new Set<string>()
@@ -1078,6 +1078,7 @@ export class CanvasRenderer {
     private readonly paintWidget: WidgetPainter = defaultWidgetPainter,
   ) {
     this.fixedDetailMinScale = tokens.detailMinScale
+    this.frameGrid = canvasGridLayer(tokens, canvasPaintTokens.frameGrid)
     this.loop = this.loop.bind(this)
     this.scheduleFrame()
   }
@@ -2469,7 +2470,7 @@ export class CanvasRenderer {
     this.connectedInputPins = new Set(
       [
         ...this.scene.links
-          .filter((link) => link.to.kind === 'port')
+          .filter((link) => link.drivesValue !== false && link.to.kind === 'port')
           .map((link) => {
           const to = link.to as Extract<SceneLinkEnd, { kind: 'port' }>
           return `${to.node}\u0000${to.port}`
@@ -2513,7 +2514,7 @@ export class CanvasRenderer {
     // binding IS a connection.
     this.valueDrivenInputPins = new Set(
       this.scene.links
-        .filter((link) => link.boundary !== true && link.to.kind === 'port')
+        .filter((link) => link.drivesValue !== false && link.boundary !== true && link.to.kind === 'port')
         .map((link) => {
           const to = link.to as Extract<SceneLinkEnd, { kind: 'port' }>
           return `${to.node}\u0000${to.port}`
@@ -2536,7 +2537,7 @@ export class CanvasRenderer {
     }
     // Inner inputs each sent value reaches, directly or through reroutes.
     const viaReroute = new Set<string>()
-    let pending = this.scene.links.flatMap((link) => link.from.kind === 'boundary' && link.from.side === 'inputs'
+    let pending = this.scene.links.flatMap((link) => link.drivesValue !== false && link.from.kind === 'boundary' && link.from.side === 'inputs'
       ? [{ from: link.from, to: link.to, fields: link.boundaryFields }] : [])
     while (pending.length > 0) {
       const next: typeof pending = []
@@ -3211,11 +3212,17 @@ export class CanvasRenderer {
       for (const pin of node.layout.pins) {
         const x = node.x + o.dx + (pin.direction === 'in' ? 0 : node.layout.width)
         const y = node.y + o.dy + pin.y
-        paintTypedPin(ctx, t, pin.type, x, y, scale, true, pin.direction, t.pinRadius)
+        ctx.beginPath()
+        ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
+        ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
+        ctx.fill()
+        ctx.strokeStyle = pinColorOf(t, pin.type)
+        ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
+        ctx.stroke()
         if (!contentDetail || pin.label === undefined) continue
         ctx.fillStyle = t.colors.label
         ctx.textAlign = pin.direction === 'in' ? 'left' : 'right'
-        ctx.fillText(pin.label, x + (pin.direction === 'in' ? t.padX : -t.padX), y)
+        ctx.fillText(pin.label, x + (pin.direction === 'in' ? t.padX : -t.padX), y - t.fontSize)
       }
       ctx.restore()
     }
@@ -4076,6 +4083,15 @@ export class CanvasRenderer {
         ? tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
         : nodeColor === undefined ? t.colors.nodeBody : tintHex(t.colors.nodeBody, nodeColor, canvasPaintTokens.node.identityBodyTint)
     ctx.fill()
+    if (node.frame !== undefined) {
+      ctx.save()
+      ctx.clip()
+      ctx.translate(node.x, node.y + l.headerHeight)
+      this.frameGrid.draw({ context: ctx, colors: t.colors, nodes: [], viewport: {
+        x: 0, y: 0, width: l.width, height: l.height - l.headerHeight, scale,
+      } })
+      ctx.restore()
+    }
     // Header.
     ctx.beginPath()
     ctx.roundRect(node.x, node.y, l.width, l.headerHeight, [t.cornerRadius, t.cornerRadius, 0, 0])
@@ -4579,8 +4595,12 @@ export class CanvasRenderer {
           ctx.textAlign = 'left'
           const unit = row.lookup === undefined ? row.height : row.height / noteLookupRows(row.lookup)
           ctx.fillText(fitText(ctx, row.text.replace(/[\r\n]+/g, ' '), Math.max(0, room)), textX, rowY + unit / 2)
-          if (row.lookup !== undefined) this.paintNoteLookup(ctx, row.lookup, textX, rowY + unit, unit, room,
-            this.overlay.hoveredButton?.nodeId === node.id && this.overlay.hoveredButton.key === `lookup:${row.noteId}`)
+          if (row.lookup !== undefined) {
+            const retry = noteLookupRetryRect(row, l.width)
+            this.paintNoteLookup(ctx, row.lookup, textX, rowY + unit, unit, room,
+              this.overlay.hoveredButton?.nodeId === node.id && this.overlay.hoveredButton.key === `lookup:${row.noteId}`,
+              retry === undefined ? undefined : { x: node.x + retry.x, y: node.y + retry.y + retry.height / 2 })
+          }
         } else if (row.kind === 'button') {
           {
             const paint = this.buttonPaint[sceneNode.id]?.[row.buttonId]
@@ -5550,11 +5570,10 @@ export class CanvasRenderer {
    * edge and `rowY` the space's top, in world coordinates.
    */
   /**
-   * A lookup note's state line, one row under its text: the shared spinner
-   * while loading (drawn still) or an info mark, and its words, dimmed; then
-   * Try again on the row below when the call can be asked again.
+   * A lookup note's state line and its retry action. Stale answers warn at
+   * full strength; other informational states keep their quiet appearance.
    */
-  private paintNoteLookup(ctx: CanvasRenderingContext2D, line: NoteLookupLine, x: number, top: number, unit: number, room: number, hovered: boolean): void {
+  private paintNoteLookup(ctx: CanvasRenderingContext2D, line: NoteLookupLine, x: number, top: number, unit: number, room: number, hovered: boolean, retry?: { x: number; y: number }): void {
     const t = this.tokens
     const alpha = ctx.globalAlpha
     const paint = canvasPaintTokens.node.lookupNote
@@ -5571,33 +5590,37 @@ export class CanvasRenderer {
       ctx.arc(x + r, cy, r, -Math.PI / 2, 0)
       ctx.stroke()
     } else {
-      ctx.strokeStyle = t.colors.label
+      ctx.strokeStyle = line.tone === 'warning' ? t.colors.warningMark : t.colors.label
       ctx.beginPath()
       ctx.arc(x + r, cy, r, 0, Math.PI * 2)
       ctx.stroke()
-      ctx.fillStyle = t.colors.label
+      ctx.fillStyle = line.tone === 'warning' ? t.colors.warningMark : t.colors.label
       ctx.textAlign = 'center'
       const font = ctx.font
       ctx.font = `${Math.round(r * paint.glyphScale)}px ${t.fontFamily}`
-      ctx.fillText('i', x + r, cy + paint.glyphNudge)
+      ctx.fillText(line.tone === 'warning' ? '!' : 'i', x + r, cy + paint.glyphNudge)
       ctx.font = font
     }
     const gap = r * 2 + paint.textGap
-    ctx.globalAlpha = alpha * GHOST_ALPHA
-    ctx.fillStyle = t.colors.label
+    ctx.globalAlpha = line.tone === 'warning' ? alpha : alpha * GHOST_ALPHA
+    ctx.fillStyle = line.tone === 'warning' ? t.colors.value : t.colors.label
     ctx.textAlign = 'left'
     ctx.fillText(fitText(ctx, line.text, Math.max(0, room - gap)), x + gap, cy)
     ctx.globalAlpha = alpha
-    if (line.retry === undefined) return
-    const label = translate('canvas.lookup.tryAgain')
-    const ry = cy + unit
-    if (hovered) {
-      ctx.fillStyle = t.colors.buttonHover
-      const inset = paint.hoverInset
-      ctx.fillRect(x - inset, ry - unit / 2 + inset, ctx.measureText(label).width + inset * 2, unit - inset * 2)
-    }
-    ctx.fillStyle = t.colors.rowLink
-    ctx.fillText(fitText(ctx, label, room), x, ry)
+    if (retry === undefined) return
+    const label = fitText(ctx, translate('canvas.lookup.tryAgain'), room - (retry.x - x))
+    const ry = retry.y
+    ctx.fillStyle = hovered ? t.colors.value : t.colors.label
+    ctx.fillText(label, retry.x, ry)
+    ctx.save()
+    ctx.strokeStyle = t.colors.valueMark
+    ctx.lineWidth = paint.retryUnderline.stroke
+    ctx.setLineDash([...paint.retryUnderline.dash])
+    ctx.beginPath()
+    ctx.moveTo(retry.x, ry + paint.retryUnderline.offset)
+    ctx.lineTo(retry.x + ctx.measureText(label).width, ry + paint.retryUnderline.offset)
+    ctx.stroke()
+    ctx.restore()
   }
 
   private paintEditorSpace(

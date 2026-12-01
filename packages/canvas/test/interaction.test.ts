@@ -12,7 +12,7 @@ import {
   boundaryOf,
   boundaryItems,
 } from '@dinkster/core'
-import { InteractionController, connectivityRangeSelection, resizedNodeBounds, type CanvasHoverTarget, type InteractionHost } from '../src/interaction.js'
+import { InteractionController, commandForScene, connectivityRangeSelection, resizedNodeBounds, type CanvasHoverTarget, type InteractionHost } from '../src/interaction.js'
 import { subgraphMarkRect } from '../src/registry-painter.js'
 import { hitTestBoundaryPin, PIN_HIT_RADIUS } from '../src/hit.js'
 import { BOUNDARY_ADD_SLOT, layoutNode, memberAt, sectionSubgraphMarkRect, type LayoutRow } from '../src/layout.js'
@@ -482,6 +482,70 @@ function controllerScene(mode: 'fixed' | 'increment' | 'decrement' | 'randomize'
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('edits and moves shared inner nodes through their frame without moving the body when the frame moves', () => {
+  const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
+      widget: { widgetType: 'INT', options: { min: 0, max: 100 }, default: 7 } },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-edit', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 3, nets: {}, reroutes: {}, links: {}, nodes: {
+      first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+      nodes: { inner: { id: 'inner', type: 'Amount', values: { amount: 7 } }, target: { id: 'target', type: 'Amount', values: {} } } },
+  }, view: { graphs: {
+    root: { nodes: { first: { position: { x: 200, y: 100 }, frame: { open: true } }, second: { position: { x: 900, y: 200 } } } },
+    body: { nodes: { inner: { position: { x: 45, y: 30 } }, target: { position: { x: 350, y: 100 } } } },
+  } } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const harness = interactionHarness(scene(), { dispatch: (invocation) => store.dispatch(invocation) })
+  const child = harness.renderer.getScene().nodes.find((node) => node.source?.nodeId === 'inner')!
+  const row = child.layout.rows.find((row) => row.kind === 'widget')!
+  harness.fire('pointerdown', child.x + child.layout.width - 12, child.y + row.y + row.height / 2)
+  harness.fire('pointerup', child.x + child.layout.width - 12, child.y + row.y + row.height / 2)
+  expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(8)
+  expect(store.doc.graphs.root!.nodes.first!.values).toEqual({})
+  const target = harness.renderer.getScene().nodes.find((node) => node.source?.nodeId === 'target')!
+  const output = child.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === 'out')!
+  const input = target.layout.pins.find((pin) => pin.direction === 'in')!
+  harness.fire('pointerdown', child.x + child.layout.width, child.y + output.y)
+  harness.fire('pointermove', target.x, target.y + input.y)
+  harness.fire('pointerup', target.x, target.y + input.y)
+  expect(Object.values(store.doc.graphs.body!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual([
+    { from: { node: 'inner', port: 'out' }, to: { node: 'target', port: 'amount' } },
+  ])
+  expect(store.doc.graphs.root!.links).toEqual({})
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.links).toEqual({})
+  harness.replaceScene(scene())
+  harness.fire('pointerdown', child.x + 35, child.y + 10)
+  harness.fire('pointermove', child.x + 66, child.y + 27)
+  harness.fire('pointerup', child.x + 66, child.y + 27)
+  expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 76, y: 47 })
+  harness.replaceScene(scene())
+  harness.controller.setSelection(['first', child.id])
+  harness.fire('pointerdown', 235, 110)
+  harness.fire('pointermove', 288, 139)
+  harness.fire('pointerup', 288, 139)
+  expect(store.doc.view.graphs.root!.nodes.first!.position).toEqual({ x: 253, y: 129 })
+  expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 76, y: 47 })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.root!.nodes.first!.position).toEqual({ x: 200, y: 100 })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 45, y: 30 })
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
+  expect(store.dispatch(commandForScene(scene(), { command: 'graph.deleteItems', params: {
+    graphId: 'root', nodeIds: [child.id], linkIds: [], rerouteIds: [], netSinks: [],
+  } })).ok).toBe(true)
+  expect(store.doc.graphs.body!.nodes.inner).toBeUndefined()
+  expect(Object.keys(store.doc.graphs.root!.nodes)).toEqual(['first', 'second'])
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
+})
 
 describe('node resize geometry', () => {
   const start = { x: 100, y: 80, width: 200, height: 120 }
@@ -5249,6 +5313,36 @@ describe('Inputs panel fields', () => {
     expect(radiusOf(store, 'g0', 'soft')).toBe(6)
     const panel = panelScene(store.doc, 'soft').boundaryNodes[0]!
     expect(panel.fields?.node.values['radius']).toBe(6)
+  })
+
+  it('edits a wireless inner field on its use in either view, but never edits through a real wire', () => {
+    for (const frame of [false, true]) for (const wire of ['hidden', 'visible', 'outside']) {
+      const initial = structuredClone(workflow()) as any
+      initial.graphs.g1.boundary.body[1].wireHidden = wire !== 'visible'
+      if (wire === 'outside') initial.graphs.g0.links = {
+        supplied: { id: 'supplied', from: { node: 'strong', tap: 'radius' }, to: { node: 'soft', port: 'radius' } },
+      }
+      if (frame) initial.view.graphs.g0.nodes.soft = { frame: { open: true } }
+      const store = new DocumentStore(initial as WorkflowDocument, coreCommandRegistry())
+      const resolve = documentResolver(store.doc, (type) => type === 'Blur' ? blur : undefined)
+      const scene = frame ? buildScene({ document: store.doc, graphId: 'g0', resolve, tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }) : panelScene(store.doc, 'soft')
+      if (frame) expect(scene.nodes.find((node) => node.id === 'soft')!.layout.pins
+        .some((pin) => pin.direction === 'in' && pin.portId === 'radius')).toBe(wire !== 'hidden')
+      const inner = scene.nodes.find((node) => frame ? node.source?.nodeId === 'inner' : node.id === 'inner')!
+      const row = inner.layout.rows.find((row) => row.kind === 'widget' && row.valueKey === 'radius')!
+      const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(invocation) })
+      const x = inner.x + inner.layout.width - defaultTokens.rowGeometry.stepperZone / 2
+      const y = inner.y + row.y + defaultTokens.rowHeight / 2
+      harness.fire('pointerdown', x, y)
+      harness.fire('pointerup', x, y)
+      expect(radiusOf(store, 'g0', 'soft'), `${frame}:${wire}`).toBe(wire === 'hidden' ? 7 : 6)
+      expect(radiusOf(store, 'g0', 'strong')).toBe(12)
+      expect(radiusOf(store, 'g1', 'inner')).toBeUndefined()
+      expect(store.undo()).toBe(wire === 'hidden')
+      expect(radiusOf(store, 'g0', 'soft')).toBe(6)
+      harness.controller.dispose()
+    }
   })
 
   it('edits the defaults a new subgraph node starts with when entered from no node', () => {

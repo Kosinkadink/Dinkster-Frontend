@@ -97,6 +97,16 @@ it('opens a placed subgraph around its body and joins both wire legs at its boun
   expect([outer.x2, outer.y2]).toEqual([inner.x1, inner.y1])
   expect([inner.x2, inner.y2]).toEqual([child.x, child.y + child.layout.pins.find((pin) => pin.direction === 'in')!.y])
   expect(JSON.stringify(doc)).toBe(stored)
+  const store = new DocumentStore(doc, coreCommandRegistry())
+  expect(store.dispatch({ command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['first'], collapsed: true } }).ok).toBe(true)
+  const folded = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+    tokens: defaultTokens, measure, widgetMeasure })
+  expect(folded.nodes.some((node) => node.source !== undefined)).toBe(false)
+  expect(folded.nodes.find((node) => node.id === 'first')!.frame).toBeUndefined()
+  expect(store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(true)
+  expect(store.undo()).toBe(true)
+  expect(buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+    tokens: defaultTokens, measure, widgetMeasure }).nodes.some((node) => node.source?.nodeId === 'inner')).toBe(true)
 })
 
 function sceneOf(workflow: string, graphId = 'g0') {

@@ -13,6 +13,7 @@
 
 import type { ReplacementRule } from '../replace/model.js'
 import type { GraphDef, Json, NodeData } from '../format/document.js'
+import { t } from '../i18n/index.js'
 
 export type SchemaSource = 'v3' | 'v1' | 'subgraph'
 
@@ -451,7 +452,7 @@ export function widgetRepresentationChoices(spec: WidgetSpec, selected: string |
   return {
     choices: set.representations.map((representation) => ({ id: representation.id, label: representation.displayName || representation.id })),
     selected: chosen.id,
-    ...(rangeUnknown ? { note: 'Showing Number until the range is known.' } : {}),
+    ...(rangeUnknown ? { note: t('fieldSide.rangeUnknown') } : {}),
   }
 }
 

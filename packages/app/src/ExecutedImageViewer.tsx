@@ -1,15 +1,17 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Show, onCleanup, type JSX } from 'solid-js'
-import type { ConnectionStatus, ExecutionState } from '@dinkster/client'
-import { executionStatusLabel } from './ExecutionActivityCard.js'
+import type { ConnectionStatus, ExecutionState, SchemaRegistry } from '@dinkster/client'
+import { documentIdentityOf, documentResolver } from '@dinkster/core'
+import Minus from 'lucide-solid/icons/minus'
+import Plus from 'lucide-solid/icons/plus'
+import { resolveNodeOccurrence } from './problem-display.js'
 import { ModalSurface } from './ModalSurface.js'
 import { executedImageLabel, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
-import { DigestValue } from './asset-browser/presentation.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductSlider } from './ProductSlider.js'
 import { ProductNotice } from './ProductForm.js'
-import { ProductImageUnavailable } from '@dinkster/ui'
+import { ProductIconButton, ProductImageUnavailable } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { failureMessage } from './request-failure.js'
@@ -19,23 +21,35 @@ export interface ExecutionOutputProvenance {
   readonly backendId: string
   readonly backendLabel: string
   readonly backendAvailable: boolean
-  readonly executionId: string
-  readonly executionStatus: string
+  readonly showBackend: boolean
+  readonly workflowName: string
+  nodeTitle(runtimeId: string): string
 }
 
 export function executionOutputProvenance(
-  execution: Pick<ExecutionState, 'ref' | 'status'>,
+  execution: Pick<ExecutionState, 'ref' | 'workflowName' | 'artifact'>,
   backend: {
     readonly label: string
     readonly connection: { readonly status: { get(): ConnectionStatus } }
+    readonly registry?: { get(): SchemaRegistry | undefined }
   } | undefined,
+  showBackend = false,
 ): ExecutionOutputProvenance {
+  const artifact = execution.artifact
+  const snapshot = artifact?.snapshot
   return {
     backendId: String(execution.ref.connection),
-    backendLabel: backend?.label ?? `${execution.ref.connection} - removed or disconnected`,
+    backendLabel: backend?.label ?? 'Removed backend',
     backendAvailable: backend?.connection.status.get() === 'connected',
-    executionId: execution.ref.prompt,
-    executionStatus: executionStatusLabel(execution.status),
+    showBackend,
+    workflowName: execution.workflowName ?? (snapshot && snapshot.graphs[snapshot.root]?.name) ?? 'Run',
+    nodeTitle(runtimeId) {
+      const identity = documentIdentityOf(runtimeId, artifact?.provenance.toSource)
+      const occurrence = snapshot && identity ? resolveNodeOccurrence(snapshot, identity.occurrence) : undefined
+      const node = snapshot && occurrence ? snapshot.graphs[occurrence.graphId]?.nodes[occurrence.nodeId] : undefined
+      const registry = backend?.registry?.get()
+      return node?.title || (node && snapshot && registry ? documentResolver(snapshot, registry.resolve)(node.type)?.displayName : undefined) || 'Output'
+    },
   }
 }
 
@@ -47,7 +61,7 @@ export function ViewerImage(props: {
   readonly alt: string
   readonly fit?: boolean
   readonly style?: JSX.CSSProperties
-  readonly onLoad: (element: HTMLImageElement) => void
+  readonly onLoad?: (element: HTMLImageElement) => void
   readonly onError: (message?: string) => void
 }) {
   const [url, setUrl] = createSolidSignal(props.image.load === undefined ? props.image.url : '')
@@ -88,7 +102,7 @@ export function ViewerImage(props: {
   return <>
     <Show when={url()} fallback={<span role="status">Loading image...</span>}>
       <img src={url()} alt={props.alt} classList={{ fit: props.fit === true }} style={props.style}
-        onLoad={(event) => props.onLoad(event.currentTarget)} onError={() => props.onError()} />
+        onLoad={(event) => props.onLoad?.(event.currentTarget)} onError={() => props.onError()} />
     </Show>
     <Show when={color()}>{(label) => <span class="output-preview-color">Preview color: {label()} (display only)</span>}</Show>
   </>
@@ -96,7 +110,8 @@ export function ViewerImage(props: {
 
 export function ExecutedImageFacts(props: {
   readonly image: ExecutedImage
-  readonly availability: 'Checking' | 'Available' | 'Unavailable'
+  readonly pictureCount?: number
+  readonly backendLabel?: string | undefined
   readonly dimensions?: { readonly width: number; readonly height: number } | undefined
   readonly onReveal?: (() => void) | undefined
   readonly revealing?: boolean | undefined
@@ -104,61 +119,17 @@ export function ExecutedImageFacts(props: {
   const message = useAppMessage()
   return (
     <dl class="output-facts">
-      <div><dt>Runtime node</dt><dd>{props.image.runtimeId}</dd></div>
-      <Show when={props.image.kind !== 'artifact'}><div><dt>Output ID</dt><dd>{props.image.outputId}</dd></div></Show>
-      <Show when={props.image.kind === 'artifact'} fallback={<div><dt>Descriptor</dt><dd>{props.image.descriptorIndex + 1}</dd></div>}>
-        <div><dt>{message('outputFile.file')}</dt><dd>{props.image.descriptorIndex + 1}</dd></div>
-      </Show>
-      <div><dt>Source</dt><dd>{props.image.kind === 'rendition' ? 'Server rendition (display only)' : 'Content-addressed asset'}</dd></div>
-      <div><dt>Media kind</dt><dd>Image</dd></div>
-      <div><dt>Media type</dt><dd>{props.image.mediaType}</dd></div>
-      <Show when={props.image.batchIndex !== undefined}><div><dt>Batch index</dt><dd>{props.image.batchIndex} (zero-based)</dd></div></Show>
-      <Show when={props.image.listPath?.length}><div><dt>List path</dt><dd>{props.image.listPath?.join(',')} (zero-based, separate from batch)</dd></div></Show>
-      <Show when={props.image.descriptor}>{(descriptor) => <>
-        <div><dt>Type</dt><dd>{descriptor().typeId}</dd></div>
-        <For each={Object.entries(descriptor().meta ?? {})}>{([key, value]) => <div><dt>{key}</dt><dd>{JSON.stringify(value)}</dd></div>}</For>
-      </>}</Show>
-      <Show when={props.dimensions}>{(dimensions) => <div><dt>Resolution</dt><dd>{dimensions().width} x {dimensions().height}</dd></div>}</Show>
+      <div><dt>Type</dt><dd>{props.image.mediaType.split('/').at(-1)?.toUpperCase()}</dd></div>
+      <Show when={props.image.batchIndex !== undefined && (props.pictureCount ?? 0) > 1}><div><dt>{message('assets.selection.picture')}</dt><dd>{message('outputs.image.position', { index: props.image.batchIndex! + 1, count: props.pictureCount! })}</dd></div></Show>
+      <Show when={props.dimensions}>{(dimensions) => <div><dt>{message('assets.fact.size')}</dt><dd>{dimensions().width} x {dimensions().height}</dd></div>}</Show>
+      <Show when={props.backendLabel}><div><dt>Backend</dt><dd>{props.backendLabel}</dd></div></Show>
       <Show when={props.image.name}><div><dt>Name</dt><dd>{props.image.name}</dd></div></Show>
       <Show when={props.image.virtualPath}>{(virtualPath) => <div><dt>{message('outputFile.writtenPath')}</dt><dd>
         <For each={virtualPath().split('/')}>{(segment, index) => <>{index() > 0 && <><span>/</span><wbr /></>}{segment}</>}</For>
       </dd></div>}</Show>
-      <Show when={props.image.digest}>{(digest) => <div><dt>Asset digest</dt><dd><DigestValue digest={digest()} /></dd></div>}</Show>
-      <div class="output-availability" data-availability={props.availability.toLowerCase()}>
-        <dt>Availability</dt><dd>{props.availability}</dd>
-      </div>
       <Show when={props.onReveal}><div><dt>{message('outputFile.file')}</dt><dd><ProductButton size="compact" type="button" disabled={props.revealing} onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></dd></div></Show>
     </dl>
   )
-}
-
-export function SavedOutputFiles(props: {
-  readonly artifacts: ExecutionState['artifacts']
-  readonly images: readonly ExecutedImage[]
-}) {
-  const message = useAppMessage()
-  const files = createMemo(() => {
-    const shown = new Set(props.images.filter((image) => image.virtualPath)
-      .map((image) => JSON.stringify([image.runtimeId, image.virtualPath])))
-    return props.artifacts.filter((artifact) => {
-      const key = JSON.stringify([artifact.nodeId, artifact.virtualPath])
-      if (!artifact.virtualPath || shown.has(key)) return false
-      shown.add(key)
-      return true
-    })
-  })
-  return <Show when={files().length > 0}>
-    <section class="output-iteration-group" aria-label={message('outputFile.writtenPath')}>
-      <h3>{message('outputFile.writtenPath')}</h3>
-      <For each={files()}>{(file) => <dl class="output-facts">
-        <div><dt>{message('mediaInspector.fact.runtimeNode')}</dt><dd>{file.nodeId}</dd></div>
-        <div><dt>{message('assets.fact.mediaType')}</dt><dd>{file.mediaType}</dd></div>
-        <div><dt>{message('outputFile.writtenPath')}</dt><dd>
-          <For each={file.virtualPath.split('/')}>{(segment, index) => <>{index() > 0 && <><span>/</span><wbr /></>}{segment}</>}</For>
-        </dd></div>
-      </dl>}</For>
-    </section>
-  </Show>
 }
 
 export function ExecutedImageViewer(props: {
@@ -176,7 +147,7 @@ export function ExecutedImageViewer(props: {
   const imageAt = (index: number) => props.batch?.imageAt(index) ?? props.images[index]
   const [index, setIndex] = createSolidSignal(clamp(props.initialIndex, count()))
   const [rightIndex, setRightIndex] = createSolidSignal(clamp(props.initialIndex + 1, count()))
-  const [mode, setMode] = createSolidSignal<'single' | 'grid' | 'slider' | 'side-by-side'>(props.initialMode ?? 'single')
+  const [mode, setMode] = createSolidSignal<'single' | 'grid' | 'slider' | 'side-by-side'>(count() > 1 ? props.initialMode ?? 'single' : 'single')
   const [split, setSplit] = createSolidSignal(50)
   const [gridPage, setGridPage] = createSolidSignal(Math.floor(index() / 4))
   const gridImages = createMemo(() => Array.from({ length: Math.min(4, Math.max(0, count() - gridPage() * 4)) }, (_, slot) => {
@@ -185,7 +156,6 @@ export function ExecutedImageViewer(props: {
   }))
   const [scale, setScale] = createSolidSignal<'fit' | number>('fit')
   const [failedKeys, setFailedKeys] = createSolidSignal<ReadonlyMap<string, string>>(new Map())
-  const [loadedKeys, setLoadedKeys] = createSolidSignal<ReadonlySet<string>>(new Set())
   const [naturalSizes, setNaturalSizes] = createSolidSignal<ReadonlyMap<string, { readonly width: number; readonly height: number }>>(new Map())
   const current = createMemo(() => imageAt(clamp(index(), count())))
   const right = createMemo(() => imageAt(clamp(rightIndex(), count())))
@@ -226,8 +196,6 @@ export function ExecutedImageViewer(props: {
       setRevealing(false)
     }
   }
-  const availability = (image: ExecutedImage): 'Checking' | 'Available' | 'Unavailable' =>
-    failedKeys().has(image.key) ? 'Unavailable' : loadedKeys().has(image.key) ? 'Available' : 'Checking'
   const select = (next: number): void => {
     setIndex(clamp(next, count()))
     setMode('single')
@@ -236,7 +204,6 @@ export function ExecutedImageViewer(props: {
     setFailedKeys((current) => new Map([...current].slice(-63)).set(key, message))
   }
   const recordSize = (image: ExecutedImage, element: HTMLImageElement): void => {
-    setLoadedKeys((current) => new Set([...current].slice(-63)).add(image.key))
     setNaturalSizes((current) => new Map([...current].slice(-63)).set(image.key, { width: element.naturalWidth, height: element.naturalHeight }))
   }
   const imageStyle = (image: ExecutedImage): JSX.CSSProperties => {
@@ -278,7 +245,7 @@ export function ExecutedImageViewer(props: {
 
   return (
     <ModalSurface
-      title="Execution outputs"
+      title={props.provenance.workflowName}
       ariaLabel="Execution output viewer"
       modalId="execution-images"
       testId="output-viewer"
@@ -295,33 +262,28 @@ export function ExecutedImageViewer(props: {
         if (event.key === 'ArrowRight') { event.preventDefault(); page(1) }
       }}
     >
-      <section class="output-execution-provenance" aria-label="Execution provenance">
-        <div><span>Backend</span><strong>{props.provenance.backendLabel}</strong></div>
-        <div><span>Backend ID</span><strong>{props.provenance.backendId}</strong></div>
-        <div><span>Execution</span><strong>{props.provenance.executionId}</strong></div>
-        <div><span>Status</span><strong>{props.provenance.executionStatus}</strong></div>
-        <Show when={!props.provenance.backendAvailable}>
-          <p role="status">{message('outputs.backendDisconnected')}</p>
-        </Show>
-      </section>
       <div class="output-viewer-toolbar" role="toolbar" aria-label="Image viewer controls">
-        <ProductButton size="compact" variant={mode() === 'single' ? 'primary' : 'secondary'} type="button" aria-pressed={mode() === 'single'} onClick={() => setMode('single')}>Single</ProductButton>
-        <ProductButton size="compact" variant={mode() === 'grid' ? 'primary' : 'secondary'} type="button" aria-label="Show all images" aria-pressed={mode() === 'grid'} onClick={() => { setGridPage(Math.floor(index() / 4)); setMode('grid') }}>Grid</ProductButton>
-        <ProductButton size="compact" variant={mode() === 'slider' ? 'primary' : 'secondary'} type="button" aria-pressed={mode() === 'slider'} onClick={() => setMode('slider')}>Compare slider</ProductButton>
-        <ProductButton size="compact" variant={mode() === 'side-by-side' ? 'primary' : 'secondary'} type="button" aria-pressed={mode() === 'side-by-side'} onClick={() => setMode('side-by-side')}>Side by side</ProductButton>
+        <Show when={count() > 1}>
+        <ProductButton size="compact" type="button" aria-pressed={mode() === 'single'} onClick={() => setMode('single')}>Single</ProductButton>
+        <ProductButton size="compact" type="button" aria-label="Show all images" aria-pressed={mode() === 'grid'} onClick={() => { setGridPage(Math.floor(index() / 4)); setMode('grid') }}>Grid</ProductButton>
+        <ProductButton size="compact" type="button" aria-pressed={mode() === 'slider'} onClick={() => setMode('slider')}>Compare slider</ProductButton>
+        <ProductButton size="compact" type="button" aria-pressed={mode() === 'side-by-side'} onClick={() => setMode('side-by-side')}>Side by side</ProductButton>
+        </Show>
         <Show when={mode() === 'single'}>
+          <Show when={count() > 1}>
           <ProductButton size="compact" type="button" aria-label="Previous image" disabled={index() <= 0} onClick={() => page(-1)}>Previous</ProductButton>
           <span data-testid="output-viewer-position" aria-live="polite">{index() + 1} / {count()}</span>
           <ProductButton size="compact" type="button" aria-label="Next image" disabled={index() >= count() - 1} onClick={() => page(1)}>Next</ProductButton>
-          <ProductButton size="compact" variant={scale() === 'fit' ? 'primary' : 'secondary'} type="button" aria-label="Fit image" aria-pressed={scale() === 'fit'} onClick={() => setScale('fit')}>Fit</ProductButton>
-          <ProductButton size="compact" variant={scale() === 100 ? 'primary' : 'secondary'} type="button" aria-label="100%" aria-pressed={scale() === 100} onClick={() => setScale(100)}>100%</ProductButton>
-          <ProductButton size="compact" type="button" aria-label="Zoom out" onClick={() => setScale((value) => Math.max(25, (value === 'fit' ? 100 : value) - 25))}>-</ProductButton>
-          <ProductButton size="compact" type="button" aria-label="Zoom in" onClick={() => setScale((value) => Math.min(400, (value === 'fit' ? 100 : value) + 25))}>+</ProductButton>
+          </Show>
+          <ProductButton size="compact" type="button" aria-label="Fit image" aria-pressed={scale() === 'fit'} onClick={() => setScale('fit')}>Fit</ProductButton>
+          <ProductButton size="compact" type="button" aria-label="100%" aria-pressed={scale() === 100} onClick={() => setScale(100)}>100%</ProductButton>
+          <ProductIconButton label={message('canvas.corner.zoomOut')} icon={Minus} onClick={() => setScale((value) => Math.max(25, (value === 'fit' ? 100 : value) - 25))} />
+          <ProductIconButton label={message('canvas.corner.zoomIn')} icon={Plus} onClick={() => setScale((value) => Math.min(400, (value === 'fit' ? 100 : value) + 25))} />
         </Show>
-        <Show when={mode() === 'grid'}>
-          <ProductButton size="compact" type="button" disabled={gridPage() === 0} onClick={() => setGridPage((page) => page - 1)}>Previous grid page</ProductButton>
+        <Show when={mode() === 'grid' && count() > 4}>
+          <Show when={gridPage() > 0}><ProductButton size="compact" type="button" onClick={() => setGridPage((page) => page - 1)}>{message('appView.images.previousShort')}</ProductButton></Show>
           <span>{gridPage() * 4 + 1}-{Math.min(count(), gridPage() * 4 + 4)} of {count()}</span>
-          <ProductButton size="compact" type="button" disabled={(gridPage() + 1) * 4 >= count()} onClick={() => setGridPage((page) => page + 1)}>Next grid page</ProductButton>
+          <Show when={(gridPage() + 1) * 4 < count()}><ProductButton size="compact" type="button" onClick={() => setGridPage((page) => page + 1)}>{message('appView.images.nextShort')}</ProductButton></Show>
         </Show>
       </div>
       <Show when={mode() === 'slider' || mode() === 'side-by-side'}>
@@ -350,7 +312,7 @@ export function ExecutedImageViewer(props: {
               <div class="output-viewer-stage" data-testid="output-viewer-image" data-scale={scale()}>
                 <Show
                   when={!failedKeys().has(image.key)}
-                  fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failedKeys().get(image.key)}</strong><span>{image.name ?? image.digest ?? image.outputId}</span></div>}
+                  fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failedKeys().get(image.key)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}
                 >
                   <ViewerImage
                     image={image}
@@ -363,8 +325,8 @@ export function ExecutedImageViewer(props: {
                 </Show>
               </div>
               <aside class="output-viewer-details" aria-label="Selected output identity">
-                <h3>{props.batch === undefined ? 'Output' : 'Batch image'} {index() + 1} of {count()}</h3>
-                <ExecutedImageFacts image={image} availability={availability(image)} dimensions={naturalSizes().get(image.key)} revealing={revealing()} {...(canReveal() ? { onReveal: () => void reveal() } : {})} />
+                <h3>{props.provenance.nodeTitle(image.runtimeId)}<Show when={count() > 1}><span class="output-viewer-grid-identity"> {message('outputs.image.position', { index: index() + 1, count: count() })}</span></Show></h3>
+                <ExecutedImageFacts image={image} pictureCount={props.batch?.count ?? props.images.filter((entry) => entry.runtimeId === image.runtimeId && entry.outputId === image.outputId).length} backendLabel={props.provenance.showBackend ? props.provenance.backendLabel : undefined} dimensions={naturalSizes().get(image.key)} revealing={revealing()} {...(canReveal() ? { onReveal: () => void reveal() } : {})} />
                 <Show when={revealFailed()}><ProductNotice tone="error">{message('outputFile.revealFailed')}</ProductNotice></Show>
               </aside>
             </div>
@@ -376,7 +338,6 @@ export function ExecutedImageViewer(props: {
             <div role="listitem">
               <ProductButton
                 size="compact"
-                variant={itemIndex === index() ? 'primary' : 'secondary'}
                 type="button"
                 aria-label={executedImageLabel(image, itemIndex, count())}
                 aria-pressed={itemIndex === index()}
@@ -387,9 +348,9 @@ export function ExecutedImageViewer(props: {
                     <ViewerImage image={image} alt="" onLoad={(element) => recordSize(image, element)} onError={(message) => markFailed(image.key, message)} />
                   </Show>
                 </span>
-                <span class="output-viewer-grid-position">{props.batch === undefined ? 'Output' : 'Batch image'} {itemIndex + 1}</span>
-                <span class="output-viewer-grid-identity">{image.name ?? image.digest ?? image.outputId}</span>
-                <span class="output-viewer-grid-provenance">Node {image.runtimeId} - {image.outputId} - {availability(image)}</span>
+                <span class="output-viewer-grid-position">{props.provenance.nodeTitle(image.runtimeId)}</span>
+                <span class="output-viewer-grid-identity">{message('outputs.image.position', { index: itemIndex + 1, count: count() })}</span>
+                <Show when={image.name}><span class="output-viewer-grid-identity">{image.name}</span></Show>
               </ProductButton>
             </div>
           )}</For>

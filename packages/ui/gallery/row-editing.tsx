@@ -10,6 +10,7 @@ import {
   effectiveWidgetDefault,
   formatWidgetValue,
   numericStepConstraints,
+  t,
   widgetRepresentationChoices,
   type Json,
   type NodeSchema,
@@ -619,7 +620,7 @@ export function RowEditingExample(props: {
             }
           : {})}
         facts={facts.map((fact) => ({
-          key: fact.key,
+          key: t(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
           value:
             fact.key === 'default' ? (
               <CanvasSideLink onClick={() => undefined}>

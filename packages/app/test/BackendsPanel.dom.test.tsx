@@ -2,7 +2,7 @@
 
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ConnectionStatus } from '@dinkster/client'
+import { parseSupervisorStatus, type ConnectionStatus } from '@dinkster/client'
 import { registerCatalog, setLocale, type Signal } from '@dinkster/core'
 import { AppState } from '../src/app-state.js'
 import { BackendsPanel } from '../src/BackendsPanel.js'
@@ -32,18 +32,17 @@ afterEach(() => {
 })
 
 describe('BackendsPanel', () => {
-  it('omits redundant engine detail while retaining diagnostic sentences across state changes', () => {
+  it('localizes engine failure reasons, retains full diagnostics in Log and omits redundant state detail', () => {
     const { app, root } = mount()
     const backend = app.backends.get()[0]!
     const engine = () => [...root.querySelectorAll('dt')].find((label) => label.textContent === 'Engine')!.nextElementSibling!
     backend.supervisor.set({ protocol: 1, state: 'ready', detail: 'Engine healthy' })
     expect(engine().textContent).toBe('Ready')
-    for (const state of ['starting', 'ready', 'failed', 'stopped'] as const) {
+    for (const state of ['starting', 'ready', 'stopped'] as const) {
       backend.supervisor.set({ protocol: 1, state, detail: state })
       expect(engine().textContent).toBe(state[0]!.toUpperCase() + state.slice(1))
     }
     for (const [state, detail] of [
-      ['failed', 'engine exited during startup (exit code 2)'],
       ['starting', 'Waiting for the engine endpoint'],
       ['ready', 'Connected through the local gateway'],
     ] as const) {
@@ -52,6 +51,25 @@ describe('BackendsPanel', () => {
     }
     backend.supervisor.set({ protocol: 1, state: 'ready' })
     expect(engine().textContent).toBe('Ready')
+    const detail = 'engine exited during startup (exit code 2)'
+    for (const [code, wording] of [
+      ['engine-exited-during-startup', 'Stopped while starting'],
+      ['engine-exited', 'Stopped unexpectedly'],
+      ['startup-timeout', 'Did not finish starting'],
+      ['engine-unresponsive', 'Stopped answering'],
+      ['startup-failed', 'Could not start'],
+      ['future-reason', 'Could not start'],
+    ]) {
+      backend.supervisor.set(parseSupervisorStatus({ protocol: 1, state: 'failed', detail, reason: { code } }))
+      expect(engine().textContent).toBe(`Failed${wording}`)
+    }
+    backend.supervisor.set({ protocol: 1, state: 'failed', detail: 'an exception with private paths' })
+    expect(engine().textContent).toBe('FailedCould not start')
+    expect(app.logs.get().filter((entry) => entry.message === detail)).toHaveLength(1)
+    expect(app.logs.get().at(-1)).toMatchObject({ severity: 'error', message: 'an exception with private paths' })
+    backend.supervisor.set({ protocol: 1, state: 'starting' })
+    backend.supervisor.set({ protocol: 1, state: 'failed', detail })
+    expect(app.logs.get().filter((entry) => entry.message === detail)).toHaveLength(2)
   })
 
   it('explains discovery failures for added and saved addresses and reveals their own Problems entry', async () => {
@@ -321,6 +339,7 @@ describe('BackendsPanel', () => {
       'backendsPanel.action.restarting': '[RESTARTING]',
       'backendsPanel.action.restart': '[RESTART ENGINE]',
       'backendsPanel.connection.reconnecting': '[RECONNECTING]',
+      'backendsPanel.engine.failure.start': '[COULD NOT START]',
       'backendsPanel.notice.schemaFailed': '[SCHEMA FAILED: {message}]',
       'backendsPanel.title': '[BACKEND CONNECTIONS]',
       'raw.engine.detail': '[TRANSLATED ENGINE DETAIL]',
@@ -351,7 +370,9 @@ describe('BackendsPanel', () => {
     expect(input.value).toBe('http://entered.example.test:7000/raw')
     expect(card.textContent).toContain('[RECONNECTING]')
     expect(card.textContent).not.toContain('raw.schema.failure')
-    expect(card.textContent).toContain('raw.engine.detail')
+    expect(card.textContent).toContain('[COULD NOT START]')
+    expect(card.textContent).not.toContain('raw.engine.detail')
+    expect(app.logs.get().some((entry) => entry.message === 'raw.engine.detail')).toBe(true)
     expect(card.textContent).toContain('Raw backend label')
     expect(card.textContent).not.toContain('[TRANSLATED ENGINE DETAIL]')
     expect(card.textContent).not.toContain('[TRANSLATED BACKEND LABEL]')

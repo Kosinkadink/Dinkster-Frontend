@@ -27,6 +27,7 @@ import {
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { widgetCommitError } from '../widget-commit.js'
+import { useAppMessage } from '../locale.js'
 
 /** Where Alt+Down and Alt+Up move the keyboard, in order. */
 type Stop = CanvasColorControl | 'saved' | 'default' | 'text'
@@ -228,7 +229,8 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
   createEffect(() => placeRow(frame, placement()))
 
   const problemId = createUniqueId()
-  const problem = (): string | undefined => props.commitError() ?? invalid() ?? (draft().invalid ? 'Not a color.' : undefined)
+  const message = useAppMessage()
+  const problem = (): string | undefined => props.commitError() ?? invalid() ?? (draft().invalid ? message('fieldSide.notColor') : undefined)
   const side = createMemo(() => {
     const result = draft()
     const shown = problem()

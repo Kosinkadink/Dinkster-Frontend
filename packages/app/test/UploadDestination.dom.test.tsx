@@ -36,7 +36,7 @@ describe('import destination', () => {
       root.querySelector<HTMLButtonElement>('[data-testid="upload-destination-mount"]')!.click()
       await vi.waitFor(() => expect(document.querySelector('[data-option-id="capture"]')).not.toBeNull())
       root.querySelector<HTMLButtonElement>('[data-testid="upload-destination-mount"]')!.click()
-      expect(root.textContent?.includes('standard import destination is unavailable or not advertised')).toBe(importMount !== 'capture')
+      expect(root.textContent?.includes('The imports folder cannot be used. Choose another folder.')).toBe(importMount !== 'capture')
       expect(root.textContent).not.toContain('/configured/NOT-ACTIVE')
     } finally { dispose() }
   })
@@ -56,10 +56,10 @@ describe('import destination', () => {
     document.body.append(root)
     const dispose = render(() => <UploadDestination connection={connection} machine="Studio machine" multipleMachines={multipleMachines()} value={value()} onChange={setValue} />, root)
     try {
-      expect(root.textContent).not.toContain('is not an active writable folder')
+      expect(root.textContent).not.toContain('cannot be saved to from this project')
       loaded()
-      await vi.waitFor(() => expect(root.textContent).toContain('Only active writable project folders'))
-      expect(root.textContent).not.toContain('is not an active writable folder')
+      await vi.waitFor(() => expect(root.textContent).toContain('Some folder changes take effect after the engine restarts.'))
+      expect(root.textContent).not.toContain('cannot be saved to from this project')
       setValue({ remember: false })
       root.querySelector<HTMLButtonElement>('[data-testid="upload-destination-mount"]')!.click()
       expect([...document.querySelectorAll('[data-option-id]')].map((item) => item.getAttribute('data-option-id'))).toEqual(['', 'plates'])
@@ -76,7 +76,7 @@ describe('import destination', () => {
       setMultipleMachines(false)
       expect(root.textContent).not.toContain('Studio machine')
       setValue({ mount: 'other-project', remember: false })
-      expect(root.textContent).toContain('Destination other-project is not an active writable folder')
+      expect(root.textContent).toContain('other-project cannot be saved to from this project. Choose another folder.')
     } finally { dispose() }
   })
 })

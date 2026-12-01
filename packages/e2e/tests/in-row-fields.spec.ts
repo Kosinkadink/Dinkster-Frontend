@@ -1126,6 +1126,51 @@ test('automatic: typing the value in use fixes the field; leaving a fixed empty 
   expect(await revision()).toBe(before)
 })
 
+test('an automatic field retries its retained lookup without fixing the value or closing the editor', async ({ page }) => {
+  let fail = false
+  await page.route('**/api/lookups', (route) => fail
+    ? route.fulfill({ status: 500, json: { error: { code: 'lookup-failed', message: 'Refresh failed' } } })
+    : route.continue())
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.registry.get()!.schemas.has('dev.automatic.lookup_rate'))).toBe(true)
+  await page.evaluate(async () => {
+    await window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'automatic-retry', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        n1: { id: 'n1', type: 'dev.automatic.lookup_rate', values: { rate: 104, delay: 0 } },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { n1: { position: { x: 100, y: 100 } } } } } },
+    } as never, 'Automatic retry')
+    window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 })
+  })
+  const point = await rowPoint(page, 'n1', 'frame_rate')
+  await page.mouse.click(point.x, point.y)
+  await expect(field(page)).toHaveValue('')
+  await expect(field(page)).toHaveAttribute('placeholder', '26')
+  const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
+  fail = true
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.backends.get()[0]!.lookups.request({
+      function: 'dinkster_nodes_dev.automatic.dev_source_rate', args: [104, 0], nodeType: 'dev.automatic.lookup_rate',
+      node: JSON.stringify([app.activeTab()!.id, 'g0', [], 'n1']),
+    }, { refresh: true })
+  })
+  const warning = page.getByRole('alert').filter({ hasText: 'Could not refresh' })
+  await expect(warning).toBeVisible()
+  await expect(field(page)).toHaveAttribute('placeholder', '26')
+  fail = false
+  const answer = page.waitForResponse((response) => response.url().endsWith('/api/lookups') && response.request().method() === 'POST' && response.ok())
+  await warning.getByRole('button', { name: 'Try again', exact: true }).click()
+  await answer
+  await expect(warning).toHaveCount(0)
+  await expect(field(page)).toBeVisible()
+  await expect(field(page)).toHaveValue('')
+  await expect(field(page)).toHaveAttribute('placeholder', '26')
+  expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(before)
+})
+
 test('slider: a drag puts the value under the pointer; Escape in the open field keeps it', async ({ page }) => {
   await openSampler(page)
   const at = (fraction: number) => rowPoint(page, 'n1', 'denoise', fraction)

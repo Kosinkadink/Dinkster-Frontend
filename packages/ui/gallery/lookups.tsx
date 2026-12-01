@@ -4,6 +4,7 @@ import {
   elabInputsOf,
   elaborateInterface,
   loadDocument,
+  t,
   type InputSpec,
   type Json,
   type LookedState,
@@ -350,7 +351,7 @@ function RangeExampleView(props: { example: RangeExample }) {
         <p class="dinkster-metadata">{props.example.row}</p>
         <CanvasSidePart
           facts={facts().map((fact) => ({
-            key: fact.key,
+            key: t(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
             value: (
               <>
                 <Show when={fact.busy === true}>

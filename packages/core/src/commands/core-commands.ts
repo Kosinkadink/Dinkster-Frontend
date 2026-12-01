@@ -1726,6 +1726,11 @@ const viewSetNodeSize: CommandDefinition = {
     const graphId = params.graphId as string
     const viewNode = doc.view.graphs[graphId]?.nodes[params.nodeId]
     if (params.size === null) {
+      if (viewNode?.frame?.open === true) {
+        for (const side of ['width', 'height'] as const)
+          if (viewNode.frame[side] !== undefined) tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', side])
+        return []
+      }
       if (viewNode && 'size' in viewNode)
         tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'size'])
       return []
@@ -1749,10 +1754,15 @@ const viewSetNodeSize: CommandDefinition = {
       })
       return []
     }
-    tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'size'], {
-      width: params.size.width,
-      height: params.size.height,
-    })
+    if (viewNode.frame?.open === true) {
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'width'], params.size.width)
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'frame', 'height'], params.size.height)
+    } else {
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'size'], {
+        width: params.size.width,
+        height: params.size.height,
+      })
+    }
     if (params.position !== undefined)
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'position'], params.position)
     return []
