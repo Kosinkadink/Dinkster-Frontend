@@ -170,7 +170,7 @@ test('unavailable run actions explain the refusal without submitting a run', asy
     await expect(page.locator('.dinkster-toast-stack').getByText(reason, { exact: true })).toBeVisible()
     expect(hover).toContain(reason)
     await page.mouse.move(5, 5)
-    await page.screenshot({ path: testInfo.outputPath(`${kind}-toast.png`) })
+    await page.screenshot({ path: testInfo.outputPath(`${kind}-toast.png`), animations: 'disabled' })
     expect(submissions).toBe(0)
     expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
     await page.getByRole('button', { name: 'Dismiss notification', exact: true }).click()
