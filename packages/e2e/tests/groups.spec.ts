@@ -266,6 +266,82 @@ test('rename via the group menu prompt', async ({ page }) => {
   expect((await groupsInDoc(page))[id]!.title).toBe('Loaders')
 })
 
+test('Group belongs to one drawn surface and covers selected frame descendants', async ({ page }) => {
+  const diagnostics = await page.evaluate(() => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'group-surfaces', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+        beside: { id: 'beside', type: '#atom', values: {} },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] },
+        nodes: { nested: { id: 'nested', type: '#leaf', values: {} } } },
+      leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        a: { id: 'a', type: '#atom', values: {} }, b: { id: 'b', type: '#atom', values: {} },
+      } },
+      atom: { id: 'atom', name: 'Amount', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {}, boundary: { body: [] } },
+    }, view: { graphs: {
+      root: { nodes: { first: { position: { x: 100, y: 150 }, frame: { open: true } },
+        second: { position: { x: 1000, y: 150 }, frame: { open: true } }, beside: { position: { x: 100, y: 850 } } } },
+      body: { nodes: { nested: { position: { x: 30, y: 40 }, frame: { open: true } } } },
+      leaf: { nodes: { a: { position: { x: 30, y: 60 } }, b: { position: { x: 330, y: 160 } } } },
+    } },
+  }, 'Group surfaces'))
+  expect(diagnostics).toEqual([])
+  await waitForWorkspaceReady(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.6 }))
+  const nodes = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map(node => ({
+    id: node.id, nodeId: node.source?.nodeId ?? node.id, path: node.source?.instancePath ?? [],
+    x: node.x, y: node.y, width: node.layout.width, height: node.layout.height,
+  })))
+  const firstA = nodes.find(node => node.nodeId === 'a' && node.path[0] === 'first')!
+  const firstB = nodes.find(node => node.nodeId === 'b' && node.path[0] === 'first')!
+  const secondA = nodes.find(node => node.nodeId === 'a' && node.path[0] === 'second')!
+  const first = nodes.find(node => node.id === 'first')!
+  const select = async (ids: readonly string[]) => {
+    await page.keyboard.press('Escape')
+    const canvas = page.getByTestId('graph-canvas')
+    const box = (await canvas.boundingBox())!
+    await canvas.click({ position: { x: box.width - 300, y: box.height - 300 } })
+    for (const [index, id] of ids.entries()) {
+      const point = await headerPoint(page, id)
+      if (index > 0) await page.keyboard.down('Shift')
+      await page.mouse.click(point.x, point.y)
+      if (index > 0) await page.keyboard.up('Shift')
+    }
+    const point = await headerPoint(page, ids[0]!)
+    await page.mouse.click(point.x, point.y, { button: 'right' })
+    await expect(page.getByTestId('context-menu')).toBeVisible()
+  }
+  const group = page.locator('[data-item-id="core.node.groupSelection"]')
+  const before = await activeDoc(page)
+  // One definition used twice still has two distinct drawn surfaces.
+  await select([firstA.id, secondA.id])
+  await expect(group).toHaveCount(0)
+  await select([firstA.id, 'beside'])
+  await expect(group).toHaveCount(0)
+  expect(await activeDoc(page)).toEqual(before)
+  await select([firstA.id, firstB.id])
+  await group.click()
+  await expect(page.getByTestId('context-menu')).toBeHidden()
+  const grouped = await activeDoc(page)
+  const bounds = Object.values(grouped.view.graphs.leaf!.groups!)[0]!.bounds
+  expect(bounds).toEqual({ x: 10, y: 10, width: 340 + firstB.width, height: 170 + firstB.height })
+  expect(grouped.view.graphs.root!.groups).toBeUndefined()
+  expect(grouped.view.graphs.body!.groups).toBeUndefined()
+  expect(grouped.graphs).toEqual(before.graphs)
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.length)).toBe(2)
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).view.graphs.leaf!.groups ?? {}).toEqual({})
+  // The selected outer frame covers its selected descendants at every depth.
+  await select([first.id, firstA.id, 'beside'])
+  await group.click()
+  const parent = Object.values((await activeDoc(page)).view.graphs.root!.groups!)[0]!.bounds
+  expect(parent.x).toBe(first.x - 20)
+  expect(parent.y).toBe(first.y - 50)
+  expect(parent.x + parent.width).toBeGreaterThanOrEqual(first.x + first.width + 20)
+  expect((await activeDoc(page)).view.graphs.leaf!.groups ?? {}).toEqual({})
+})
+
 test('edits a nested frame group through its menu without changing the parent group', async ({ page }) => {
   const diagnostics = await page.evaluate(() => window.__dinksterTest!.app.openDocument({
     format: 'dinkster-workflow', formatVersion: 1, lineage: 'inline-group-menu', root: 'root', graphs: {

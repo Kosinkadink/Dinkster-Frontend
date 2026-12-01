@@ -204,7 +204,7 @@ import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCor
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -3551,6 +3551,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           scopes?.upTo !== undefined,
           !isReadOnlyTab(tab),
           props.app.engineOffReason(tab, message),
+          selectionGroupInvocation(menuScene, currentGraphId(tab), {
+            nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
+          }) !== undefined,
         ),
         ...selectionLifecycleMenuGroups(target, {
           group: '15-subgraph-lifecycle',
@@ -4754,35 +4757,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setNetPrompt({ x: m.x, y: m.y, mode: 'rename', netId, initial: net.name })
       },
       groupSelection: () => {
-        // Create a group around the selected nodes' bounding box. Needs the
-        // scene (layout sizes), so it lives here rather than in a command.
         if (refuseFrozenEdit()) return
         const tab = activeTab()
         if (!tab) return
-        const selected = scene.nodes.filter((n) => controller.getSelection().has(n.id))
-        if (selected.length === 0) return
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-        for (const n of selected) {
-          minX = Math.min(minX, n.x)
-          minY = Math.min(minY, n.y)
-          maxX = Math.max(maxX, n.x + n.layout.width)
-          maxY = Math.max(maxY, n.y + n.layout.height)
-        }
-        const pad = 20
-        const headroom = 30 // title band clearance above the topmost node
-        props.app.dispatchTo(tab, {
-          command: 'view.createGroup',
-          params: {
-            graphId: currentGraphId(tab),
-            title: 'Group',
-            bounds: {
-              x: Math.round(minX - pad),
-              y: Math.round(minY - pad - headroom),
-              width: Math.round(maxX - minX + pad * 2),
-              height: Math.round(maxY - minY + pad * 2 + headroom),
-            },
-          },
+        const invocation = selectionGroupInvocation(renderer.getScene(), currentGraphId(tab), {
+          nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
         })
+        if (invocation !== undefined) props.app.dispatchTo(tab, invocation)
       },
       renameGroup: (params, m) => {
         if (refuseFrozenEdit()) return

@@ -70,6 +70,48 @@ export function menuFlat(groups: readonly ResolvedMenuGroup[]): { item: MenuItem
   return out
 }
 
+/** Group bounds belong to one drawn surface, not merely one graph definition. */
+export function selectionGroupInvocation(
+  scene: Scene,
+  graphId: string,
+  selection: { readonly nodes: ReadonlySet<string>; readonly reroutes: ReadonlySet<string>; readonly groups: ReadonlySet<string> },
+): CommandInvocation | undefined {
+  const nodes = new Map(scene.nodes.map((node) => [node.id, node]))
+  const covered = (frameId: string | undefined): boolean => {
+    while (frameId !== undefined) {
+      if (selection.nodes.has(frameId)) return true
+      frameId = nodes.get(frameId)?.source?.frameId
+    }
+    return false
+  }
+  const selected = scene.nodes.filter((node) => selection.nodes.has(node.id) && !covered(node.source?.frameId))
+  if (selected.length === 0) return undefined
+  const surfaces = new Set([
+    ...selected,
+    ...scene.reroutes.filter((point) => selection.reroutes.has(point.id) && !covered(point.source?.frameId)),
+    ...scene.groups.filter((group) => selection.groups.has(group.id) && !covered(group.source?.frameId)),
+  ].map((item) => item.source?.frameId))
+  if (surfaces.size !== 1) return undefined
+  const source = selected[0]!.source
+  const minX = Math.min(...selected.map((node) => node.x)) - (source?.offsetX ?? 0)
+  const minY = Math.min(...selected.map((node) => node.y)) - (source?.offsetY ?? 0)
+  const maxX = Math.max(...selected.map((node) => node.x + node.layout.width)) - (source?.offsetX ?? 0)
+  const maxY = Math.max(...selected.map((node) => node.y + node.layout.height)) - (source?.offsetY ?? 0)
+  const pad = 20
+  const headroom = 30
+  return {
+    command: 'view.createGroup',
+    params: {
+      graphId: source?.graphId ?? graphId,
+      title: 'Group',
+      bounds: {
+        x: Math.round(minX - pad), y: Math.round(minY - pad - headroom),
+        width: Math.round(maxX - minX + pad * 2), height: Math.round(maxY - minY + pad * 2 + headroom),
+      },
+    },
+  }
+}
+
 /** Resolve a canvas menu, including app-owned availability overrides. */
 export function resolveNodeMenuGroups(
   registry: MenuRegistry,
@@ -77,10 +119,11 @@ export function resolveNodeMenuGroups(
   queueUpToAvailable: boolean,
   createSubgraphAvailable = true,
   queueUpToReason?: string,
+  groupSelectionAvailable = true,
 ): readonly ResolvedMenuGroup[] {
   return registry.resolve(ctx).map((group) => ({
     ...group,
-    items: group.items.map((item) =>
+    items: group.items.filter((item) => item.id !== 'core.node.groupSelection' || groupSelectionAvailable).map((item) =>
       item.id === 'core.node.queueSelection' && !queueUpToAvailable
         ? { ...item, disabled: true, ...(queueUpToReason === undefined ? {} : { disabledReason: queueUpToReason }) }
         : (item.id === 'core.canvas.createSubgraph' || item.id.startsWith('core.canvas.create') && item.id.endsWith('Region')) && !createSubgraphAvailable
