@@ -99,6 +99,12 @@ function BackendRow(props: {
     if (props.backend) await props.app.startBackend(props.backend)
     else if (!await props.app.addBackendByUrl(props.url, { label: props.name, onFailure: setConnectionFailure })) setConnectFailed(true)
   }
+  const tokenSaved = () => {
+    if (retired || registry()) return
+    void perform(() => connectionStatus() === 'connected'
+      ? props.app.refreshBackendSchemas(props.backend!)
+      : connect())
+  }
   const remove = async () => {
     const backend = props.backend
     if (!await props.connections.remove(props.url)) return
@@ -167,7 +173,7 @@ function BackendRow(props: {
             </>}</Show>
           </div>
           <Show when={confirmRestart()}><EngineRestartConfirmation pending={busy()} onCancel={() => setConfirmRestart(false)} onConfirm={() => { void restart(true) }} /></Show>
-          <Show when={editingToken()}><ConnectionCredentialControls connections={props.connections} url={props.url} name={props.name} onClose={() => setEditingToken(false)} /></Show>
+          <Show when={editingToken()}><ConnectionCredentialControls connections={props.connections} url={props.url} name={props.name} onClose={() => setEditingToken(false)} onSaved={tokenSaved} /></Show>
     </>}>
       <ProductConfirmation title={message('backendsPanel.removeTitle', { backend: props.name })} consequence={message('backendsPanel.removeNotice', { backend: props.name })}
         error={error() || props.connections.error() ? message('backendsPanel.removeFailed', { backend: props.name, reason: error() || props.connections.error() }) : undefined}

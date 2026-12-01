@@ -6,6 +6,66 @@ const BACKENDS_SURFACE = '.product-tabpanel:has(> [data-testid="backends-panel"]
 
 test.use({ hasTouch: true, deviceScaleFactor: 2 })
 
+test('saving an access token retries unloaded nodes without another action', async ({ page }) => {
+  await installRoutes(page)
+  await mockProjectPacks(page)
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.addInitScript(() => {
+    localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'dark' } }))
+    localStorage.setItem('dinkster.connectionProfiles', JSON.stringify({ v: 1, profiles: [
+      { id: 'cp-token', name: 'Studio', url: 'http://studio.test:9000', createdAt: 1 },
+    ] }))
+  })
+  let accepted = false
+  let nodeReads = 0
+  await page.exposeFunction('saveStudioToken', async (token: string) => { accepted = token === 'correct-token' })
+  await page.route('http://studio.test:9000/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/nodes') nodeReads++
+    if (!accepted) return route.fulfill({ status: 401, json: { error: 'unauthorized' } })
+    if (path === '/api/nodes') return route.fulfill({ json: {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'token-regression', schemaWire: 2 }, nodes: {},
+    } })
+    if (path === '/supervisor/status') return route.fulfill({ status: 404, json: {} })
+    return route.fulfill({ json: {} })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(() => {
+    window.dinksterDesktop = {
+      locale: async () => 'en', info: async () => ({}),
+      connectionCredentials: async () => ({ custody: true, profiles: ['cp-token'] }),
+      setConnectionCredential: async (_id: string, _url: string | undefined, secret: string | null) => {
+        await (window as unknown as { saveStudioToken(token: string | null): Promise<void> }).saveStudioToken(secret)
+      },
+    } as typeof window.dinksterDesktop
+  })
+  await page.getByTestId('backends-sidebar-toggle').click()
+  await setShellRegion(page, 'right', false)
+  const studio = page.getByTestId('backend-row').filter({ hasText: 'Studio' })
+  await studio.locator('button[aria-controls]').click()
+  await studio.getByTestId('profile-connect').click()
+  await expect(studio.getByRole('alert')).toContainText('refused access')
+  const edit = async (token: string) => {
+    await studio.getByRole('button', { name: 'Actions for Studio' }).click()
+    await page.getByRole('menuitem', { name: 'Change access token' }).click()
+    await studio.getByTestId('profile-token-editor-input').fill(token)
+    await studio.getByTestId('profile-token-save').click()
+    await expect(studio.getByTestId('profile-token-editor-input')).toHaveCount(0)
+  }
+  let readsBeforeSave = nodeReads
+  await edit('still-wrong')
+  await expect.poll(() => nodeReads).toBeGreaterThan(readsBeforeSave)
+  await expect(studio.getByRole('alert')).toContainText('refused access')
+  await edit('correct-token')
+  await expect(studio.locator('button[aria-controls]')).toContainText('0 node types')
+  await expect(studio.getByRole('alert')).toHaveCount(0)
+  readsBeforeSave = nodeReads
+  await edit('replacement-token')
+  await expect(studio.locator('button[aria-controls]')).toContainText('0 node types')
+  expect(nodeReads).toBe(readsBeforeSave)
+})
+
 test('retry feedback replaces the warning and resolved attempts leave Problems', async ({ page }) => {
   await installRoutes(page)
   await mockProjectPacks(page)
