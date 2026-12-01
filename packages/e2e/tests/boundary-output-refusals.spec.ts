@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, openRailPanel, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, openRailPanel, selectProductOption, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_OUTPUT_REFUSAL_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -114,10 +114,13 @@ test('a reroute refuses a direct boundary output with a visible diagnostic', asy
     return { revision: tab.store.revision, outputs }
   })
   const message = "Cannot expose reroute 'junction' on boundary outputs: structural producers require stamped public output types"
+  const problemsBefore = await page.evaluate(() => window.__dinksterTest!.app.problems.get())
   await dragReroute(page)
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
-    .filter((diagnostic) => diagnostic.code === 'boundary.structuralProducerUnsupported')
-    .map((diagnostic) => diagnostic.message))).toEqual([message])
+  await expect(page.locator('.dinkster-toast-message')).toBeVisible()
+  await expect(page.locator('.dinkster-toast-message')).toHaveText('Cannot make that change: it is not supported here.')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.logs.get()
+    .filter((entry) => entry.source === 'canvas' && entry.message.startsWith('boundary.structuralProducerUnsupported:'))
+    .map((entry) => entry.message))).toEqual([`boundary.structuralProducerUnsupported: ${message}`])
   const after = await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const outputs = window.__dinksterTest!.renderer!.getScene().boundaryNodes
@@ -125,10 +128,15 @@ test('a reroute refuses a direct boundary output with a visible diagnostic', asy
     return { revision: tab.store.revision, outputs }
   })
   expect(after).toEqual(before)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get())).toEqual(problemsBefore)
 
   await openRailPanel(page, 'Problems')
   await expect(page.getByTestId('problems-panel')).toBeVisible()
-  await expect(page.getByTestId('problems-panel')).toContainText("Cannot expose reroute 'junction' on boundary outputs")
+  await expect(page.getByTestId('problems-panel')).not.toContainText(message)
+  await page.getByTestId('bottom-panel-toggle').click()
+  await selectProductOption(page, page.getByTestId('log-scope'), 'app')
+  await expect(page.getByTestId('log-panel')).toBeVisible()
+  await expect(page.getByTestId('log-panel')).toContainText(`boundary.structuralProducerUnsupported: ${message}`)
   await page.mouse.move(20, 20)
   if (proofDir) {
     await page.screenshot({

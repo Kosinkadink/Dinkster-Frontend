@@ -55,6 +55,7 @@ async function openLists(page: Page, values: Record<string, unknown> = {}): Prom
     } as never, 'Lists')
     window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 150, scale: 1 })
   }, { styles: STYLES, many: MANY, values })
+  await waitForWorkspaceReady(page)
 }
 
 const value = (page: Page, key: string) => page.evaluate((key) => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values[key], key)
@@ -76,7 +77,7 @@ test('a choice opens one list in its row; a pick stores the option value once an
   expect(await canUndo(page)).toBe(false)
   await expect(options(page)).toHaveCount(4)
   await expect(active(page)).toContainText('Portrait')
-  await expect(active(page).locator('[aria-label=saved]')).toHaveCount(1)
+  await expect(active(page).getByRole('img', { name: 'Saved', exact: true })).toHaveCount(1)
   // The two Portraits are told apart by their information.
   await expect(options(page).nth(3)).toContainText('sdxl')
   await page.keyboard.type('LINE')
@@ -130,13 +131,20 @@ test('a saved value missing from the options is kept and marked, never offered a
   const style = await rowPoint(page, 'style')
   await page.mouse.click(style.x, style.y)
   await expect(options(page)).toHaveCount(4)
-  await expect(page.locator('[data-editor-surface="in-row-list"] [aria-label=saved]')).toHaveCount(0)
+  await expect(page.locator('[data-editor-surface="in-row-list"]').getByRole('img', { name: 'Saved', exact: true })).toHaveCount(0)
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-problem')).toContainText('Not in the current list')
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-facts')).toContainText('style-retired')
   // No saved entry is visible, so the first option is the candidate.
   await expect(active(page)).toContainText('Portrait')
   await page.keyboard.press('Escape')
   expect(await value(page, 'style')).toBe('style-retired')
+  const closed = page.getByTestId('row-focus')
+  await expect(closed.locator('.dinkster-canvas-side-facts')).toContainText('style-retired')
+  await expect(closed.locator('.dinkster-canvas-side-problem')).toContainText('Not in the current list')
+  await page.mouse.click(style.x, style.y)
+  await options(page).nth(1).click()
+  await expect.poll(() => value(page, 'style')).toBe('style-landscape')
+  await expect(closed.locator('.dinkster-canvas-side-problem')).toHaveCount(0)
 })
 
 test('Escape, Ctrl+Enter and composition never pick the highlight', async ({ page }) => {
@@ -195,10 +203,10 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await openLists(page)
   // Hold the next store so its pending and refused states can be seen.
   await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as Record<string, unknown> & { dispatchTo: (...args: unknown[]) => unknown }
+    const app = window.__dinksterTest!.app as unknown as Record<string, unknown> & { dispatchEditTo: (...args: unknown[]) => unknown }
     const state = window as unknown as { heldCalls: number; refuseHeld?: () => void }
     state.heldCalls = 0
-    app.dispatchTo = () => {
+    app.dispatchEditTo = () => {
       state.heldCalls += 1
       return new Promise((resolve) => { state.refuseHeld = () => resolve({ ok: false, diagnostics: [{ severity: 'error', message: 'Refused for this test' }] }) })
     }
@@ -218,7 +226,7 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await expect(filter(page)).toHaveCount(1)
   expect(await value(page, 'sampler')).toBe('euler')
   expect(await canUndo(page)).toBe(false)
-  await page.evaluate(() => { delete (window.__dinksterTest!.app as unknown as Record<string, unknown>).dispatchTo })
+  await page.evaluate(() => { delete (window.__dinksterTest!.app as unknown as Record<string, unknown>).dispatchEditTo })
   // Alt+Down reaches the default link; Enter stores the declared default although no option holds it.
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-link[data-focused="true"]')).toHaveCount(1)

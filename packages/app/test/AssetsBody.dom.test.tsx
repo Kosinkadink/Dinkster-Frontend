@@ -548,11 +548,13 @@ describe('Assets dock body', () => {
 })
 
 describe('Shared asset selection', () => {
-  it.each(['selection', 'engine'])('ignores a pending hide completion after changing %s', async (change) => {
+  it.each(['selection', 'engine', 'unchanged'])('keeps hide and Show scoped with %s selection context', async (change) => {
     const item = (name: string) => assetEntryOf({ id: name, name, kind: 'model/checkpoint', digest: `blake3:${'a'.repeat(64)}`,
       virtualPath: `mounts/models/${name}`, rawRef: { digest: `blake3:${'a'.repeat(64)}`, virtualPath: `mounts/models/${name}` }, source: { id: 'mount:models', label: 'Models' } })
     let finish!: () => void
-    const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {} as never }, fetchAssetLocationDetails: async () => [] }
+    const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {
+      hiddenModels: [{ name: 'first.safetensors', kind: 'model/checkpoint', identities: ['local-file-identity'] }],
+    } as never }, unhideModel: vi.fn().mockResolvedValue({}), fetchAssetLocationDetails: async () => [] }
     const second = { ...first, hideModel: vi.fn() }
     const [connection, setConnection] = createSignal(first)
     const [entry, setEntry] = createSignal(item('first.safetensors'))
@@ -561,14 +563,24 @@ describe('Shared asset selection', () => {
     const dispose = render(() => <AssetEntrySelection entry={entry()} adapters={[]} backendId="native" connection={connection()} visibilityConnection={connection()} backendUrl="" onVisibilityChanged={changed} />, root)
     try {
       const button = () => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="model-visibility-action"] button')].find((row) => row.textContent === 'Hide in this project')!
-      button().click(); button().click()
-      expect(button().getAttribute('aria-disabled')).toBe('true')
+      button().click()
+      expect(button().disabled).toBe(true)
       expect(button().getAttribute('aria-busy')).toBe('true')
       if (change === 'engine') setConnection(second)
-      else setEntry(item('second.safetensors'))
+      else if (change === 'selection') setEntry(item('second.safetensors'))
       finish(); await Promise.resolve(); await Promise.resolve()
+      if (change === 'unchanged') {
+        expect(root.textContent).toContain('Hidden from this project: first.safetensors')
+        expect(root.querySelector('.dinkster-confirmation')).toBeNull()
+        expect(button()).toBeUndefined()
+        ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Show')!.click()
+        await Promise.resolve(); await Promise.resolve()
+        expect(button()).toBeDefined()
+        expect(first.unhideModel).toHaveBeenCalledWith('local-file-identity')
+        return
+      }
       expect(changed).not.toHaveBeenCalled()
-      expect(root.textContent).not.toContain('Hidden in this project.')
+      expect(root.textContent).not.toContain('Hidden from this project:')
       expect(second.hideModel).not.toHaveBeenCalled()
     } finally { dispose() }
   })

@@ -345,7 +345,9 @@ cases. A violation exits nonzero with its source path and line.
   explicitly so style/class props cannot bypass the check.
 - Class names must be static names defined by that stylesheet. Conditional
   choices between shared classes are supported; caller-provided class strings
-  and `classList` are not.
+  and `classList` are not. Product source cannot reference `parseHTMLUnsafe`,
+  `setHTMLUnsafe` or `shadowrootmode`; their closed declarative trees cannot be
+  inspected by the DOM/browser class monitor. Use enrolled DOM APIs instead.
 - Native buttons, inputs, selects, textareas and dialogs belong only in the
   enumerated shared primitive implementations. Screens use Product components.
   The check also covers imperative control creation and class/style attributes.

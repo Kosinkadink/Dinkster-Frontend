@@ -11,6 +11,7 @@ import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from './editors.js'
 import { executionActivity } from './execution-activity.js'
 import { FrameRateStatus } from './FrameRateStatus.js'
 import { MemoryStatusController } from './memory-status.js'
+import { graphicsCardName } from './graphics-card-name.js'
 import { Icon } from './Icon.js'
 import { ProductButton } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
@@ -91,7 +92,7 @@ function MemoryItem(props: { readonly backend: Backend; readonly connected: () =
     const measurement = governor.measured
     if (/^cpu(?:$|:)/.test(device) || measurement === null || measurement.totalBytes <= 0) return []
     const used = measurement.totalBytes - (measurement.driverFreeBytes ?? measurement.freeBytes)
-    return [{ device, name: measurement.gpuName ?? device, used, total: measurement.totalBytes, share: used / measurement.totalBytes }]
+    return [{ device, name: graphicsCardName(measurement.gpuName ?? device), used, total: measurement.totalBytes, share: used / measurement.totalBytes }]
   }).sort((a, b) => b.share - a.share))
   const stale = () => sample() !== undefined && connection() === 'connected' && now() - received() > 6000
   const label = () => `${message('shell.panel.memory.title')}: ${cards().map((card) => `${card.name}: ${formatByteSize(card.used)} / ${formatByteSize(card.total)}`).join('; ')}${stale() ? ` (${message('shell.status.memoryStale')})` : ''}`

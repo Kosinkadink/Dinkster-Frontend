@@ -12,8 +12,13 @@ import { storedSaveTargetFixes, applyStoredProblemFixes, buttonAvailability, CON
 import { decodeSteps } from '../src/actions/steps.js'
 import type { CommandDefinition } from '../src/commands/contract.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
+import { DocumentStore } from '../src/commands/store.js'
 import { createLocalSession, type DocumentSession } from '../src/commands/session.js'
-import { compile, documentResolver } from '../src/compile/compile.js'
+import { compile, documentNodeResolver, documentResolver } from '../src/compile/compile.js'
+import { boundaryButtons, boundaryItems } from '../src/format/document.js'
+import { loadDocument } from '../src/format/migrate.js'
+import { elaborateInterface } from '../src/schema/elaborate.js'
+import { deriveBoundarySchema } from '../src/schema/derive-boundary.js'
 import { effectiveOccurrenceTopology } from '../src/compile/effective-topology.js'
 import { diag } from '../src/diagnostics.js'
 import { replayHistoryOps, type HistorySnapshotRecord } from '../src/commands/store.js'
@@ -359,7 +364,7 @@ describe('one press is one undo step, or nothing', () => {
       expect(await set(count)).toMatchObject({ kind: 'done' })
       expect(valuesOf(session)).toEqual({ count })
       expect(valuesOf(session, 'sibling')).toEqual({ count: 1 })
-      expect(session.doc.graphs.g0!.links).toEqual(document.graphs.g0!.links)
+      expect(session.doc.graphs.g0!.links).toEqual(count > 2 ? document.graphs.g0!.links : {})
       expect(session.undo()).toBe(true)
       expect(session.doc.graphs).toEqual(document.graphs)
       expect(session.canUndo).toBe(false)
@@ -374,6 +379,9 @@ describe('one press is one undo step, or nothing', () => {
   it('keeps multiple-choice Ask answers as list locals for later steps', async () => {
     addSchema('test.ask-list', [
       { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, default: 0 },
+      { kind: 'group', id: 'outputs', grows: { count: 'count' }, maxMembers: 8,
+        keys: { numbered: { prefix: '', start: 1, pad: 0 } },
+        value: { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['INT'] } } },
       { kind: 'button', id: 'ask', label: 'Choose', steps: [
         { step: 'ask', title: 'Choose entries', rows: [{ id: 'choices', type: { kind: 'list', element: { kind: 'concrete', types: ['COMBO'] } }, default: ['alpha'], widget: { type: 'MULTI_COMBO', options: ['alpha', 'beta'] } }] },
         { step: 'set', field: 'count', value: { formula: 'len(choices)' } },
@@ -1883,6 +1891,328 @@ describe('steps outside the workflow', () => {
 })
 
 describe('steps inside a subgraph occurrence', () => {
+  it.each([1, 2].flatMap((depth) => [0, 1, 4].map((prefix) => [depth, prefix] as const)))('forwards SetEach only to the shown members through %i levels with %i inside members', async (depth, prefix) => {
+    addSchema('test.forwarded_group', [
+      { kind: 'group', id: 'items', grows: 'button', minMembers: 0, maxMembers: 6,
+        keys: { numbered: { prefix: 'item_', start: 1, pad: 0 } }, member: [
+          { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, default: 0 },
+        ] },
+      { kind: 'button', id: 'increase', label: 'Increase', steps: [{ step: 'setEach', group: 'items', field: 'value', value: { formula: 'value + 7' } }] },
+      { kind: 'button', id: 'position', label: 'Position', steps: [{ step: 'setEach', group: 'items', field: 'value', value: { formula: 'value + index() + len(keys(items)) + int(key() != keys(items)[index()]) * 1000' } }] },
+      { kind: 'button', id: 'range', label: 'Range', steps: [{ step: 'setEach', group: 'items', field: 'value', value: { formula: '10 + index() * 90 // (len(items) - 1)' } }] },
+    ])
+    const root = documentOf({ first: { type: depth === 1 ? '#g1' : '#g2' }, second: { type: depth === 1 ? '#g1' : '#g2' } })
+    const middlePrefix = depth === 2 && prefix === 4 ? 2 : 0
+    const insideMembers = Array.from({ length: prefix - middlePrefix }, (_, index) => `item_${index + 1}`)
+    const inner = documentOf({ inner: { type: 'test.forwarded_group',
+      values: Object.fromEntries(insideMembers.map((member) => [`items.${member}.value`, 5])),
+      dynamic: { items: { members: insideMembers, seq: insideMembers.length } },
+    } }).graphs.g0!
+    const middle = documentOf({ detail: { type: '#g1', ...(middlePrefix === 0 ? {} : {
+      values: { 'items.item_1.value': 6, 'items.item_2.value': 6 },
+      dynamic: { items: { members: ['item_1', 'item_2'], seq: 2 } },
+    }) } }).graphs.g0!
+    const session = sessionOf({ ...root, graphs: { ...root.graphs,
+      g1: { ...inner, id: asGraphDefId('g1'), boundary: { body: [] } },
+      ...(depth === 1 ? {} : { g2: { ...middle, id: asGraphDefId('g2'), boundary: { body: [] } } }),
+    } })
+    expect(session.dispatch({ command: 'boundary.showButton', params: { graphId: 'g1', node: 'inner', button: 'increase' } }).ok).toBe(true)
+    expect(session.dispatch({ command: 'boundary.showButton', params: { graphId: 'g1', node: 'inner', button: 'position' } }).ok).toBe(true)
+    expect(session.dispatch({ command: 'boundary.showButton', params: { graphId: 'g1', node: 'inner', button: 'range' } }).ok).toBe(true)
+    if (depth === 2) expect(session.dispatch({ command: 'boundary.showButton', params: { graphId: 'g2', node: 'detail', button: 'increase' } }).ok).toBe(true)
+    if (depth === 2) expect(session.dispatch({ command: 'boundary.showButton', params: { graphId: 'g2', node: 'detail', button: 'position' } }).ok).toBe(true)
+    if (depth === 2) expect(session.dispatch({ command: 'boundary.showButton', params: { graphId: 'g2', node: 'detail', button: 'range' } }).ok).toBe(true)
+    const definition = session.doc.graphs[depth === 1 ? 'g1' : 'g2']!
+    const group = boundaryItems(definition.boundary, 'inputs')[0]!.id
+    const before: WorkflowDocument = { ...session.doc, graphs: { ...session.doc.graphs, g0: { ...session.doc.graphs.g0!, nodes: {
+      first: { ...session.doc.graphs.g0!.nodes.first!, values: { [`${group}.item_1.value`]: 10, [`${group}.item_2.value`]: 20 }, dynamic: { [group]: { members: ['item_1', 'item_2'], seq: 2 } } },
+      second: { ...session.doc.graphs.g0!.nodes.second!, values: { [`${group}.item_1.value`]: 80 }, dynamic: { [group]: { members: ['item_1'], seq: 1 } } },
+    } } } }
+    const run = sessionOf(before)
+    const host = hostOf({ schemaResolverFor: (current) => documentResolver(current, resolve),
+      schemaOf: (current, graphId, node) => documentNodeResolver(current, resolve)(graphId, node) })
+    const outcome = await runPress(run, { graphId: 'g0', nodeId: 'first', button: boundaryButtons(definition.boundary)[0]!.id }, host)
+    expect(outcome).toMatchObject({ kind: 'done' })
+    expect(outcome.warning).toBeUndefined()
+    expect(outcome.message).toBe(prefix === 0 ? undefined : 'Set 2 fields.')
+    expect(outcome.skipped.map((item) => item.why)).toEqual(Array.from({ length: prefix }, () => 'inside'))
+    expect(run.doc.graphs.g1).toEqual(before.graphs.g1)
+    if (depth === 2) expect(run.doc.graphs.g2).toEqual(before.graphs.g2)
+    expect(run.doc.graphs.g0!.nodes.second).toEqual(before.graphs.g0!.nodes.second)
+    expect(run.doc.graphs.g0!.nodes.first!.values).toEqual({ [`${group}.item_1.value`]: 17, [`${group}.item_2.value`]: 27 })
+    expect(run.undo()).toBe(true)
+    expect(run.doc).toEqual(before)
+    expect(run.canUndo).toBe(false)
+    expect(await runPress(run, { graphId: 'g0', nodeId: 'first', button: 'position' }, host)).toMatchObject({ kind: 'done' })
+    expect(run.doc.graphs.g0!.nodes.first!.values).toEqual({ [`${group}.item_1.value`]: 12, [`${group}.item_2.value`]: 23 })
+    expect(run.doc.graphs.g1).toEqual(before.graphs.g1)
+    if (depth === 2) expect(run.doc.graphs.g2).toEqual(before.graphs.g2)
+    expect(run.doc.graphs.g0!.nodes.second).toEqual(before.graphs.g0!.nodes.second)
+    expect(run.undo()).toBe(true)
+    expect(run.doc).toEqual(before)
+    expect(await runPress(run, { graphId: 'g0', nodeId: 'first', button: 'range' }, host)).toMatchObject({ kind: 'done' })
+    expect(run.doc.graphs.g0!.nodes.first!.values).toEqual({ [`${group}.item_1.value`]: 10, [`${group}.item_2.value`]: 100 })
+    expect(run.doc.graphs.g1).toEqual(before.graphs.g1)
+    if (depth === 2) expect(run.doc.graphs.g2).toEqual(before.graphs.g2)
+    expect(run.doc.graphs.g0!.nodes.second).toEqual(before.graphs.g0!.nodes.second)
+    expect(run.undo()).toBe(true)
+    expect(run.doc).toEqual(before)
+    const innerRun = sessionOf(before)
+    const innerOutcome = await runPress(innerRun, { graphId: 'g1', nodeId: 'inner', button: 'increase',
+      instancePath: depth === 1 ? ['first'] : ['first', 'detail'],
+    }, host)
+    expect(innerOutcome.kind).toBe('done')
+    expect(innerOutcome.skipped.some((item) => item.why === 'inside')).toBe(false)
+    expect(innerOutcome.message ?? '').not.toContain('is inside')
+    expect(innerOutcome.message ?? '').not.toContain('are inside')
+    if (insideMembers.length > 0) expect(innerRun.doc.graphs.g1!.nodes.inner!.values['items.item_1.value']).toBe(12)
+  })
+
+  it.each([1, 2])('promotes a button and its written fields through %i levels, preserving private reads and occurrence ownership', async (depth) => {
+    addSchema('test.promoted_button', [
+      { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 3 },
+      { kind: 'input', id: 'delta', type: { kind: 'concrete', types: ['INT'] }, default: 7 },
+      { kind: 'button', id: 'increase', label: 'Increase', steps: [{ step: 'set', field: 'amount', value: { formula: 'amount + delta' } }] },
+      { kind: 'button', id: 'structural', label: 'Disconnect', steps: [{ step: 'disconnect', input: 'amount' }] },
+    ])
+    const root = documentOf({ first: { type: depth === 1 ? '#g1' : '#g2' }, second: { type: depth === 1 ? '#g1' : '#g2' } })
+    const inner = documentOf({ inner: { type: 'test.promoted_button', values: { amount: 3, delta: 7 } } }).graphs.g0!
+    const middle = documentOf({ detail: { type: '#g1', values: {} } }).graphs.g0!
+    const doc: WorkflowDocument = { ...root, graphs: { ...root.graphs,
+      g1: { ...inner, id: asGraphDefId('g1'), name: 'Detail', boundary: { body: [] } },
+      ...(depth === 1 ? {} : { g2: { ...middle, id: asGraphDefId('g2'), name: 'Portrait', boundary: { body: [] } } }),
+    } }
+    const session = sessionOf(doc)
+    const promote = (graphId: string, node: string, button: string) => session.dispatch({ command: 'boundary.showButton', params: { graphId, node, button } })
+    const command = coreCommandRegistry().get('boundary.showButton')!
+    const prepared = command.prepareForSharedReplay!(doc, { graphId: 'g1', node: 'inner', button: 'increase' },
+      { kind: 'initial', schemaResolverFor: () => resolve }, undefined)!
+    if (!prepared.ok) throw new Error('promotion preparation failed')
+    const unchangedReplay = new DocumentStore(doc, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
+    expect(unchangedReplay.dispatch({ command: command.id, params: prepared.params }).ok).toBe(true)
+    const concurrent: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, g1: { ...doc.graphs.g1!,
+      boundary: { body: [{ kind: 'section', id: 'other', rows: [] }] },
+    } } }
+    const changedReplay = new DocumentStore(concurrent, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
+    expect(changedReplay.dispatch({ command: command.id, params: prepared.params }).ok).toBe(false)
+    expect(changedReplay.doc).toEqual(concurrent)
+    const refused = promote('g1', 'inner', 'structural')
+    expect(refused.ok).toBe(false)
+    expect(session.doc).toEqual(doc)
+    expect(promote('g1', 'inner', 'increase').ok).toBe(true)
+    const firstPromotion = session.doc
+    expect(session.undo()).toBe(true)
+    expect(session.doc).toEqual(doc)
+    expect(session.redo()).toBe(true)
+    expect(session.doc).toEqual(firstPromotion)
+    expect(boundaryItems(session.doc.graphs.g1!.boundary, 'inputs').map((item) => item.binds)).toEqual([
+      { kind: 'port', node: 'inner', port: 'amount' },
+    ])
+    if (depth === 2) expect(promote('g2', 'detail', 'increase').ok).toBe(true)
+    const def = session.doc.graphs[depth === 1 ? 'g1' : 'g2']!
+    const field = boundaryItems(def.boundary, 'inputs')[0]!.id
+    const button = boundaryButtons(def.boundary)[0]!.id
+    for (const [nodeId, value] of [['first', 10], ['second', 80]] as const) {
+      expect(session.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId, inputId: field, value } }).ok).toBe(true)
+    }
+    const before = session.doc
+    const host = hostOf({ schemaResolverFor: (current) => documentResolver(current, resolve),
+      schemaOf: (current, graphId, node) => documentNodeResolver(current, resolve)(graphId, node),
+    })
+    const target = { graphId: 'g0', nodeId: 'first', button }
+    expect(buttonAvailability(session.doc, target, host)).toEqual({ enabled: true })
+    expect(await runPress(session, target, host)).toMatchObject({ kind: 'done' })
+    expect(session.doc.graphs.g0!.nodes.first!.values[field]).toBe(17)
+    expect(session.doc.graphs.g0!.nodes.second!.values[field]).toBe(80)
+    expect(session.doc.graphs.g1).toEqual(before.graphs.g1)
+    if (depth === 2) expect(session.doc.graphs.g2).toEqual(before.graphs.g2)
+    const after = session.doc
+    expect(session.undo()).toBe(true)
+    expect(session.doc).toEqual(before)
+    expect(session.redo()).toBe(true)
+    const reopened = sessionOf(JSON.parse(JSON.stringify(session.doc)))
+    expect(await runPress(reopened, target, host)).toMatchObject({ kind: 'done' })
+    expect(reopened.doc.graphs.g0!.nodes.first!.values[field]).toBe(24)
+    expect(after.graphs.g0!.nodes.first!.values[field]).toBe(17)
+    const schema = documentNodeResolver(after, resolve)('g0', after.graphs.g0!.nodes.first!)!
+    expect(elaborateInterface(schema, after.graphs.g0!.nodes.first!).items.some((item) => item.kind === 'button' && item.id === button)).toBe(true)
+    const forwarded = schema.body.find((row) => row.kind === 'button' && row.id === button)!
+    if (forwarded.kind !== 'button') throw new Error('forwarded button missing')
+    const { outer: _outer, promotedFrom: _forward, ...declaration } = forwarded
+    expect(declaration).toEqual(resolve('test.promoted_button')!.body.find((row) => row.kind === 'button' && row.id === 'increase'))
+    const compiledInputs = (current: WorkflowDocument, wrapped: boolean) => {
+      const result = compile({ document: current, revision: 1, resolve,
+        scope: { kind: 'partial', targets: ['first', 'second'].map((instance) => ({
+          instancePath: wrapped ? (depth === 1 ? [instance] : [instance, 'detail']).map(asNodeId) : [],
+          node: asNodeId(wrapped ? 'inner' : instance),
+        })) }, connection: asConnectionId('buttons'), schemaHash: 'buttons' })
+      expect(result.ok, JSON.stringify(result)).toBe(true)
+      if (!result.ok) throw new Error('button inputs did not compile')
+      return ['first', 'second'].map((instance) => result.artifact.prompt[wrapped
+        ? `${instance}.${depth === 1 ? '' : 'detail.'}inner` : instance])
+    }
+    const plain = sessionOf(documentOf({ first: { type: 'test.promoted_button', values: { amount: 10, delta: 7 } },
+      second: { type: 'test.promoted_button', values: { amount: 80, delta: 7 } } }))
+    expect(await runPress(plain, target, hostOf())).toMatchObject({ kind: 'done' })
+    expect(compiledInputs(after, true)).toEqual(compiledInputs(plain.doc, false))
+    expect(compiledInputs(after, true).map((entry) => entry!.inputs)).toEqual([{ amount: 17, delta: 7 }, { amount: 80, delta: 7 }])
+    expect(session.dispatch({ command: 'boundary.hideButton', params: { graphId: def.id, itemId: button } }).ok).toBe(true)
+    expect(boundaryButtons(session.doc.graphs[def.id]!.boundary)).toEqual([])
+    expect(boundaryItems(session.doc.graphs[def.id]!.boundary, 'inputs')).toEqual(boundaryItems(after.graphs[def.id]!.boundary, 'inputs'))
+    expect(session.doc.graphs.g0!.nodes.first!.values[field]).toBe(17)
+    expect(session.undo()).toBe(true)
+    expect(session.doc).toEqual(after)
+    const fanoutBefore: WorkflowDocument = { ...before, graphs: { ...before.graphs, g1: { ...before.graphs.g1!, nodes: {
+      ...before.graphs.g1!.nodes, extra: { id: asNodeId('extra'), type: 'test.promoted_button', values: { amount: 2, delta: 13 } },
+    } } } }
+    const fanout = sessionOf(fanoutBefore)
+    const innerField = boundaryItems(fanout.doc.graphs.g1!.boundary, 'inputs')[0]!.id
+    expect(fanout.dispatch({ command: 'boundary.addBinding', params: { graphId: 'g1', itemId: innerField, node: 'extra', port: 'amount' } }).ok).toBe(true)
+    const fanoutDefinitions = fanout.doc.graphs.g1
+    expect(await runPress(fanout, target, host)).toMatchObject({ kind: 'done' })
+    expect(fanout.doc.graphs.g0!.nodes.first!.values[field]).toBe(17)
+    expect(fanout.doc.graphs.g0!.nodes.second!.values[field]).toBe(80)
+    const received = (current: WorkflowDocument) => {
+      const result = compile({ document: current, revision: 1, resolve,
+        scope: { kind: 'partial', targets: ['first', 'second'].flatMap((instance) => ['inner', 'extra'].map((id) => ({
+          instancePath: (depth === 1 ? [instance] : [instance, 'detail']).map(asNodeId), node: asNodeId(id),
+        }))) }, connection: asConnectionId('buttons'), schemaHash: 'buttons' })
+      expect(result.ok, JSON.stringify(result)).toBe(true)
+      return result.ok ? Object.values(result.artifact.prompt).map((entry) => entry.inputs.amount).sort((a, b) => Number(a) - Number(b)) : []
+    }
+    expect(received(fanout.doc)).toEqual([17, 17, 80, 80])
+    expect(fanout.doc.graphs.g1).toEqual(fanoutDefinitions)
+    expect(fanout.undo()).toBe(true)
+    expect(received(fanout.doc)).toEqual([10, 10, 80, 80])
+    expect(fanout.redo()).toBe(true)
+    expect(received(JSON.parse(JSON.stringify(fanout.doc)))).toEqual([17, 17, 80, 80])
+    addSchema('test.incompatible_button_target', [
+      { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['STRING'] }, default: 'kept' },
+    ])
+    const incompatible = sessionOf({ ...fanoutBefore, graphs: { ...fanoutBefore.graphs, g1: { ...fanoutBefore.graphs.g1!, nodes: {
+      ...fanoutBefore.graphs.g1!.nodes, extra: { id: asNodeId('extra'), type: 'test.incompatible_button_target', values: { amount: 'kept' } },
+    } } } })
+    const beforeIncompatible = incompatible.doc
+    const incompatibleAddition = incompatible.dispatch({ command: 'boundary.addBinding', params: { graphId: 'g1', itemId: innerField, node: 'extra', port: 'amount' } })
+    expect(incompatibleAddition.ok).toBe(false)
+    expect(incompatibleAddition.diagnostics.map((item) => [item.severity, item.code])).toContainEqual(['error', 'boundary.fanoutTypeMismatch'])
+    expect(incompatible.doc).toBe(beforeIncompatible)
+    expect(incompatible.canUndo).toBe(false)
+    expect(deriveBoundarySchema(incompatible.doc.graphs.g1!, resolve)).toEqual(deriveBoundarySchema(beforeIncompatible.graphs.g1!, resolve))
+    const renamed = sessionOf(doc)
+    expect(renamed.dispatch({ command: 'boundary.addItem', params: {
+      graphId: 'g1', side: 'inputs', node: 'inner', port: 'amount', itemId: 'gain', displayName: 'Inside gain',
+    } }).ok).toBe(true)
+    expect(renamed.dispatch({ command: 'boundary.showButton', params: { graphId: 'g1', node: 'inner', button: 'increase' } }).ok).toBe(true)
+    if (depth === 2) {
+      expect(renamed.dispatch({ command: 'boundary.addItem', params: {
+        graphId: 'g2', side: 'inputs', node: 'detail', port: 'gain', itemId: 'boost', displayName: 'Outside gain',
+      } }).ok).toBe(true)
+      expect(renamed.dispatch({ command: 'boundary.showButton', params: { graphId: 'g2', node: 'detail', button: 'increase' } }).ok).toBe(true)
+    }
+    const renamedField = depth === 1 ? 'gain' : 'boost'
+    for (const [nodeId, value] of [['first', 10], ['second', 80]] as const) {
+      expect(renamed.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId, inputId: renamedField, value } }).ok).toBe(true)
+    }
+    expect(renamed.dispatch({ command: 'boundary.renameItem', params: {
+      graphId: depth === 1 ? 'g1' : 'g2', side: 'inputs', itemId: renamedField, displayName: 'Renamed amount',
+    } }).ok).toBe(true)
+    const beforeRenamedPress = renamed.doc
+    expect(await runPress(renamed, target, host)).toMatchObject({ kind: 'done' })
+    expect(renamed.doc.graphs.g0!.nodes.first!.values).toEqual({ [renamedField]: 17 })
+    expect(renamed.doc.graphs.g0!.nodes.second!.values).toEqual({ [renamedField]: 80 })
+    expect(renamed.doc.graphs.g1).toEqual(beforeRenamedPress.graphs.g1)
+    if (depth === 2) expect(renamed.doc.graphs.g2).toEqual(beforeRenamedPress.graphs.g2)
+    expect(renamed.undo()).toBe(true)
+    expect(renamed.doc).toEqual(beforeRenamedPress)
+    expect(renamed.redo()).toBe(true)
+    const renamedReload = sessionOf(JSON.parse(JSON.stringify(renamed.doc)))
+    expect(await runPress(renamedReload, target, host)).toMatchObject({ kind: 'done' })
+    expect(renamedReload.doc.graphs.g0!.nodes.first!.values).toEqual({ [renamedField]: 24 })
+    expect(renamedReload.doc.graphs.g0!.nodes.second!.values).toEqual({ [renamedField]: 80 })
+    for (const middleValue of depth === 1 ? [undefined] : [31, undefined]) {
+      const fallbackDocument: WorkflowDocument = { ...beforeRenamedPress, graphs: { ...beforeRenamedPress.graphs,
+        g0: { ...beforeRenamedPress.graphs.g0!, nodes: { ...beforeRenamedPress.graphs.g0!.nodes,
+          first: { ...beforeRenamedPress.graphs.g0!.nodes.first!, values: {} },
+        } },
+        ...(depth === 2 ? { g2: { ...beforeRenamedPress.graphs.g2!, nodes: { ...beforeRenamedPress.graphs.g2!.nodes,
+          detail: { ...beforeRenamedPress.graphs.g2!.nodes.detail!, values: middleValue === undefined ? {} : { gain: middleValue } },
+        } } } : {}),
+      } }
+      const fallback = sessionOf(fallbackDocument)
+      const original = fallback.doc
+      expect(compiledInputs(original, true).map((entry) => entry!.inputs)).toEqual([
+        { amount: middleValue ?? 3, delta: 7 }, { amount: 80, delta: 7 },
+      ])
+      expect(await runPress(fallback, target, host)).toMatchObject({ kind: 'done' })
+      expect(fallback.doc.graphs.g0!.nodes.first!.values).toEqual({ [renamedField]: middleValue === undefined ? 10 : 38 })
+      expect(fallback.doc.graphs.g0!.nodes.second).toEqual(original.graphs.g0!.nodes.second)
+      expect(fallback.doc.graphs.g1).toEqual(original.graphs.g1)
+      if (depth === 2) expect(fallback.doc.graphs.g2).toEqual(original.graphs.g2)
+      const pressed = fallback.doc
+      expect(fallback.undo()).toBe(true)
+      expect(fallback.doc).toEqual(original)
+      expect(fallback.canUndo).toBe(false)
+      expect(fallback.redo()).toBe(true)
+      expect(fallback.doc).toEqual(pressed)
+      const loaded = loadDocument(JSON.parse(JSON.stringify(pressed)))
+      expect(loaded.document, JSON.stringify(loaded.diagnostics)).toBeDefined()
+      expect(compiledInputs(loaded.document!, true)).toEqual(compiledInputs(pressed, true))
+    }
+    for (const literal of [false, true]) {
+      addSchema('test.button_source', [
+        { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, default: 90 },
+        { kind: 'output', id: 'out', type: { kind: 'concrete', types: ['INT'] }, ...(literal ? { knownValue: { input: 'value' } } : {}) },
+      ])
+      const wired = sessionOf({ ...before, graphs: { ...before.graphs, g0: { ...before.graphs.g0!, nodes: {
+        ...before.graphs.g0!.nodes, source: { id: asNodeId('source'), type: 'test.button_source', values: { value: 90 } },
+      }, links: link('feed', ['source', 'out'], ['first', field]) } } })
+      const wiredBefore = wired.doc
+      expect(compiledInputs(wiredBefore, true).map((entry) => entry!.inputs)).toEqual([
+        { amount: literal ? 90 : ['source', 0], delta: 7 }, { amount: 80, delta: 7 },
+      ])
+      expect(buttonAvailability(wired.doc, target, host).enabled).toBe(false)
+      expect(await runPress(wired, target, host)).toMatchObject({ kind: 'failed' })
+      expect(wired.doc).toEqual(wiredBefore)
+      const sibling = sessionOf(wiredBefore)
+      const siblingTarget = { ...target, nodeId: 'second' }
+      expect(buttonAvailability(sibling.doc, siblingTarget, host)).toEqual({ enabled: true })
+      expect(await runPress(sibling, siblingTarget, host)).toMatchObject({ kind: 'done' })
+      expect(sibling.doc.graphs.g0!.nodes.first).toEqual(wiredBefore.graphs.g0!.nodes.first)
+      expect(sibling.doc.graphs.g0!.nodes.second!.values[field]).toBe(87)
+      expect(sibling.doc.graphs.g0!.links).toEqual(wiredBefore.graphs.g0!.links)
+      expect(sibling.doc.graphs.g1).toEqual(wiredBefore.graphs.g1)
+      if (depth === 2) expect(sibling.doc.graphs.g2).toEqual(wiredBefore.graphs.g2)
+      expect(sibling.undo()).toBe(true)
+      expect(sibling.doc).toEqual(wiredBefore)
+      expect(wired.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId: 'feed' } }).ok).toBe(true)
+      expect(await runPress(wired, target, host)).toMatchObject({ kind: 'done' })
+      expect(wired.doc.graphs.g0!.nodes.first!.values[field]).toBe(17)
+      expect(wired.doc.graphs.g0!.nodes.second!.values[field]).toBe(80)
+      expect(wired.undo()).toBe(true)
+      expect(wired.doc.graphs.g0!.nodes.first!.values[field]).toBe(10)
+      expect(wired.redo()).toBe(true)
+      expect(wired.doc.graphs.g0!.nodes.first!.values[field]).toBe(17)
+    }
+    const collisionDoc: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, g1: { ...doc.graphs.g1!, boundary: { body: [
+      { kind: 'section', id: 'old', rows: [
+        { kind: 'button', id: 'amount', node: asNodeId('inner'), button: 'missing_amount' },
+        { kind: 'button', id: 'increase', node: asNodeId('inner'), button: 'missing_increase' },
+      ] },
+    ] } } } }
+    const collisions = sessionOf(collisionDoc)
+    expect(collisions.dispatch({ command: 'boundary.showButton', params: { graphId: 'g1', node: 'inner', button: 'increase' } }).ok).toBe(true)
+    expect(boundaryItems(collisions.doc.graphs.g1!.boundary, 'inputs').map((item) => item.id)).toEqual(['amount_2'])
+    expect(boundaryButtons(collisions.doc.graphs.g1!.boundary).map((item) => item.id)).toEqual(['amount', 'increase', 'increase_2'])
+    const beforeCollision = collisions.doc
+    expect(collisions.dispatch({ command: 'boundary.addItem', params: { graphId: 'g1', side: 'inputs', node: 'inner', port: 'delta', itemId: 'increase' } }).ok).toBe(false)
+    expect(collisions.doc).toEqual(beforeCollision)
+    const invalid = { ...collisionDoc, graphs: { ...collisionDoc.graphs, g1: { ...collisionDoc.graphs.g1!, boundary: { body: [
+      ...collisionDoc.graphs.g1!.boundary!.body,
+      { kind: 'input', id: 'amount', binds: { kind: 'port', node: 'inner', port: 'amount' } },
+    ] } } } }
+    expect(loadDocument(invalid).diagnostics.map((item) => item.code)).toContain('doc.boundary.duplicateId')
+  })
   it('sets a promoted Unpack count without changing another occurrence or its definition', async () => {
     const root = documentOf({
       left: { type: '#g1', values: { count: 3 } },

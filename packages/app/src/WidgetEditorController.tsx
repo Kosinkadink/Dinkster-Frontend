@@ -132,8 +132,8 @@ export interface WidgetEditorState {
   readonly spec: WidgetSpec | undefined
   /** Resolved row view, including a user-selected presentation override. */
   readonly viewId?: string
-  /** Declared row contract when an unavailable kind uses the raw editor. */
-  readonly anchorSpec?: WidgetSpec
+  /** Row contract for raw fallback, or the anticipated contract of an options edit. */
+  anchorSpec?: WidgetSpec
   /**
    * The input's declared schema TypeExpr (widget rows carry it; value
    * sources declare none). ASSET editors gate multi-select on it per the
@@ -181,8 +181,8 @@ export interface WidgetEditorState {
     readonly automatic?: () => AutomaticState
     /** Where a click opened a text row, in client coordinates. */
     readonly caret?: { readonly x: number; readonly y: number }
-    /** The editor now shows a popover instead of the row, so the canvas draws the row again. */
-    readonly handOff?: () => void
+    /** Draw the row while its editor shows a popover; false restores the in-row editor. */
+    readonly handOff?: (popover?: boolean) => void
     /** The row's fields worked out by a declared lookup; absent when it declares none. */
     readonly lookups?: RowLookups
   }
@@ -308,6 +308,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
     el.style.top = `${placement.top}px`
   }
   const bindPopover = (el: HTMLDivElement): void => {
+    popoverResize?.disconnect()
     popoverEl = el
     window.addEventListener('resize', clampPopover)
     if (typeof ResizeObserver !== 'undefined') {

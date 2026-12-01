@@ -7,7 +7,8 @@
 
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
+import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
 import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
@@ -2517,7 +2518,7 @@ interface BackendBase {
   /** Current schema request state for truthful backend-management feedback. */
   readonly schemaState: Signal<
     | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
-    | { readonly status: 'error'; readonly message: string }
+    | { readonly status: 'error'; readonly message: string; readonly reason?: SchemaFailureReason; readonly diagnostic?: Diagnostic }
   >
   /**
    * The server's advisory replacement-rule diagnostics.
@@ -3136,6 +3137,7 @@ export class AppState {
   readonly dirtyTabs: Signal<ReadonlySet<string>> = createSignal<ReadonlySet<string>>(new Set())
   readonly clearedTabResults = createSignal<ReadonlyMap<string, string>>(new Map())
   readonly problems: Signal<readonly OwnedDiagnostic[]> = createSignal<readonly OwnedDiagnostic[]>([])
+  readonly problemReveal = createSignal<Diagnostic | undefined>(undefined)
   /** Session-only reports of the editor's own changes, per tab; never stored in documents. */
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
@@ -4727,7 +4729,7 @@ export class AppState {
               occurrence: { instancePath: occurrence.instancePath.map(asNodeId), node: asNodeId(node) },
             } }),
             data: { name: asset.name, backend: backend.label, graph, node, input,
-              nodeMessage: `${asset.name} is missing on ${backend.label}.`,
+              nodeMessage: missingAssetText(asset.name, backend.label),
               digest: asset.digest, virtualPath: asset.virtualPath, index,
               ...(model === undefined ? {} : { kind: model.kind }),
               ...(hint ? { lastKnownMachine: hint.machine, lastKnownPaths: [...hint.paths] } : {}) },
@@ -5106,7 +5108,7 @@ export class AppState {
       templatesEnabled: createSignal(false),
       schemaState: createSignal<
         | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
-        | { readonly status: 'error'; readonly message: string }
+        | { readonly status: 'error'; readonly message: string; readonly reason?: SchemaFailureReason; readonly diagnostic?: Diagnostic }
       >({ status: 'idle' }),
       replacementProblems: createSignal<readonly ReplacementProblem[]>([]),
       compatSkips: createSignal<readonly CompatSkip[]>([]),
@@ -5192,6 +5194,7 @@ export class AppState {
           // Connection transitions retire server-lifetime state before any
           // synchronous observer can act on the new status.
           onStatusChange?.(s)
+          if (s === 'connected') this.clearBackendConnectionProblems(baseUrl)
           this.backendsTick.update((v) => v + 1)
           this.log(s === 'disconnected' ? 'warn' : 'info', label, s)
           reconcileConnected()
@@ -5391,10 +5394,10 @@ export class AppState {
               this.log('info', label, `engine not ready (${e.state}); deferring /api/nodes refresh`)
               return
             }
-            base.schemaState.set({ status: 'error', message: failureMessage(e, 'Node definitions could not be loaded.') })
-            this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-              diag('error', 'schema', 'schema.refreshFailed', failureMessage(e, `Node definitions for ${label} could not be refreshed.`)),
-            ])
+            const failure = schemaLoadFailure(e)
+            const diagnostic = diag('error', 'schema', 'schema.refreshFailed', `[${label}] ${failure.message}`)
+            base.schemaState.set({ status: 'error', ...failure, diagnostic })
+            this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
           },
         )
       }
@@ -5478,6 +5481,10 @@ export class AppState {
           this.workflowModelChecks.delete(tab.store)
         }
       })
+      const disposeUploadPolicy = connection.uploadPolicyGeneration.subscribe(() => {
+        staleGen += 1
+        startRefresh('upload policy proof expired')
+      })
       const disposeMountHealth = connection.mountError.subscribe(() => this.backendsTick.update((v) => v + 1))
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       // A mount's scan commits as a mount ping; a local file a lookup waited on may be checked now.
@@ -5539,6 +5546,7 @@ export class AppState {
           disposeTerminalHydration()
           disposeLibraryChanges()
           disposePrincipal()
+          disposeUploadPolicy()
           disposeMountHealth()
           disposeLookupChanges()
           disposeLookupFiles()
@@ -5583,10 +5591,19 @@ export class AppState {
     return entry
   }
 
+  private readonly backendConnectionProblemOwners = new Map<string, symbol>()
+
+  clearBackendConnectionProblems(baseUrl: string): void {
+    const url = canonicalBackendUrl(baseUrl)
+    const owner = this.backendConnectionProblemOwners.get(url)
+    if (owner === undefined) return
+    this.clearProblems(owner)
+    this.backendConnectionProblemOwners.delete(url)
+  }
+
   /**
    * URL-only add: identify a native engine or supervisor before adding it.
-   * Nothing is added when the URL is unreachable, unrecognized, or a
-   * wire-incompatible Dinkster - each
+   * Nothing is added when the URL is unreachable or unrecognized; each
    * lands as a named problem instead, so a typo or down server is a loud
    * diagnosis, not a dead backend row. `discover` is injectable for tests.
    */
@@ -5598,21 +5615,42 @@ export class AppState {
       readonly discover?: (url: string) => Promise<BackendDiscovery>
       /** Connect + fetch schemas after add (default true); unit tests pass false. */
       readonly start?: boolean
+      /** Saved-row retries may adopt an entry added by cross-window storage sync. */
+      readonly reuseExisting?: boolean
+      readonly onFailure?: (diagnostic: Diagnostic) => void
+      readonly problemOwner?: ProblemOwner
     },
   ): Promise<Backend | undefined> {
     const trimmed = canonicalBackendUrl(baseUrl)
+    const reject = (diagnostic: Diagnostic): undefined => {
+      let owner = options?.problemOwner ?? this.backendConnectionProblemOwners.get(trimmed)
+      if (owner === undefined) {
+        owner = Symbol(`backend-connection:${trimmed}`)
+        this.backendConnectionProblemOwners.set(trimmed, owner)
+      }
+      this.replaceProblems(owner, [diagnostic])
+      options?.onFailure?.(diagnostic)
+      return undefined
+    }
     let found: BackendDiscovery
     try {
       found = await (options?.discover?.(trimmed) ?? discoverBackend(trimmed))
     } catch (e) {
       // The live probe never throws, but an injected discovery can; keep
       // the named-problem contract instead of an unhandled rejection.
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-        diag('error', 'schema', 'backend.discovery-failed', failureMessage(e, 'The backend could not be found.')),
-      ])
-      return undefined
+      return reject(diag('error', 'schema', 'backend.discovery-failed', failureMessage(e, 'The backend could not be found.')))
     }
     if (found.kind === 'dinkster') {
+      const duplicate = this.backends.get().find((backend) => canonicalBackendUrl(backend.baseUrl) === trimmed)
+      if (duplicate && !options?.reuseExisting) {
+        return reject(diag('error', 'schema', 'backend.duplicate', `backend '${trimmed}' is already in the list`, { data: { name: duplicate.label } }))
+      }
+      this.clearBackendConnectionProblems(trimmed)
+      if (options?.problemOwner !== undefined) this.clearProblems(options.problemOwner)
+      if (duplicate) {
+        if ((options?.start ?? true) && duplicate.connection.status.get() === 'disconnected') void this.startBackend(duplicate)
+        return duplicate
+      }
       return this.addBackend(
         trimmed,
         options?.label,
@@ -5621,10 +5659,8 @@ export class AppState {
       )
     }
     const message = `'${trimmed}': ${found.detail}`
-    this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-      diag('error', 'schema', `backend.${found.kind}`, message),
-    ])
-    return undefined
+    return reject(diag('error', 'schema', `backend.${found.kind}`, message,
+      found.kind === 'unrecognized' && found.status !== undefined ? { data: { status: found.status } } : undefined))
   }
 
   /**
@@ -5677,6 +5713,7 @@ export class AppState {
     const list = this.backends.get()
     const entry = list.find((b) => b.id === id)
     if (!entry || entry === list[0]) return // default is not removable
+    this.clearBackendConnectionProblems(entry.baseUrl)
     this.releaseModelDownloads(entry)
     this.supervisorPolls.get(id)?.()
     entry.connection.disconnect()
@@ -6205,9 +6242,9 @@ export class AppState {
       for (const [id, link] of Object.entries(topology.links)) for (const side of ['from', 'to'] as const) {
         const previous = current.links[id]?.[side]
         if (previous === undefined || !jsonSameValue(previous as unknown as Json, link[side] as unknown as Json)) continue
-        const oldEnd = resolveOccurrenceLinkEndpoint(tab.store.doc, current.owner, previous, side).endpoint
+        const oldEnd = resolveOccurrenceLinkEndpoint(tab.store.doc, rawResolve, current.owner, previous, side).endpoint
         if (oldEnd === undefined) continue
-        const end = resolveOccurrenceLinkEndpoint(restored, topology.owner, link[side], side).endpoint
+        const end = resolveOccurrenceLinkEndpoint(restored, rawResolve, topology.owner, link[side], side).endpoint
         // A surviving authored route must still reach the same address.
         if (end === undefined || end.graphId !== oldEnd.graphId ||
           JSON.stringify(end.instancePath) !== JSON.stringify(oldEnd.instancePath) ||
@@ -6229,7 +6266,7 @@ export class AppState {
           const before = notice.records.find((record) => record.forward.some((op) =>
             op.path[0] === 'graphs' && op.path[1] === graph.id && op.path[2] === 'nodes' && op.path[3] === node.id))?.before
           const original = before && Object.values(before.occurrenceTopologies?.[key]?.links ?? {}).some((candidate) => {
-            const originalEnd = resolveOccurrenceLinkEndpoint(before, topology.owner, candidate[side], side).endpoint
+            const originalEnd = resolveOccurrenceLinkEndpoint(before, rawResolve, topology.owner, candidate[side], side).endpoint
             return originalEnd !== undefined && originalEnd.graphId === end.graphId &&
               JSON.stringify(originalEnd.instancePath) === JSON.stringify(end.instancePath) &&
               jsonSameValue(originalEnd.endpoint as unknown as Json, end.endpoint as unknown as Json)
@@ -7014,6 +7051,11 @@ export class AppState {
       return next
     })
     this.schedulePersistTabs()
+  }
+
+  showProblem(diagnostic: Diagnostic): void {
+    setPanelOpen(this.panels, this.dock, 'problems', 'right', true)
+    this.problemReveal.set({ ...diagnostic })
   }
 
   /**
@@ -9362,8 +9404,11 @@ export class AppState {
       if (catalogs.length > 0) catalogsByPack.set(packId, catalogs)
     }))
     if (!current() || activeLocale.get().tag !== locale) return
-    const localized = overlayPackLocales(source, catalogsByPack)
-    this.packLocaleSources.set(localized, source)
+    // No presentation changed; publishing would reload unrelated backend data.
+    // An existing overlay must still be removed when this locale has no catalog.
+    if (catalogsByPack.size === 0 && held === source) return
+    const localized = catalogsByPack.size === 0 ? source : overlayPackLocales(source, catalogsByPack)
+    if (localized !== source) this.packLocaleSources.set(localized, source)
     const ruleOffers = this.tabs.get().filter((tab) => this.backendForTab(tab) === backend)
       .map((tab) => ({ tab, before: this.scanTabProblemFixes(tab) }))
     backend.registry.set(localized)
@@ -9712,16 +9757,10 @@ export class AppState {
         this.log('info', backend.label, `engine not ready (${e.state}); waiting for the supervisor`)
         return
       }
-      const message = failureMessage(e, 'Node definitions could not be loaded.')
-      backend.schemaState.set({ status: 'error', message })
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-        {
-          severity: 'error',
-          origin: 'schema',
-          code: 'schema.fetchFailed',
-          message: `[${backend.label}] ${message}`,
-        },
-      ])
+      const failure = schemaLoadFailure(e)
+      const diagnostic = diag('error', 'schema', 'schema.fetchFailed', `[${backend.label}] ${failure.message}`)
+      backend.schemaState.set({ status: 'error', ...failure, diagnostic })
+      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
     } finally {
       this.pruneExtensionWorlds()
     }

@@ -89,8 +89,8 @@ import {
 } from '../schema/elaborate.js'
 import { solveGraphTypes } from '../schema/solve.js'
 import { constructsOf } from '../schema/body.js'
-import { boundaryOutputFanOutProblems, innerConstructAddress, matchBoundaryItem, outerConstructAddress, projectConstructs, projectEditableOptions } from './crossing.js'
-import { assetTypeId, canonicalTypeIdOf, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, isAssetWidgetInput, listTypeId, parseListTypeId, resolveWidgetRepresentation, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
+import { boundaryOutputCandidates, innerConstructAddress, matchBoundaryItem, outerConstructAddress, projectConstructs, projectEditableOptions } from './crossing.js'
+import { assetTypeId, canonicalTypeIdOf, effectiveAbsentPolicy, isAssetRefDestinationTypeId, isAssetSourceTypeId, isAssetWidgetInput, listTypeId, parseListTypeId, resolveWidgetRepresentation, scopeRowsOf, typeExprFromTypeId, type InputSpec, selectedMember, type NodeSchema, type NodeSelectorSpec, type TypeExpr, type WidgetSpec } from '../schema/model.js'
 import { effectiveWidgetDefault, isAssetRefValue, sentSpecOf, sentWhenUnset } from '../schema/widget-defaults.js'
 import { isCanonicalUnsafeInteger } from '../schema/numeric-step.js'
 import {
@@ -132,7 +132,7 @@ import type {
 } from './artifact.js'
 import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, type EffectiveLinkIdentity } from './effective-topology.js'
-import { solveOccurrenceTypes } from './occurrence-solve.js'
+import { occurrenceTypeSolver } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
 
 // ---------------------------------------------------------------------------
@@ -184,7 +184,7 @@ export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaRes
   const resolve = documentResolver(doc, base)
   let consumers: readonly FedConsumer[] | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
-  return (graphId, node, instancePath) => {
+  const resolvePrimitive: DocumentPrimitiveResolver = (graphId, node, instancePath) => {
     const schema = resolve(node.type)
     const shape = schema && primitiveOf(schema)
     if (!shape) return undefined
@@ -214,12 +214,57 @@ export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaRes
       if (source !== undefined) return source.kind === 'literal' ? source.value : undefined
       return wired(inputId) ? undefined : node.values[inputId]
     }
+    const explicit: Record<string, number> = {}
+    let explicitDefault: Json | undefined
+    const childId = subgraphDefIdOf(node.type)
+    const child = childId === undefined ? undefined : doc.graphs[childId]
+    const binding = child?.boundary && matchBoundaryItem(boundaryItems(child.boundary, 'outputs'), { port: shape.output.id })
+    if (binding?.ok && binding.item.binds.kind === 'port') {
+      const inner = child!.nodes[binding.item.binds.node]
+      const inherited = inner && resolvePrimitive(child!.id, inner, instancePath === undefined ? undefined : [...instancePath, node.id])
+      // Unexposed limits still belong to the inner primitive. An exposed
+      // field replaces them only when this occurrence actually supplies it.
+      for (const limit of ['min', 'max', 'step', 'default'] as const) {
+        const inputId = shape.limits[limit]
+        if (inputId !== undefined && (Object.hasOwn(node.values, inputId) || wired(inputId) || arriving?.has(inputId))) continue
+        if (inherited === undefined || inherited.derived.has(limit)) continue
+        if (limit === 'default') explicitDefault = inherited.spec?.default as Json | undefined
+        else {
+          const value = inherited.spec?.options[limit]
+          if (typeof value === 'number') explicit[limit] = value
+        }
+      }
+    }
+    Object.assign(explicit, explicitPrimitiveLimits(shape, limitValue))
+    let valueNode = node
+    let valueId = shape.value.id as string
+    let min = -Infinity
+    let max = Infinity
+    while (true) {
+      const graphId = subgraphDefIdOf(valueNode.type)
+      const graph = graphId === undefined ? undefined : doc.graphs[graphId]
+      const match = graph?.boundary && matchBoundaryItem(boundaryItems(graph.boundary, 'inputs'), { port: valueId })
+      if (!match?.ok || match.item.binds.kind !== 'port') break
+      const row = scopeRowsOf(resolve(valueNode.type)?.body ?? []).find((row) => row.kind === 'input' && row.id === valueId) as InputSpec | undefined
+      if (match.item.limits?.min !== undefined && typeof row?.widget?.options['min'] === 'number') min = Math.max(min, row.widget.options['min'])
+      if (match.item.limits?.max !== undefined && typeof row?.widget?.options['max'] === 'number') max = Math.min(max, row.widget.options['max'])
+      const inner = graph!.nodes[match.item.binds.node]
+      if (!inner) break
+      valueNode = inner
+      valueId = match.item.binds.port
+    }
+    // Boundary ranges constrain authored limits, but consumer-derived
+    // ranges still give way to the primitive's own explicit settings.
+    for (const limit of ['min', 'max'] as const) {
+      if (explicit[limit] !== undefined) explicit[limit] = Math.min(max, Math.max(min, explicit[limit]))
+    }
     const effective = effectivePrimitiveSpec(node.id, shape,
       [...fed.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, field]) => field),
-      explicitPrimitiveLimits(shape, limitValue), explicitPrimitiveDefault(shape, limitValue))
+      explicit, explicitPrimitiveDefault(shape, limitValue) ?? explicitDefault)
     cache.set(key, effective)
     return effective
   }
+  return resolvePrimitive
 }
 
 export type DocumentNodeResolver = (graphId: string, node: NodeData, instancePath?: readonly NodeId[]) => NodeSchema | undefined
@@ -258,8 +303,11 @@ export function documentNodeResolver(
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
     )
-    cache.set(key, derived.schema)
-    return derived.schema
+    const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
+    const effective = shape && resolvePrimitive(graphId, node, instancePath)
+    const schema = shape && effective ? withPrimitiveValue(derived.schema!, shape, effective) : derived.schema
+    cache.set(key, schema)
+    return schema
   }
   return resolveNode
 }
@@ -389,6 +437,7 @@ interface NodeElab {
   readonly inputsByValueKey: ReadonlyMap<string, ElaboratedInput>
   /** portAddressKey(port) -> input (for link/bind targets). */
   readonly inputsByAddr: ReadonlyMap<string, ElaboratedInput>
+  readonly isDormantInput: (port: string) => boolean
   /** portAddressKey(port) -> output, wireable or not. */
   readonly outputsByAddr: ReadonlyMap<string, ElaboratedOutput>
   /** portAddressKey(port) -> wire index (wireable outputs only). */
@@ -553,6 +602,11 @@ function compileImpl(
     ownerPriority: number,
   ): void => {
     const source: ControllerNodeInputSource = { graph, occurrence, valueKey: valueKeyOf(input) }
+    // Consumer-derived widgets need every promoted owner, not only after-run controls.
+    const key = JSON.stringify([target.runtimeId, target.inputId])
+    const promotions = sourcePromotions.get(key) ?? []
+    if (!promotions.some((candidate) => JSON.stringify(candidate) === JSON.stringify(source))) promotions.push(source)
+    sourcePromotions.set(key, promotions)
     const widget = input.spec.widget
     if (widget?.controller !== 'after_generate') return
     let byInput = controllerSources.get(target.runtimeId)
@@ -592,9 +646,11 @@ function compileImpl(
    * resolution returns 'muted', read right after it.
    */
   let lastMuted: string | undefined
+  let lastMutedReason: string | undefined
   const nameOf = (defId: string, node: NodeData): string => node.title ?? resolveNode(defId, node)?.displayName ?? node.id
   const markMuted = (defId: string, node: NodeData): 'muted' => {
     lastMuted = nameOf(defId, node)
+    lastMutedReason = `'${lastMuted}' is muted`
     return 'muted'
   }
 
@@ -958,7 +1014,17 @@ function compileImpl(
       outputsByAddr.set(addr, o)
       if (o.wireable !== false) outputIndexByAddr.set(addr, outputIndex++)
     }
-    return { inputs, outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, outputsByAddr, outputIndexByAddr }
+    const dormantInputs = new Map<string, boolean>()
+    const isDormantInput = (port: string): boolean => {
+      if (!dormantInputs.has(port)) {
+        const census = elaborateInterface(schema, state, connectivity, { promoteGhosts: false, includeDormant: true, inputPort: port, inputContext: e })
+        const input = elabInputsOf(census).find((item) => item.address.port === port)
+        dormantInputs.set(port, !census.diagnostics.some((d) => d.severity === 'error') && input?.inactiveOption === true &&
+          input.spec.sent !== false && input.spec.unavailable === undefined && !hasSyntheticAncestor(input.ancestry))
+      }
+      return dormantInputs.get(port)!
+    }
+    return { inputs, outputs, ...(e.outputMembers ? { outputMembers: e.outputMembers } : {}), ...(e.choices ? { choices: e.choices } : {}), submissionValues: e.submissionValues, inputsByValueKey, inputsByAddr, isDormantInput, outputsByAddr, outputIndexByAddr }
   }
 
   // -- Structural port resolution (walks definitions only; no flat state) ----
@@ -979,6 +1045,11 @@ function compileImpl(
   // `sink` collects this resolution's diagnostics (defaults to the compile's
   // main list). Note elabOf pushes to the main list directly by design:
   // elaboration facts are definition-level, not edge-level.
+
+  const boundaryProblem = (defId: string, node: NodeData, itemId: string): InputSpec['unavailable'] => {
+    const row = scopeRowsOf(resolveNode(defId, node)?.body ?? []).find((row) => 'id' in row && row.id === itemId)
+    return row?.kind === 'input' || row?.kind === 'output' ? row.unavailable : undefined
+  }
 
   function resolveInputPort(
     path: readonly NodeId[],
@@ -1033,6 +1104,16 @@ function compileImpl(
         return undefined
       }
       const item = match.item
+      const problem = boundaryProblem(defId, node, item.id)
+      if (problem !== undefined) {
+        if (problem.inactive) {
+          markMuted(defId, node)
+          lastMutedReason = problem.message
+          return 'muted'
+        }
+        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id }] }))
+        return undefined
+      }
       // Fan-out (alsoBinds): one boundary input drives EVERY bound inner
       // input. Each binding resolves independently; muted/bypassed targets
       // drop out (their local edge is dead) while the edge stays alive for
@@ -1081,6 +1162,7 @@ function compileImpl(
     const elab = ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)
     const input = elab.inputsByAddr.get(portAddressKey(ref.port))
     if (!input) {
+      if (elab.isDormantInput(ref.port)) return []
       sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no input '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
       return undefined
     }
@@ -1150,11 +1232,7 @@ function compileImpl(
         return { runtimeId: regionRuntimeId, outputIndex }
       }
       const child = graphOf(childId)
-      // A mixed construct keeps one boundary entry but exposes pins on both sides.
-      const match = matchBoundaryItem([
-        ...boundaryItems(child?.boundary, 'outputs'),
-        ...boundaryItems(child?.boundary, 'inputs').filter((item) => item.binds.kind === 'construct'),
-      ], ref)
+      const match = matchBoundaryItem(boundaryOutputCandidates(child?.boundary), ref)
       if (!child || !match.ok) {
         const ambiguous = child && !match.ok && match.code === 'ambiguous'
         sink.push(diag(
@@ -1169,6 +1247,16 @@ function compileImpl(
         return undefined
       }
       const item = match.item
+      const problem = boundaryProblem(defId, node, item.id)
+      if (problem !== undefined) {
+        if (problem.inactive) {
+          markMuted(defId, node)
+          lastMutedReason = problem.message
+          return 'muted'
+        }
+        sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id }] }))
+        return undefined
+      }
       if (item.binds.kind === 'unbound') return undefined
       if (item.binds.kind === 'widgetTap') {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
@@ -1463,11 +1551,12 @@ function compileImpl(
             const driver = index.inputDriverOf.get(portRefKey(ref))
             const netSource = index.netSourceOf.get(portRefKey(ref))
             if (driver || netSource) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', path: at.path, defId: at.defId, endpoint: driver?.from ?? netSource! } }] }
-            const absent = tappedInputs(at.path, at.defId, endpoint.node, endpoint.tap, []) === undefined &&
+            const inputs = tappedInputs(at.path, at.defId, endpoint.node, endpoint.tap, [])
+            const absent = (inputs === undefined || inputs.length === 0) &&
               tapsAbsentRow(at.defId, endpoint.node, endpoint.tap)
             if (absent) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `field '${endpoint.node}.${endpoint.tap}' is no longer part of its node`, absent: true } }] }
             const tapped = tapValue(at.path, at.defId, endpoint.node, endpoint.tap, sink)
-            if (tapped === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: `widget tap '${endpoint.node}.${endpoint.tap}' reaches a muted occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
+            if (tapped === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: lastMutedReason ?? `widget tap '${endpoint.node}.${endpoint.tap}' reaches a muted occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
             if (tapped === undefined) {
               if (selectedProjection === 'exact') sink.push(diag('error', 'compile', 'compile.tap.novalue', `${endpoint.node}.${endpoint.tap}: tapped input has no value`))
               return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `widget tap '${endpoint.node}.${endpoint.tap}' has no value` } }] }
@@ -1476,7 +1565,7 @@ function compileImpl(
               ...(tapped.passedAutomatic !== undefined ? { passedAutomatic: tapped.passedAutomatic } : {}) } }] }
           }
           const resolved = resolveOutputPort(at.path, at.defId, endpoint, sink, delivery)
-          if (resolved === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: `producer '${endpoint.node}' is muted or in an inactive occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
+          if (resolved === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: lastMutedReason ?? `producer '${endpoint.node}' is muted or in an inactive occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
           if (resolved === 'absent') return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `output '${endpoint.node}.${endpoint.port}' is no longer part of its node`, absent: true } }] }
           if (!resolved) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `producer endpoint ${JSON.stringify(endpoint)} cannot deliver` } }] }
           return 'bypass' in resolved
@@ -1499,6 +1588,7 @@ function compileImpl(
           if (tapped === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: `'${knownNode}' is muted`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
           const runtimeId = occurrenceKey({ instancePath: knownPath, node: knownNode })
           const sources: readonly ControllerInputSource[] = [
+            ...(selectedProjection === 'spec' ? sourcePromotions.get(JSON.stringify([runtimeId, input.spec.id])) ?? [] : []),
             ...(controllerSources.get(runtimeId)?.get(input.spec.id) ?? []).map((source) => source.source),
             { graph: asGraphDefId(knownDefId), occurrence: { instancePath: knownPath, node: knownNode }, valueKey: valueKeyOf(input) },
           ]
@@ -1644,13 +1734,6 @@ function compileImpl(
         }
         const instanceDynamic = ctx.overlays.get(node.id) ?? node.dynamic
         const resolveChildNode = (inner: NodeData): NodeSchema | undefined => resolveNode(child.id, inner)
-        const problems = boundaryOutputFanOutProblems(child)
-        if (problems.length > 0) {
-          for (const p of problems) {
-            diags.push(diag('error', 'compile', p.code, `${p.message} (node '${node.id}')`, { anchor: anchorOf(path, node.id) }))
-          }
-          continue
-        }
         const childCtx = newOccCtx(asGraphDefId(childId), childPath)
         for (const [target, dynamic] of projectEditableOptions(child, instanceDynamic, resolveChildNode)) {
           childCtx.overlays.set(target, dynamic)
@@ -1684,6 +1767,7 @@ function compileImpl(
         for (const projected of connected) {
           const match = matchBoundaryItem(boundaryItems(child.boundary, 'inputs'), projected.address)
           if (!match.ok) continue
+          if (boundaryProblem(defId, node, match.item.id) !== undefined) continue
           if (match.item.binds.kind === 'construct') {
             for (const source of [match.item.binds, ...(match.item.alsoBinds ?? [])]) {
               if (source.kind !== 'construct') continue
@@ -1778,10 +1862,34 @@ function compileImpl(
       if (!byInput.has(target.inputId)) byInput.set(target.inputId, v)
     }
     for (const item of boundaryItems(child.boundary, 'inputs')) {
+      if (item.binds.kind === 'construct') {
+        for (const input of parentElab?.inputs ?? []) {
+          if (!valueKeyOf(input).startsWith(`${item.id}.`) || input.apiName === undefined ||
+            input.spec.sent === false || input.spec.widget?.controller !== 'after_generate') continue
+          if (boundaryProblem(parentCtx.defId, node, item.id) !== undefined) continue
+          let ownerPriority = 0
+          for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+            if (binding.kind !== 'construct') continue
+            const port = innerConstructAddress(child, binding, item.id, input.spec.id, (inner) => resolveNode(childId, inner))
+            if (port === undefined) continue
+            const targets = resolveInputPort(childPath, childId, { node: binding.node, port: asPortId(port) })
+            if (!targets || targets === 'muted' || targets === 'bypassed') continue
+            for (const target of targets) {
+              recordControllerSource(target, parentCtx.defId, ownerOccurrence, input, ownerPriority)
+              ownerPriority += 1
+            }
+          }
+        }
+        continue
+      }
       if (item.binds.kind !== 'port') continue
+      if (boundaryProblem(parentCtx.defId, node, item.id) !== undefined) continue
       const v = node.values[item.id]
       const ownerInput = item.promoted === true ? parentElab?.inputsByValueKey.get(item.id) : undefined
       if (v === undefined && ownerInput === undefined) continue
+      // Unsent controls have already reached the inner formula scope through
+      // occurrence projection; they have no execution input to override.
+      if (ownerInput?.spec.sent === false) continue
       // Fan-out: a promoted value bakes into EVERY bound target (primary
       // and alsoBinds alike) - targets must never diverge under one
       // boundary value.
@@ -1841,15 +1949,10 @@ function compileImpl(
     return listTypeId(assetTypeId(element ?? dstTypeId))
   }
 
-  const solvedTypeCache = new Map<string, ReturnType<typeof solveGraphTypes>>()
+  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   const solvedTypesOf = (graphId: string, instancePath: readonly NodeId[]): ReturnType<typeof solveGraphTypes> | undefined => {
-    const key = JSON.stringify([graphId, instancePath])
-    let solved = solvedTypeCache.get(key)
-    if (!solved) {
-      solved = solveOccurrenceTypes(doc, resolve, graphId, instancePath)
-      if (solved) solvedTypeCache.set(key, solved)
-    }
-    return solved
+    typeSolver ??= occurrenceTypeSolver(doc, resolve)
+    return typeSolver.solve(graphId, instancePath)?.result
   }
   /**
    * The type a primitive typed by a type variable holds: the one the fields
@@ -2110,7 +2213,10 @@ function compileImpl(
           if (source !== undefined && knownInput !== undefined) {
             const consumer = flat.get(destination.runtimeId)!
             sourceConsumers.push({
-              sources: [{ graph: source.graphId, occurrence: source.occ, valueKey: valueKeyOf(knownInput) }],
+              sources: [
+                ...(sourcePromotions.get(JSON.stringify([terminal.src.runtimeId, knownInput.spec.id])) ?? []),
+                { graph: source.graphId, occurrence: source.occ, valueKey: valueKeyOf(knownInput) },
+              ],
               terminal: { graph: consumer.graphId, occurrence: consumer.occ, valueKey: valueKeyOf(destination.input) },
               ref: { node: consumer.occ.node, ...destination.input.address, port: destination.input.address.port as PortRef['port'] },
               input: destination.input.spec,
@@ -2124,7 +2230,7 @@ function compileImpl(
       const link = connection
       if (isWidgetTapRef(link.from)) {
         const tapped = tappedInputs(path, defId, link.from.node, link.from.tap, [])
-        const givesNothing = !tapped && tapsAbsentRow(defId, link.from.node, link.from.tap)
+        const givesNothing = (!tapped || tapped.length === 0) && tapsAbsentRow(defId, link.from.node, link.from.tap)
         // A wire that gives nothing is sent as $absent by the route below when
         // the server takes it. Otherwise the input is left out of the prompt,
         // as for a muted producer, and the warning says what that does.
@@ -2165,13 +2271,13 @@ function compileImpl(
      * left out as before, with the warning: it then sends its field's own
      * value or refuses the run.
      */
-    const givesNothingFromMuted = (dst: ResolvedNodeInput, muted: string, what: string, defId: string): void => {
+    const givesNothingFromMuted = (dst: ResolvedNodeInput, reason: string, what: string, defId: string): void => {
       const receiver = emitAbsentInputs ? flat.get(dst.runtimeId) : undefined
       if (receiver === undefined) {
         diags.push(diag('warning', 'compile', 'compile.link.dropped', `${what} in graph '${defId}': connected node is muted`))
         return
       }
-      receiver.inputs[dst.inputId] = absentInputWire(`'${muted}' is muted`)
+      receiver.inputs[dst.inputId] = absentInputWire(reason)
       receiver.linkedInputs.delete(dst.inputId)
       recordSuccessfulDelivery(dst)
     }
@@ -2197,7 +2303,7 @@ function compileImpl(
       const structuralSrc = isPortEndpoint(c.from) && regionPseudoRef === undefined
         ? resolveOutputPort(path, defId, c.from, scratch, c.delivery)
         : undefined
-      const mutedSource = structuralSrc === 'muted' ? lastMuted : undefined
+      const mutedSource = structuralSrc === 'muted' ? lastMutedReason : undefined
       if (structuralSrc === 'muted' && Array.isArray(dsts)) {
         for (const dst of dsts) givesNothingFromMuted(dst, mutedSource!, c.what, defId)
         continue
@@ -2247,8 +2353,7 @@ function compileImpl(
           attachUnknownSchemaDependents(routeDiagnostics, [dst.runtimeId])
           if (trace.kind === 'muted') {
             diags.push(...routeDiagnostics)
-            if (trace.node !== undefined) givesNothingFromMuted(dst, trace.node, c.what, defId)
-            else diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is muted`))
+            givesNothingFromMuted(dst, trace.reason, c.what, defId)
             continue
           }
           if (trace.kind === 'dropped') {

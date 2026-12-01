@@ -38,6 +38,7 @@ import {
   IN_NODE_EDITORS,
   type Hit,
   type GhostLink,
+  type PlacementGhost,
   type LinkDoubleClickContext,
   type LinkDropContext,
   type CompanionDisplay,
@@ -75,9 +76,12 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart, createProductMenuPresence, ProductPath, ProductSecretDialog } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, CanvasSidePart, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
 import {
   activeLocale,
+  coreCommandRegistry,
+  createTransactionBuilder,
+  executeCommand,
   defaultValuesOf,
   formatByteProgress,
   formatByteSize,
@@ -96,6 +100,7 @@ import {
   elabOutputsOf,
   effectiveOccurrenceTopology,
   effectiveWidgetDefault,
+  normalizedComboOptions,
   elabInputsOf,
   lookupSitesOf,
   formatReadOnlyWidgetValue,
@@ -113,6 +118,7 @@ import {
   canonicalJson,
   jsonSameValue,
   canonicalTypeIdOf,
+  typeProblemWords,
   nodeSearchFields,
   searchVisibilityOf,
   isAssetWidgetInput,
@@ -189,7 +195,7 @@ import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from '.
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -1423,6 +1429,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const executions = useSignal(props.app.store.executions)
   const overlayPins = useSignal(props.app.overlayPins)
   const lenses = useSignal(props.app.lenses)
+  const backends = useSignal(props.app.backends)
   const backendsTick = useSignal(props.app.backendsTick)
   const tabTargets = useSignal(props.app.tabTargets)
   const settingsTick = useSignal(props.app.settings.changed)
@@ -1448,10 +1455,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   const showGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
     const diagnostic = diagnostics[0]
-    if (diagnostic === undefined) return
-    if (diagnostic.code !== 'Frozen') {
-      props.app.showTransientStatus(message(diagnostic.code === 'dynamic.notReorderable'
-        ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
+    if (diagnostic?.code !== 'Frozen') {
+      props.app.showTransientStatus(diagnostic?.code.startsWith('solve.') && diagnostic.message
+        ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
+          ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
     }
     const canvas = canvasEl?.getBoundingClientRect()
@@ -1980,7 +1987,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return answerOnce<Json>(signal, (answer) => {
         // A list opens in place, as a choice row's does: the button's row becomes its filter.
         const view = props.app.widgetRegistryForTab(request.place.tab).kind(request.spec.widgetType)?.defaultView(request.spec)
-        const box = editsRowsInPlace() && view === 'core.select' && request.spec.remote === undefined
+        const box = editsRowsInPlace() && view === 'core.select'
           ? buttonFieldBox(request.place)
           : undefined
         const rect = box?.rect ?? buttonWorldRect(request.place)
@@ -2234,6 +2241,39 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly valid: () => boolean
   }>()
   const [canvasDestination, setCanvasDestination] = createSolidSignal<UploadDestinationChoice>({ remember: false })
+  const [ancestorPromotion, setAncestorPromotion] = createSolidSignal<{
+    readonly definitions: readonly { readonly name: string; readonly uses: number; readonly changed: boolean }[]
+    readonly description?: string
+    readonly consequence?: string
+    readonly row: string
+    readonly destination: string
+    readonly confirm: () => CommandOutcome | Promise<CommandOutcome>
+    readonly cancel: () => void
+    readonly valid: () => boolean
+  }>()
+  const [promotionPending, setPromotionPending] = createSolidSignal(false)
+  const [promotionError, setPromotionError] = createSolidSignal<string>()
+  const confirmAncestorPromotion = async () => {
+    const promotion = ancestorPromotion()
+    if (promotion === undefined || promotionPending()) return
+    if (!promotion.valid()) { promotion.cancel(); return }
+    setPromotionPending(true)
+    setPromotionError(undefined)
+    const failed = (reason: string) => message('boundaryPanel.promotion.failed', {
+      row: promotion.row, name: promotion.destination, reason,
+    })
+    try {
+      const outcome = await promotion.confirm()
+      if (ancestorPromotion() !== promotion) return
+      if (outcome.ok) promotion.cancel()
+      else setPromotionError(failed(outcome.diagnostics.map((diagnostic) => diagnostic.message).join(' ')))
+    } catch (error) {
+      if (ancestorPromotion() === promotion) setPromotionError(failed(error instanceof Error ? error.message : String(error)))
+    } finally {
+      if (ancestorPromotion() === promotion) setPromotionPending(false)
+    }
+  }
+  onCleanup(() => ancestorPromotion()?.cancel())
   /** Set in onMount; canvas chrome delegates to the mounted renderer. */
   let repaintMinimap: (() => void) | undefined
   let zoomCanvas: ((factor: number) => void) | undefined
@@ -2248,6 +2288,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (choice !== undefined && !choice.valid()) choice.cancel()
     const importChoice = canvasImportChoice()
     if (importChoice !== undefined && !importChoice.valid()) importChoice.cancel()
+    const promotion = ancestorPromotion()
+    if (promotion !== undefined && !promotionPending() && !promotion.valid()) promotion.cancel()
   })
 
   createEffect(() => {
@@ -2535,6 +2577,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (tab === undefined) return undefined
       const backend = props.app.backendForTab(tab)
       return backend.protocol === 'dinkster' ? backend.connection.assetUrl(digest) : undefined
+    },
+    inputVideoAvailable: async (digest, signal) => {
+      const tab = activeTab()
+      if (tab === undefined) return false
+      const backend = props.app.backendForTab(tab)
+      return backend.protocol === 'dinkster' && (await backend.connection.checkAssetAvailability([digest], {
+        scope: 'local', ...(signal === undefined ? {} : { signal }),
+      }))[0]?.status === 'available'
     },
     onDecoded: () => setPreviewTick((v) => v + 1),
     validateMediaRendition: validateBrowserMediaRendition,
@@ -2887,6 +2937,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // DOM focus, so the capture-phase host must defer to the target handler.
       if (editorOpen && isInside(event, '.product-select[aria-expanded="true"]')) return
       if (editorOpen && isInside(event, '.dinkster-canvas-side-representation-list')) return
+      if (editorOpen && isInside(event, '[data-editor-surface="choice-options"]')) return
       // So does the open mount list in a save target's box: it closes before the box.
       if (editorOpen && isInside(event, '.dinkster-canvas-target-choice[aria-expanded="true"]')) return
       // A shared type menu owns the first Escape and restores its trigger focus.
@@ -3466,6 +3517,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }),
         ...additionalGroups,
       ]
+      const ancestorGroup = ancestorPromotionMenuGroup(resolvedGroups, tab.store.doc,
+        tab.graphStack.get(), viewInstancePath(tab), tab.execution !== undefined, target)
+      if (ancestorGroup !== undefined) resolvedGroups.push(ancestorGroup)
       const submenu = submenuId === undefined
         ? undefined
         : resolvedGroups.flatMap((group) => group.items).find((item) => item.id === submenuId)
@@ -3537,7 +3591,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     /** The open row's lookup fields, read from the scene as it is rebuilt. */
     const rowLookupsOf = (tab: Tab, nodeId: string, inputId: string): RowLookups | undefined => {
       const itemOf = () => {
-        const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
+        const scene = renderer.getScene()
+        const node = scene.nodes.find((candidate) => candidate.id === nodeId)
+          ?? scene.boundaryNodes.map(boundaryFieldNode).find((candidate) => candidate?.id === nodeId)
         const item = node?.elaborated === undefined ? undefined : elabInputsOf(node.elaborated).find((input) => input.spec.id === inputId)
         return node === undefined || item?.looked === undefined || item.spec.widget === undefined ? undefined : { node, item, spec: item.spec.widget }
       }
@@ -3583,7 +3639,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const bottom = top + height / viewport.scale
       const open = untrack(editor)
       const openField = open?.inRow?.automatic === undefined || open.tab.id !== tab.id || open.target.kind !== 'input' ? undefined : open.target
-      lookupDemandFor(lookups).show(renderer.getScene().nodes.flatMap((node) =>
+      const scene = renderer.getScene()
+      const lookupNodes = [...scene.nodes, ...scene.boundaryNodes.flatMap((panel) => boundaryFieldNode(panel) ?? [])]
+      lookupDemandFor(lookups).show(lookupNodes.flatMap((node) =>
         node.elaborated === undefined || node.x > right || node.y > bottom ||
           node.x + node.layout.width < left || node.y + node.layout.height < top
           ? []
@@ -3591,6 +3649,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               nodeType: node.node.type,
               node: lookupNodeKey(tab, node.id),
               items: node.elaborated.items,
+              ...(node.elaborated.lookupDependencies !== undefined ? { lookupDependencies: node.elaborated.lookupDependencies } : {}),
               ...(openField?.nodeId === node.id ? { openField: openField.valueKey } : {}),
             }]))
     }
@@ -3914,7 +3973,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         const nodeId = target.hit.node.id
         const badgeId = target.hit.badge.id
-        let tooltip: { summary: string; detail: readonly string[] } | undefined
+        let tooltip: { title?: string; summary: string; detail: readonly string[] } | undefined
         if (badgeId === 'core.error' || badgeId === 'core.error.lastRun') {
           const errors = nodeErrors(nodeId)
           tooltip = {
@@ -3925,7 +3984,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
         } else if (badgeId === 'core.subgraph') {
           const info = subgraphInfoFor(nodeId)
-          if (info) tooltip = { summary: message('canvas.hover.badge.subgraph', { name: info.name }), detail: [message('canvas.hover.badge.definition', { id: info.defId }), message('canvas.hover.badge.nodes', { count: String(info.nodeCount) })] }
+          if (info) tooltip = { title: message('canvas.hover.badge.subgraph', { name: info.name }), summary: message('canvas.hover.badge.open'), detail: [message('canvas.hover.badge.nodes', { count: info.nodeCount, amount: String(info.nodeCount) })] }
         } else if (badgeId === 'core.deprecated') {
           const info = deprecationInfoFor(nodeId)
           if (info) tooltip = {
@@ -3992,6 +4051,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // fixed anchor to drop point, oriented by what the drag was seeking.
         controller.setPaletteGhost(linkDropPaletteGhost(context, worldX, worldY))
       },
+      onLinkDropTypeMismatch: (from, to) => {
+        if (refuseFrozenEdit()) return
+        const names = (registry() ?? keptRegistry())?.typeDisplayNames
+        reportGestureRefusal([diag('warning', 'schema', 'solve.linkMismatch',
+          `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`)])
+      },
       onContextMenu: (hit, worldX, worldY) => {
         const tab = activeTab()
         if (!tab) return
@@ -4040,8 +4105,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const removal = memberNode === undefined ? undefined : memberRemovalAt(memberNode.layout, worldY - memberNode.y)
         if (memberNode !== undefined && removal !== undefined) {
           additionalGroups.push({ group: '45-member-remove', items: [{
-            id: 'core.member.remove', label: 'Remove', disabled: isReadOnlyTab(tab) || removal.disabledReason !== undefined,
-            ...(removal.disabledReason === undefined ? {} : { disabledReason: removal.disabledReason }),
+            id: 'core.member.remove', label: 'Remove', disabled: isReadOnlyTab(tab),
             action: { kind: 'host', action: 'removeMember', params: { nodeId: memberNode.id, construct: removal.construct, member: removal.member } },
           }] })
         }
@@ -4444,6 +4508,70 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // well-known names). Extensions add document behavior via commands; host
     // actions cover navigation/UI concerns only.
     const hostActions: Record<string, (params: Json | undefined, m: OwnedMenuAnchor) => void> = {
+      showButtonOnSubgraph: (params, m) => {
+        if (params === undefined || m.tab.execution !== undefined) return
+        const reg = props.app.registryForTab(m.tab)
+        if (reg === undefined) return
+        const before = m.tab.store.doc
+        const command = coreCommandRegistry().get('boundary.showButton')!
+        const tx = createTransactionBuilder(before)
+        const diagnostics = executeCommand(command, before, params, tx, { kind: 'initial', schemaResolverFor: () => reg.resolve })
+        if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) { showGestureRefusal(diagnostics); return }
+        const p = params as JsonObject
+        const graphId = p.graphId as string
+        const definition = before.graphs[graphId]!
+        const added = boundaryItems(tx.current.graphs[graphId]!.boundary, 'inputs')
+          .filter((item) => !boundaryItems(definition.boundary, 'inputs').some((old) => old.id === item.id))
+        ancestorPromotion()?.cancel()
+        const target = captureLifecycleTarget(m.tab, m.graphId)
+        const valid = () => target.isCurrent() && m.tab.execution === undefined && m.tab.store.doc === before && props.app.registryForTab(m.tab) === reg
+        const cancel = () => { setAncestorPromotion(undefined); target.dispose() }
+        setPromotionPending(false)
+        setPromotionError(undefined)
+        setAncestorPromotion({ row: p.button as string, destination: definition.name,
+          definitions: [{ name: definition.name, uses: Object.values(before.graphs).reduce((count, graph) => count + Object.values(graph.nodes).filter((node) => node.type === `#${graphId}`).length, 0), changed: true }],
+          description: added.length === 0 ? message('boundaryPanel.button.existingFields')
+            : message('boundaryPanel.button.addFields', { fields: added.map((item) => item.displayName ?? item.id).join(', ') }),
+          consequence: message('boundaryPanel.button.consequence'),
+          valid, cancel, confirm: () => props.app.dispatchTo(m.tab, { command: 'boundary.showButton', params }),
+        })
+      },
+      showOnAncestor: (params, m) => {
+        if (params === undefined || m.tab.execution !== undefined) return
+        const reg = props.app.registryForTab(m.tab)
+        if (reg === undefined) return
+        const before = m.tab.store.doc
+        const command = coreCommandRegistry().get('boundary.showOnAncestor')!
+        const tx = createTransactionBuilder(before)
+        const diagnostics = executeCommand(command, before, params, tx, {
+          kind: 'initial', schemaResolverFor: () => reg.resolve,
+        })
+        if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+          showGestureRefusal(diagnostics)
+          return
+        }
+        const p = params as JsonObject
+        const definitions = [p.graphId as string, ...(p.ancestors as { graphId: string }[]).map((hop) => hop.graphId)]
+          .map((id) => ({
+            name: before.graphs[id]!.name || id,
+            uses: Object.values(before.graphs).reduce((count, graph) =>
+              count + Object.values(graph.nodes).filter((node) => subgraphDefIdOf(node.type) === id).length, 0),
+            changed: before.graphs[id]!.boundary !== tx.current.graphs[id]!.boundary,
+          }))
+        if (!definitions.some((definition) => definition.changed)) return
+        ancestorPromotion()?.cancel()
+        const target = captureLifecycleTarget(m.tab, m.graphId)
+        const valid = () => target.isCurrent() && m.tab.execution === undefined && m.tab.store.doc === before && props.app.registryForTab(m.tab) === reg
+        const cancel = () => { setAncestorPromotion(undefined); target.dispose() }
+        const node = before.graphs[p.graphId as string]!.nodes[p.node as string]!
+        const schema = documentResolver(before, reg.resolve)(node.type)
+        const field = schema === undefined ? undefined : elabInputsOf(elaborateInterface(schema, node)).find((input) => input.address.port === p.port)
+        setPromotionPending(false)
+        setPromotionError(undefined)
+        setAncestorPromotion({ definitions, row: field?.spec.displayName ?? p.port as string,
+          destination: definitions.at(-1)!.name, valid, cancel,
+          confirm: () => props.app.dispatchTo(m.tab, { command: 'boundary.showOnAncestor', params }) })
+      },
       openSubgraph: (params) => {
         const tab = activeTab()
         const nodeId =
@@ -4706,6 +4834,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       owner?: { readonly tab: Tab; readonly graphId: string },
       startValues?: Readonly<Record<string, Json>>,
       wire?: GhostLink,
+      ghost?: PlacementGhost,
     ): Promise<void> => {
       const tab = owner?.tab ?? activeTab()
       if (!tab) return
@@ -4759,7 +4888,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (p.linkDrop !== undefined && connect.length === 0) return
       const target = captureLifecycleTarget(tab, graphId)
       const selectionVersion = selVersion()
-      if (wire !== undefined) renderer.setPlacementWire(expectedId, wire)
+      if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(expectedId, { linkId: p.splice.linkId })
+      else if (wire !== undefined) renderer.setPlacementWire(expectedId, wire, ghost)
       try {
         const outcome = await props.app.dispatchEditTo(
           tab,
@@ -6318,7 +6448,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           storedAtOpen: stored ?? null,
           ...(hit.row.optional === true ? { optional: true as const } : {}),
           ...(hit.row.recordSelection === undefined ? {} : { recordSelectionDepth: hit.row.recordSelection.depth }),
-          handOff: () => setRowHandedOff(untrack(editor)),
+          handOff: (popover = true) => setRowHandedOff(popover ? untrack(editor) : undefined),
           ...(help === undefined ? {} : { help }),
           ...(caret === undefined || hit.row.viewId !== 'core.line' ? {} : { caret }),
           ...(hit.row.controllerMode === undefined ? {} : { controllerMode: hit.row.controllerMode }),
@@ -6346,12 +6476,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     /**
      * Number, slider, seed and single-line text rows, and choices, are edited
      * in their own row when the canvas edits in the row; every other kind
-     * keeps its card. A choice fed by the remote-choice route keeps its card.
+     * keeps its card.
      */
     function editsInRow(tab: Tab, node: SceneNode, row: Extract<Hit, { kind: 'widget' }>['row']): boolean {
       if (renderer.getDesignTokens().widgetEditing !== 'in-row') return false
       // The select view belongs to COMBO alone.
-      const choice = row.viewId === 'core.select' && row.spec.remote === undefined
+      const choice = row.viewId === 'core.select'
       const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, row.type, registry()?.mergeableTypes)
       if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice && !file) return false
       if (widgetRegistry().kind(row.spec.widgetType) === undefined) return false
@@ -6512,7 +6642,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const panelWire = rowNodeOf(node.id)?.wired?.[row.valueKey]
       const companion = renderer.fieldCompanion(node.id, row.valueKey) ?? (panelWire === undefined ? undefined
         : panelWire.value === undefined ? { value: null, state: 'unknown' as const } : { value: panelWire.value })
-      const stored = formatReadOnlyWidgetValue(Object.hasOwn(node.node.values, row.valueKey) ? node.node.values[row.valueKey] : declared, row.spec)
+      const storedValue = Object.hasOwn(node.node.values, row.valueKey) ? node.node.values[row.valueKey] : declared
+      const stored = formatReadOnlyWidgetValue(storedValue, row.spec)
+      const optionsState = node.elaborated === undefined ? undefined
+        : elabInputsOf(node.elaborated).find((input) => input.spec.id === row.inputId)?.looked?.['options']
+      const missingChoice = !driven && row.viewId === 'core.select' && row.spec.remote === undefined &&
+        storedValue !== undefined && storedValue !== null &&
+        (optionsState === undefined || ['ready', 'stale', 'paused'].includes(optionsState.state)) &&
+        !normalizedComboOptions(row.spec).some((option) => option.value === storedValue)
       const arriving = !driven ? undefined
         : companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
           ? <CanvasRowAbsence state={companion?.state === 'nothing' ? 'nothing' : 'unknown'} stored={stored} />
@@ -6537,6 +6674,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(renderer.getLensCapabilities().widgetRowAffordance?.(node, row) === undefined ? {} : { right: false }),
         },
         ...(defaultText == null ? {} : { defaultText }),
+        ...(missingChoice ? { keptValue: String(storedValue) } : {}),
         ...(help === undefined ? {} : { help }),
         ...(arriving === undefined ? {} : { arriving }),
         ...(rowRepresentationOf(tab, node, row) === undefined ? {} : { representation: rowRepresentationOf(tab, node, row)! }),
@@ -7661,6 +7799,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const topLeft = titleCenteredPlacement(pointer, placement.geometry)
       const wire = placement.anchor?.linkDrop === undefined ? undefined : renderer.getOverlay().ghostLink
+      const ghost = wire === undefined ? undefined : armedPlacementGhost(placement.displayName, pointer, placement.geometry)
       clearArmedPlacement()
       void commitPaletteEntry(placement.entry, {
         ...placement.anchor,
@@ -7669,7 +7808,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         worldX: topLeft.x,
         worldY: topLeft.y,
       }, { tab: placement.tab, graphId: placement.graphId },
-      placement.anchor?.suggestedNode?.type === placement.entry.type ? placement.anchor.suggestedNode.values : undefined, wire)
+      placement.anchor?.suggestedNode?.type === placement.entry.type ? placement.anchor.suggestedNode.values : undefined, wire, ghost)
     }
     canvasEl.addEventListener('pointerdown', commitArmedPlacement, true)
 
@@ -8502,6 +8641,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         </div>
       </Show>
       <CanvasPreviewA11y targets={previewA11yTargets()} />
+      <Show when={ancestorPromotion()} keyed>{(promotion) => <ProductConfirmationDialog
+        title={message('boundaryPanel.promotion.title', { row: promotion.row, name: promotion.destination })}
+        testId="boundary-ancestor-dialog" intent="add"
+        consequence={`${promotion.description ?? message('boundaryPanel.promotion.description')} ${promotion.consequence ?? message('boundaryPanel.promotion.consequence')}`}
+        items={promotion.definitions.map((definition) => ({
+          name: definition.name, detail: message('boundaryPanel.usedIn', { count: definition.uses }),
+          outcome: message(definition.changed ? 'boundaryPanel.promotion.added' : 'boundaryPanel.promotion.existing'),
+        }))}
+        actionLabel={message('boundaryPanel.promotion.action', { name: promotion.destination })}
+        pending={promotionPending()} error={promotionError()}
+        onConfirm={() => void confirmAncestorPromotion()} onCancel={promotion.cancel} />}</Show>
       <Show when={canvasImportChoice()} keyed>{(choice) => <ModalSurface
         title={message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog"
         onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); choice.cancel() } }}
@@ -8509,11 +8659,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         <div class="canvas-import-choice">
           <p>{message('canvasImport.description', { name: choice.name })}</p>
           <Show when={choice.maxBytes !== undefined}><p data-testid="canvas-import-limit">{message('canvasImport.limit', { size: formatByteSize(choice.maxBytes!) })}</p></Show>
-          <UploadDestination connection={choice.backend.connection} machine={choice.backend.label}
+          <UploadDestination connection={choice.backend.connection} machine={choice.backend.label} multipleMachines={backends().length > 1}
             value={canvasDestination()} onChange={setCanvasDestination} />
           <ProductActionFooter>
-            <ProductButton type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
             <ProductButton type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
+            <ProductButton type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
           </ProductActionFooter>
         </div>
       </ModalSurface>}</Show>
@@ -8778,7 +8928,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             menu={m}
             closing={menuPresence.closing()}
             onInvoke={(item) => menuInvoke(item)}
-            onClose={() => { if (menu() === m) setMenu(undefined) }}
+            onClose={(reason) => {
+              if (menu() !== m) return
+              setMenu(undefined)
+              if (reason === 'escape') canvasEl.focus()
+            }}
           />
         )}
       </Show>
@@ -9066,7 +9220,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   const spec = row.widget
                   // The rows a node edits in place open in place here too; the form stands for the node.
                   const view = spec === undefined ? undefined : props.app.widgetRegistryForTab(form.place.tab).kind(spec.widgetType)?.defaultView(spec)
-                  const inRow = view !== undefined && editsRowsInPlace() && spec?.remote === undefined &&
+                  const inRow = view !== undefined && editsRowsInPlace() &&
                     ['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.select'].includes(view)
                   // A form drawn at normal size while zoomed out spans more of the world than it covers on screen.
                   const zoom = Math.max(1, editorViewport().scale)

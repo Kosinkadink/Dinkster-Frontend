@@ -263,13 +263,20 @@ export async function checkDesignSystem(args = []) {
       const nodes = [parse(text, { sourceCodeLocationInfo: true })]
       while (nodes.length) {
         const node = nodes.pop()
-        for (const attribute of node.attrs ?? [])
+        for (const attribute of node.attrs ?? []) {
+          if (attribute.name === 'shadowrootmode')
+            report(
+              path,
+              node.sourceCodeLocation?.attrs?.shadowrootmode?.startLine ?? 1,
+              'Declarative shadow roots are outside runtime class validation',
+            )
           if (attribute.name === 'class')
             checkClasses(
               attribute.value,
               path,
               node.sourceCodeLocation?.attrs?.class?.startLine ?? 1,
             )
+        }
         nodes.push(...(node.childNodes ?? []))
         if (node.content) nodes.push(node.content)
       }
@@ -323,6 +330,18 @@ export async function checkDesignSystem(args = []) {
       }
     }
     const visitShortcut = (node) => {
+      // Ban named references as well as calls to unenrolled parser APIs.
+      if (
+        (ts.isIdentifier(node) ||
+          ts.isStringLiteralLike(node) ||
+          ts.isTemplateLiteralToken(node)) &&
+        /\b(?:parseHTMLUnsafe|setHTMLUnsafe|shadowrootmode)\b/iu.test(node.text)
+      )
+        report(
+          path,
+          line(node),
+          'Unsafe HTML parsers and declarative shadow roots are outside runtime class validation; use enrolled DOM APIs',
+        )
       if (
         shortcutsOnly &&
         ts

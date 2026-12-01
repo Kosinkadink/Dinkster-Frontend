@@ -6,7 +6,9 @@
  * errors; unresolved inputs, cycles, and non-scalar results stay absent.
  */
 import { describe, expect, it } from 'vitest'
-import type { GraphDef } from '../src/format/document.js'
+import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
+import { documentResolver } from '../src/compile/compile.js'
+import { companionSourcesOf } from '../src/companion.js'
 import {
   asGraphDefId,
   asLinkId,
@@ -131,6 +133,74 @@ const estimateOf = (def: GraphDef, nodeId = 'm1') =>
   deriveMirrorEstimates(def, resolve).get(nodeId)
 
 describe('deriveMirrorEstimates', () => {
+  it('uses boundary deliveries rather than dormant values in each entered occurrence', () => {
+    for (const depth of [1, 2]) {
+      const detail = graph({ id: 'detail', nodes: {
+        math: node('math', 'dinkster.math.expression', { expression: 'a * 10 + 0.1', 'values.a': 0.3 }, ['a']),
+      }, boundary: { body: [
+        { kind: 'input', id: 'gain', promoted: true, binds: { kind: 'port', node: asNodeId('math'), port: asPortId('values.a') } },
+      ] } })
+      const portrait = graph({ id: 'portrait', nodes: { detail: node('detail', '#detail', { gain: 0.6 }) }, boundary: { body: [
+        { kind: 'input', id: 'amount', promoted: true, binds: { kind: 'port', node: asNodeId('detail'), port: asPortId('gain') } },
+      ] } })
+      const key = depth === 1 ? 'gain' : 'amount'
+      const root = graph({ id: 'root', nodes: {
+        first: node('first', depth === 1 ? '#detail' : '#portrait', { [key]: 0.2 }),
+        second: node('second', depth === 1 ? '#detail' : '#portrait', { [key]: 0.8 }),
+        outside: source('outside', 0.9),
+      }, links: { l1: link('l1', vsrc('outside'), port('first', key)) } })
+      const document = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'mirror', root: 'root',
+        graphs: { root, detail, ...(depth === 2 ? { portrait } : {}) }, view: { graphs: {} } } as unknown as WorkflowDocument
+      const resolver = documentResolver(document, resolve)
+      const estimate = (owner: string, producerValue?: (nodeId: string, outputId: string, path?: readonly string[]) => number | undefined) =>
+        deriveMirrorEstimates(detail, resolver, { occurrence: { document, instancePath: depth === 1 ? [owner] : [owner, 'detail'] },
+          ...(producerValue === undefined ? {} : { producerValue }) }).get('math')?.outputs.float
+      expect(estimate('first')).toBe(9.1)
+      expect(estimate('second')).toBe(8.1)
+      Object.assign(root, { nodes: { ...root.nodes, outside: node('outside', 'IntNode', { steps: 0.9 }) } })
+      expect(estimate('first')).toBeUndefined()
+      expect(estimate('first', (id, output, path) => id === 'outside' && output === 'out' && path?.length === 0 ? 0.7 : undefined)).toBe(7.1)
+      expect(estimate('second')).toBe(8.1)
+      Object.assign(root, { links: {} })
+      expect(estimate('first')).toBe(2.1)
+      expect(root.nodes.first!.values[key]).toBe(0.2)
+      expect(detail.nodes.math!.values['values.a']).toBe(0.3)
+
+      Object.assign(root, { nodes: { ...root.nodes, outside: source('outside', 0.9) }, links: { l1: link('l1', vsrc('outside'), port('first', key)) } })
+      Object.assign(detail, { reroutes: { junction: { id: 'junction' } },
+        links: { downstream: link('downstream', { reroute: 'junction' }, port('math', 'values.a')) },
+        boundary: { body: [{ ...detail.boundary!.body[0], binds: { kind: 'port', node: asNodeId('math'), port: asPortId('values.a'), viaReroute: 'junction' } }] } })
+      expect(estimate('first')).toBe(9.1)
+      Object.assign(root, { nodes: { ...root.nodes, outside: node('outside', 'IntNode', { steps: 0.9 }) } })
+      expect(estimate('first')).toBeUndefined()
+
+      Object.assign(detail, { reroutes: {}, links: {}, boundary: { body: [
+        { kind: 'input', id: 'gain', promoted: true, binds: { kind: 'port', node: asNodeId('math'), port: asPortId('values.a') } },
+      ] } })
+      Object.assign(root, { nodes: { ...root.nodes, outside: source('outside', 0.9) }, links: {} })
+      Object.assign(portrait, { nodes: { ...portrait.nodes, known: source('known', 0.2), literal: source('literal', 0.9) },
+        links: { child: link('child', vsrc('known'), port('detail', 'gain')) } })
+      Object.assign(document, { graphs: { ...document.graphs, portrait }, occurrenceTopologies: { first: {
+        owner: { instancePath: [], node: asNodeId('first') }, bodyGraph: asGraphDefId('portrait'), nextOrdinal: 1,
+        links: { local: { id: asLinkId('local'), from: { kind: 'body', endpoint: vsrc('literal') }, to: { kind: 'body', endpoint: port('known', 'steps') } } },
+      } } })
+      Object.assign(root, { nodes: { ...root.nodes, first: node('first', '#portrait'), second: node('second', '#portrait') } })
+      const nestedEstimate = (owner: string) => deriveMirrorEstimates(detail, documentResolver(document, resolve), {
+        occurrence: { document, instancePath: [owner, 'detail'] },
+      }).get('math')?.outputs.float
+      expect(nestedEstimate('first')).toBe(9.1)
+      expect(nestedEstimate('second')).toBe(2.1)
+      const arriving = (owner: string) => companionSourcesOf(detail, undefined, undefined, documentResolver(document, resolve), {
+        document, instancePath: [owner, 'detail'],
+      }).get('math')?.get('values.a')
+      expect(arriving('first')).toEqual({ kind: 'literal', value: 0.9 })
+      expect(arriving('second')).toEqual({ kind: 'literal', value: 0.2 })
+      Object.assign(document, { occurrenceTopologies: {} })
+      expect(nestedEstimate('first')).toBe(2.1)
+      expect(arriving('first')).toEqual({ kind: 'literal', value: 0.2 })
+      expect(portrait.nodes.known!.values.steps).toBe(0.2)
+    }
+  })
   it('evaluates each output lazily over held primitives and the current member order', () => {
     const schema: NodeSchema = {
       ...intSchema,

@@ -4,7 +4,7 @@ import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, DinksterConnection, RequestFailure } from '@dinkster/client'
-import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
 import { ModalSurface } from '../src/ModalSurface.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
@@ -107,7 +107,7 @@ function prepareAssetEditorApp(app: AppState, ed: WidgetEditorState): AppState {
     registryForTab?: AppState['registryForTab']
     tabs?: AppState['tabs']
   }
-  if (backend.connection.status === undefined) Object.assign(backend.connection, { status: createCoreSignal('disconnected' as const) })
+  if (backend.connection.status === undefined) Object.assign(backend.connection, { status: createCoreSignal('connected' as const) })
   context.registryForTab ??= () => typeof backend.registry?.get === 'function' ? backend.registry.get() : undefined
   context.tabs ??= createCoreSignal([ed.tab])
   return app
@@ -171,18 +171,19 @@ describe('ModalSurface', () => {
       const connection = new DinksterConnection({ id: asConnectionId('editor-source'), baseUrl: 'http://editor-source', clientId: 'test',
         fetchFn: async (url, init) => {
           requests.push(String(url))
-          return { ok: true, status: 200, arrayBuffer: () => {
-            started = true
-            return new Promise<ArrayBuffer>((resolve, reject) => {
-              finish = () => resolve(new ArrayBuffer(3))
-              init?.signal?.addEventListener('abort', () => { aborted = true; reject(init.signal!.reason) }, { once: true })
-            })
-          } } as Response
+          return new Response(new ReadableStream({
+            start(controller) {
+              started = true
+              finish = () => { if (!aborted) { controller.enqueue(new Uint8Array(3)); controller.close() } }
+              init?.signal?.addEventListener('abort', () => { aborted = true; controller.error(init.signal!.reason) }, { once: true })
+            },
+          }))
         },
       })
       Object.assign(connection, assetLocationMethods)
       const dispatchTo = vi.fn()
       const app = { backendForTab: () => ({ protocol: 'dinkster', connection }), registryForTab: () => undefined,
+        backends: createCoreSignal([{ protocol: 'dinkster', connection }]),
         workflowAssetReader: () => ({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
         dispatchEditTo: dispatchTo } as unknown as AppState
       const root = document.createElement('div'); document.body.append(root)
@@ -324,6 +325,7 @@ describe('ASSET widget modal integration', () => {
         return new Response(JSON.stringify({ entries: [], assets: [], locations: [] }))
       },
     })
+    Object.assign(connection, { status: createCoreSignal('connected' as const) })
     const dispatchTo = vi.fn()
     const backend = { protocol: 'dinkster', id: 'native', connection }
     const app = { backendForTab: () => backend, retainPickerAssets: vi.fn().mockResolvedValue(undefined), dispatchEditTo: dispatchTo, widgetRegistry: { kind: () => undefined } } as unknown as AppState
@@ -445,14 +447,14 @@ describe('ASSET widget modal integration', () => {
     const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
       viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
     try {
-      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Could not load folders'))
-      expect(mounted.root.textContent).not.toContain('No browsable')
+      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Could not load files'))
+      expect(mounted.root.textContent).not.toContain('No folders to browse')
       expect(mounted.root.textContent).not.toContain('No files found')
       const retry = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!
       expect(retry).toBeDefined()
       retry.click()
       await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
-      expect(mounted.root.textContent).not.toContain('Could not load folders')
+      expect(mounted.root.textContent).not.toContain('Could not load files')
       expect(mounted.root.textContent).toContain('shared.safetensors')
       expect(mounted.dispatchTo).not.toHaveBeenCalled()
     } finally { dispose() }
@@ -759,7 +761,7 @@ describe('ASSET widget modal integration', () => {
     }))
     choices[1]!.click()
     await vi.waitFor(() => expect(choices[1]!.getAttribute('aria-pressed')).toBe('true'))
-    expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(1)
+    expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(0)
     choices[0]!.focus()
     expect(choices[1]!.getAttribute('aria-pressed')).toBe('true')
     expect(choices[0]!.getAttribute('aria-pressed')).toBe('false')
@@ -849,6 +851,8 @@ describe('ASSET widget modal integration', () => {
       }
       const doc = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: [null] }], links: [] }, () => schema).document!
       const app = createWorkflowApp([schema])
+      const status = app.connection.status as Signal<ReturnType<typeof app.connection.status.get>>
+      status.set('connected')
       expect((await app.openDocument(doc, 'Picker'))).toEqual([])
       const tab = app.activeTab()!
       const ref = { digest: `blake3:${'c'.repeat(64)}`, name: 'chosen.safetensors', size: 12,
@@ -895,8 +899,10 @@ describe('ASSET widget modal integration', () => {
             command: 'node.setValue', params: expect.objectContaining({ value: ref }),
           })))
         } else {
-          expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
-            .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
+          if (scenario === 'disconnected' || scenario === 'disposed')
+            await vi.waitFor(() => expect(root.querySelector('.asset-browser-section')?.textContent).toBe('The backend is not connected.'))
+          else expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
+              .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
           expect(dispatch).not.toHaveBeenCalled()
         }
       } finally { unmount(); app.dispose(); vi.unstubAllGlobals() }
@@ -1014,12 +1020,12 @@ describe('ASSET widget modal integration', () => {
     const mounted = catalogAssetEditor('model/checkpoint')
     const readEntries = mounted.connection.listMountEntries.getMockImplementation()!
     mounted.connection.listMountEntries.mockRejectedValue(new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable'))
-    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models Try again'))
+    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load files Try again'))
     expect(mounted.root.textContent).not.toContain('The engine reported an error')
 
     const refresh = mounted.root.querySelector<HTMLButtonElement>('[data-testid="logical-model-refresh"]')!
     expect(refresh.disabled).toBe(false)
-    expect(mounted.root.textContent).not.toContain('No models yet')
+    expect(mounted.root.textContent).not.toContain('No model folders')
     const search = mounted.root.querySelector<HTMLInputElement>('input[type="search"]')!
     search.value = 'missing'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
     expect(mounted.root.textContent).not.toContain('No matching models')
@@ -1038,7 +1044,7 @@ describe('ASSET widget modal integration', () => {
     expect(mounted.root.querySelector('[role="alert"]')).toBeNull()
     mounted.connection.listMountEntries.mockResolvedValue({ entries: [] })
     refresh.click()
-    await vi.waitFor(() => expect(mounted.root.textContent).toContain('No models yet'))
+    await vi.waitFor(() => expect(mounted.root.textContent).toContain('No model folders'))
     mounted.unmount()
   })
 
@@ -1474,7 +1480,7 @@ describe('ASSET widget modal integration', () => {
     }
     const backend = { protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
-        fetchAssetBytes: vi.fn().mockResolvedValue(new Uint8Array([0, 1, 2, 3]).buffer),
+        fetchAssetBlob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([0, 1, 2, 3])])),
         listMounts: vi.fn().mockResolvedValue([]),
       } }
     const app = {
@@ -1537,7 +1543,7 @@ describe('ASSET widget modal integration', () => {
     }
     const backend = { protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
-        fetchAssetBytes: vi.fn().mockResolvedValue(new Uint8Array([0, 1, 2, 3])),
+        fetchAssetBlob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([0, 1, 2, 3])])),
         listMounts: vi.fn().mockResolvedValue([]),
       } }
     const app = {
@@ -1627,7 +1633,7 @@ describe('ASSET widget modal integration', () => {
       backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
         uploadMediaAsset,
-        fetchAssetBytes: async () => new Uint8Array([1, 2, 3]).buffer,
+        fetchAssetBlob: async () => new Blob([new Uint8Array([1, 2, 3])]),
         listMounts: vi.fn().mockResolvedValue([]),
       } }),
       dispatchEditTo: dispatchTo,
@@ -1708,13 +1714,13 @@ describe('registered interactive widget expanded-editor integration', () => {
     const ref = { digest: `blake3:${'a'.repeat(64)}`, name: 'preview', size: 4,
       mediaType: 'image/png', virtualPath: '' }
     let signal: AbortSignal | undefined
-    let finish!: (bytes: ArrayBuffer) => void
-    const fetchAssetBytes = (_digest: string, pending?: AbortSignal): Promise<ArrayBuffer> => {
+    let finish!: (blob: Blob) => void
+    const fetchAssetBlob = (_digest: string, pending?: AbortSignal): Promise<Blob> => {
       signal = pending
       return new Promise((resolve) => { finish = resolve })
     }
     const backend = { protocol: 'dinkster', id: 'native', connection: {
-      ...assetLocationMethods, fetchAssetBytes,
+      ...assetLocationMethods, fetchAssetBlob,
       listMountEntries: async () => ({ entries: [{
         ...ref, digest: `blake3:${'b'.repeat(64)}`, name: 'replacement.png', virtualPath: 'mounts/input/replacement.png', kind: 'media/image',
       }] }),
@@ -1747,12 +1753,12 @@ describe('registered interactive widget expanded-editor integration', () => {
       }
       else root.querySelector<HTMLButtonElement>('[data-testid="asset-selection-remove"]')!.click()
       await vi.waitFor(() => expect(original.aborted).toBe(true))
-      finishOriginal(new ArrayBuffer(4))
+      finishOriginal(new Blob([new Uint8Array(4)]))
       await new Promise<void>((resolve) => queueMicrotask(resolve))
       expect(createObjectUrl).not.toHaveBeenCalled()
       expect(root.querySelector('img[alt="Asset preview"], audio')).toBeNull()
       if (action === 'replace') {
-        finish(new ArrayBuffer(8))
+        finish(new Blob([new Uint8Array(8)]))
         await vi.waitFor(() => expect(root.querySelector('img[alt="Asset preview"]')?.getAttribute('src')).toBe('blob:late-preview'))
         expect(createObjectUrl).toHaveBeenCalledOnce()
       }

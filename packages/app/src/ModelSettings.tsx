@@ -281,7 +281,6 @@ export function ModelSettings(props: {
           ]} onChange={(value) => setVisibility(value as ModelLocation['visibility'])} />}
       </SharedField>
       <div class="dinkster-actions"><ProductSwitch checked={writable()} label={message('storagePanel.downloadInto')} disabled={disabled()} onChange={setWritable} /><span>{message('storagePanel.downloadInto')}</span></div>
-      <p class="dinkster-description">{message('storagePanel.downloadHint')}</p>
       <Show when={!current().changesAllowed}><ProductNotice tone="info">{message('projectFolders.disabled')}</ProductNotice></Show>
       <div class="dinkster-dialog-actions">
         <SharedButton disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton>

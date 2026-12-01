@@ -58,7 +58,7 @@ export function foldForPaint(from: NodeLayout, to: NodeLayout, elapsed: number, 
     const projected = { ...row, y, height: mix(before?.height ?? row.height, after?.height ?? row.height),
       ...('top' in row ? { top: y + row.top - row.y } : {}) }
     const opacity = before === undefined ? canvasPaintTokens.opacity.hidden : initial?.rowOpacity.get(before) ?? 1
-    rowOpacity.set(projected, opacity + ((after === undefined ? 0 : 1) - opacity) * fade)
+    rowOpacity.set(projected, opacity + ((after === undefined ? 0 : 1) - opacity) * (after === undefined ? fade : progress))
     const source = after === undefined ? from : to
     const enclosing = source.boxes?.filter((box) => row.y >= box.y && row.y < box.y + box.height &&
       !(row.kind === 'section' && row.sectionId === box.id)).sort((a, b) => b.depth - a.depth)[0]

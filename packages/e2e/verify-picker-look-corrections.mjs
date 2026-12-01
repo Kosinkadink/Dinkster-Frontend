@@ -101,8 +101,9 @@ const result = {
 const browser = await chromium.launch({ headless: true })
 try {
   for (const viewport of [
-    { width: 1440, height: 950 },
     { width: 390, height: 844 },
+    { width: 390, height: 667 },
+    { width: 1440, height: 950 },
   ]) {
     const page = await browser.newPage({ viewport })
     page.setDefaultTimeout(30000)
@@ -147,10 +148,13 @@ try {
         )
       }
       await page.screenshot({
-        path: join(artifacts, `${name}-${viewport.width}.png`),
+        path: join(
+          artifacts,
+          `${name}-${viewport.width}-${viewport.height}.png`,
+        ),
         animations: 'disabled',
       })
-      result.captures.push(`${name}-${viewport.width}`)
+      result.captures.push(`${name}-${viewport.width}-${viewport.height}`)
     }
     try {
       await page.goto(new URL('/?dinksterTheme=dark', frontend).href)
@@ -239,11 +243,18 @@ try {
             scale: 1,
           })
           return {
-            x: bounds.left + bounds.width / 2,
+            x: bounds.left + bounds.width / 2 + node.layout.width / 4,
             y: bounds.top + bounds.height / 2,
           }
         })
         const { x, y } = await point.jsonValue()
+        await page.waitForFunction(
+          ({ x, y }) =>
+            document
+              .elementFromPoint(x, y)
+              ?.closest('[data-testid="graph-canvas"]'),
+          { x, y },
+        )
         await page.mouse.click(x, y)
         const quick = page.locator('[data-editor-surface="asset-quick-list"]')
         await expect(quick.getByTestId('collection-entry')).toHaveCount(3)
@@ -252,6 +263,21 @@ try {
       const quick = await open()
       await expect(quick.locator('.collection-thumb').first()).toBeVisible()
       await capture('quick-long-names')
+      await quick.getByRole('combobox').fill('no-picture-matches')
+      await expect(quick.locator('.collection-state')).toBeVisible()
+      const emptyAtStart = async (surface) => {
+        const list = await surface
+          .locator('.collection-state-list')
+          .boundingBox()
+        const block = await surface.locator('.collection-state').boundingBox()
+        assert.ok(
+          Math.abs(list.x - block.x) < 1 && Math.abs(list.y - block.y) < 1,
+        )
+      }
+      await emptyAtStart(quick)
+      await capture('quick-no-match')
+      await quick.getByRole('combobox').fill('')
+      await expect(quick.getByTestId('collection-entry')).toHaveCount(3)
       await quick
         .getByRole('button', { name: 'Browse folders', exact: true })
         .click()
@@ -274,6 +300,7 @@ try {
       await expect(
         editor.getByText('No matching images', { exact: true }),
       ).toBeVisible()
+      await emptyAtStart(editor)
       await capture('no-match')
       await search.fill('')
       const select = async (id, value) => {
@@ -291,6 +318,8 @@ try {
         .click()
       await expect(editor.getByTestId('collection-entry')).toHaveCount(3)
       await capture('long-mount-folder-opened')
+      await select('asset-source-select', 'all-mounts')
+      await expect(editor.getByTestId('collection-entry')).toHaveCount(3)
       const longTile = editor
         .getByTestId('collection-entry')
         .filter({ has: page.locator(`[data-tooltip-label="${long}"]`) })
@@ -300,11 +329,65 @@ try {
       await expect(
         editor.locator('.collection-title').filter({ hasText: 'tiny.png' }),
       ).toHaveText('tiny.png')
+      const recordListSpace = async (name) => {
+        if (viewport.width < 560) {
+          await expect
+            .poll(async () =>
+              editor.getByTestId('collection-items').evaluate((list) => {
+                const bounds = list.getBoundingClientRect()
+                const rows = [
+                  ...list.querySelectorAll('[data-testid="collection-entry"]'),
+                ].map((row) => row.getBoundingClientRect())
+                const required = list.classList.contains('grid')
+                  ? Math.max(...rows.map((row) => row.height))
+                  : rows[Math.min(3, rows.length) - 1].bottom - rows[0].top
+                return bounds.height >= required
+              }),
+            )
+            .toBe(true)
+        }
+        await editor.getByTestId('collection-items').evaluate((list) => {
+          list.scrollTop = 0
+        })
+        result.geometry.push({
+          name,
+          viewport,
+          list: await editor.getByTestId('collection-items').boundingBox(),
+          rows: await editor
+            .getByTestId('collection-entry')
+            .evaluateAll((rows) =>
+              rows.map((row) => ({
+                top: row.getBoundingClientRect().top,
+                bottom: row.getBoundingClientRect().bottom,
+              })),
+            ),
+          card: await editor
+            .getByTestId('asset-selection-summary')
+            .boundingBox(),
+          image: await editor.locator('img.asset-preview').boundingBox(),
+        })
+        await capture(name)
+        if (viewport.height === 667) {
+          await editor
+            .getByTestId('asset-selection-remove')
+            .scrollIntoViewIfNeeded()
+          await expect(
+            editor.getByTestId('asset-selection-remove'),
+          ).toBeInViewport()
+          await expect(
+            editor.getByTestId('asset-preview-caption'),
+          ).toBeInViewport()
+          await capture(`${name}-card`)
+          await editor.locator('.asset-editor-scroll').evaluate((scroll) => {
+            scroll.scrollTop = 0
+          })
+        }
+      }
       await longTile.click()
       await expect(editor.getByTestId('asset-preview-caption')).toHaveText(
         '320 x 180',
       )
-      await capture('selected-wide-picture')
+      await recordListSpace('selected-wide-picture')
       const selectedHeight = (await dialog.boundingBox()).height
       if (viewport.width < 560) assert.equal(selectedHeight, initialHeight)
       result.geometry.push({
@@ -321,12 +404,20 @@ try {
       await expect(editor.getByTestId('asset-preview-caption')).toHaveText(
         '180 x 420',
       )
-      await capture('selected-tall-picture')
+      await recordListSpace('selected-tall-picture')
       await editor
         .getByRole('radiogroup', { name: 'File view' })
         .getByText('Names', { exact: true })
         .click()
-      await capture('names-middle-cut')
+      await recordListSpace('names-tall-picture')
+      await editor
+        .getByTestId('collection-entry')
+        .filter({ hasText: '000074.png' })
+        .click()
+      await expect(editor.getByTestId('asset-preview-caption')).toHaveText(
+        '320 x 180',
+      )
+      await recordListSpace('names-wide-picture')
       await editor.getByTestId('asset-apply').click()
       await expect(dialog).toBeHidden()
       const reopened = await open()
@@ -339,6 +430,7 @@ try {
       await expect(editor.getByTestId('asset-apply')).toBeEnabled()
       await capture('empty-selection-stored-field')
       await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
+      if (process.env.DINKSTER_LOOKS_PICKER_ONLY === '1') continue
       await page.getByTestId('assets-toggle').click()
       const assets = page.getByTestId('assets-overlay')
       await assets.getByTestId('collection-search').fill('png')

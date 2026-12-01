@@ -1,6 +1,10 @@
 import { expect, test, type Locator, type Page } from '../../e2e/visual.js'
 import { chooseOption } from '../../e2e/choices.js'
 import axe from 'axe-core'
+import { build } from 'vite'
+import solid from 'vite-plugin-solid'
+import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 
 declare global {
   interface Window {
@@ -18,6 +22,72 @@ const expectNoAxeViolations = async (page: Page) => {
       })),
     ),
   ).toEqual([])
+}
+
+for (const control of [
+  { name: 'button', selector: '.dinkster-page .dinkster-button:visible', route: '#controls', key: 'Space' },
+  { name: 'switch', selector: '.dinkster-switch', route: '#settings-section', key: 'Space' },
+  { name: 'list row', selector: 'button.dinkster-row-main', route: '#lists', key: 'Space' },
+  { name: 'workflow tab', selector: '.tab-select[tabindex="0"]', route: '#page-tabs', key: 'Home' },
+  { name: 'section tab', selector: '.product-tab[tabindex="0"]', route: '#controls', key: 'Home' },
+  { name: 'editor resize line', selector: '.dinkster-canvas-editor-resize', route: '?page=in-node-editors#canvas', key: 'ArrowDown' },
+]) {
+  test(`the ${control.name} ring follows keyboard and pointer without losing focus`, async ({ page }) => {
+    await page.goto(`/${control.route}`)
+    if (control.name === 'section tab') {
+      const result = await build({
+        configFile: false,
+        plugins: [solid()],
+        build: { write: false, lib: {
+          entry: fileURLToPath(new URL('./fixtures/control-focus.tsx', import.meta.url)),
+          name: 'controlFocus', formats: ['iife'],
+        } },
+      })
+      const output = Array.isArray(result) ? result[0] : result
+      if (!output || !('output' in output)) throw new Error('Missing control focus bundle')
+      const script = output.output.find((item) => item.type === 'chunk')
+      if (!script) throw new Error('Missing control focus script')
+      await page.addStyleTag({ content: await readFile(new URL('../../app/src/styles/product-controls.css', import.meta.url), 'utf8') })
+      await page.addScriptTag({ content: script.code })
+      await page.evaluate(() => {
+        (window as typeof window & { controlFocus: { mount: () => void } }).controlFocus.mount()
+      })
+    }
+    const target = page.locator(control.selector).first()
+    await target.focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(target).toBeFocused()
+    await page.keyboard.press(control.key)
+    await expect(target).toHaveCSS('outline-style', 'solid')
+    await expect(target).toHaveCSS('outline-width', '1px')
+    const ringColor = await target.evaluate((element) => getComputedStyle(element).outlineColor)
+    await target.click()
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'none')
+    await page.keyboard.press(control.key)
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'solid')
+    await expect(target).toHaveCSS('outline-width', '1px')
+    await expect(target).toHaveCSS('outline-color', ringColor)
+    // A press outside the control also clears the ring without requiring blur.
+    await page.getByRole('heading').first().dispatchEvent('pointerdown')
+    await expect(target).toBeFocused()
+    await expect(target).toHaveCSS('outline-style', 'none')
+    if (control.name === 'section tab') {
+      const curve = page.getByRole('application', { name: 'Curve' })
+      const border = curve.locator('.dinkster-canvas-curve-border')
+      await curve.focus()
+      await page.keyboard.press('ArrowRight')
+      await expect(border).toHaveCSS('stroke', 'rgb(164, 181, 183)')
+      await page.getByRole('heading').first().dispatchEvent('pointerdown')
+      await expect(curve).toBeFocused()
+      await expect(border).toHaveCSS('stroke', 'rgb(116, 136, 139)')
+      await page.keyboard.press('ArrowRight')
+      await expect(curve).toBeFocused()
+      await expect(border).toHaveCSS('stroke', 'rgb(164, 181, 183)')
+    }
+  })
 }
 
 test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
@@ -453,7 +523,10 @@ for (const width of [1280, 390]) {
       await page.goto(`/#${section}`)
       await page.evaluate(() => document.fonts.ready)
       await expect(page.getByRole('main')).toBeVisible()
-      if (section === 'confirmations') expect(await page.evaluate(() => window.scrollY)).toBe(0)
+      if (section === 'confirmations') {
+        expect(await page.evaluate(() => window.scrollY)).toBe(0)
+        await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
+      }
       if (section === 'lists') {
         const heading = page.getByRole('list', { name: 'Storage model folders', exact: true }).locator('.dinkster-row-heading')
         const name = await heading.locator('strong').boundingBox()
@@ -1346,6 +1419,24 @@ test('forms retain edits after refusal and disable save after undo and successfu
   await page.getByText('Show my email on my profile', { exact: true }).click()
   await expect(page.getByLabel('Show my email on my profile')).not.toBeChecked()
   await expect(save).toBeDisabled()
+
+  await page.goto('/#form-actions')
+  const accountName = page.getByRole('textbox', { name: 'Account name', exact: true })
+  const undo = page.getByRole('button', { name: 'Undo changes', exact: true })
+  await expect(save).toHaveCount(0)
+  await expect(undo).toHaveCount(0)
+  await accountName.fill('Morgan')
+  await expect(save).toBeEnabled()
+  await undo.click()
+  await expect(accountName).toHaveValue('Alex Morgan')
+  await expect(save).toHaveCount(0)
+  await accountName.fill('Saved name')
+  await save.click()
+  await expect(save).toHaveCount(0)
+  await accountName.fill('Other name')
+  await undo.click()
+  await expect(accountName).toHaveValue('Saved name')
+  await expect(undo).toHaveCount(0)
 })
 
 test('toasts expire and can be dismissed; notices cannot be dismissed', async ({

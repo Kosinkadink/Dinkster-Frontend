@@ -125,6 +125,7 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
   const [activeView, setActiveView] = createSignal<string>(GRAPH_EDITOR_KIND)
   const [viewMenuOpen, setViewMenuOpen] = createSignal(false)
   const [lensMenuOpen, setLensMenuOpen] = createSignal(false)
+  const [disabled, setDisabled] = createSignal(false)
   const selectView = vi.fn((kind: string) => {
     setActiveView(kind)
     setViewMenuOpen(false)
@@ -136,7 +137,7 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
   const dispose = render(() => (
     <CanvasViewControls
       drilled={false}
-      disabled={false}
+      disabled={disabled()}
       activeView={activeView()}
       appViewEnabled={appViewEnabled}
       activeLens={lens}
@@ -154,7 +155,7 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
       onSetAllNetsDisplay={setAllNetsDisplay}
     />
   ), root)
-  return { root, selectView, selectLens, setAllNetsDisplay, setViewMenuOpen, setLensMenuOpen, dispose }
+  return { root, selectView, selectLens, setAllNetsDisplay, setViewMenuOpen, setLensMenuOpen, setDisabled, dispose }
 }
 
 describe('icon bar', () => {
@@ -195,6 +196,29 @@ describe('icon bar', () => {
 })
 
 describe('canvas view controls', () => {
+  it('hides unavailable view controls and their open menu without changing the lens control', () => {
+    const { root, setDisabled, setViewMenuOpen, setLensMenuOpen, dispose } = canvasViewControlsFixture()
+    const lens = root.querySelector('[data-testid="lens-switcher"]')!
+    setViewMenuOpen(true)
+    expect(root.querySelector('[role="menu"][aria-busy]')).not.toBeNull()
+    setDisabled(true)
+    expect(root.querySelector('[data-testid="views-switcher"]')).toBeNull()
+    expect(root.querySelector('[role="menu"][aria-busy]')).toBeNull()
+    expect(root.querySelector('.canvas-chrome-divider')).toBeNull()
+    expect(root.querySelector('[data-testid="lens-switcher"]')).toBe(lens)
+    click(lens)
+    expect(root.querySelector('.lens-menu')?.textContent).toContain('Lenses')
+    setLensMenuOpen(false)
+    setViewMenuOpen(false)
+    setDisabled(false)
+    const view = root.querySelector<HTMLButtonElement>('[data-testid="views-switcher"]')!
+    expect(view.disabled).toBe(false)
+    expect(root.querySelector('.canvas-chrome-divider')).not.toBeNull()
+    click(view)
+    expect(root.querySelector('[data-testid="net-display-all-tags"]')).not.toBeNull()
+    dispose()
+  })
+
   it('omits App View when its feature is disabled without hiding graph controls', () => {
     const { root, setViewMenuOpen, dispose } = canvasViewControlsFixture(false)
     setViewMenuOpen(true)
