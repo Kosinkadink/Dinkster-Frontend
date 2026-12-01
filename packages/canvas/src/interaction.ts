@@ -364,7 +364,13 @@ export function commandForScene(
           const link = scene.links.find((link) => link.to.kind === 'reroute' && link.to.reroute === end.reroute)
           return link === undefined ? undefined : sourcePinOf(endpointOf(link.from), visited)
         }
-        return scene.nodes.find((node) => node.id === end.node)?.layout.pins.find((pin) => pin.direction === 'out' &&
+        const node = scene.nodes.find((node) => node.id === end.node)
+        if (node?.frame !== undefined && typeof end.port === 'string' && node.layout.pins.some((pin) =>
+          pin.direction === 'in' && pin.portId === end.port)) {
+          const link = scene.links.find((link) => link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port)
+          return link === undefined ? undefined : sourcePinOf(endpointOf(link.from), visited)
+        }
+        return node?.layout.pins.find((pin) => pin.direction === 'out' &&
           (typeof end.tap === 'string' ? pin.widgetTap === true && pin.address.port === end.tap : pin.widgetTap !== true && pin.portId === end.port))
       }
       const itemsFor = (graphId: string, side: 'inputs' | 'outputs'): BoundaryItem[] => {

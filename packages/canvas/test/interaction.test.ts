@@ -1020,6 +1020,57 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(loadDocument(JSON.parse(JSON.stringify(danglingSaved))).document).toEqual(danglingSaved)
   expect(deriveBoundarySchema(danglingSaved.graphs.leaf!, () => schema).diagnostics).toEqual([])
   expect(danglingScene().links.some((link) => link.boundary && link.to.kind === 'reroute' && link.to.reroute === danglingBend.id)).toBe(true)
+  const siblingDocument = loadDocument({ ...danglingSaved, graphs: { ...danglingSaved.graphs,
+    root: { ...danglingSaved.graphs.root!, nodes: { ...danglingSaved.graphs.root!.nodes,
+      other: { id: 'other', type: '#sibling', values: {} } } },
+    body: { ...danglingSaved.graphs.body!, boundary: { body: boundaryItems(danglingSaved.graphs.body!.boundary, 'inputs')
+      .map((item) => ({ ...item, kind: 'input', displayName: 'Outer entry' })) } },
+    leaf: { ...danglingSaved.graphs.leaf!, boundary: { body: boundaryItems(danglingSaved.graphs.leaf!.boundary, 'inputs')
+      .map((item) => ({ ...item, kind: 'input', displayName: 'Inner entry' })) } },
+    sibling: { id: 'sibling', name: 'Sibling', nextOrdinal: 1, nets: {}, links: {},
+      reroutes: { empty: { id: 'empty' } }, nodes: { target: { id: 'target', type: 'Amount', values: {} } } },
+  }, view: { graphs: { ...danglingSaved.view.graphs,
+    root: { ...danglingSaved.view.graphs.root!, nodes: { ...danglingSaved.view.graphs.root!.nodes,
+      other: { position: { x: 1800, y: 100 }, frame: { open: true } } } },
+    sibling: { nodes: { target: { position: { x: 240, y: 160 } } },
+      reroutes: { empty: { position: { x: 70, y: 80 } } } },
+  } } })
+  expect(siblingDocument.diagnostics).toEqual([])
+  const sibling = new DocumentStore(siblingDocument.document!, coreCommandRegistry())
+  const siblingBefore = sibling.doc
+  const siblingScene = () => buildScene({ document: sibling.doc, graphId: 'root',
+    resolve: documentResolver(sibling.doc, () => schema), tokens: defaultTokens,
+    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const siblingHarness = interactionHarness(siblingScene(), {
+    dispatch: (invocation) => sibling.dispatch(commandForScene(siblingScene(), invocation, sibling.doc)),
+  })
+  const fed = siblingScene().reroutes.find((dot) => dot.source?.graphId === 'leaf' && dot.source.id === 'last')!
+  const empty = siblingScene().reroutes.find((dot) => dot.source?.graphId === 'sibling')!
+  siblingHarness.fire('pointerdown', fed.x, fed.y, { altKey: true })
+  siblingHarness.fire('pointermove', empty.x, empty.y)
+  siblingHarness.fire('pointerup', empty.x, empty.y)
+  expect(boundaryItems(sibling.doc.graphs.sibling!.boundary, 'inputs')).toEqual([
+    { kind: 'input', id: 'out', displayName: 'out', binds: {
+      kind: 'unbound', type: { kind: 'concrete', name: 'INT' }, viaReroute: 'empty',
+    } },
+  ])
+  const crossedSibling = sibling.doc
+  expect(loadDocument(JSON.parse(JSON.stringify(crossedSibling))).document).toEqual(crossedSibling)
+  expect(sibling.dispatch({ command: 'link.connect', params: { graphId: 'sibling',
+    from: { reroute: 'empty' }, to: { node: 'target', port: 'amount' },
+  } }).ok).toBe(true)
+  const siblingRun = compile({ document: sibling.doc, revision: 1, resolve: () => schema,
+    scope: { kind: 'full' }, connection: 'test' as never, schemaHash: 'test' })
+  expect(siblingRun.ok).toBe(true)
+  if (siblingRun.ok) expect(siblingRun.artifact.prompt['other.target']!.inputs.amount).toEqual(['source', 0])
+  expect(sibling.undo()).toBe(true)
+  expect(sibling.doc.graphs.sibling!.boundary).toEqual(crossedSibling.graphs.sibling!.boundary)
+  expect(sibling.undo()).toBe(true)
+  for (const graphId of ['root', 'body', 'leaf', 'sibling']) {
+    expect(sibling.doc.graphs[graphId]!.boundary).toEqual(siblingBefore.graphs[graphId]!.boundary)
+    expect(sibling.doc.graphs[graphId]!.links).toEqual(siblingBefore.graphs[graphId]!.links)
+  }
+  siblingHarness.controller.dispose()
   const danglingInner = danglingScene().nodes.find((node) => node.source?.nodeId === 'inner')!
   const mismatchHarness = interactionHarness(danglingScene(), {
     dispatch: (invocation) => dangling.dispatch(commandForScene(danglingScene(), invocation, dangling.doc)),
