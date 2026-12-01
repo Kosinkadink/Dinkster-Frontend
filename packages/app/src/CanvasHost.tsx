@@ -7941,7 +7941,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   </Show>
                   <Show when={surface.location} keyed>{(location) => <AssetFileLocation
                     connection={location.backend.connection} backendUrl={location.backend.baseUrl}
-                    backendLabel={backends().length > 1 ? location.backend.label : undefined}
                     digest={location.digest} project={location.project}
                     isCurrent={() => {
                       const tab = activeTab()
