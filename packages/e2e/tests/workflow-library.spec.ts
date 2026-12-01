@@ -394,8 +394,10 @@ test('saved workflows and blueprints drag from the library onto a Board at the d
     const app = window.__dinksterTest!.app
     return { tab: app.activeTabId.get(), document: structuredClone(app.activeTab()!.store.doc) }
   })
+  const blueprintBody = await page.request.get(`${NATIVE_BACKEND}/api/packs/dinkster-nodes-dev/blueprints/node-features`)
+  expect(blueprintBody.ok()).toBe(true)
   const uploaded = await page.request.post(`${NATIVE_BACKEND}/api/assets`, {
-    data: JSON.stringify(saved.document), headers: { 'Content-Type': 'application/octet-stream' },
+    data: await blueprintBody.text(), headers: { 'Content-Type': 'application/octet-stream' },
   })
   expect(uploaded.ok()).toBe(true)
   const blueprintName = `${title} blueprint`
@@ -432,12 +434,11 @@ test('saved workflows and blueprints drag from the library onto a Board at the d
     expect(placed.y).toBeCloseTo(screen.y - 94, 0)
     await expect(board.locator(`[data-board-item][data-kind=${kind}]`)).toHaveCount(1)
     await page.screenshot({ path: testInfo.outputPath(`${kind}-board-drop.png`) })
-    await board.click({ position: { x: 20, y: 20 } })
-    await page.keyboard.press('Control+z')
+    await board.press('Control+z')
     await expect(board.locator('.dinkster-board-card')).toHaveCount(0)
-    await page.keyboard.press('Control+Shift+z')
+    await board.press('Control+Shift+z')
     await expect(card).toBeVisible()
-    await page.keyboard.press('Control+z')
+    await board.press('Control+z')
     await expect(board.locator('.dinkster-board-card')).toHaveCount(0)
   }
   await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), saved.tab)
