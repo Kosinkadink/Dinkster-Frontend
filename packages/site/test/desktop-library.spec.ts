@@ -84,9 +84,7 @@ test('browse projects and separately paged workflows and files without network a
   const requests: string[] = []
   page.on('request', (request) => requests.push(request.url()))
   await page.goto('/desktop-library.html')
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    'Installations',
-  )
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Installations')
   await expect(
     page.getByRole('list', { name: 'Local installations' }),
   ).toContainText('Local studio')
@@ -701,6 +699,9 @@ test('leaving software history ignores its late rejection', async ({
 test('an unreadable library offers a plain load failure, not an empty library or a storage prompt', async ({
   page,
 }) => {
+  const now = new Date('2026-11-30T12:00:00Z')
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now)
   await page.addInitScript(() => {
     let unreadable = true
     let release: () => void
@@ -730,6 +731,11 @@ test('an unreadable library offers a plain load failure, not an empty library or
     })
   })
   await page.goto('/desktop-library.html')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Installations')
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Loading installations' }),
+  ).toHaveCount(0)
+  await page.clock.runFor(200)
   await expect(
     page.getByRole('status').filter({ hasText: 'Loading installations' }),
   ).toBeVisible()
@@ -744,6 +750,7 @@ test('an unreadable library offers a plain load failure, not an empty library or
       window as unknown as { releaseInstallations(): void }
     ).releaseInstallations(),
   )
+  await page.clock.runFor(300)
   await expect(page.getByRole('alert')).toHaveText(
     'Could not load installations Try again',
   )
@@ -755,7 +762,7 @@ test('an unreadable library offers a plain load failure, not an empty library or
     const frames: string[] = []
     Object.assign(window, { installationFrames: frames })
     const record = () => {
-      const answer = document.querySelector('.dinkster-page-load-answer')
+      const answer = document.querySelector('[aria-label="Local installations"]')
       if (answer) frames.push(answer.textContent ?? '')
       requestAnimationFrame(record)
     }
@@ -765,15 +772,10 @@ test('an unreadable library offers a plain load failure, not an empty library or
     ).recoverInstallations()
   })
   await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.clock.runFor(32)
   await expect(
     page.getByRole('list', { name: 'Local installations' }),
   ).toBeVisible()
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  )
   const frames = await page.evaluate(
     () =>
       (window as unknown as { installationFrames: string[] })
