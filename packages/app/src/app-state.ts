@@ -1766,11 +1766,13 @@ function loadGates(): GateState {
     const raw = globalThis.localStorage?.getItem(GATES_KEY)
     if (!raw) return emptyGates
     const parsed = JSON.parse(raw) as Partial<GateState>
-    return {
+    const gates = {
       packs: parsed.packs ?? {},
-      categories: parsed.categories ?? {},
+      categories: {},
       contributions: parsed.contributions ?? {},
     }
+    saveGates(gates)
+    return gates
   } catch {
     return emptyGates // malformed/unavailable storage never blocks startup
   }

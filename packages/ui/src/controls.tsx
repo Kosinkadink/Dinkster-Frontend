@@ -533,6 +533,7 @@ export function ProductCheckbox(
 /** An on/off setting that changes the moment it is pressed. */
 export function ProductSwitch(props: {
   id?: string
+  testId?: string
   checked: boolean
   label: string
   'aria-describedby'?: string | undefined
@@ -546,6 +547,7 @@ export function ProductSwitch(props: {
       type="button"
       role="switch"
       class="dinkster-switch"
+      data-testid={props.testId}
       aria-checked={props.checked}
       aria-label={props.label}
       aria-describedby={props['aria-describedby']}

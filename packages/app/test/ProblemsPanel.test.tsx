@@ -36,7 +36,7 @@ describe('ProblemsPanel', () => {
     expect(diagnosticFocus.get()).toBeUndefined()
   })
 
-  it('keeps advisory reasons visible but reserves provider data and diagnostic codes for copying', () => {
+  it('keeps advisory reasons visible without showing provider data or diagnostic codes', () => {
     const reason = 'No live native sampling worker is registered.'
     const html = renderToString(() => <ProblemsPanel app={app} diagnostics={() => []}
       compatSkips={() => [{ packId: 'comfy', nodeId: 'CreateList', reason: 'Unsupported dynamic input' }]}
