@@ -124,6 +124,7 @@ export function SetupForm(props: {
   }
   const repairable = () => setup.plan()?.unusableCards?.some((card) =>
     card.reason === 'driver-too-old' || card.reason === 'detection-tool-missing' || card.reason === 'detection-tool-failed') ?? false
+  const kernelRepair = () => setup.plan()?.unusableCards?.some((card) => card.driverSource === 'kernel' && card.reason === 'driver-too-old') ?? false
   const graphicsSelected = () => Boolean(graphicsVendor())
   const graphicsWarning = () => !graphicsSelected() && Boolean(setup.plan()?.unusableCards?.length)
   const cpuChoice = () => setup.plan()?.choices?.find((choice) => choice.vendor === null)
@@ -131,7 +132,7 @@ export function SetupForm(props: {
     const groups = new Map<string, { card: UnusableGraphicsCard; count: number }>()
     for (const card of setup.plan()?.unusableCards ?? []) {
       if (description && card.reason === 'no-published-build') continue
-      const key = JSON.stringify([card.name, card.vendor, card.reason, card.minimumDriver, card.driver, card.tool])
+      const key = JSON.stringify([card.name, card.vendor, card.reason, card.minimumDriver, card.driver, card.driverSource, card.tool])
       const group = groups.get(key)
       if (group) group.count++
       else groups.set(key, { card, count: 1 })
@@ -144,9 +145,14 @@ export function SetupForm(props: {
         vendor, minimum: card.minimumDriver ?? '', driver: card.driver ?? '', tool: card.tool ?? '',
         system: message(`setup.graphics.system.${setup.plan()?.system}`),
       }
-      if (card.vendor === 'intel' && card.reason === 'driver-too-old') {
+      if (card.vendor === 'intel' && card.reason === 'driver-too-old' && card.driverSource !== 'kernel') {
         if (!card.minimumDriver) return message(description ? 'setup.graphics.unused.driverRequirementUnknown' : 'setup.graphics.driverRequirementUnknown', params)
         if (!description && setup.plan()?.system === 'linux') return message('setup.graphics.driverRequirement', params)
+      }
+      if (card.reason === 'driver-too-old' && (card.driverSource === 'kernel' || !card.minimumDriver)) {
+        const kind = card.driverSource === 'kernel' ? 'kernel' : 'driver'
+        const suffix = !card.minimumDriver ? '-unknown' : !description && card.driver ? '-known' : ''
+        return message(`setup.graphics.${description ? 'unused' : 'warning'}.${kind}${suffix}`, params)
       }
       const reason = description && card.reason.startsWith('detection-tool-') ? 'detection-unchecked' : card.reason
       const suffix = !vendor && reason === 'no-published-build' ? '-unknown'
@@ -301,7 +307,7 @@ export function SetupForm(props: {
           <Show when={hostReady() && graphicsWarning()}><ProductNotice tone="warning" detail={
             <For each={cardLines(false)}>{(line) => <span class="dinkster-message-detail">{line}</span>}</For>
           }>
-            {message(repairable() ? plan().variant ? 'setup.graphics.cpuRepair' : 'setup.graphics.repair' : 'setup.graphics.cpu')}
+            {message(repairable() ? plan().variant ? kernelRepair() ? 'setup.graphics.cpuKernelRepair' : 'setup.graphics.cpuRepair' : kernelRepair() ? 'setup.graphics.kernelRepair' : 'setup.graphics.repair' : 'setup.graphics.cpu')}
           </ProductNotice></Show>
           <Show when={setup.job()}><div class="setup-job" role="status">
             <strong>{jobLine()}</strong>
