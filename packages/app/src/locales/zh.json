@@ -1680,6 +1680,7 @@
   "resources.nextStart": "下次启动引擎时生效。",
   "resources.stale": "遥测数据已过期。更新前无法使用控件。",
   "resources.cardPosition": "显卡 {number} / {count}",
+  "resources.cardNumber": "显卡 {number}",
   "resources.cardMemory": "{name} 显存",
   "resources.history": "最近 2 分钟",
   "resources.limit": "限制",
