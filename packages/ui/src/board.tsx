@@ -1385,7 +1385,7 @@ export function ProductBoard(props: ProductBoardProps) {
                           </span>
                           <Show when={props.sectionRun?.(id)}>{(run) => <>
                             <Show when={run().progress}>{(progress) => <span class="dinkster-metadata" role="status">{progress()}</span>}</Show>
-                            <ProductButton intent="add" fill="solid" onClick={() => run().progress ? run().onStop() : run().onRun()}>
+                            <ProductButton intent={run().progress ? 'neutral' : 'add'} onClick={() => run().progress ? run().onStop() : run().onRun()}>
                               <ProductIcon icon={run().progress ? Square : Play} />
                               {run().progress ? 'Stop' : 'Run'}
                             </ProductButton>

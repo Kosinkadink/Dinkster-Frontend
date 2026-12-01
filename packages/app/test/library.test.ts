@@ -127,6 +127,7 @@ describe('Board card sources', () => {
     vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue(record())
     vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(source))
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
+    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue({ state: 'completed' } as HistoryRunRecord)
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockImplementation(async (digests) => digests.map((digest) => ({ digest, status: 'available' })))
     const asset = (index: number) => ({ digest: `blake3:${String(index).repeat(64)}`, name: `${index}.png`, mediaType: 'image/png', size: 10, virtualPath: `${index}.png` })
     vi.spyOn(backend.connection, 'listLocalAssets').mockResolvedValue({ assets: [4, 5, 6].map((index) => ({ asset: asset(index) })) } as never)
@@ -185,14 +186,30 @@ describe('Board card sources', () => {
     app.store.hydrateArtifacts(submitted[3]!.ref, [])
     app.store.apply({ kind: 'completed', execution: submitted[3]!.ref, timestamp: 4 })
     await failedRun
-    const stopped = app.queueBoardSection(board, 'section', true)
+    const retry = app.queueBoardSection(board, 'section')
     await vi.waitFor(() => expect(submitted).toHaveLength(5))
-    const cancel = vi.spyOn(app, 'cancelExecution').mockResolvedValue(undefined)
+    expect(submitted[4]!.id).toBe('producer')
+    app.store.hydrateArtifacts(submitted[4]!.ref, [])
+    app.store.apply({ kind: 'error', execution: submitted[4]!.ref, timestamp: 5,
+      detail: { exceptionType: 'Error', exceptionMessage: 'Producer failed again', traceback: [] } })
+    await retry
+    expect(submitted).toHaveLength(5)
+    const stopped = app.queueBoardSection(board, 'section', true)
+    await vi.waitFor(() => expect(submitted).toHaveLength(6))
+    const cancel = vi.spyOn(app, 'cancelExecution').mockImplementation(async (ref) => {
+      app.store.hydrateArtifacts(ref, [])
+      app.store.apply({ kind: 'cancelled', execution: ref, timestamp: 6 })
+    })
     await app.stopBoardSection(board, 'section')
     await stopped
-    expect(cancel).toHaveBeenCalledWith(submitted[4]!.ref)
-    expect(submitted).toHaveLength(5)
+    expect(cancel).toHaveBeenCalledWith(submitted[5]!.ref)
+    expect(submitted).toHaveLength(6)
     expect(app.boardSectionRuns.get().size).toBe(0)
+    const restart = app.queueBoardSection(board, 'section')
+    await vi.waitFor(() => expect(submitted).toHaveLength(7))
+    expect(submitted[6]!.id).toBe('producer')
+    await app.stopBoardSection(board, 'section')
+    await restart
     expect(board.session.doc.items['old-third']).toBeDefined()
   })
 

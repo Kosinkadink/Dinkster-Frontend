@@ -11167,8 +11167,15 @@ export class AppState {
         try {
           const snapshot = await this.boards.loadCard(entry.id, card.id, registry.resolve, current)
           if (!current()) return
-          const last = Object.values(entry.session.doc.runs ?? {}).reverse().find((run) => run.card === card.id)
-          if (all || last?.values === undefined || !jsonSameValue(last.values, boardTakeValues(snapshot, registry.resolve).values) ||
+          const last = Object.entries(entry.session.doc.runs ?? {}).reverse().find(([, run]) => run.card === card.id)
+          const live = this.executionsForBoardCard(entry, card.id)[0]
+          const recorded = last && live?.jobRef !== last[0]
+            ? await backend!.connection.getHistoryRun(last[0], LIBRARY_SCOPE) : undefined
+          const completed = live && (!recorded || live.queuedAt >= recorded.submittedAt * 1000)
+            ? live.status === 'completed' : recorded?.state === 'completed'
+          if (!current()) return
+          if (all || !completed || this.boardSectionCardStatus.get().has(this.boardCardKey(entry, card.id)) ||
+            last?.[1].values === undefined || !jsonSameValue(last[1].values, boardTakeValues(snapshot, registry.resolve).values) ||
             selected.has(dependencies.get(card.id) ?? '')) selected.add(card.id)
         } catch {
           if (!current()) return
