@@ -17,7 +17,7 @@ import DraftingCompass from 'lucide-solid/icons/drafting-compass'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Search from 'lucide-solid/icons/search'
 import X from 'lucide-solid/icons/x'
-import { parseAssetTypeId, parseListTypeId, parseStreamTypeId } from '@dinkster/core'
+import { nodeSearchWordMatches, parseAssetTypeId, parseListTypeId, parseStreamTypeId } from '@dinkster/core'
 import { ProductIcon, ProductSwitch } from './controls.js'
 import { ProductShortcut } from './shortcut.js'
 import { ProductContextMenu, type ProductMenuItem } from './menu.js'
@@ -36,6 +36,8 @@ export interface ProductSearchRow {
   /** Unique across the whole list; names the row to the caller. */
   readonly key: string
   readonly title: string
+  /** Near-miss node name words use the same mark as exact query letters. */
+  readonly fuzzyTitle?: boolean
   readonly icon?: LucideIcon
   /**
    * `result` is a found thing; `more` opens the rest of its group; `folder`
@@ -176,16 +178,21 @@ export function productSearchStep(
 
 /**
  * Where `query`'s words appear in `text`, as [start, end) ranges in order.
- * Each word is found once, at its first place not already taken.
+ * Exact words mark their typed letters; near misses optionally mark whole name words.
  */
 export function productSearchMarks(
   text: string,
   query: string,
+  fuzzy = false,
 ): readonly (readonly [number, number])[] {
   const lower = text.toLocaleLowerCase()
   const ranges: [number, number][] = []
   for (const word of query.toLocaleLowerCase().split(/\s+/u)) {
     if (word === '') continue
+    if (fuzzy && !lower.includes(word)) {
+      ranges.push(...nodeSearchWordMatches(text, word).map(([start, end]): [number, number] => [start, end]))
+      continue
+    }
     let from = 0
     for (;;) {
       const start = lower.indexOf(word, from)
@@ -198,14 +205,22 @@ export function productSearchMarks(
       from = start + 1
     }
   }
-  return ranges.sort((a, b) => a[0] - b[0])
+  ranges.sort((a, b) => a[0] - b[0])
+  if (!fuzzy) return ranges
+  const merged: [number, number][] = []
+  for (const [start, end] of ranges) {
+    const last = merged.at(-1)
+    if (last !== undefined && start <= last[1]) last[1] = Math.max(last[1], end)
+    else merged.push([start, end])
+  }
+  return merged
 }
 
-export function ProductSearchText(props: { text: string; query: string }) {
+export function ProductSearchText(props: { text: string; query: string; fuzzy?: boolean | undefined }) {
   const parts = () => {
     const out: { text: string; marked: boolean }[] = []
     let at = 0
-    for (const [start, end] of productSearchMarks(props.text, props.query)) {
+    for (const [start, end] of productSearchMarks(props.text, props.query, props.fuzzy)) {
       if (start > at) out.push({ text: props.text.slice(at, start), marked: false })
       out.push({ text: props.text.slice(start, end), marked: true })
       at = end
@@ -436,7 +451,7 @@ export function ProductSearch(props: {
         </Show>
         <span class="dinkster-search-row-title">
           <Show when={kind() === 'result'} fallback={row.title}>
-            <ProductSearchText text={row.title} query={props.markQuery ?? props.query} />
+            <ProductSearchText text={row.title} query={props.markQuery ?? props.query} fuzzy={row.fuzzyTitle} />
           </Show>
           <Show when={row.note}>
             {(note) => <span class="dinkster-search-row-note"> <ProductSearchText text={note()} query={props.markQuery ?? props.query} /></span>}

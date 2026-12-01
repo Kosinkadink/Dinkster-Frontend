@@ -233,7 +233,7 @@ export function NodePalette(props: {
       target !== undefined ? message(drop!.seeking === 'in' ? 'palette.connection.into' : 'palette.connection.from', { port: target.label }) :
         paletteEntryIdentity(entry, duplicates()).visible ?? searchPlace(entry.category)
     return {
-      key: `entry:${entry.type}`, title: entry.name, detail,
+      key: `entry:${entry.type}`, title: entry.name, fuzzyTitle: true, detail,
       icon: entry.kind === 'blueprint' ? BlueprintIcon : entry.kind === 'utility' ? Wrench : PanelTop,
       ...(entry.install === undefined ? {} : { detailIcon: Download }),
     }

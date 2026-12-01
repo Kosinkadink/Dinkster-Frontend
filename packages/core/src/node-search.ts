@@ -17,6 +17,24 @@ const fuzzy = new uFuzzy({
   },
 })
 
+/** Whole name words matched by the same bounded typo rules as node search. */
+export function nodeSearchWordMatches(
+  text: string,
+  token: string,
+): readonly (readonly [number, number])[] {
+  if (token.length < 4 || !/^[a-z0-9]+$/i.test(token)) return []
+  const words = [...text.matchAll(/[a-z0-9]+/gi)]
+  const matches =
+    fuzzy.filter(
+      words.map((word) => word[0].toLowerCase()),
+      token.toLowerCase(),
+    ) ?? []
+  return matches.map((index) => {
+    const word = words[index]!
+    return [word.index, word.index + word[0].length] as const
+  })
+}
+
 /** Prepare catalog text once; query terms may match different fields in any order. */
 export function createNodeSearch<T>(
   items: readonly T[],

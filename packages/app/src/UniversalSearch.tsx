@@ -148,7 +148,7 @@ export function UniversalSearch(props: { app: AppState }) {
     const icon = KIND_ICONS[group.id]
     const action = hostAction(item)
     const setting = switchSetting(action)
-    const base: ProductSearchRow = { key: ref.key, title: item.title, ...(icon === undefined ? {} : { icon }) }
+    const base: ProductSearchRow = { key: ref.key, title: item.title, fuzzyTitle: group.id === 'core.nodes', ...(icon === undefined ? {} : { icon }) }
     if (group.id === 'core.commands') return { ...base, ...(item.detail === undefined ? {} : { keys: shortcutKeys(item.detail) }) }
     if (setting !== undefined) {
       return {
