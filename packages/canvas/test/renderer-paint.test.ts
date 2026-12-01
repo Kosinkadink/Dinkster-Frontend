@@ -13,8 +13,8 @@ import { createRegistryPainter } from '../src/registry-painter.js'
 import { createInNodeEditorScene, inNodeEditorExamples } from '../gallery/in-node-editors.js'
 import { createSaveTargetScene } from '../gallery/save-target-box.js'
 import { canvasGridLayer, CanvasRenderer, dropTargetKey, PIN_DIAMOND_SCALE, PIN_SLICE_DIVIDER_SCREEN_PX, sceneVisualBounds, type CompanionDisplay, type PresenceActor } from '../src/renderer.js'
-import { BYPASSED_BADGE, ERROR_BADGE, MUTED_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, outputRowKey, SUBGRAPH_BADGE, subgraphBadge } from '../src/badges.js'
-import { hitTest } from '../src/hit.js'
+import { BYPASSED_BADGE, ERROR_BADGE, hitTestBadge, MUTED_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, outputRowKey, SUBGRAPH_BADGE, subgraphBadge } from '../src/badges.js'
+import { hitTest, hitTestPin, hoveredNodeAt } from '../src/hit.js'
 import { commandForScene } from '../src/interaction.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasColorsForTheme, canvasPaintTokens, canvasTypePaintForTheme, defaultTokens, typeColor, type DesignTokens } from '../src/tokens.js'
 import { projectNodeLayoutHeight, TITLE_START, widgetChromeRect, withPreviewRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
@@ -163,6 +163,81 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
+
+it.each([false, true])('keeps an unrelated node above frame names and fields and gives it covered hits (Repeat: %s)', (repeat) => {
+  const type = { kind: 'concrete' as const, name: 'INT' }
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'in', type, optional: true }, { kind: 'output', id: 'out', type }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-stacking', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+      outer: { id: 'outer', type: 'Pass', title: 'Unrelated node', values: {} },
+      frame: { id: 'frame', type: '#body', values: repeat ? { $times: 3 } : {},
+        ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) },
+    }, links: {}, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Open frame', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} } },
+      links: {}, nets: {}, reroutes: {}, boundary: { body: [
+        { kind: 'input', id: 'entering', displayName: 'Entering', binds: { kind: 'port', node: 'inner', port: 'in' } },
+        { kind: 'output', id: 'leaving', displayName: 'Leaving', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 300, y: 100 }, frame: { open: true } },
+    outer: { position: { x: 0, y: 0 } } } }, body: { nodes: { inner: { position: { x: 60, y: 50 } } } } } } }).document!
+  const original = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  const frame = original.nodes.find((node) => node.id === 'frame')!
+  const outer = original.nodes.find((node) => node.id === 'outer')!
+  const pin = frame.layout.pins.find((pin) => pin.portId === 'entering')!
+  for (const last of [false, true]) for (const selected of ['frame', 'outer']) {
+    const placed = { ...outer, x: frame.x - 40, y: frame.y + pin.y - 20 }
+    const rest = original.nodes.filter((node) => node.id !== outer.id)
+    const scene = { ...original, nodes: last ? [...rest, placed] : [placed, ...rest] }
+    const { ctx, calls } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    try {
+      renderer.setScene(scene)
+      renderer.setBadges({ frame: [SUBGRAPH_BADGE] })
+      renderer.setOverlay({ selection: new Set([selected]) })
+      renderer.renderNow()
+      const labelAt = calls.findIndex((call) => call.method === 'fillText' && call.args[0] === 'Entering')
+      const outerAt = calls.findIndex((call) => call.method === 'roundRect' && call.args[0] === placed.x &&
+        call.args[1] === placed.y && call.args[2] === placed.layout.width && call.args[3] === placed.layout.height)
+      expect(labelAt).toBeGreaterThanOrEqual(0)
+      expect(outerAt).toBeGreaterThan(labelAt)
+      if (repeat) {
+        const row = frame.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.side === 'out')!
+        if (row.kind !== 'widget') throw new Error('Missing Repeat field')
+        const fieldAt = calls.findIndex((call) => call.method === 'roundRect' &&
+          call.args[0] === frame.x + row.inset && call.args[1] === frame.y + row.y + defaultTokens.rowGeometry.fieldInsetY &&
+          call.args[2] === row.width)
+        expect(fieldAt).toBeGreaterThanOrEqual(0)
+        expect(outerAt).toBeGreaterThan(fieldAt)
+        const fieldX = frame.x + row.inset + row.width! / 2
+        const fieldY = frame.y + row.y + row.height / 2
+        expect(hitTest(original, fieldX, fieldY).kind).toBe('widget')
+        const coveredScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
+          ? { ...node, x: fieldX - 30, y: fieldY - 10 } : node) }
+        const covered = hitTest(coveredScene, fieldX, fieldY)
+        expect(covered.kind === 'header' ? covered.node.id : covered.kind).toBe('outer')
+      }
+      const hit = hitTest(scene, frame.x, frame.y + pin.y)
+      expect(hit.kind === 'header' ? hit.node.id : hit.kind).toBe('outer')
+      expect(hitTestPin(scene, frame.x, frame.y + pin.y)).toBeUndefined()
+      expect(hoveredNodeAt(scene, frame.x, frame.y + pin.y)?.id).toBe('outer')
+      const headerScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
+        ? { ...node, x: frame.x + 25, y: frame.y - 5 } : node) }
+      const headerHit = hitTest(headerScene, frame.x + 50, frame.y + 10)
+      expect(headerHit.kind === 'header' ? headerHit.node.id : headerHit.kind).toBe('outer')
+      const badge = renderer.getNodeBadgeLayout(frame)[0]!
+      const badgeX = badge.x + badge.width / 2
+      const badgeY = badge.y + badge.height / 2
+      const badges = { frame: [SUBGRAPH_BADGE] }
+      const layout = (node: SceneNode) => renderer.getNodeBadgeLayout(node)
+      expect(hitTestBadge(original, badges, badgeX, badgeY, layout)?.node.id).toBe('frame')
+      const badgeScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
+        ? { ...node, x: badgeX - 30, y: badgeY - 10 } : node) }
+      expect(hitTestBadge(badgeScene, badges, badgeX, badgeY, layout)).toBeUndefined()
+      expect(hitTestPin(original, frame.x, frame.y + pin.y)?.node.id).toBe('frame')
+    } finally { renderer.dispose() }
+  }
+})
 
 it.each([false, true])('keeps held pins, fields and whole wires at their release positions (Repeat: %s)', (repeat) => {
   const type = { kind: 'concrete' as const, name: 'INT' }

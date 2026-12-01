@@ -57,6 +57,8 @@ import { ProductPanelMessage, ProductProgress } from './messages.js'
 import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
 
+const boardKindIcons = { media: Images, workflow: Workflow, note: Type }
+
 export function ProductBoardPresence(props: {
   readonly people: readonly { readonly id: string; readonly name: string; readonly initial?: string }[]
   readonly summary: string
@@ -678,8 +680,12 @@ export function ProductBoard(props: ProductBoardProps) {
     let spacing = 48
     while (spacing * view.scale < 20) spacing *= 2
     spacing *= view.scale
-    const radius = Math.max(3, 4 * view.scale)
     const pixel = 1 / bounds.density
+    // The center occupies one device pixel; whole-pixel arms make the total extent odd.
+    const radius = Math.max(
+      Math.ceil((5 * bounds.density - 1) / 2),
+      Math.round((7 * view.scale * bounds.density - 1) / 2),
+    ) * pixel
     const snapX = (x: number) => Math.round((x + bounds.x) * bounds.density) / bounds.density - bounds.x
     const snapY = (y: number) => Math.round((y + bounds.y) * bounds.density) / bounds.density - bounds.y
     const startX = ((view.x + spacing / 2) % spacing + spacing) % spacing - spacing
@@ -687,13 +693,13 @@ export function ProductBoard(props: ProductBoardProps) {
     const marks: string[] = []
     // Draw in screen space: fractional SVG pattern tiles are resampled even with crispEdges.
     for (let y = startY; y < bounds.height + radius; y += spacing) {
-      const top = snapY(y - radius)
-      const bottom = snapY(y + radius)
       const middleY = snapY(y)
+      const top = middleY - radius
+      const bottom = middleY + radius + pixel
       for (let x = startX; x < bounds.width + radius; x += spacing) {
-        const left = snapX(x - radius)
-        const right = snapX(x + radius)
         const middleX = snapX(x)
+        const left = middleX - radius
+        const right = middleX + radius + pixel
         marks.push(`M ${left} ${middleY} H ${middleX} V ${top} h ${pixel} V ${middleY} H ${right} v ${pixel} H ${middleX + pixel} V ${bottom} h ${-pixel} V ${middleY + pixel} H ${left} Z`)
       }
     }
@@ -1449,15 +1455,18 @@ export function ProductBoard(props: ProductBoardProps) {
             <span class="dinkster-board-start-actions">
               <Show when={props.onAddMedia}>
                 <ProductButton intent="add" onClick={() => props.onAddMedia?.(center())}>
+                  <ProductIcon icon={boardKindIcons.media} />
                   {props.start?.media ?? 'Add media'}
                 </ProductButton>
               </Show>
               <Show when={props.onAddCard?.workflow}>
                 <ProductButton intent="add" onClick={() => void addCard('workflow')}>
+                  <ProductIcon icon={boardKindIcons.workflow} />
                   {props.start?.workflow ?? 'Add workflow'}
                 </ProductButton>
               </Show>
               <ProductButton intent="add" onClick={addNote}>
+                <ProductIcon icon={boardKindIcons.note} />
                 {props.start?.note ?? 'Add note'}
               </ProductButton>
             </span>
@@ -1478,7 +1487,7 @@ export function ProductBoard(props: ProductBoardProps) {
         />
         <ProductIconButton
           label="Add note"
-          icon={Type}
+          icon={boardKindIcons.note}
           aria-pressed={tool() === 'note'}
           onClick={() => setTool('note')}
         />
@@ -1504,7 +1513,7 @@ export function ProductBoard(props: ProductBoardProps) {
                 ? [
                     {
                       label: 'Media',
-                      icon: Images,
+                      icon: boardKindIcons.media,
                       onSelect: () => props.onAddMedia?.(center()),
                     },
                   ]
@@ -1513,7 +1522,7 @@ export function ProductBoard(props: ProductBoardProps) {
                 ? [
                     {
                       label: 'Workflow',
-                      icon: Workflow,
+                      icon: boardKindIcons.workflow,
                       onSelect: () => void addCard('workflow'),
                     },
                   ]

@@ -10,6 +10,7 @@ import { canvasPaintTokens, defaultTokens, type CanvasDetailLevel } from './toke
 import { noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
+  frameOccludedAt,
   GROUP_HEADER_HEIGHT,
   REROUTE_RADIUS,
   REROUTE_SOCKET_OFFSET,
@@ -351,7 +352,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
   let tapDistance = pinHitRadius
   for (let i = scene.nodes.length - 1; i >= 0 && tap === undefined; i--) {
     const node = scene.nodes[i]!
-    if (node.layout.minimized) continue
+    if (node.layout.minimized || frameOccludedAt(scene, node, wx, wy)) continue
     for (const pin of node.layout.pins) {
       // A kept row's pin keeps its wire; no wire starts or ends on it.
       if (pin.widgetTap !== true || pin.stacked === true || pin.lineHidden === true || pin.kept !== undefined || !opts?.widgetTaps?.has(`${node.id}:${pin.portId}:out:tap`)) continue
@@ -423,6 +424,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
   let frameBody: SceneNode | undefined
   for (let i = scene.nodes.length - 1; i >= 0; i--) {
     const node = scene.nodes[i]!
+    if (frameOccludedAt(scene, node, wx, wy)) continue
     const l = node.layout
     const right = node.x + l.width
     const bottom = node.y + l.height
@@ -637,6 +639,7 @@ export function hitTestRerouteRevealZone(scene: Scene, wx: number, wy: number): 
 export function hoveredNodeAt(scene: Scene, wx: number, wy: number): SceneNode | undefined {
   for (let i = scene.nodes.length - 1; i >= 0; i--) {
     const node = scene.nodes[i]!
+    if (frameOccludedAt(scene, node, wx, wy)) continue
     const l = node.layout
     if (
       wx >= node.x - PIN_HIT_RADIUS &&
@@ -941,7 +944,7 @@ export function hitTestPin(
   let bestDist = hitRadius
   for (let i = scene.nodes.length - 1; i >= 0; i--) {
     const node = scene.nodes[i]!
-    if (node.layout.minimized) continue
+    if (node.layout.minimized || frameOccludedAt(scene, node, wx, wy)) continue
     for (const pin of node.layout.pins) {
       if (pin.widgetTap === true || pin.stacked === true || pin.lineHidden === true || pin.kept !== undefined) continue
       if (pinRevealed && !pinRevealed(node, pin)) continue

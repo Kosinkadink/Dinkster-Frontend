@@ -3196,34 +3196,7 @@ export class CanvasRenderer {
       ctx.restore()
     }
 
-    for (const sceneNode of scene.nodes) {
-      if (sceneNode.frame !== undefined) continue
-      const node = this.nodeForPaint(sceneNode)
-      const o = off(node.id)
-      const badges = contentDetail ? this.badgedNodeBounds(node) : undefined
-      // External tabs can remain visible after the body leaves the viewport.
-      if (
-        (badges ? Math.max(node.x + node.layout.width + structurePad, badges.x + badges.width) : node.x + node.layout.width + structurePad) + o.dx < view.x ||
-        (badges ? Math.min(node.x - structurePad, badges.x) : node.x - structurePad) + o.dx > view.x + view.w ||
-        (badges ? Math.max(node.y + node.layout.height + structurePad, badges.y + badges.height) : node.y + node.layout.height + structurePad) + o.dy < view.y ||
-        (badges ? Math.min(node.y - structurePad, badges.y) : node.y - structurePad) + o.dy > view.y + view.h
-      ) {
-        continue
-      }
-      const size = this.nodePresentationForPaint(node.id).scale
-      if (size === 1) {
-        this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
-        continue
-      }
-      ctx.save()
-      ctx.translate(node.x + o.dx + node.layout.width / 2, node.y + o.dy + node.layout.height / 2)
-      ctx.scale(size, size)
-      ctx.translate(-node.x - o.dx - node.layout.width / 2, -node.y - o.dy - node.layout.height / 2)
-      this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
-      ctx.restore()
-    }
-
-    // Frame sockets pass a wire through, rather than producing its value.
+    // Frame sockets and names stay under ordinary nodes, like the frame itself.
     for (const sceneNode of scene.nodes) {
       if (sceneNode.frame === undefined) continue
       const node = this.nodeForPaint(sceneNode)
@@ -3262,6 +3235,33 @@ export class CanvasRenderer {
           if (row.kind === 'widget') this.drawFieldRow(ctx, node, drawn, row)
         }
       }
+      ctx.restore()
+    }
+
+    for (const sceneNode of scene.nodes) {
+      if (sceneNode.frame !== undefined) continue
+      const node = this.nodeForPaint(sceneNode)
+      const o = off(node.id)
+      const badges = contentDetail ? this.badgedNodeBounds(node) : undefined
+      // External tabs can remain visible after the body leaves the viewport.
+      if (
+        (badges ? Math.max(node.x + node.layout.width + structurePad, badges.x + badges.width) : node.x + node.layout.width + structurePad) + o.dx < view.x ||
+        (badges ? Math.min(node.x - structurePad, badges.x) : node.x - structurePad) + o.dx > view.x + view.w ||
+        (badges ? Math.max(node.y + node.layout.height + structurePad, badges.y + badges.height) : node.y + node.layout.height + structurePad) + o.dy < view.y ||
+        (badges ? Math.min(node.y - structurePad, badges.y) : node.y - structurePad) + o.dy > view.y + view.h
+      ) {
+        continue
+      }
+      const size = this.nodePresentationForPaint(node.id).scale
+      if (size === 1) {
+        this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
+        continue
+      }
+      ctx.save()
+      ctx.translate(node.x + o.dx + node.layout.width / 2, node.y + o.dy + node.layout.height / 2)
+      ctx.scale(size, size)
+      ctx.translate(-node.x - o.dx - node.layout.width / 2, -node.y - o.dy - node.layout.height / 2)
+      this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
       ctx.restore()
     }
 

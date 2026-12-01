@@ -1577,6 +1577,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     pressed?: boolean
     disabled?: boolean
     activate?: () => void
+    focus?: () => void
   }[]>([])
   const widgetA11yById = createMemo(() => new Map(widgetA11yTargets().map((item) => [item.id, item])))
   const [previewA11yTargets, setPreviewA11yTargets] = createSolidSignal<readonly CanvasPreviewA11yTarget[]>([])
@@ -2087,10 +2088,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       ...(instancePath !== undefined && instancePath.length > 0 ? { instancePath } : {}),
     }
   }
-  /** A read-only view draws its buttons off. */
-  const READ_ONLY_BUTTON = 'Buttons work in the editable workflow, not in this read-only view.'
-  const buttonAvailabilityOf = (place: ButtonPlace) =>
-    isReadOnlyTab(place.tab) ? { enabled: false as const, reason: READ_ONLY_BUTTON } : buttonPresses.availability(place)
+  const buttonAvailabilityOf = buttonPresses.availability
   // A form or address whose node left the view is closed, as Cancel would.
   createEffect(() => {
     const form = askForm()
@@ -3788,7 +3786,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     })
 
     const removeMember = (tab: Tab, graphId: string, nodeId: string, construct: string, member: string): void => {
-      if (isReadOnlyTab(tab) || refuseFrozenEdit()) return
+      if (refuseFrozenEdit()) return
       const reg = props.app.registryForTab(tab) ?? props.app.keptRegistryForTab(tab)
       const node = tab.store.doc.graphs[graphId]?.nodes[nodeId]
       const schema = node && reg && documentResolver(tab.store.doc, reg.resolve)(node.type)
@@ -3872,7 +3870,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       onWidgetActivate: (hit, screenX, screenY) => openWidgetEditor(hit, undefined, { x: screenX, y: screenY }),
       onButtonActivate: (hit) => {
         const tab = activeTab()
-        if (!tab) return
+        if (!tab || refuseFrozenEdit()) return
         const place = buttonPlaceOf(tab, hit.node.id, hit.row.buttonId, false, hit.row.label)
         // A working button is not pressed again; its right end is Cancel.
         if (buttonPresses.isBusy(place)) {
@@ -4267,7 +4265,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const removal = memberNode === undefined ? undefined : memberRemovalAt(memberNode.layout, worldY - memberNode.y)
         if (memberNode !== undefined && removal !== undefined) {
           additionalGroups.push({ group: '45-member-remove', items: [{
-            id: 'core.member.remove', label: 'Remove', disabled: isReadOnlyTab(tab),
+            id: 'core.member.remove', label: 'Remove',
             action: { kind: 'host', action: 'removeMember', params: { nodeId: memberNode.id, construct: removal.construct, member: removal.member } },
           }] })
         }
@@ -4276,12 +4274,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             command: 'dynamic.moveMember',
             params: { graphId: currentGraphId(tab), nodeId: memberNode.id, construct: member.construct, member: member.member, index },
           })
-          const frozen = isReadOnlyTab(tab)
           additionalGroups.push({
             group: '45-member-order',
             items: [
-              { id: 'core.member.moveUp', label: 'Move up', disabled: frozen || member.index === 0, action: { kind: 'command' as const, invocation: move(member.index - 1) } },
-              { id: 'core.member.moveDown', label: 'Move down', disabled: frozen || member.index === member.count - 1, action: { kind: 'command' as const, invocation: move(member.index + 1) } },
+              { id: 'core.member.moveUp', label: 'Move up', disabled: member.index === 0, action: { kind: 'command' as const, invocation: move(member.index - 1) } },
+              { id: 'core.member.moveDown', label: 'Move down', disabled: member.index === member.count - 1, action: { kind: 'command' as const, invocation: move(member.index + 1) } },
             ],
           })
         }
@@ -4293,7 +4290,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...address,
             spec: hit.row.spec,
             ...(hit.row.representationId === undefined ? {} : { selected: hit.row.representationId }),
-            disabled: isReadOnlyTab(tab) || hit.row.ghost === true || hit.row.materialize !== undefined,
+            disabled: hit.row.ghost === true || hit.row.materialize !== undefined,
           })
           if (representationGroup !== undefined) additionalGroups.push(representationGroup)
           const registry = props.app.registryForTab(tab)
@@ -4302,7 +4299,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               document: tab.store.doc, scene: renderer.getScene(), hit,
               resolve: documentResolver(tab.store.doc, registry.resolve),
               ...(occurrencePlanner() === undefined ? {} : { planner: occurrencePlanner()! }),
-              disabled: isReadOnlyTab(tab) || hit.row.ghost === true || hit.row.materialize !== undefined,
+              disabled: hit.row.ghost === true || hit.row.materialize !== undefined,
             })
             if (histogramGroup !== undefined) additionalGroups.push(histogramGroup)
           }
@@ -4767,6 +4764,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (typeof nodeId === 'string' && typeof construct === 'string' && typeof member === 'string') removeMember(m.tab, m.editGraphId, nodeId, construct, member)
       },
       pressNodeMenuButton: (params, m) => {
+        if (refuseFrozenEdit()) return
         if (!params || typeof params !== 'object' || Array.isArray(params)) return
         const { nodeId, button } = params as JsonObject
         if (typeof nodeId !== 'string' || typeof button !== 'string' || m.tab !== activeTab()) return
@@ -4888,6 +4886,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setMenu(undefined)
       if (!m || item.disabled) return
       if (activeTab() !== m.tab || currentGraphId(m.tab) !== m.graphId) return
+      if ((item.id.startsWith('core.member.') || item.id.startsWith('core.widget.representation.') || item.id === 'core.widget.histogramVisibility') && refuseFrozenEdit()) return
       if (item.action.kind === 'command') {
         props.app.dispatchTo(m.tab, item.action.invocation)
       } else {
@@ -6051,7 +6050,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               const item = widgetExposureItem(tab, node, row)
               return item === undefined
                 ? []
-                : [[row.inputId, { active: item.checked === true, label: item.label, disabled: frozen || item.disabled === true }] as const]
+                : [[row.inputId, { active: item.checked === true, label: item.label, disabled: item.disabled === true }] as const]
             }))
             return rows.size === 0 ? [] : [[node.id, rows] as const]
           }))
@@ -6066,10 +6065,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   id: `exposure:${node.id}:${row.inputId}`,
                   label: `${node.layout.title}, ${row.name ?? row.label}: ${item.label}`,
                   pressed: item.checked === true,
-                  disabled: frozen || item.disabled === true,
+                  disabled: item.disabled === true,
                   activate: () => {
                     const current = activeTab()
-                    if (!current || isReadOnlyTab(current)) return
+                    if (!current || refuseFrozenEdit()) return
                     const fresh = widgetExposureItem(current, node, row)
                     if (fresh?.disabled !== true && fresh?.action.kind === 'command') props.app.dispatchTo(current, fresh.action.invocation)
                   },
@@ -6082,7 +6081,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const item = previewExposureItem(tab, node)
             return item === undefined
               ? []
-              : [[node.id, { active: item.checked === true, label: item.label, disabled: frozen || item.disabled === true }] as const]
+              : [[node.id, { active: item.checked === true, label: item.label, disabled: item.disabled === true }] as const]
           }))
         : undefined
       const previewExposureA11yTargets = lens.previewSurfaceAffordance
@@ -6095,10 +6094,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   id: `preview-exposure:${node.id}`,
                   label: `${node.layout.title}, preview: ${item.label}`,
                   pressed: item.checked === true,
-                  disabled: frozen || item.disabled === true,
+                  disabled: item.disabled === true,
                   activate: () => {
                     const current = activeTab()
-                    if (!current || isReadOnlyTab(current)) return
+                    if (!current || refuseFrozenEdit()) return
                     const fresh = previewExposureItem(current, node)
                     if (fresh?.disabled !== true && fresh?.action.kind === 'command') props.app.dispatchTo(current, fresh.action.invocation)
                   },
@@ -6107,6 +6106,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         : []
       setWidgetA11yTargets([
         ...widgetValueA11yTargets,
+        ...scene.nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
+          if (row.kind !== 'button') return []
+          const place = buttonPlaceOf(tab, node.id, row.buttonId, false, row.label)
+          return [{
+            id: `button:${node.id}:${row.buttonId}`,
+            label: `${node.layout.title}: ${row.label}`,
+            disabled: !buttonAvailabilityOf(place).enabled,
+            focus: () => setRowFocus(buttonFocusAt(tab, node, row)),
+            activate: () => { if (!refuseFrozenEdit()) void buttonPresses.press(place) },
+          }]
+        })),
         ...exposureA11yTargets,
         ...previewExposureA11yTargets,
       ].map((item) => ({ ...item, id: JSON.stringify([tab.id, tab.store.doc.lineage, gid, viewedPath, item.id]) })))
@@ -6736,14 +6746,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const found = rowNodeOf(from.nodeId)
       const node = found?.node
       // Zoomed out to the overview, rows cannot be clicked and Tab does nothing.
-      if (tab === undefined || isReadOnlyTab(tab) || node === undefined || renderer.getDetailLevel() === 'overview') return
+      if (tab === undefined || node === undefined || renderer.getDetailLevel() === 'overview') return
       // Buttons keep their place even while disabled or working. A field or
       // text edited in place opens; other rows only take the focus.
       const opensInPlace = (row: WidgetLayoutRow): boolean =>
         (row.viewId === 'core.text' || row.viewId === 'core.line') &&
         widgetRegistry().viewsFor(row.spec.widgetType).find((view) => view.id === row.viewId)?.editorUi === undefined
       const stops = node.layout.rows.filter((row): row is WidgetLayoutRow | Extract<LayoutRow, { kind: 'button' }> =>
-        row.kind === 'button' || (row.kind === 'widget' && !row.inert && !rowIsDriven(node.id, row)))
+        row.kind === 'button' || (!isReadOnlyTab(tab) && row.kind === 'widget' && !row.inert && !rowIsDriven(node.id, row)))
       const index = stops.findIndex((row) => row.kind === 'button'
         ? 'buttonId' in from && row.buttonId === from.buttonId
         : 'valueKey' in from && row.valueKey === from.valueKey)
@@ -6926,7 +6936,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         event.stopPropagation()
         const node = rowNodeOf(focus.nodeId)?.node
         if (focus.button !== undefined) {
-          if (event.repeat || node === undefined) return
+          if (event.repeat || node === undefined || refuseFrozenEdit()) return
           const place = buttonPlaceOf(activeTab()!, node.id, focus.button.id, false, focus.button.label)
           if (buttonPresses.isBusy(place)) buttonPresses.cancel(place)
           else if (buttonAvailabilityOf(place).enabled) void buttonPresses.press(place)
@@ -8831,6 +8841,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               disabled={item().disabled}
               onClick={() => item().activate?.()}
               onFocus={() => {
+                item().focus?.()
                 const target = item().target as { readonly kind: 'widget'; readonly hit: { readonly node: SceneNode; readonly row: WidgetLayoutRow } } | undefined
                 if (target === undefined) return
                 focusEditorRow({ nodeId: target.hit.node.id, valueKey: target.hit.row.valueKey }, { tooltipOnly: true })
@@ -8847,7 +8858,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   },
                 }, undefined, true, tooltipOwner)
               }}
-              onBlur={() => { if (rowFocus()?.tooltipOnly) setRowFocus(undefined); props.tooltips?.hide() }}
+              onBlur={() => { if (item().focus !== undefined || rowFocus()?.tooltipOnly) setRowFocus(undefined); props.tooltips?.hide() }}
             >{item().label}</ProductButton>
             )
           }}</For>

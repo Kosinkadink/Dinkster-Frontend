@@ -275,6 +275,12 @@ export function previewFoldedOf(node: SceneNode): boolean {
   return node.layout.minimized === true ? node.minimizedPreviewOpen !== true : node.previewFolded === true
 }
 
+/** Ordinary node bodies cover frame affordances regardless of scene order. */
+export function frameOccludedAt(scene: Scene, frame: SceneNode, x: number, y: number): boolean {
+  return frame.frame !== undefined && scene.nodes.some((node) => node.frame === undefined &&
+    x >= node.x && x <= node.x + node.layout.width && y >= node.y && y <= node.y + node.layout.height)
+}
+
 export interface SceneNode {
   readonly id: string
   readonly x: number

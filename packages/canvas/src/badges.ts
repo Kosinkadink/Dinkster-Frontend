@@ -8,7 +8,7 @@
  */
 
 import { t, type NodeProgress, type NodeRunState } from '@dinkster/core'
-import type { Scene, SceneNode } from './scene.js'
+import { frameOccludedAt, type Scene, type SceneNode } from './scene.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasPaintTokens, defaultTokens, type DesignTokens } from './tokens.js'
 import type { CanvasIconName } from './toolbox.js'
 
@@ -348,6 +348,7 @@ export function hitTestBadge(scene: Scene, badges: BadgeMap, wx: number, wy: num
 ): BadgeHit | undefined {
   for (let i = scene.nodes.length - 1; i >= 0; i--) {
     const node = scene.nodes[i]!
+    if (frameOccludedAt(scene, node, wx, wy)) continue
     const list = badges[node.id]
     if (list) {
       const entries = layout(node, list)
