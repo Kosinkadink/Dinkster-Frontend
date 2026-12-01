@@ -45,6 +45,10 @@ export interface CanvasSideLayout {
   readonly sideTop: number
   /** The height the side part may take before it scrolls, at normal size. */
   readonly sideMaxHeight?: number
+  /** Detached side parts slide horizontally to stay on the canvas. */
+  readonly sideLeft?: number
+  /** The visible canvas width, at normal size. */
+  readonly sideMaxWidth?: number
 }
 
 /** A side part's size at normal size. */
@@ -102,10 +106,15 @@ export function canvasSideLayout(
     return { place: beside, sideTop }
   }
   if (scale >= 1) {
+    const sideMaxWidth = bounds.width / zoom
+    const sideLeft = Math.max(
+      (bounds.x - row.x) / zoom,
+      Math.min(0, (bounds.x + bounds.width - row.x) / zoom - Math.min(side.width, sideMaxWidth)),
+    )
     if (nodeBelow + side.height <= bottom)
-      return { place: 'below-node', sideTop: nodeBelow }
+      return { place: 'below-node', sideTop: nodeBelow, sideLeft, sideMaxWidth }
     if (-nodeAbove - side.height >= top)
-      return { place: 'above-node', sideTop: -nodeAbove - side.height }
+      return { place: 'above-node', sideTop: -nodeAbove - side.height, sideLeft, sideMaxWidth }
   }
   if (fieldHeight + side.height <= bottom)
     return { place: 'below-field', sideTop: fieldHeight }
