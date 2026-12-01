@@ -1,7 +1,13 @@
 import { createDeferred, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
 import { createSearchSession, decodeSearchHostAction, type SearchGroup, type SearchHostAction, type SearchResult } from '@dinkster/core'
 import Search from 'lucide-solid/icons/search'
-import { AppWindow, Download, PanelTop, SlidersHorizontal, SquareTerminal, Workflow, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import AppWindow from 'lucide-solid/icons/app-window'
+import Download from 'lucide-solid/icons/download'
+import PanelTop from 'lucide-solid/icons/panel-top'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
+import SquareTerminal from 'lucide-solid/icons/square-terminal'
+import Workflow from 'lucide-solid/icons/workflow'
 import {
   BlueprintIcon,
   ProductSearch,

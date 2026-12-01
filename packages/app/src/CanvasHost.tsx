@@ -155,7 +155,12 @@ import {
   type WorkflowDocument,
   widgetRepresentationChoices,
 } from '@dinkster/core'
-import { CheckCircle2, FileUp, LoaderCircle, Snowflake, TriangleAlert, X } from 'lucide-solid'
+import CheckCircle2 from 'lucide-solid/icons/circle-check'
+import FileUp from 'lucide-solid/icons/file-up'
+import LoaderCircle from 'lucide-solid/icons/loader-circle'
+import Snowflake from 'lucide-solid/icons/snowflake'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+import X from 'lucide-solid/icons/x'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runClock } from './execution-activity.js'
@@ -1439,6 +1444,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const selectionScopesChanged = useSignal(props.app.selectionScopesChanged)
   const comparisonCompilesChanged = useSignal(props.app.comparisonCompilesChanged)
   const collabTabs = useSignal(props.app.collabTabs)
+  const boardWorkflowJump = useSignal(props.app.boardWorkflowJump)
   const modalPanel = useSignal(props.app.modalPanel)
   const diagnosticFocus = useSignal(props.app.diagnosticFocus)
   const boundaryFocus = useSignal(props.app.boundaryFocus)
@@ -3219,7 +3225,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const tab = activeTab()
       if (!tab) return
       const channel = collabTabs().get(tab.id)?.presence
-      if (channel === undefined) return
       // Visible world rect from the live camera: omitted while the canvas
       // has no layout yet (zero CSS size would broadcast a degenerate rect).
       const vp = renderer.getViewport()
@@ -3228,6 +3233,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const view = cw > 0 && ch > 0 && vp.scale > 0
         ? { x: -vp.x / vp.scale, y: -vp.y / vp.scale, w: cw / vp.scale, h: ch / vp.scale }
         : undefined
+      if (view !== undefined) props.app.publishBoardWorkflowPresence(tab, view)
+      if (channel === undefined) return
       const link = linkPresence()
       channel.setLocal({
         graph: currentGraphId(tab),
@@ -6823,6 +6830,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       } else renderer.setViewport(plan.viewport)
     }
 
+    createEffect(() => {
+      const request = boardWorkflowJump()
+      const tab = activeTab()
+      canvasClientRect()
+      if (!request || request.tab !== tab || !hostFocused() || canvasEl.clientWidth <= 0 || canvasEl.clientHeight <= 0) return
+      untrack(() => {
+        const plan = bookmarkJumpPlan(tab.store.doc,
+          { graphStack: tab.graphStack.get(), instancePath: viewInstancePath(tab) }, request.view,
+          { width: canvasEl.clientWidth, height: canvasEl.clientHeight })
+        props.app.boardWorkflowJump.set(undefined)
+        if (plan) jumpToBookmark(tab, request.view, plan, 'instant')
+      })
+    })
+
     // -- keyboard: undo/redo/delete/bookmarks/clipboard -------------------------
 
     // The canvas only hears pointermove while it is the hit target, so an
@@ -7446,7 +7467,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       boundTabId = tab?.id
       boundGraph = graph
       presenceProjector.bind(channel, graph)
-      if (tab !== undefined && entry !== undefined) publishPresence()
+      if (tab !== undefined) publishPresence()
     })
 
     const copySelection = async (): Promise<void> => {
@@ -7823,6 +7844,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       boundChannel?.blur() // host unmount: peers see us leave
       presenceProjector.dispose()
       if (props.app.canvasBridge.get() === bridge) {
+        props.app.clearBoardWorkflowPresence()
         props.app.canvasBridge.set(undefined)
         props.app.canvasSelection.set(EMPTY_CANVAS_SELECTION)
         props.app.solveDiagnostics.set([])

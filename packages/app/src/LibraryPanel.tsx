@@ -9,7 +9,8 @@ import { ProductSelect } from './ProductSelect.js'
 import { BlueprintIcon, ProductButton, ProductConfirmationDialog, ProductIcon, ProductList, ProductListRow, ProductTextInput } from '@dinkster/ui'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductMenu } from '@dinkster/ui'
-import { Download, Ellipsis } from 'lucide-solid'
+import Download from 'lucide-solid/icons/download'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
 import { ProductIconButton, ProductTextButton } from '@dinkster/ui'
 
 const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints', 'boards', 'models'])

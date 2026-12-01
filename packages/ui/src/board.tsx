@@ -10,23 +10,21 @@ import {
   type Accessor,
   type JSX,
 } from 'solid-js'
-import {
-  ArrowRight,
-  Ellipsis,
-  Images,
-  MousePointer2,
-  Pause,
-  Play,
-  Plus,
-  Redo2,
-  SlidersHorizontal,
-  SquareDashed,
-  Square,
-  Trash2,
-  Type,
-  Undo2,
-  Workflow,
-} from 'lucide-solid'
+import ArrowRight from 'lucide-solid/icons/arrow-right'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
+import Images from 'lucide-solid/icons/images'
+import MousePointer2 from 'lucide-solid/icons/mouse-pointer-2'
+import Pause from 'lucide-solid/icons/pause'
+import Play from 'lucide-solid/icons/play'
+import Plus from 'lucide-solid/icons/plus'
+import Redo2 from 'lucide-solid/icons/redo-2'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
+import SquareDashed from 'lucide-solid/icons/square-dashed'
+import Square from 'lucide-solid/icons/square'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import Type from 'lucide-solid/icons/type'
+import Undo2 from 'lucide-solid/icons/undo-2'
+import Workflow from 'lucide-solid/icons/workflow'
 import {
   BOARD_MIN_SIDE,
   boardDropSection,
@@ -44,12 +42,14 @@ import {
   clampScale,
   touchNavViewport,
   wheelNavigationViewport,
+  type WheelNavigationMode,
 } from '@dinkster/canvas'
 import {
   ProductButton,
   ProductIcon,
   ProductIconButton,
   ProductTextArea,
+  ProductTextButton,
   ProductTextInput,
 } from './controls.js'
 import { ProductAudioWaveform } from './audio-waveform.js'
@@ -58,6 +58,32 @@ import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductProgress } from './messages.js'
 import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
+
+export function ProductBoardPresence(props: {
+  readonly people: readonly { readonly id: string; readonly name: string }[]
+  readonly summary: string
+  readonly followLabel: string
+  readonly onFollow?: ((id: string) => void) | undefined
+}) {
+  const avatar = (name: string) => <span class="dinkster-avatar" data-initial={name.slice(0, 1).toUpperCase()} aria-hidden="true" />
+  return <Show when={props.people[0]}>{(first) =>
+    <div class="dinkster-board-presence" onPointerDown={(event) => event.stopPropagation()} onDblClick={(event) => event.stopPropagation()}>
+      {avatar(first().name)}
+      <span class="dinkster-board-presence-summary" data-tooltip-label={props.summary}>{props.summary}</span>
+      <Show when={props.onFollow}>
+        <Show when={props.people.length > 1} fallback={
+          <ProductTextButton label={props.followLabel} onClick={() => props.onFollow?.(first().id)} />
+        }>
+          <ProductMenu label={props.followLabel} textAction items={props.people.map((person) => ({
+            label: person.name,
+            labelContent: <span class="dinkster-board-presence-person">{avatar(person.name)}{person.name}</span>,
+            onSelect: () => props.onFollow?.(person.id),
+          }))} />
+        </Show>
+      </Show>
+    </div>
+  }</Show>
+}
 
 /** Shared card chrome; the source owner supplies exposed controls and run state. */
 export function ProductBoardCard(props: {
@@ -265,6 +291,7 @@ export function ProductBoardResultBar(props: {
 export interface ProductBoardProps {
   readonly store: BoardSession
   readonly fill?: boolean
+  readonly wheelNavigationMode?: WheelNavigationMode
   readonly pendingRuns?: readonly {
     readonly job: string
     readonly card: string
@@ -959,7 +986,7 @@ export function ProductBoard(props: ProductBoardProps) {
               pageHeight: bounds.height,
               ctrlKey: event.ctrlKey,
             },
-            'pan',
+            props.wheelNavigationMode ?? 'zoom',
           ),
         )
       }}
