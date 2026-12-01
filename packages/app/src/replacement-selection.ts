@@ -680,40 +680,7 @@ export function replacementSlotMappings(
             )
       const previous = previousResolve(node.type)
       if (previous === undefined || !hasAddress(previous, caller)) return false
-      if (prospectiveResolve === undefined) {
-        const invocation = replacementSelectionInvocation(
-          graph,
-          selection,
-          schema,
-          `n${graph.nextOrdinal}`,
-          { x: 0, y: 0 },
-          {
-            mappings: proposed,
-            dynamic: trialDynamic,
-            constructs,
-            rowLosses: rows,
-            callerUnbinds: unbindCommands(),
-            callerNets,
-            callerLosses,
-            losses: [],
-            stable: true,
-          },
-        )!
-        const tx = createTransactionBuilder(document)
-        const registry = coreCommandRegistry()
-        if (
-          executeCommand(registry.get(invocation.command)!, document, invocation.params, tx, { kind: 'initial' }).some(
-            (item) => item.severity === 'error',
-          )
-        )
-          return false
-        prospective = tx.current
-        prospectiveResolve = documentResolver(
-          prospective,
-          Object.assign((type: string) => (type === schema.type ? schema : resolve(type)), resolve),
-        )
-      }
-      const next = prospectiveResolve(node.type)
+      const next = prospectiveResolve!(node.type)
       return next !== undefined && !hasAddress(next, prospective!.graphs[caller.id]!)
     }
     const losesEnd = (caller: GraphDef, end: SceneLinkEnd, direction: 'input' | 'output') => {
@@ -735,36 +702,56 @@ export function replacementSlotMappings(
           ))
       )
     }
-    let index = 0
-    while (true) {
-      for (; index < rows.length; index++) {
-        const lost = rows[index]!
-        for (const caller of Object.values(document.graphs)) {
-          for (const side of ['inputs', 'outputs'] as const) {
-            for (const item of boundaryItems(caller.boundary, side)) {
-              const bindings = [item.binds, ...(item.alsoBinds ?? [])]
-              for (const binding of bindings) {
-                if (
-                  binding.kind === 'unbound' ||
-                  subgraphDefIdOf(caller.nodes[binding.node]?.type ?? '') !== (lost.graphId ?? graph.id) ||
-                  !((binding.kind === 'widgetTap' && lost.side === 'inputs') || (binding.kind !== 'widgetTap' && lost.side === side)) ||
-                  !ownsPort(lost, binding.kind === 'widgetTap' ? binding.tap : binding.port)
-                )
-                  continue
-                unbinds.set(unbindKey(caller.id, side, item.id, binding), { graphId: caller.id, side, itemId: item.id, binding })
-                affectedDefinitions.add(caller.id)
-              }
-              if (
-                bindings.every((binding) => unbinds.has(unbindKey(caller.id, side, item.id, binding))) &&
-                !rows.some((row) => (row.graphId ?? graph.id) === caller.id && row.side === side && row.itemId === item.id)
-              )
-                rows.push({ graphId: caller.id, side, itemId: item.id, label: item.displayName ?? item.id })
-            }
-          }
-        }
-      }
-      prospectiveResolve = undefined
-      const count = unbinds.size + callerNets.length + callerLosses.length
+    const cleanupKey = () =>
+      JSON.stringify([
+        rows.map((row) => JSON.stringify([row.graphId ?? graph.id, row.side, row.itemId])).sort(),
+        [...unbinds.keys()].sort(),
+        callerNets.map((item) => JSON.stringify([item.graphId, item.netId])).sort(),
+        callerLosses.map((item) => JSON.stringify([item.graphId, item.wire.id, item.incoming])).sort(),
+      ])
+    const visited = new Set<string>()
+    let stable = false
+    for (let pass = 0; pass < DEFAULT_ELAB_BUDGET.maxItems; pass++) {
+      const before = cleanupKey()
+      if (visited.has(before)) break
+      visited.add(before)
+      const invocation = replacementSelectionInvocation(
+        graph,
+        selection,
+        schema,
+        `n${graph.nextOrdinal}`,
+        { x: 0, y: 0 },
+        {
+          mappings: proposed,
+          dynamic: trialDynamic,
+          constructs,
+          rowLosses: rows,
+          callerUnbinds: unbindCommands(),
+          callerNets,
+          callerLosses,
+          losses: [],
+          stable: true,
+        },
+      )!
+      const tx = createTransactionBuilder(document)
+      const registry = coreCommandRegistry()
+      if (
+        executeCommand(registry.get(invocation.command)!, document, invocation.params, tx, { kind: 'initial' }).some(
+          (item) => item.severity === 'error',
+        )
+      )
+        break
+      prospective = tx.current
+      prospectiveResolve = documentResolver(
+        prospective,
+        Object.assign((type: string) => (type === schema.type ? schema : resolve(type)), resolve),
+      )
+      // Reconsider every original delivery against one immutable snapshot.
+      // A leader may restore a port after another connection is removed.
+      rows.splice(0, rows.length, ...rowLosses)
+      unbinds.clear()
+      callerNets.length = 0
+      callerLosses.length = 0
       const invalidBindings: { graphId: string; side: 'inputs' | 'outputs'; itemId: string; binding: NodeBoundaryBinding }[] = []
       for (const caller of Object.values(document.graphs)) {
         for (const side of ['inputs', 'outputs'] as const) {
@@ -797,6 +784,31 @@ export function replacementSlotMappings(
           !rows.some((row) => (row.graphId ?? graph.id) === graphId && row.side === side && row.itemId === itemId)
         )
           rows.push({ graphId, side, itemId, label: item.displayName ?? itemId })
+      }
+      for (let index = 0; index < rows.length; index++) {
+        const lost = rows[index]!
+        for (const caller of Object.values(document.graphs)) {
+          for (const side of ['inputs', 'outputs'] as const) {
+            for (const item of boundaryItems(caller.boundary, side)) {
+              const bindings = [item.binds, ...(item.alsoBinds ?? [])]
+              for (const binding of bindings) {
+                if (
+                  binding.kind === 'unbound' ||
+                  subgraphDefIdOf(caller.nodes[binding.node]?.type ?? '') !== (lost.graphId ?? graph.id) ||
+                  !((binding.kind === 'widgetTap' && lost.side === 'inputs') || (binding.kind !== 'widgetTap' && lost.side === side)) ||
+                  !ownsPort(lost, binding.kind === 'widgetTap' ? binding.tap : binding.port)
+                )
+                  continue
+                unbinds.set(unbindKey(caller.id, side, item.id, binding), { graphId: caller.id, side, itemId: item.id, binding })
+              }
+              if (
+                bindings.every((binding) => unbinds.has(unbindKey(caller.id, side, item.id, binding))) &&
+                !rows.some((row) => (row.graphId ?? graph.id) === caller.id && row.side === side && row.itemId === item.id)
+              )
+                rows.push({ graphId: caller.id, side, itemId: item.id, label: item.displayName ?? item.id })
+            }
+          }
+        }
       }
       for (const caller of Object.values(document.graphs)) {
         const callers = new Set(
@@ -869,31 +881,11 @@ export function replacementSlotMappings(
           }
         }
       }
-      if (unbinds.size + callerNets.length + callerLosses.length === count) break
+      if (cleanupKey() === before) {
+        stable = true
+        break
+      }
     }
-    // A leader can reactivate an address after another delivery is removed.
-    // Do not delete a connection that the final interface can still accept.
-    const stable =
-      callerLosses.every(
-        ({ graphId, wire }) =>
-          wire.boundary ||
-          losesEnd(document.graphs[graphId]!, wire.from, 'output') ||
-          losesEnd(document.graphs[graphId]!, wire.to, 'input'),
-      ) &&
-      callerNets.every(({ graphId, netId }) =>
-        losesEnd(document.graphs[graphId]!, { kind: 'port', ...document.graphs[graphId]!.nets[netId]!.source }, 'output'),
-      ) &&
-      [...unbinds.values()].every(
-        ({ graphId, side, binding }) =>
-          binding.kind === 'construct' ||
-          losesEnd(
-            document.graphs[graphId]!,
-            binding.kind === 'widgetTap'
-              ? { kind: 'widgetTap', node: binding.node, input: binding.tap }
-              : { kind: 'port', node: binding.node, port: binding.port },
-            side === 'inputs' ? 'input' : 'output',
-          ),
-      )
     return { rowLosses: rows, callerUnbinds: unbindCommands(), callerNets, callerLosses, stable }
   }
   for (const mapping of constructs) {

@@ -2300,8 +2300,13 @@ describe('replace a node or selection', () => {
     ['b', undefined, 'dependent-net'],
     ['b', undefined, 'dependent-boundary'],
     ['b', undefined, 'dependent-reactivating'],
+    ['b', undefined, 'dependent-reactivating-net'],
+    ['b', undefined, 'dependent-reactivating-boundary'],
+    ['b', undefined, 'dependent-oscillating'],
   ])('preserves effective choices when promoting option %s with caller pick %s and delivery %s', (survivor, callerPick, delivery) => {
     const dependent = delivery?.startsWith('dependent') === true
+    const reactivating = delivery?.startsWith('dependent-reactivating') === true
+    const viaNet = delivery === 'net' || delivery?.endsWith('-net') === true
     const choice: BodyRow = {
       kind: 'choice',
       id: 'mode',
@@ -2319,14 +2324,15 @@ describe('replace a node or selection', () => {
               {
                 ...choice,
                 id: 'aux',
-                leader:
-                  delivery === 'dependent-reactivating'
-                    ? '"a" if linked(mode.gain) or not linked(aux2.gain) else "b"'
+                leader: reactivating
+                  ? '"a" if linked(mode.gain) or not linked(aux2.gain) else "b"'
+                  : delivery === 'dependent-oscillating'
+                    ? '"a" if linked(mode.gain) or not linked(aux.gain) else "b"'
                     : '"a" if linked(mode.gain) else "b"',
               },
             ]
           : []),
-        ...(delivery === 'dependent-reactivating' ? [{ ...choice, id: 'aux2', leader: '"a" if linked(mode.gain) else "b"' }] : []),
+        ...(reactivating ? [{ ...choice, id: 'aux2', leader: '"a" if linked(mode.gain) else "b"' }] : []),
       ]),
       target = schema('target', [])
     const source = schema('source', [output('value', 'FLOAT')])
@@ -2349,9 +2355,7 @@ describe('replace a node or selection', () => {
               alsoBinds: [{ kind: 'construct', node: 'secondary', port: 'mode' }],
             },
             ...(dependent ? [{ kind: 'input', id: 'publicAux', binds: { kind: 'construct', node: 'secondary', port: 'aux' } }] : []),
-            ...(delivery === 'dependent-reactivating'
-              ? [{ kind: 'input', id: 'publicAux2', binds: { kind: 'construct', node: 'secondary', port: 'aux2' } }]
-              : []),
+            ...(reactivating ? [{ kind: 'input', id: 'publicAux2', binds: { kind: 'construct', node: 'secondary', port: 'aux2' } }] : []),
           ],
         },
       },
@@ -2374,28 +2378,29 @@ describe('replace a node or selection', () => {
               source: { id: 'source', type: 'source', values: {} },
             },
             links:
-              delivery === 'direct' || delivery === 'enclosing' || (dependent && delivery !== 'dependent-net')
+              delivery === 'direct' || delivery === 'enclosing' || (dependent && !viaNet)
                 ? {
                     caller: link('caller', 'source', 'value', 'instance', callerPort),
-                    ...(delivery === 'dependent' || delivery === 'dependent-reactivating'
+                    ...(delivery === 'dependent' || delivery === 'dependent-reactivating' || delivery === 'dependent-oscillating'
                       ? { aux: link('aux', 'source', 'value', 'instance', 'publicAux.gain') }
                       : {}),
-                    ...(delivery === 'dependent-reactivating'
-                      ? { auxSecond: link('auxSecond', 'source', 'value', 'instance', 'publicAux2.gain') }
-                      : {}),
+                    ...(reactivating ? { auxSecond: link('auxSecond', 'source', 'value', 'instance', 'publicAux2.gain') } : {}),
                   }
                 : {},
-            nets:
-              delivery === 'net' || delivery === 'dependent-net'
-                ? {
-                    caller: {
-                      id: 'caller',
-                      name: 'Gain',
-                      source: { node: 'source', port: 'value' },
-                      sinks: [{ node: 'instance', port: callerPort }, ...(dependent ? [{ node: 'instance', port: 'publicAux.gain' }] : [])],
-                    },
-                  }
-                : {},
+            nets: viaNet
+              ? {
+                  caller: {
+                    id: 'caller',
+                    name: 'Gain',
+                    source: { node: 'source', port: 'value' },
+                    sinks: [
+                      { node: 'instance', port: callerPort },
+                      ...(dependent ? [{ node: 'instance', port: 'publicAux.gain' }] : []),
+                      ...(reactivating ? [{ node: 'instance', port: 'publicAux2.gain' }] : []),
+                    ],
+                  },
+                }
+              : {},
             reroutes: {},
             boundary: {
               body: [
@@ -2403,7 +2408,7 @@ describe('replace a node or selection', () => {
                 ...(delivery === 'boundary'
                   ? [{ kind: 'input', id: 'forwardedGain', binds: { kind: 'port', node: 'instance', port: callerPort } }]
                   : []),
-                ...(delivery === 'dependent-boundary'
+                ...(delivery === 'dependent-boundary' || delivery === 'dependent-reactivating-boundary'
                   ? [{ kind: 'input', id: 'forwardedGain', binds: { kind: 'port', node: 'instance', port: 'publicAux.gain' } }]
                   : []),
               ],
@@ -2436,7 +2441,7 @@ describe('replace a node or selection', () => {
         document.graphs.parent!.nodes.instance!,
         buildGraphConnectivity(document.graphs.parent!)(document.graphs.parent!.nodes.instance!.id),
       )
-    if (delivery === 'enclosing' || delivery === 'dependent-reactivating') {
+    if (delivery === 'enclosing' || delivery === 'dependent-oscillating') {
       const selection = new Set(['primary'])
       const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
       expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
@@ -2453,7 +2458,9 @@ describe('replace a node or selection', () => {
     expect(effectivePick(test.document, ['overridden', 'instance'], 'outer')).toBe('b')
     const plan = test.replace(['primary'], target)
     expect(shown(test.store.doc).choices?.publicMode).toBe(callerPick ?? survivor)
-    if (dependent) expect(shown(test.store.doc).choices?.publicAux).toBe(survivor === 'b' && callerPick === undefined ? 'b' : 'a')
+    if (dependent)
+      expect(shown(test.store.doc).choices?.publicAux).toBe(reactivating ? 'a' : survivor === 'b' && callerPick === undefined ? 'b' : 'a')
+    if (reactivating) expect(shown(test.store.doc).choices?.publicAux2).toBe('b')
     const activeField = (callerPick ?? survivor) === 'b' ? 'publicMode.bias' : 'publicMode.gain'
     expect(shown(test.store.doc).items.some((item) => item.kind === 'input' && item.apiName === activeField)).toBe(true)
     expect(test.store.doc.graphs.parent!.nodes.instance!.values).toEqual({ 'publicMode.gain': 0.75 })
@@ -2462,10 +2469,18 @@ describe('replace a node or selection', () => {
       lost ? (dependent ? (delivery === 'dependent-boundary' ? 1 : 2) : delivery === 'direct' || delivery === 'net' ? 1 : 0) : 0,
     )
     expect(test.store.doc.graphs.parent!.links).toEqual(
-      lost && (delivery === 'direct' || dependent) ? {} : test.document.graphs.parent!.links,
+      delivery === 'dependent-reactivating'
+        ? { aux: test.document.graphs.parent!.links.aux }
+        : lost && (delivery === 'direct' || dependent)
+          ? {}
+          : test.document.graphs.parent!.links,
     )
     expect(test.store.doc.graphs.parent!.nets.caller?.sinks ?? []).toEqual(
-      lost && (delivery === 'net' || delivery === 'dependent-net') ? [] : (test.document.graphs.parent!.nets.caller?.sinks ?? []),
+      lost && viaNet
+        ? reactivating
+          ? [{ node: 'instance', port: 'publicAux.gain' }]
+          : []
+        : (test.document.graphs.parent!.nets.caller?.sinks ?? []),
     )
     expect(test.store.doc.graphs.parent!.boundary!.body).toEqual(
       test.document.graphs.parent!.boundary!.body.filter(
