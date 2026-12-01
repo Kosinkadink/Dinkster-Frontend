@@ -444,7 +444,7 @@ export function replacementSlotMappings(
   const baselines = needsSolving
     ? [graph, ...occurrenceGraphs].map((source) => {
         const baselineGraph = trialGraph([], dynamic, source)
-        return { source, baselineGraph, baseline: solveGraphTypes(baselineGraph, trialResolve) }
+        return { source, baselineGraph, baseline: solveGraphTypes(baselineGraph, trialResolve, { promoteGhosts: false }) }
       })
     : []
   const solvableLinks = new Set([...Object.keys(graph.links), ...occurrenceWires.map((wire) => wire.id)])
@@ -465,7 +465,10 @@ export function replacementSlotMappings(
     }
     for (const { source, baselineGraph, baseline } of baselines) {
       const trial = trialGraph([...accepted, mapping], trialDynamic, source)
-      const solved = solveGraphTypes(trial, trialResolve)
+      const solved = solveGraphTypes(trial, trialResolve, { promoteGhosts: false })
+      // Dropping a trigger can deactivate a surviving remote choice port.
+      // An unknown verdict alone does not distinguish that from an unresolved type.
+      if (solved.diagnostics.some((diagnostic) => diagnostic.code === 'solve.portMissing')) return undefined
       if (
         ![...accepted, mapping]
           .filter(

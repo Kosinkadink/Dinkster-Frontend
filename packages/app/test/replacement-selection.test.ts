@@ -543,6 +543,67 @@ describe('replace a node or selection', () => {
     expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
   })
 
+  it('refuses a replacement that leaves a delivery on a deactivated remote choice port', () => {
+    const first = schema('first', [output('out', 'IMAGE')])
+    const second = schema('second', [input('in', 'IMAGE')])
+    const target = schema('target', [input('in', 'IMAGE'), output('out', 'MASK')])
+    const remote = schema('remote', [
+      input('trigger', 'IMAGE'),
+      {
+        kind: 'choice',
+        id: 'mode',
+        required: true,
+        shared: [],
+        leader: '"wired" if linked(trigger) else "plain"',
+        options: [
+          { key: 'plain', rows: [output('idle', 'IMAGE')] },
+          { key: 'wired', rows: [output('active', 'IMAGE')] },
+        ],
+      },
+    ])
+    const test = fixture(
+      [first, second, remote, target],
+      { first: 'first', second: 'second', remote: 'remote' },
+      [],
+      {},
+      {
+        view: { graphs: {} },
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Parent',
+            nextOrdinal: 0,
+            nodes: { a: { id: 'a', type: '#g0', values: {} } },
+            links: {},
+            nets: {},
+            reroutes: {},
+          },
+        },
+        occurrenceTopologies: {
+          a: {
+            owner: { instancePath: [], node: 'a' },
+            bodyGraph: 'g0',
+            nextOrdinal: 0,
+            links: Object.fromEntries(
+              [link('trigger', 'first', 'out', 'remote', 'trigger'), link('active', 'remote', 'mode.active', 'second', 'in')].map(
+                (wire) => [wire.id, { id: wire.id, from: { kind: 'body', endpoint: wire.from }, to: { kind: 'body', endpoint: wire.to } }],
+              ),
+            ),
+          },
+        },
+      },
+      { owner: { instancePath: [], node: 'a' as never }, plannerAvailable: true },
+    )
+    const resolve = (type: string) => [first, second, remote, target].find((item) => item.type === type)
+    expect(solveOccurrenceTypes(test.document, resolve, 'g0', ['a' as never])!.diagnostics).toEqual([])
+    const selection = new Set(['first', 'second'])
+    const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
+    expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)).toBeUndefined()
+    expect(test.store.doc).toEqual(test.document)
+    expect(test.store.canUndo).toBe(false)
+  })
+
   it('refuses occurrence type trials whose replacement can inherit stored boundary values', () => {
     const mode = { ...input('mode', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }
     const old = schema('old', [mode, output('value', 'IMAGE')])
