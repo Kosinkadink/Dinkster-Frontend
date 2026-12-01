@@ -1,7 +1,6 @@
 import { splitProps, type JSX } from 'solid-js'
 import { ProductActionLabel, useProductSpellcheck } from '@dinkster/ui'
 import { ChevronDown } from 'lucide-solid'
-import { Icon } from './Icon.js'
 
 export type ProductButtonVariant = 'primary' | 'secondary' | 'accent' | 'danger' | 'ghost'
 export type ProductControlSize = 'control' | 'compact'
@@ -11,7 +10,7 @@ export function ProductChoiceField(props: Omit<JSX.ButtonHTMLAttributes<HTMLButt
   return <button {...button} type="button"
     class={`dinkster-input dinkster-select-trigger${local.class ? ` ${local.class}` : ''}`}>
     <span class="dinkster-canvas-list-label">{local.children}</span>
-    <Icon icon={ChevronDown} />
+    <ChevronDown class="dinkster-icon" aria-hidden="true" />
   </button>
 }
 
