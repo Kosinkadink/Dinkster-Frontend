@@ -37,6 +37,7 @@ import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-pro
 import { LogPanel } from './LogPanel.js'
 import { BoundaryPanel } from './BoundaryPanel.js'
 import { CanvasHost, coreOccurrencePlanner } from './CanvasHost.js'
+import { workflowTabPicture } from './workflow-tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
 import { ContextMenu } from './ContextMenu.js'
 import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
@@ -478,7 +479,16 @@ export function App(props: {
   let shellEl!: HTMLElement
   tooltips.register({ id: 'core.dom', resolve: (target, opts) => {
     const dom = target as Partial<DomTooltipTarget>
-    return dom.kind === 'dom' && dom.label ? { lines: [dom.label], ...(dom.shortcut ? { shortcut: dom.shortcut } : {}), ...(opts.detailed && dom.detail ? { detail: dom.detail } : {}) } : undefined
+    if (dom.kind !== 'dom') return undefined
+    const tabId = dom.element?.closest('[data-tab-id]')?.getAttribute('data-tab-id')
+    const tab = dom.element?.hasAttribute('data-tooltip-picture') ? app.tabs.get().find((tab) => tab.id === tabId) : undefined
+    const picture = tab === undefined ? undefined : workflowTabPicture(app, tab)
+    return dom.label || picture ? {
+      lines: dom.label ? [dom.label] : [],
+      ...(picture === undefined ? {} : { picture }),
+      ...(dom.shortcut ? { shortcut: dom.shortcut } : {}),
+      ...(opts.detailed && dom.detail ? { detail: dom.detail } : {}),
+    } : undefined
   } })
   tooltips.register({ id: 'core.canvas', resolve: (target, opts) => {
     const tab = app.activeTab()

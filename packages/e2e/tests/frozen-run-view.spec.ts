@@ -85,6 +85,12 @@ test('frozen layout is temporary, edits are refused, and copies keep the arrange
   const clock = (at: Date) => `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
   await expect(frozenTab(page).locator('.tab-title')).toHaveText(`Portrait, ${clock(new Date(queuedAt))}`)
   await expect(frozenTab(page).getByRole('tab')).toHaveAttribute('data-tooltip-label', 'Frozen run frozen-p, completed')
+  await frozenTab(page).getByRole('tab').hover()
+  await expect(page.getByTestId('app-tooltip')).toContainText('Frozen run frozen-p, completed')
+  await expect(page.getByTestId('app-tooltip').locator('img')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('frozen-tab-tooltip.png') })
+  await page.mouse.move(1100, 700)
+  await expect(page.getByTestId('app-tooltip')).toBeHidden()
   // A frozen tab has no Run button; its run list stays.
   await expect(page.getByTestId('queue-button')).toHaveCount(0)
   await expect(page.getByTestId('workflow-queue-toggle')).toBeVisible()

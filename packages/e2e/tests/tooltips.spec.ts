@@ -2,6 +2,82 @@ import { expect, focusByTab, nativeTest as test, test as seededTest, waitForWork
 
 test.beforeEach(async ({ page }) => { await page.goto('/') })
 
+test('workflow tab help previews that document without activating it and preserves title rules', async ({ page }, info) => {
+  await page.route('/api/**', (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'tab-preview', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  const ids = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('dinkster.theme', 'dark')
+    app.registerSchemas([{ type: 'PreviewNode', displayName: 'Preview node', category: 'test', source: 'v3', isOutputNode: false, body: [] }])
+    const open = async (title: string, count: number) => {
+      await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: title, root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: count, links: {}, nets: {}, reroutes: {},
+          nodes: Object.fromEntries(Array.from({ length: count }, (_, i) => [`n${i}`, { id: `n${i}`, type: 'PreviewNode', values: {} }])) } },
+        view: { graphs: { g0: { nodes: Object.fromEntries(Array.from({ length: count }, (_, i) => [`n${i}`, { position: { x: i * 350, y: i % 2 * 200 } }])) } } },
+      }, title)
+      return app.activeTab()!.id
+    }
+    const whole = await open('Portrait', 3)
+    const cut = await open('A workflow with a title much longer than the tab can show', 5)
+    const empty = await open('Empty', 0)
+    app.activeTabId.set(whole)
+    return { whole, cut, empty }
+  })
+  const tab = (id: string) => page.locator(`[data-tab-id="${id}"]`).getByRole('tab')
+  const tooltip = page.getByTestId('app-tooltip')
+  const picture = tooltip.locator('img')
+  await tab(ids.whole).hover()
+  await expect(picture).toBeVisible()
+  await expect(tooltip).toHaveText('')
+  const wholePicture = await picture.getAttribute('src')
+  await page.screenshot({ path: info.outputPath('tab-current-whole.png') })
+  await page.mouse.move(600, 500)
+  await expect(tooltip).toBeHidden()
+  await tab(ids.cut).hover()
+  await expect(tooltip).toContainText('A workflow with a title much longer than the tab can show')
+  await expect(picture).toBeVisible()
+  expect(await picture.getAttribute('src')).not.toBe(wholePicture)
+  await expect(tab(ids.whole)).toHaveAttribute('aria-selected', 'true')
+  await page.screenshot({ path: info.outputPath('tab-cut.png') })
+  await page.mouse.move(600, 500)
+  await focusByTab(page, tab(ids.whole))
+  await expect(picture).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(tooltip).toBeHidden()
+  await tab(ids.empty).click()
+  await tab(ids.whole).hover()
+  await expect(picture).toBeVisible()
+  await expect(tooltip).toHaveText('')
+  await expect(tab(ids.empty)).toHaveAttribute('aria-selected', 'true')
+  await page.screenshot({ path: info.outputPath('tab-inactive-whole.png') })
+  await tab(ids.empty).hover()
+  await expect(picture).toBeVisible()
+  await expect(tooltip).toHaveText('')
+  expect(await picture.getAttribute('src')).not.toBe(wholePicture)
+  await page.screenshot({ path: info.outputPath('tab-empty.png') })
+  await page.setViewportSize({ width: 780, height: 800 })
+  await page.mouse.move(600, 500)
+  await tab(ids.cut).hover()
+  await expect(picture).toBeVisible()
+  const bounds = (await tooltip.boundingBox())!
+  expect(bounds.x).toBeGreaterThanOrEqual(8)
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(772)
+  expect(await tooltip.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none')
+  await page.screenshot({ path: info.outputPath('tab-right-edge.png') })
+  await page.evaluate(() => window.__dinksterTest!.app.pages.open('settings'))
+  const settingsTab = page.getByRole('tab', { name: 'Settings', exact: true })
+  await settingsTab.hover()
+  await expect(tooltip).toBeHidden()
+  await expect(settingsTab).not.toHaveAttribute('data-tooltip-picture')
+  await page.screenshot({ path: info.outputPath('tab-page-unchanged.png') })
+})
+
 test('canvas hover sentences follow Chinese and English while retaining workflow names', async ({ page }, testInfo) => {
   await page.route('/api/**', (route) => route.fulfill({ status: 503 }))
   await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
