@@ -1517,6 +1517,9 @@ function wireType(value: unknown, where: string): TypeExpr {
         const field = wireObject(raw, at)
         const id = wireSegment(field['id'], `${at}.id`)
         const name = wireSegment(field['name'], `${at}.name`)
+        if (field['displayName'] !== undefined && typeof field['displayName'] !== 'string') {
+          throw new Error(`${at}.displayName must be a string`)
+        }
         if (ids.has(id) || names.has(name)) throw new Error(`${at} has a duplicate field identity or name`)
         ids.add(id)
         names.add(name)
@@ -1524,6 +1527,7 @@ function wireType(value: unknown, where: string): TypeExpr {
         if (canonicalTypeIdOf(fieldType) === undefined) throw new Error(`${at}.type must be a declared concrete type`)
         if (field['default'] !== undefined) wireJson(field['default'], `${at}.default`)
         return { id, name, type: fieldType, optional: wireBoolean(field['optional'], `${at}.optional`, false),
+          ...(field['displayName'] !== undefined ? { displayName: field['displayName'] as string } : {}),
           ...(field['default'] !== undefined && field['default'] !== null ? { default: field['default'] as Json } : {}) }
       })
       return { kind: 'record', name: types[0]!, fields,
