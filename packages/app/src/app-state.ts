@@ -8,7 +8,7 @@
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { answerListCountValueEdits } from './list-count-offers.js'
-import { lastRunListCounts } from './scene-overlays.js'
+import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
 import { failureMessage } from './request-failure.js'
 import { createAppPageTabs } from './app-page-tabs.js'
 import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
@@ -7090,11 +7090,13 @@ export class AppState {
 
   private listCountSolveOptions(tab: Tab): OccurrenceSolveOptions {
     const execution = this.executionForTab(tab)
-    const hasListCounts = execution?.artifact !== undefined && Object.values(execution.nodes).some(node =>
-      Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined))
+    const hasListCounts = execution?.artifact !== undefined && (execution.artifact.listCountChoices !== undefined || Object.values(execution.nodes).some(node =>
+      Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined)))
     const live = hasListCounts ? this.previewComparisonCompile(tab) : undefined
     const counts = lastRunListCounts(live?.ok ? live.artifact : undefined, execution)
+    const fallbackCounts = lastRunListCountChoices(live?.ok ? live.artifact : undefined, execution)
     return { fileFacts: this.backendForTab(tab).fileFacts.read,
+      ...(fallbackCounts === undefined ? {} : { fallbackCounts }),
       ...(counts === undefined ? {} : { estimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
     }
   }
@@ -9793,15 +9795,18 @@ export class AppState {
     if (tab.execution !== undefined) return { ...input,
       listCountChoices: this.executionForTab(tab)?.artifact?.listCountChoices ?? {} }
     const execution = this.executionForTab(tab)
-    const hasListCounts = execution?.artifact !== undefined && Object.values(execution.nodes).some(node =>
-      Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined))
+    const hasListCounts = execution?.artifact !== undefined && (execution.artifact.listCountChoices !== undefined || Object.values(execution.nodes).some(node =>
+      Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined)))
     if (!hasListCounts) return input
     // Verify the producer recipe without last-run estimates; asking the comparison
     // cache here would recursively compile this same tab.
     const comparison = compile({ ...input, pickCandidate: () => 0 })
     const counts = lastRunListCounts(comparison.ok ? comparison.artifact : undefined, execution)
-    return counts === undefined ? input : { ...input,
-      listCountEstimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }
+    const fallback = lastRunListCountChoices(comparison.ok ? comparison.artifact : undefined, execution)
+    return { ...input,
+      ...(fallback === undefined ? {} : { listCountFallback: fallback }),
+      ...(counts === undefined ? {} : { listCountEstimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
+    }
   }
 
   /** Compile against the tab's TARGET backend: its registry, its identity. */

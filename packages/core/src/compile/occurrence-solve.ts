@@ -18,6 +18,8 @@ export type OccurrenceListCountEstimate = (instancePath: readonly NodeId[], node
 
 export interface OccurrenceSolveOptions extends Pick<SolveOptions, 'fileFacts'> {
   readonly estimateOf?: OccurrenceListCountEstimate
+  /** Bound last-run decisions used only when no current count fact is available. */
+  readonly fallbackCounts?: ListCountChoices
 }
 
 function projectTypeThroughRegionInputs(document: WorkflowDocument, link: EffectiveLink, type: TypeExpr): TypeExpr {
@@ -228,6 +230,12 @@ export function estimatedListCountValues(
   if (graph === undefined) return result
   const view = occurrenceDynamicView(document, resolve, instancePath, instancePath.length === 0 ? graphId : document.root)
   let solved: SolveResult | undefined
+  let currentEstimateRead = false
+  const solveOptions: OccurrenceSolveOptions = { ...options, estimateOf: (...args) => {
+    const fact = options.estimateOf?.(...args)
+    if (fact !== undefined) currentEstimateRead = true
+    return fact
+  } }
   for (const node of Object.values(graph.nodes)) {
     const schema = resolve(node.type)
     if (schema === undefined) continue
@@ -242,9 +250,13 @@ export function estimatedListCountValues(
       const stored = values[field.id] ?? (field.widget && effectiveWidgetDefault(field.widget))
       let count = replay?.[field.id]
       if (recorded === undefined) {
-        solved ??= solveOccurrenceTypes(document, resolve, graphId, instancePath, options)
+        solved ??= solveOccurrenceTypes(document, resolve, graphId, instancePath, solveOptions)
         const fact = solved?.listCountFactOf(node.id, 'input', field.listCountOf!)
-        count = fact?.kind === 'estimate' ? fact.count : undefined
+        // An unavailable file or disagreeing current estimates are not missing run summaries.
+        const canFallback = fact === undefined && !currentEstimateRead &&
+          (solved?.listCountFilesOf(node.id, 'input', field.listCountOf!)?.length ?? 0) === 0
+        count = fact?.kind === 'estimate' ? fact.count
+          : canFallback ? options.fallbackCounts?.[occurrenceKey({ instancePath, node: node.id })]?.[field.id] : undefined
       }
       if (typeof stored === 'number' && Number.isSafeInteger(stored) && stored >= 0 &&
           count !== undefined && Number.isSafeInteger(count) && count >= 0 && count < stored) counts[field.id] = count

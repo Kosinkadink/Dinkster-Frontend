@@ -180,7 +180,7 @@ import { createAssetFieldImports } from './asset-field-imports.js'
 import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './editors/RowFocusOverlay.js'
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview } from './scene-overlays.js'
-import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, lastRunListCounts, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
+import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, lastRunListCountChoices, lastRunListCounts, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
 import { composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
@@ -2436,6 +2436,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const live = props.app.previewComparisonCompile(tab)
     return lastRunListCounts(live?.ok ? live.artifact : undefined, execution)
   }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
+  const lastRunCountFallback = createMemo(() => {
+    executions(); overlayPins(); docTick(); comparisonCompilesChanged(); backendsTick(); registry()
+    const tab = activeTab()
+    if (tab === undefined || tab.execution !== undefined) return undefined
+    const live = props.app.previewComparisonCompile(tab)
+    return lastRunListCountChoices(live?.ok ? live.artifact : undefined, props.app.executionForTab(tab))
+  })
   const countOfferState = createMemo(() => {
     docTick(); backendsTick()
     const tab = activeTab()
@@ -5208,6 +5215,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       readonly plannerAvailable: boolean
       readonly recordedAutomatic: ExecutionState['automaticValues']
       readonly countEstimates: ReturnType<typeof lastRunListCounts>
+      readonly countFallback: ReturnType<typeof lastRunListCountChoices>
       readonly lookups: LookupClient | undefined
       readonly lookupGeneration: number
       readonly keptNumberRows: ReadonlySet<string>
@@ -5300,6 +5308,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const plannerAvailable = occurrenceOwner !== undefined && occurrencePlanner() !== undefined
       const recordedAutomatic = frozenAutomatic()
       const countEstimates = lastRunCounts()
+      const countFallback = lastRunCountFallback()
       // A frozen view of a run calls no lookups.
       const lookupBackend = tab.execution === undefined ? props.app.backendForTab(tab) : undefined
       const lookups = lookupBackend?.lookups
@@ -5324,6 +5333,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         previousBuild.plannerAvailable === plannerAvailable &&
         previousBuild.recordedAutomatic === recordedAutomatic &&
         previousBuild.countEstimates === countEstimates &&
+        previousBuild.countFallback === countFallback &&
         previousBuild.lookups === lookups &&
         previousBuild.lookupGeneration === lookupGeneration &&
         previousBuild.keptNumberRows === keptRows &&
@@ -5355,6 +5365,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
           ...(fileFacts === undefined ? {} : { fileFacts }),
           ...(tab.execution === undefined ? {} : { listCountChoices: props.app.executionForTab(tab)?.artifact?.listCountChoices ?? {} }),
+          ...(countFallback === undefined ? {} : { listCountFallback: countFallback }),
           ...(countEstimates === undefined ? {} : { listCountEstimateOf: (instancePath, node, port) =>
             countEstimates[occurrenceKey({ instancePath, node })]?.[port] }),
           graphId,
@@ -5405,6 +5416,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         plannerAvailable,
         recordedAutomatic,
         countEstimates,
+        countFallback,
         lookups,
         lookupGeneration,
         keptNumberRows: keptRows,

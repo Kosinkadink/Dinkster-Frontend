@@ -318,6 +318,7 @@ export interface CompileInput {
   /** The same authorized held file facts used when drawing automatic fields. */
   readonly fileFacts?: ElaborateOptions['fileFacts']
   readonly listCountEstimateOf?: OccurrenceListCountEstimate
+  readonly listCountFallback?: ListCountChoices
   /** Replay the original count decisions without reading today's held facts. */
   readonly listCountChoices?: ListCountChoices
   /** Submission-only worker hints, keyed by root runtime node id. */
@@ -703,6 +704,7 @@ function compileImpl(
       values = estimatedListCountValues(doc, resolve, defId, path, {
         ...(options?.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
         ...(options?.listCountEstimateOf === undefined ? {} : { estimateOf: options.listCountEstimateOf }),
+        ...(options?.listCountFallback === undefined ? {} : { fallbackCounts: options.listCountFallback }),
       }, options?.listCountChoices)
       countValuesCache.set(key, values)
     }

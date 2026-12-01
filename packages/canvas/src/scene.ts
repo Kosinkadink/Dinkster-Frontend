@@ -639,6 +639,7 @@ export interface BuildSceneInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   readonly fileFacts?: ElaborateOptions['fileFacts']
   readonly listCountEstimateOf?: OccurrenceSolveOptions['estimateOf']
+  readonly listCountFallback?: OccurrenceSolveOptions['fallbackCounts']
   readonly listCountChoices?: import('@dinkster/core').ListCountChoices
   /** Ephemeral measured result boxes, by visible node and elaborated button id. */
   readonly buttonNoticeHeights?: Readonly<Record<string, Readonly<Record<string, number>>>>
@@ -904,7 +905,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   })
   const view = input.document.view.graphs[input.graphId]
   // Held providers can change their answers without changing layout generation or identity.
-  if (input.fileFacts !== undefined || input.listCountEstimateOf !== undefined || input.listCountChoices !== undefined) positionedSceneCache.delete(def)
+  if (input.fileFacts !== undefined || input.listCountEstimateOf !== undefined || input.listCountChoices !== undefined || input.listCountFallback !== undefined) positionedSceneCache.delete(def)
   const positioned = positionedSceneCache.get(def)
   if (view !== undefined && input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined &&
       positioned?.graph === def && graphMatchesSnapshot(positioned.graphSnapshot, def) &&
@@ -1156,6 +1157,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     : estimatedListCountValues(input.document, input.resolve, input.graphId, sourcePath, {
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
+      ...(input.listCountFallback === undefined ? {} : { fallbackCounts: input.listCountFallback }),
     }, input.listCountChoices)
   // Declared field warnings also belong in Problems, where picking one
   // moves to its field. Several projected ports can share one selection.
@@ -2156,7 +2158,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id } } : {}),
   }
   if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined &&
-      input.fileFacts === undefined && input.listCountEstimateOf === undefined && input.listCountChoices === undefined) {
+      input.fileFacts === undefined && input.listCountEstimateOf === undefined && input.listCountChoices === undefined && input.listCountFallback === undefined) {
     positionedSceneCache.set(def, {
       graph: def,
       graphSnapshot: snapshotGraph(def),

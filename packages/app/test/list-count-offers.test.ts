@@ -8,8 +8,72 @@ import {
 import { listCountOffers, listCountStates, useListCountEstimate } from '../src/list-count-offers.js'
 import { FileFacts } from '../src/file-facts.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { buildScene, defaultTokens } from '@dinkster/canvas'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it('keeps a pruned last-run count dimmed without reusing it after execution-relevant changes', async () => {
+  vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
+  const wire = JSON.parse(readFileSync(new URL('../../core/test/fixtures/flow_schemas.json', import.meta.url), 'utf8'))
+  const parsed = parseDinksterSchema('dinkster.utilities.unpack', wire['dinkster.utilities.unpack']).schema!
+  const unpack: NodeSchema = { ...parsed, body: parsed.body.map(row => row.kind === 'input' && row.id === 'count'
+    ? { ...row, listCountOf: 'list' } : row) }
+  const source: NodeSchema = { ...parsed, type: 'source', body: [
+    { kind: 'input', id: 'seed', type: { kind: 'concrete', name: 'INT' }, optional: false,
+      widget: { widgetType: 'INT', options: {}, default: 1 } },
+    { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', name: 'INT' } } },
+  ] }
+  const sink = { ...parseDinksterSchema('dinkster.utilities.has_value', wire['dinkster.utilities.has_value']).schema!, isOutputNode: true }
+  const resolve = (type: string) => [source, unpack, sink].find(schema => schema.type === type)
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'pruned-count', root: 'body',
+    graphs: { body: { id: 'body', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
+      source: { id: 'source', type: source.type, values: { seed: 1 } },
+      unpack: { id: 'unpack', type: unpack.type, values: { count: 3 } },
+      sink: { id: 'sink', type: sink.type, values: {} },
+    }, links: {
+      feed: { id: 'feed', from: { node: 'source', port: 'out' }, to: { node: 'unpack', port: 'list' } },
+      tail: { id: 'tail', from: { node: 'unpack', port: 'items.2' }, to: { node: 'sink', port: 'value' } },
+    } } }, view: { graphs: {} },
+  }).document!
+  const app = createWorkflowApp([source, unpack, sink])
+  try {
+    await app.openDocument(document, 'Pruned count')
+    const tab = app.activeTab()!
+    const input = app.compileInputForTab(tab, { kind: 'full' })!
+    const ran = compile({ ...input, listCountEstimateOf: () => ({ kind: 'estimate', count: 1, sources: ['last-run'] }) })
+    if (!ran.ok) throw new Error(JSON.stringify(ran.diagnostics))
+    expect(ran.artifact.provenance.fromSource.source).toBeUndefined()
+    expect(ran.artifact.listCountChoices).toEqual({ unpack: { count: 1 } })
+    const ref = { connection: input.connection, prompt: asPromptId('pruned-count') }
+    app.registerRun(tab, ref, ran.artifact, 1)
+    app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
+    const current = app.compileInputForTab(tab, { kind: 'full' })!
+    const scene = buildScene({ document: tab.store.doc, graphId: 'body', resolve, tokens: defaultTokens,
+      measure: text => text.length * 7, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      listCountFallback: current.listCountFallback })
+    expect(scene.links.find(link => link.id === 'tail')).toMatchObject({ dimmed: true, maybeAbsent: true })
+    expect(tab.store.doc.graphs.body!.nodes.unpack!.values.count).toBe(3)
+    const next = compile(current)
+    if (!next.ok) throw new Error(JSON.stringify(next.diagnostics))
+    expect(next.artifact.listCountChoices).toEqual({ unpack: { count: 1 } })
+    const fresh = compile({ ...current, listCountEstimateOf: () => ({ kind: 'estimate', count: 2, sources: ['last-run'] }) })
+    if (!fresh.ok) throw new Error(JSON.stringify(fresh.diagnostics))
+    expect(fresh.artifact.listCountChoices).toEqual({ unpack: { count: 2 } })
+    const original = tab.store.doc
+    for (const invocation of [
+      { command: 'node.setValue', params: { graphId: 'body', nodeId: 'source', inputId: 'seed', value: 9 } },
+      { command: 'link.disconnect', params: { graphId: 'body', linkId: 'feed' } },
+    ]) {
+      expect(tab.store.dispatch(invocation).ok).toBe(true)
+      expect(app.compileInputForTab(tab, { kind: 'full' })!.listCountFallback).toBeUndefined()
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc).toEqual(original)
+    }
+    const backend = app.backendForTab(tab)
+    backend.registry.set({ ...backend.registry.get()!, hash: 'different-schema' })
+    expect(app.compileInputForTab(tab, { kind: 'full' })!.listCountFallback).toBeUndefined()
+  } finally { app.dispose() }
+})
 
 it('uses or answers estimates independently per occurrence, survives reload and undoes the whole choice', async () => {
   vi.stubGlobal('location', { protocol: 'http:', host: 'test' })

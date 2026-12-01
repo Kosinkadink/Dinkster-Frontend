@@ -214,6 +214,19 @@ function eachRecordedAutomaticRow(
   }
 }
 
+/** Pruned producers have no summaries; their decisions need an unchanged execution document. */
+export function lastRunListCountChoices(
+  live: CompileArtifact | undefined,
+  execution: Pick<ExecutionState, 'artifact' | 'ref'> | undefined,
+): CompileArtifact['listCountChoices'] {
+  const ran = execution?.artifact
+  if (live === undefined || ran === undefined || execution === undefined ||
+      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
+      live.snapshot.lineage !== ran.snapshot.lineage || live.schemaHash !== ran.schemaHash ||
+      live.semanticHash !== ran.semanticHash) return undefined
+  return ran.listCountChoices
+}
+
 /** Held output summaries remain estimates, and only for an unchanged producer recipe. */
 export function lastRunListCounts(
   live: CompileArtifact | undefined,
