@@ -486,6 +486,7 @@ export interface ProductProjectFact {
 }
 
 let pathTextContext: CanvasRenderingContext2D | null | undefined
+let pathFontsReady: Promise<FontFaceSet> | undefined
 
 /** A selectable path keeps its final folder visible and reveals the full value when clipped. */
 export function ProductPath(props: { value: string; tooltip?: string }) {
@@ -560,7 +561,8 @@ export function ProductPath(props: { value: string; tooltip?: string }) {
       measure()
     })
     observer.observe(path)
-    void document.fonts?.ready.then(measure)
+    // Reading fonts.ready flushes layout; share it across mounted paths.
+    void (pathFontsReady ??= document.fonts?.ready)?.then(measure)
     onCleanup(() => observer.disconnect())
   })
   return (

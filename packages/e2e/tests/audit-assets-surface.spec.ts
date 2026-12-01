@@ -6,6 +6,7 @@ test('collection thumbnails retain appended rows and cancel previews outside the
   const mainModule = await (await request.get('/src/main.tsx')).text()
   const renderModule = mainModule.match(/from "([^"]*solid-js_web[^"]*)"/)?.[1]
   expect(renderModule).toBeDefined()
+  await page.addStyleTag({ content: '#thumbnail-proof .collection-items { height:160px;flex:none;overflow:auto } #thumbnail-proof .collection-entry { min-height:100px }' })
   await page.evaluate(async (renderModule) => {
     const { render } = await import(renderModule)
     const module = '/src/CollectionPanel.tsx'
@@ -48,7 +49,6 @@ test('collection thumbnails retain appended rows and cancel previews outside the
       host.addEventListener('dispose-preview', disposeDetail, { once: true })
     }, { once: true })
   }, new URL(renderModule!, page.url()).href)
-  await page.addStyleTag({ content: '#thumbnail-proof .collection-items { height:160px;flex:none;overflow:auto } #thumbnail-proof .collection-entry { min-height:100px }' })
   const host = page.locator('#thumbnail-proof')
   const first = host.locator('[data-entry="0"]')
   await expect(host).toHaveAttribute('data-started', /(^|,)0,/)

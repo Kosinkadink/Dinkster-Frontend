@@ -1,6 +1,7 @@
 import { createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 
 let textContext: CanvasRenderingContext2D | null | undefined
+let fontsReady: Promise<FontFaceSet> | undefined
 
 /** Keep the extension and its preceding six characters when a name is clipped. */
 export function FileName(props: {
@@ -60,7 +61,8 @@ export function FileName(props: {
       measure()
     })
     observer.observe(element)
-    void document.fonts?.ready.then(measure)
+    // Reading fonts.ready flushes layout; share it across mounted names.
+    void (fontsReady ??= document.fonts?.ready)?.then(measure)
     onCleanup(() => observer.disconnect())
   })
   createEffect(() => {
