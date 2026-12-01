@@ -3,7 +3,7 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CollectionSource } from '@dinkster/core'
+import type { CollectionSource, NodeSchema } from '@dinkster/core'
 import { CollectionPanel } from '../src/CollectionPanel.js'
 import { LibraryPanel } from '../src/LibraryPanel.js'
 import { boardBlueprintsSource, packsSource } from '../src/collections.js'
@@ -21,7 +21,9 @@ describe('CollectionPanel grouped rows', () => {
     const backend = app.backends.get()[0]!
     const ids = [...Array.from({ length: 30 }, (_, i) => `dinkster-tool-${i}`), 'other-pack', 'second-pack']
     const packs = new Map(ids.map((id) => [id, { displayName: id }]))
-    const schemas = new Map(ids.map((pack) => [pack, { type: pack, displayName: pack, pack, body: [] }]))
+    const schemas = new Map<string, NodeSchema>(ids.map((pack) => [pack, {
+      type: pack, displayName: pack, pack, category: 'tools', source: 'v3', isOutputNode: false, body: [],
+    }]))
     backend.registry.set({ ...backend.registry.get()!, packs, schemas })
     const [tick, setTick] = createSignal(0)
     const root = document.createElement('div')
