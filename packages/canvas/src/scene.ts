@@ -42,6 +42,7 @@ import {
   matchBypassInput,
   netSinkKey,
   netViewPositions,
+  normalizedComboOptions,
   occurrenceDynamicView,
   outerConstructAddress,
   portAddressKey,
@@ -2489,6 +2490,11 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const verticalPad = input.tokens.padX * 2
     const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
     const stripHeight = stripRow?.height ?? 0
+    const stripWidth = stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
+      ? input.measure(stripRow.label, 'label') + canvasPaintTokens.widget.labelWidthPadding
+        + Math.max(...normalizedComboOptions(stripRow.spec).map((choice) => input.measure(choice.label, 'value')))
+        + canvasPaintTokens.widget.valueWidthPadding + input.tokens.rowGeometry.stepperZone
+      : node.layout.minWidth - stripRow.inset * 2
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
     const origin = {
       x: Math.max(view?.origin?.x ?? 0, edgePad - left),
@@ -2496,7 +2502,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     }
     const offsetX = node.x + origin.x
     const offsetY = node.y + origin.y
-    const minWidth = Math.max(node.layout.minWidth, origin.x + right + edgePad)
+    const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0), origin.x + right + edgePad)
     const minHeight = origin.y + bottom + verticalPad
     const width = Math.max(minWidth, view?.width ?? 0)
     const height = Math.max(minHeight, view?.height ?? 0)
@@ -2548,7 +2554,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       }]
     })
     if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: node.layout.headerHeight,
-      width: node.layout.minWidth - stripRow.inset * 2 }, ...layout.rows]
+      width: stripWidth }, ...layout.rows]
     delete layout.preview
     delete layout.textOutput
     delete layout.minimized
