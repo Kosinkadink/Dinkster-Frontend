@@ -9,7 +9,7 @@ import { useAppMessage } from '../locale.js'
 import { failureMessage } from '../request-failure.js'
 import { ProductActionFooter, ProductField } from '../ProductForm.js'
 import { ProductButton, ProductTextArea, ProductTextInput } from '../ProductControls.js'
-import { withMaterializeFrames, type WidgetEditorImplementationProps } from '../WidgetEditorController.js'
+import { withMaterializeFrames, type WidgetEditorImplementationProps, type WidgetEditorProps, type WidgetEditorState } from '../WidgetEditorController.js'
 
 interface RemoteSource {
   readonly client: ReturnType<WidgetEditorImplementationProps['editor']['app']['backendForTab']>['scopedClient']
@@ -94,7 +94,23 @@ export function createRemoteCombo(props: WidgetEditorImplementationProps, multi 
 }
 
 export const createComboImplementation = (multi: boolean): Component<WidgetEditorImplementationProps> => (props) => {
-  const ed = props.editor.ed
+  const message = useAppMessage()
+  return <ComboPicker {...props} state={props.editor.ed} multi={multi}
+    bindClickAway={props.editor.bindClickAway}
+    engineOffReason={() => props.editor.app.engineOffReason(props.editor.ed.tab, message)}
+    createRemote={(generation) => createRemoteCombo(props, multi, generation)} />
+}
+
+/** Choice editing owns its draft without requiring a canvas tab. */
+export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor'> & {
+  readonly state: Pick<WidgetEditorState, 'graphId' | 'target' | 'label' | 'spec' | 'initial'>
+  readonly multi: boolean
+  readonly createRemote: (draftGeneration: () => number) => ReturnType<typeof createRemoteCombo>
+  readonly bindClickAway?: WidgetEditorProps['bindClickAway']
+  readonly engineOffReason: () => string | undefined
+}) {
+  const ed = props.state
+  const multi = props.multi
   const spec = ed.spec!
   const message = useAppMessage()
   const [query, setQuery] = createSignal('')
@@ -105,13 +121,13 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
   const mutateValues = (update: (current: string[]) => string[]) => { draftGeneration += 1; setValues(update) }
   let highlightSource: ComboHighlightSource = 'programmatic'
   let root: HTMLDivElement | undefined
-  onCleanup(() => props.editor.bindClickAway?.(undefined))
-  const { remote, availableOptions, load } = createRemoteCombo(props, multi, () => draftGeneration)
+  onCleanup(() => props.bindClickAway?.(undefined))
+  const { remote, availableOptions, load } = props.createRemote(() => draftGeneration)
   const remoteStatus = (): string | undefined => {
     const state = remote()
     if (state && 'refreshing' in state && state.refreshing) return message('choiceList.refreshing')
     if (state?.state === 'loading' || state?.state === 'unavailable') {
-      const reason = props.editor.app.engineOffReason(ed.tab, message)
+      const reason = props.engineOffReason()
       if (reason !== undefined) return reason
     }
     switch (remote()?.state) {
@@ -165,7 +181,7 @@ export const createComboImplementation = (multi: boolean): Component<WidgetEdito
     } else if (event.key === 'Backspace' && query() === '' && folder().length > 0) { event.preventDefault(); openFolder(folder().slice(0, -1)) }
   }
   const clickAway = () => multi ? props.commitValue(values()) : props.close()
-  props.editor.bindClickAway?.(clickAway)
+  props.bindClickAway?.(clickAway)
   const label = (value: string) => availableOptions().find((option) => option.value === value)?.label ?? value
   const oov = (value: string): 'error' | 'warning' | undefined => availableOptions().some((option) => option.value === value) ? undefined : spec.remote ? 'warning' : 'error'
   const editable = !multi && spec.remote === undefined && spec.editableOptions === true && ed.target.kind === 'input' && ed.target.optionsTarget !== undefined
