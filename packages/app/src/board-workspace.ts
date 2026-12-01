@@ -685,13 +685,24 @@ export class BoardWorkspace {
   }
 
   private mediaItems(entry: BoardEntry, assets: readonly BoardAsset[], point: { readonly x: number; readonly y: number }): readonly BoardItemInput[] {
+    let x = point.x
+    let y = point.y
+    let rowHeight = 0
     const items = assets.map((asset, index): BoardItemInput => {
       const kind = boardMediaKindOf(asset.mediaType)
       if (!kind) throw new Error(`Unsupported Board media: ${asset.name}`)
       const ratio = asset.width && asset.height ? asset.width / asset.height : 280 / 175
       const height = kind === 'sound' ? 80 : Math.max(16, 280 / ratio)
       const width = kind === 'sound' ? 320 : height * ratio
-      return { kind, asset, rect: { x: point.x + index * 24, y: point.y + index * 24, width, height } }
+      if (index > 0 && index % 4 === 0) {
+        x = point.x
+        y += rowHeight + 24
+        rowHeight = 0
+      }
+      const rect = { x, y, width, height }
+      x += width + 24
+      rowHeight = Math.max(rowHeight, height)
+      return { kind, asset, rect }
     })
     const plan = planBoardCommand(entry.session.doc, { command: 'board.item.add', params: { items } })
     if (!plan.ok) throw new Error(plan.diagnostics.map((diagnostic) => diagnostic.message).join('; '))

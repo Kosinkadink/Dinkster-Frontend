@@ -110,10 +110,10 @@ async function installPaletteFixture(page: Page): Promise<void> {
 async function openPalette(page: Page, edge = false): Promise<void> {
   const canvas = page.getByTestId('graph-canvas')
   const box = (await canvas.boundingBox())!
-  const point = edge
-    ? { x: box.x + Math.max(1, box.width - 12), y: box.y + Math.max(1, box.height - 12) }
-    : { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-  await page.mouse.dblclick(point.x, point.y)
+  // Locator actionability waits for closing panels to stop covering the canvas.
+  await canvas.dblclick(edge
+    ? { position: { x: Math.max(1, box.width - 12), y: Math.max(1, box.height - 12) } }
+    : {})
   await expect(page.getByTestId('node-palette')).toBeVisible()
 }
 
@@ -315,6 +315,8 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   await inputFilter.click()
   const takesField = palette.getByRole('textbox', { name: 'Filter input types', exact: true })
   await expect(takesField).toHaveAttribute('placeholder', 'Find a type')
+  // Alignment describes the settled menu, not its arrival scale and offset.
+  await palette.locator('.dinkster-menu-popover').evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
   const takesBox = (await palette.locator('.dinkster-menu-popover').boundingBox())!
   const takesAnchor = (await inputFilter.boundingBox())!
   expect(takesBox.x + takesBox.width).toBeCloseTo(takesAnchor.x + takesAnchor.width, 1)
@@ -422,6 +424,7 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
     await outputFilter.click()
     const filterMenu = palette.locator('.dinkster-menu-popover')
     await expect(filterMenu).toBeVisible()
+    await filterMenu.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
     const paletteBox = (await palette.boundingBox())!
     const filterBox = (await filterMenu.boundingBox())!
     expect(filterBox.x).toBeGreaterThanOrEqual(paletteBox.x)
@@ -747,8 +750,8 @@ test('type menus reveal keyboard choices without scrolling their host and keep a
       const items = menu.getByRole('menuitemcheckbox')
       await expect(filter).toBeFocused()
       await expect(items.first()).toHaveAttribute('data-active', '')
-      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       await expect(menu).toBeVisible()
+      await menu.evaluate((element) => Promise.all(element.getAnimations().map((animation) => animation.finished)))
       await expect(items.first()).toBeInViewport()
       expect(await scroll()).toEqual(before)
       const bounds = (await menu.boundingBox())!
