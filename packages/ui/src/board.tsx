@@ -44,6 +44,7 @@ import {
   clampScale,
   touchNavViewport,
   wheelNavigationViewport,
+  type WheelNavigationMode,
 } from '@dinkster/canvas'
 import {
   ProductButton,
@@ -265,6 +266,7 @@ export function ProductBoardResultBar(props: {
 export interface ProductBoardProps {
   readonly store: BoardSession
   readonly fill?: boolean
+  readonly wheelNavigationMode?: WheelNavigationMode
   readonly pendingRuns?: readonly {
     readonly job: string
     readonly card: string
@@ -959,7 +961,7 @@ export function ProductBoard(props: ProductBoardProps) {
               pageHeight: bounds.height,
               ctrlKey: event.ctrlKey,
             },
-            'pan',
+            props.wheelNavigationMode ?? 'zoom',
           ),
         )
       }}
