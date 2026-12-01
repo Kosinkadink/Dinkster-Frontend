@@ -1494,6 +1494,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-side-fact:has(.dinkster-canvas-color-code) { display: flex; flex-wrap: wrap; column-gap: var(--dinkster-space-12); }
 .dinkster-canvas-side-fact:has(.dinkster-canvas-color-code) > dt, .dinkster-canvas-side-fact:has(.dinkster-canvas-color-code) > dd { flex: none; }
 .dinkster-canvas-side-controls [data-color-link] .dinkster-canvas-side-link { max-width: none; overflow: visible; }
+.dinkster-canvas-field .dinkster-canvas-side-fact > dd > .dinkster-canvas-color-code { border: var(--dinkster-border-width) solid transparent; }
 .dinkster-canvas-side-fact .dinkster-canvas-color-code > span { min-width: 9ch; }
 .dinkster-canvas-field-row:has(.dinkster-canvas-color-square) .dinkster-canvas-field-input { font-family: var(--dinkster-font-mono); }
 .dinkster-canvas-color-line { margin: 0; }
