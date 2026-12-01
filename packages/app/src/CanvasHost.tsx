@@ -3407,7 +3407,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return item?.action !== undefined ? item as MenuActionItem : undefined
     }
     lifecycleSelectNodes = (ids) => controller.setSelection(ids)
-    /** A node's own menu buttons, run like body buttons; an off one says why. */
+    /** A node's own menu buttons share the body button availability rules. */
     const nodeMenuButtonGroups = (tab: Tab, target: MenuTarget, schema: NodeSchema | undefined): ResolvedMenuGroup[] => {
       if (target.kind !== 'node' || schema?.menu === undefined) return []
       const labels = renderer.getScene().nodes.find((node) => node.id === target.nodeId)?.elaborated?.menu
