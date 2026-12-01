@@ -85,7 +85,7 @@ export interface ProductSearchHint {
 export interface ProductSearchChip {
   readonly label: string
   readonly name: string
-  readonly direction: 'takes' | 'gives'
+  readonly direction?: 'takes' | 'gives'
   /** The wire's paint, supplied by the caller from its type palette. */
   readonly color?: string
   readonly shape?: 'circle' | 'diamond'
@@ -562,7 +562,9 @@ export function ProductSearch(props: {
           <For each={props.chips}>
             {(chip) => (
               <span class="dinkster-search-chip" role="group" aria-label={chip.name} data-tooltip-label={chip.name}>
-                <ProductSearchTypeLabel label={chip.label} direction={chip.direction} color={chip.color} shape={chip.shape} />
+                <Show when={chip.direction} fallback={<span>{chip.label}</span>}>
+                  {(direction) => <ProductSearchTypeLabel label={chip.label} direction={direction()} color={chip.color} shape={chip.shape} />}
+                </Show>
                 <button
                   type="button"
                   class="dinkster-search-chip-remove"

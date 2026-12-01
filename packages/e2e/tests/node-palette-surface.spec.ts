@@ -272,8 +272,8 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   expect(shortBounds.height).toBeLessThan(fullBounds.height)
   await capture(page, 'app-low-canvas-one-result')
   await input.fill('')
-  expect(await listbox.ariaSnapshot()).toContain('group "Node categories"')
-  await expect(listbox.locator('[data-key="category:Image"]')).toBeVisible()
+  await expect(listbox.getByRole('group', { name: /^Nodes \d+$/ })).toBeVisible()
+  await expect(listbox.locator('[data-key^="category:"]')).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   await capture(page, '01-after-zero-query-edge-1600x950')
 
@@ -295,9 +295,9 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   await capture(page, '03-after-no-matches-1600x950')
 
   await input.fill('')
-  const imageCategory = listbox.locator('[data-key="category:Image"]')
-  await imageCategory.click()
-  await expect(palette.getByRole('button', { name: 'All categories' })).toBeVisible()
+  await palette.getByRole('button', { name: 'Category', exact: true }).click()
+  await palette.getByRole('menuitemcheckbox', { name: 'Image (29)', exact: true }).click()
+  await expect(palette.getByRole('button', { name: 'Remove category: Image' })).toBeVisible()
   await input.fill('Palette transform')
   const inputFilter = palette.getByRole('button', { name: 'Inputs', exact: true })
   await inputFilter.click()
@@ -310,7 +310,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   await expect(palette).toBeVisible()
   await expect(inputFilter).toBeFocused()
 
-  await palette.getByRole('button', { name: 'All categories' }).click()
+  await palette.getByRole('button', { name: 'Remove category: Image' }).click()
   await input.fill('Palette image')
   await inputFilter.click()
   const takesField = palette.getByRole('textbox', { name: 'Filter input types', exact: true })
