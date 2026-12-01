@@ -138,6 +138,13 @@ test('a saved value missing from the options is kept and marked, never offered a
   await expect(active(page)).toContainText('Portrait')
   await page.keyboard.press('Escape')
   expect(await value(page, 'style')).toBe('style-retired')
+  const closed = page.getByTestId('row-focus')
+  await expect(closed.locator('.dinkster-canvas-side-facts')).toContainText('style-retired')
+  await expect(closed.locator('.dinkster-canvas-side-problem')).toContainText('Not in the current list')
+  await page.mouse.click(style.x, style.y)
+  await options(page).nth(1).click()
+  await expect.poll(() => value(page, 'style')).toBe('style-landscape')
+  await expect(closed.locator('.dinkster-canvas-side-problem')).toHaveCount(0)
 })
 
 test('Escape, Ctrl+Enter and composition never pick the highlight', async ({ page }) => {
