@@ -278,6 +278,7 @@
   "board.presence.follow": "跟随",
   "board.chooseWorkflow": "选择工作流",
   "board.chooseBlueprint": "选择蓝图",
+  "board.addMedia.title": "添加到看板",
   "board.addWorkflow": "添加工作流",
   "board.addBlueprint": "添加蓝图",
   "board.start.message": "从资源面板或电脑将图片、视频或音频拖到看板上。添加到这里的工作流会在看板上运行，结果会出现在它旁边。",
