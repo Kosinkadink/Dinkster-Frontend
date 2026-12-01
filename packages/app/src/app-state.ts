@@ -7319,6 +7319,8 @@ export class AppState {
       }
       if (!tab || this.activeTab() !== tab || !this.boards.entries.get().includes(entry) ||
         entry.session.doc.items[cardId] !== card || activeProjectId() !== project || !this.backends.get().includes(backend)) return false
+      this.setTabEditorKind(tab.id, GRAPH_EDITOR_KIND)
+      tab = this.activeTab()!
       this.boardWorkflowSources.set(tab.store, { source: card.source, baseUrl: entry.baseUrl })
       this.refreshBoardWorkflowPresence()
       if (location?.documentId === tab.store.doc.lineage && peer?.view) {

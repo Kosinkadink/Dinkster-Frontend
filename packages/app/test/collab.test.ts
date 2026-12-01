@@ -45,7 +45,7 @@ import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
 import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
 import { AppState, type Tab } from '../src/app-state.js'
 import { bindBrowserActor, COLLAB_ACTOR_ID_KEY, COLLAB_SCOPE, stableActorId, type CollabTransport } from '../src/collab.js'
-import { APP_EDITOR_KIND } from '../src/editors.js'
+import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from '../src/editors.js'
 import { flattenInvocation } from '../src/subgraph-lifecycle.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { BoardWorkspace } from '../src/board-workspace.js'
@@ -253,7 +253,7 @@ class FakeCollabServer {
 describe('Board workspace collaboration', () => {
   beforeEach(() => { vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { href: 'http://collab/' } })) })
 
-  it('publishes a saved workflow occurrence to Board peers and follows once without replacing an open tab', async () => {
+  it.each([GRAPH_EDITOR_KIND, APP_EDITOR_KIND])('follows a saved workflow once while preserving its open %s document', async (editorKind) => {
     const server = new FakeCollabServer()
     const a = makeApp(server)
     const b = makeApp(server)
@@ -275,7 +275,8 @@ describe('Board workspace collaboration', () => {
     const shared = await a.boards.share(local.id)
     const joined = await b.boards.join(shared.shared!.descriptor.sessionId)
     const alice = activeTab(a)
-    const bob = activeTab(b)
+    b.setTabEditorKind(activeTab(b).id, editorKind)
+    let bob = activeTab(b)
     alice.graphStack.set(['g0', 'g1'])
     alice.instancePath.set(['n0'])
     const before = joined.session.doc
@@ -288,9 +289,14 @@ describe('Board workspace collaboration', () => {
     b.activeTabId.set(`page:board:${joined.id}`)
     const tabs = b.tabs.get()
     const document = bob.store.doc
+    const store = bob.store
     expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(true)
-    expect(b.activeTab()).toBe(bob)
-    expect(b.tabs.get()).toBe(tabs)
+    expect(b.activeTab()?.id).toBe(bob.id)
+    expect(b.activeTab()?.editorKind).toBe(GRAPH_EDITOR_KIND)
+    expect(b.activeTab()?.store).toBe(store)
+    expect(b.tabs.get().map((tab) => tab.id)).toEqual(tabs.map((tab) => tab.id))
+    bob = activeTab(b)
+    const graphTabs = b.tabs.get()
     expect(bob.store.doc).toBe(document)
     expect(b.boardWorkflowJump.get()).toEqual({ tab: bob, view: {
       graphStack: ['g0', 'g1'], instancePath: ['n0'], view: { x: -173, y: 91, width: 820, height: 410 },
@@ -320,7 +326,7 @@ describe('Board workspace collaboration', () => {
     })
     expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(false)
     expect(b.boardWorkflowJump.get()).toBeUndefined()
-    expect(b.tabs.get()).toBe(tabs)
+    expect(b.tabs.get()).toBe(graphTabs)
     expect(bob.store.doc).toBe(document)
   })
 

@@ -1439,6 +1439,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const selectionScopesChanged = useSignal(props.app.selectionScopesChanged)
   const comparisonCompilesChanged = useSignal(props.app.comparisonCompilesChanged)
   const collabTabs = useSignal(props.app.collabTabs)
+  const boardWorkflowJump = useSignal(props.app.boardWorkflowJump)
   const modalPanel = useSignal(props.app.modalPanel)
   const diagnosticFocus = useSignal(props.app.diagnosticFocus)
   const boundaryFocus = useSignal(props.app.boundaryFocus)
@@ -6810,6 +6811,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
       } else renderer.setViewport(plan.viewport)
     }
+
+    createEffect(() => {
+      const request = boardWorkflowJump()
+      const tab = activeTab()
+      canvasClientRect()
+      if (!request || request.tab !== tab || !hostFocused() || canvasEl.clientWidth <= 0 || canvasEl.clientHeight <= 0) return
+      untrack(() => {
+        const plan = bookmarkJumpPlan(tab.store.doc,
+          { graphStack: tab.graphStack.get(), instancePath: viewInstancePath(tab) }, request.view,
+          { width: canvasEl.clientWidth, height: canvasEl.clientHeight })
+        props.app.boardWorkflowJump.set(undefined)
+        if (plan) jumpToBookmark(tab, request.view, plan, 'instant')
+      })
+    })
 
     // -- keyboard: undo/redo/delete/bookmarks/clipboard -------------------------
 
