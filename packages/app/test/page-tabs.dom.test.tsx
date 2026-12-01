@@ -571,15 +571,19 @@ describe('app page tabs', () => {
       const select = (id: string) => root.querySelector(`[data-board-item="${id}"]`)!
         .dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
       select('original-result')
-      await vi.waitFor(() => expect([...root.querySelectorAll('button')].find((button) => button.textContent === 'Open workflow')).toBeDefined())
-      const open = [...root.querySelectorAll('button')].find((button) => button.textContent === 'Open workflow')!
+      await vi.waitFor(() => expect(root.querySelector('[aria-label="Result actions"]')).not.toBeNull())
+      root.querySelector<HTMLButtonElement>('[aria-label="Result actions"]')!.click()
+      const open = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+        .find((item) => item.textContent?.trim() === 'Open workflow')!
+      expect(open).toBeDefined()
       open.click()
       await vi.waitFor(() => expect(app.activeTab()?.execution).toEqual(original))
       expect(app.activeTab()?.store.doc).toEqual(snapshot)
       expect(app.activeTab()?.store.doc.graphs.g0!.nodes.n0!.values).toEqual({ a: 3, b: 4 })
       select('unavailable-result')
       await Promise.resolve()
-      expect([...root.querySelectorAll('button')].some((button) => button.textContent === 'Open workflow')).toBe(false)
+      root.querySelector<HTMLButtonElement>('[aria-label="Result actions"]')!.click()
+      expect([...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent?.trim() === 'Open workflow')).toBe(false)
       expect(JSON.parse(bytes).graphs.g0.nodes.n0.values).toEqual({ a: 39, b: 47 })
     } finally { dispose(); app.dispose(); root.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
   })

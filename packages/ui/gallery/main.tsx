@@ -127,6 +127,7 @@ import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
 import { BoardContinuationGallery } from './board-continuation.js'
+import { BoardTakesGallery } from './board-takes.js'
 import { BoardPresenceGallery } from './board-presence.js'
 import { BoardLinesGallery } from './board-lines.js'
 import { ResultPicturesGallery } from './result-pictures.js'
@@ -701,6 +702,7 @@ function Gallery() {
             </Match>
             <Match when={route() === '#board-continuation'}>
               <BoardContinuationGallery />
+              <BoardTakesGallery />
             </Match>
             <Match when={route() === '#board-presence'}>
               <BoardPresenceGallery />
