@@ -390,7 +390,19 @@ it('pairs compatible Repeat pins from either menu and ends the pair in one undo 
   if (selected.action?.kind !== 'command') throw new Error('pair command missing')
   expect(store.dispatch(selected.action.invocation).ok).toBe(true)
   expect(store.doc.graphs.root!.nodes.first!.region?.outputRoles?.alternate).toEqual({ kind: 'state', statePort: 'value' })
-  expect(menu('in', 'value')!.checked).toBe(true)
+  const pairedChoices = menu('in', 'value')!.children!
+  expect(pairedChoices.map((item) => [item.label, item.checked])).toEqual([
+    ['next result', false], ['alternate result', true],
+  ])
+  const pairedDocument = store.doc
+  const move = pairedChoices[0]!
+  if (move.action?.kind !== 'command') throw new Error('move pair command missing')
+  expect(store.dispatch(move.action.invocation).ok).toBe(true)
+  expect(store.doc.graphs.root!.nodes.first!.region?.outputRoles).toEqual({
+    alternate: { kind: 'last' }, next: { kind: 'state', statePort: 'value' },
+  })
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(pairedDocument)
   const unpair = menu('out', 'alternate')!
   expect(unpair.checked).toBe(true)
   expect(store.doc.graphs.body).toEqual(document.graphs.body)
@@ -401,13 +413,13 @@ it('pairs compatible Repeat pins from either menu and ends the pair in one undo 
   expect(direct.children).toBeUndefined()
   if (direct.action?.kind !== 'command') throw new Error('direct pair command missing')
   expect(store.dispatch(direct.action.invocation).ok).toBe(true)
-  const end = menu('in', 'value')!
+  const end = menu('in', 'value')!.children!.find((item) => item.checked)!
   if (end.action?.kind !== 'command') throw new Error('unpair command missing')
   expect(store.dispatch(end.action.invocation).ok).toBe(true)
   expect(store.doc.graphs.root!.nodes.first!.region?.statePorts).toBeUndefined()
   expect(store.doc.graphs.root!.nodes.first!.region?.outputRoles?.next).toEqual({ kind: 'last' })
   expect(store.undo()).toBe(true)
-  expect(menu('in', 'value')!.checked).toBe(true)
+  expect(menu('in', 'value')!.children!.find((item) => item.checked)?.label).toBe('next result')
 })
 
 it('offers hidden Repeat fields only for the clicked occurrence delivery and keeps unpair available', () => {

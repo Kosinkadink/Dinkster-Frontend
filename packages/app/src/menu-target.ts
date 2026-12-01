@@ -242,21 +242,26 @@ export function carriedPairMenuGroup(input: {
   const action = (inputId: string, outputId: string, carried: boolean) => ({ kind: 'command' as const, invocation: {
     command: 'region.setCarriedPair', params: { graphId: input.graphId, nodeId: input.nodeId, inputId, outputId, carried },
   } })
-  if (existing?.[1].kind === 'state') return { group: '41-repeat-carry', items: [{
+  const unpair = existing?.[1].kind === 'state' ? {
     id: 'core.repeat.carry', label: 'Carry to next round', checked: true, disabled: input.disabled,
     action: action(existing[1].statePort, existing[0], false),
-  }] }
+  } : undefined
   const target = (input.side === 'in' ? inputs : outputs).find((pin) => pin.id === input.port)
-  if (target === undefined) return undefined
+  if (target === undefined) return unpair === undefined ? undefined : { group: '41-repeat-carry', items: [unpair] }
+  const partner = existing?.[1].kind === 'state' ? input.side === 'in' ? existing[0] : existing[1].statePort : undefined
   const candidates = (input.side === 'in' ? outputs : inputs).filter((pin) => {
+    if (pin.id === partner) return true
     const from = input.side === 'in' ? pin.type : target.type
     const to = input.side === 'in' ? target.type : pin.type
     return (input.scene.typeAcceptance === undefined ? undefined : catalogTypesCompatible(from, to, input.scene.typeAcceptance))
       ?? typesCompatible(from, to)
   }).map((pin): MenuItem => ({
     id: `core.repeat.carry.${pin.id}`, label: pin.displayName ?? pin.id, disabled: input.disabled,
-    action: action(input.side === 'in' ? input.port : pin.id, input.side === 'out' ? input.port : pin.id, true),
+    checked: pin.id === partner,
+    action: action(input.side === 'in' ? input.port : pin.id, input.side === 'out' ? input.port : pin.id, pin.id !== partner),
   }))
+  if (unpair !== undefined && (candidates.length <= 1 || !candidates.some((pin) => pin.checked)))
+    return { group: '41-repeat-carry', items: [unpair] }
   if (candidates.length === 0) return undefined
   return { group: '41-repeat-carry', items: [{ id: 'core.repeat.carry', label: 'Carry to next round', disabled: input.disabled,
     ...(candidates.length === 1 ? { action: candidates[0]!.action! } : { children: candidates }),
