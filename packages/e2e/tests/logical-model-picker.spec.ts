@@ -139,7 +139,7 @@ test('groups model versions and stages exact assets before applying', async ({ p
   const selection = modelEditor.getByTestId('asset-selection-summary')
   await expect(selection).toContainText('alpha.safetensors')
   await selection.getByTestId('logical-model-variant-details').locator('summary').click()
-  const providers = selection.getByText('Folder', { exact: true }).locator('..')
+  const providers = selection.getByText('Model folder', { exact: true }).locator('..')
   await expect(providers).toContainText('left')
   await expect(providers).toContainText('right')
   await page.screenshot({ path: test.info().outputPath('model-source-offline.png') })
