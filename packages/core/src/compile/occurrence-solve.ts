@@ -1,5 +1,5 @@
 import type { GraphDef, WorkflowDocument } from '../format/document.js'
-import { asNodeId, isPortEndpoint, type LinkId, type NodeId } from '../ids.js'
+import { asNodeId, isPortEndpoint, type LinkEndpoint, type LinkId, type NodeId, type PortRef } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
@@ -41,27 +41,44 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
     readonly variableSources: ReadonlyMap<NodeId, symbol>
   }
   const cache = new Map<string, ProjectionSolve>()
-  const constraintsOf = (
-    effective: EffectiveOccurrenceTopology | undefined,
-    targetGraphId: string,
-  ): readonly ProjectedTypeConstraint[] => (effective?.projectedParentLinks ?? []).flatMap((link) => {
-    if (link.to.graphId !== targetGraphId) return []
-    const solved = solveProjectionGraph(link.from.graphId, link.from.instancePath)
-    if (solved === undefined) return []
-    return traceEndpointAll(solved.graph, link.from.endpoint, buildRerouteIndex(solved.graph)).flatMap((trace) => {
-      if (trace.kind !== 'output') return []
-      const type = solved.result.portTypeOf(trace.ref.node, 'output', trace.ref.port)
-      if (type === undefined) return []
-      const projected = projectTypeThroughRegionInputs(document, link, type)
-      types.set(link.identity, projected)
-      return !isPortEndpoint(link.to.endpoint) ? [] : [{
-        type: projected,
-        to: link.to.endpoint,
-        label: `projected ${JSON.stringify(link.identity)}`,
-        variableSource: solved.variableSources.get(trace.ref.node)!,
-      }]
+  const constraintsOf = (effective: EffectiveOccurrenceTopology | undefined, targetGraphId: string): readonly ProjectedTypeConstraint[] => {
+    const successors = new Map<string, LinkEndpoint[]>()
+    for (const wire of effective?.links ?? []) {
+      if (!('reroute' in wire.from.endpoint)) continue
+      const ends = successors.get(wire.from.endpoint.reroute) ?? []
+      ends.push(wire.to.endpoint)
+      successors.set(wire.from.endpoint.reroute, ends)
+    }
+    return (effective?.projectedParentLinks ?? []).flatMap((link) => {
+      if (link.to.graphId !== targetGraphId) return []
+      const solved = solveProjectionGraph(link.from.graphId, link.from.instancePath)
+      if (solved === undefined) return []
+      const targets: PortRef[] = []
+      const pending = [link.to.endpoint]
+      const visited = new Set<string>()
+      for (let index = 0; index < pending.length; index++) {
+        const end = pending[index]!
+        if (isPortEndpoint(end)) targets.push(end)
+        else if ('reroute' in end && !visited.has(end.reroute)) {
+          visited.add(end.reroute)
+          pending.push(...(successors.get(end.reroute) ?? []))
+        }
+      }
+      return traceEndpointAll(solved.graph, link.from.endpoint, buildRerouteIndex(solved.graph)).flatMap((trace) => {
+        if (trace.kind !== 'output') return []
+        const type = solved.result.portTypeOf(trace.ref.node, 'output', trace.ref.port)
+        if (type === undefined) return []
+        const projected = projectTypeThroughRegionInputs(document, link, type)
+        types.set(link.identity, projected)
+        return targets.map((to) => ({
+          type: projected,
+          to,
+          label: `projected ${JSON.stringify(link.identity)}`,
+          variableSource: solved.variableSources.get(trace.ref.node)!,
+        }))
+      })
     })
-  })
+  }
   const solveProjectionGraph = (sourceGraphId: string, instancePath: readonly NodeId[]): ProjectionSolve | undefined => {
     const key = JSON.stringify([sourceGraphId, instancePath])
     const cached = cache.get(key)
@@ -90,8 +107,14 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
       nets: effective === undefined ? graph.nets : {},
     }
     const baseConnectivity = buildGraphConnectivity(solveGraph)
+    const projectedInputs = constraintsOf(effective, graph.id)
     const projectedInputKeys = new Map<string, Set<string>>()
     const projectedOutputKeys = new Map<string, Set<string>>()
+    for (const constraint of projectedInputs) {
+      const keys = projectedInputKeys.get(constraint.to.node) ?? new Set<string>()
+      keys.add(constraint.to.port)
+      projectedInputKeys.set(constraint.to.node, keys)
+    }
     for (const link of effective?.projectedParentLinks ?? []) {
       if (link.from.graphId === graph.id && isPortEndpoint(link.from.endpoint)) {
         const keys = projectedOutputKeys.get(link.from.endpoint.node) ?? new Set<string>()
@@ -116,7 +139,7 @@ function occurrenceTypeSolver(document: WorkflowDocument, resolve: SchemaResolve
     const result = solveGraphTypes(solveGraph, resolve, {
       resolveNode: (node) => resolveDocumentNode(sourceGraphId, node),
       connectivityOf,
-      projectedInputs: constraintsOf(effective, graph.id),
+      projectedInputs,
     })
     const variableSources = new Map(Object.keys(solveGraph.nodes).map((nodeId) => [asNodeId(nodeId), Symbol(nodeId)]))
     const solved = { graph: solveGraph, result, variableSources }

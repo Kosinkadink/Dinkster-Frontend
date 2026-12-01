@@ -222,11 +222,7 @@ export function replacementSlotMappings(
   for (const [key, topology] of Object.entries(topologies)) {
     if (topology.bodyGraph !== graph.id) continue
     const effective = effectiveOccurrenceTopology(document, documentResolver(document, resolve), topology.owner)
-    if (
-      effective === undefined ||
-      effective.projectedParentLinks.some((link) => link.to.graphId === graph.id && !isPortEndpoint(link.to.endpoint))
-    )
-      occurrenceSolvingStable = false
+    if (effective === undefined) occurrenceSolvingStable = false
     if (effective !== undefined) {
       projectedOutputs ||= effective.projectedParentLinks.some((link) => link.to.graphId !== graph.id)
       const view = occurrenceDynamicView(document, resolve, [...topology.owner.instancePath, topology.owner.node])
@@ -249,10 +245,10 @@ export function replacementSlotMappings(
       occurrenceOwners.set(occurrenceGraphs[occurrenceGraphs.length - 1]!, topology.owner)
       const projection = projectedParentTypes(document, resolve, effective, graph.id)
       occurrenceInputs.set(occurrenceGraphs[occurrenceGraphs.length - 1]!, projection.constraints)
+      occurrenceInputTargets.push(...projection.constraints.map((constraint) => constraint.to))
       for (const link of effective.projectedParentLinks) {
-        if (link.to.graphId !== graph.id || !isPortEndpoint(link.to.endpoint)) continue
-        const target = link.to.endpoint
-        occurrenceInputTargets.push(target)
+        if (link.to.graphId !== graph.id) continue
+        if (isPortEndpoint(link.to.endpoint)) occurrenceInputTargets.push(link.to.endpoint)
         if (!projection.types.has(link.identity)) occurrenceSolvingStable = false
       }
     }

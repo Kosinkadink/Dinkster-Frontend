@@ -1009,51 +1009,92 @@ describe('replace a node or selection', () => {
     },
   )
 
-  it('refuses projected parent reroutes until their constraints can be preserved', () => {
-    const variable = { kind: 'variable', templateId: 'T' } as const
-    const old = schema('old', [{ ...input('in', 'IMAGE'), type: { kind: 'wildcard' } }, output('out', 'IMAGE')])
-    const target = schema('target', [
-      { ...input('in', 'IMAGE'), type: variable },
-      { ...output('out', 'IMAGE'), type: variable },
-    ])
-    const source = schema('source', [output('value', 'MASK')])
-    const sink = schema('sink', [input('value', 'IMAGE')])
-    const test = fixture(
-      [old, target, source, sink],
-      { old: 'old', sink: 'sink' },
-      [{ id: 'incoming', from: { reroute: 'r' }, to: { node: 'old', port: 'in' } }, link('outgoing', 'old', 'out', 'sink', 'value')],
-      {
-        reroutes: { r: { id: 'r' } },
-        boundary: { body: [{ kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'old', port: 'in', viaReroute: 'r' } }] },
-      },
-      {
-        root: 'parent',
-        graphs: {
-          parent: {
-            id: 'parent',
-            name: 'Parent',
-            nextOrdinal: 0,
-            nodes: { instance: { id: 'instance', type: '#g0', values: {} }, source: { id: 'source', type: 'source', values: {} } },
-            links: { incoming: link('incoming', 'source', 'value', 'instance', 'incoming') },
-            nets: {},
-            reroutes: {},
-          },
+  it.each([false, true].flatMap((conflict) => [false, true].map((suppressed) => ({ conflict, suppressed }))))(
+    'preserves projected parent reroutes, conflict=$conflict suppressed=$suppressed',
+    ({ conflict, suppressed }) => {
+      const variable = { kind: 'variable', templateId: 'T' } as const
+      const old = schema('old', [{ ...input('in', 'IMAGE'), type: { kind: 'wildcard' } }, output('out', 'IMAGE')])
+      const target = schema('target', [
+        { ...input('in', 'IMAGE'), type: variable },
+        { ...output('out', 'IMAGE'), type: variable },
+      ])
+      const source = schema('source', [output('value', conflict ? 'MASK' : 'IMAGE')])
+      const sink = schema('sink', [input('value', 'IMAGE')])
+      const keeper = schema('keeper', [
+        { ...input('in', 'IMAGE'), type: variable },
+        {
+          kind: 'choice',
+          id: 'mode',
+          required: true,
+          shared: [],
+          leader: '"wired" if linked(in) else "plain"',
+          options: [
+            { key: 'wired', rows: [output('active', 'IMAGE')] },
+            { key: 'plain', rows: [output('idle', 'MASK')] },
+          ],
         },
-      },
-      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
-    )
-    const selection = new Set(['old'])
-    const plan = replacementSlotMappings(
-      test.scene(test.document),
-      selection,
-      target,
-      test.document.graphs.g0!,
-      (type) => [old, target, source, sink].find((item) => item.type === type),
-      test.document,
-    )
-    expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
-    expect(test.store.doc).toEqual(test.document)
-  })
+      ])
+      const test = fixture(
+        [old, target, source, sink, keeper],
+        { old: 'old', sink: 'sink', keeper: 'keeper' },
+        [
+          { id: 'incoming', from: { reroute: 'r' }, to: { node: 'old', port: 'in' } },
+          { id: 'chain', from: { reroute: 'r' }, to: { reroute: 'r2' } },
+          { id: 'fanout', from: { reroute: 'r2' }, to: { node: 'keeper', port: 'in' } },
+          link('outgoing', 'old', 'out', 'sink', 'value'),
+        ],
+        {
+          reroutes: { r: { id: 'r' }, r2: { id: 'r2' } },
+          boundary: { body: [{ kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'old', port: 'in', viaReroute: 'r' } }] },
+        },
+        {
+          root: 'parent',
+          graphs: {
+            parent: {
+              id: 'parent',
+              name: 'Parent',
+              nextOrdinal: 0,
+              nodes: { instance: { id: 'instance', type: '#g0', values: {} }, source: { id: 'source', type: 'source', values: {} } },
+              links: { incoming: link('incoming', 'source', 'value', 'instance', 'incoming') },
+              nets: {},
+              reroutes: {},
+            },
+          },
+          ...(suppressed
+            ? {
+                occurrenceTopologies: {
+                  instance: {
+                    owner: { instancePath: [], node: 'instance' },
+                    bodyGraph: 'g0',
+                    nextOrdinal: 0,
+                    links: {},
+                    suppressedDeliveries: [{ kind: 'link', linkId: 'fanout' }],
+                  },
+                },
+              }
+            : {}),
+        },
+        { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+      )
+      const plan = test.replace(['old'], target)
+      expect(plan.losses.map((wire) => wire.id)).toEqual(conflict ? ['outgoing'] : [])
+      expect(plan.rowLosses).toEqual([])
+      expect(test.store.doc.graphs.g0!.links.incoming!.to).toEqual({ node: 'n100', port: 'in' })
+      expect(test.store.doc.graphs.g0!.links.outgoing).toEqual(conflict ? undefined : link('outgoing', 'n100', 'out', 'sink', 'value'))
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+      const resolve = (type: string) => [old, target, source, sink, keeper].find((item) => item.type === type)
+      const solved = solveOccurrenceTypes(test.store.doc, resolve, 'g0', ['instance' as never])!
+      expect(solved.portTypeOf('n100' as never, 'input', 'in')).toEqual({ kind: 'concrete', name: conflict ? 'MASK' : 'IMAGE' })
+      if (!suppressed) {
+        expect(solved.portTypeOf('keeper' as never, 'input', 'in')).toEqual({ kind: 'concrete', name: conflict ? 'MASK' : 'IMAGE' })
+        expect(solved.portTypeOf('keeper' as never, 'output', 'mode.active')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+      }
+      expect([...solved.linkVerdicts.values()]).not.toContain('mismatch')
+      test.undo()
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+      expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
+    },
+  )
 
   it.each([false, true])('refuses unsupported parent widget-tap deliveries without removing their row, wildcard=%s', (wildcard) => {
     const old = schema('old', [{ ...input('in', 'BOOLEAN'), ...(wildcard ? { type: { kind: 'wildcard' as const } } : {}) }])
