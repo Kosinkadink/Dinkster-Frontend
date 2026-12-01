@@ -633,9 +633,14 @@ export function ProductBoard(props: ProductBoardProps) {
   })
   const gridId = createUniqueId()
   const gridSpacing = () => {
-    let spacing = 40
+    let spacing = 48
     while (spacing * camera().scale < 20) spacing *= 2
     return spacing * camera().scale
+  }
+  const gridMark = () => {
+    const middle = gridSpacing() / 2
+    const radius = Math.max(3, 4 * camera().scale)
+    return `M ${middle - radius} ${middle} H ${middle + radius} M ${middle} ${middle - radius} V ${middle + radius}`
   }
   const [preview, setPreview] = createSignal<{
     id: string
@@ -1065,7 +1070,7 @@ export function ProductBoard(props: ProductBoardProps) {
             width={gridSpacing()}
             height={gridSpacing()}
           >
-            <path d={`M ${gridSpacing()} 0 H 0 V ${gridSpacing()}`} />
+            <path d={gridMark()} />
           </pattern>
         </defs>
         <rect width="100%" height="100%" fill={`url(#${gridId})`} />
