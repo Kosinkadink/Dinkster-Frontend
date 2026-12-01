@@ -204,7 +204,8 @@ export function replacementSlotMappings(
   const occurrenceOwners = new Map<GraphDef, OccurrenceRef>()
   const occurrenceInputs = new Map<GraphDef, ReturnType<typeof projectedParentTypes>['constraints']>()
   const occurrenceInputTargets: PortRef[] = []
-  const occurrenceOutputs = new Map<GraphDef, readonly { readonly from: PortRef; readonly consumer: string }[]>()
+  const occurrenceOutputs = new Map<GraphDef, readonly { readonly from: PortRef; readonly to: PortRef; readonly id: string }[]>()
+  const callerContexts = new Map<GraphDef, Pick<GraphDef, 'nodes' | 'links' | 'nets'>>()
   const consumerSchemas = new Map<string, NodeSchema>()
   const fixedConsumerType = (type: TypeExpr): boolean => {
     if (type.kind === 'concrete' || type.kind === 'union' || type.kind === 'wildcard') return true
@@ -252,7 +253,10 @@ export function replacementSlotMappings(
       })
       const source = occurrenceGraphs[occurrenceGraphs.length - 1]!
       occurrenceOwners.set(source, topology.owner)
-      const outputs: { from: PortRef; consumer: string }[] = []
+      const outputs: { from: PortRef; to: PortRef; id: string }[] = []
+      const callerNodes: Record<string, GraphDef['nodes'][string]> = {}
+      const callerLinks: Record<string, GraphDef['links'][string]> = {}
+      const callerNets: Record<string, GraphDef['nets'][string]> = {}
       for (const link of effective.projectedParentLinks) {
         if (link.from.graphId !== graph.id || link.to.graphId === graph.id) continue
         const caller = document.graphs[link.to.graphId]
@@ -268,6 +272,87 @@ export function replacementSlotMappings(
                 values: view.values.get(node.id) ?? node.values,
                 dynamic: view.dynamic.get(node.id) ?? node.dynamic ?? {},
               }).items.find((item): item is ElaboratedInput => item.kind === 'input' && item.address.port === to.port)
+        // Import ordinary root callers together: splitting a consumer per pin
+        // would separate its shared variables and discard surviving constraints.
+        if (
+          caller?.id === document.root &&
+          topology.owner.instancePath.length === 0 &&
+          caller.nodes[topology.owner.node]?.region === undefined &&
+          to !== undefined &&
+          isPortEndpoint(link.from.endpoint)
+        ) {
+          const members = new Set([to.node])
+          const pending = [to.node]
+          for (let index = 0; index < pending.length; index++) {
+            const connect = (a: LinkEndpoint, b: LinkEndpoint) => {
+              if (!('node' in a) || !('node' in b)) return
+              if (a.node !== pending[index] || b.node === topology.owner.node || members.has(b.node)) return
+              members.add(b.node)
+              pending.push(b.node)
+            }
+            for (const wire of Object.values(caller.links)) {
+              connect(wire.from, wire.to)
+              connect(wire.to, wire.from)
+            }
+            for (const net of Object.values(caller.nets))
+              for (const sink of net.sinks) {
+                connect(net.source, sink)
+                connect(sink, net.source)
+              }
+          }
+          const supported =
+            [...members].every((id) => {
+              const item = resolve(caller.nodes[id]!.type)
+              return (
+                item !== undefined &&
+                subgraphDefIdOf(caller.nodes[id]!.type) === undefined &&
+                caller.nodes[id]!.region === undefined &&
+                caller.nodes[id]!.mode !== 'bypassed' &&
+                !allRowsOf(item.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice')
+              )
+            }) &&
+            Object.values(caller.links).every((wire) => {
+              const touches = [wire.from, wire.to].some((end) => 'node' in end && members.has(end.node))
+              return (
+                !touches ||
+                (isPortEndpoint(wire.from) &&
+                  isPortEndpoint(wire.to) &&
+                  !(members.has(wire.from.node) && wire.to.node === topology.owner.node))
+              )
+            }) &&
+            Object.values(caller.nets).every(
+              (net) => !members.has(net.source.node) || !net.sinks.some((sink) => sink.node === topology.owner.node),
+            )
+          if (supported) {
+            const idOf = (id: string) => {
+              let mapped = JSON.stringify(['replacement-caller', caller.id, id])
+              while (graph.nodes[mapped] !== undefined || graph.links[mapped] !== undefined) mapped += '-'
+              return mapped
+            }
+            const endpoint = (end: PortRef): PortRef => ({ ...end, node: asNodeId(idOf(end.node)) })
+            for (const id of members) callerNodes[idOf(id)] = { ...caller.nodes[id]!, id: asNodeId(idOf(id)) }
+            for (const wire of Object.values(caller.links)) {
+              if (!isPortEndpoint(wire.from) || !isPortEndpoint(wire.to) || !members.has(wire.from.node) || !members.has(wire.to.node))
+                continue
+              const id = idOf(wire.id)
+              callerLinks[id] = { ...wire, id: id as typeof wire.id, from: endpoint(wire.from), to: endpoint(wire.to) }
+            }
+            for (const net of Object.values(caller.nets)) {
+              if (!members.has(net.source.node)) continue
+              const id = idOf(net.id)
+              callerNets[id] = {
+                ...net,
+                id: id as typeof net.id,
+                source: endpoint(net.source),
+                sinks: net.sinks.filter((sink) => members.has(sink.node)).map(endpoint),
+              }
+            }
+            let id = `replacement-output-${outputs.length}`
+            while (graph.links[id] !== undefined) id += '-'
+            outputs.push({ from: link.from.endpoint, to: endpoint(to), id })
+            continue
+          }
+        }
         if (pin !== undefined && !fixedConsumerType(pin.spec.type)) occurrenceStable = false
         if (
           !isPortEndpoint(link.from.endpoint) ||
@@ -296,9 +381,10 @@ export function replacementSlotMappings(
             { kind: 'input', id: 'value', type: pin.spec.type, optional: false, ...(pin.spec.acceptsList ? { acceptsList: true } : {}) },
           ],
         })
-        outputs.push({ from: link.from.endpoint, consumer: id })
+        outputs.push({ from: link.from.endpoint, to: { node: asNodeId(id), port: asPortId('value') }, id })
       }
       occurrenceOutputs.set(source, outputs)
+      callerContexts.set(source, { nodes: callerNodes, links: callerLinks, nets: callerNets })
       const projection = projectedParentTypes(document, resolve, effective, graph.id)
       occurrenceInputs.set(occurrenceGraphs[occurrenceGraphs.length - 1]!, projection.constraints)
       occurrenceInputTargets.push(...projection.constraints.map((constraint) => constraint.to))
@@ -517,6 +603,13 @@ export function replacementSlotMappings(
     for (const wire of Object.values(source.links)) {
       connect('node' in wire.from ? wire.from.node : `@${wire.from.reroute}`, 'node' in wire.to ? wire.to.node : `@${wire.to.reroute}`)
     }
+    for (const output of occurrenceOutputs.get(source) ?? []) connect(output.from.node, output.to.node)
+    for (const wire of Object.values(callerContexts.get(source)?.links ?? {})) {
+      if (isPortEndpoint(wire.from) && isPortEndpoint(wire.to)) connect(wire.from.node, wire.to.node)
+    }
+    for (const net of Object.values(callerContexts.get(source)?.nets ?? {})) {
+      for (const sink of net.sinks) connect(net.source.node, sink.node)
+    }
   }
   for (const wire of occurrenceWires) {
     if (wire.from.kind === 'boundary' || wire.to.kind === 'boundary') continue
@@ -552,7 +645,8 @@ export function replacementSlotMappings(
           ((row.kind === 'input' || row.kind === 'output') && row.type.kind !== 'wildcard' && canonicalTypeIdOf(row.type) === undefined),
       ),
   )
-  const needsSolving = occurrenceInputTargets.length > 0 || consumerSchemas.size > 0 || typeDependent
+  const needsSolving =
+    occurrenceInputTargets.length > 0 || [...occurrenceOutputs.values()].some((outputs) => outputs.length > 0) || typeDependent
   const trialGraph = (proposed: readonly ReplacementSlotMapping[], trialDynamic = dynamic, source = graph): GraphDef => {
     const nodeId = asNodeId([...selection][0]!)
     const endpoint = (end: PortRef, direction: 'input' | 'output'): PortRef | undefined => {
@@ -565,10 +659,11 @@ export function replacementSlotMappings(
       nodes: {
         ...Object.fromEntries(Object.entries(source.nodes).filter(([id]) => affected.has(id) && !selection.has(id))),
         [nodeId]: { id: nodeId, type: schema.type, values, dynamic: trialDynamic },
+        ...callerContexts.get(source)?.nodes,
         ...Object.fromEntries(
           (occurrenceOutputs.get(source) ?? [])
-            .filter(({ from }) => affected.has(from.node))
-            .map(({ consumer }) => [consumer, { id: asNodeId(consumer), type: consumer, values: {} }]),
+            .filter(({ from, to }) => affected.has(from.node) && consumerSchemas.has(to.node))
+            .map(({ to }) => [to.node, { id: to.node, type: to.node, values: {} }]),
         ),
       },
       links: Object.fromEntries([
@@ -583,26 +678,28 @@ export function replacementSlotMappings(
           const to = isPortEndpoint(wire.to) ? endpoint(wire.to, 'input') : wire.to
           return from === undefined || to === undefined ? [] : [[id, { ...wire, from, to }]]
         }),
-        ...(occurrenceOutputs.get(source) ?? []).flatMap(({ from, consumer }) => {
+        ...Object.entries(callerContexts.get(source)?.links ?? {}),
+        ...(occurrenceOutputs.get(source) ?? []).flatMap(({ from, to, id }) => {
           if (!affected.has(from.node)) return []
           const mapped = endpoint(from, 'output')
-          return mapped === undefined
-            ? []
-            : [[consumer, { id: consumer, from: mapped, to: { node: asNodeId(consumer), port: asPortId('value') } }]]
+          return mapped === undefined ? [] : [[id, { id, from: mapped, to }]]
         }),
       ]),
-      nets: Object.fromEntries(
-        Object.entries(source.nets).flatMap(([id, net]) => {
-          if (!affected.has(net.source.node)) return []
-          const source = endpoint(net.source, 'output')
-          if (source === undefined) return []
-          const sinks = net.sinks.flatMap((sink) => {
-            const to = endpoint(sink, 'input')
-            return to === undefined ? [] : [to]
-          })
-          return [[id, { ...net, source, sinks }]]
-        }),
-      ),
+      nets: {
+        ...callerContexts.get(source)?.nets,
+        ...Object.fromEntries(
+          Object.entries(source.nets).flatMap(([id, net]) => {
+            if (!affected.has(net.source.node)) return []
+            const source = endpoint(net.source, 'output')
+            if (source === undefined) return []
+            const sinks = net.sinks.flatMap((sink) => {
+              const to = endpoint(sink, 'input')
+              return to === undefined ? [] : [to]
+            })
+            return [[id, { ...net, source, sinks }]]
+          }),
+        ),
+      },
     }
   }
   const trialResolve: SchemaResolver = Object.assign(
@@ -694,7 +791,7 @@ export function replacementSlotMappings(
           ...trial,
           nodes: Object.fromEntries(
             Object.entries(trial.nodes).map(([id, node]) => {
-              if (consumerSchemas.has(node.type)) return [id, node]
+              if (consumerSchemas.has(node.type) || callerContexts.get(source)?.nodes[id] !== undefined) return [id, node]
               const actualId = id === replacementId ? addedNode : id
               const actual = prospective.graphs[graph.id]!.nodes[actualId]!
               return [

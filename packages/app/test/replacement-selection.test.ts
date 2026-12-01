@@ -1387,7 +1387,12 @@ describe('replace a node or selection', () => {
     },
   )
 
-  it.each([false, true])('keeps fixed record consumers without separating shared record variables, shared=%s', (shared) => {
+  it.each([
+    { shared: false, consumer: 'ordinary' },
+    { shared: true, consumer: 'ordinary' },
+    { shared: true, consumer: 'subgraph' },
+    { shared: true, consumer: 'region' },
+  ])('keeps record constraints together or refuses unmodeled callers, shared=$shared, consumer=$consumer', ({ shared, consumer }) => {
     const fields = [{ id: 'seed', name: 'seed', type: { kind: 'concrete' as const, name: 'INT' }, optional: false }]
     const old = schema(
       'old',
@@ -1397,13 +1402,16 @@ describe('replace a node or selection', () => {
       'target',
       ['A', 'B'].map((name) => ({ kind: 'output', id: name.toLowerCase(), type: { kind: 'record', name, fields } })),
     )
-    const sink = schema(
-      'sink',
-      ['a', 'b'].map((id) => ({
-        ...input(id, 'IMAGE'),
-        type: { kind: 'record', name: 'Subset', ...(shared ? { templateId: 'R' } : {}), fields },
-      })),
-    )
+    const sink = schema('sink', [
+      ...['a', 'b'].map(
+        (id) =>
+          ({
+            ...input(id, 'IMAGE'),
+            type: { kind: 'record', name: 'Subset', ...(shared ? { templateId: 'R' } : {}), fields },
+          }) as InputSpec,
+      ),
+      output('result', 'IMAGE'),
+    ])
     const test = fixture(
       [old, target, sink],
       { old: 'old' },
@@ -1416,20 +1424,48 @@ describe('replace a node or selection', () => {
             id: 'parent',
             name: 'Caller',
             nextOrdinal: 0,
-            nodes: { instance: { id: 'instance', type: '#g0', values: {} }, sink: { id: 'sink', type: 'sink', values: {} } },
+            nodes: {
+              instance: { id: 'instance', type: '#g0', values: {} },
+              sink: {
+                id: 'sink',
+                type: consumer === 'ordinary' ? 'sink' : '#consumer',
+                values: {},
+                ...(consumer === 'region' ? { region: { kind: 'map', elementPorts: ['a', 'b'] } } : {}),
+              },
+            },
             links: Object.fromEntries(['a', 'b'].map((id) => [id, link(id, 'instance', id, 'sink', id)])),
             nets: {},
             reroutes: {},
+          },
+          consumer: {
+            id: 'consumer',
+            name: 'Consumer',
+            nextOrdinal: 0,
+            nodes: { inner: { id: 'inner', type: 'sink', values: {} } },
+            links: {},
+            nets: {},
+            reroutes: {},
+            boundary: {
+              body: [
+                ...['a', 'b'].map((id) => ({ kind: 'input', id, binds: { kind: 'port', node: 'inner', port: id } })),
+                { kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'result' } },
+              ],
+            },
           },
         },
       },
       { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
     )
-    const resolve = (type: string) => [old, target, sink].find((item) => item.type === type)
+    const resolve = documentResolver(test.document, (type: string) => [old, target, sink].find((item) => item.type === type))
     const selection = new Set(['old'])
     const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
     const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)
-    if (!shared) expect(invocation).toBeDefined()
+    if (consumer !== 'ordinary') expect(invocation).toBeUndefined()
+    else {
+      expect(invocation).toBeDefined()
+      expect(plan.rowLosses).toHaveLength(shared ? 1 : 0)
+      expect(plan.callerLosses).toHaveLength(shared ? 1 : 0)
+    }
     if (invocation !== undefined) {
       expect(test.store.dispatch(invocation).ok).toBe(true)
       const solved = solveGraphTypes(test.store.doc.graphs.parent!, documentResolver(test.store.doc, resolve))
@@ -1438,6 +1474,74 @@ describe('replace a node or selection', () => {
     }
     expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
   })
+
+  it.each(
+    [false, true].flatMap((conflict) => [false, true].flatMap((net) => [false, true].map((sibling) => ({ conflict, net, sibling })))),
+  )(
+    'respects surviving caller wires sharing the consumer variable, conflict=$conflict, net=$net, sibling=$sibling',
+    ({ conflict, net, sibling }) => {
+      const variable = { kind: 'variable' as const, templateId: 'T' }
+      const old = schema('old', [{ ...output('value', 'IMAGE'), type: { kind: 'wildcard' } }])
+      const target = schema('target', [output('value', 'IMAGE')])
+      const consumer = schema('consumer', [
+        { ...input('in', 'IMAGE'), type: variable },
+        { ...(sibling ? input('other', 'IMAGE') : output('out', 'IMAGE')), type: variable },
+      ])
+      const sink = schema('sink', [input('value', conflict ? 'MASK' : 'IMAGE')])
+      const fixed = schema('fixed', [output('value', conflict ? 'MASK' : 'IMAGE')])
+      const outgoing = link('outgoing', 'instance', 'value', 'consumer', 'in')
+      const surviving = sibling
+        ? link('surviving', 'instance', 'fixed', 'consumer', 'other')
+        : link('surviving', 'consumer', 'out', 'sink', 'value')
+      const survivingNet = { id: 'survivingNet', name: 'Surviving', source: surviving.from, sinks: [surviving.to] }
+      const test = fixture(
+        [old, target, consumer, sink, fixed],
+        { old: 'old', ...(sibling ? { fixed: 'fixed' } : {}) },
+        [],
+        {
+          boundary: {
+            body: [
+              { kind: 'output', id: 'value', binds: { kind: 'port', node: 'old', port: 'value' } },
+              ...(sibling ? [{ kind: 'output', id: 'fixed', binds: { kind: 'port', node: 'fixed', port: 'value' } }] : []),
+            ],
+          },
+        },
+        {
+          root: 'parent',
+          graphs: {
+            parent: {
+              id: 'parent',
+              name: 'Caller',
+              nextOrdinal: 0,
+              nodes: {
+                instance: { id: 'instance', type: '#g0', values: {} },
+                consumer: { id: 'consumer', type: 'consumer', values: {} },
+                sink: { id: 'sink', type: 'sink', values: {} },
+              },
+              links: net ? {} : { surviving, outgoing },
+              nets: net ? { survivingNet, delivery: { id: 'delivery', name: 'Result', source: outgoing.from, sinks: [outgoing.to] } } : {},
+              reroutes: {},
+            },
+          },
+        },
+        { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+      )
+      const plan = test.replace(['old'], target)
+      expect(plan.rowLosses).toEqual(conflict ? [{ side: 'outputs', itemId: 'value', label: 'value' }] : [])
+      expect(plan.callerLosses).toHaveLength(conflict ? 1 : 0)
+      expect(test.store.doc.graphs.parent!.links).toEqual(net ? {} : { surviving, ...(!conflict ? { outgoing } : {}) })
+      expect(test.store.doc.graphs.parent!.nets).toEqual(
+        net ? { survivingNet, ...(!conflict ? { delivery: test.document.graphs.parent!.nets.delivery } : {}) } : {},
+      )
+      const solved = solveGraphTypes(
+        test.store.doc.graphs.parent!,
+        documentResolver(test.store.doc, (type) => [old, target, consumer, sink, fixed].find((item) => item.type === type)),
+      )
+      expect([...solved.linkVerdicts.values(), ...solved.netSinkVerdicts.values()]).not.toContain('mismatch')
+      test.undo()
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    },
+  )
 
   it.each(['local', 'definition', 'nested'].flatMap((delivery) => [false, true].map((callerMode) => ({ delivery, callerMode }))))(
     'uses prospective caller values rather than replacement defaults, $delivery, mode=$callerMode',
