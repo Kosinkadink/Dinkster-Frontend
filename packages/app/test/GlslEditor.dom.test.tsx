@@ -118,7 +118,7 @@ describe('GlslEditor', () => {
     const source = mounted.root.querySelector<HTMLTextAreaElement>('[data-testid="glsl-source"]')!
     source.value = next
     source.dispatchEvent(new InputEvent('input', { bubbles: true }))
-    mounted.root.querySelector<HTMLButtonElement>('button.primary')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('button[data-variant="primary"]')!.click()
     await vi.waitFor(() => expect(mounted.tab.store.doc.graphs[mounted.graphId]!.nodes[mounted.nodeId]!.values['fragment_shader']).toBe(next))
     await vi.waitFor(() => expect(mounted.app.glslEditorTarget.get()).toBeUndefined())
     mounted.dispose()
@@ -133,7 +133,7 @@ describe('GlslEditor', () => {
     let settle!: () => void
     const pending = vi.spyOn(mounted.app, 'dispatchTo').mockImplementation((tab, invocation) =>
       new Promise((resolve) => { settle = () => resolve(accepted ? dispatch(tab, invocation) : { ok: false, diagnostics: [] }) }) as never)
-    const apply = mounted.root.querySelector<HTMLButtonElement>('button.primary')!
+    const apply = mounted.root.querySelector<HTMLButtonElement>('button[data-variant="primary"]')!
     apply.click()
     expect(apply.disabled).toBe(true)
     expect(mounted.root.querySelector<HTMLTextAreaElement>('[data-testid="glsl-source"]')!.disabled).toBe(true)
@@ -158,14 +158,14 @@ describe('GlslEditor', () => {
     vi.spyOn(mounted.app, 'dispatchTo').mockImplementation(() => new Promise((resolve) => {
       settle = () => resolve({ ok: true })
     }) as never)
-    mounted.root.querySelector<HTMLButtonElement>('button.primary')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('button[data-variant="primary"]')!.click()
     const replacement = { ...mounted.app.glslEditorTarget.get()! }
     mounted.app.glslEditorTarget.set(replacement)
     settle()
     await Promise.resolve()
     await Promise.resolve()
     expect(mounted.app.glslEditorTarget.get()).toBe(replacement)
-    expect(mounted.root.querySelector<HTMLButtonElement>('button.primary')!.disabled).toBe(false)
+    expect(mounted.root.querySelector<HTMLButtonElement>('button[data-variant="primary"]')!.disabled).toBe(false)
     mounted.dispose()
     mounted.app.dispose()
   })
@@ -181,7 +181,7 @@ describe('GlslEditor', () => {
         value: 'concurrent source',
       },
     })).ok).toBe(true)
-    const apply = mounted.root.querySelector<HTMLButtonElement>('button.primary')!
+    const apply = mounted.root.querySelector<HTMLButtonElement>('button[data-variant="primary"]')!
     await vi.waitFor(() => expect(apply.disabled).toBe(true))
     expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('no longer available')
     expect(mounted.tab.store.doc.graphs[mounted.graphId]!.nodes[mounted.nodeId]!.values['fragment_shader']).toBe('concurrent source')

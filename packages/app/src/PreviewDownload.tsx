@@ -55,7 +55,7 @@ export function PreviewDownload(props: {
     }
   }
   return <>
-    <a class={props.class} data-testid={props.testId} href={props.download.src} download={props.download.name}
+    <a class={`dinkster-button ${props.class}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
       aria-disabled={busy()} onClick={(event) => void save(event)}>{busy() ? 'Downloading...' : props.label}</a>
     <Show when={error()}><span role="alert">{error()}</span></Show>
   </>
