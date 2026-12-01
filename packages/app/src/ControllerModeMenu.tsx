@@ -1,5 +1,5 @@
 import { For, Show } from 'solid-js'
-import { Check } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
 import { CanvasSeedModeIcon } from '@dinkster/ui'
 import type { ControllerMode, Diagnostic } from '@dinkster/core'
 import { ProductButton } from './ProductControls.js'

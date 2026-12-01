@@ -9,7 +9,9 @@ import {
   type Accessor,
   type JSX,
 } from 'solid-js'
-import { ChevronRight, Menu, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Menu from 'lucide-solid/icons/menu'
 import components from '@dinkster/branding/components' with { type: 'json' }
 import symbolUrl from '../../../branding/svg/dinkster-symbol-color.svg?url'
 import wordmarkUrl from '../../../branding/svg/dinkster-wordmark-color-dark.svg?url'
@@ -19,6 +21,8 @@ import shellWordmark from '../../../branding/svg/dinkster-wordmark-color-dark.sv
 import { ProductIcon } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { useFieldFocus } from './field-focus.js'
+import { ProductTooltip } from './tooltip.js'
+import { attachDomTooltips, TooltipController, type DomTooltipTarget } from './tooltip-controller.js'
 
 export function ProductBrandMark() {
   return <img class="dinkster-brand-mark" src={symbolUrl} alt="" />
@@ -361,6 +365,25 @@ export function ProductShell(props: {
 }) {
   useFieldFocus()
   const strings = useProductStrings()
+  let shell!: HTMLDivElement
+  const tooltips = new TooltipController()
+  const [tooltip, setTooltip] = createSignal(tooltips.visible)
+  tooltips.register({
+    id: 'shell.dom',
+    resolve(target, options) {
+      const dom = target as Partial<DomTooltipTarget>
+      return dom.kind === 'dom' && dom.label ? {
+        lines: [dom.label],
+        ...(dom.shortcut ? { shortcut: dom.shortcut } : {}),
+        ...(options.detailed && dom.detail ? { detail: dom.detail } : {}),
+      } : undefined
+    },
+  })
+  onMount(() => {
+    const detach = attachDomTooltips(shell, tooltips)
+    const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible))
+    onCleanup(() => { detach(); unsubscribe(); tooltips.hide() })
+  })
   const [open, setOpen] = createSignal(false)
   const [paintReady, setPaintReady] = createSignal(false)
   onMount(() => {
@@ -415,6 +438,7 @@ export function ProductShell(props: {
   })
   return (
     <div
+      ref={shell}
       class="dinkster-shell"
       data-paint-ready={paintReady()}
       data-navigation={props.navigation.length > 0}
@@ -517,6 +541,7 @@ export function ProductShell(props: {
           {props.children}
         </main>
       </div>
+      <Show when={tooltip()}>{(tip) => <ProductTooltip tip={tip()} label={strings.contextHelp} />}</Show>
     </div>
   )
 }

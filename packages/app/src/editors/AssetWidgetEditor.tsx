@@ -4,7 +4,10 @@ import { ProductMenu, ProductModelList, ProductPanelMessage, ProductTextButton, 
 import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
-import { Check, Ellipsis, RotateCw, X } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import X from 'lucide-solid/icons/x'
 import { AssetBrowserNavigation } from '../asset-browser/AssetBrowserNavigation.js'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
@@ -21,6 +24,7 @@ import { Model3dPosterImage } from '../Model3dPosterImage.js'
 import { PreviewDownload } from '../PreviewDownload.js'
 import { VideoPreview } from '../VideoPreview.js'
 import { AudioRecorder } from '../AudioRecorder.js'
+import { AudioTransport } from '../AudioTransport.js'
 import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
 import { ProductButton, ProductFileInput } from '../ProductControls.js'
 import { ProductSelect } from '../ProductSelect.js'
@@ -55,7 +59,7 @@ interface AssetRef extends JsonObject {
 }
 
 interface AssetPreview {
-  readonly kind: 'image' | 'video' | 'model3d'
+  readonly kind: 'image' | 'video' | 'audio' | 'model3d'
   readonly src: string
   readonly name: string
   readonly mime?: string
@@ -120,6 +124,7 @@ export interface AssetFilePickerProps {
   setDismissBlocked: (blocked: () => boolean) => void
   setRequestClose: (handler: (close: () => void) => void) => void
   commitImportedFile?: boolean | undefined
+  readonly visible?: boolean
 }
 
 export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
@@ -131,6 +136,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   onCleanup(() => { live = false })
   const [assetPreview, setAssetPreview] = createSolidSignal<AssetPreview | undefined>(undefined)
   const [assetPreviewFailed, setAssetPreviewFailed] = createSolidSignal(false)
+  const [assetPreviewReason, setAssetPreviewReason] = createSolidSignal<string>()
   /** Natural pixel size of the previewed media, measured on load; feeds the
    * caption under the preview. */
   const [assetPreviewDims, setAssetPreviewDims] = createSolidSignal<{ readonly width: number; readonly height: number } | undefined>(undefined)
@@ -255,6 +261,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     published: () => void = () => {},
   ): Promise<boolean> => {
     if (!live || !props.current() || activeProjectId() !== project) return false
+    const preview = assetPreview()
+    if (preview?.kind === 'audio') setAssetPreview({ ...preview })
     setAssetSelection(change(assetSelection()))
     setAssetError(undefined)
     published()
@@ -289,6 +297,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (ownedAssetUrl !== undefined && ownedAssetUrl !== ownedUrl) URL.revokeObjectURL(ownedAssetUrl)
     ownedAssetUrl = ownedUrl
     setAssetPreviewFailed(false)
+    setAssetPreviewReason(undefined)
     setAssetPreviewDims(undefined)
     setAssetPreview(preview)
   }
@@ -300,6 +309,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (ownedAssetUrl !== undefined) URL.revokeObjectURL(ownedAssetUrl)
     ownedAssetUrl = undefined
     setAssetPreviewFailed(false)
+    setAssetPreviewReason(undefined)
     setAssetPreviewDims(undefined)
     setAssetPreview(undefined)
   }
@@ -309,6 +319,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       ? 'image'
       : file.type.startsWith('video/')
         ? 'video'
+        : file.type.startsWith('audio/') ? 'audio'
         : model3dMime !== undefined ? 'model3d' : undefined
     if (kind === undefined) return
     assetPreviewRequest += 1
@@ -321,6 +332,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       ? 'image'
       : ref.mediaType.startsWith('video/')
         ? 'video'
+        : ref.mediaType.startsWith('audio/') ? 'audio'
         : isModel3dMime(ref.mediaType) ? 'model3d' : undefined
     if (kind === undefined) {
       clearAssetPreview()
@@ -334,20 +346,23 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }
     const request = ++assetPreviewRequest
     assetPreviewAbort?.abort()
+    if (assetPreview()?.kind === 'audio') setAssetPreview(undefined)
     const abort = new AbortController()
     assetPreviewAbort = abort
     try {
       const blob = await backend.connection.fetchAssetBlob(ref.digest, abort.signal)
-      if (!live || request !== assetPreviewRequest || abort.signal.aborted || blob === undefined ||
+      if (!live || request !== assetPreviewRequest || abort.signal.aborted ||
         props.backend() !== backend || activeProjectId() !== project) return
+      if (blob === undefined) throw new Error(message('audioPreview.unavailable'))
       const url = URL.createObjectURL(new Blob([blob], { type: ref.mediaType }))
       replaceAssetPreview({ kind, src: url, name: ref.name,
         ...(kind === 'model3d' ? { mime: ref.mediaType } : {}),
       }, url)
-    } catch {
+    } catch (error) {
       if (live && request === assetPreviewRequest) {
         clearAssetPreview()
         setAssetPreviewFailed(true)
+        if (kind === 'audio') setAssetPreviewReason(failureMessage(error, error instanceof Error ? error.message : message('assets.picker.previewFailed')))
       }
     }
   }
@@ -990,10 +1005,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               </header>
               <div class="asset-selection-content">
               <Show when={assetPreviewFailed() && !assetPreview()}>
-                <ProductPanelMessage tone="error" message={message('assets.picker.previewFailed')} />
+                <ProductPanelMessage tone="error" message={assetPreviewReason() ?? message('assets.picker.previewFailed')} />
               </Show>
               <Show when={assetPreview()}>
                 {(preview) => (
+                  <Show when={preview().kind === 'audio' ? preview() : undefined} keyed fallback={
                   <Show when={preview().kind !== 'model3d'} fallback={
                     <Model3dPosterImage src={preview().src} name={preview().name} mime={preview().mime} />
                   }>
@@ -1021,6 +1037,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                       onDimensions={setAssetPreviewDims}
                     />
                   </Show>
+                  </Show>
+                  }>
+                    {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} decodeWaveform /></Show>}
                   </Show>
                 )}
               </Show>
@@ -1165,6 +1184,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
           <ProductButton onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
         </Show>
         <AssetFilePicker {...props} state={file() === undefined ? ed : { ...ed, stagedFile: file()! }}
+          visible={browseFiles()}
           commitImportedFile={file() !== undefined}
           setDismissBlocked={bindDismissBlocked}
           setRequestClose={(handler) => { requestClose = handler }}

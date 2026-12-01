@@ -7,7 +7,9 @@ import {
   onMount,
   type JSX,
 } from 'solid-js'
-import { SlidersHorizontal, TriangleAlert, X } from 'lucide-solid'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+import X from 'lucide-solid/icons/x'
 import {
   ProductButton,
   ProductIcon,

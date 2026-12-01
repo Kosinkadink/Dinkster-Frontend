@@ -1,15 +1,13 @@
 import { For, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount, splitProps, untrack, type ComponentProps, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import {
-  Camera,
-  Circle,
-  Play,
-  RotateCcw,
-  Square,
-  Trash2,
-  TriangleAlert,
-  type LucideIcon,
-} from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import Camera from 'lucide-solid/icons/camera'
+import Circle from 'lucide-solid/icons/circle'
+import Play from 'lucide-solid/icons/play'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Square from 'lucide-solid/icons/square'
+import Trash2 from 'lucide-solid/icons/trash-2'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { CanvasClosedRow, CanvasRowField, CanvasSideLink, CanvasSidePart } from './canvas-field.js'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductButton, ProductIcon, ProductIconButton, ProductSpinner } from './controls.js'
@@ -561,7 +559,7 @@ export function CanvasEditorChoiceList(props: Omit<ComponentProps<typeof CanvasR
       document.removeEventListener('focusin', outside)
     })
   })
-  return <Portal><div ref={popup} class="dinkster-canvas-editor-choice-list">
+  return <Portal mount={local.anchor.closest('dialog') ?? document.body}><div ref={popup} class="dinkster-canvas-editor-choice-list">
     <CanvasRowList {...list} rowWidth={position().width} place="right"
       onHeadingSize={setHeadingSize}
       listPlace={position().listPlace} listMaxHeight={position().listMaxHeight} onListSize={setHeight}

@@ -1,6 +1,6 @@
 import { createSignal, For, Show, type JSX } from 'solid-js'
 import type { MenuActionItem, MenuSubmenuItem, PreviewMode, ResolvedMenuGroup } from '@dinkster/core'
-import { createProductMenuPresence, ProductMenu, ProductRunIcon, type ProductMenuItem } from '@dinkster/ui'
+import { createProductMenuPresence, ProductMenu, ProductRunIcon, scrollTabRow, type ProductMenuItem } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import PanelsTopLeft from 'lucide-solid/icons/panels-top-left'
@@ -266,7 +266,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
       {/* Keep close/new buttons outside the tablist without changing visual scroll order. */}
       <div class="visually-hidden" role="tablist" aria-label={props.label ?? message('shell.workflowTabs.openWorkflows')}
         aria-owns={props.tabs.map((tab) => workflowTabDomId(tab.id)).join(' ')} />
-      <div class="workflow-tablist">
+      <div class="workflow-tablist" on:wheel={scrollTabRow}>
         <For each={props.tabs}>{(tab, index) => (<>
           <Show when={props.dropIndex === index()}>
             <div class="tab-drop-slot" aria-hidden="true" />
@@ -348,7 +348,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
                 queued={props.runState?.(tab) === 'queued'}
                 result={props.runState?.(tab) === 'finished' ? 'finished' : props.runState?.(tab) === 'failed' ? 'failed' : undefined}
               />
-              <span class="tab-title" onDblClick={() => startRename(tab)}>{tab.title}</span>
+              <span class="tab-title" data-tooltip-visible-label onDblClick={() => startRename(tab)}>{tab.title}</span>
             </button>
             </Show>
             <span classList={{

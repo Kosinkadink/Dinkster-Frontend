@@ -99,7 +99,7 @@ export function ProductResourceUsage(props: {
       </dl>
       <Show when={props.total > 0}>
         <div class="dinkster-resource-history-heading">
-          <span>{props.historyLabel}</span>
+          <span id={`${clipId}-title`}>{props.historyLabel}</span>
           <Show when={props.limit !== undefined}>
             <span class="dinkster-resource-limit-label">
               {props.limitLabel} {props.format(props.limit!)}
@@ -113,7 +113,6 @@ export function ProductResourceUsage(props: {
             role="img"
             aria-labelledby={`${clipId}-title ${clipId}-description`}
           >
-            <title id={`${clipId}-title`}>{props.historyLabel}</title>
             <desc id={`${clipId}-description`}>
               {samples()
                 .map(

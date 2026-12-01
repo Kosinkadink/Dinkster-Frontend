@@ -8,7 +8,10 @@ import {
   onMount,
   type JSX,
 } from 'solid-js'
-import { Check, ChevronDown, ChevronRight, Folder } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Folder from 'lucide-solid/icons/folder'
 import { ProductFacts } from './account.js'
 import {
   ProductButton,

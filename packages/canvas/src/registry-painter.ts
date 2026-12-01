@@ -9,7 +9,7 @@
  */
 
 import { formatReadOnlyWidgetValue, formatWidgetValue, isNumberWidget, t as translate, type Json, type WidgetRegistry, type WidgetSpec, type WidgetView } from '@dinkster/core'
-import { controllerChipRect, controllerChipTextRight, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
+import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { widgetChromeRect } from './layout.js'
 import { companionWords, defaultWidgetPainter, drawsPassedValueAsEditor, fitSummary, fitSummaryParts, summaryPartsWidth, summaryThumbnailReserve, paintSummaryParts, paintCompanionValue, PARKED_EDITOR_VIEWS, paintStaleValueStrikethrough, paintValueSwatch, type CompanionSummary, type SummaryFit, type WidgetPaintArgs, type WidgetPainter } from './renderer.js'
 import type { DesignTokens } from './tokens.js'
@@ -105,6 +105,7 @@ const RAISED_ROW_ICONS: Readonly<Record<string, NonNullable<ToolboxButton['icon'
   'core.webcam': 'camera',
   'core.load3d': 'box',
   'core.boundingBox': 'crop',
+  'core.painter': 'palette',
   'core.imageCompare': 'columns-2',
   'core.saveTarget': 'folder-output',
   'core.videoEdit': 'film',
@@ -154,6 +155,7 @@ export function subgraphMarkRect(
   tokens: DesignTokens,
   companion: boolean,
   numeric: boolean,
+  stepperZone = tokens.rowGeometry.stepperZone,
 ): { readonly x: number; readonly y: number; readonly size: number } {
   const geometry = tokens.rowGeometry
   const size = paint.subgraphMark.size
@@ -164,17 +166,17 @@ export function subgraphMarkRect(
   }
   const opener = openerIconOf(row, tokens)
   const multiline = row.viewId === 'core.text'
-  const leftControl = multiline ? 0 : opener !== undefined ? paint.opener.iconReserve : numeric ? geometry.stepperZone : 0
+  const leftControl = multiline ? 0 : opener !== undefined ? paint.opener.iconReserve : numeric ? stepperZone : 0
   return {
-    x: readOnlyReserve(row) + leftControl + (numeric && opener === undefined ? geometry.stepperLabelInset : paint.labelInset),
+    x: readOnlyReserve(row) + leftControl + (numeric && opener === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
     y: multiline ? geometry.fieldInsetY + (tokens.multilineText.labelHeight - size) / 2 : (rowHeight - size) / 2,
     size,
   }
 }
 
-function paintLabelMarks(args: WidgetPaintArgs, companion: boolean, numeric: boolean): void {
+function paintLabelMarks(args: WidgetPaintArgs, companion: boolean, numeric: boolean, stepperZone = args.tokens.rowGeometry.stepperZone): void {
   const { ctx, row, x, y, width, rowHeight, tokens } = args
-  const rect = subgraphMarkRect(row, width, rowHeight, tokens, companion, numeric)
+  const rect = subgraphMarkRect(row, width, rowHeight, tokens, companion, numeric, stepperZone)
   if (row.readOnly) {
     paintToolboxIcon(ctx, 'lock', x + rect.x - readOnlyReserve(row), y + rect.y, paint.readOnlyMark.size, tokens.colors.label)
   }
@@ -333,11 +335,13 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       }
     }
     const geometry = tokens.rowGeometry
+    const automaticLayout = automaticNumberLayout(row, value, width, tokens, ctx)
+    const stepperZone = automaticLayout?.stepperZone ?? geometry.stepperZone
     // The name sits as far from the opener icon as a row's mode icon from its label.
-    const leftControl = openerIcon === undefined ? (numeric ? geometry.stepperZone : 0) : paint.opener.iconReserve
+    const leftControl = openerIcon === undefined ? (numeric ? stepperZone : 0) : paint.opener.iconReserve
     const combo = (row.viewId === 'core.select' && row.spec.widgetType === 'COMBO')
       || (rowsRaisedForEditors && row.viewId === 'core.mount')
-    const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric || combo ? geometry.stepperZone : geometry.textEndInset
+    const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric && stepperZone > 0 ? stepperZone : combo ? geometry.stepperZone : geometry.textEndInset
     const usableWidth = Math.max(0, width - leftControl - rightControl)
     const lead = labelMarkReserve(row)
     const naturalLabelWidth = lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
@@ -397,6 +401,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       : (assetSummary ?? compactSummary(view, resolved, row.spec))?.labelFirst)) === true
     const labelWidth = multiline
       ? 0
+      : automaticLayout !== undefined
+        ? automaticLayout.labelWidth
       : labelFirst
         ? Math.min(naturalLabelWidth, Math.max(0, fieldWidth - modeIconReserve))
         : shareRowWidth(fieldWidth - modeIconReserve, naturalLabelWidth, naturalValueWidth, true)
@@ -409,11 +415,11 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       }
       paintCenteredText(ctx,
         ellipsize(ctx, row.label, Math.max(0, (multiline ? width : labelWidth) - lead - paint.labelClipPadding)),
-        x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined ? geometry.stepperLabelInset : paint.labelInset),
+        x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
         multiline ? chrome.y + multilineLabelHeight / 2 : nameY,
         tokens.fontSize,
       )
-      paintLabelMarks({ ...args, value: resolved }, false, numeric)
+      paintLabelMarks({ ...args, value: resolved }, false, numeric, stepperZone)
     }
     const sliderMin = row.spec.options['min']
     const sliderMax = row.spec.options['max']

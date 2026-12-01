@@ -7,8 +7,9 @@ import type { CollabTransport } from './collab.js'
 import { PresenceChannel } from './collab-presence.js'
 import { assetUploadPolicy, isCompatible } from './asset-browser/helpers.js'
 import { importAssetFile } from './asset-browser/import-file.js'
-import { buildParamRows, parameterValueCommand, parameterValueEditable } from './app-view-rows.js'
+import { buildParamRows, parameterValueCommand, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { assetGuessCandidateToRef } from './dialog-requests.js'
+import { widgetInputValueCommand } from './widget-editor-command.js'
 
 type BoardConnection = Pick<DinksterConnection, 'uploadMediaAsset' | 'checkAssetAvailability' |
   'uploadAsset' | 'createLibraryRecord' | 'patchLibraryRecord' | 'getLibraryRecord' | 'fetchAssetText' |
@@ -71,6 +72,27 @@ function cardFace(document: WorkflowDocument, kind: BoardCardItem['kind'], name:
   return wrapped.document
 }
 
+/** Only the exposed editor's declared, writable node inputs belong to its card. */
+export function cardEditorWrites(row: Extract<ParamRow, { kind: 'live' }>, document: WorkflowDocument,
+  resolve: (type: string) => NodeSchema | undefined,
+) {
+  const writes = new Map<string, typeof row.entry>()
+  if (!parameterValueEditable(row) || row.derived) return writes
+  if (!row.editor) writes.set(row.valueKey, row.entry)
+  const graph = document.graphs[row.entry.graphId]!
+  const connectivity = buildGraphConnectivity(graph)(row.node.id)
+  const schema = documentResolver(document, resolve)(row.node.type)
+  if (!schema) return writes
+  const inputs = elabInputsOf(elaborateInterface(schema, row.node, connectivity))
+  for (const valueKey of Object.values(row.item.parts?.writes ?? {})) {
+    const input = inputs.find((candidate) => valueKeyOf(candidate) === valueKey)
+    if (!input || input.derivedValue !== undefined || input.readOnly || input.disabled || input.inert ||
+      input.kept !== undefined || connectivity.isInputConnected(input.address.port as string)) continue
+    if (!writes.has(valueKey)) writes.set(valueKey, { ...row.entry, inputId: input.spec.id })
+  }
+  return writes
+}
+
 /** Apply exposed overrides and private advancing controls without changing source bytes. */
 export function applyCardInputs(document: WorkflowDocument, values: Readonly<Record<string, Json>>,
   resolve: (type: string) => NodeSchema | undefined,
@@ -79,13 +101,31 @@ export function applyCardInputs(document: WorkflowDocument, values: Readonly<Rec
   const store = new DocumentStore(document, coreCommandRegistry([], documentResolver(document, resolve)))
   const pending = new Set(Object.keys(values))
   while (pending.size > 0) {
-    const rows = buildParamRows(store.doc, documentResolver(store.doc, resolve))
-      .filter((candidate) => pending.has(exposedKey(candidate.entry)))
+    const allRows = buildParamRows(store.doc, documentResolver(store.doc, resolve))
+    const rows = allRows.filter((candidate) => pending.has(exposedKey(candidate.entry)))
     // Choose the branch before applying values belonging to that branch.
     const selectors = rows.filter((candidate) => candidate.kind === 'live' && candidate.item.origin.kind === 'selector')
       .sort((a, b) => a.entry.inputId.length - b.entry.inputId.length)
     const row = selectors[0] ?? rows[0]
     if (!row) {
+      const companion = allRows.filter((candidate): candidate is Extract<ParamRow, { kind: 'live' }> => candidate.kind === 'live')
+        .flatMap((candidate) => [...cardEditorWrites(candidate, store.doc, resolve).values()])
+        .find((input) => pending.has(exposedKey(input)))
+      if (companion) {
+        const key = exposedKey(companion)
+        pending.delete(key)
+        const graph = store.doc.graphs[companion.graphId]!
+        const node = graph.nodes[companion.nodeId]!
+        const schema = documentResolver(store.doc, resolve)(node.type)!
+        const input = elabInputsOf(elaborateInterface(schema, node, buildGraphConnectivity(graph)(node.id)))
+          .find((candidate) => candidate.spec.id === companion.inputId)!
+        const result = store.dispatch(widgetInputValueCommand(companion.graphId, {
+          kind: 'input', nodeId: companion.nodeId, valueKey: valueKeyOf(input),
+          ...(input.materialize === undefined ? {} : { materialize: input.materialize }),
+        }, values[key]!))
+        if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
+        continue
+      }
       const controller = cardControllerInputs(store.doc, resolve)
         .find((input) => !input.fixed && (pending.has(input.key) || pending.has(exposedKey(input))))
       if (!controller) break
@@ -685,13 +725,24 @@ export class BoardWorkspace {
   }
 
   private mediaItems(entry: BoardEntry, assets: readonly BoardAsset[], point: { readonly x: number; readonly y: number }): readonly BoardItemInput[] {
+    let x = point.x
+    let y = point.y
+    let rowHeight = 0
     const items = assets.map((asset, index): BoardItemInput => {
       const kind = boardMediaKindOf(asset.mediaType)
       if (!kind) throw new Error(`Unsupported Board media: ${asset.name}`)
       const ratio = asset.width && asset.height ? asset.width / asset.height : 280 / 175
       const height = kind === 'sound' ? 80 : Math.max(16, 280 / ratio)
       const width = kind === 'sound' ? 320 : height * ratio
-      return { kind, asset, rect: { x: point.x + index * 24, y: point.y + index * 24, width, height } }
+      if (index > 0 && index % 4 === 0) {
+        x = point.x
+        y += rowHeight + 24
+        rowHeight = 0
+      }
+      const rect = { x, y, width, height }
+      x += width + 24
+      rowHeight = Math.max(rowHeight, height)
+      return { kind, asset, rect }
     })
     const plan = planBoardCommand(entry.session.doc, { command: 'board.item.add', params: { items } })
     if (!plan.ok) throw new Error(plan.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
