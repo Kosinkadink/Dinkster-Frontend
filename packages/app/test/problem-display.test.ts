@@ -322,13 +322,14 @@ describe('deriveNodeProblems', () => {
     ])
   })
 
-  it('projects only the entered use\'s pin problems onto its boundary rows', () => {
+  it('projects pin problems onto only their visible or entered uses', () => {
     const doc = subgraphDocument()
     const inner = doc.graphs.inner!
     const withBoundary: WorkflowDocument = { ...doc, graphs: { ...doc.graphs,
       g0: { ...doc.graphs.g0!, nodes: { ...doc.graphs.g0!.nodes,
         nested: { id: asNodeId('nested'), type: '#inner', values: {} },
         outer: { id: asNodeId('outer'), type: '#container', values: {} },
+        other: { id: asNodeId('other'), type: '#container', values: {} },
       } },
       container: { ...inner, id: asGraphDefId('container'), nodes: {
         instance: { id: asNodeId('instance'), type: '#inner', values: {} },
@@ -356,6 +357,26 @@ describe('deriveNodeProblems', () => {
       diagnostics: [...diagnostics, nestedProblem] }).rows).toEqual({ '@boundary:outputs': { [outputRowKey('next')]: 'warning' } })
     expect(deriveProblemProjection({ document: withBoundary, graphId: 'inner', instancePath: undefined, diagnostics }).rows).toEqual({})
     expect(deriveProblemProjection({ document: withBoundary, graphId: 'inner', instancePath: ['instance'], diagnostics: [] }).rows).toEqual({})
+
+    const visibleNodes = [
+      { id: 'first-frame', source: { graphId: 'container', nodeId: 'instance', instancePath: ['outer'] } },
+      { id: 'second-frame', source: { graphId: 'container', nodeId: 'instance', instancePath: ['other'] } },
+    ]
+    const inline = { document: withBoundary, graphId: 'g0', instancePath: [], visibleNodes }
+    const nestedPortProblem = { ...nestedProblem,
+      refs: [{ graphId: 'container', nodeId: 'instance' }],
+      anchor: { ...nestedProblem.anchor, port: { node: asNodeId('instance'), port: asPortId('next') } },
+    }
+    const projected = deriveProblemProjection({ ...inline, diagnostics: [nestedPortProblem],
+      portSideOf: (node, port) => node === 'first-frame' && port === 'next' ? 'output' : undefined,
+    })
+    expect(projected.rows).toEqual({ 'first-frame': { [outputRowKey('next')]: 'warning' } })
+    expect(projected.nodes['first-frame']?.[0]?.diagnostic).toEqual(nestedPortProblem)
+    expect(projected.nodes['second-frame']).toBeUndefined()
+    expect(deriveProblemProjection({ ...inline, diagnostics: [diag('error', 'schema', 'input.problem', 'Invalid starting value', {
+      refs: [{ graphId: 'container', nodeId: 'instance', portId: 'start', direction: 'input' }],
+    })] }).rows).toEqual({ 'first-frame': { start: 'error' }, 'second-frame': { start: 'error' } })
+    expect(deriveProblemProjection({ ...inline, diagnostics: [] }).rows).toEqual({})
   })
 
   it('puts a problem on an output on the output row, apart from an input with the same id', () => {

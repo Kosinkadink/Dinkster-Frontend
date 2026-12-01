@@ -5987,6 +5987,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         document: tab.store.doc,
         graphId: gid,
         instancePath: viewInstancePath(tab),
+        visibleNodes: scene.nodes,
         portSideOf: (nodeId, port) => {
           const pins = scene.nodes.find((node) => node.id === nodeId)?.layout.pins ?? []
           if (pins.some((pin) => pin.direction === 'in' && pin.address.port === port)) return 'input'
