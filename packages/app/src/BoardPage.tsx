@@ -1,4 +1,4 @@
-import { BOARD_MAX_NAME, boardMediaKindOf, emptyBoard, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef } from '@dinkster/core'
+import { BOARD_MAX_NAME, boardMediaKindOf, emptyBoard, isAssetRefValue, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef } from '@dinkster/core'
 import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner } from '@dinkster/ui'
 import { Images, Workflow } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Accessor } from 'solid-js'
@@ -9,7 +9,7 @@ import { useSignal } from './solid-adapter.js'
 import { ASSET_DRAG_TYPE, readAssetDrag } from './asset-browser/drag.js'
 import { inspectBoardMedia } from './board-media.js'
 import { ModalSurface } from './ModalSurface.js'
-import { ProductButton, ProductFileInput } from './ProductControls.js'
+import { ProductButton } from './ProductControls.js'
 import { failureMessage } from './request-failure.js'
 import { RequestFailure } from '@dinkster/client'
 import { ProductActionFooter } from './ProductForm.js'
@@ -21,6 +21,7 @@ import { boardBlueprintsSource, boardContinuationSources, workflowsSource } from
 import { BoardCard, boardCardStatusLabel } from './BoardCard.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { executionProgress } from './ExecutionActivityCard.js'
+import { AssetPicker } from './editors/AssetWidgetEditor.js'
 
 type Continuation = NonNullable<Parameters<AppState['boards']['placeCard']>[4]>
 
@@ -153,8 +154,12 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
   })
   let live = true
   let drop = 0
-  let input!: HTMLInputElement
-  let pickerPoint = { x: 0, y: 0 }
+  const [mediaPicker, setMediaPicker] = createSignal<{
+    entry: BoardEntry; backend: Extract<Backend, { protocol: 'dinkster' }>; project: string
+    point: { x: number; y: number }
+  }>()
+  const [placingMedia, setPlacingMedia] = createSignal(false)
+  const [mediaError, setMediaError] = createSignal<string>()
   let importAbort: AbortController | undefined
   const [busy, setBusy] = createSignal(false)
   const [picking, setPicking] = createSignal<{
@@ -217,6 +222,11 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     const request = picking()
     if (request && (request.entry !== props.entry || activeTabId() !== `page:board:${request.entry.id}` ||
       !backends().includes(request.backend))) cancelPicker()
+  })
+  createEffect(() => {
+    const request = mediaPicker()
+    if (request && (request.entry !== props.entry || activeTabId() !== `page:board:${request.entry.id}` ||
+      !backends().includes(request.backend))) setMediaPicker(undefined)
   })
   const openWorkflow = async (recordId: string, exposure: boolean) => {
     const backend = boardBackend()
@@ -307,11 +317,6 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     window.removeEventListener('keydown', dismiss)
   })
   return <div class="board-page">
-    <ProductFileInput ref={input} multiple accept="image/*,video/*,audio/*" data-testid="board-media-files"
-      onChange={(event) => {
-        stageImport([...event.currentTarget.files ?? []], pickerPoint)
-        event.currentTarget.value = ''
-      }} />
     <Show when={error() ?? resultErrors().get(props.entry) ?? props.saveError}>{(message) => <ProductErrorBanner onDismiss={clearError}>{message()}</ProductErrorBanner>}</Show>
     <div class="board-page-canvas"><ProductBoard
     fill
@@ -329,7 +334,13 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
         : () => { void openBlueprint(card().id) }}
       onChooseInputs={card().source.kind === 'library' ? () => { const source = card().source; if (source.kind === 'library') void openWorkflow(source.recordId, true) } : undefined}
       onRemove={remove} />}
-    onAddMedia={(point) => { pickerPoint = point; input.click() }}
+    onAddMedia={(point) => {
+      const backend = boardBackend()
+      if (!backend) { setError('This Board\'s backend is unavailable'); return }
+      setMediaError(undefined)
+      setPlacingMedia(false)
+      setMediaPicker({ entry: props.entry, backend, project: activeProjectId(), point: { ...point } })
+    }}
     onDropMedia={(event, point) => {
       if (event.dataTransfer?.files.length) { stageImport([...event.dataTransfer.files], point); return }
       const text = event.dataTransfer?.getData(ASSET_DRAG_TYPE)
@@ -359,6 +370,35 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       onFit={view.onFit} onZoomBy={view.onZoomBy} onZoomTo={view.onZoomTo}
     />}
   /></div>
+    <Show when={mediaPicker()} keyed>{(request) => {
+      const authority = request.backend.scopedClient.remoteChoiceAuthority()
+      const current = () => live && mediaPicker() === request && props.entry === request.entry &&
+        props.app.activeTabId.get() === `page:board:${request.entry.id}` && activeProjectId() === request.project &&
+        props.app.backends.get().includes(request.backend) && request.backend.scopedClient.remoteChoiceAuthority() === authority
+      return <AssetPicker title="Add to board"
+        state={{ label: 'Media', initial: [], declaredType: { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } },
+          spec: { widgetType: 'ASSET', allowUpload: true, options: { accept: ['image/*', 'video/*', 'audio/*'] } } }}
+        backend={() => request.backend} current={current} unchanged={current}
+        {...(request.backend.registry.get()?.uploadLimits === undefined ? {} : { uploadLimits: request.backend.registry.get()!.uploadLimits! })}
+        close={() => setMediaPicker(undefined)} commitPending={placingMedia} commitError={mediaError}
+        commitValue={async (value) => {
+          if (placingMedia() || !current() || !Array.isArray(value) || !value.length ||
+            !value.every((asset) => isAssetRefValue(asset) && boardMediaKindOf(asset.mediaType))) return false
+          setPlacingMedia(true)
+          try {
+            await props.app.boards.placeMedia(request.entry.id, {
+              project: request.project, baseUrl: request.backend.baseUrl,
+              assets: value.filter(isAssetRefValue).map((asset) => ({ digest: asset.digest,
+                mediaType: asset.mediaType, name: asset.name.slice(0, BOARD_MAX_NAME) })),
+            }, request.point)
+            if (current()) { clearError(); setMediaPicker(undefined) }
+            return true
+          } catch (reason) {
+            if (current()) setMediaError(failureMessage(reason, 'The media could not be placed.'))
+            return false
+          } finally { if (mediaPicker() === request) setPlacingMedia(false) }
+        }} />
+    }}</Show>
     <Show when={picking()} keyed>{(request) => <ModalSurface title={t(request.kind === 'workflow' ? 'board.chooseWorkflow' : 'board.chooseBlueprint')}
       modalId="board-card-picker" testId="board-card-picker" onRequestClose={cancelPicker}>
       <div class="library-panel">
