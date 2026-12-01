@@ -379,7 +379,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             <div class="problem-detail" data-testid="pack-install-review">
               <p>{message(plan().commands === undefined ? 'problems.importedPacks.reviewHint' : 'problems.importedPacks.terminalHint')}</p>
               <pre>{plan().review}</pre>
-              <Show when={plan().commands}>{(commands) => <>
+              <Show when={plan().commands}>{(commands) => <div class="dinkster-command-list">
                 <For each={commands()}>{(command) => <ProductCommandBlock value={command} copy={async (text) => {
                   const review = install()
                   if (!review?.current()) throw new Error(message('projectNeeds.changed'))
@@ -391,7 +391,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
                     throw error
                   }
                 }} />}</For>
-              </>}</Show>
+              </div>}</Show>
             </div>
           )}</Show>
           <Show when={install()?.error}>{(error) => (

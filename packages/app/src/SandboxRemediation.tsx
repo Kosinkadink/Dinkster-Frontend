@@ -8,7 +8,9 @@ export function sandboxRemediationCommands(detail: string): readonly string[] {
 
 export function SandboxRemediation(props: { readonly detail: string }) {
   const commands = () => sandboxRemediationCommands(props.detail)
-  return <For each={commands()} fallback={<Show when={props.detail}><p class="dinkster-description">{props.detail}</p></Show>}>
-    {(command) => <ProductCommandBlock value={command} />}
-  </For>
+  return <Show when={commands().length} fallback={<Show when={props.detail}><p class="dinkster-description">{props.detail}</p></Show>}>
+    <div class="dinkster-command-list"><For each={commands()}>
+      {(command) => <ProductCommandBlock value={command} />}
+    </For></div>
+  </Show>
 }

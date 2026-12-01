@@ -169,7 +169,7 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
           <ProductButton icon={Check} variant="primary" disabled={busy()} onClick={() => { void install() }}>{message('search.installConfirm')}</ProductButton>
         }>{(commands) => <>
           <p>{message('search.installTerminalHint')}</p>
-          <div class="dinkster-stack" data-testid="node-install-commands"><For each={commands()}>{(command) =>
+          <div class="dinkster-command-list" data-testid="node-install-commands"><For each={commands()}>{(command) =>
             <ProductCommandBlock value={command} disabled={busy()} copy={(text) => copyCommand(value, text)} />
           }</For></div>
         </>}</Show>
