@@ -32,7 +32,7 @@ export function BoardLinesGallery() {
               source: { kind: 'library', recordId: 'diner' },
               values: index === 1 ? { [inputKey]: asset } : {},
               ...(index === 1
-                ? { continuedFrom: { itemId: 'result-0-0', inputKey } }
+                ? { continuedFrom: [{ itemId: 'result-0-0', inputKey }] }
                 : {}),
               rect: { x, y, width: large() ? 260 : 230, height: 188 },
             },
