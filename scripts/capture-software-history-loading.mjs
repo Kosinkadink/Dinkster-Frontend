@@ -1,6 +1,6 @@
 import { chromium, expect } from '../packages/e2e/node_modules/@playwright/test/index.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
-const [url, out] = process.argv.slice(2)
+const [url, out, comparison] = process.argv.slice(2)
 if (!url || !out) throw new Error('Usage: node scripts/capture-software-history-loading.mjs <site-url> <new-output-directory>')
 for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'DINKSTER_HOME', 'XDG_DATA_HOME', 'TMPDIR']) {
   if (!process.env[key]) throw new Error(`${key} must name a lane-local directory`)
@@ -49,9 +49,11 @@ try {
       const history = page.getByRole('region', { name: 'Environment software history', exact: true })
       const sibling = page.getByRole('heading', { name: 'Saved workflows', exact: true })
       if (delay) {
-        await expect(page.getByRole('status').filter({ hasText: 'Loading project' })).toBeVisible()
-        await expect(history).toHaveCount(0)
-        await expect(sibling).toHaveCount(0)
+        await expect(page.getByRole('status').filter({ hasText: comparison === 'baseline' ? 'Loading software history' : 'Loading project' })).toBeVisible()
+        if (comparison !== 'baseline') {
+          await expect(history).toHaveCount(0)
+          await expect(sibling).toHaveCount(0)
+        }
         await page.screenshot({ path: `${out}/${name}-loading.png`, fullPage: true })
       }
       if (state === 'failure') await expect(history.getByRole('alert')).toContainText('Could not load software history')
@@ -61,15 +63,15 @@ try {
       const after = await sibling.boundingBox()
       const frames = await page.evaluate(() => window.historyFrames)
       expect(frames.length).toBeGreaterThan(0)
-      expect([...new Set(frames)]).toHaveLength(1)
+      if (comparison !== 'baseline') expect([...new Set(frames)]).toHaveLength(1)
       await page.screenshot({ path: `${out}/${name}-settled.png`, fullPage: true })
       expect(errors).toEqual([])
       const video = page.video()
       await context.close()
       await video.saveAs(`${out}/${name}.webm`)
-      results.push({ name, frames: frames.length, siblingAfter: after, errors })
+      results.push({ name, frames: frames.length, distinctFrames: new Set(frames).size, siblingAfter: after, errors })
     }
   }
 } finally { await browser.close() }
-writeFileSync(`${out}/results.json`, JSON.stringify({ substitution: 'Built Library, controlled native bridge, not Desktop/engine proof', cases: results }, null, 2))
+writeFileSync(`${out}/results.json`, JSON.stringify({ comparison: comparison ?? 'changed', substitution: 'Built Library, controlled native bridge, not Desktop/engine proof', cases: results }, null, 2))
 console.log(results)
