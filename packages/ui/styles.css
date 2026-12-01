@@ -2067,8 +2067,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-templates-main .dinkster-page-load-answer > .dinkster-template-tiles { flex: none; overflow: visible; }
 .dinkster-templates-bar { display: flex; align-items: center; gap: 10px; margin: 0 var(--dinkster-space-8) 10px; }
 .dinkster-templates-search { position: relative; display: flex; flex: 1; min-width: 0; }
-.dinkster-templates-search > .dinkster-icon { position: absolute; top: 50%; left: 10px; color: var(--dinkster-text-muted); transform: translateY(-50%); pointer-events: none; }
-.dinkster-templates-search > .dinkster-input { padding-left: 32px; background: var(--dinkster-surface-field); }
+.dinkster-templates-search > .dinkster-icon { position: absolute; z-index: 1; top: 50%; left: 10px; color: var(--dinkster-text-muted); transform: translateY(-50%); pointer-events: none; }
+.dinkster-templates-search .dinkster-input { padding-left: 32px; background: var(--dinkster-surface-field); }
 .dinkster-templates-main > .dinkster-panel-message,
 .dinkster-templates-main .dinkster-page-load-answer > .dinkster-panel-message { margin: var(--dinkster-space-8); }
 .dinkster-templates:not(:has(> .dinkster-template-detail)) > .dinkster-templates-main { grid-column: 2 / -1; }
