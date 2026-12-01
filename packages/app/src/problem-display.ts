@@ -64,10 +64,17 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
       d.data?.['compilerMessage'] ?? d.message])
   }
   const blockingBoundaries = new Set(diagnostics.filter((d) => d.severity === 'error').map(boundaryCause).filter((key) => key !== undefined))
+  const missingInputs = new Set(diagnostics.flatMap((diagnostic) => {
+    if (diagnostic.code !== 'compile.port.unknownInput' || typeof diagnostic.data?.['input'] !== 'string') return []
+    return diagnosticNodeTargets(diagnostic, document).filter((target) => target.graphId !== undefined)
+      .map((target) => JSON.stringify([target.graphId, target.nodeId, diagnostic.data!['input']]))
+  }))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
     const boundary = boundaryCause(diagnostic)
     if (diagnostic.severity === 'warning' && boundary !== undefined && blockingBoundaries.has(boundary)) return false
+    if (diagnostic.code === 'solve.portMissing' && diagnostic.refs?.some((ref) => ref.direction === 'input' &&
+      missingInputs.has(JSON.stringify([ref.graphId, ref.nodeId, ref.portId])))) return false
     const typeConflict = diagnostic.code === 'solve.varConflict' || diagnostic.code === 'compile.typeVariableConflict'
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
     if (!typeConflict && rule === undefined) return true

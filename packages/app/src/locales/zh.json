@@ -1819,7 +1819,7 @@
   "problemBox.namedOutputSourceGone": "\"{node}\" 已没有原先提供值的输出。",
   "problemBox.cannotRunWiring": "按当前状态无法运行。",
   "problemBox.wiringWarning": "按当前状态，此处可能无法正常工作。",
-  "problemBox.inputGone": "此节点已没有输入 \"{input}\"。",
+  "problemBox.inputGone": "此节点已没有输入 \"{input}\"。仍有连线连接到它。",
   "problemBox.outputGone": "此节点已没有输出 \"{output}\"。",
   "problemBox.fieldGone": "此节点已没有字段 \"{field}\"。其保存的值不会被使用。",
   "problemBox.bypassNoInput": "{output}: 此节点已被绕过，且没有可传递到此输出的输入。",

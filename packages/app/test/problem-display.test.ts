@@ -165,7 +165,7 @@ describe('problemDisplay', () => {
       const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
       const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
       const [code, expected, severity] = scenario === 'input'
-        ? ['compile.port.unknownInput', 'This node no longer has the input "old_input".', 'error']
+        ? ['compile.port.unknownInput', 'This node no longer has the input "old_input". A wire is still connected to it.', 'error']
         : scenario === 'output'
           ? ['compile.port.unknownOutput', 'This node no longer has the output "old_output".', 'error']
         : scenario === 'field'
@@ -185,6 +185,22 @@ describe('problemDisplay', () => {
       expect(problemDisplay(diagnostic!, doc, { resolve }), scenario).toBe(expected)
       expect(line!.message, scenario).not.toMatch(/\[|StoredWork|current_value|fixture-only/u)
       expect(diagnostic!.message).not.toBe(expected)
+      if (scenario === 'input') {
+        const live = solveGraphTypes(doc.graphs.g0!, resolve).diagnostics
+        expect(live.filter((entry) => entry.code === 'solve.portMissing')).toHaveLength(1)
+        expect(uniqueProblemDiagnostics(live, doc)).toEqual(live)
+        for (const combined of [[...live, ...diagnostics], [...diagnostics, ...live]]) {
+          const groups = groupNodeProblems(combined, doc, 'g0', [])
+          expect(groups).toHaveLength(1)
+          expect(groups[0]!.lines).toHaveLength(1)
+          expect(problemDisplay(groups[0]!.lines[0]!.diagnostic, doc, { resolve })).toBe(expected)
+        }
+      } else if (scenario === 'output') {
+        const live = solveGraphTypes(doc.graphs.g0!, resolve).diagnostics
+        const neutral = live.find((entry) => entry.code === 'solve.portMissing')!
+        expect(neutral).toBeDefined()
+        expect(uniqueProblemDiagnostics([...diagnostics, ...live], doc)).toContain(neutral)
+      }
     }
     for (const scenario of ['input', 'output', 'dangling-input', 'dangling-output', 'member', 'fanout'] as const) {
       const output = scenario.endsWith('output')
