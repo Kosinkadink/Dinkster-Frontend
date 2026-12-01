@@ -15,7 +15,9 @@ import {
   type ComponentProps,
   type JSX,
 } from 'solid-js'
-import { ChevronLeft, Plus, TriangleAlert } from 'lucide-solid'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import Plus from 'lucide-solid/icons/plus'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { ProductButton, ProductIcon, ProductTextButton, ProductTextInput } from './controls.js'
 import { ProductDisclosure } from './account.js'
 import { ProductProgress } from './messages.js'

@@ -1,15 +1,89 @@
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import { emptyBoard, exposedKey, type BoardCardItem, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { emptyBoard, exposedKey, SharedBoardSession, type BoardCardItem, type CollabConnection, type CollabConnectionEvent, type CollabSessionDescriptor, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { BoardCard } from '../src/BoardCard.js'
 import { AppView } from '../src/AppView.js'
 import { applyCardInputs } from '../src/board-workspace.js'
 import { WORKFLOW_MEDIA_TYPE } from '../src/app-state.js'
 import { activeProjectId } from '../src/projects.js'
 import { useSignal } from '../src/solid-adapter.js'
+import { PresenceChannel, PRESENCE_VERSION } from '../src/collab-presence.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it('shows only other humans in this source, keeps arrival order and follows the selected visitor without editing the Board', async () => {
+  const app = createWorkflowApp()
+  const backend = app.backends.get()[0]!
+  const source = { format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'visited-workflow', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Scene', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } }, view: { graphs: {} } }
+  const record = vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'scene', scope: 'local', name: 'Scene',
+    digest: `blake3:${'a'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(source))
+  const local = app.boards.open(emptyBoard(), 'Visitors', backend.baseUrl)
+  const id = await app.boards.placeCard(local.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+    kind: 'workflow', source: { kind: 'library', recordId: 'scene' }, name: 'Scene' }, { x: 0, y: 0 })
+  const descriptor: CollabSessionDescriptor = { protocolVersion: 1, sessionId: 'visitors', scope: 'local',
+    documentKind: 'board', documentId: local.id, revision: 0, snapshotRevision: 0 }
+  let receive: (event: CollabConnectionEvent) => void = () => undefined
+  const connection: CollabConnection = {
+    sessionId: descriptor.sessionId, postOp: async () => { throw new Error('Presence must not edit the Board') },
+    fetchSnapshot: async () => ({ document: local.session.doc, revision: 0 }),
+    fetchOps: async () => ({ kind: 'ops', ops: [] }), putSnapshot: async () => ({ kind: 'ok' }),
+    sendPresence: () => undefined, onEvent: (listener) => { receive = listener; return () => { receive = () => undefined } }, close: () => undefined,
+  }
+  const session = new SharedBoardSession(connection, local.session.doc, 0, descriptor, { actorId: app.collabActorId })
+  let now = 0
+  const presence = new PresenceChannel(session, app.collabActorId, { now: () => ++now })
+  const entry = { ...local, session, shared: { descriptor, session, presence } }
+  app.boards.entries.set([entry])
+  const before = JSON.stringify(session.doc)
+  const announce = (actorId: string, name: string, overrides: Record<string, Json> = {}) => receive({ kind: 'presence', actorId,
+    payload: { v: PRESENCE_VERSION, graph: 'g0', selection: [], identity: { kind: 'human', displayName: name },
+      workflow: { source: { kind: 'library', recordId: 'scene' }, documentId: source.lineage, graphStack: ['g0'], instancePath: [] },
+      view: { x: 37, y: -21, w: 640, h: 380 }, ...overrides } })
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(() => <BoardCard app={app} entry={entry} card={session.doc.items[id] as BoardCardItem} onRemove={() => undefined} />, root)
+  const summary = () => root.querySelector('.dinkster-board-presence-summary')?.textContent
+  const follow = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Follow')
+  try {
+    announce(app.collabActorId, 'Me')
+    announce('agent', 'Agent', { identity: { kind: 'agent', displayName: 'Agent' } })
+    announce('other', 'Elsewhere', { workflow: { source: { kind: 'library', recordId: 'other' }, documentId: 'other', graphStack: ['g0'], instancePath: [] } })
+    expect(summary()).toBeUndefined()
+    announce('z-first', 'Sam')
+    await vi.waitFor(() => expect(follow()).toBeDefined())
+    expect(summary()).toBe('Sam is inside')
+    follow()!.click()
+    await vi.waitFor(() => expect(app.activeTab()?.store.doc.lineage).toBe(source.lineage))
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    const tab = app.activeTab()!
+    announce('a-second', 'Ana')
+    await vi.waitFor(() => expect(summary()).toBe('Sam and Ana are inside'))
+    announce('m-third', 'Lee')
+    announce('z-first', 'Sam', { view: { x: 99, y: 12, w: 420, h: 300 } })
+    await vi.waitFor(() => expect(summary()).toBe('Sam and 2 others are inside'))
+    follow()!.click()
+    await vi.waitFor(() => expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(3))
+    const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    expect(items.map((item) => item.textContent)).toEqual(['Sam', 'Ana', 'Lee'])
+    items[1]!.click()
+    await vi.waitFor(() => expect(app.boardWorkflowJump.get()?.view.view).toEqual({ x: 37, y: -21, width: 640, height: 380 }))
+    expect(app.activeTab()).toBe(tab)
+    expect(app.tabs.get().filter((candidate) => candidate.store.doc.lineage === source.lineage)).toHaveLength(1)
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    receive({ kind: 'presence', actorId: 'z-first', payload: { v: PRESENCE_VERSION, gone: true } })
+    await vi.waitFor(() => expect(summary()).toBe('Ana and Lee are inside'))
+    record.mockRejectedValue(new Error('Not allowed to open this source'))
+    app.backendsTick.update((value) => value + 1)
+    await vi.waitFor(() => expect(follow()).toBeUndefined())
+    expect(summary()).toBe('Ana and Lee are inside')
+    expect(JSON.stringify(session.doc)).toBe(before)
+    expect(session.revision).toBe(0)
+    expect(session.canUndo).toBe(false)
+  } finally { dispose(); presence.dispose(); app.dispose() }
+})
 
 it('edits a node choice and follows its branch on cards and in App View without changing the saved source', async () => {
   const amount = (id: string) => ({ kind: 'input' as const, id, optional: false,

@@ -11,7 +11,11 @@ import {
   useContext,
   type JSX,
 } from 'solid-js'
-import { CircleAlert, Clock, LoaderCircle, X, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
+import Clock from 'lucide-solid/icons/clock'
+import LoaderCircle from 'lucide-solid/icons/loader-circle'
+import X from 'lucide-solid/icons/x'
 import { Dynamic } from 'solid-js/web'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { useProductStrings } from './strings.js'
@@ -482,6 +486,32 @@ export function ProductTextInput(
   const [local, input] = splitProps(props, ['density'])
   return (
     <input {...input} spellcheck={false} data-density={local.density} class="dinkster-input" />
+  )
+}
+
+export function ProductSearchInput(
+  props: Omit<Parameters<typeof ProductTextInput>[0], 'type'> & {
+    clearLabel: string
+  },
+) {
+  const [local, input] = splitProps(props, ['clearLabel'])
+  return (
+    <span class="dinkster-search-entry">
+      <ProductTextInput {...input} type="search" placeholder={input.placeholder || ' '} />
+      <ProductIconButton
+        label={local.clearLabel}
+        icon={X}
+        onPointerDown={(event) => { if (event.button === 0) event.preventDefault() }}
+        onClick={(event) => {
+          const field = event.currentTarget.parentElement!.querySelector('input')!
+          if (field.matches(':disabled') || field.readOnly) return
+          field.focus()
+          field.value = ''
+          field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }))
+          field.dispatchEvent(new Event('search', { bubbles: true }))
+        }}
+      />
+    </span>
   )
 }
 

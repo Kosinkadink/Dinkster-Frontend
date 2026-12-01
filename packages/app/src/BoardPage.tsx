@@ -1,6 +1,7 @@
 import { BOARD_MAX_NAME, boardMediaKindOf, emptyBoard, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef } from '@dinkster/core'
 import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner } from '@dinkster/ui'
-import { Images, Workflow } from 'lucide-solid'
+import Images from 'lucide-solid/icons/images'
+import Workflow from 'lucide-solid/icons/workflow'
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Accessor } from 'solid-js'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
@@ -21,6 +22,8 @@ import { boardBlueprintsSource, boardContinuationSources, workflowsSource } from
 import { BoardCard, boardCardStatusLabel } from './BoardCard.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { executionProgress } from './ExecutionActivityCard.js'
+import { LIBRARY_CARD_DRAG_TYPE, readLibraryCardDrag } from './library-card-drag.js'
+import type { WheelNavigationMode } from '@dinkster/canvas'
 
 type Continuation = NonNullable<Parameters<AppState['boards']['placeCard']>[4]>
 
@@ -121,6 +124,8 @@ function BoardResultActions(props: {
 function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string | undefined; clearSaveError: () => void }) {
   const [menu, setMenu] = createSignal<CanvasCornerMenu>()
   const [error, setError] = createSignal<string>()
+  const [wheelNavigationMode, setWheelNavigationMode] = createSignal(props.app.settings.get<WheelNavigationMode>('canvas.scrollBehavior'))
+  onCleanup(props.app.settings.changed.subscribe(() => setWheelNavigationMode(props.app.settings.get<WheelNavigationMode>('canvas.scrollBehavior'))))
   const resultErrors = useSignal(props.app.boardResultErrors)
   const clearError = () => {
     setError(undefined)
@@ -316,6 +321,8 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     <div class="board-page-canvas"><ProductBoard
     fill
     store={props.entry.session}
+    start={{ message: t('board.start.message'), media: t('board.addMedia'), workflow: t('board.addWorkflow'), note: t('board.addNote') }}
+    wheelNavigationMode={wheelNavigationMode()}
     pendingRuns={pendingRuns()}
     result={(item, select, remove, actionsRef) => <BoardResultActions app={props.app} entry={props.entry}
       item={item} select={select} remove={remove} actionsRef={actionsRef} choose={chooseCard} onError={setError} />}
@@ -332,6 +339,27 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     onAddMedia={(point) => { pickerPoint = point; input.click() }}
     onDropMedia={(event, point) => {
       if (event.dataTransfer?.files.length) { stageImport([...event.dataTransfer.files], point); return }
+      const cardText = event.dataTransfer?.getData(LIBRARY_CARD_DRAG_TYPE)
+      if (cardText) {
+        const backend = boardBackend()
+        if (!backend) return
+        const entry = props.entry
+        const project = activeProjectId()
+        const current = () => live && props.entry === entry && activeProjectId() === project &&
+          props.app.activeTabId.get() === `page:board:${entry.id}` && props.app.backends.get().includes(backend)
+        void (async () => {
+          try {
+            const data = readLibraryCardDrag(cardText)
+            if (data.project !== project || data.owner !== backend.id) return
+            await props.app.boards.placeCard(entry.id, { project, baseUrl: backend.baseUrl, kind: data.kind,
+              source: { kind: 'library', recordId: data.recordId }, name: data.name }, point, current)
+            if (current()) clearError()
+          } catch (reason) {
+            if (current()) setError(reason instanceof Error ? reason.message : String(reason))
+          }
+        })()
+        return
+      }
       const text = event.dataTransfer?.getData(ASSET_DRAG_TYPE)
       if (!text) return
       const entry = props.entry

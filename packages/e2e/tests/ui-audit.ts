@@ -72,7 +72,13 @@ export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFin
 
     const interactive = Array.from(root.querySelectorAll('button, select, input, textarea, [role=option], [role=listbox]'))
     const visible: { el: Element; raw: DOMRect; clipped: DOMRect }[] = []
-    for (const el of interactive) {
+    for (const control of interactive) {
+      const controlStyle = getComputedStyle(control)
+      // Clipped native inputs use their visible labels as the hit target.
+      const label = control instanceof HTMLInputElement &&
+        (controlStyle.clip !== 'auto' || controlStyle.clipPath !== 'none') && control.clientWidth <= 1 && control.clientHeight <= 1
+        ? control.labels?.[0] : undefined
+      const el = label !== undefined && root.contains(label) ? label : control
       const style = getComputedStyle(el)
       if (style.display === 'none' || style.visibility === 'hidden') continue
       const raw = el.getBoundingClientRect()
@@ -91,8 +97,8 @@ export function auditLayout(page: Page, rootSelector: string): Promise<LayoutFin
       if (raw.height < 16) findings.push({ element: describe(el), finding: `control is ${Math.round(raw.height)}px tall (minimum 16px)` })
       // And single-line controls must not be stretched into blocks. Options
       // (tiles) and textareas are legitimately tall.
-      const tag = el.tagName.toLowerCase()
-      const singleLine = tag === 'select' || tag === 'button' || (tag === 'input' && (el as HTMLInputElement).type !== 'file')
+      const tag = control.tagName.toLowerCase()
+      const singleLine = tag === 'select' || tag === 'button' || (tag === 'input' && (control as HTMLInputElement).type !== 'file')
       if (role !== 'option' && singleLine && raw.height > 48) {
         const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
         const rects: DOMRect[] = []

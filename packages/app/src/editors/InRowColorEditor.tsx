@@ -263,7 +263,10 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         {...(defaultCode === undefined ? {} : { defaultColor: defaultCode, onDefault: () => { choose(defaultCode); input?.focus() } })}
         {...(inRow.help === undefined ? {} : { help: inRow.help })}
       >
-        {focused() === 'text' || focused() === 'saved' || focused() === 'default' ? undefined : <CanvasColorKeys control={focused() as CanvasColorControl} point={point()} />}
+        <CanvasColorKeys
+          {...(focused() === 'text' || focused() === 'saved' || focused() === 'default' ? {} : { control: focused() as CanvasColorControl })}
+          point={point()}
+        />
       </CanvasColorSide>
     )
   })

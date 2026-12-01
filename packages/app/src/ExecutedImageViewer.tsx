@@ -282,7 +282,7 @@ export function ExecutedImageViewer(props: {
         </Show>
         <Show when={mode() === 'grid' && count() > 4}>
           <Show when={gridPage() > 0}><ProductButton size="compact" type="button" onClick={() => setGridPage((page) => page - 1)}>{message('appView.images.previousShort')}</ProductButton></Show>
-          <span>{gridPage() * 4 + 1}-{Math.min(count(), gridPage() * 4 + 4)} of {count()}</span>
+          <span>{gridPage() * 4 + 1}<Show when={gridPage() * 4 + 1 < count()}>-{Math.min(count(), gridPage() * 4 + 4)}</Show> of {count()}</span>
           <Show when={(gridPage() + 1) * 4 < count()}><ProductButton size="compact" type="button" onClick={() => setGridPage((page) => page + 1)}>{message('appView.images.nextShort')}</ProductButton></Show>
         </Show>
       </div>
