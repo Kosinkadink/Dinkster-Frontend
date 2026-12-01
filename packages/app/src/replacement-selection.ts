@@ -209,6 +209,8 @@ export function replacementSlotMappings(
         (link) =>
           link.from.kind !== 'body' ||
           link.to.kind !== 'body' ||
+          !isPortEndpoint(link.from.endpoint) ||
+          !isPortEndpoint(link.to.endpoint) ||
           !localScene.links.some((wire) => wire.effectiveIdentity?.kind === 'occurrence' && wire.effectiveIdentity.linkId === link.id),
       )
     )

@@ -401,6 +401,69 @@ describe('replace a node or selection', () => {
     }
   })
 
+  it('refuses routed internal occurrence work even when another use supplies matching external pins', () => {
+    const old = schema('old', [input('image', 'IMAGE'), output('image', 'IMAGE')])
+    const target = schema('target', [input('picture', 'IMAGE'), output('picture', 'IMAGE')])
+    const local = (id: string, from: unknown, to: unknown) => ({
+      id,
+      from: { kind: 'body', endpoint: from },
+      to: { kind: 'body', endpoint: to },
+    })
+    const test = fixture(
+      [old, target],
+      { first: 'old', second: 'old', source: 'old', sink: 'old' },
+      [],
+      { reroutes: { r: { id: 'r' } } },
+      {
+        root: 'parent',
+        view: { graphs: {} },
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Parent',
+            nextOrdinal: 0,
+            nodes: { a: { id: 'a', type: '#g0', values: {} }, b: { id: 'b', type: '#g0', values: {} } },
+            links: {},
+            nets: {},
+            reroutes: {},
+          },
+        },
+        occurrenceTopologies: {
+          a: {
+            owner: { instancePath: [], node: 'a' },
+            bodyGraph: 'g0',
+            nextOrdinal: 0,
+            links: {
+              first: local('first', { node: 'first', port: 'image' }, { reroute: 'r' }),
+              second: local('second', { reroute: 'r' }, { node: 'second', port: 'image' }),
+            },
+          },
+          b: {
+            owner: { instancePath: [], node: 'b' },
+            bodyGraph: 'g0',
+            nextOrdinal: 0,
+            links: {
+              first: local('first', { node: 'first', port: 'image' }, { node: 'sink', port: 'image' }),
+              second: local('second', { node: 'source', port: 'image' }, { node: 'second', port: 'image' }),
+            },
+          },
+        },
+      },
+    )
+    const selection = new Set(['first', 'second'])
+    const plan = replacementSlotMappings(
+      test.scene(test.document),
+      selection,
+      target,
+      test.document.graphs.g0!,
+      (type) => (type === old.type ? old : undefined),
+      test.document,
+    )
+    expect(plan.losses).toEqual([])
+    expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
+    expect(test.store.doc).toEqual(test.document)
+  })
+
   it.each([
     ['input', false],
     ['output', false],
