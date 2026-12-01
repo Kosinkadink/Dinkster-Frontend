@@ -398,9 +398,11 @@ export function ProductSearch(props: {
     observer.observe(root)
     if (floating !== undefined) observer.observe(floating)
     window.addEventListener('resize', placeFloating)
+    window.addEventListener('scroll', placeFloating, true)
     onCleanup(() => {
       observer.disconnect()
       window.removeEventListener('resize', placeFloating)
+      window.removeEventListener('scroll', placeFloating, true)
     })
   })
   const Row = (rowProps: { row: ProductSearchRow; position?: number; size?: number }) => {

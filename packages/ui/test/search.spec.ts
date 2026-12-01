@@ -119,6 +119,7 @@ test('floating node previews stay whole and return to the results after a shorte
   await page.setViewportSize({ width: 1600, height: 900 })
   await field(search).fill('Image Batch to List')
   await expect(preview.getByRole('heading')).toHaveText('Image Batch to List')
+  await search.scrollIntoViewIfNeeded()
   await expect.poll(async () => {
     const results = (await search.locator('.dinkster-search-group').first().boundingBox())!
     return Math.abs((await preview.boundingBox())!.y - results.y)
