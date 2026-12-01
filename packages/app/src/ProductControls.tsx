@@ -1,5 +1,5 @@
-import { Show, splitProps, type JSX } from 'solid-js'
-import { ProductActionLabel, ProductIcon, ProductResizeHandle, useProductSpellcheck } from '@dinkster/ui'
+import { splitProps, type JSX } from 'solid-js'
+import { ProductActionLabel, ProductResizeHandle, useProductSpellcheck } from '@dinkster/ui'
 import { ChevronDown, type LucideIcon } from 'lucide-solid'
 import { useAppMessage } from './locale.js'
 
@@ -31,7 +31,7 @@ export function ProductButton(props: JSX.ButtonHTMLAttributes<HTMLButtonElement>
       data-size={local.size ?? 'control'}
       aria-busy={local.loading === true ? 'true' : button['aria-busy']}
       disabled={local.disabled === true || local.loading === true}
-    ><Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show><ProductActionLabel labels={local.labels}>{local.children}</ProductActionLabel></button>
+    ><ProductActionLabel icon={local.icon} labels={local.labels}>{local.children}</ProductActionLabel></button>
   )
 }
 

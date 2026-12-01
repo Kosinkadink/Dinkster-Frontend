@@ -29,13 +29,15 @@ import googleMark from '../../../branding/providers/google-mark.svg?url'
 /** Reserve the widest translated state label without adding it to the accessible name. */
 export function ProductActionLabel(props: {
   readonly labels?: readonly string[] | undefined
+  readonly icon?: LucideIcon | undefined
   readonly children: JSX.Element
 }) {
+  const content = () => <><Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>{props.children}</>
   return (
-    <Show when={props.labels?.length} fallback={props.children}>
-      <span class="dinkster-action-label">
+    <Show when={props.labels?.length} fallback={content()}>
+      <span class="dinkster-action-label" data-icon={props.icon ? '' : undefined}>
         <For each={props.labels}>{(label) => <span class="dinkster-action-label-reserve" data-label={label} aria-hidden="true" />}</For>
-        <span>{props.children}</span>
+        <span>{content()}</span>
       </span>
     </Show>
   )
@@ -107,6 +109,7 @@ function Button(
     fill: ProductFill | 'quiet'
     pending?: boolean | undefined
     icon?: LucideIcon | undefined
+    labels?: readonly string[] | undefined
     iconOnly?: boolean
   },
 ) {
@@ -116,6 +119,7 @@ function Button(
     'fill',
     'pending',
     'icon',
+    'labels',
     'iconOnly',
     'disabled',
     'onClick',
@@ -163,8 +167,9 @@ function Button(
       <Show when={local.pending && !local.icon}>
         <span class="dinkster-spinner" aria-hidden="true" />
       </Show>
-      <Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-      {local.children}
+      <ProductActionLabel labels={local.labels} icon={local.icon}>
+        {local.children}
+      </ProductActionLabel>
     </button>
   )
 }
@@ -197,8 +202,9 @@ export function ProductButton(
       fill={local.fill ?? 'outline'}
       pending={local.pending}
       icon={local.icon}
+      labels={local.labels}
     >
-      <ProductActionLabel labels={local.labels}>{local.children}</ProductActionLabel>
+      {local.children}
     </Button>
   )
 }
@@ -349,8 +355,9 @@ export function ProductTextButton(
       class="dinkster-text-button"
       data-role={local.intent ?? 'neutral'}
     >
-      <Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-      <span><ProductActionLabel labels={local.labels}>{local.label}</ProductActionLabel></span>
+      <span><ProductActionLabel labels={local.labels} icon={local.icon}>
+        {local.label}
+      </ProductActionLabel></span>
     </button>
   )
 }
