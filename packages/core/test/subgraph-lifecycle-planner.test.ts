@@ -1558,6 +1558,41 @@ describe('subgraph.flatten trusted-dispatch authorization', () => {
 })
 
 describe('subgraph.flatten L5-L6 core command', () => {
+  it.each(['counted', 'list', 'boundary-count', 'boundary-times'])('flattens after turning %s Repeat off without losing ordinary inputs or connections', (mode) => {
+    const initial = flattenDocument()
+    const occurrence = initial.graphs.root.nodes.occurrence
+    occurrence.region = mode === 'list'
+      ? { kind: 'repeat', elementPorts: ['input'] }
+      : { kind: 'repeat', countPort: mode === 'boundary-count' ? 'input' : '$times' }
+    occurrence.values = { input: 7, $times: 3 }
+    if (mode === 'boundary-times') initial.graphs.body.boundary.body.push({
+      kind: 'input', id: '$times', promoted: true, binds: { kind: 'port', node: 'b', port: 'tapTarget' },
+    })
+    initial.graphs.root.nodes.survivor.values = { input: 9 }
+    const session = trustedFlattenSession(initial)
+
+    const disabled = session.dispatch({ command: 'region.setRepeat', params: {
+      graphId: 'root', nodeId: 'occurrence', enabled: false,
+    } })
+    expect(disabled.ok, JSON.stringify(!disabled.ok && disabled.diagnostics)).toBe(true)
+    expect(session.doc.graphs.root!.links).toEqual(initial.graphs.root.links)
+    expect(session.doc.graphs.root!.nodes.survivor).toEqual(initial.graphs.root.nodes.survivor)
+    expect(session.undo()).toBe(true)
+    expect(session.doc).toEqual(initial)
+    expect(session.redo()).toBe(true)
+    const ordinary = session.doc
+
+    const flattened = session.dispatch(flattenInvocation(ordinary))
+    expect(flattened.ok, JSON.stringify(!flattened.ok && flattened.diagnostics)).toBe(true)
+    expect(ordinary.graphs.root!.nodes.occurrence!.values).toEqual(mode === 'boundary-times' ? { input: 7, $times: 3 } : { input: 7 })
+    expect(session.doc.graphs.root!.nodes.occurrence).toBeUndefined()
+    expect(session.doc.graphs.root!.nodes.survivor).toEqual(initial.graphs.root.nodes.survivor)
+    expect(session.doc.graphs.root!.links.incoming!.from).toEqual(initial.graphs.root.links.incoming.from)
+    expect(session.undo()).toBe(true)
+    expect(session.doc.graphs.root!.nodes).toEqual(ordinary.graphs.root!.nodes)
+    expect(session.doc.graphs.root!.links).toEqual(ordinary.graphs.root!.links)
+  })
+
   it('flattens an output boundary back to the exact inner widget tap endpoint', () => {
     const initial = flattenDocument()
     initial.graphs.body!.boundary = boundaryOf(boundaryItems(initial.graphs.body!.boundary, 'inputs'), [{

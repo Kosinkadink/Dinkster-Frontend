@@ -263,9 +263,16 @@ const regionSetRepeat: CommandDefinition = {
       return []
     }
     if (node.region === undefined) return []
-    if (node.region.countPort !== undefined) {
-      const diagnostics = removeRegionCountInput(graphId, nodeId, node.region.countPort, tx, context)
+    const bodyInputs = new Set(boundaryItems(body.boundary, 'inputs').map((item) => String(item.id)))
+    const countPorts = new Set([
+      ...(node.region.countPort === undefined ? [] : [node.region.countPort]),
+      ...(node.region.kind === 'repeat' ? ['$times'] : []),
+    ])
+    for (const port of countPorts) {
+      if (bodyInputs.has(port)) continue
+      const diagnostics = removeRegionCountInput(graphId, nodeId, port, tx, context)
       if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+      if (node.values[port] !== undefined) tx.remove(['graphs', graphId, 'nodes', nodeId, 'values', port])
     }
     for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
       let parent = doc.graphs[doc.root]

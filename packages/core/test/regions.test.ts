@@ -1343,7 +1343,7 @@ describe('region commands and atomic composition', () => {
     const outcome = store.dispatch({ command: 'region.setRepeat', params: { graphId: 'root', nodeId: 'n0', enabled: false } })
     expect(outcome, JSON.stringify(outcome.diagnostics)).toMatchObject({ ok: true })
     expect(store.doc.graphs.root!.nodes.n0!.region).toBeUndefined()
-    expect(store.doc.graphs.root!.nodes.n0!.values.$times).toBe(7)
+    expect(store.doc.graphs.root!.nodes.n0!.values).toEqual({ item: [], state: 0, other: 0 })
     expect(store.doc.graphs.root!.links).toEqual({})
     expect(boundaryItems(store.doc.graphs.root!.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n1', port: '$times' })
     expect(store.doc.occurrenceTopologies!.n0!.links).toEqual({})
