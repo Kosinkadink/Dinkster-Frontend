@@ -2,6 +2,7 @@ import uFuzzy from '@leeoniya/ufuzzy'
 import type { SearchField } from './search.js'
 
 const fuzzy = new uFuzzy({
+  interLft: 2,
   intraMode: 1,
   intraSlice: [0, Infinity],
   intraRules: (term) => {

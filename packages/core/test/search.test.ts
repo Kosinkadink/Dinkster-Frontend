@@ -138,6 +138,7 @@ describe('node search terms', () => {
       { displayName: 'VAE Decode', type: 'decode', category: 'latent' },
       { displayName: 'Upscale Image', type: 'upscale', category: 'image' },
       { displayName: 'Unrelated', type: 'other', category: 'other', searchTerms: ['load image'] },
+      { displayName: 'Load GLIGEN Model', type: 'gligen', category: 'model' },
     ]
     const search = createNodeSearch(nodes, nodeSearchFields, (node) => node.displayName)
     for (const query of ['load iamge', 'load imge', 'load immage', 'load imafe', 'image load', 'lo im', 'load image']) {
@@ -148,6 +149,7 @@ describe('node search terms', () => {
     expect(search('upscal')[0]?.type).toBe('upscale')
     expect(search('kslr')).toEqual([])
     expect(search('load banana')).toEqual([])
+    expect(search('load imge').some((node) => node.type === 'gligen')).toBe(false)
     expect(search('load-image')).toEqual([])
     expect(search('(').map((node) => node.type)).toEqual(['mask'])
     expect(search('load image', { filter: (node) => node.type !== 'image', limit: 1 })).toEqual([nodes[0]])
