@@ -1894,6 +1894,71 @@ describe('COMBO link gesture regressions', () => {
   })
 })
 
+it('keeps a subgraph output on its fed reroute through compilation, reopen, and undo', () => {
+  const number = { kind: 'concrete', name: 'FLOAT' } as const
+  const schemas: Record<string, NodeSchema> = {
+    Producer: { type: 'Producer', displayName: 'Producer', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'amount', displayName: 'Amount', type: number }] },
+    Consumer: { type: 'Consumer', displayName: 'Consumer', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'value', type: number, optional: false }] },
+  }
+  const resolve = (type: string) => schemas[type]
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'reroute-output', root: 'root',
+    graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 3, nodes: {
+        use: { id: 'use', type: '#body', values: {} }, sink: { id: 'sink', type: 'Consumer', values: {} },
+      }, links: {}, nets: {}, reroutes: {} },
+      body: { id: 'body', name: 'Body', nextOrdinal: 8, nodes: { source: { id: 'source', type: 'Producer', values: {} } },
+        boundary: { body: [] }, nets: {}, reroutes: { first: { id: 'first' }, last: { id: 'last' }, empty: { id: 'empty' } },
+        links: {
+          feed: { id: 'feed', from: { node: 'source', port: 'amount' }, to: { reroute: 'first' } },
+          bend: { id: 'bend', from: { reroute: 'first' }, to: { reroute: 'last' } },
+        } },
+    }, view: { graphs: { body: { nodes: { source: { position: { x: 20, y: 100 } } },
+      reroutes: { first: { position: { x: 300, y: 150 } }, last: { position: { x: 440, y: 240 } }, empty: { position: { x: 440, y: 360 } } },
+      boundary: { outputs: { position: { x: 650, y: 100 } } },
+    } } },
+  })
+  expect(loaded.diagnostics).toEqual([])
+  const store = new DocumentStore(loaded.document!, coreCommandRegistry(), 200, undefined,
+    () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+  const before = store.doc
+  const scene = (document = store.doc) => buildScene({ document, graphId: 'body', resolve: documentResolver(document, resolve),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const initial = scene()
+  const outputs = initial.boundaryNodes.find((node) => node.side === 'outputs')!
+  const slot = outputs.layout.pins.find((pin) => pin.portId === BOUNDARY_ADD_SLOT)!
+  const harness = interactionHarness(initial, { dispatch: (invocation) => store.dispatch(invocation) })
+  harness.fire('pointermove', 440, 240)
+  harness.fire('pointerdown', 440 + REROUTE_SOCKET_OFFSET, 240)
+  harness.fire('pointermove', outputs.x, outputs.y + slot.y)
+  harness.fire('pointerup', outputs.x, outputs.y + slot.y)
+  const item = boundaryItems(store.doc.graphs.body!.boundary, 'outputs')[0]
+  expect(item?.binds).toEqual({ kind: 'port', node: 'source', port: 'amount', viaReroute: 'last' })
+  expect(scene().links.find((link) => link.boundary)?.from).toEqual({ kind: 'reroute', reroute: 'last' })
+  expect(store.doc.graphs.body!.links).toEqual(before.graphs.body!.links)
+  const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc)))
+  expect(reopened.diagnostics).toEqual([])
+  expect(scene(reopened.document!).links.find((link) => link.boundary)?.from).toEqual({ kind: 'reroute', reroute: 'last' })
+  const wired = (document: WorkflowDocument) => ({ ...document, graphs: { ...document.graphs, root: { ...document.graphs.root!,
+    links: { result: { id: 'result' as never, from: { node: asNodeId('use'), port: asPortId(item!.id) },
+      to: { node: asNodeId('sink'), port: asPortId('value') } } },
+  } } })
+  const direct = { ...store.doc, graphs: { ...store.doc.graphs, body: { ...store.doc.graphs.body!,
+    boundary: boundaryOf([], [{ ...item!, binds: { kind: 'port' as const, node: asNodeId('source'), port: asPortId('amount') } }]),
+  } } }
+  const run = (document: WorkflowDocument) => compile({ document: wired(document), revision: 1, resolve,
+    scope: { kind: 'full' }, connection: 'test' as never, schemaHash: 'test' })
+  const result = run(reopened.document!)
+  const baseline = run(direct)
+  expect(result.ok).toBe(true)
+  expect(baseline.ok).toBe(true)
+  if (result.ok && baseline.ok) expect(result.artifact.prompt).toEqual(baseline.artifact.prompt)
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(before)
+  harness.controller.dispose()
+})
+
 describe('modifier parity across link endpoint kinds', () => {
   const FLOAT = { kind: 'concrete', name: 'FLOAT' } as const
 

@@ -153,8 +153,6 @@ describe('boundary item lifecycle commands', () => {
     for (const invalid of [
       { ...replacement, viaReroute: '' },
       { ...replacement, viaReroute: 7 },
-      { ...replacement, side: 'outputs' },
-      { graphId: 'sub', side: 'outputs', itemId: 'junction', node: 'n1', tap: 'right', viaReroute: 'second' },
     ]) {
       const outcome = store.dispatch({ command: 'boundary.setBinding', params: invalid as unknown as Json })
       expect(outcome.ok).toBe(false)

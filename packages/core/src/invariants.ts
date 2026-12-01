@@ -207,7 +207,7 @@ export function routeMatchesOwnerChain(
     const binding = bindingMatches[0]!
     if (!isNodeBoundaryBinding(binding)) return false
     if (binding.viaReroute !== undefined &&
-        (side !== 'to' || offset + 1 !== route.length || graph.reroutes[binding.viaReroute] === undefined))
+        (offset + 1 !== route.length || graph.reroutes[binding.viaReroute] === undefined))
       return false
     const targetNode = graph.nodes[binding.node]
     if (targetNode === undefined ||
@@ -640,11 +640,11 @@ function checkGraphDef(doc: WorkflowDocument, defId: string, def: GraphDef, diag
             continue
           }
           if (b.viaReroute !== undefined) {
-            if (side !== 'inputs' || b.kind !== 'port' ||
-                def.reroutes[b.viaReroute] === undefined || drivenReroutes.has(b.viaReroute) || boundaryReroutes.has(b.viaReroute)) {
+            if (def.reroutes[b.viaReroute] === undefined ||
+                side === 'inputs' && (b.kind !== 'port' || drivenReroutes.has(b.viaReroute) || boundaryReroutes.has(b.viaReroute))) {
               diags.push(diag('error', 'invariant', 'doc.boundary.rerouteInvalid', where(`boundary '${item.id}' has an invalid or multiply driven junction attachment`)))
             }
-            boundaryReroutes.add(b.viaReroute)
+            if (side === 'inputs') boundaryReroutes.add(b.viaReroute)
           }
           if (isNodeBoundaryBinding(b) && !nodeExists(b.node)) {
             diags.push(
