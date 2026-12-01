@@ -25,7 +25,7 @@ import {
 import { controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
-import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows } from './layout.js'
+import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows } from './layout.js'
 import {
   boundaryFieldNode,
   boundarySceneId,
@@ -2523,30 +2523,36 @@ export class CanvasRenderer {
     // field shows that value arriving rather than its own dormant one.
     const panelFieldValues = new Map<string, Json>()
     const panel = this.scene.boundaryNodes.find((bnode) => bnode.side === 'inputs' && bnode.fields !== undefined)
-    const sentValue = (from: SceneLinkEnd): Json | undefined => {
+    const sentValue = (from: SceneLinkEnd, to: Extract<SceneLinkEnd, { kind: 'port' }>, fields: Readonly<Record<string, string>> | undefined): Json | undefined => {
       if (panel === undefined || from.kind !== 'boundary' || from.side !== 'inputs') return undefined
-      const key = panel.fields!.heads[from.item]
+      const key = fields === undefined ? panel.fields!.heads[from.item] : fields[`${to.node}\u0000${to.port}`]
       const row = panel.layout.rows.find((candidate) => candidate.kind === 'widget' && candidate.valueKey === key)
       // A dropdown that leads options stays the inner node's editor of the
       // occurrence's choice, as a selector row bound to the boundary does.
       if (row?.kind !== 'widget' || row.selector !== undefined) return undefined
       const wired = panel.fields!.wired
       return Object.hasOwn(wired, row.valueKey) ? wired[row.valueKey]!.value
-        : panel.fields!.node.values[row.valueKey] ?? effectiveWidgetDefault(row.spec)
+        : panel.fields!.node.values[row.valueKey] ?? row.automatic?.value ?? effectiveWidgetDefault(row.spec)
     }
     // Inner inputs each sent value reaches, directly or through reroutes.
     const viaReroute = new Set<string>()
-    let pending = this.scene.links.flatMap((link) => {
-      const value = sentValue(link.from)
-      return value === undefined ? [] : [{ value, to: link.to }]
-    })
+    let pending = this.scene.links.flatMap((link) => link.from.kind === 'boundary' && link.from.side === 'inputs'
+      ? [{ from: link.from, to: link.to, fields: link.boundaryFields }] : [])
     while (pending.length > 0) {
       const next: typeof pending = []
-      for (const { value, to } of pending) {
-        if (to.kind === 'port') panelFieldValues.set(`${to.node}\u0000${to.port}`, value)
+      for (const { from, to, fields } of pending) {
+        if (to.kind === 'port') {
+          const targets = fields === undefined ? [to] : Object.keys(fields)
+            .filter((key) => key === `${to.node}\u0000${to.port}` || key.startsWith(`${to.node}\u0000${to.port}.`))
+            .map((key) => ({ ...to, port: key.slice(to.node.length + 1) }))
+          for (const target of targets) {
+            const value = sentValue(from, target, fields)
+            if (value !== undefined) panelFieldValues.set(`${target.node}\u0000${target.port}`, value)
+          }
+        }
         else if (to.kind === 'reroute' && !viaReroute.has(to.reroute)) {
           viaReroute.add(to.reroute)
-          for (const link of this.scene.links) if (link.from.kind === 'reroute' && link.from.reroute === to.reroute) next.push({ value, to: link.to })
+          for (const link of this.scene.links) if (link.from.kind === 'reroute' && link.from.reroute === to.reroute) next.push({ from, to: link.to, fields })
         }
       }
       pending = next
@@ -3983,7 +3989,6 @@ export class CanvasRenderer {
   ): void {
     const t = this.tokens
     const l: NodeLayout = sceneNode.layout
-    const fold = this.foldPaint.get(sceneNode.id)
     const decoration = this.nodeDecorations[sceneNode.id]
     const nodeColor = decoration?.color ?? sceneNode.color
     const title = decoration?.status === undefined ? l.title : `${l.title} (${decoration.status})`
@@ -3998,6 +4003,7 @@ export class CanvasRenderer {
     const unrecognized = node.unrecognized === true || node.missingSchema === true
     const scale = this.viewport.scale
     const contentDetail = detailLevel !== 'overview'
+    const selectionStrokeWidth = screenAwareStroke(SELECTION_OUTLINE_STROKE_WIDTH, scale, canvasPaintTokens.toolbox.selectionMinScreenStroke)
     const pinRadius = detailRadius(t.pinRadius, scale, detailLevel)
 
     if (this.overlay.bodyDropNode === node.id) {
@@ -4197,6 +4203,37 @@ export class CanvasRenderer {
       )
     }
 
+    this.drawNodeContent(ctx, sceneNode, node, detailLevel, undefined, view)
+    // Whole constructs have no data socket, but a drawn binding still
+    // ends visibly at the node edge, like an ordinary promoted field.
+    for (const row of l.rows) {
+      const port = row.kind === 'section' && row.box === 'group' ? row.sectionId.slice('group:'.length)
+        : row.kind === 'widget' && row.lead === true ? row.inputId : undefined
+      if (port === undefined || !this.connectedInputPins.has(`${node.id}\u0000${port}`) ||
+        this.wirelessBoundaryInputPins.has(`${node.id}\u0000${port}`) ||
+        l.pins.some((pin) => pin.direction === 'in' && pin.widgetTap !== true && pin.portId === port)) continue
+      paintTypedPin(ctx, t, { kind: 'wildcard' }, node.x, node.y + row.y + row.height / 2, scale, false, 'in', detailRadius(t.pinRadius, scale, detailLevel))
+    }
+  }
+
+  /** Node rows share their painter with the entered subgraph's Inputs panel. */
+  private drawNodeContent(
+    ctx: CanvasRenderingContext2D,
+    sceneNode: SceneNode,
+    node: SceneNode,
+    detailLevel: CanvasDetailLevel,
+    panel?: SceneBoundaryNode,
+    view?: Readonly<{ y: number; h: number }>,
+  ): void {
+    const t = this.tokens
+    const l = node.layout
+    const fold = this.foldPaint.get(sceneNode.id)
+    const scale = this.viewport.scale
+    const contentDetail = detailLevel !== 'overview'
+    const pinRadius = detailRadius(t.pinRadius, scale, detailLevel)
+    const nodeColor = this.nodeDecorations[sceneNode.id]?.color ?? sceneNode.color
+    const progress = this.nodeStates[sceneNode.id]
+
     // Compact rows are content-tier detail; their pins paint independently.
     if (contentDetail) {
       if (fold !== undefined) {
@@ -4206,6 +4243,7 @@ export class CanvasRenderer {
         ctx.clip()
       }
       ctx.font = `${t.fontSize}px ${t.fontFamily}`
+      ctx.textBaseline = 'middle'
       const boxPaint = canvasPaintTokens.node.box
       const closedHeight = t.rowHeight - t.rowGeometry.fieldInsetY * 2
       const boxHovered = (id: string): boolean =>
@@ -4342,11 +4380,9 @@ export class CanvasRenderer {
         ctx.stroke()
       }
       /** A remove cross centered on `cy`, its right edge at `right`. */
-      const paintCross = (right: number, cy: number, disabled: boolean): void => {
+      const paintCross = (right: number, cy: number): void => {
         const cross = boxPaint.cross
         const cx = right - cross.size / 2
-        const alpha = ctx.globalAlpha
-        if (disabled) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
         ctx.strokeStyle = t.colors.boxCount
         ctx.lineWidth = cross.stroke
         ctx.beginPath()
@@ -4355,7 +4391,6 @@ export class CanvasRenderer {
         ctx.moveTo(cx + cross.size / 2, cy - cross.size / 2)
         ctx.lineTo(cx - cross.size / 2, cy + cross.size / 2)
         ctx.stroke()
-        ctx.globalAlpha = alpha
       }
       /** Six dots in two columns: a member's grip, centered on (`cx`, `cy`). */
       const paintGrip = (grip: MemberGrip, cx: number, cy: number): void => {
@@ -4393,7 +4428,7 @@ export class CanvasRenderer {
         const rowY = node.y + row.y
         // A field outside this tile cannot contribute pixels; its pins and
         // enclosing boxes still paint through their independent paths.
-        if (cullFields && row.kind === 'widget' &&
+        if (cullFields && view !== undefined && row.kind === 'widget' &&
             (rowY + row.height + rowPad < view.y || rowY - rowPad > view.y + view.h)) continue
         const clip = fold?.rowClip.get(row)
         if (clip !== undefined) {
@@ -4410,7 +4445,7 @@ export class CanvasRenderer {
         if (skippedRows) ctx.globalAlpha *= canvasPaintTokens.node.skippedRowOpacity
         ctx.globalAlpha *= fold?.rowOpacity.get(row) ?? 1
         if ((row.kind === 'widget' || row.kind === 'ports' || row.kind === 'button') && row.crossInset !== undefined && row.remove !== undefined) {
-          paintCross(node.x + l.width - row.crossInset, rowY + t.rowHeight / 2, row.remove.disabledReason !== undefined)
+          paintCross(node.x + l.width - row.crossInset, rowY + t.rowHeight / 2)
         }
         if ((row.kind === 'widget' || row.kind === 'ports') && row.reorder !== undefined) {
           paintGrip(row.reorder, node.x + row.reorder.gripX, rowY + t.rowHeight / 2)
@@ -4476,6 +4511,11 @@ export class CanvasRenderer {
             textRight -= boxPaint.dotRadius * 2 + boxPaint.dotGap
           }
           const textX = arrowX + boxPaint.arrow.halfWidth + boxPaint.labelGap
+          if (row.subgraphMark !== undefined) {
+            const rect = sectionSubgraphMarkRect(row, l.width, t, (text) => ctx.measureText(text).width)
+            paintToolboxIcon(ctx, 'subgraph', node.x + rect.x, node.y + rect.y, rect.size, t.colors.subgraphMark)
+            textRight = Math.min(textRight, node.x + rect.x - canvasPaintTokens.widget.subgraphMark.gap)
+          }
           ctx.fillStyle = textColor
           ctx.textAlign = 'left'
           paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, textRight - textX)), textX, cy, t.fontSize)
@@ -4490,7 +4530,7 @@ export class CanvasRenderer {
           // the cross as far from the outline as a one-row member's does.
           const textX = left + boxPaint.stroke + boxPaint.labelGap + boxPaint.gripWidth + boxPaint.labelGap
           if (row.reorder !== undefined) paintGrip(row.reorder, node.x + row.reorder.gripX, cy)
-          if (row.crossInset !== undefined && row.remove !== undefined) paintCross(node.x + l.width - row.crossInset, cy, row.remove.disabledReason !== undefined)
+          if (row.crossInset !== undefined && row.remove !== undefined) paintCross(node.x + l.width - row.crossInset, cy)
           ctx.fillStyle = t.colors.label
           ctx.textAlign = 'left'
           paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, right - boxPaint.cross.reserve - textX)), textX, cy, t.fontSize)
@@ -4580,7 +4620,7 @@ export class CanvasRenderer {
             ctx.globalAlpha = rowAlpha
           }
         } else if (row.kind === 'widget') {
-          this.drawFieldRow(ctx, sceneNode, node, row)
+          this.drawFieldRow(ctx, sceneNode, node, row, panel?.fields?.wired[row.valueKey])
         }
         if (clip !== undefined) ctx.restore()
       }
@@ -4592,6 +4632,8 @@ export class CanvasRenderer {
       }
       if (fold !== undefined) ctx.restore()
     }
+
+    if (panel !== undefined) return
 
     const preview = this.previews[node.id]
     const outputText = this.outputTexts[node.id]
@@ -5079,7 +5121,7 @@ export class CanvasRenderer {
       if (row.inactive) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
     }
     const companionAlpha = ctx.globalAlpha
-    if (connected && !row.disabled) ctx.globalAlpha *= canvasPaintTokens.widget.connectedOpacity
+    if ((connected || row.boundaryOwned) && !row.disabled) ctx.globalAlpha *= canvasPaintTokens.widget.connectedOpacity
     const hovered = !row.readOnly && !row.disabled && row.viewId !== 'core.compositor' &&
       this.overlay.hoveredWidget?.nodeId === sceneNode.id &&
       this.overlay.hoveredWidget.valueKey === row.valueKey
@@ -5190,15 +5232,12 @@ export class CanvasRenderer {
       const chip = controllerChipRect(widgetWidth, t.rowHeight, t.rowGeometry)
       const x = node.x + row.inset + chip.x
       const y = rowY + chip.y
-      const chipAlpha = ctx.globalAlpha
-      if (connected) ctx.globalAlpha = chipAlpha * canvasPaintTokens.widget.connectedControllerOpacity
       ctx.fillStyle = t.colors.widgetRaised
       ctx.fillRect(x, y, chip.width, chip.height)
       ctx.strokeStyle = t.colors.selection
       ctx.strokeRect(x, y, chip.width, chip.height)
       const icon = chip.width * canvasPaintTokens.controller.chipIconRatio
       paintSeedControllerIcon(ctx, row.controllerMode, x + (chip.width - icon) / 2, y + (chip.height - icon) / 2, icon, t.colors.label, isComboWidgetInput({ widget: row.spec }))
-      ctx.globalAlpha = chipAlpha
     }
     const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
     if (numeric && row.derivedValue === undefined && !row.ghost && !row.readOnly && !row.disabled) {
@@ -5636,19 +5675,9 @@ export class CanvasRenderer {
       // node outside. Ghost rows (the trailing "expose..." affordance)
       // render dimmed.
       const face = boundaryFieldNode(bnode)
+      if (face !== undefined) this.drawNodeContent(ctx, face, { ...face, x, y }, detailLevel, bnode)
       this.problemMarkAlpha = ctx.globalAlpha
       for (const row of l.rows) {
-        if (row.kind === 'widget' && face !== undefined) {
-          this.drawFieldRow(ctx, face, { ...face, x, y }, row,
-            bnode.fields!.wired[row.valueKey])
-          ctx.font = `${t.fontSize}px ${t.fontFamily}`
-          ctx.textBaseline = 'middle'
-          continue
-        }
-        if (row.kind === 'editorSpace') {
-          this.paintEditorSpace(ctx, x, y + row.y, row, l.width)
-          continue
-        }
         if (row.kind !== 'ports') continue
         const rowY = y + row.y
         const slot = row.input ?? row.output
@@ -5659,6 +5688,7 @@ export class CanvasRenderer {
           ctx.lineWidth = screenAwareStroke(paint.focusStroke, scale, paint.focusStroke)
           ctx.stroke()
         }
+        if (face !== undefined) continue
         const dim = slot?.ghost === true
         if (dim) ctx.globalAlpha = GHOST_ALPHA
         if (row.input) {

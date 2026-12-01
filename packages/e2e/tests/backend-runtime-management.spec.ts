@@ -1,10 +1,199 @@
-import { expect, nativeTest as test, setShellRegion, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, mockProjectPacks, setShellRegion, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { auditLayout } from './ui-audit.js'
 import { evidencePath } from './evidence-output.js'
 
 const BACKENDS_SURFACE = '.product-tabpanel:has(> [data-testid="backends-panel"])'
 
 test.use({ hasTouch: true, deviceScaleFactor: 2 })
+
+test('saved retries reuse a backend synchronized from another window without claiming it connected', async ({ page, context }) => {
+  const other = await context.newPage()
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  let heldProbes = 0
+  let released = false
+  let allowConnection = false
+  const url = 'http://studio.test:9000'
+  const nodes = { schemaVersion: 1, epoch: 1, dinkster: { version: 'retry-fixture', schemaWire: 2 }, nodes: {} }
+  for (const window of [page, other]) {
+    await installRoutes(window)
+    await mockProjectPacks(window)
+    await window.routeWebSocket('**/api/events?*', (socket) => {
+      if (!allowConnection) socket.close({ code: 1011, reason: 'Engine not ready' })
+    })
+    await window.route(`${url}/**`, async (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (window === page && !released && (path === '/api/nodes' || path === '/supervisor/status')) {
+        heldProbes++
+        await pending
+      }
+      if (path === '/api/nodes') return route.fulfill({ json: nodes })
+      if (path === '/api/history') return route.fulfill({ json: { records: [] } })
+      if (path === '/api/sessions') return route.fulfill({ json: { sessions: [] } })
+      return route.fulfill({ status: 404, json: {} })
+    })
+  }
+  await page.addInitScript(() => {
+    localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'dark' } }))
+    localStorage.setItem('dinkster.connectionProfiles', JSON.stringify({ v: 1, profiles: [
+      { id: 'cp-studio', name: 'Studio', url: 'http://studio.test:9000/', createdAt: 1 },
+    ] }))
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await other.goto('/')
+  await waitForWorkspaceReady(other)
+  for (const window of [page, other]) {
+    if (!await window.getByTestId('backends-panel').isVisible()) await window.getByTestId('backends-sidebar-toggle').click()
+    await window.getByTestId('backend-row').filter({ hasText: 'Studio' }).locator('button[aria-controls]').click()
+  }
+  const studio = page.getByTestId('backend-row').filter({ hasText: 'Studio' })
+  await studio.getByTestId('profile-connect').click()
+  await expect.poll(() => heldProbes).toBe(2)
+  await other.getByTestId('backend-row').filter({ hasText: 'Studio' }).getByTestId('profile-connect').click()
+  await expect.poll(() => page.evaluate((url) => window.__dinksterTest!.app.backends.get().filter((backend) => backend.baseUrl === url).length, url)).toBe(1)
+  released = true
+  release()
+  await expect(studio.getByTestId('profile-connect')).toBeEnabled()
+  await expect(studio).toHaveAttribute('data-status', 'reconnecting')
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await studio.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: evidencePath('issue-1753', `synchronized-retry-${width}.png`), animations: 'disabled' })
+  }
+  await expect(studio.getByRole('alert')).toHaveCount(0)
+  await expect(studio).not.toContainText('already in the list')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((problem) => problem.code === 'backend.duplicate').length)).toBe(0)
+  allowConnection = true
+  await expect(studio).toHaveAttribute('data-status', 'connected')
+  await expect(studio).toContainText('0 node types')
+  await expect(page.getByTestId('backend-row').filter({ hasText: 'Studio' })).toHaveCount(1)
+  await page.screenshot({ path: evidencePath('issue-1753', 'connected-390.png'), animations: 'disabled' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const panel = page.getByTestId('backends-panel')
+  await panel.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await panel.getByTestId('backend-url-input').fill(`${url}/`)
+  await panel.getByTestId('backend-add').click()
+  await expect(panel.locator('#backend-add-error')).toHaveText('This is the same backend as Studio.')
+  await page.screenshot({ path: evidencePath('issue-1753', 'genuine-add-duplicate-1440.png'), animations: 'disabled' })
+})
+
+test('retry feedback replaces the warning and resolved attempts leave Problems', async ({ page }) => {
+  await installRoutes(page)
+  await mockProjectPacks(page)
+  await page.route('**/api/history**', (route) => route.fulfill({ json: { records: [] } }))
+  await page.route('**/api/sessions**', (route) => route.fulfill({ json: { sessions: [] } }))
+  await page.addInitScript(() => {
+    localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'dark' } }))
+    localStorage.setItem('dinkster.connectionProfiles', JSON.stringify({ v: 1, profiles: [
+      { id: 'cp-studio', name: 'Studio', url: 'http://studio.test:9000', createdAt: 1 },
+    ] }))
+  })
+  let answer: 'unanswered' | 'server' | 'engine' = 'unanswered'
+  await page.route(/^http:\/\/(studio|added|corrected|garage)\.test:9000\//, async (route) => {
+    if (answer === 'unanswered' || new URL(route.request().url()).hostname === 'garage.test') return route.abort('connectionrefused')
+    if (answer === 'server') return route.fulfill({ status: 500, json: {} })
+    if (new URL(route.request().url()).pathname === '/api/nodes') {
+      return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'retry-fixture', schemaWire: 2 }, nodes: {} } })
+    }
+    if (new URL(route.request().url()).pathname === '/api/projects/default') return route.fulfill({ json: { project: {
+      id: 'default', name: 'Default', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false,
+    } } })
+    if (new URL(route.request().url()).pathname === '/api/projects/default/needs') return route.fulfill({ json: { packs: [], installed: [], extra: [], unknown: [] } })
+    return route.fulfill({ status: 404, json: {} })
+  })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app as any
+    const add = app.addBackendByUrl.bind(app)
+    app.addBackendByUrl = (url: string, options: Record<string, unknown> | undefined) => add(url, { ...options, start: false })
+    app.reportProblems(Symbol('unrelated'), [{ severity: 'error', origin: 'runtime', code: 'unrelated.failure', message: 'An unrelated problem remains.' }])
+  })
+  await page.getByTestId('backends-sidebar-toggle').click()
+  await setShellRegion(page, 'right', false)
+  const panel = page.getByTestId('backends-panel')
+  await panel.getByTestId('backend-row').filter({ hasText: 'Local' }).locator('button[aria-controls]').click()
+  const studio = panel.getByTestId('backend-row').filter({ hasText: 'Studio' })
+  const capture = async (state: string) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 })
+      await (await panel.locator('#backend-add-error').count() ? panel.locator('#backend-add-error') : studio.locator('.backend-row-actions')).scrollIntoViewIfNeeded()
+      await page.screenshot({ path: evidencePath('issue-1745', `${state}-${width}.png`), animations: 'disabled' })
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+  }
+  await studio.locator('button[aria-controls]').click()
+  await expect(studio.getByRole('status')).toContainText('Engine not connected')
+  await capture('before-attempt')
+  await studio.getByTestId('profile-connect').click()
+  await expect(studio.getByRole('alert')).toHaveCount(1)
+  await expect(studio.getByRole('alert')).toContainText('Nothing answered at Studio.')
+  await expect(studio).not.toContainText('Engine not connected')
+  await expect(studio.getByRole('button', { name: 'Dismiss error' })).toHaveCount(0)
+  await expect(studio.getByRole('button', { name: 'Show in Problems' })).toHaveCount(0)
+  await capture('unanswered')
+  answer = 'server'
+  await studio.getByTestId('profile-connect').click()
+  await expect(studio.getByRole('alert')).toContainText('The server at Studio reported an error.')
+  await expect(studio.getByRole('alert').getByTestId('profile-connect')).toBeVisible()
+  await capture('server')
+  await studio.getByRole('button', { name: 'Show in Problems' }).click()
+  await expect(page.locator('.problem-box-line:focus')).toContainText('studio.test:9000')
+  await setShellRegion(page, 'right', false)
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.addBackend('http://studio.test:9000', 'Studio', false, 'dinkster', false)
+  })
+  await panel.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await panel.getByTestId('backend-url-input').fill('http://studio.test:9000')
+  await panel.getByTestId('backend-add').click()
+  await expect(panel.locator('#backend-add-error')).toHaveText('This is the same backend as Studio.')
+  await capture('duplicate-add')
+  answer = 'server'
+  await panel.getByTestId('backend-url-input').fill('http://added.test:9000')
+  await panel.getByTestId('backend-add').click()
+  await expect(panel.locator('#backend-add-error')).toContainText('The server at this address reported an error.')
+  await capture('before-cancel')
+  await panel.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code.startsWith('backend.')).map((entry) => entry.code))).toEqual(['backend.unrecognized'])
+  await capture('after-cancel')
+  await panel.getByRole('button', { name: 'Add backend', exact: true }).click()
+  await panel.getByTestId('backend-url-input').fill('http://added.test:9000')
+  await panel.getByTestId('backend-add').click()
+  await expect(panel.locator('#backend-add-error')).toBeVisible()
+  answer = 'engine'
+  await panel.getByTestId('backend-url-input').fill('http://corrected.test:9000')
+  await panel.getByTestId('backend-add').click()
+  await expect(panel.getByTestId('backend-url-input')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code.startsWith('backend.')).map((entry) => entry.code))).toEqual(['backend.unrecognized'])
+  await capture('after-corrected-add')
+  await page.route('**/api/history*', (route) => route.fulfill({ json: { records: [] } }))
+  await page.route('**/api/sessions*', (route) => route.fulfill({ json: { sessions: [] } }))
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const backend = app.backends.get().find((entry) => entry.label === 'Studio')!
+    ;(backend.connection.status as any).set('connected')
+  })
+  await expect(studio.getByRole('alert')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code.startsWith('backend.')).length)).toBe(0)
+  await expect(page.getByTestId('status-problems')).toContainText('1')
+  await page.evaluate(async () => {
+    const path = '/src/connection-profiles.ts'
+    const { createConnectionProfile } = await import(/* @vite-ignore */ path)
+    createConnectionProfile('Garage', 'http://garage.test:9000')
+    window.dispatchEvent(new Event('connection-profiles-changed'))
+  })
+  const garage = panel.getByTestId('backend-row').filter({ hasText: 'Garage' })
+  await garage.locator('button[aria-controls]').click()
+  await garage.getByTestId('profile-connect').click()
+  await expect(garage.getByRole('alert')).toContainText('Nothing answered at Garage.')
+  await expect(page.getByTestId('status-problems')).toContainText('2')
+  await garage.getByRole('button', { name: 'Actions for Garage' }).click()
+  await page.getByRole('menuitem', { name: 'Remove backend', exact: true }).click()
+  await garage.getByRole('button', { name: 'Remove backend', exact: true }).click()
+  await expect(garage).toHaveCount(0)
+  await expect(page.getByTestId('status-problems')).toContainText('1')
+})
 
 const runtimeSettings = {
   categories: {

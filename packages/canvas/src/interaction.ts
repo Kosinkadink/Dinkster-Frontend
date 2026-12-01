@@ -77,7 +77,7 @@ import { subgraphMarkRect } from './registry-painter.js'
 import { hitTestToolbox, insideToolbox, type ToolboxButtonRect } from './toolbox.js'
 import { hitTest, hitTestRerouteRevealZone, hoveredNodeAt, minimizeArrowRect, pinPosition, previewEdgeShown, PIN_HIT_RADIUS, type Hit, type HitOptions, type ResizeHandle } from './hit.js'
 import { canvasPaintTokens, IN_NODE_EDITORS, type DesignTokens } from './tokens.js'
-import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
+import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
 import { PointerTrace, type PointerTraceEntry, type PointerTraceReason } from './pointer-trace.js'
 import { touchNavViewport } from './touch-nav.js'
 import { wheelNavigationViewport, type WheelNavigationMode } from './zoom.js'
@@ -3091,6 +3091,13 @@ export class InteractionController {
     return hit.localX >= rect.x && hit.localX <= rect.x + rect.size && hit.localY >= rect.y && hit.localY <= rect.y + rect.size
   }
 
+  private sectionMarkContains(hit: Extract<Hit, { kind: 'section' }>, wx: number, wy: number): boolean {
+    if (hit.row.subgraphMark === undefined) return false
+    const rect = sectionSubgraphMarkRect(hit.row, hit.node.layout.width, this.renderer.getDesignTokens(), (text) => this.renderer.measureWidgetText(text))
+    return wx >= hit.node.x + rect.x && wx <= hit.node.x + rect.x + rect.size &&
+      wy >= hit.node.y + rect.y && wy <= hit.node.y + rect.y + rect.size
+  }
+
   /**
    * An Inputs panel field wired outside the subgraph hits as panel body, but
    * its subgraph mark still names and selects its input. The rest of its row
@@ -3245,6 +3252,7 @@ export class InteractionController {
       && this.controllerChipContains(hit)
     const wiredPanelMark = this.wiredPanelFieldAt(hit, w.x, w.y)
     const subgraphMark = hit?.kind === 'widget' && this.subgraphMarkContains(hit) ? hit.row.subgraphMark
+      : hit?.kind === 'section' && this.sectionMarkContains(hit, w.x, w.y) ? hit.row.subgraphMark
       : wiredPanelMark?.row.subgraphMark
     const note = !overview && hit?.kind === 'body' ? hit.node.layout.rows.find((row): row is Extract<LayoutRow, { kind: 'note' }> =>
       row.kind === 'note' && row.text !== '' &&
@@ -3662,6 +3670,7 @@ export class InteractionController {
             this.host.onSubgraphMarkActivate?.(g.hit.row.subgraphMark!.item)
             return
           }
+          if (g.hit.row.readOnly && g.hit.row.familyOwner !== undefined) return
           const bindingOk = (link: SceneLink) => g.hit.row.selector === undefined || link.boundary !== true
           const connected = Object.hasOwn(g.hit.bnode?.fields?.wired ?? {}, g.hit.row.valueKey) || scene.links.some(
             (link) => bindingOk(link) && link.to.kind === 'port' && link.to.node === g.hit.node.id && link.to.port === g.hit.row.inputId,
@@ -3744,11 +3753,15 @@ export class InteractionController {
       case 'section':
         this.pushOverlay()
         if (!g.moved) {
+          if (this.sectionMarkContains(g.hit, w.x, w.y)) {
+            this.host.onSubgraphMarkActivate?.(g.hit.row.subgraphMark!.item)
+            return
+          }
           this.host.dispatch({
             command: 'view.setSectionCollapsed',
             params: {
               graphId: scene.graphId,
-              nodeId: g.hit.node.id,
+              ...(g.hit.bnode !== undefined ? { inputsPanel: true } : { nodeId: g.hit.node.id }),
               sectionId: g.hit.row.sectionId,
               collapsed: !g.hit.row.collapsed,
             },
@@ -3769,11 +3782,11 @@ export class InteractionController {
           this.host.dispatch({
             command: 'dynamic.moveMember',
             params: {
-              graphId: scene.graphId,
-              nodeId: g.hit.node.id,
-              construct: g.hit.grip.construct,
-              member: g.hit.grip.member,
-              index: g.index,
+              graphId: g.hit.grip.owner?.graphId ?? scene.graphId,
+              nodeId: g.hit.grip.owner?.nodeId ?? g.hit.node.id,
+              construct: g.hit.grip.owner?.construct ?? g.hit.grip.construct,
+              member: g.hit.grip.ownerMember ?? g.hit.grip.member,
+              index: Math.max(0, g.index - (g.hit.grip.ownerOffset ?? 0)),
             },
           })
         }
@@ -3787,8 +3800,8 @@ export class InteractionController {
           this.host.dispatch({
             command: 'dynamic.materialize',
             params: {
-              graphId: scene.graphId,
-              nodeId: g.hit.node.id,
+              graphId: g.hit.row.editOwner?.graphId ?? scene.graphId,
+              nodeId: g.hit.row.editOwner?.nodeId ?? g.hit.node.id,
               frames: g.hit.row.frames.map((f) => ({ ...f, members: [...f.members] })),
             },
           })
@@ -3800,7 +3813,7 @@ export class InteractionController {
         return
       case 'memberRemove':
         this.pushOverlay()
-        if (!g.moved && g.hit.remove.disabledReason === undefined) this.host.onMemberRemove?.(g.hit)
+        if (!g.moved) this.host.onMemberRemove?.(g.hit)
         return
       case 'node': {
         if (!g.moved) {

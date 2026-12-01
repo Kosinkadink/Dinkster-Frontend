@@ -43,6 +43,7 @@ export interface SetupPlan {
     readonly vendor?: 'nvidia' | 'amd' | 'intel'
     readonly driver: string | null
     readonly driverSource?: 'kernel' | 'module'
+    readonly driverChecked?: boolean
     readonly computeCapability: string | null
     readonly memoryMiB: number | null
   }[] | null

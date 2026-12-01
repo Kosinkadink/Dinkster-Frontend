@@ -92,6 +92,7 @@ import {
   ProductSwitch,
   ProductTable,
   ProductTextArea,
+  ProductTextListEditor,
   ProductTextButton,
   ProductTextInput,
   ProductToast,
@@ -122,6 +123,7 @@ import { SearchGallery } from './search.js'
 import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
+import { BoardContinuationGallery } from './board-continuation.js'
 import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
@@ -134,6 +136,7 @@ import { SettingsSectionGallery } from './settings-section.js'
 import { FieldAlignmentGallery, SelectGallery } from './select.js'
 import { TooltipsGallery } from './tooltips.js'
 import { ToastGallery } from './toasts.js'
+import { ResizeGallery } from './resize.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 
 const navigation = [
@@ -252,7 +255,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-continuation', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -267,6 +270,10 @@ function Gallery() {
         title={
           route() === '#settings-section'
             ? 'Settings groups'
+            : route() === '#form-actions'
+            ? 'Actions after editing'
+            : route() === '#board-continuation'
+            ? 'Continue with'
             : route() === '#choose-folder'
             ? 'Choose folder'
             : route() === '#dropdowns'
@@ -275,6 +282,8 @@ function Gallery() {
             ? 'Field alignment'
             : route() === '#tooltips'
             ? 'Tooltips'
+            : route() === '#resize'
+            ? 'Resize surfaces'
             : route() === '#toasts'
             ? 'Toast stack'
             : route() === '#signed-out'
@@ -289,7 +298,7 @@ function Gallery() {
             ? 'Fixed examples drawn by the canvas renderer the editor uses, without a backend.'
             : 'The live shared components. Use a pointer or keyboard to inspect hover, focus and pressed states.'
         }
-        table={route() === '#lists' || route() === '#canvas' || route() === '#search' || route() === '#board' || route() === '#board-cards' || route() === '#board-results' || route() === '#node-search' || route() === '#settings'}
+        table={route() === '#lists' || route() === '#canvas' || route() === '#search' || route() === '#board' || route() === '#board-cards' || route() === '#board-results' || route() === '#board-continuation' || route() === '#node-search' || route() === '#settings'}
       >
         <Show
           when={!loading()}
@@ -666,6 +675,9 @@ function Gallery() {
             <Match when={route() === '#board-results'}>
               <BoardResultsGallery />
             </Match>
+            <Match when={route() === '#board-continuation'}>
+              <BoardContinuationGallery />
+            </Match>
             <Match when={route() === '#result-pictures'}>
               <ResultPicturesGallery />
             </Match>
@@ -696,6 +708,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#dropdowns'}>
               <SelectGallery />
+            </Match>
+            <Match when={route() === '#resize'}>
+              <ResizeGallery />
             </Match>
             <Match when={route() === '#tooltips'}>
               <TooltipsGallery />
@@ -1089,6 +1104,29 @@ function Gallery() {
                 )}
               </ProductForm>
             </Match>
+            <Match when={route() === '#form-actions'}>
+              <ProductSection title="Actions after editing">
+                <ProductForm
+                  actions="when-dirty"
+                  initialValues={{ name: 'Alex Morgan' }}
+                  onSave={async () => complete('Changes saved')}
+                >
+                  {(form) => (
+                    <ProductPanel fill="quiet">
+                      <ProductField label="Account name">
+                        {(attributes) => (
+                          <ProductTextInput
+                            {...attributes}
+                            value={form.values().name}
+                            onInput={(event) => form.setValue('name', event.currentTarget.value)}
+                          />
+                        )}
+                      </ProductField>
+                    </ProductPanel>
+                  )}
+                </ProductForm>
+              </ProductSection>
+            </Match>
             <Match when={route() === '#count-strips'}>
               <Section title="Count strips" components="ProductCountStrip">
                 <For each={['dark', 'light'] as const}>{(theme) => {
@@ -1121,6 +1159,9 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#lists'}>
+              <Section title="Editable text rows" components="ProductTextListEditor">
+                <ProductTextListEditor initialValues={['Landscape', 'Portrait', 'Line art']} label="Options" addLabel="Add option" fieldLabel={(index) => `Option ${index + 1}`} moveLabel={(label) => `Move ${label}`} removeLabel={(label) => `Remove ${label}`} onChange={() => {}} />
+              </Section>
               <Section title="Grouped expandable rows" components="ProductList, ProductListRow, ProductFacts, ProductMenu">
                 <ProductList label="Backend servers" variant="grouped">
                   <ProductListRow

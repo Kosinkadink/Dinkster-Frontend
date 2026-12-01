@@ -4,7 +4,7 @@ import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, DinksterConnection, RequestFailure } from '@dinkster/client'
-import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
 import { ModalSurface } from '../src/ModalSurface.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
@@ -107,7 +107,7 @@ function prepareAssetEditorApp(app: AppState, ed: WidgetEditorState): AppState {
     registryForTab?: AppState['registryForTab']
     tabs?: AppState['tabs']
   }
-  if (backend.connection.status === undefined) Object.assign(backend.connection, { status: createCoreSignal('disconnected' as const) })
+  if (backend.connection.status === undefined) Object.assign(backend.connection, { status: createCoreSignal('connected' as const) })
   context.registryForTab ??= () => typeof backend.registry?.get === 'function' ? backend.registry.get() : undefined
   context.tabs ??= createCoreSignal([ed.tab])
   return app
@@ -183,6 +183,7 @@ describe('ModalSurface', () => {
       Object.assign(connection, assetLocationMethods)
       const dispatchTo = vi.fn()
       const app = { backendForTab: () => ({ protocol: 'dinkster', connection }), registryForTab: () => undefined,
+        backends: createCoreSignal([{ protocol: 'dinkster', connection }]),
         workflowAssetReader: () => ({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
         dispatchEditTo: dispatchTo } as unknown as AppState
       const root = document.createElement('div'); document.body.append(root)
@@ -324,6 +325,7 @@ describe('ASSET widget modal integration', () => {
         return new Response(JSON.stringify({ entries: [], assets: [], locations: [] }))
       },
     })
+    Object.assign(connection, { status: createCoreSignal('connected' as const) })
     const dispatchTo = vi.fn()
     const backend = { protocol: 'dinkster', id: 'native', connection }
     const app = { backendForTab: () => backend, retainPickerAssets: vi.fn().mockResolvedValue(undefined), dispatchEditTo: dispatchTo, widgetRegistry: { kind: () => undefined } } as unknown as AppState
@@ -849,6 +851,8 @@ describe('ASSET widget modal integration', () => {
       }
       const doc = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: [null] }], links: [] }, () => schema).document!
       const app = createWorkflowApp([schema])
+      const status = app.connection.status as Signal<ReturnType<typeof app.connection.status.get>>
+      status.set('connected')
       expect((await app.openDocument(doc, 'Picker'))).toEqual([])
       const tab = app.activeTab()!
       const ref = { digest: `blake3:${'c'.repeat(64)}`, name: 'chosen.safetensors', size: 12,
@@ -895,8 +899,10 @@ describe('ASSET widget modal integration', () => {
             command: 'node.setValue', params: expect.objectContaining({ value: ref }),
           })))
         } else {
-          expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
-            .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
+          if (scenario === 'disconnected' || scenario === 'disposed')
+            await vi.waitFor(() => expect(root.querySelector('.asset-browser-section')?.textContent).toBe('The backend is not connected.'))
+          else expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
+              .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
           expect(dispatch).not.toHaveBeenCalled()
         }
       } finally { unmount(); app.dispose(); vi.unstubAllGlobals() }

@@ -6,7 +6,7 @@
  * file owns "given those flags, the right pixels get the right color".
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, documentResolver, loadDocument, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, companionSourcesOf, compile, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
 import { buildScene, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
@@ -4191,6 +4191,98 @@ function boundaryScene(): Scene {
 }
 
 describe('boundary pseudo-node paint on the live renderer', () => {
+  it('delivers numbered members through each fanout binding without borrowing a definition member', () => {
+    const schema: NodeSchema = { type: 'Grouped', displayName: 'Grouped', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'group', id: 'items', grows: 'button', minMembers: 0, maxMembers: 4,
+        keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 }, member: [
+          { kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+            widget: { widgetType: 'FLOAT', options: {}, default: 0 } },
+        ] }] }
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'numbered-fanout', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 100, links: {
+        fiveWire: { id: 'fiveWire', from: { node: 'five', tap: 'items.item0.amount' }, to: { node: 'first', port: 'exposed.item0.amount' } },
+        tenWire: { id: 'tenWire', from: { node: 'ten', tap: 'items.item0.amount' }, to: { node: 'first', port: 'exposed.item1.amount' } },
+      }, nets: {}, reroutes: {}, nodes: {
+        five: { id: 'five', type: 'Grouped', values: { 'items.item0.amount': 5 }, dynamic: { items: { members: ['item0'] } } },
+        ten: { id: 'ten', type: 'Grouped', values: { 'items.item0.amount': 10 }, dynamic: { items: { members: ['item0'] } } },
+        first: { id: 'first', type: '#detail', values: { 'exposed.item0.amount': 5, 'exposed.item1.amount': 10 },
+          dynamic: { exposed: { members: ['item0', 'item1'] } } },
+      } },
+      detail: { id: 'detail', name: 'Detail', nextOrdinal: 100, links: {}, nets: {}, reroutes: {}, nodes: {
+        sample: { id: 'sample', type: 'Grouped', values: { 'items.item0.amount': 0.9 }, dynamic: { items: { members: ['item0'] } } },
+        alias: { id: 'alias', type: 'Grouped', values: {}, dynamic: { items: { members: [] } } },
+      }, boundary: { body: [{ kind: 'input', id: 'exposed', binds: { kind: 'construct', node: 'sample', port: 'items' },
+        alsoBinds: [{ kind: 'construct', node: 'alias', port: 'items' }] }] } },
+    }, view: { graphs: {} } })
+    if (!loaded.document) throw new Error(JSON.stringify(loaded.diagnostics))
+    const document = loaded.document, resolve = documentResolver(document, (type) => type === schema.type ? schema : undefined)
+    const scene = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure, widgetMeasure,
+      occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
+      occurrenceView: occurrenceDynamicView(document, resolve, ['first']),
+    })
+    const { ctx } = recordingCtx(), renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    try {
+      renderer.setScene(scene)
+      expect(['item1', 'item2'].map((key) => renderer.fieldCompanion('sample', `items.${key}.amount`)?.value))
+        .toEqual([5, 10])
+      expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('alias', `items.${key}.amount`)?.value))
+        .toEqual([5, 10])
+      const counted: NodeSchema = { ...schema, body: schema.body.map((row) => row.kind === 'group' ? { ...row, grows: { count: '2' } } : row) }
+      const local = loadDocument({ ...document, graphs: {
+        root: { ...document.graphs.root!, links: {}, nodes: {
+          first: { ...document.graphs.root!.nodes.first!, dynamic: {} },
+        } },
+        detail: { ...document.graphs.detail!, nodes: {
+          sample: { ...document.graphs.detail!.nodes.sample!, dynamic: {} },
+          alias: { ...document.graphs.detail!.nodes.alias!, dynamic: {} },
+          driver: { id: 'driver', type: 'Grouped', values: { 'items.item0.amount': 42 } },
+        }, links: { localWire: { id: 'localWire', from: { node: 'driver', tap: 'items.item0.amount' }, to: { node: 'alias', port: 'items.item0.amount' } } } },
+      } }).document!
+      const localResolve = documentResolver(local, (type) => type === schema.type ? counted : undefined)
+      renderer.setScene(buildScene({ document: local, graphId: 'detail', resolve: localResolve, tokens: defaultTokens, measure, widgetMeasure,
+        occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
+        occurrenceView: occurrenceDynamicView(local, localResolve, ['first']),
+      }))
+      const companions = companionSourcesOf(local.graphs.detail!, undefined, undefined, localResolve, { document: local, instancePath: ['first'] })
+      renderer.setCompanions(Object.fromEntries([...companions].map(([node, ports]) => [node, Object.fromEntries([...ports]
+        .flatMap(([port, source]) => source.kind === 'literal' ? [[port, { value: source.value }]] : []))])))
+      expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('sample', `items.${key}.amount`)?.value)).toEqual([5, 10])
+      expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('alias', `items.${key}.amount`)?.value)).toEqual([42, 10])
+      const reversed = loadDocument({ ...local, graphs: { ...local.graphs, detail: { ...local.graphs.detail!, links: {
+        localWire: { id: 'localWire', from: { node: 'driver', tap: 'items.item0.amount' }, to: { node: 'sample', port: 'items.item0.amount' } },
+      } } } }).document!
+      const reversedResolve = documentResolver(reversed, (type) => type === schema.type ? counted : undefined)
+      renderer.setScene(buildScene({ document: reversed, graphId: 'detail', resolve: reversedResolve, tokens: defaultTokens, measure, widgetMeasure,
+        occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: true },
+        occurrenceView: occurrenceDynamicView(reversed, reversedResolve, ['first']),
+      }))
+      const reversedCompanions = companionSourcesOf(reversed.graphs.detail!, undefined, undefined, reversedResolve, { document: reversed, instancePath: ['first'] })
+      renderer.setCompanions(Object.fromEntries([...reversedCompanions].map(([node, ports]) => [node, Object.fromEntries([...ports]
+        .flatMap(([port, source]) => source.kind === 'literal' ? [[port, { value: source.value }]] : []))])))
+      expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('sample', `items.${key}.amount`)?.value)).toEqual([42, 10])
+      expect(['item0', 'item1'].map((key) => renderer.fieldCompanion('alias', `items.${key}.amount`)?.value)).toEqual([5, 10])
+    } finally { renderer.dispose() }
+  })
+
+  it('paints the calculated Inputs value on the inner field instead of its unused default', () => {
+    const schema: NodeSchema = { type: 'Calculated', displayName: 'Calculated', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'total', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        automatic: { formula: '21 * 2' }, widget: { widgetType: 'INT', options: {}, default: 9 } }] }
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'calculated-panel-paint', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 100 },
+      detail: { id: 'detail', name: 'Detail', nodes: { sample: { id: 'sample', type: 'Calculated', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 100,
+        boundary: { body: [{ kind: 'input', id: 'result', promoted: true, binds: { kind: 'port', node: 'sample', port: 'total' } }] } },
+    }, view: { graphs: { detail: { nodes: { sample: { position: { x: 500, y: 100 } } },
+      boundary: { inputs: { position: { x: 50, y: 100 } } } } } } }).document!
+    const scene = buildScene({ document, graphId: 'detail', resolve: documentResolver(document, (type) => type === schema.type ? schema : undefined),
+      tokens: defaultTokens, measure, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const calls = paint(scene)
+    const innerText = calls.filter((call) => call.method === 'fillText' && Number(call.args[1]) >= 500).map((call) => call.args[0])
+    expect(innerText).toContain('42')
+    expect(innerText).not.toContain('9')
+  })
+
   it('both panels draw dashed borders, their titles, and hollow expose-affordance pins', () => {
     const scene = boundaryScene()
     expect(scene.boundaryNodes.map((b) => b.side).sort()).toEqual(['inputs', 'outputs'])

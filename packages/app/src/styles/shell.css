@@ -266,11 +266,10 @@
   padding: var(--dinkster-space-8);
 }
 
-.dinkster-markdown video {
+.dinkster-markdown-video .video-preview-picture {
   aspect-ratio: 16 / 9;
   border-radius: var(--dinkster-radius-control);
   min-height: 12rem;
-  object-fit: contain;
   width: 100%;
 }
 

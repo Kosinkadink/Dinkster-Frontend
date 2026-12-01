@@ -16,6 +16,8 @@ export function VideoPreview(props: {
   readonly onActiveChange?: ((active: boolean) => void) | undefined
   readonly onMediaError?: (() => void) | undefined
   readonly onDimensions?: (dimensions: { width: number; height: number }) => void
+  readonly poster?: string | undefined
+  readonly ariaLabel?: string | undefined
   readonly appView?: boolean
   readonly overview?: boolean
 }) {
@@ -282,8 +284,8 @@ export function VideoPreview(props: {
             <canvas ref={poster} data-testid={props.appView ? 'app-preview-image' : undefined} class="app-preview-image" aria-label="Video poster" />
           </Show>
         }>
-          <video ref={video} src={src()} data-testid={props.appView ? 'app-preview-video' : undefined}
-            aria-label="Video preview" playsinline preload="metadata" loop={preferences().loop}
+          <video ref={video} src={src()} poster={props.poster} data-testid={props.appView ? 'app-preview-video' : undefined}
+            aria-label={props.ariaLabel ?? 'Video preview'} playsinline preload="metadata" loop={preferences().loop}
             muted={props.overview === true || preferences().muted}
             onLoadedMetadata={(event) => {
               sync()

@@ -12,7 +12,7 @@
  */
 
 import type { ReplacementRule } from '../replace/model.js'
-import type { Json } from '../format/document.js'
+import type { GraphDef, Json, NodeData } from '../format/document.js'
 
 export type SchemaSource = 'v3' | 'v1' | 'subgraph'
 
@@ -564,6 +564,10 @@ interface PortSpecBase {
   readonly tooltip?: string
   /** Whether the row shows. A hidden row is still stored and sent to the run. */
   readonly visible?: Formulated<boolean>
+  readonly outer?: OuterScope
+  readonly visibleWhen?: readonly ScopedVisibility[]
+  /** Derived boundary row with no executable route; its pin is presentation only. */
+  readonly unavailable?: { readonly code: string; readonly message: string; readonly inactive?: true }
   /** Alpha handling at this port; undefined is the default 'preserve'. */
   readonly alphaPolicy?: AlphaPolicy
   readonly maskPolarity?: MaskPolarity
@@ -788,6 +792,10 @@ export interface ButtonSpec {
   readonly kind: 'button'
   readonly id: string
   readonly label: Formulated<string>
+  /** The inner declaration and occurrence a forwarded press runs on. */
+  readonly promotedFrom?: { readonly node: string; readonly button: string; readonly writes: readonly string[] }
+  readonly outer?: OuterScope
+  readonly visibleWhen?: readonly ScopedVisibility[]
   readonly tooltip?: Formulated<string>
   readonly visible?: Formulated<boolean>
   readonly steps: readonly StepSpec[]
@@ -815,19 +823,36 @@ export type GroupGrowsSpec =
   | { readonly followList: string }
 
 /**
- * On a construct a subgraph node shows whole: what each name its formulas
- * read outside the construct means on that node. The formulas keep the inner
+ * On a row a subgraph node exposes: what each name its formulas
+ * read in the inner scope means on that node. The formulas keep the inner
  * node's scope; a name the subgraph also shows reads that row of the subgraph
- * node, and any other name reads the definition's fixed value.
+ * node, and any other name reads the projected inner occurrence.
  */
 export interface OuterScope {
-  /** The inner node's scopes around the construct, outermost first, each with what its names mean. */
+  /** Native declaration that owns lookups in this scope. */
+  readonly nodeType?: string
+  /** The inner node's scopes around the row, outermost first, each with what its names mean. */
   readonly frames: readonly { readonly rows: readonly OptionRow[]; readonly names: Readonly<Record<string, OuterName>> }[]
+}
+
+/** Each containing boundary's condition keeps its own input namespace. */
+export interface ScopedVisibility {
+  readonly formula: string
+  readonly scope: OuterScope
 }
 
 export type OuterName =
   | { readonly row: string }
   | { readonly value: unknown; readonly linked?: true }
+  | { readonly source: OuterSource; readonly path: string }
+
+/** An inner occurrence, projected through each containing boundary before formulas read it. */
+export interface OuterSource {
+  readonly graph: GraphDef
+  readonly node: NodeData
+  readonly schemas: Readonly<Record<string, NodeSchema>>
+  readonly parent?: OuterSource
+}
 
 /** A box that repeats its member rows. */
 export interface GroupSpec {
@@ -855,6 +880,7 @@ export interface GroupSpec {
   /** On a subgraph node: how many members the definition holds before this node's own. */
   readonly interiorMembers?: number
   readonly outer?: OuterScope
+  readonly visibleWhen?: readonly ScopedVisibility[]
 }
 
 /** One option of a choice: its key and the rows it holds. */
@@ -901,6 +927,7 @@ export interface ChoiceSpec {
   readonly hidden?: true
   readonly onEdit?: readonly StepSpec[]
   readonly outer?: OuterScope
+  readonly visibleWhen?: readonly ScopedVisibility[]
 }
 
 /** One variant of a type choice: the type plugged in and the rows it reveals. */
@@ -929,6 +956,7 @@ export interface TypeChoiceSpec {
   /** On a subgraph node that shows it whole: the variant the definition picks, used while the node stores none. */
   readonly default?: string
   readonly outer?: OuterScope
+  readonly visibleWhen?: readonly ScopedVisibility[]
 }
 
 /** Rows listed by a stored description, stored under the row's own id. */
@@ -946,7 +974,10 @@ export interface DescribedSpec {
   readonly probe?: { readonly input: string; readonly kind: 'model'; readonly revision: string }
   /** The description a node starts with while it stores none of its own. */
   readonly default?: unknown
+  /** Stored child values inherited from the definition, keyed by entry id. */
+  readonly entryDefaults?: Readonly<Record<string, Json>>
   readonly outer?: OuterScope
+  readonly visibleWhen?: readonly ScopedVisibility[]
 }
 
 export type BodyRow =
