@@ -310,6 +310,7 @@
   overflow: visible;
 }
 .asset-selection-content { display: contents; }
+.asset-selection-summary .audio-transport { height: auto; }
 .asset-selection-summary .asset-section-heading { width: 100%; }
 .asset-selection-summary .asset-section-heading h3:has(.asset-file-name) { overflow: hidden; }
 .asset-selection-summary .asset-multi-selection { flex-direction: column; align-items: flex-start; }
