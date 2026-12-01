@@ -1,5 +1,5 @@
 import { For, Show, createSignal, type JSX } from 'solid-js'
-import { ChevronRight } from 'lucide-solid'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { ProductButton, ProductIcon } from './controls.js'
 import { ProductErrorBanner } from './messages.js'
 import { useProductStrings } from './strings.js'

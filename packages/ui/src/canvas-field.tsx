@@ -11,7 +11,14 @@ import {
   type JSX,
 } from 'solid-js'
 import { Dynamic, Portal } from 'solid-js/web'
-import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, Dice5, Lock, Minus, Plus } from 'lucide-solid'
+import ArrowDown from 'lucide-solid/icons/arrow-down'
+import ArrowUp from 'lucide-solid/icons/arrow-up'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
+import Dice5 from 'lucide-solid/icons/dice-5'
+import Lock from 'lucide-solid/icons/lock'
+import Minus from 'lucide-solid/icons/minus'
+import Plus from 'lucide-solid/icons/plus'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductTextArea } from './controls.js'
 import { useProductStrings } from './strings.js'
@@ -256,6 +263,9 @@ export function canvasFieldOutline(
 export interface CanvasSideFact {
   readonly key: string
   readonly value: JSX.Element
+  readonly alternatives?: readonly string[]
+  /** Keep the fact's space while nothing is being inspected. */
+  readonly hidden?: boolean
 }
 
 /** Where an open field's panel, such as a color picker, hangs: under the field or over it. */
@@ -733,9 +743,13 @@ export function CanvasSidePart(props: {
         <dl class="dinkster-canvas-side-facts">
           <For each={props.facts}>
             {(fact) => (
-              <div class="dinkster-canvas-side-fact">
+              <div class="dinkster-canvas-side-fact" data-hidden={fact.hidden === true} aria-hidden={fact.hidden === true ? 'true' : undefined}>
                 <dt>{fact.key}</dt>
-                <dd>{fact.value}</dd>
+                <dd>
+                  <Show when={fact.alternatives} fallback={fact.value}>
+                    {(alternatives) => <CanvasSideAlternatives alternatives={alternatives()}>{fact.value}</CanvasSideAlternatives>}
+                  </Show>
+                </dd>
               </div>
             )}
           </For>
@@ -748,6 +762,21 @@ export function CanvasSidePart(props: {
         {(representation) => <CanvasSideRepresentation {...representation()} />}
       </Show>
     </>
+  )
+}
+
+/** Reserve the widest and tallest wrapped alternative before a control changes its text. */
+export function CanvasSideAlternatives(props: {
+  alternatives: readonly JSX.Element[]
+  children?: JSX.Element
+}) {
+  return (
+    <div class="dinkster-canvas-side-alternatives">
+      <For each={props.alternatives}>
+        {(alternative) => <div class="dinkster-canvas-side-alternative" aria-hidden="true" inert>{alternative}</div>}
+      </For>
+      <div class="dinkster-canvas-side-current">{props.children}</div>
+    </div>
   )
 }
 
@@ -1161,9 +1190,13 @@ export function CanvasSideModes(props: {
           }}
         </For>
       </div>
-      <p class="dinkster-canvas-side-mode-meaning">
-        {meaning(pointed() ?? props.current)}
-      </p>
+      <CanvasSideAlternatives alternatives={SEED_MODES.map((mode) => (
+        <p class="dinkster-canvas-side-mode-meaning">{meaning(mode)}</p>
+      ))}>
+        <p class="dinkster-canvas-side-mode-meaning">
+          {meaning(pointed() ?? props.current)}
+        </p>
+      </CanvasSideAlternatives>
       <CanvasSideLink onClick={() => props.onNewSeed()}>
         {strings.fieldNewSeed}
       </CanvasSideLink>

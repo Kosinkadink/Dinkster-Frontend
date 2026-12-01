@@ -1,6 +1,7 @@
 import { BOARD_MAX_NAME, boardMediaKindOf, emptyBoard, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef } from '@dinkster/core'
 import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner } from '@dinkster/ui'
-import { Images, Workflow } from 'lucide-solid'
+import Images from 'lucide-solid/icons/images'
+import Workflow from 'lucide-solid/icons/workflow'
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Accessor } from 'solid-js'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
@@ -319,6 +320,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     <div class="board-page-canvas"><ProductBoard
     fill
     store={props.entry.session}
+    start={{ message: t('board.start.message'), media: t('board.addMedia'), workflow: t('board.addWorkflow'), note: t('board.addNote') }}
     wheelNavigationMode={wheelNavigationMode()}
     pendingRuns={pendingRuns()}
     result={(item, select, remove, actionsRef) => <BoardResultActions app={props.app} entry={props.entry}

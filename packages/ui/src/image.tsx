@@ -1,5 +1,5 @@
 import { createEffect, createSignal, Show, type JSX } from 'solid-js'
-import { Image } from 'lucide-solid'
+import Image from 'lucide-solid/icons/image'
 import { ProductIcon } from './controls.js'
 
 export function ProductImageUnavailable() {
