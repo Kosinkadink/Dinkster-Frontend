@@ -591,7 +591,7 @@ test('canvas import confirms each destination and remembers only successful expl
   })
   await page.setViewportSize({ width: 390, height: 844 })
   await drop()
-  await expect(dialog).toContainText('standard import destination is unavailable or not advertised')
+  await expect(dialog).toContainText('The imports folder cannot be used. Choose another folder.')
   expect(await uploads()).toHaveLength(3)
   await page.screenshot({ path: testInfo.outputPath('canvas-import-default-unavailable-narrow.png') })
   await page.keyboard.press('Escape')

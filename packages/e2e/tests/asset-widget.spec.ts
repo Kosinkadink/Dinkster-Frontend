@@ -547,8 +547,19 @@ test.describe('multi-select on list-of-asset declarations', () => {
   })
 
   test('shows staged chips, deselects via chip remove, and Apply commits one array', async ({ page }) => {
+    const folder = { id: 'plates', path: '/studio/plates', mode: 'readwrite', state: 'ready' }
+    await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [folder] } }))
+    await page.route('**/api/mounts/locations', (route) => route.fulfill({ json: { mounts: [folder], activeMounts: [folder], importMount: null } }))
     await openAsset(page)
     const editor = page.getByTestId('asset-editor')
+    await expect(editor.getByTestId('upload-destination-summary')).toContainText('The imports folder cannot be used. Choose another folder.')
+    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
+    await expect(editor.locator('input[type="file"]')).toBeDisabled()
+    await editor.getByRole('button', { name: 'Change', exact: true }).click()
+    await selectProductOption(page, editor.getByTestId('upload-destination-mount'), 'plates')
+    await expect(editor.getByTestId('upload-destination-summary')).toContainText('copied to plates/')
+    await expect(editor.getByTestId('asset-upload-trigger')).toBeEnabled()
+    await expect(editor.locator('input[type="file"]')).toBeEnabled()
     await expect(editor.getByTestId('asset-chip')).toHaveCount(2)
     await expect(editor.getByTestId('asset-chip').nth(0)).toContainText('img1.png')
     // Deselect the first via its labeled remove control.
