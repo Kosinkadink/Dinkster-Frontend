@@ -1947,7 +1947,6 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await row.getByTestId('profile-token-save').click()
   await expect(fixture).toHaveAttribute('data-saved-token', 'true')
   await expect(row.getByTestId('profile-token-editor-input')).toBeHidden()
-  await row.getByTestId('profile-connect').click()
   await expect(row.getByTestId('profile-connect')).toBeDisabled()
   await expect(row.getByTestId('profile-connect')).toHaveText('Try again')
   await capture('connecting')
