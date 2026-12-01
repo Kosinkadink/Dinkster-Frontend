@@ -523,6 +523,40 @@ describe('peekSource negative cache', () => {
   const values = {} as DinksterValuesClient
   const candidates = [{ node: 'n1', output: 'image' }]
 
+  it('pages every image of a list in item-then-batch order with its own dimensions', async () => {
+    const shapes = [[2, 32, 48, 3], [1, 64, 96, 3], [3, 80, 120, 3]]
+    const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
+      const query = new URL(url)
+      const element = query.searchParams.get('element')
+      if (element === null) return Response.json({ available: true,
+        descriptor: { typeId: 'list<comfy.IMAGE>', fingerprint: 'list', length: 3 }, renditions: [],
+      })
+      const item = Number(element)
+      if (!query.searchParams.has('rendition')) return Response.json({ available: true,
+        descriptor: { typeId: 'comfy.IMAGE', fingerprint: `item-${item}`, meta: { shape: shapes[item] } },
+        renditions: [{ kind: 'png', mime: 'image/png', default: true, parameters: ['batch'] }],
+      })
+      return new Response(new Uint8Array([item, Number(query.searchParams.get('batch'))]), {
+        headers: { 'Content-Type': 'image/png', 'X-Dinkster-Fingerprint': `item-${item}`, 'X-Dinkster-Rendition': 'png' },
+      })
+    } })
+    vi.stubGlobal('createImageBitmap', vi.fn(async (blob: Blob) => {
+      const [item, batch] = new Uint8Array(await blob.arrayBuffer())
+      return { width: shapes[item!]![2], height: shapes[item!]![1], item, batch }
+    }))
+    const l = loader()
+    try {
+      const expected = [[0, 0], [0, 1], [1, 0], [2, 0], [2, 1], [2, 2]]
+      for (const [index, [item, batch]] of expected.entries()) {
+        const source = l.peekSource(client, exec({}), candidates, 'scene', index)!
+        const preview = await source.load()
+        expect(preview).toMatchObject({ count: 6, width: shapes[item!]![2], height: shapes[item!]![1], image: { item, batch } })
+        expect(source.imageBatch?.count).toBe(6)
+        expect(source.imageBatch?.imageAt(index)).toMatchObject({ listPath: [item], batchIndex: batch })
+      }
+    } finally { l.dispose(); vi.unstubAllGlobals() }
+  })
+
   it('keeps a refused batch page on the selected output and allows paging back', async () => {
     const requests: URL[] = []
     const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
