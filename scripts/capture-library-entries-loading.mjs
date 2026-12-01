@@ -14,7 +14,7 @@ try {
   for (const [width, delay] of ['paging', 'stable'].includes(comparison) ? [] : [[1440, 0], [1440, 1000], [700, 1000]]) {
     for (const state of ['ready', 'empty', 'failure']) {
       const name = `${width}-${delay}-${state}`
-      const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: width === 700 ? 'reduce' : 'no-preference', recordVideo: { dir: out } })
+      const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: width === 700 ? 'reduce' : 'no-preference', recordVideo: { dir: out, size: { width, height: 1000 } } })
       const page = await context.newPage()
       const errors = []
       page.on('pageerror', error => errors.push(error.message))
@@ -59,7 +59,7 @@ try {
   for (const width of [1440, 700]) {
     for (const [kind, title] of [['projects', 'Projects'], ['workflows', 'Saved workflows'], ['assets', 'Files']]) {
       const name = `${width}-paging-${kind}`
-      const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: width === 700 ? 'reduce' : 'no-preference', recordVideo: { dir: out } })
+      const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: width === 700 ? 'reduce' : 'no-preference', recordVideo: { dir: out, size: { width, height: 1000 } } })
       const page = await context.newPage()
       const errors = []
       page.on('pageerror', error => errors.push(error.message))
