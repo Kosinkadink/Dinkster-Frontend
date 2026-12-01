@@ -168,15 +168,16 @@ const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> 
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
 
-it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+it.each(['running', 'muted', 'muted-legacy', 'bypassed', 'wired', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested'] as const)('binds repeating seed taps at their origin: %s', (state) => {
   const seedInput = state === 'grouped' ? 'mode.seeds.first' : 'value'
   const origin = state === 'nested' ? 'source.inner' : 'source'
+  const muted = state === 'muted' || state === 'muted-legacy'
   const child: GraphDef = {
     ...compileGraph({
       nodes: {
         source: state === 'grouped'
-          ? { ...typedNode('source', 'GroupSeedSource', { [seedInput]: 7 }, 'muted'), dynamic: { mode: { selected: 'large' }, 'mode.seeds': { members: ['first'] } } }
-          : { ...typedNode('source', state === 'nested' ? '#seed-body' : 'SeedSource', { value: 7 }), ...(state === 'muted' || state === 'bypassed' ? { mode: state } : {}) },
+          ? { ...typedNode('source', 'GroupSeedSource', { [seedInput]: 7 }), mode: 'bypassed', dynamic: { mode: { selected: 'large' }, 'mode.seeds': { members: ['first'] } } }
+          : { ...typedNode('source', state === 'nested' ? '#seed-body' : 'SeedSource', { value: 7 }), ...(muted ? { mode: 'muted' as const } : state === 'bypassed' ? { mode: state } : {}) },
         receiver: typedNode('receiver', 'NarrowSeed', { value: 3 }),
         plain: typedNode('plain', 'ValueNode', { value: 99 }),
         upstream: typedNode('upstream', 'ValueNode'),
@@ -195,7 +196,7 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsuppor
         { id: asPortId('seed'), binds: { kind: 'port', ...port('receiver', 'out0') } },
         { id: asPortId('plain'), binds: { kind: 'port', ...port('plain', 'out0') } },
         ...(state === 'running' ? [{ id: asPortId('source'), binds: { kind: 'port' as const, ...port('source', 'out0') } }] : []),
-        ...(state !== 'grouped' ? [{ id: asPortId('field'), binds: { kind: 'widgetTap' as const, ...tap('source', seedInput) } }] : []),
+        ...(state !== 'grouped' && !muted ? [{ id: asPortId('field'), binds: { kind: 'widgetTap' as const, ...tap('source', seedInput) } }] : []),
       ],
     ),
   }
@@ -214,7 +215,7 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsuppor
     document: { ...doc(root), graphs: { g0: root, body: child, ...(state === 'nested' ? { 'seed-body': seedBody } : {}) } },
     revision: 1, resolve: (type) => schemas.get(type), scope: { kind: 'full' },
     connection: asConnectionId('c0'), schemaHash: 'seed-tap-test',
-    graphFeatures: ['regions', 'absentInput', ...(state === 'unsupported' ? [] : ['seedFields'])],
+    graphFeatures: ['regions', ...(state === 'muted-legacy' ? [] : ['absentInput']), ...(state === 'unsupported' ? [] : ['seedFields'])],
   })
   if (state === 'unsupported') {
     expect(result.ok).toBe(false)
@@ -233,6 +234,21 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsuppor
   expect(isDinksterRegionEntry(frame)).toBe(true)
   if (!isDinksterRegionEntry(frame)) return
   const body = frame.region.body
+  if (muted) {
+    expect(body.seedFields).toBeUndefined()
+    if (state === 'muted-legacy') {
+      expect(result.artifact.diagnostics.map((diagnostic) => diagnostic.code)).toContain('compile.link.dropped')
+    }
+    for (const id of ['receiver', 'plain']) {
+      const receiver = body.nodes[id]!
+      expect(receiver).toBeDefined()
+      if (!isDinksterRegionEntry(receiver)) {
+        if (state === 'muted-legacy') expect(receiver.inputs.value).toBe(id === 'receiver' ? 3 : 99)
+        else expect(receiver.inputs.value).toHaveProperty('$absent')
+      }
+    }
+    return
+  }
   const expected = state === 'wired'
     ? { $link: { node: 'upstream', output: 'out0' } }
     : state === 'boundary' || state === 'index'

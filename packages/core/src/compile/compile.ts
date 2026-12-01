@@ -2098,7 +2098,7 @@ function compileImpl(
   ): readonly ResolvedNodeInput[] | 'muted' | undefined => {
     const ref: PortRef = { node: nodeId, port: inputId as PortRef['port'] }
     const resolved = resolveInputPort(path, defId, ref, sink)
-    if (resolved !== 'bypassed' && !(resolved === 'muted' && regionOfPath(path))) return resolved
+    if (resolved !== 'bypassed') return resolved
     // Bypass changes dataflow only. The bypassed node itself is absent from
     // `flat`, so recover its occurrence-aware elaborated input directly and
     // use the same staged-value precedence below.
@@ -2108,7 +2108,6 @@ function compileImpl(
     const input = node && schema
       ? (ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)).inputsByAddr.get(portAddressKey(ref.port))
       : undefined
-    if (resolved === 'muted' && input?.spec.seed !== true) return resolved
     if (!node || !input) return undefined
     return [{ runtimeId: occurrenceKey({ instancePath: path, node: nodeId }), inputId: input.spec.id, input }]
   }
