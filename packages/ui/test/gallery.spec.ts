@@ -692,7 +692,7 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
     await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(2)
     await expect(menu.getByRole('menuitemcheckbox', { name: 'Image', exact: true })).toBeChecked()
     await expect(menu.getByRole('menuitemcheckbox', { name: 'Image file', exact: true })).toHaveAccessibleDescription('An image stored in a file.')
-    await expect(menu.getByRole('menuitem', { name: 'Image sequence' })).toBeDisabled()
+    await expect(menu.getByRole('menuitem', { name: 'Image sequence' })).toHaveCount(0)
     await input.press('Home')
     expect(await input.evaluate((node: HTMLInputElement) => node.selectionStart)).toBe(0)
     await input.press('End')
@@ -716,7 +716,7 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
     await input.press('ArrowDown')
     await input.press('Enter')
     await expect(input).toBeFocused()
-    await expect(menu.getByRole('menuitem', { name: 'Image sequence' })).toBeDisabled()
+    await expect(menu.getByRole('menuitem', { name: 'Image sequence' })).toHaveCount(0)
     await input.fill('stored')
     await expect(menu.getByRole('menuitem')).toHaveCount(0)
     await expect(page.getByRole('status', { name: '', exact: true }).filter({ hasText: 'No matches' })).toBeVisible()
@@ -1269,8 +1269,7 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await unavailable.click()
   await expect(
     page.getByRole('menu', { name: 'Unavailable actions' }),
-  ).toBeFocused()
-  await page.keyboard.press('Escape')
+  ).toHaveCount(0)
   await expect(unavailable).toBeFocused()
   await expect(page.getByRole('menu')).toHaveCount(0)
   await trigger.click()

@@ -203,7 +203,7 @@ import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCor
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -3409,7 +3409,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return item?.action !== undefined ? item as MenuActionItem : undefined
     }
     lifecycleSelectNodes = (ids) => controller.setSelection(ids)
-    /** A node's own menu buttons, run like body buttons; an off one says why. */
+    /** A node's own menu buttons share the body button availability rules. */
     const nodeMenuButtonGroups = (tab: Tab, target: MenuTarget, schema: NodeSchema | undefined): ResolvedMenuGroup[] => {
       if (target.kind !== 'node' || schema?.menu === undefined) return []
       const labels = renderer.getScene().nodes.find((node) => node.id === target.nodeId)?.elaborated?.menu
@@ -3510,15 +3510,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               action: { kind: 'host' as const, action: 'extractSubgraph' },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
             },
-            // Repeating subgraphs keep the action pressable so its refusal is shown.
             ...(canFlattenSubgraph() ? [{
               id: 'core.subgraph.flatten',
               label: 'Flatten subgraph',
               icon: 'ungroup',
               ...(props.app.keybindings.combo('subgraph.flatten') ? { shortcut: props.app.keybindings.combo('subgraph.flatten')! } : {}),
               action: { kind: 'host' as const, action: 'flattenSubgraph' },
-              disabled: isReadOnlyTab(tab) || (flattenRefusal !== undefined &&
-                flattenRefusal.code !== 'subgraph.flatten.repeatUnsupported'),
+              disabled: isReadOnlyTab(tab) || flattenRefusal !== undefined,
             }] : []),
             // Saving reads the document only, so a frozen run view may save too.
             ...(canFlattenSubgraph() ? [{
@@ -3543,7 +3541,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         : submenu?.children !== undefined
           ? [{ group: `toolbox-${submenuId}`, items: submenu.children }]
           : []
-      if (groups.length === 0) {
+      if (menuFlat(groups).length === 0) {
         if (target.kind === 'saveTarget') {
           openCanvasMenu({ kind: 'node', nodeId: target.nodeId }, worldX, worldY)
           return

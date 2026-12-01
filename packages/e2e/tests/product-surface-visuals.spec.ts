@@ -1088,10 +1088,9 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await page.getByTestId('queue-button').hover()
   await expect(tooltip).toHaveText('The engine is still starting')
   await page.mouse.click(title.x, title.y, { button: 'right' })
+  await expect(page.getByRole('menuitem', { name: /^Rename/ })).toBeVisible()
   const upTo = page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' })
-  await expect(upTo).toHaveAttribute('aria-disabled', 'true')
-  await upTo.hover()
-  await expect(tooltip).toHaveText('The engine is still starting')
+  await expect(upTo).toHaveCount(0)
   await page.keyboard.press('Escape')
   // Search lists the copy's types, and placing one adds it with the copy's defaults.
   await page.getByTestId('topbar-search').click()

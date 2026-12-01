@@ -42,6 +42,7 @@ import { CanvasHost, coreOccurrencePlanner } from './CanvasHost.js'
 import { tabPicture } from './tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
 import { ContextMenu } from './ContextMenu.js'
+import { menuFlat } from './menu-target.js'
 import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runAttributionLabel } from './run-attribution.js'
@@ -287,6 +288,7 @@ export function DinksterAppMenu(props: {
     }]
   }
   const show = (): void => {
+    if (menuFlat(groups()).length === 0) return
     const rect = button.getBoundingClientRect()
     setAnchor({ x: rect.left, y: rect.bottom + 2 })
     setOpen(true)

@@ -106,9 +106,9 @@ test('pages omit workflow-only actions, close by keyboard, and close when disabl
     .click({ button: 'right' })
   await expect(
     page.getByRole('menuitem', { name: 'Duplicate', exact: true }),
-  ).toBeVisible()
+  ).toHaveCount(0)
   await expect(
     page.getByRole('menuitem', { name: 'Share', exact: true }),
-  ).toBeVisible()
+  ).toHaveCount(0)
   await page.keyboard.press('Escape')
 })

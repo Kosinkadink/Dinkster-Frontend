@@ -326,7 +326,7 @@ test('custom menu content keeps string names, separate descriptions and selectio
       const target = key === 'ArrowDown' ? plain : described
       await expect(target).toBeFocused()
       await expect(target).toBeInViewport({ ratio: 1 })
-      await expect(menu.getByRole('menuitem', { name: 'Unavailable image type', exact: true })).toBeDisabled()
+      await expect(menu.getByRole('menuitem', { name: 'Unavailable image type', exact: true })).toHaveCount(0)
       expect(await page.evaluate(() => [window.scrollX, window.scrollY])).toEqual(scroll)
       await page.keyboard.press('Escape')
       await expect(trigger).toBeFocused()
