@@ -98,6 +98,15 @@
   border: 1px solid var(--dinkster-accent-border);
   border-radius: var(--dinkster-radius-control);
 }
+.library-panel[data-source='packs'] :is(.collection-initials, .library-detail-initials) {
+  color: var(--dinkster-text-primary);
+  background: var(--dinkster-action-neutral-bg);
+  border: 0;
+}
+.library-panel[data-source='packs'] .collection-items > .dinkster-disclosure { grid-column: 1 / -1; }
+.library-panel[data-source='packs'] .collection-entry { padding-inline-start: var(--dinkster-space-24); }
+.library-panel[data-source='packs'] :is(.collection-thumb, .collection-initials) { width: var(--dinkster-space-24); height: var(--dinkster-space-24); }
+.library-panel[data-source='packs'] .collection-child { margin-inline-start: 0; padding-inline-start: calc(var(--dinkster-space-24) * 2 + var(--dinkster-space-8)); }
 :is(.library-panel[data-source='packs'], .library-panel[data-source='templates'], .library-panel[data-source='workflows'], .library-panel[data-source='blueprints']) .collection-badge,
 .library-detail-badges span {
   padding: 0 var(--dinkster-space-8);
