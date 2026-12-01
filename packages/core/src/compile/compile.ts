@@ -1564,10 +1564,10 @@ function compileImpl(
           }
           if (isWidgetTapRef(endpoint)) {
             const ref: PortRef = { node: endpoint.node, port: endpoint.tap }
+            const inputs = tappedInputs(at.path, at.defId, endpoint.node, endpoint.tap, [])
             const driver = index.inputDriverOf.get(portRefKey(ref))
             const netSource = index.netSourceOf.get(portRefKey(ref))
-            if (driver || netSource) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', path: at.path, defId: at.defId, endpoint: driver?.from ?? netSource! } }] }
-            const inputs = tappedInputs(at.path, at.defId, endpoint.node, endpoint.tap, [])
+            if (inputs !== 'muted' && (driver || netSource)) return { steps: [{ kind: 'recurse', at: { kind: 'endpoint', path: at.path, defId: at.defId, endpoint: driver?.from ?? netSource! } }] }
             const absent = (inputs === undefined || inputs.length === 0) &&
               tapsAbsentRow(at.defId, endpoint.node, endpoint.tap)
             if (absent) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `field '${endpoint.node}.${endpoint.tap}' is no longer part of its node`, absent: true } }] }

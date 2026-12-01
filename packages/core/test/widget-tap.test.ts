@@ -168,16 +168,19 @@ const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> 
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
 
-it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired', 'wired-muted', 'wired-muted-legacy', 'wired-muted-export', 'wired-bypassed', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested'] as const)('binds repeating seed taps at their origin: %s', (state) => {
   const seedInput = state === 'grouped' ? 'mode.seeds.first' : 'value'
   const origin = state === 'nested' ? 'source.inner' : 'source'
-  const muted = state === 'muted' || state === 'muted-legacy' || state === 'muted-export'
+  const muted = state.includes('muted')
+  const legacy = state.endsWith('legacy')
+  const mutedExport = state.endsWith('muted-export')
+  const wired = state.startsWith('wired')
   const child: GraphDef = {
     ...compileGraph({
       nodes: {
         source: state === 'grouped'
           ? { ...typedNode('source', 'GroupSeedSource', { [seedInput]: 7 }), mode: 'bypassed', dynamic: { mode: { selected: 'large' }, 'mode.seeds': { members: ['first'] } } }
-          : { ...typedNode('source', state === 'nested' ? '#seed-body' : 'SeedSource', { value: 7 }), ...(muted ? { mode: 'muted' as const } : state === 'bypassed' ? { mode: state } : {}) },
+          : { ...typedNode('source', state === 'nested' ? '#seed-body' : 'SeedSource', { value: 7 }), ...(muted ? { mode: 'muted' as const } : state.endsWith('bypassed') ? { mode: 'bypassed' as const } : {}) },
         receiver: typedNode('receiver', 'NarrowSeed', { value: 3 }),
         plain: typedNode('plain', 'ValueNode', { value: 99 }),
         upstream: typedNode('upstream', 'ValueNode'),
@@ -185,7 +188,7 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
       links: {
         first: link('first', tap('source', seedInput), port('receiver', 'value')),
         chain: link('chain', tap('receiver', 'value'), port('plain', 'value')),
-        ...(state === 'wired' ? { incoming: link('incoming', port('upstream', 'out0'), port('source', 'value')) } : {}),
+        ...(wired ? { incoming: link('incoming', port('upstream', 'out0'), port('source', 'value')) } : {}),
         ...(state === 'index' ? { incoming: link('incoming', port('$region', 'index'), port('source', 'value')) } : {}),
       },
     }),
@@ -196,7 +199,7 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
         { id: asPortId('seed'), binds: { kind: 'port', ...port('receiver', 'out0') } },
         { id: asPortId('plain'), binds: { kind: 'port', ...port('plain', 'out0') } },
         ...(state === 'running' ? [{ id: asPortId('source'), binds: { kind: 'port' as const, ...port('source', 'out0') } }] : []),
-        ...(state !== 'grouped' && (!muted || state === 'muted-export') ? [{ id: asPortId('field'), binds: { kind: 'widgetTap' as const, ...tap('source', seedInput) } }] : []),
+        ...(state !== 'grouped' && (!muted || mutedExport) ? [{ id: asPortId('field'), binds: { kind: 'widgetTap' as const, ...tap('source', seedInput) } }] : []),
       ],
     ),
   }
@@ -215,14 +218,14 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
     document: { ...doc(root), graphs: { g0: root, body: child, ...(state === 'nested' ? { 'seed-body': seedBody } : {}) } },
     revision: 1, resolve: (type) => schemas.get(type), scope: { kind: 'full' },
     connection: asConnectionId('c0'), schemaHash: 'seed-tap-test',
-    graphFeatures: ['regions', ...(state === 'muted-legacy' ? [] : ['absentInput']), ...(state === 'unsupported' ? [] : ['seedFields'])],
+    graphFeatures: ['regions', ...(legacy ? [] : ['absentInput']), ...(state === 'unsupported' ? [] : ['seedFields'])],
   })
   if (state === 'unsupported') {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.diagnostics.map((d) => d.code)).toContain('compile.seedFields.unsupported')
     return
   }
-  if (state === 'muted-export') {
+  if (mutedExport) {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.diagnostics).toContainEqual(expect.objectContaining({
       code: 'compile.region.outputUnresolved', message: "region output 'field' is driven by a muted occurrence",
@@ -243,20 +246,20 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
   const body = frame.region.body
   if (muted) {
     expect(body.seedFields).toBeUndefined()
-    if (state === 'muted-legacy') {
+    if (legacy) {
       expect(result.artifact.diagnostics.map((diagnostic) => diagnostic.code)).toContain('compile.link.dropped')
     }
     for (const id of ['receiver', 'plain']) {
       const receiver = body.nodes[id]!
       expect(receiver).toBeDefined()
       if (!isDinksterRegionEntry(receiver)) {
-        if (state === 'muted-legacy') expect(receiver.inputs.value).toBe(id === 'receiver' ? 3 : 99)
+        if (legacy) expect(receiver.inputs.value).toBe(id === 'receiver' ? 3 : 99)
         else expect(receiver.inputs.value).toHaveProperty('$absent')
       }
     }
     return
   }
-  const expected = state === 'wired'
+  const expected = wired
     ? { $link: { node: 'upstream', output: 'out0' } }
     : state === 'boundary' || state === 'index'
       ? { $link: { node: '$region', output: state === 'boundary' ? 'item' : 'index' } }
@@ -272,7 +275,7 @@ it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired'
     expect(source).toBeDefined()
     if (!isDinksterRegionEntry(source)) expect(source.inputs.value).toEqual(expected)
   }
-  expect(body.seedFields).toEqual(['wired', 'boundary', 'index'].includes(state) ? undefined : {
+  expect(body.seedFields).toEqual(wired || ['boundary', 'index'].includes(state) ? undefined : {
     [JSON.stringify([`frame.${origin}`, seedInput])]: state === 'grouped'
       ? { node: 'source', nodeType: 'GroupSeedSource', input: seedInput, value: 7,
           context: { source: { nodeType: 'GroupSeedSource', inputs: { [seedInput]: null }, outputMembers: { 'mode.seeds': ['first'] }, slotVariants: { mode: 'large' } } } }
