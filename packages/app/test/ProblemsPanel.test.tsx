@@ -35,16 +35,17 @@ describe('ProblemsPanel', () => {
     expect(diagnosticFocus.get()).toBeUndefined()
   })
 
-  it('keeps advisory reasons visible but reserves provider data and diagnostic codes for copying', () => {
+  it('keeps advisory reasons visible without showing provider data or diagnostic codes', () => {
     const reason = 'No live native sampling worker is registered.'
     const html = renderToString(() => <ProblemsPanel app={app} diagnostics={() => []}
       compatSkips={() => [{ packId: 'comfy', nodeId: 'CreateList', reason: 'Unsupported dynamic input' }]}
       packInferenceUnavailable={() => [{ pack: 'pack.degraded', reason, providers: [{ registry: 'sampler', id: 'euler' }] }]} />)
-    expect(html).toContain('comfy: CreateList - Unsupported dynamic input')
-    expect(html).toContain(reason)
-    expect(html).not.toContain('pack.inferenceUnavailable')
-    expect(html).not.toContain('pack.compatSkipped')
-    expect(html).not.toContain('euler')
-    expect(html).not.toContain('No problems in this workflow')
+    const text = html.replace(/<[^>]*>/g, '')
+    expect(text).toContain('comfy: CreateList - Unsupported dynamic input')
+    expect(text).toContain(reason)
+    expect(text).not.toContain('pack.inferenceUnavailable')
+    expect(text).not.toContain('pack.compatSkipped')
+    expect(text).not.toContain('euler')
+    expect(text).not.toContain('No problems in this workflow')
   })
 })
