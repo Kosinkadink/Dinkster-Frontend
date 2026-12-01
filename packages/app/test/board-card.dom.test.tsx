@@ -12,7 +12,7 @@ afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unst
 it('shows a canvas editing hint instead of structured read-only values without repeating it on hover', async () => {
   const values = { object: { width: 17 }, array: [3, 8], nil: null, boolean: false, text: 'Landscape', zero: 0 }
   const schema: NodeSchema = { type: 'CanvasControls', displayName: 'Canvas controls', category: 'test', source: 'v3', isOutputNode: false,
-    body: Object.keys(values).map((id) => ({ kind: 'input', id, type: { kind: 'concrete', name: 'PAINTER' },
+    body: Object.keys(values).map((id) => ({ kind: 'input', id, optional: false, type: { kind: 'concrete', name: 'PAINTER' },
       widget: { widgetType: 'PAINTER', options: {} } })),
   }
   const app = createWorkflowApp([schema])
