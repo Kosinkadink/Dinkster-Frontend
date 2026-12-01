@@ -2637,6 +2637,7 @@
   "projects.action.opening": "Opening",
   "projects.action.tryAgain": "Try again",
   "projects.action.cancel": "Cancel",
+  "projects.action.returnToEditor": "Return to project",
   "projects.time.opened": "Opened {when}",
   "projects.time.justNow": "just now",
   "projects.time.neverOpened": "Never opened",

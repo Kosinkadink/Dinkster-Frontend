@@ -28,12 +28,12 @@ it.each(['completed', 'failed', 'cancelled', 'running', 'unavailable'] as const)
     const app = prepareWorkflowApp(new AppState())
     const backend = app.backends.get()[0]!
     const ref = { connection: backend.id, prompt: asPromptId('job') }
-    const submitted = app.createWorkflow()
+    const submitted = await app.createWorkflow()
     const compiled = app.compileTab(submitted)
     if (!compiled?.ok) throw new Error('Cancellation workflow did not compile')
     app.store.register(ref, compiled.artifact, 1, { workflowName: 'Submitted workflow' })
     app.store.apply({ kind: 'started', execution: ref, timestamp: 1 })
-    app.createWorkflow()
+    await app.createWorkflow()
     vi.spyOn(backend.connection, 'cancel').mockImplementation(async () => {
       if (outcome === 'unavailable') throw new Error('offline')
       if (outcome === 'cancelled') app.store.apply({ kind: 'cancelled', execution: ref, timestamp: 2 })

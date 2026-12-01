@@ -78,11 +78,25 @@ test('Projects counts only this browser and person recoverable unsaved workflows
     await row(name).click()
     const header = page.locator('.dinkster-project-header')
     await expect(header).toContainText(name)
+    if (count) {
+      await expect(row(name)).not.toContainText('Never opened')
+      await expect(header).not.toContainText('Never opened')
+    } else {
+      await expect(row(name)).toContainText('Never opened')
+      await expect(header).toContainText('Never opened')
+    }
     if (count) await expect(header).toContainText(`${count} unsaved workflow${count === 1 ? '' : 's'}`)
     else await expect(header).not.toContainText('unsaved')
     await expect(page.getByText(count ? 'No saved workflows yet' : 'No workflows yet', { exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`unsaved-${count}.png`) })
   }
+  const opened = { ...entries[0]!, lastOpenedAt: new Date(Date.now() - 3 * 60_000).toISOString() }
+  entries[0] = opened
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await row('Bookshop diorama').click()
+  await expect(row('Bookshop diorama')).toContainText('Opened 3 minutes ago - 5 unsaved workflows')
+  await expect(page.locator('.dinkster-project-header')).toContainText('Opened 3 minutes ago - 5 unsaved workflows')
+  await page.screenshot({ path: testInfo.outputPath('unsaved-opened.png') })
   await openProject(page, 'Bookshop diorama')
   await expect(page.locator('.tab')).toHaveCount(5)
   await home(page)
@@ -132,6 +146,7 @@ test('Projects Open restores only this person and project selection without losi
     if (path === '/api/nodes') return route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'project-opening-test', schemaWire: 2 }, nodes: {},
     } })
+    if (path === '/api/library') return route.fulfill({ json: { records: [], cursor: null } })
     if (path === '/api/library/chosen') return availability === 'deleted'
       ? route.fulfill({ status: 404 })
       : route.fulfill({ json: {
@@ -227,6 +242,8 @@ test('Projects Open restores only this person and project selection without losi
   await expect(page.locator('.tab.active')).toContainText('Untitled')
   await home(page)
   person = 'alice'
+  await page.reload()
+  await expect(page.getByTestId('projects-page')).toBeVisible()
   await openProject(page, projects[0]!.name)
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
   await home(page)

@@ -360,6 +360,12 @@
 }
 .gesture-refusal-toast[data-wire] > span { text-wrap: balance; }
 
+.gesture-refusal-toast.tab-rename-refusal {
+  width: max-content;
+  max-width: calc(100vw - var(--dinkster-space-16));
+}
+.tab-rename-refusal > span { text-wrap: balance; }
+
 .dinkster-engine-settings :is(.dinkster-setting-locked, .dinkster-settings-note),
 .dinkster-engine-settings .dinkster-settings-section:has(.dinkster-setting-locked) > h2 {
   color: var(--dinkster-text-primary);

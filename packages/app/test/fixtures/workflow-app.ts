@@ -1,4 +1,5 @@
 import { vi } from 'vitest'
+import { DinksterConnection } from '@dinkster/client'
 import type { NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { AppState } from '../../src/app-state.js'
 import { scopedStorageKey } from '../../src/projects.js'
@@ -19,6 +20,8 @@ function workflowStorage(restored?: WorkflowDocument): Storage {
 }
 
 export function createWorkflowApp(schemas: readonly NodeSchema[] | null = [], restored?: WorkflowDocument): AppState {
+  if (!vi.isMockFunction(DinksterConnection.prototype.listLibrary))
+    vi.spyOn(DinksterConnection.prototype, 'listLibrary').mockResolvedValue({ records: [] })
   vi.stubGlobal('localStorage', workflowStorage(restored))
   const app = new AppState()
   // Null preserves catalog absence for tests of schema-arrival ordering.
@@ -31,6 +34,8 @@ export function createWorkflowApp(schemas: readonly NodeSchema[] | null = [], re
 }
 
 export function prepareWorkflowApp(app: AppState): AppState {
+  if (!vi.isMockFunction(DinksterConnection.prototype.listLibrary))
+    vi.spyOn(DinksterConnection.prototype, 'listLibrary').mockResolvedValue({ records: [] })
   if (globalThis.localStorage === undefined) vi.stubGlobal('localStorage', workflowStorage())
   for (const backend of app.backends.get()) {
     if (backend.registry.get() === undefined) {
