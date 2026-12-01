@@ -163,6 +163,47 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
 
+it('keeps held body wires attached to the live inside faces of their frame rings', () => {
+  const type = { kind: 'concrete' as const, name: 'INT' }
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'in', type, optional: true }, { kind: 'output', id: 'out', type }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'held-frame-wire', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body', values: {} } }, links: {}, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, links: {}, nets: {}, reroutes: {},
+      boundary: { body: [
+        { kind: 'input', id: 'input', binds: { kind: 'port', node: 'inner', port: 'in' } },
+        { kind: 'output', id: 'output', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ] } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 400, y: 200 }, frame: { open: true } } } },
+    body: { nodes: { inner: { position: { x: 80, y: 70 } } } } } } }).document!
+  const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  const frame = scene.nodes.find((node) => node.id === 'frame')!
+  const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
+  for (const [dx, dy] of [[-260, -120], [400, 200]] as const) {
+    const { ctx, calls } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    try {
+      renderer.setViewport({ x: 0, y: 0, scale: 1 })
+      renderer.setScene(scene)
+      renderer.setOverlay({ dragOffsets: new Map([[inner.id, { dx, dy }]]) })
+      renderer.renderNow()
+      const held = renderer.nodeForPaint(frame)
+      for (const link of scene.links.filter((link) => link.boundary)) {
+        const entering = link.from.kind === 'port' && link.from.node === frame.id
+        const ringX = held.x + (entering ? 0 : held.layout.width)
+        const ringY = entering ? link.y1 : link.y2
+        const nodeX = (entering ? link.x2 : link.x1) + dx
+        const nodeY = (entering ? link.y2 : link.y1) + dy
+        const curves = calls.flatMap((call, index) => call.method === 'bezierCurveTo' ? [{ start: calls[index - 1], end: call }] : [])
+        expect(curves.some(({ start, end }) => start?.method === 'moveTo' &&
+          start.args[0] === (entering ? ringX : nodeX) && start.args[1] === (entering ? ringY : nodeY) &&
+          end.args[4] === (entering ? nodeX : ringX) && end.args[5] === (entering ? nodeY : ringY)),
+        `whole ${entering ? 'input' : 'output'} wire during (${dx},${dy}) drag`).toBe(true)
+      }
+    } finally { renderer.dispose() }
+  }
+})
+
 it('fits long boundary names to the minimum node width in frames and entered views without cutting short names', () => {
   const names = ['A very long input pin name which must be clipped', 'An equally long output pin name which must be clipped']
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
