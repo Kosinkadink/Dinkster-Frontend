@@ -647,18 +647,35 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
   const incoming = elabInputsOf(view.elaborated).filter((field) => view.connectivity.isInputConnected(valueKeyOf(field)))
     .map((field) => {
       const path = valueKeyOf(field)
-      return { path, value: view.incomingValue(path), type: view.incomingType(path) }
+      return { path, value: view.incomingValue(path), type: view.incomingType(path), count: view.listCountOf(path) }
     })
   const stamp = JSON.stringify([doc.root, doc.graphs, view.schema, incoming])
   return (view.schema.validate ?? []).flatMap((rule, index): StoredRuleFix[] => {
     if (!failed.has(index) || rule.fix.length === 0 || !rule.fixLabel?.trim()) return []
     const diagnostic = view.elaborated.diagnostics.find((candidate) => candidate.code === 'node.rule.failed' && candidate.data?.['rule'] === index)!
     const fields = diagnostic.data?.['fields'] as readonly string[]
-    const cause = JSON.stringify([rule, fields.map(path => [path, view.node.values[path],
-      view.incomingValue(path), view.incomingType(path), view.listCountOf(path)])])
     let steps: readonly Step[]
     try { steps = decodeSteps(rule.fix) } catch { return [] }
     const context = view.contexts.get('')
+    // Diagnostic fields exclude opaque inputs; list_count still depends on them.
+    const dependencies = new Set(fields)
+    if (context !== undefined) {
+      const formulas = [rule.check.formula, ...steps.flatMap(step =>
+        step.step === 'set' && step.value.kind === 'formula' ? [step.value.text] : [])]
+      for (const text of formulas) {
+        let names: ReadonlySet<string>
+        try { names = Formula.parse(text, context.scope).uses().names } catch (error) {
+          if (error instanceof FormulaRefused) continue
+          throw error
+        }
+        for (const name of names) {
+          const path = context.paths.get(name)
+          if (path !== undefined) dependencies.add(path)
+        }
+      }
+    }
+    const cause = JSON.stringify([rule, [...dependencies].map(path => [path, view.node.values[path],
+      view.incomingValue(path), view.incomingType(path), view.listCountOf(path)])])
     const automatic = rule.automaticFix === 'itemOutsideList' && context !== undefined && steps.every(step => {
       if (step.step !== 'set' || step.value.kind === 'lookup') return false
       if (step.value.kind === 'literal') return true

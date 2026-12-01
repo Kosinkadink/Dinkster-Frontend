@@ -17,8 +17,10 @@ it('applies only enrolled known-list endpoint fixes with the initiating edit and
   for (const policy of ['ask', 'apply']) for (const numeric of ['ask', 'apply']) {
     for (const count of [4, 0, undefined]) for (const index of [7, -5, 3, -4, -1]) {
       const source = parseDinksterSchema('source', { body: [
+        { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, default: count ?? 0,
+          widget: { type: 'NUMBER', min: 0 } },
         { kind: 'output', id: 'items', type: { kind: 'list', element: { kind: 'concrete', types: ['INT'] } },
-          ...(count === undefined ? {} : { listCount: count }) },
+          ...(count === undefined ? {} : { listCount: { formula: 'count' } }) },
       ] }).schema!
       const decoded = parseDinksterSchema('selector', { body: [
         { kind: 'input', id: 'items', type: { kind: 'list', element: { kind: 'concrete', types: ['INT'] } } },
@@ -83,6 +85,23 @@ it('applies only enrolled known-list endpoint fixes with the initiating edit and
           expect(tab.store.doc.graphs.g!.nodes.select!.values.index).toBe(3)
           expect(tab.store.undo()).toBe(true)
           expect(tab.store.doc).toEqual(invalid)
+        }
+        if (count === 4 && (index === 7 || index === -5)) {
+          expect(tab.store.dispatch({ command: 'node.setValue', params: {
+            graphId: 'g', nodeId: 'select', inputId: 'index', value: index,
+          } }).ok).toBe(true)
+          const invalid = tab.store.doc
+          expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g', nodeId: 'source', inputId: 'count', value: 3,
+          } })).ok).toBe(true)
+          const shrunk = tab.store.doc
+          expect(shrunk.graphs.g!.nodes.select!.values.index).toBe(policy === 'apply' ? index === 7 ? 2 : 0 : index)
+          expect(shrunk.graphs.g!.nodes.manual!.values.index).toBe(index)
+          expect(shrunk.graphs.g!.nodes.control!.values.index).toBe(203)
+          expect(tab.store.undo()).toBe(true)
+          expect(tab.store.doc).toEqual(invalid)
+          expect(tab.store.redo()).toBe(true)
+          expect(tab.store.doc).toEqual(shrunk)
         }
       } finally { app.dispose() }
     }

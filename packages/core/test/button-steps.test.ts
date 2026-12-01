@@ -269,6 +269,32 @@ describe('one press is one undo step, or nothing', () => {
       .toMatchObject({ kind: 'done' })
     expect(valuesOf(wired)).toEqual({ width: 7, amount: 14 })
 
+    addSchema('test.counted-source', [{ kind: 'output', id: 'items',
+      type: { kind: 'list', element: { kind: 'concrete', types: ['INT'] } }, listCount: 4 }])
+    const selector = parseDinksterSchema('test.counted-selector', { body: [
+      { kind: 'input', id: 'items', type: { kind: 'wildcard' } },
+      { kind: 'input', id: 'index', type: { kind: 'concrete', types: ['INT'] }, default: 7,
+        widget: { type: 'NUMBER', min: -1000 } },
+    ], validate: [{ check: { formula: 'index < list_count(items)' }, message: 'Past end', fixLabel: 'Use the last item',
+      fix: [{ step: 'set', field: 'index', value: { formula: 'list_count(items) - 1' } }] }],
+    }).schema!
+    SCHEMAS.set(selector.type, selector)
+    const counted = sessionOf(documentOf({ n1: { type: selector.type, values: { index: 7 } },
+      source: { type: 'test.counted-source' } }, link('items-wire', ['source', 'items'], ['n1', 'items'])))
+    const countOffer = storedRuleFixes(counted.doc, target, host)[0]!
+    addSchema('test.counted-source', [{ kind: 'output', id: 'items',
+      type: { kind: 'list', element: { kind: 'concrete', types: ['INT'] } }, listCount: 3 }])
+    const countedBefore = counted.doc
+    expect(await applyStoredProblemFixes(counted, [countOffer], host, { staleMessage: stale }))
+      .toMatchObject({ kind: 'failed', message: stale })
+    expect(counted.doc).toEqual(countedBefore)
+    expect(counted.canUndo).toBe(false)
+    expect(await applyStoredProblemFixes(counted, storedRuleFixes(counted.doc, target, host), host))
+      .toMatchObject({ kind: 'done' })
+    expect(valuesOf(counted)).toEqual({ index: 2 })
+    expect(counted.undo()).toBe(true)
+    expect(counted.doc).toEqual(countedBefore)
+
     SCHEMAS.set(type, { ...schema, validate: [{ ...schema.validate![0]!, fix: [{ step: 'future-step' }] }] })
     expect(storedRuleFixes(session.doc, target, host)).toEqual([])
     expect(await applyStoredProblemFixes(session, storedNumberFixes(session.doc, target, host), host))
