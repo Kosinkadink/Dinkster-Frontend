@@ -116,10 +116,15 @@ test('floating node previews stay whole and return to the results after a shorte
   })).toBe(true)
   expect((await preview.locator('canvas').boundingBox())!.height).toBeLessThan(originalDrawing)
   expect(await preview.getByRole('heading').evaluate((element) => getComputedStyle(element).fontSize)).toBe(textSize)
-  await page.setViewportSize({ width: 1600, height: 900 })
   await field(search).fill('Image Batch to List')
   await expect(preview.getByRole('heading')).toHaveText('Image Batch to List')
-  await search.scrollIntoViewIfNeeded()
+  await expect.poll(async () => {
+    const results = (await search.locator('.dinkster-search-group').first().boundingBox())!
+    const panel = (await preview.boundingBox())!
+    return Math.abs(panel.y - Math.max(8, Math.min(results.y, 292 - panel.height)))
+  }).toBeLessThanOrEqual(1)
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await search.evaluate((element) => element.scrollIntoView({ block: 'start' }))
   await expect.poll(async () => {
     const results = (await search.locator('.dinkster-search-group').first().boundingBox())!
     return Math.abs((await preview.boundingBox())!.y - results.y)
