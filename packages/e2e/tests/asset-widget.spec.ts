@@ -39,8 +39,11 @@ async function openAsset(page: Page): Promise<void> {
   await page.getByTestId('graph-canvas').focus()
   const point = await widgetRowPoint(page)
   await page.mouse.click(point.x, point.y)
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
-  await expect(page.getByTestId('asset-editor')).toBeVisible()
+  const editor = page.getByTestId('asset-editor')
+  const browse = page.getByRole('button', { name: 'Browse folders', exact: true })
+  await expect(editor.or(browse)).toBeVisible()
+  if (await browse.isVisible()) await browse.click()
+  await expect(editor).toBeVisible()
 }
 
 async function targetNativeBackend(page: Page): Promise<void> {
