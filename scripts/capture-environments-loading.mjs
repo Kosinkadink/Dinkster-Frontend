@@ -66,38 +66,55 @@ try {
           if (reads === 3) await new Promise(resolve => { window.releaseRetry = resolve })
           return { projects }
         },
-        save: async value => { projects = [...projects, value] },
+        save: async value => {
+          await new Promise(resolve => { window.releaseSave = resolve })
+          projects = [...projects, value]
+        },
       }
       window.environmentReadCount = () => reads
     })
     await page.goto(new URL('/desktop-environments.html', url).href)
     const list = page.getByRole('list', { name: 'Saved environments', exact: true })
-    const heading = page.getByRole('heading', { name: 'Environments', exact: true })
+    const heading = page.getByRole('heading', { name: 'Saved environments', exact: true })
     await expect(list).toContainText('Local studio')
     await page.getByText('Connect a remote environment', { exact: true }).click()
     const input = page.getByLabel('Remote environment name', { exact: true })
     await input.fill('Render remote')
     await page.getByLabel('Server URL', { exact: true }).fill('http://127.0.0.1:18400')
     await input.evaluate(element => { window.retainedEnvironmentInput = element })
+    await capture('before')
     const bounds = await heading.boundingBox()
     const scroll = await page.evaluate(() => window.scrollY)
-    await page.getByRole('button', { name: 'Save remote binding', exact: true }).click()
-    await expect(page.getByRole('status').filter({ hasText: 'Waiting for Desktop' })).toBeVisible()
+    await heading.evaluate(element => {
+      window.headingPositions = []
+      const sample = () => {
+        window.headingPositions.push(element.getBoundingClientRect().y + window.scrollY)
+        window.headingFrame = requestAnimationFrame(sample)
+      }
+      sample()
+    })
+    const save = page.getByRole('button', { name: 'Save remote binding', exact: true })
+    await save.evaluate(element => element.click())
+    await expect(save).toHaveAttribute('aria-busy', 'true')
     await expect(input).toBeDisabled()
+    await capture('save-held')
+    await page.waitForTimeout(1000)
+    await page.evaluate(() => window.releaseSave())
+    await page.waitForFunction(() => !!window.rejectRefresh)
     await page.waitForTimeout(1000)
     await expect(list).toContainText('Local studio')
     await expect(list).not.toContainText('Render remote')
     await expect(page.getByRole('status').filter({ hasText: 'Loading environments' })).toHaveCount(0)
     await capture('held')
     await page.evaluate(() => window.rejectRefresh())
-    await expect(page.getByRole('alert')).toHaveText('Could not load environments Try again')
+    await expect(page.getByRole('alert')).toContainText('Could not refresh environments.')
     await expect(input).toHaveValue('Render remote')
     expect(await input.evaluate(element => element === window.retainedEnvironmentInput)).toBe(true)
     await expect(page.getByRole('status').filter({ hasText: 'Remote binding saved' })).toHaveCount(0)
     await expect(page.getByText('Private environment details')).toHaveCount(0)
     await capture('failure')
     await page.waitForTimeout(1000)
-    await page.getByRole('button', { name: 'Try again', exact: true }).click()
+    await page.getByRole('button', { name: 'Try again', exact: true }).evaluate(element => element.click())
     await page.waitForTimeout(1000)
     await expect(list).toContainText('Local studio')
     await expect(list).not.toContainText('Render remote')
@@ -115,11 +132,16 @@ try {
     expect(await page.evaluate(() => window.environmentReadCount())).toBe(3)
     await page.waitForTimeout(500)
     await capture('recovered')
+    const positions = await page.evaluate(() => {
+      cancelAnimationFrame(window.headingFrame)
+      return [...new Set(window.headingPositions)]
+    })
+    expect(positions).toEqual([bounds.y + scroll])
     expect(errors).toEqual([])
     const video = page.video()
     await context.close()
     await video.saveAs(`${out}/${name}.webm`)
-    results.push({ name, reads: 3, errors })
+    results.push({ name, reads: 3, headingPositions: positions, errors })
   }
 } finally { await browser.close() }
 writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 2))

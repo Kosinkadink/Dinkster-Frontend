@@ -1,4 +1,4 @@
-import { For, Show, createSignal } from 'solid-js'
+import { For, Show, createEffect, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
 import {
@@ -11,7 +11,6 @@ import {
   ProductField,
   ProductList,
   ProductListRow,
-  ProductLoading,
   ProductNotice,
   ProductPanelMessage,
   ProductPage,
@@ -24,6 +23,7 @@ import {
   ProductTextArea,
   ProductTextInput,
   ProductToast,
+  type ProductToastNotification,
 } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
 import type {
@@ -93,10 +93,22 @@ function Environments() {
     url: '',
     channel: 'stable',
   })
-  const [operationBusy, setBusy] = createSignal(false)
-  const busy = () => operationBusy() || page.pending()
+  const [activeOperation, setActiveOperation] = createSignal<string>()
+  const busy = () => activeOperation() !== undefined || page.pending()
   const [error, setError] = createSignal<string>()
-  const [notification, setNotification] = createSignal<{ message: string }>()
+  const [notification, setNotification] = createSignal<ProductToastNotification>()
+  createEffect(() => {
+    if (page.value() !== undefined && page.error())
+      setNotification({
+        message: 'Could not refresh environments.',
+        tone: 'error',
+        persistent: true,
+        action: {
+          label: 'Try again',
+          onSelect: () => void page.load(() => readEnvironments()),
+        },
+      })
+  })
   const [removing, setRemoving] = createSignal<DesktopEnvironment>()
   const [bindingBaseline, setBindingBaseline] = createSignal('')
   const [fieldErrors, setFieldErrors] = createSignal<
@@ -191,9 +203,10 @@ function Environments() {
   }
   const perform = async (
     action: (host: EnvironmentBridge) => Promise<unknown>,
+    operation: string,
   ) => {
     if (busy()) return
-    setBusy(true)
+    setActiveOperation(operation)
     setNotification(undefined)
     try {
       if (!bridge)
@@ -207,7 +220,7 @@ function Environments() {
           : 'The environment operation failed. Review the environment before retrying.',
       )
     } finally {
-      setBusy(false)
+      setActiveOperation(undefined)
     }
   }
   const readEnvironments = async (host = bridge) => {
@@ -572,7 +585,7 @@ function Environments() {
         title="Environments"
         description="Projects live in the library. Manage the environment they run on here, or connect to a remote engine."
       >
-        <ProductPageLoad page={page} read={() => readEnvironments()}
+        <ProductPageLoad page={{ ...page, error: () => page.value() === undefined ? page.error() : undefined }} read={() => readEnvironments()}
           loadingLabel="Loading environments" arrival="fade">
         <div class="dinkster-stack">
         <Show when={error()}>
@@ -581,9 +594,6 @@ function Environments() {
               {message()}
             </ProductErrorBanner>
           )}
-        </Show>
-        <Show when={busy()}>
-          <ProductLoading label="Waiting for Desktop to finish the environment operation..." />
         </Show>
         <ProductSection title="Saved environments">
           <ProductList label="Saved environments">
@@ -612,10 +622,11 @@ function Environments() {
                           <>
                             <ProductButton
                               disabled={busy()}
+                              pending={activeOperation() === `open:${environment.id}:${engine.id}`}
                               onClick={() =>
                                 void perform(async (host) => {
                                   await host.open(environment.id, engine.id)
-                                })
+                                }, `open:${environment.id}:${engine.id}`)
                               }
                             >
                               Open {engine.name}
@@ -734,9 +745,11 @@ function Environments() {
                   <div class="dinkster-actions">
                     <ProductButton
                       disabled={busy()}
+                      pending={activeOperation() === 'Check WSL2'}
                       onClick={() =>
                         void perform(async (host) =>
                           setWslDetail((await host.wslStatus()).detail),
+                          'Check WSL2',
                         )
                       }
                     >
@@ -745,9 +758,11 @@ function Environments() {
                     <ProductButton
                       intent="add"
                       disabled={busy()}
+                      pending={activeOperation() === 'Prepare private distribution'}
                       onClick={() =>
                         void perform(async (host) =>
                           setWslDetail((await host.prepareWsl()).detail),
+                          'Prepare private distribution',
                         )
                       }
                     >
@@ -755,6 +770,7 @@ function Environments() {
                     </ProductButton>
                     <ProductButton
                       disabled={busy()}
+                      pending={activeOperation() === 'Use Linux environment folder'}
                       onClick={() =>
                         void perform(async (host) =>
                           change(
@@ -763,6 +779,7 @@ function Environments() {
                               field('selected') || identity,
                             ),
                           ),
+                          'Use Linux environment folder',
                         )
                       }
                     >
@@ -771,6 +788,7 @@ function Environments() {
                     <ProductButton
                       intent="add"
                       disabled={busy()}
+                      pending={activeOperation() === 'Copy Windows model folder'}
                       onClick={() =>
                         void perform(async (host) => {
                           const path = await host.copyWslModels()
@@ -778,7 +796,7 @@ function Environments() {
                             setNotification({
                               message: `Models copied to ${path}. Add this Linux folder in the engine's model folder settings.`,
                             })
-                        })
+                        }, 'Copy Windows model folder')
                       }
                     >
                       Copy Windows model folder
@@ -794,7 +812,8 @@ function Environments() {
               />
               <ProductButton
                 disabled={busy()}
-                onClick={() => void perform(inspect)}
+                pending={activeOperation() === 'Inspect hardware and variants'}
+                onClick={() => void perform(inspect, 'Inspect hardware and variants')}
               >
                 Inspect hardware and variants
               </ProductButton>
@@ -862,7 +881,8 @@ function Environments() {
                 </ProductNotice>
                 <ProductButton
                   disabled={busy()}
-                  onClick={() => void perform(checkSandbox)}
+                  pending={activeOperation() === 'Check sandbox availability'}
+                  onClick={() => void perform(checkSandbox, 'Check sandbox availability')}
                 >
                   Check sandbox availability
                 </ProductButton>
@@ -1004,11 +1024,13 @@ function Environments() {
           <div class="dinkster-actions">
             <ProductButton
               disabled={busy()}
-              onClick={() => void perform(requestReview)}
+              pending={activeOperation() === 'Review environment plan'}
+              onClick={() => void perform(requestReview, 'Review environment plan')}
             >
               Review environment plan
             </ProductButton>
             <ProductButton
+              pending={activeOperation() === 'Save existing binding'}
               disabled={
                 busy() ||
                 !field('name') ||
@@ -1029,7 +1051,7 @@ function Environments() {
                     message:
                       'Binding saved. Opening it starts the existing snapshot without installing packages.',
                   })
-                })
+                }, 'Save existing binding')
               }
             >
               Save existing binding
@@ -1053,7 +1075,7 @@ function Environments() {
                 <Show when={planned().token}>
                   <ProductButton
                     fill="solid"
-                    pending={busy()}
+                    pending={activeOperation() === 'Confirm and apply'}
                     onClick={() =>
                       void perform(async (host) => {
                         const approved = review()
@@ -1094,7 +1116,7 @@ function Environments() {
                               ? `Cleanup request returned ${result.status}. Review retained snapshots and warnings.`
                               : 'Environment operation completed. Open the engine to start working.',
                         })
-                      })
+                      }, 'Confirm and apply')
                     }
                   >
                     Confirm and apply
@@ -1154,6 +1176,7 @@ function Environments() {
           <ProductButton
             intent="add"
             disabled={busy() || !remote().name.trim() || !remote().url.trim()}
+            pending={activeOperation() === 'Save remote binding'}
             onClick={() =>
               void perform(async (host) => {
                 await host.save({
@@ -1175,7 +1198,7 @@ function Environments() {
                   message:
                     'Remote binding saved. Open the engine to start working.',
                 })
-              })
+              }, 'Save remote binding')
             }
           >
             Save remote binding
@@ -1199,7 +1222,7 @@ function Environments() {
                 <ProductButton
                   intent="remove"
                   fill="solid"
-                  pending={busy()}
+                  pending={activeOperation() === 'Remove binding'}
                   onClick={() =>
                     void perform(async (host) => {
                       invalidate()
@@ -1211,7 +1234,7 @@ function Environments() {
                       setNotification({
                         message: 'Environment binding removed.',
                       })
-                    })
+                    }, 'Remove binding')
                   }
                 >
                   Remove binding

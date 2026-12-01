@@ -308,8 +308,15 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
   await page.evaluate(() => {
     const host = window.dinksterProjects!
     const list = host.list
+    const save = host.save
     let reads = 0
     Object.assign(host, {
+      save: async (value: DesktopEnvironment) => {
+        await new Promise<void>(resolve => {
+          Object.assign(window, { releaseEnvironmentSave: resolve })
+        })
+        return save(value)
+      },
       list: async () => {
         reads++
         if (reads === 1) throw new Error('Private refresh details')
@@ -324,18 +331,29 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
   const remoteName = page.getByLabel('Remote environment name', { exact: true })
   await remoteName.fill('Remote lab')
   await page.getByLabel('Server URL', { exact: true }).fill('http://127.0.0.1:18400')
-  await page.getByRole('button', { name: 'Save remote binding', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText('Could not load environments Try again')
+  const savedHeading = page.getByRole('heading', { name: 'Saved environments', exact: true })
+  const headingTop = () => savedHeading.evaluate(element => element.getBoundingClientRect().top + window.scrollY)
+  const settledTop = await headingTop()
+  const saveRemote = page.getByRole('button', { name: 'Save remote binding', exact: true })
+  await saveRemote.click()
+  await expect(saveRemote).toHaveAttribute('aria-busy', 'true')
+  expect(await headingTop()).toBe(settledTop)
+  await expect(remoteName).toBeDisabled()
+  await page.evaluate(() => (window as unknown as { releaseEnvironmentSave(): void }).releaseEnvironmentSave())
+  await expect(page.getByRole('alert')).toContainText('Could not refresh environments.')
+  expect(await headingTop()).toBe(settledTop)
   await expect(remoteName).toHaveValue('Remote lab')
   await expect(page.getByRole('status').filter({ hasText: 'Remote binding saved' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(remoteName).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Save remote binding', exact: true })).toBeDisabled()
   await expect(saved).not.toContainText('Remote lab')
+  expect(await headingTop()).toBe(settledTop)
   await page.evaluate(() => (window as unknown as { releaseEnvironmentRetry(): void }).releaseEnvironmentRetry())
   await expect(saved).toContainText('Remote lab')
   await expect(remoteName).toBeEnabled()
   await expect(remoteName).toHaveValue('Remote lab')
+  expect(await headingTop()).toBe(settledTop)
 })
 
 for (const selection of [
