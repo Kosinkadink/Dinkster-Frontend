@@ -11139,7 +11139,8 @@ export class AppState {
     if (this.boardSectionRuns.get().has(key)) return
     const { cards, dependencies } = boardSectionCards(entry.session.doc, sectionId)
     if (cards.some((card) => this.boardCardSubmissions.get().has(this.boardCardKey(entry, card.id)) ||
-      this.executionsForBoardCard(entry, card.id).some((run) => run.status === 'queued' || run.status === 'running')))
+      this.executionsForBoardCard(entry, card.id).some((run) => run.status === 'queued' || run.status === 'running') ||
+      [...this.boardSectionRuns.get().values()].some((run) => run.entry === entry && run.cards.includes(card.id))))
       throw new Error('A card in this section is already running.')
     const backend = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl)
     const registry = backend?.registry.get()
@@ -11159,7 +11160,7 @@ export class AppState {
       else next.set(this.boardCardKey(entry, id), value)
       return next
     })
-    setRun([], 0)
+    setRun(cards.map((card) => card.id), 0)
     try {
       const selected = new Set<string>()
       for (const card of cards) {
@@ -11185,7 +11186,7 @@ export class AppState {
         if (failed.has(id) || failed.has(dependencies.get(id) ?? '')) { failed.add(id); status(id, 'Not run'); continue }
         status(id)
         try {
-          const ref = await this.queueBoardCard(entry, id)
+          const ref = await this.queueBoardCard(entry, id, controller.signal)
           if (!ref) { failed.add(id); status(id, 'Not run'); continue }
           const execution = await new Promise<ExecutionState | undefined>((resolve) => {
             let unsubscribe = () => {}
@@ -11335,8 +11336,10 @@ export class AppState {
   }
 
   /** Submit an independent full workflow; no editing session is opened or written. */
-  async queueBoardCard(entry: BoardEntry, cardId: string): Promise<ExecutionRef | undefined> {
+  async queueBoardCard(entry: BoardEntry, cardId: string, section?: AbortSignal): Promise<ExecutionRef | undefined> {
     const key = this.boardCardKey(entry, cardId)
+    if ([...this.boardSectionRuns.get().values()].some((run) => run.entry === entry &&
+      run.controller.signal !== section && run.cards.includes(cardId))) return undefined
     if (this.boardCardSubmissions.get().has(key) || this.executionsForBoardCard(entry, cardId)
       .some((run) => run.status === 'queued' || run.status === 'running')) return undefined
     this.boardSectionCardStatus.update((statuses) => { const next = new Map(statuses); next.delete(key); return next })

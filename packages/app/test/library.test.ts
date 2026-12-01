@@ -161,6 +161,8 @@ describe('Board card sources', () => {
     const run = app.queueBoardSection(board, 'section')
     await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer']))
     expect(app.boardSectionCardStatus.get().get(app.boardCardKey(board, 'consumer'))).toBe('Queued')
+    expect(await app.queueBoardCard(board, 'consumer')).toBeUndefined()
+    expect(submitted.map((run) => run.id)).toEqual(['producer'])
     app.store.hydrateArtifacts(submitted[0]!.ref, [4, 5, 6].map((index) => ({ ...asset(index), nodeId: 'n0' })))
     app.store.apply({ kind: 'completed', execution: submitted[0]!.ref, timestamp: 1 })
     await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer', 'consumer']))
