@@ -161,6 +161,27 @@ describe('PresenceChannel', () => {
   })
 
   describe('ingress', () => {
+    it('keeps arrival order through camera and graph changes, resets on workflow changes, and ignores malformed locations', () => {
+      const workflow = { source: { kind: 'library', recordId: 'saved' }, documentId: 'flow',
+        graphStack: ['root'], instancePath: [] }
+      session.receive('peer', frame({ workflow }))
+      const enteredAt = channel.remotes.get().get('peer')!.enteredAt
+      vi.advanceTimersByTime(100)
+      session.receive('peer', frame({ graph: 'child', workflow: { ...workflow,
+        graphStack: ['root', 'child'], instancePath: ['occurrence'] }, view: { x: 17, y: -29, w: 400, h: 200 } }))
+      expect(channel.remotes.get().get('peer')).toMatchObject({ enteredAt,
+        workflow: { graphStack: ['root', 'child'], instancePath: ['occurrence'] } })
+      session.receive('peer', frame({ workflow: { ...workflow, source: { kind: 'library', recordId: 'other' } } }))
+      expect(channel.remotes.get().get('peer')!.enteredAt).toBe(enteredAt + 100)
+      for (const malformed of [null, [], { ...workflow, graphStack: ['root', 'child'] },
+        { ...workflow, instancePath: ['wrong'] }, { ...workflow, documentId: '' },
+        { ...workflow, source: { kind: 'pack', packId: 'p', blueprintId: 'b', digest: 'not-a-digest' } }]) {
+        session.receive('peer', frame({ workflow: malformed, cursor: { x: 31, y: 47 } }))
+        expect(channel.remotes.get().get('peer')?.workflow).toBeUndefined()
+        expect(channel.remotes.get().get('peer')?.cursor).toEqual({ x: 31, y: 47 })
+      }
+    })
+
     it('a valid frame lands in remotes with the actor id', () => {
       session.receive('peer', frame())
       const r = channel.remotes.get().get('peer')
