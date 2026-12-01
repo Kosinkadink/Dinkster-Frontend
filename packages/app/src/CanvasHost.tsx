@@ -1461,7 +1461,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const showGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic?.code !== 'Frozen') {
-      props.app.showTransientStatus(diagnostic?.code.startsWith('solve.') && diagnostic.message
+      props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
