@@ -353,7 +353,7 @@ export function loadBoard(input: unknown): BoardLoadResult {
     }
   }
   const document: BoardDocument = { format: BOARD_FORMAT, formatVersion: BOARD_FORMAT_VERSION, lineage, items: parsed, order: order as string[],
-    ...(runs === undefined ? {} : { runs: runs as NonNullable<BoardDocument['runs']> }),
+    ...(runs === undefined ? {} : { runs: runs as unknown as NonNullable<BoardDocument['runs']> }),
   }
   const frozen = ownJson(document)
   if (!frozen.ok) return { diagnostics: [fail('json.invalid', frozen.reason)] }

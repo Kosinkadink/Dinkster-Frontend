@@ -129,7 +129,7 @@ describe('Board card sources', () => {
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockImplementation(async (digests) => digests.map((digest) => ({ digest, status: 'available' })))
     const asset = (index: number) => ({ digest: `blake3:${String(index).repeat(64)}`, name: `${index}.png`, mediaType: 'image/png', size: 10, virtualPath: `${index}.png` })
-    vi.spyOn(backend.connection, 'listLocalAssets').mockResolvedValue({ assets: [1, 2, 3].map((index) => ({ asset: asset(index) })) } as never)
+    vi.spyOn(backend.connection, 'listLocalAssets').mockResolvedValue({ assets: [4, 5, 6].map((index) => ({ asset: asset(index) })) } as never)
     const board = app.boards.open(emptyBoard(), 'Section', backend.baseUrl)
     const rect = { x: 0, y: 0, width: 340, height: 188 }
     const card = (id: string) => ({ id, kind: 'workflow' as const, name: id, sectionId: 'section', rect,
@@ -140,10 +140,8 @@ describe('Board card sources', () => {
       card('producer'), card('independent'),
     ] } })
     for (const id of ['producer', 'consumer', 'independent']) {
-      const snapshot = await app.boards.loadCard(board.id, id, backend.registry.get()!.resolve)
-      const { boardTakeValues } = await import('../src/board-workspace.js')
       const outcome = board.session.dispatch({ command: 'board.run.add', params: { job: `old-${id}`, card: id,
-        values: boardTakeValues(snapshot, backend.registry.get()!.resolve).values,
+        values: { [exposedKey(input('prompt'))]: 'original', ...(id === 'consumer' ? { [picture]: asset(3) } : {}) },
         items: id === 'producer' ? [1, 2, 3].map((index) => ({ id: index === 3 ? 'old-third' : `old-${index}`,
           kind: 'picture' as const, rect, asset: { digest: asset(index).digest, name: asset(index).name, mediaType: 'image/png' } })) : [],
       } })
@@ -163,11 +161,11 @@ describe('Board card sources', () => {
     const run = app.queueBoardSection(board, 'section')
     await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer']))
     expect(app.boardSectionCardStatus.get().get(app.boardCardKey(board, 'consumer'))).toBe('Queued')
-    app.store.hydrateArtifacts(submitted[0]!.ref, [1, 2, 3].map((index) => ({ ...asset(index), nodeId: 'n0' })))
+    app.store.hydrateArtifacts(submitted[0]!.ref, [4, 5, 6].map((index) => ({ ...asset(index), nodeId: 'n0' })))
     app.store.apply({ kind: 'completed', execution: submitted[0]!.ref, timestamp: 1 })
     await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer', 'consumer']))
     const consumer = board.session.doc.items['consumer']!
-    expect(consumer).toMatchObject({ values: { [picture]: asset(3) }, continuedFrom: {
+    expect(consumer).toMatchObject({ values: { [picture]: asset(6) }, continuedFrom: {
       itemId: board.session.doc.runs!['section-0']!.items[2], inputKey: picture,
     } })
     expect(board.session.doc.items['old-third']).toBeDefined()
