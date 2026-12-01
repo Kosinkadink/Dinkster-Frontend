@@ -84,7 +84,7 @@ export function ProductCopyValue(props: {
 }
 
 export function ProductDisclosure(props: {
-  title: string
+  title: JSX.Element
   ariaLabel?: string
   surface?: string
   open?: boolean

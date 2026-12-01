@@ -219,6 +219,9 @@
 .dinkster-disclosure > summary > .dinkster-icon { display: block; flex: none; }
 .dinkster-disclosure[open] > summary > .dinkster-icon { transform: rotate(90deg); }
 .dinkster-disclosure > .dinkster-stack { margin-top: var(--dinkster-space-16); }
+.dinkster-disclosure[data-surface='dinkster-packs'] > summary { min-height: var(--dinkster-control-compact-height); color: var(--dinkster-text-primary); }
+.dinkster-disclosure[data-surface='dinkster-packs'] > summary > .dinkster-metadata { margin-inline-start: auto; }
+.dinkster-disclosure[data-surface='dinkster-packs'] > .dinkster-stack { margin-top: var(--dinkster-space-4); gap: var(--dinkster-space-4); }
 .dinkster-panel[data-fill='quiet'] { display: grid; gap: var(--dinkster-space-12); min-width: 0; padding: var(--dinkster-space-16); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
 .dinkster-panel[data-fill='quiet'] .dinkster-fact { grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; gap: var(--dinkster-space-12); }
 .dinkster-panel[data-fill='quiet'] .dinkster-fact dt { color: var(--dinkster-text-secondary); }

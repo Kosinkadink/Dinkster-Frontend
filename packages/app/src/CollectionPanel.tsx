@@ -38,6 +38,7 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { SearchInput } from './SearchSurface.js'
 import { CollectionImage } from './CollectionImage.js'
 import { pageLoadFailure } from './request-failure.js'
+import { DinksterPackGroup, isDinksterPack } from './pack-display.js'
 
 const PAGE_SIZE = 24
 const DEBOUNCE_MS = 120
@@ -112,6 +113,7 @@ export function CollectionPanel(props: {
   readonly defaultMode?: CollectionViewMode
   /** Hosts with a row-only contract omit the grid switch and stored view preference. */
   readonly listOnly?: boolean
+  readonly groupPacks?: boolean
   /** A list heading and its controls appear only after entries arrive or a search is active. */
   readonly populatedTitle?: string
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
@@ -271,6 +273,11 @@ export function CollectionPanel(props: {
   const visibleChildren = (entry: CollectionEntry): readonly CollectionEntry[] =>
     (entry.children ?? []).filter((child) => !props.pick || props.pick.pickable(child) || props.pick.visible?.(child) === true)
 
+  const [packsExpanded, setPacksExpanded] = createSolidSignal<boolean>()
+  const firstPartyPacks = () => props.groupPacks ? visibleItems().filter((entry) => isDinksterPack(entry.id)) : []
+  const otherItems = () => props.groupPacks ? visibleItems().filter((entry) => !isDinksterPack(entry.id)) : visibleItems()
+  const packsOpen = () => query().trim() !== '' || (packsExpanded() ?? otherItems().length === 0)
+
   // A non-pickable parent with visible pickable/informational children is a
   // presentation group, not an option. Its children stay in the one list.
   const pickGroupChildren = (entry: CollectionEntry): readonly CollectionEntry[] | undefined => {
@@ -279,7 +286,7 @@ export function CollectionPanel(props: {
     return children.length > 0 ? children : undefined
   }
 
-  const navigableItems = (): readonly CollectionEntry[] => visibleItems().flatMap((entry) => [
+  const navigableItems = (): readonly CollectionEntry[] => [...(packsOpen() ? firstPartyPacks() : []), ...otherItems()].flatMap((entry) => [
     ...(pickGroupChildren(entry) ?? [entry]),
     ...(pickGroupChildren(entry) === undefined && expandedIds().has(entry.id) ? visibleChildren(entry) : []),
   ])
@@ -577,7 +584,7 @@ export function CollectionPanel(props: {
   const Thumb = (p: { entry: CollectionEntry }) => {
     const fallback = () => props.entryFallback?.(p.entry)
       ?? <span class="collection-initials" aria-hidden="true">{initialsOf(p.entry.title)}</span>
-    return <CollectionImage entry={p.entry} class="collection-thumb" alt="" fallback={fallback()} />
+    return <Show when={!props.groupPacks || !isDinksterPack(p.entry.id)}><CollectionImage entry={p.entry} class="collection-thumb" alt="" fallback={fallback()} /></Show>
   }
 
   const Details = (p: { entry: CollectionEntry }) => (
@@ -976,7 +983,12 @@ export function CollectionPanel(props: {
             aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}
             aria-multiselectable={props.pick?.multi === true ? 'true' : undefined}
           >
-            <For each={visibleItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id]))}>
+            <Show when={firstPartyPacks().length > 0}>
+              <DinksterPackGroup count={firstPartyPacks().length} open={packsOpen()} onToggle={setPacksExpanded}>
+                <Show when={packsOpen()}><For each={firstPartyPacks()}>{(entry) => <Entry entry={entry} child />}</For></Show>
+              </DinksterPackGroup>
+            </Show>
+            <For each={otherItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id]))}>
               {(key) => {
                 const [, owner, id] = JSON.parse(key) as [string, string | null, string]
                 const entry = () => visibleItems().find((candidate) => candidate.id === id && (candidate.owner ?? null) === owner)!

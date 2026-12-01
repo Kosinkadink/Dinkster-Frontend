@@ -24,6 +24,7 @@ import { BLUEPRINT_LABEL, LIBRARY_SCOPE, WORKFLOW_LABEL, type AppState, type Bac
 import { activeProjectId } from './projects.js'
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from './template-catalog.js'
 import type { BoardEntry } from './board-workspace.js'
+import { packDisplayName } from './pack-display.js'
 
 const COLLECTION_DATE_OPTIONS: Intl.DateTimeFormatOptions = {
   year: 'numeric',
@@ -136,6 +137,7 @@ export function packsSource(app: AppState): CollectionSource {
   return localCollectionSource({
     id: 'packs',
     label: 'Packs',
+    fieldsOf: (entry) => [{ text: entry.title, weight: 3 }, { text: entry.id, weight: 1 }],
     corpus: (): CollectionEntry[] => {
       const tab = app.tabs.get().find((t) => t.id === app.activeTabId.get())
       const backend = tab ? app.backendForTab(tab) : app.backends.get()[0]
@@ -153,7 +155,7 @@ export function packsSource(app: AppState): CollectionSource {
         const assetCount = info.assets?.length ?? 0
         entries.push({
           id: packId,
-          title: info.displayName,
+          title: packDisplayName(packId, info.displayName),
           diagnostics: JSON.stringify({ ...info, packId, backend: backend?.label }, null, 2),
           ...(info.icon !== undefined && backend !== undefined
             ? { thumbRender: async (signal?: AbortSignal) => {
