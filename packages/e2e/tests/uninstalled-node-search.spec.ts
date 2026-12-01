@@ -100,7 +100,15 @@ test(`${entryPoint} uninstalled search renders the same real preview as installe
   await expect.poll(() => preview.evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL())).toBe(uninstalledLightPixels)
   if (proof) await page.screenshot({ path: join(proof, 'installed-search.png') })
   await page.setViewportSize({ width: 620, height: 820 })
-  await expect(preview).toBeHidden()
+  if (entryPoint === 'global') await expect(preview).toBeHidden()
+  else {
+    await expect(preview).toBeVisible()
+    await expect(page.getByTestId('search-preview')).toHaveAttribute('data-fits', 'true')
+    await expect.poll(() => page.getByTestId('search-preview').evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      return box.top >= 8 && box.bottom <= 812
+    })).toBe(true)
+  }
   await expect(row).toBeVisible()
   if (proof) await page.screenshot({ path: join(proof, 'installed-search-narrow.png') })
   await row.click()

@@ -485,6 +485,10 @@ test('saved execution video values use bounded renditions and shared host contro
 
 test('real media, controls, zoom transitions, forwarding, clipping, and cleanup', async ({ page }) => {
   await installMediaProof(page)
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.settings.set('canvas.detailMode', 'fixed')
+    window.__dinksterTest!.app.settings.set('canvas.detailMinPercent', 30)
+  })
   const videos = page.locator('.node-media-overlay[data-media-kind="video"] video')
   const videoControls = page.locator('.node-media-overlay[data-media-kind="video"]').getByRole('group', { name: 'Video preview controls' })
   const audioElement = page.locator('.node-media-overlay[data-media-kind="audio"] audio')
