@@ -1126,6 +1126,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
 
 export interface AssetPickerProps extends Omit<AssetFilePickerProps,
   'state' | 'setDismissBlocked' | 'setRequestClose' | 'commitImportedFile'> {
+  readonly title?: string
   readonly state: AssetFilePickerProps['state'] & Pick<WidgetEditorState, 'label'>
   readonly quickList?: Omit<AssetQuickListProps,
     'state' | 'backend' | 'uploadLimits' | 'close' | 'commitValue' | 'commitPending' | 'commitError' | 'browse' | 'add'>
@@ -1158,7 +1159,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
   const bindDismissBlocked = (blocked: () => boolean): void => {
     createEffect(() => setDismissBlocked(blocked()))
   }
-  const title = () => `Choose ${assetPickerNoun(kind())}`
+  const title = () => props.title ?? `Choose ${assetPickerNoun(kind())}`
   return <Show when={picker()} fallback={
     <AssetQuickList {...props.quickList!} state={ed} backend={props.backend()}
       {...(props.uploadLimits === undefined ? {} : { uploadLimits: props.uploadLimits })}

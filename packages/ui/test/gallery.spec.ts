@@ -99,6 +99,30 @@ test('resource history stays named for assistive technology without browser tool
   await expect(history.locator('title')).toHaveCount(0)
 })
 
+test('tab and presence names show full-name help only when clipped', async ({ page }) => {
+  for (const [route, selector, name] of [
+    ['page-tabs', '.tab-select', 'Diner shot'],
+    ['board-presence', '.dinkster-board-presence-summary', 'Sam is inside'],
+  ] as const) {
+    await page.goto(`/#${route}`)
+    await page.clock.install()
+    const target = page.locator(selector).filter({ hasText: name }).first()
+    const label = route === 'page-tabs' ? target.locator('.tab-title') : target
+    await target.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    await page.mouse.move(0, 0)
+    await label.evaluate((element) => {
+      element.style.maxWidth = '24px'
+    })
+    await target.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveText(name)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+  }
+})
+
 test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
   await page.goto('/#controls')
   await page.clock.install()

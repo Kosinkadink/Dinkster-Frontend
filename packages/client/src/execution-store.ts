@@ -172,6 +172,19 @@ export interface ExecutionState {
   readonly endedAt?: number
 }
 
+function anchorValidationError(state: ExecutionState, diagnostic: Diagnostic): Diagnostic {
+  const runtimeId = diagnostic.data?.['runtimeId']
+  if (diagnostic.origin !== 'validation' || typeof runtimeId !== 'string') return diagnostic
+  const occKey = state.artifact?.provenance.toSource[runtimeId]
+  const inputId = diagnostic.data?.['inputId']
+  const port = typeof inputId === 'string' ? state.artifact?.provenance.inputSources?.[runtimeId]?.[inputId] : undefined
+  return { ...diagnostic, anchor: {
+    ...diagnostic.anchor,
+    ...(occKey === undefined ? {} : { occurrence: parseOccurrenceKey(occKey) }),
+    ...(port === undefined ? {} : { port }),
+  } }
+}
+
 function rejectedSecretName(state: ExecutionState, diagnostic: Diagnostic): string | undefined {
   const input = diagnostic.runtime?.hints?.find((hint) => hint.code === 'secret-rejected')?.inputId
   const runtimeId = diagnostic.data?.['runtimeId']
@@ -457,7 +470,7 @@ export class ExecutionStore {
     const existing = this.map.get(key)
     if (existing) {
       const state = { ...existing, artifact, ...identity }
-      this.put({ ...state, errors: state.errors.map((error) => namedSecretError(state, error)) })
+      this.put({ ...state, errors: state.errors.map((error) => namedSecretError(state, anchorValidationError(state, error))) })
       return
     }
     // A fresh entry must not inherit a loss verdict left by an evicted
@@ -877,7 +890,7 @@ export class ExecutionStore {
               ),
             }
           : { ...state.nodes }
-        let diagnostic = diag('error', 'runtime', `runtime.${event.detail.exceptionType}`, event.detail.exceptionMessage, {
+        const diagnostic = diag('error', 'runtime', `runtime.${event.detail.exceptionType}`, event.detail.exceptionMessage, {
           runtime: event.detail,
           anchor: {
             execution: event.execution,
@@ -885,7 +898,13 @@ export class ExecutionStore {
           },
           ...(event.runtimeNodeId ? { data: { runtimeId: event.runtimeNodeId } } : {}),
         })
-        diagnostic = namedSecretError(state, diagnostic)
+        const diagnostics = (event.diagnostics ?? [diagnostic]).map((error) => namedSecretError(state, anchorValidationError(state, error)))
+        for (const error of diagnostics) {
+          const runtimeId = error.data?.['runtimeId']
+          if (error.severity === 'error' && typeof runtimeId === 'string') nodes[runtimeId] = preserveExecutionDetails(
+            { state: 'error' }, state.nodes[runtimeId],
+          )
+        }
         const base = this.provisionallyLost.delete(state.key)
           ? withoutLostDiagnostics(state.errors)
           : state.errors
@@ -894,8 +913,8 @@ export class ExecutionStore {
           status: 'error',
           endedAt: event.timestamp,
           nodes,
-          errors: base.some((d) => d.code === diagnostic.code && d.message === diagnostic.message)
-            ? base : [...base, diagnostic],
+          errors: [...base, ...diagnostics.filter((error) => !base.some((d) => d.code === error.code && d.message === error.message &&
+            d.data?.['runtimeId'] === error.data?.['runtimeId'] && d.data?.['inputId'] === error.data?.['inputId']))],
         })
         this.enforcePreviewBudget(event.execution.connection)
         this.evictExecutionEntries(event.execution.connection)
