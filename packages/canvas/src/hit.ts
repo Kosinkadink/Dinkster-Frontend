@@ -56,6 +56,7 @@ export type Hit =
       /** Flattened port id (view lookup). Document identity is pin.address. */
       readonly portId: string
       readonly direction: 'in' | 'out'
+      readonly innerFace?: boolean
       /** Pin center, world coords. */
       readonly x: number
       readonly y: number
@@ -952,6 +953,15 @@ export function hitTestPin(
       if (pinRevealed && !pinRevealed(node, pin)) continue
       const px = node.x + (pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width))
       const py = node.y + pin.y
+      if (pin.innerX !== undefined) {
+        const innerX = node.x + pin.innerX
+        const d = Math.hypot(wx - innerX, wy - py)
+        if (d <= bestDist && (best === undefined || d < bestDist)) {
+          bestDist = d
+          best = { kind: 'pin', node, portId: pin.portId, innerFace: true,
+            direction: pin.direction === 'in' ? 'out' : 'in', x: innerX, y: py, type: pin.innerType ?? pin.type, pin }
+        }
+      }
       const d = Math.hypot(wx - px, wy - py)
       if (d <= bestDist && (best === undefined || d < bestDist)) {
         bestDist = d
