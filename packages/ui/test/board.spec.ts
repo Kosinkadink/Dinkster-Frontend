@@ -227,8 +227,8 @@ test('reserved results share progress and recorded history follows edits without
   await expect(
     page.locator('[data-board-item][data-kind="picture"]'),
   ).toHaveCount(4)
-  await expect(history).toHaveCount(1)
-  const path = await history.getAttribute('d')
+  await expect(history).toHaveCount(4)
+  const path = await history.first().getAttribute('d')
   const last = page.locator('[data-board-item="result-3"]')
   await last.scrollIntoViewIfNeeded()
   const box = (await last.boundingBox())!
@@ -236,14 +236,14 @@ test('reserved results share progress and recorded history follows edits without
   await page.mouse.down()
   await page.mouse.move(box.x + 40, box.y + 100, { steps: 5 })
   await page.mouse.up()
-  await expect(history).toHaveAttribute('d', path!)
+  await expect(history.first()).toHaveAttribute('d', path!)
   const first = page.locator('[data-board-item="result-0"]')
   const firstBox = (await first.boundingBox())!
   await page.mouse.move(firstBox.x + 40, firstBox.y + 40)
   await page.mouse.down()
   await page.mouse.move(firstBox.x + 40, firstBox.y + 90, { steps: 5 })
   await page.mouse.up()
-  await expect(history).not.toHaveAttribute('d', path!)
+  await expect(history.first()).not.toHaveAttribute('d', path!)
   for (const id of ['result-3', 'result-2', 'result-1', 'result-0']) {
     await page
       .locator(`[data-board-item="${id}"]`)
@@ -258,7 +258,7 @@ test('reserved results share progress and recorded history follows edits without
     .click()
   await page.getByRole('button', { name: 'Finish run', exact: true }).click()
   expect(
-    await history.evaluate((element) => {
+    await history.first().evaluate((element) => {
       const line = element as SVGPathElement
       const end = line.getPointAtLength(line.getTotalLength())
       return { x: end.x, y: end.y }
@@ -288,6 +288,26 @@ test('reserved results share progress and recorded history follows edits without
   await expect(
     page.locator('[data-board-item="workflow"]').getByRole('status'),
   ).toHaveText('Failed')
+})
+
+test('Board traces sources and uses without tracing unused sibling results', async ({ page }) => {
+  await page.goto('/#board-lines')
+  const made = page.locator('[data-board-history]')
+  const used = page.locator('[data-board-continuation]')
+  await expect(made).toHaveCount(6)
+  await expect(used).toHaveCount(1)
+  const traced = page.locator('.dinkster-board-lines [data-traced="true"]')
+  await expect(traced).toHaveCount(0)
+  await page.locator('[data-board-item="result-0-0"]').click({ position: { x: 40, y: 40 } })
+  await expect(traced.locator('[data-board-history="run-0"]')).toHaveCount(1)
+  await expect(traced.locator('[data-board-history="run-1"]')).toHaveCount(3)
+  await expect(traced.locator('[data-board-continuation]')).toHaveCount(1)
+  await page.locator('[data-board-item="result-0-1"]').click({ position: { x: 40, y: 40 } })
+  await expect(traced).toHaveCount(1)
+  await page.locator('[data-board-item="card-1"]').click({ position: { x: 80, y: 20 } })
+  await expect(traced).toHaveCount(5)
+  await page.keyboard.press('Escape')
+  await expect(traced).toHaveCount(0)
 })
 
 test('card controls edit without dragging, menus dismiss, and removal is undoable', async ({

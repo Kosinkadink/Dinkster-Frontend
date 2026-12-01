@@ -3579,7 +3579,11 @@ export function App(props: {
                 onOpen={readProjectList}
                 onSwitch={switchProject}
                 onOpenWindow={openProjectWindow}
-                onAllProjects={() => props.shell ? props.shell.showProjects() : openProjects(false)}
+                onAllProjects={() => {
+                  app.flushPersistTabs(true)
+                  if (props.shell) props.shell.showProjects()
+                  else openProjects(false)
+                }}
                 onNewProject={() => props.shell ? props.shell.showProjects({ newProject: true }) : openProjects(true)}
               />
             )}</Show>

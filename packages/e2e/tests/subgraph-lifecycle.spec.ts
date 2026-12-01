@@ -1,5 +1,5 @@
 
-import { expect, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
+import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
 async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {
   if (mockLegacyDiscovery) {
@@ -95,18 +95,19 @@ function expectRetainedGraphOrdinals(undone: unknown, highWater: unknown): void 
   }
 }
 
-test('creates an empty subgraph from universal search and drills into it', async ({ page }) => {
+nativeTest('creates an empty subgraph from universal search and returns through its path', async ({ page }) => {
   await ready(page, true)
-  const rootControlsY = (await page.getByTestId('views-switcher').boundingBox())!.y
   await page.getByTestId('topbar-search').click()
   await page.getByTestId('universal-search-input').fill('> Create empty subgraph')
   await page.locator('[data-group="core.commands"] [role="option"]', { hasText: 'Create empty subgraph' }).click()
   await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()
-  const drilledControls = (await page.getByTestId('views-switcher').boundingBox())!
-  const breadcrumb = (await page.getByTestId('graph-breadcrumb').boundingBox())!
-  expect(drilledControls.y).toBe(rootControlsY)
-  expect(breadcrumb.y).toBeGreaterThan(drilledControls.y)
+  await expect(page.getByTestId('graph-breadcrumb').getByRole('button', { name: 'Untitled', exact: true })).toBeVisible()
+  await expect(page.getByTestId('graph-breadcrumb').locator('[aria-current="location"]')).toHaveText('New Subgraph')
+  await expect(page.getByTestId('graph-breadcrumb').getByRole('button', { name: 'New Subgraph', exact: true })).toHaveCount(0)
   expect(await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)).toBeGreaterThan(1)
+  await page.getByTestId('graph-breadcrumb').getByRole('button').first().click()
+  await expect(page.getByTestId('graph-breadcrumb')).toHaveCount(0)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.graphStack.get().length)).toBe(1)
 })
 
 test('previews and removes root-unreachable subgraph definitions', async ({ page }, testInfo) => {
