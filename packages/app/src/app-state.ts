@@ -7209,6 +7209,9 @@ export class AppState {
   replaceProblems(owner: ProblemOwner, diags: readonly Diagnostic[]): void {
     const tab = this.tabs.get().find((tab) => tab.id === owner)
     const unreadable = tab === undefined ? undefined : this.registryForTab(tab)?.unreadableNodes
+    for (const diagnostic of diags) {
+      if (diagnostic.origin === 'compile') this.log(diagnostic.severity === 'error' ? 'error' : diagnostic.severity === 'warning' ? 'warn' : 'info', 'Compiler', diagnostic.message)
+    }
     this.problems.update((p) => [
       ...p.filter((d) => d.owner !== owner),
       ...diags.filter((d) => d.code !== 'compile.schema.unknown' || !unreadable?.has(String(d.data?.['nodeType'])))

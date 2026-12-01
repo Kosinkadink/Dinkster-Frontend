@@ -1,4 +1,5 @@
 import {
+  boundaryItems,
   documentResolver,
   diag,
   diagnosticBlocksExecution,
@@ -6,6 +7,7 @@ import {
   outputsOf,
   parseOccurrenceKey,
   subgraphDefIdOf,
+  t,
   type Diagnostic,
   type DiagnosticRef,
   type NodeSchema,
@@ -55,8 +57,17 @@ export function executionProblemDiagnostics(execution: ExecutionState): readonly
 
 /** Editing and Run checks share a cause, not necessarily a diagnostic code or display sentence. */
 export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], document?: WorkflowDocument): readonly Diagnostic[] {
+  const boundaryCause = (d: Diagnostic): string | undefined => {
+    if (!d.code.startsWith('boundary.')) return undefined
+    const ref = d.refs?.find((entry) => entry.graphId !== undefined && entry.nodeId !== undefined && entry.portId !== undefined)
+    return ref === undefined ? undefined : JSON.stringify([ref.graphId, ref.nodeId, ref.portId, d.code,
+      d.data?.['compilerMessage'] ?? d.message])
+  }
+  const blockingBoundaries = new Set(diagnostics.filter((d) => d.severity === 'error').map(boundaryCause).filter((key) => key !== undefined))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
+    const boundary = boundaryCause(diagnostic)
+    if (diagnostic.severity === 'warning' && boundary !== undefined && blockingBoundaries.has(boundary)) return false
     const typeConflict = diagnostic.code === 'solve.varConflict' || diagnostic.code === 'compile.typeVariableConflict'
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
     if (!typeConflict && rule === undefined) return true
@@ -329,15 +340,37 @@ function displayRef(
   return parts.join(', ')
 }
 
-/**
- * Adds current document/schema names to stable diagnostic text. Diagnostics
- * without structured refs remain byte-for-byte unchanged.
- */
+/** Compiler details stay in Log; Problems uses current drawn names. */
+export function compilerProblemMessage(
+  diagnostic: Diagnostic,
+  document: WorkflowDocument | undefined,
+  registry: ProblemSchemaRegistry | undefined,
+): string | undefined {
+  if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
+  if (diagnostic.code === 'boundary.unknownPort' && document !== undefined) {
+    for (const ref of diagnostic.refs ?? []) {
+      if (ref.direction === 'input') continue
+      const owner = ref.graphId === undefined || ref.nodeId === undefined ? undefined : document.graphs[ref.graphId]?.nodes[ref.nodeId]
+      const childId = owner === undefined ? undefined : subgraphDefIdOf(owner.type)
+      const child = childId === undefined ? undefined : document.graphs[childId]
+      const item = child?.boundary === undefined ? undefined : boundaryItems(child.boundary, 'outputs').find((entry) => entry.id === ref.portId)
+      if (item?.binds.kind !== 'port') continue
+      const source = child?.nodes[item.binds.node]
+      const title = source?.title || (source === undefined ? undefined : registry?.resolve(source.type)?.displayName)
+      return title === undefined ? t('problemBox.outputSourceGone') : t('problemBox.namedOutputSourceGone', { node: title })
+    }
+  }
+  return t('problemBox.cannotRunWiring')
+}
+
+/** Adds drawn names without exposing compiler addresses in Problems. */
 export function problemDisplay(
   diagnostic: Diagnostic,
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
 ): string {
+  const compilerMessage = compilerProblemMessage(diagnostic, document, registry)
+  if (compilerMessage !== undefined) return compilerMessage
   if (typeof diagnostic.data?.['nodeMessage'] === 'string') return diagnostic.message
   if (document === undefined || registry === undefined || diagnostic.refs?.length === 0 || diagnostic.refs === undefined) {
     return diagnostic.message

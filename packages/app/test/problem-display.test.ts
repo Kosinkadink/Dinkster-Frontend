@@ -16,8 +16,9 @@ import {
 } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
 import { ExecutionStore } from '@dinkster/client'
-import { composeCanvasProblemDiagnostics, deriveNodeProblems, deriveProblemProjection, executionProblemDiagnostics, groupNodeProblems, uniqueProblemDiagnostics, problemDisplay } from '../src/problem-display.js'
+import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveNodeProblems, deriveProblemProjection, executionProblemDiagnostics, groupNodeProblems, uniqueProblemDiagnostics, problemDisplay } from '../src/problem-display.js'
 import { problemBoxLines } from '../src/problem-box.js'
+import '../src/locale.js'
 
 const schema: NodeSchema = {
   type: 'Sampler',
@@ -77,6 +78,56 @@ const diagnostic = (refs?: Parameters<typeof diag>[4]) =>
   diag('error', 'command', 'link.connect', "link.connect: unknown port 'model'", refs)
 
 describe('problemDisplay', () => {
+  it('shows a missing subgraph output source once by its drawn names without compiler details', () => {
+    const doc: WorkflowDocument = {
+      ...document(),
+      graphs: {
+        g0: { id: asGraphDefId('g0'), name: 'Root', nextOrdinal: 2, nets: {}, reroutes: {},
+          nodes: {
+            instance: { id: asNodeId('instance'), type: '#inner', values: {} },
+            sink: { id: asNodeId('sink'), type: 'Sink', values: {} },
+          },
+          links: { delivery: { id: asLinkId('delivery'), from: { node: asNodeId('instance'), port: asPortId('stored_output') },
+            to: { node: asNodeId('sink'), port: asPortId('value') } } },
+        },
+        inner: { id: asGraphDefId('inner'), name: 'Container', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+          nodes: { work: { id: asNodeId('work'), type: 'StoredWork', values: {} } },
+          boundary: { body: [{ kind: 'output', id: 'stored_output', displayName: 'Next value',
+            binds: { kind: 'port', node: asNodeId('work'), port: asPortId('removed_output') } }] },
+        },
+      },
+    }
+    const type = { kind: 'concrete', name: 'FLOAT' } as const
+    const schemas: NodeSchema[] = [
+      { type: 'StoredWork', displayName: 'Update value', category: 'test', source: 'v3', body: [{ kind: 'output', id: 'available', type }] },
+      { type: 'Sink', category: 'test', source: 'v3', isOutputNode: true, body: [{ kind: 'input', id: 'value', type, optional: false }] },
+    ]
+    const resolve = (key: string) => schemas.find((entry) => entry.type === key)
+    const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+    expect(result.ok).toBe(false)
+    if (result.ok) throw new Error('The missing source must refuse Run')
+    expect(result.diagnostics.map((entry) => entry.severity)).toEqual(['warning', 'error'])
+    const unique = uniqueProblemDiagnostics(result.diagnostics, doc)
+    expect(unique).toHaveLength(1)
+    expect(unique[0]?.severity).toBe('error')
+    expect(uniqueProblemDiagnostics([...result.diagnostics].reverse(), doc)).toEqual(unique)
+    expect(uniqueProblemDiagnostics(result.diagnostics.filter((entry) => entry.severity === 'warning'), doc)).toHaveLength(1)
+    const groups = groupNodeProblems(result.diagnostics, doc, 'g0', [])
+    expect(groups.map((group) => group.nodeId)).toEqual(['instance'])
+    const lines = problemBoxLines(groups[0]!.lines, [{ key: outputRowKey('stored_output'), name: 'Next value', field: false }], () => '',
+      (line) => compilerProblemMessage(line.diagnostic, doc, { resolve })!)
+    const text = lines.map((line) => `${line.rowName}: ${line.message}`).join('\n')
+    expect(text).toBe('Next value: "Update value" no longer has the output that fed it.')
+    expect(text).not.toMatch(/\[(?:inner|g0)|stored_output|removed_output|StoredWork|boundary|port/u)
+    expect(compilerProblemMessage(unique[0]!, doc, { resolve: () => undefined })).toBe('the output that fed it no longer exists.')
+    const other = diag('warning', 'compile', 'compile.port.unknownInput', "[inner] no port 'stored_input' on 'StoredWork'", {
+      refs: [{ graphId: 'g0', nodeId: 'sink' }],
+    })
+    expect(problemDisplay(other, doc, { resolve })).toBe('This cannot run as it is wired.')
+    expect(uniqueProblemDiagnostics([...result.diagnostics, other], doc)).toHaveLength(2)
+    expect(unique[0]!.message).toContain("no port 'removed_output' on 'StoredWork'")
+  })
+
   it('keeps coded run warnings on their occurrence through replay and log eviction without failing the run', () => {
     const doc = subgraphDocument()
     const compiled = compile({ document: { ...doc, graphs: { ...doc.graphs,
