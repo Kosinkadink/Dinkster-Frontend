@@ -83,7 +83,7 @@ import { ProductFieldMessage, ProductNotice } from './ProductForm.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
 import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
-import { ExposedWidgetEditorField, exposedModalEditor } from './ExposedWidgetEditorField.js'
+import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor } from './ExposedWidgetEditorField.js'
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
@@ -409,7 +409,7 @@ export function ExposedParameterInput(props: {
     </Match>
     <Match when={isComboParameter(props.row)}>{props.combo}</Match>
     <Match when={spec().widgetType === 'MULTI_COMBO'}>{props.multiCombo}</Match>
-    <Match when={exposedModalEditor(spec().widgetType)}>{props.editor}</Match>
+    <Match when={exposedEditorField(spec().widgetType)}>{props.editor}</Match>
     <Match when={isAssetWidgetInput(props.row.item.spec)}>{props.asset}</Match>
   </Switch>
 }
@@ -1376,7 +1376,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     !frozen() &&
     parameterValueEditable(row) &&
     row.spec !== undefined &&
-    (editableKinds.has(row.spec.widgetType) || exposedModalEditor(row.spec.widgetType))
+    (editableKinds.has(row.spec.widgetType) || exposedEditorField(row.spec.widgetType))
 
   const readOnlyHint = (row: Extract<ParamRow, { kind: 'live' }>): string =>
     row.linked
@@ -1835,7 +1835,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const row = () => controlProps.flow.row
     const liveRow = (): Extract<ParamRow, { kind: 'live' }> => row() as Extract<ParamRow, { kind: 'live' }>
     const comboControl = (): boolean => isComboParameter(liveRow())
-    const editorControl = (): boolean => exposedModalEditor(liveRow().spec?.widgetType)
+    const editorControl = (): boolean => exposedEditorField(liveRow().spec?.widgetType)
     const booleanControl = (): boolean => isBooleanParameter(liveRow())
     const listControl = (): boolean => isListParameter(liveRow())
     const productControl = (): boolean => editableKinds.has(liveRow().spec?.widgetType ?? '') && !editorControl()
@@ -2030,7 +2030,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           <>
             <Show when={!productControl()}>
-              <Show when={editorControl() && (editable(liveRow()) || liveRow().item.spec.secret === true)} fallback={
+              <Show when={editorControl() && (editable(liveRow()) || liveRow().item.spec.secret === true || exposedInlineEditor(liveRow().spec?.widgetType))} fallback={
                 <Show when={summaryOnly() || editorControl()}><AppWidgetPreview row={liveRow()} registry={widgetRegistry()} /></Show>}>
                 <EditorControl />
               </Show>
@@ -2039,7 +2039,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               when={editable(liveRow())}
               fallback={
                 <><Show when={isAssetWidgetInput(liveRow().item.spec)}><AssetControl /></Show>
-                <Show when={!summaryOnly()}><p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec) ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
+                <Show when={!summaryOnly() && !exposedInlineEditor(liveRow().spec?.widgetType)}><p class="app-view-readonly" data-testid="app-view-readonly" tabindex="0" aria-label={`${productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec) ? readOnlyValue() : label()}. ${readOnlyHint(liveRow())}`} data-tooltip-label={readOnlyHint(liveRow())}>
                   <Show when={productControl() && !booleanControl() && !isAssetWidgetInput(liveRow().item.spec)}>{readOnlyValue()}</Show>
                   <span class="app-view-hint">{readOnlyHint(liveRow())}</span>
                 </p></Show></>

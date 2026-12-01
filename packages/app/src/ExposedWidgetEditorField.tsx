@@ -1,4 +1,4 @@
-import { createEffect, createSignal, Match, onCleanup, Show, Switch } from 'solid-js'
+import { createEffect, createSignal, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { buildGraphConnectivity, defaultValuesOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, valueKeyOf, type CommandInvocation, type CommandOutcome, type Json, type JsonObject } from '@dinkster/core'
 import { isCurveValue } from '@dinkster/widgets'
@@ -6,7 +6,7 @@ import { CanvasEditorSpace, ProductDialog, ProductErrorBanner, ProductPanelMessa
 import { viewInstancePath, type AppState, type Backend, type Tab } from './app-state.js'
 import { appViewWidgetPresentation, parameterValueCommand, type ParamRow } from './app-view-rows.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
-import { CAMERA_ANGLE_PARTS, CameraAngleSpace, CurveSpace, SaveTargetSpace, latestCurveHistogram } from './InNodeEditorSpaces.js'
+import { AudioRecordController, AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, CurveSpace, SaveTargetSpace, WebcamSpace, latestCurveHistogram } from './InNodeEditorSpaces.js'
 import { Load3dSpace } from './InNodeLoad3dSpace.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { ProductButton } from './ProductControls.js'
@@ -15,8 +15,10 @@ import { withMaterializeFrames } from './widget-editor-command.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
 
-export const exposedModalEditor = (kind: string | undefined): boolean =>
-  kind === 'SECRET' || kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'VIDEO_EDIT' || kind === 'MOUNT' || exposedEditorSpace(kind)
+export const exposedInlineEditor = (kind: string | undefined): boolean => kind === 'AUDIO_RECORD' || kind === 'WEBCAM'
+
+export const exposedEditorField = (kind: string | undefined): boolean =>
+  kind === 'SECRET' || kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'VIDEO_EDIT' || kind === 'MOUNT' || exposedEditorSpace(kind) || exposedInlineEditor(kind)
 
 const exposedEditorSpace = (kind: string | undefined): boolean => kind === 'CURVE' || kind === 'CAMERA_ANGLE_VIEW' || kind === 'LOAD_3D' || kind === 'SAVE_TARGET'
 
@@ -60,7 +62,7 @@ export function ExposedWidgetEditorField(props: {
   })
   const close = () => {
     setOpened(undefined)
-    queueMicrotask(() => { if (live && button.isConnected) button.focus() })
+    queueMicrotask(() => { if (live && button?.isConnected) button.focus() })
   }
   createEffect(() => {
     const unsubscribe = props.backend.connection.principalGeneration.subscribe(() => {
@@ -89,7 +91,7 @@ export function ExposedWidgetEditorField(props: {
       document.removeEventListener('pointerdown', outside, true)
     })
   })
-  return <>
+  return <Show when={exposedInlineEditor(props.row.spec?.widgetType)} fallback={<>
     <ProductButton ref={button} class="app-view-widget-action" type="button" aria-label={message('choiceList.editLabel', { label: props.row.label })}
       aria-describedby={props.labelId}
       aria-description={props.row.item.spec.secret === true
@@ -136,7 +138,74 @@ export function ExposedWidgetEditorField(props: {
         </Show>
       </div>
     </Portal>}</Show>
-  </>
+  </>}><ExposedCaptureField {...props} /></Show>
+}
+
+function ExposedCaptureField(props: {
+  readonly app: AppState
+  readonly backend: Backend
+  readonly row: Extract<ParamRow, { kind: 'live' }>
+  readonly disabled?: boolean
+  readonly open: () => ExposedWidgetEditorSession
+}) {
+  const tick = useSignal(props.app.backendsTick)
+  const principal = () => props.backend.connection.principalGeneration
+  const [revision, setRevision] = createSignal(0)
+  createEffect(() => {
+    onCleanup(principal().subscribe(() => setRevision((value) => value + 1)))
+  })
+  const [owner, setOwner] = createSignal(untrack(props.open))
+  let live = true
+  let refreshing = false
+  onCleanup(() => { live = false })
+  createEffect(() => {
+    tick()
+    revision()
+    props.row
+    if (!owner().current() && !props.disabled && !refreshing) {
+      refreshing = true
+      // The host finishes its private-document and Board updates before a replacement binds them.
+      queueMicrotask(() => {
+        refreshing = false
+        if (live && !props.disabled && !owner().current()) setOwner(untrack(props.open))
+      })
+    }
+  })
+  return <Show when={owner()} keyed>{(session) => {
+    const native = props.backend.protocol === 'dinkster' ? props.backend.connection : undefined
+    const current = () => !props.disabled && session.current()
+    const commit = (value: Json) => {
+      if (!current()) return
+      const invocation = parameterValueCommand(props.row, value)
+      void (session.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(session.tab, invocation))
+    }
+    const recorder = new AudioRecordController({
+      upload: native === undefined ? undefined : (file, signal) => native.uploadMediaAsset(file,
+        { scope: 'local', kind: 'media/audio', name: file.name, signal }),
+      fetchBytes: native === undefined ? undefined : (clip, signal) => native.fetchAssetBytes(clip.digest, signal),
+      commit,
+    })
+    onCleanup(() => recorder.dispose())
+    const dimension = (part: string) => {
+      const key = props.row.item.parts?.writes[part] ?? props.row.item.parts?.reads[part]
+      const value = key === undefined ? undefined : session.tab.store.doc.graphs[props.row.entry.graphId]?.nodes[props.row.entry.nodeId]?.values[key]
+      return typeof value === 'number' ? value : 0
+    }
+    return <div onDblClick={(event) => event.stopPropagation()}><CanvasEditorSpace>
+      <Switch>
+        <Match when={appViewWidgetPresentation(props.row, props.app.widgetRegistry)?.view.id === 'core.audioRecord'}>
+          <AudioRecordSpace controller={recorder} value={props.row.value} wired={props.row.linked} readOnly={!current()} />
+        </Match>
+        <Match when={appViewWidgetPresentation(props.row, props.app.widgetRegistry)?.view.id === 'core.webcam'}>
+          <WebcamSpace value={props.row.value} wired={props.row.linked} readOnly={!current()} carried={undefined} covered={false}
+            ports={{ upload: native === undefined ? undefined : (file, signal) => native.uploadMediaAsset(file,
+              { scope: 'local', kind: 'media/image', name: file.name, signal }),
+            fetchBytes: native === undefined ? undefined : (frame, signal) => native.fetchAssetBytes(frame.digest, signal),
+            size: () => ({ width: dimension('width'), height: dimension('height') }), commit }} />
+        </Match>
+      </Switch>
+    </CanvasEditorSpace></div>
+  }}</Show>
 }
 
 function ExposedSecretEditor(props: {

@@ -7,7 +7,7 @@ import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import { ExposedParameterInput, ExposedParameterRow, isBooleanParameter } from './AppView.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
 import { ExposedMultiChoiceField } from './ExposedMultiChoiceField.js'
-import { ExposedWidgetEditorField, exposedModalEditor, type ExposedWidgetEditorSession } from './ExposedWidgetEditorField.js'
+import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor, type ExposedWidgetEditorSession } from './ExposedWidgetEditorField.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionStatusLabel } from './ExecutionActivityCard.js'
@@ -282,7 +282,7 @@ export function BoardCard(props: {
   })
   const rows = createMemo(() => new Map(projection().rows.map((row) => [exposedKey(row.entry), row])))
   const supported = (row: LiveRow) => row.spec !== undefined &&
-    (exposedModalEditor(row.spec.widgetType) || ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'].includes(row.spec.widgetType))
+    (exposedEditorField(row.spec.widgetType) || ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'MULTI_COMBO', 'ASSET'].includes(row.spec.widgetType))
   const editable = (row: LiveRow) => parameterValueEditable(row) && supported(row)
   const openEditor = (row: LiveRow): ExposedWidgetEditorSession => {
     const owner = backend()!
@@ -384,6 +384,7 @@ export function BoardCard(props: {
       const summaryOnly = () => ['core.markdown', 'core.compositor'].includes(appViewWidgetPresentation(row() as LiveRow, props.app.widgetRegistry)?.view.id ?? '')
       return <Show when={row().kind === 'live'} fallback={<p class="dinkster-board-card-error" role="status">{(row() as Extract<ParamRow, { kind: 'stale' }>).reason}</p>}>
         <Show when={editable(row() as LiveRow)} fallback={<ExposedParameterRow head={<span class="app-view-label">{(row() as LiveRow).label}</span>}>
+          <Show when={exposedInlineEditor((row() as LiveRow).spec?.widgetType)} fallback={<>
           <Show when={summaryOnly()} fallback={<>
           <Show when={(row() as LiveRow).item.spec.secret === true}>
             <ExposedWidgetEditorField app={props.app} backend={backend()!} row={row() as LiveRow} labelId="" disabled
@@ -401,6 +402,8 @@ export function BoardCard(props: {
           </p>
           </Show>
           </>}><AppWidgetPreview row={row() as LiveRow} registry={props.app.widgetRegistry} /></Show>
+          </>}><ExposedWidgetEditorField app={props.app} backend={backend()!} row={row() as LiveRow} labelId="" disabled
+            open={() => openEditor(row() as LiveRow)} /></Show>
         </ExposedParameterRow>}>
           <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} openEditor={openEditor} onMode={chooseMode} />
         </Show>

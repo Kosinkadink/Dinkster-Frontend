@@ -12,6 +12,89 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+it('records into the exposed node value on both surfaces and retires pending recordings after an external change', async () => {
+  const schema: NodeSchema = { type: 'Capture', displayName: 'Capture', category: 'test', source: 'v3', isOutputNode: false,
+    body: ['AUDIO_RECORD', 'WEBCAM'].map((widgetType) => ({ kind: 'input', id: widgetType, optional: false,
+      type: { kind: 'wildcard' }, widget: { widgetType, options: {}, default: null } })) }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const stop = vi.fn()
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }),
+    addEventListener() {}, removeEventListener() {} } })
+  vi.stubGlobal('MediaRecorder', class {
+    state = 'inactive'
+    mimeType = 'audio/webm'
+    ondataavailable?: (event: { data: Blob }) => void
+    onstop?: () => void
+    start() { this.state = 'recording' }
+    stop() {
+      this.state = 'inactive'
+      this.ondataavailable?.({ data: new Blob(['recorded audio'], { type: this.mimeType }) })
+      this.onstop?.()
+    }
+  })
+  const backend = app.backends.get()[0]!
+  const clip = { digest: `blake3:${'d'.repeat(64)}`, mediaType: 'audio/webm', name: 'recording.webm', size: 14, virtualPath: 'recording.webm' }
+  const upload = vi.spyOn(backend.connection, 'uploadMediaAsset').mockResolvedValue(clip)
+  const entry = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+  const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'capture', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Capture', nodes: { n0: { id: 'n0', type: schema.type, values: {} } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
+    ext: { 'dinkster.exposed': ['AUDIO_RECORD', 'WEBCAM'].map(entry) } }
+  await app.openDocument(source, 'Capture')
+  const tab = app.activeTab()!
+  const before = JSON.stringify(tab.store.doc)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'capture', scope: 'local', name: 'Capture',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  const card: BoardCardItem = { id: 'capture', kind: 'workflow', name: 'Capture', source: { kind: 'library', recordId: 'capture' },
+    rect: { x: 0, y: 0, width: 340, height: 700 }, values: {} }
+  const board = app.boards.open({ ...emptyBoard(), items: { capture: card }, order: [card.id] }, 'Capture', backend.baseUrl)
+  const root = document.createElement('div')
+  document.body.append(root)
+  const onOpen = vi.fn()
+  let dispose = render(() => {
+    const doc = useSignal(board.session.document)
+    return <BoardCard app={app} entry={board} card={doc().items[card.id] as BoardCardItem} onOpen={onOpen} onRemove={() => undefined} />
+  }, root)
+  try {
+    for (const surface of ['board', 'app']) {
+      if (surface === 'app') { dispose(); dispose = render(() => <AppView app={app} />, root) }
+      const values = () => surface === 'app' ? tab.store.doc.graphs['g0']!.nodes['n0']!.values
+        : applyCardInputs(tab.store.doc, (board.session.doc.items[card.id] as BoardCardItem).values, app.registryForTab(tab)!.resolve).graphs['g0']!.nodes['n0']!.values
+      await vi.waitFor(() => expect(root.querySelector('button[aria-label="Record"]')).not.toBeNull())
+      expect(root.querySelector('.app-view-readonly')).toBeNull()
+      root.querySelector('.dinkster-canvas-editor')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+      expect(onOpen).not.toHaveBeenCalled()
+      root.querySelector<HTMLButtonElement>('button[aria-label="Record"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('button[aria-label="Stop"]')).not.toBeNull())
+      root.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click()
+      await vi.waitFor(() => expect(values()['AUDIO_RECORD']).toEqual(clip))
+      expect(values()['WEBCAM']).toBeUndefined()
+      if (surface === 'board') { expect(JSON.stringify(tab.store.doc)).toBe(before); board.session.undo() }
+      else tab.store.undo()
+      await vi.waitFor(() => expect(values()['AUDIO_RECORD']).toBeUndefined())
+      let finish!: (value: typeof clip) => void
+      upload.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      root.querySelector<HTMLButtonElement>('button[aria-label="Record"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('button[aria-label="Stop"]')).not.toBeNull())
+      root.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click()
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+      const external = { ...clip, digest: `blake3:${'e'.repeat(64)}`, name: 'external.webm' }
+      if (surface === 'board') board.session.dispatch({ command: 'board.card.input', params: { id: card.id, input: entry('AUDIO_RECORD'), value: external } })
+      else app.dispatchEditTo(tab, { command: 'node.setValue', params: { ...entry('AUDIO_RECORD'), value: external } })
+      finish(clip)
+      await vi.waitFor(() => expect(root.textContent).toContain('external.webm'))
+      expect(values()['AUDIO_RECORD']).toEqual(external)
+      if (surface === 'board') { expect(JSON.stringify(tab.store.doc)).toBe(before); board.session.undo() }
+      else tab.store.undo()
+    }
+    expect(stop).toHaveBeenCalled()
+  } finally { dispose(); app.dispose() }
+})
+
 it('edits exposed save destinations through the canvas choosers and keeps summary-only fields quiet', async () => {
   const input = (id: string, widgetType: string, value: Json) => ({ kind: 'input' as const, id, optional: false,
     type: { kind: 'concrete' as const, name: widgetType }, widget: { widgetType, options: {}, default: value } })
