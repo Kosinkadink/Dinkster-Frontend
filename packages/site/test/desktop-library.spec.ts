@@ -180,6 +180,11 @@ test('browse projects and separately paged workflows and files without network a
     .getByRole('list', { name: 'Saved workflows' })
     .getByRole('listitem')
     .evaluate((row) => Object.assign(window, { retainedWorkflowRow: row }))
+  const firstWorkflow = page
+    .getByRole('list', { name: 'Saved workflows' })
+    .getByRole('listitem')
+    .first()
+  const firstWorkflowBounds = await firstWorkflow.boundingBox()
   await page.getByRole('button', { name: 'Show more saved workflows' }).click()
   await page.clock.runFor(1000)
   await expect(
@@ -192,8 +197,18 @@ test('browse projects and separately paged workflows and files without network a
     (window as unknown as { rejectWorkflowPage(): void }).rejectWorkflowPage(),
   )
   await expect(page.getByRole('alert')).toHaveText(
-    'Could not load saved workflows Try again',
+    'Could not load more workflows Try again',
   )
+  expect(await firstWorkflow.boundingBox()).toEqual(firstWorkflowBounds)
+  const workflowListBounds = await page
+    .getByRole('list', { name: 'Saved workflows' })
+    .boundingBox()
+  expect(
+    (await page.getByRole('alert').boundingBox())!.y,
+  ).toBeGreaterThanOrEqual(workflowListBounds!.y + workflowListBounds!.height)
+  await expect(
+    page.getByRole('button', { name: 'Show more saved workflows' }),
+  ).toHaveCount(0)
   await expect(page.getByText('Private workflow page details')).toHaveCount(0)
   await expect(
     page.getByRole('list', { name: 'Saved workflows' }),
@@ -210,6 +225,7 @@ test('browse projects and separately paged workflows and files without network a
   await expect(
     page.getByRole('list', { name: 'Saved workflows' }).getByRole('listitem'),
   ).toHaveCount(2)
+  expect(await firstWorkflow.boundingBox()).toEqual(firstWorkflowBounds)
   expect(
     await page
       .getByRole('list', { name: 'Saved workflows' })

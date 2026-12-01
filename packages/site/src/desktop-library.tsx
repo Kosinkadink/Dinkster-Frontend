@@ -247,6 +247,7 @@ function Library() {
                 fallback={
                   <Entries
                     title="Projects"
+                    noun="projects"
                     empty="No projects yet"
                     load={(cursor) =>
                       bridge!.projects(selectedInstallation.id, cursor)
@@ -322,6 +323,7 @@ function Library() {
                             </Show>
                             <Entries
                               title="Saved workflows"
+                              noun="workflows"
                               empty="No workflows yet"
                               initial={workflows}
                               load={(cursor) =>
@@ -334,6 +336,7 @@ function Library() {
                             />
                             <Entries
                               title="Files"
+                              noun="files"
                               empty="No files yet"
                               initial={assets}
                               load={(cursor) =>
@@ -651,6 +654,7 @@ function RestoreSoftware(props: {
 
 function Entries(props: {
   title: string
+  noun: string
   empty: string
   initial?: Promise<LibraryPage>
   load: (cursor: string | null) => Promise<LibraryPage>
@@ -669,7 +673,9 @@ function Entries(props: {
         cursor: result.cursor,
       }
     } catch {
-      throw new PageLoadError(`Could not load ${props.title.toLowerCase()}`)
+      throw new PageLoadError(previous?.cursor
+        ? `Could not load more ${props.noun}`
+        : `Could not load ${props.title.toLowerCase()}`)
     }
   }
   void page.load(read)
@@ -680,6 +686,18 @@ function Entries(props: {
         read={read}
         loadingLabel={`Loading ${props.title.toLowerCase()}`}
         arrival="fade"
+        more={
+          <Show when={page.value()?.cursor}>
+            <div class="dinkster-actions">
+              <ProductButton
+                pending={page.pending()}
+                onClick={() => void page.load(read)}
+              >
+                Show more {props.title.toLowerCase()}
+              </ProductButton>
+            </div>
+          </Show>
+        }
       >
         <div class="dinkster-stack">
           <Show
@@ -703,16 +721,6 @@ function Entries(props: {
                 )}
               </For>
             </ProductList>
-          </Show>
-          <Show when={page.value()?.cursor && !page.error()}>
-            <div class="dinkster-actions">
-              <ProductButton
-                pending={page.pending()}
-                onClick={() => void page.load(read)}
-              >
-                Show more {props.title.toLowerCase()}
-              </ProductButton>
-            </div>
           </Show>
         </div>
       </ProductPageLoad>
