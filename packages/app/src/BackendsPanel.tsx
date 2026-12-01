@@ -122,7 +122,8 @@ function BackendRow(props: {
     <Show when={!props.removing && (error() || connectFailed())}><ProductErrorBanner onDismiss={() => { setError(''); setConnectFailed(false) }}>{connectFailed() ? message('connectionProfiles.error.connect', { name: props.name }) : error()}</ProductErrorBanner></Show>
     <Show when={props.removing} fallback={<>
           <Show when={connectionStatus() === 'connected' && schemaFailure()}><ProductPanelMessage tone="error" message={message(`backendsPanel.failure.${schemaFailure()?.reason ?? 'unreadable'}`, { name: props.name })} action={
-            <><ProductTextButton disabled={busy()} onClick={() => { void perform(() => props.app.refreshBackendSchemas(props.backend!)) }} data-testid="backend-schema-retry" label={message('common.tryAgain')} />
+            <><Show when={schemaFailure()?.reason === 'access' && validProfileUrl(props.url) && props.connections.custody()}><ProductTextButton disabled={props.connections.busy()} onClick={() => setEditingToken(true)} label={message('backendsPanel.action.changeToken')} /><span class="dinkster-panel-message-gap">{' '}</span></Show>
+              <ProductTextButton disabled={busy()} onClick={() => { void perform(() => props.app.refreshBackendSchemas(props.backend!)) }} data-testid="backend-schema-retry" label={message('common.tryAgain')} />
               <Show when={detailedProblem()}>{(diagnostic) => <><span class="dinkster-panel-message-gap">{' '}</span><ProductTextButton onClick={() => props.app.showProblem(diagnostic())} label={message('backendsPanel.action.showProblem')} /></>}</Show></>
           } /></Show>
           <ProductFacts label={props.name} items={[
