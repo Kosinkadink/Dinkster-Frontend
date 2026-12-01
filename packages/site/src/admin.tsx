@@ -1,4 +1,11 @@
-import { For, Show, createSignal } from 'solid-js'
+import {
+  For,
+  Show,
+  createEffect,
+  createRoot,
+  createSignal,
+  untrack,
+} from 'solid-js'
 import { render } from 'solid-js/web'
 import { History, Mail, Settings, Users } from 'lucide-solid'
 import {
@@ -12,18 +19,17 @@ import {
   ProductLink,
   ProductList,
   ProductListRow,
-  ProductLoading,
+  ProductPageLoad,
   ProductNotice,
   ProductPage,
-  ProductPanelMessage,
   ProductPanel,
   ProductSection,
   ProductSelect,
   ProductShell,
   ProductTextInput,
-  ProductTextButton,
   ProductToast,
   PageLoadError,
+  createPageLoad,
 } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
 
@@ -97,9 +103,7 @@ const actions: Record<string, string> = {
 
 export function adminView(options: AdminOptions) {
   const [section, setSection] = createSignal<Section>('accounts')
-  const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal('')
-  const [loadError, setLoadError] = createSignal<PageLoadError>()
   const [fieldErrors, setFieldErrors] = createSignal<Record<string, string>>({})
   const [toast, setToast] = createSignal<{ message: string }>()
   const [accounts, setAccounts] = createSignal<Account[]>([])
@@ -112,18 +116,14 @@ export function adminView(options: AdminOptions) {
   const [adding, setAdding] = createSignal(false)
   const [removing, setRemoving] = createSignal<Invitation>()
   const [pending, setPending] = createSignal(false)
-  let generation = 0
+  const [page, setPage] =
+    createSignal<
+      ReturnType<typeof createPageLoad<{ data: unknown; current: Section }>>
+    >()
+  let disposePage = () => {}
 
-  async function load() {
-    const version = ++generation
+  async function read() {
     const current = section()
-    setLoading(true)
-    setError('')
-    setLoadError(undefined)
-    setFieldErrors({})
-    setEditing(undefined)
-    setAdding(false)
-    setRemoving(undefined)
     try {
       const query =
         current === 'accounts'
@@ -132,20 +132,49 @@ export function adminView(options: AdminOptions) {
             ? `?offset=${offset()}&limit=50`
             : ''
       const data = await options.request(`/admin/api/${current}${query}`)
-      if (version !== generation) return
-      if (current === 'accounts') setAccounts(data as Account[])
-      if (current === 'invitations') setInvitations(data as Invitation[])
-      if (current === 'settings') setLimits(data as Limits)
-      if (current === 'history') setChanges(data as Change[])
+      return { data, current }
     } catch (cause) {
-      if (version === generation) {
-        const accessDenied = cause instanceof Error && 'status' in cause && (cause.status === 401 || cause.status === 403)
-        setLoadError(new PageLoadError(accessDenied
-          ? 'Could not load this page. You do not have access.' : 'Could not load this page', !accessDenied))
-      }
-    } finally {
-      if (version === generation) setLoading(false)
+      const accessDenied =
+        cause instanceof Error &&
+        'status' in cause &&
+        (cause.status === 401 || cause.status === 403)
+      throw new PageLoadError(
+        accessDenied
+          ? 'You do not have access to administration'
+          : 'Could not load administration',
+        !accessDenied,
+      )
     }
+  }
+  function load() {
+    return page()!.load(read)
+  }
+  function startPage() {
+    disposePage()
+    const current = createRoot((dispose) => {
+      disposePage = dispose
+      const current = createPageLoad<{ data: unknown; current: Section }>()
+      createEffect(() => {
+        const answer = current.value()
+        if (!answer) return
+        untrack(() => {
+          if (answer.current === 'accounts')
+            setAccounts(answer.data as Account[])
+          if (answer.current === 'invitations')
+            setInvitations(answer.data as Invitation[])
+          if (answer.current === 'settings') setLimits(answer.data as Limits)
+          if (answer.current === 'history') setChanges(answer.data as Change[])
+          setError('')
+          setFieldErrors({})
+          setEditing(undefined)
+          setAdding(false)
+          setRemoving(undefined)
+        })
+      })
+      return current
+    })
+    setPage(current)
+    void load()
   }
   async function save(path: string, body?: unknown, method = 'PUT') {
     setFieldErrors({})
@@ -169,15 +198,20 @@ export function adminView(options: AdminOptions) {
     }
   }
   function navigate(href: string) {
-    setSection(new URL(href, location.href).searchParams.get('view') as Section)
+    const next = new URL(href, location.href).searchParams.get(
+      'view',
+    ) as Section
+    const changed = next !== section()
+    setSection(next)
     setOffset(0)
     history.replaceState(null, '', href)
-    void load()
+    if (changed) startPage()
+    else void load()
   }
   const initial = new URLSearchParams(location.search).get('view')
   if (sections.some((item) => item.href === `/admin?view=${initial}`))
     setSection(initial as Section)
-  void load()
+  startPage()
 
   function amount(
     label: string,
@@ -378,266 +412,276 @@ export function adminView(options: AdminOptions) {
                 .label
             }
           >
-            <ProductNotice>
-              QA environment - test accounts and data. Not production.
-            </ProductNotice>
-            <ProductNotice>
-              Changes require two-step sign-in and a recent second step.{' '}
-              <ProductLink href="/account/security">
-                Manage two-step sign-in
-              </ProductLink>
-              {' or '}
-              <ProductLink href="/sign-in?return_to=/admin">
-                sign in again
-              </ProductLink>
-              .
-            </ProductNotice>
-            <Show when={error()}>
-              <ProductErrorBanner onDismiss={() => setError('')}>
-                {error()}
-              </ProductErrorBanner>
-            </Show>
-            <Show when={loadError()} keyed>{(failure) =>
-              <ProductPanelMessage tone="error" message={failure.message} action={
-                failure.retryable ?
-                  <ProductTextButton label="Try again" disabled={loading()} onClick={() => void load()} />
-                : undefined
-              } />
-            }</Show>
-            <Show
-              when={loading()}
-              fallback={
-                <Show when={!loadError()}>
-                  <Show when={section() === 'accounts'}>
-                    <Show
-                      when={editing()}
-                      keyed
-                      fallback={
-                        <>
-                          <form
-                            class="dinkster-actions"
-                            onSubmit={(event) => {
-                              event.preventDefault()
-                              setOffset(0)
-                              void load()
-                            }}
-                          >
-                            <ProductField label="Search accounts">
-                              {(attributes) => (
-                                <ProductTextInput
-                                  {...attributes}
-                                  type="search"
-                                  value={search()}
-                                  onInput={(event) =>
-                                    setSearch(event.currentTarget.value)
-                                  }
-                                />
-                              )}
-                            </ProductField>
-                            <ProductButton type="submit">Search</ProductButton>
-                          </form>
-                          <ProductList label="Accounts">
-                            <For each={accounts()}>
-                              {(account) => (
-                                <ProductListRow
-                                  title={account.name}
-                                  description={
-                                    account.email ?? 'Organization account'
-                                  }
-                                  action={
-                                    <ProductButton
-                                      onClick={() => setEditing(account)}
-                                    >
-                                      Edit
-                                    </ProductButton>
-                                  }
-                                />
-                              )}
-                            </For>
-                          </ProductList>
-                          <Show when={!accounts().length}>
-                            <p class="dinkster-description">
-                              No accounts found.
-                            </p>
-                          </Show>
-                          {paging(accounts().length)}
-                        </>
-                      }
-                    >
-                      {accountForm}
-                    </Show>
-                  </Show>
-                  <Show when={section() === 'invitations'}>
-                    <Show
-                      when={removing()}
-                      keyed
-                      fallback={
+            <Show when={page()} keyed>
+              {(current) => (
+                <ProductPageLoad
+                  page={current}
+                  read={read}
+                  loadingLabel="Loading administration..."
+                  arrival="fade"
+                  inert={current.pending() && current.value() !== undefined}
+                  known={
+                    <>
+                      <ProductNotice>
+                        QA environment - test accounts and data. Not production.
+                      </ProductNotice>
+                      <ProductNotice>
+                        Changes require two-step sign-in and a recent second
+                        step.{' '}
+                        <ProductLink href="/account/security">
+                          Manage two-step sign-in
+                        </ProductLink>
+                        {' or '}
+                        <ProductLink href="/sign-in?return_to=/admin">
+                          sign in again
+                        </ProductLink>
+                        .
+                      </ProductNotice>
+                    </>
+                  }
+                >
+                  {() => (
+                    <>
+                      <Show when={error()}>
+                        <ProductErrorBanner onDismiss={() => setError('')}>
+                          {error()}
+                        </ProductErrorBanner>
+                      </Show>
+                      <Show when={section() === 'accounts'}>
                         <Show
-                          when={adding()}
+                          when={editing()}
+                          keyed
                           fallback={
                             <>
-                              <ProductButton
-                                intent="add"
-                                onClick={() => setAdding(true)}
+                              <form
+                                class="dinkster-actions"
+                                onSubmit={(event) => {
+                                  event.preventDefault()
+                                  setOffset(0)
+                                  void load()
+                                }}
                               >
-                                New invitation
-                              </ProductButton>
-                              <ProductList label="Invitations">
-                                <For each={invitations()}>
-                                  {(invitation) => (
+                                <ProductField label="Search accounts">
+                                  {(attributes) => (
+                                    <ProductTextInput
+                                      {...attributes}
+                                      type="search"
+                                      value={search()}
+                                      onInput={(event) =>
+                                        setSearch(event.currentTarget.value)
+                                      }
+                                    />
+                                  )}
+                                </ProductField>
+                                <ProductButton type="submit">
+                                  Search
+                                </ProductButton>
+                              </form>
+                              <ProductList label="Accounts">
+                                <For each={accounts()}>
+                                  {(account) => (
                                     <ProductListRow
-                                      title={invitation.email}
+                                      title={account.name}
                                       description={
-                                        invitation.real_partner_access
-                                          ? 'Real partner access on'
-                                          : 'Real partner access off'
+                                        account.email ?? 'Organization account'
                                       }
                                       action={
                                         <ProductButton
-                                          intent="remove"
-                                          onClick={() =>
-                                            setRemoving(invitation)
-                                          }
+                                          onClick={() => setEditing(account)}
                                         >
-                                          Remove
+                                          Edit
                                         </ProductButton>
                                       }
                                     />
                                   )}
                                 </For>
                               </ProductList>
-                              <Show when={!invitations().length}>
+                              <Show when={!accounts().length}>
                                 <p class="dinkster-description">
-                                  No invitations yet.
+                                  No accounts found.
                                 </p>
                               </Show>
+                              {paging(accounts().length)}
                             </>
                           }
                         >
-                          {invitationForm()}
+                          {accountForm}
                         </Show>
-                      }
-                    >
-                      {(invitation) => (
-                        <ProductConfirmation
-                          title="Remove this invitation?"
-                          consequence={`${invitation.email} will not be able to sign in or request new tokens.`}
-                          actionLabel="Remove invitation"
-                          intent="remove"
-                          pending={pending()}
-                          onCancel={back}
-                          onConfirm={async () => {
-                            setPending(true)
-                            try {
-                              if (
-                                !(await save(
-                                  `/admin/api/invitations/${encodeURIComponent(invitation.email)}`,
-                                  undefined,
-                                  'DELETE',
-                                ))
-                              )
-                                return
-                              await load()
-                            } finally {
-                              setPending(false)
-                            }
-                          }}
-                        />
-                      )}
-                    </Show>
-                  </Show>
-                  <Show when={section() === 'settings' && limits()} keyed>
-                    {(settings) => (
-                      <ProductForm
-                        initialValues={{
-                          default: settings.default_daily_limit_usd,
-                          daily: settings.daily_total_limit_usd ?? '',
-                          monthly: settings.monthly_total_limit_usd ?? '',
-                        }}
-                        onSave={async (values) => {
-                          if (
-                            !(await save('/admin/api/settings', {
-                              default_daily_limit_usd: values.default,
-                              daily_total_limit_usd: values.daily || null,
-                              monthly_total_limit_usd: values.monthly || null,
-                            }))
-                          )
-                            return false
-                        }}
-                      >
-                        {(form) => (
-                          <ProductPanel>
-                            <div class="dinkster-stack">
-                              {amount(
-                                'Default daily limit per account (USD)',
-                                form.values().default,
-                                (value) => form.setValue('default', value),
-                                false,
-                                'default_daily_limit_usd',
-                              )}
-                              {amount(
-                                'QA-wide daily total (USD)',
-                                form.values().daily,
-                                (value) => form.setValue('daily', value),
-                                true,
-                                'daily_total_limit_usd',
-                              )}
-                              {amount(
-                                'Monthly total (USD)',
-                                form.values().monthly,
-                                (value) => form.setValue('monthly', value),
-                                true,
-                                'monthly_total_limit_usd',
-                              )}
-                            </div>
-                          </ProductPanel>
-                        )}
-                      </ProductForm>
-                    )}
-                  </Show>
-                  <Show when={section() === 'history'}>
-                    <For each={changes()}>
-                      {(change) => (
-                        <ProductSection
-                          title={actions[change.what] ?? change.what}
+                      </Show>
+                      <Show when={section() === 'invitations'}>
+                        <Show
+                          when={removing()}
+                          keyed
+                          fallback={
+                            <Show
+                              when={adding()}
+                              fallback={
+                                <>
+                                  <ProductButton
+                                    intent="add"
+                                    onClick={() => setAdding(true)}
+                                  >
+                                    New invitation
+                                  </ProductButton>
+                                  <ProductList label="Invitations">
+                                    <For each={invitations()}>
+                                      {(invitation) => (
+                                        <ProductListRow
+                                          title={invitation.email}
+                                          description={
+                                            invitation.real_partner_access
+                                              ? 'Real partner access on'
+                                              : 'Real partner access off'
+                                          }
+                                          action={
+                                            <ProductButton
+                                              intent="remove"
+                                              onClick={() =>
+                                                setRemoving(invitation)
+                                              }
+                                            >
+                                              Remove
+                                            </ProductButton>
+                                          }
+                                        />
+                                      )}
+                                    </For>
+                                  </ProductList>
+                                  <Show when={!invitations().length}>
+                                    <p class="dinkster-description">
+                                      No invitations yet.
+                                    </p>
+                                  </Show>
+                                </>
+                              }
+                            >
+                              {invitationForm()}
+                            </Show>
+                          }
                         >
-                          <ProductPanel>
-                            <ProductFacts
-                              label="Change details"
-                              items={[
-                                { label: 'Who', value: change.who },
-                                {
-                                  label: 'When',
-                                  value: new Date(change.at).toLocaleString(),
-                                },
-                                {
-                                  label: 'Old value',
-                                  value: describe(change.old),
-                                },
-                                {
-                                  label: 'New value',
-                                  value: describe(change.new),
-                                },
-                              ]}
+                          {(invitation) => (
+                            <ProductConfirmation
+                              title="Remove this invitation?"
+                              consequence={`${invitation.email} will not be able to sign in or request new tokens.`}
+                              actionLabel="Remove invitation"
+                              intent="remove"
+                              pending={pending()}
+                              onCancel={back}
+                              onConfirm={async () => {
+                                setPending(true)
+                                try {
+                                  if (
+                                    !(await save(
+                                      `/admin/api/invitations/${encodeURIComponent(invitation.email)}`,
+                                      undefined,
+                                      'DELETE',
+                                    ))
+                                  )
+                                    return
+                                  await load()
+                                } finally {
+                                  setPending(false)
+                                }
+                              }}
                             />
-                          </ProductPanel>
-                        </ProductSection>
-                      )}
-                    </For>
-                    <Show when={!changes().length}>
-                      <p class="dinkster-description">No changes yet.</p>
-                    </Show>
-                    {paging(changes().length)}
-                  </Show>
-                  <Show when={error()}>
-                    <ProductButton onClick={() => void load()}>
-                      Retry
-                    </ProductButton>
-                  </Show>
-                </Show>
-              }
-            >
-              <ProductLoading label="Loading administration" />
+                          )}
+                        </Show>
+                      </Show>
+                      <Show when={section() === 'settings' && limits()} keyed>
+                        {(settings) => (
+                          <ProductForm
+                            initialValues={{
+                              default: settings.default_daily_limit_usd,
+                              daily: settings.daily_total_limit_usd ?? '',
+                              monthly: settings.monthly_total_limit_usd ?? '',
+                            }}
+                            onSave={async (values) => {
+                              if (
+                                !(await save('/admin/api/settings', {
+                                  default_daily_limit_usd: values.default,
+                                  daily_total_limit_usd: values.daily || null,
+                                  monthly_total_limit_usd:
+                                    values.monthly || null,
+                                }))
+                              )
+                                return false
+                            }}
+                          >
+                            {(form) => (
+                              <ProductPanel>
+                                <div class="dinkster-stack">
+                                  {amount(
+                                    'Default daily limit per account (USD)',
+                                    form.values().default,
+                                    (value) => form.setValue('default', value),
+                                    false,
+                                    'default_daily_limit_usd',
+                                  )}
+                                  {amount(
+                                    'QA-wide daily total (USD)',
+                                    form.values().daily,
+                                    (value) => form.setValue('daily', value),
+                                    true,
+                                    'daily_total_limit_usd',
+                                  )}
+                                  {amount(
+                                    'Monthly total (USD)',
+                                    form.values().monthly,
+                                    (value) => form.setValue('monthly', value),
+                                    true,
+                                    'monthly_total_limit_usd',
+                                  )}
+                                </div>
+                              </ProductPanel>
+                            )}
+                          </ProductForm>
+                        )}
+                      </Show>
+                      <Show when={section() === 'history'}>
+                        <For each={changes()}>
+                          {(change) => (
+                            <ProductSection
+                              title={actions[change.what] ?? change.what}
+                            >
+                              <ProductPanel>
+                                <ProductFacts
+                                  label="Change details"
+                                  items={[
+                                    { label: 'Who', value: change.who },
+                                    {
+                                      label: 'When',
+                                      value: new Date(
+                                        change.at,
+                                      ).toLocaleString(),
+                                    },
+                                    {
+                                      label: 'Old value',
+                                      value: describe(change.old),
+                                    },
+                                    {
+                                      label: 'New value',
+                                      value: describe(change.new),
+                                    },
+                                  ]}
+                                />
+                              </ProductPanel>
+                            </ProductSection>
+                          )}
+                        </For>
+                        <Show when={!changes().length}>
+                          <p class="dinkster-description">No changes yet.</p>
+                        </Show>
+                        {paging(changes().length)}
+                      </Show>
+                      <Show when={error()}>
+                        <ProductButton onClick={() => void load()}>
+                          Retry
+                        </ProductButton>
+                      </Show>
+                    </>
+                  )}
+                </ProductPageLoad>
+              )}
             </Show>
           </ProductPage>
         </ProductShell>
@@ -650,7 +694,7 @@ export function adminView(options: AdminOptions) {
     options.root,
   )
   return () => {
-    ++generation
+    disposePage()
     dispose()
   }
 }

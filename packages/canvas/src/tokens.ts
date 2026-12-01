@@ -3,7 +3,7 @@
  * geometry used together by drawing, layout and hit testing.
  */
 
-import { CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, t, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
+import { CANVAS_ATTACHED_MAX_WIDTH, canvasSemanticTokens, DIM_FILL_SHARE, semanticDesignTokens, semanticTokensForTheme, canonicalTypeIdOf, IMAGE_OPACITY_MAX, parseAssetTypeId, parseListTypeId, parseStreamTypeId, productMotion, productMotionProgress, recordTypeLabel, typeExprFromTypeId, typeAtomDisplayLabel, typeDisplayAliases, t, type NodeRunState, type TypeExpr, type TypeDisplayNames } from '@dinkster/core'
 
 export { typeDisplayAliases } from '@dinkster/core'
 
@@ -1254,25 +1254,25 @@ export interface PresentedType {
 }
 
 /** Display label for a TypeExpr without changing its semantic identity. */
-const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string): string => {
+const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string, record: (type: Extract<TypeExpr, { kind: 'record' }>) => string = (type) => type.name): string => {
   switch (type.kind) {
     case 'concrete': {
       const parsed = typeExprFromTypeId(type.name)
-      return parsed.kind === 'concrete' ? atom(type.name) : typeExprLabelWith(parsed, atom)
+      return parsed.kind === 'concrete' ? atom(type.name) : typeExprLabelWith(parsed, atom, record)
     }
-    case 'record': return type.name
+    case 'record': return record(type)
     case 'record_field': return 'Record field'
-    case 'union': return type.names.map((name) => typeExprLabelWith(typeExprFromTypeId(name), atom)).join(' | ')
+    case 'union': return type.names.map((name) => typeExprLabelWith(typeExprFromTypeId(name), atom, record)).join(' | ')
     case 'wildcard': return 'Any'
-    case 'tuple': return `tuple<${type.elements.map((element, index) => `${index}: ${typeExprLabelWith(element, atom)}`).join(', ')}>`
-    case 'tuple_element': return `${type.element === undefined ? type.input : typeExprLabelWith(type.element, atom)}[${type.index}]`
+    case 'tuple': return `tuple<${type.elements.map((element, index) => `${index}: ${typeExprLabelWith(element, atom, record)}`).join(', ')}>`
+    case 'tuple_element': return `${type.element === undefined ? type.input : typeExprLabelWith(type.element, atom, record)}[${type.index}]`
     case 'variable':
       return type.allowedTypes !== undefined && type.allowedTypes.length > 0
-        ? type.allowedTypes.map((allowed) => typeExprLabelWith(allowed, atom)).join(' | ')
+        ? type.allowedTypes.map((allowed) => typeExprLabelWith(allowed, atom, record)).join(' | ')
         : type.templateId
-    case 'list': return `list<${typeExprLabelWith(type.element, atom)}>`
-    case 'asset': return `asset<${typeExprLabelWith(type.element, atom)}>`
-    case 'stream': return `stream<${typeExprLabelWith(type.element, atom)}>`
+    case 'list': return `list<${typeExprLabelWith(type.element, atom, record)}>`
+    case 'asset': return `asset<${typeExprLabelWith(type.element, atom, record)}>`
+    case 'stream': return `stream<${typeExprLabelWith(type.element, atom, record)}>`
   }
 }
 
@@ -1314,7 +1314,7 @@ export function presentedType(
       tooltip: t('canvas.hover.type.match', { variable: type.templateId }),
     }
   }
-  const label = typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames))
+  const label = typeExprLabelWith(type, (id) => typeAtomDisplayLabel(id, tokens.typeDisplayNames), recordTypeLabel)
   return {
     ...(canonicalName !== undefined ? { canonicalName } : {}),
     label,

@@ -1060,7 +1060,7 @@ export class CanvasRenderer {
   private paintTime = performance.now()
   private readonly placements = new Map<string, { started: number; fromWire: boolean }>()
   private readonly wirePlacements = new Map<string, number>()
-  private readonly placementWires = new Map<string, GhostLink>()
+  private readonly placementWires = new Map<string, GhostLink | { readonly linkId: string }>()
   private readonly folds = new Map<string, { from: NodeLayout; to: NodeLayout; started: number; initial?: FoldPaint }>()
   private readonly foldPaint = new Map<string, FoldPaint>()
   private previewChecker: CanvasPattern | null | undefined
@@ -1209,8 +1209,8 @@ export class CanvasRenderer {
 
   private overlay: OverlayState = {}
 
-  /** Hold the visible wire until the placement's document edit reaches the scene. */
-  setPlacementWire(nodeId: string, wire: GhostLink | undefined): void {
+  /** Keep a preview or existing scene wire complete through node placement. */
+  setPlacementWire(nodeId: string, wire: GhostLink | { readonly linkId: string } | undefined): void {
     if (wire === undefined) this.placementWires.delete(nodeId)
     else this.placementWires.set(nodeId, wire)
     this.invalidate()
@@ -3221,6 +3221,7 @@ export class CanvasRenderer {
     }
 
     for (const wire of this.placementWires.values()) {
+      if ('linkId' in wire) continue
       ctx.save()
       this.drawLink(ctx, wire.x1, wire.y1, wire.x2, wire.y2, wire.typeName)
       ctx.restore()

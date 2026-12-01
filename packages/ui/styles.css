@@ -2805,6 +2805,12 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-setting-row:has(.dinkster-switch) > .dinkster-setting-control { width: auto; }
   .dinkster-setting-row[data-full-width='true'] > .dinkster-setting-control { width: 100%; }
 }
+@media (width: 390px) {
+  [data-machine] .dinkster-setting-control > [data-setting-reset]:empty { display: none; }
+  [data-machine] .machine-trust-locked { text-align: right; }
+  [data-machine] .dinkster-setting-control:has([data-insecure='true']) { grid-column: 1 / -1; width: 100%; max-width: none; justify-content: start; }
+  [data-machine] .machine-trust-locked[data-insecure='true'], [data-machine] .machine-trust-locked[data-insecure='true'] > output { width: 100%; text-align: left; }
+}
 @media (max-width: 640px) {
   .dinkster-model-download-destination-label { grid-template-columns: auto auto minmax(0, 1fr) auto; gap: var(--dinkster-space-8); }
   .dinkster-model-download-destination-path { grid-row: 2; grid-column: 2 / -1; }
