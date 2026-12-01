@@ -338,11 +338,20 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
         const ratios: number[] = []
         const sample = () => {
           const style = getComputedStyle(save)
-          const luminances = [style.color, style.backgroundColor].map((color) =>
-            color
-              .match(/[\d.]+/g)!
-              .slice(0, 3)
-              .map(Number)
+          const layers: string[] = []
+          for (let node: Element | null = save; node; node = node.parentElement)
+            layers.unshift(getComputedStyle(node).backgroundColor)
+          let background = [255, 255, 255]
+          for (const layer of layers) {
+            const channels = layer.match(/[\d.]+/g)!.map(Number)
+            const alpha = channels[3] ?? 1
+            background = background.map((behind, index) =>
+              channels[index]! * alpha + behind * (1 - alpha),
+            )
+          }
+          const foreground = style.color.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+          const luminances = [foreground, background].map((channels) =>
+            channels
               .map((channel) => channel / 255)
               .map((channel) =>
                 channel <= 0.04045
