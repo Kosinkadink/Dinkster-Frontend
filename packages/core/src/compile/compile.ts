@@ -98,8 +98,11 @@ import {
   DINKSTER_GRAPH_FEATURE_ABSENT_INPUT,
   DINKSTER_GRAPH_FEATURE_DECIMAL_INT,
   DINKSTER_GRAPH_FEATURE_REGIONS,
+  DINKSTER_GRAPH_FEATURE_SEED_FIELDS,
   DINKSTER_GRAPH_FEATURE_TYPED_LITERAL,
   DINKSTER_REGION_PSEUDO_NODE,
+  DINKSTER_SEEDS_PSEUDO_NODE,
+  asDinksterLink,
   parseDecimalIntegerWire,
   parseTypedLiteralWire,
   typeExprToDinksterWire,
@@ -580,6 +583,18 @@ function compileImpl(
     readonly stateOutputAliases: ReadonlyMap<string, string>
   }
   const regions = new Map<string, RegionLowering>()
+  const regionOfPath = (path: readonly NodeId[]): RegionLowering | undefined => {
+    let owner: RegionLowering | undefined
+    for (const region of regions.values()) {
+      if (path.length < region.childPath.length || !region.childPath.every((segment, i) => path[i] === segment)) continue
+      if (owner === undefined || region.childPath.length > owner.childPath.length) owner = region
+    }
+    return owner
+  }
+  const seedFields = new Map<string, {
+    readonly region: RegionLowering
+    readonly field: NonNullable<DinksterGraphWire['seedFields']>[string]
+  }>()
   /** runtimeId -> inputId -> promoted-value override (first write wins: outer beats inner). */
   const overrides = new Map<string, Map<string, Json>>()
   interface ControllerSource {
@@ -2079,7 +2094,7 @@ function compileImpl(
   ): readonly ResolvedNodeInput[] | 'muted' | undefined => {
     const ref: PortRef = { node: nodeId, port: inputId as PortRef['port'] }
     const resolved = resolveInputPort(path, defId, ref, sink)
-    if (resolved !== 'bypassed') return resolved
+    if (resolved !== 'bypassed' && !(resolved === 'muted' && regionOfPath(path))) return resolved
     // Bypass changes dataflow only. The bypassed node itself is absent from
     // `flat`, so recover its occurrence-aware elaborated input directly and
     // use the same staged-value precedence below.
@@ -2089,6 +2104,7 @@ function compileImpl(
     const input = node && schema
       ? (ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)).inputsByAddr.get(portAddressKey(ref.port))
       : undefined
+    if (resolved === 'muted' && input?.spec.seed !== true) return resolved
     if (!node || !input) return undefined
     return [{ runtimeId: occurrenceKey({ instancePath: path, node: nodeId }), inputId: input.spec.id, input }]
   }
@@ -2113,6 +2129,25 @@ function compileImpl(
     const input = inputs[0]!
     const typeId = canonicalTypeIdOf(input.input.spec.type)
     if (typeId === undefined) return undefined
+    const bindSeed = (value: Json): Json => {
+      const region = regionOfPath(path)
+      if (input.input.spec.seed !== true || !region || queryingSources) return value
+      if (!options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_SEED_FIELDS)) {
+        sink.push(diag('error', 'compile', 'compile.seedFields.unsupported', 'This backend cannot bind seed field taps inside a repeating frame.', { anchor: anchorOf(path, nodeId) }))
+        return value
+      }
+      const key = JSON.stringify([input.runtimeId, input.inputId])
+      seedFields.set(key, {
+        region,
+        field: {
+          node: occurrenceKey({ instancePath: path.slice(region.childPath.length), node: nodeId }),
+          nodeType: graphOf(defId)!.nodes[nodeId]!.type,
+          input: input.input.apiName ?? input.inputId,
+          value: isCanonicalUnsafeInteger(value) ? decimalIntegerWire(value) : value,
+        },
+      })
+      return { $link: { node: DINKSTER_SEEDS_PSEUDO_NODE, output: key } }
+    }
     // The value's TRUE runtime type, not blindly the tapped input's declared
     // type: a staged value may already carry an asset-source stamp (the
     // scalar-T decode/merge arms lower through lowerWidgetLiteral before
@@ -2122,14 +2157,14 @@ function compileImpl(
       ?? overrides.get(input.runtimeId)?.get(input.inputId)
     if (staged !== undefined) {
       const decimalInteger = parseDecimalIntegerWire(staged)
-      if (decimalInteger !== undefined) return { value: decimalInteger, typeId: 'INT' }
+      if (decimalInteger !== undefined) return { value: bindSeed(decimalInteger), typeId: 'INT' }
       const stamped = parseTypedLiteralWire(staged)
-      if (stamped !== undefined) return { value: stamped.value, typeId: stamped.type }
-      return { value: staged, typeId: assetSourceTypeOf(input.input, staged) ?? typeId }
+      if (stamped !== undefined) return { value: bindSeed(stamped.value), typeId: stamped.type }
+      return { value: bindSeed(staged), typeId: assetSourceTypeOf(input.input, staged) ?? typeId }
     }
     const node = graphOf(defId)?.nodes[nodeId]
     const stored = node?.values?.[valueKeyOf(input.input)]
-    if (stored !== undefined) return { value: stored, typeId: assetSourceTypeOf(input.input, stored) ?? typeId }
+    if (stored !== undefined) return { value: bindSeed(stored), typeId: assetSourceTypeOf(input.input, stored) ?? typeId }
     // Schema default, then the widget kind's intrinsic value - a tapped INT
     // widget showing 0 taps as 0; only kinds with no intrinsic value (ASSET,
     // remote COMBO, ...) leave the tap valueless.
@@ -2149,7 +2184,7 @@ function compileImpl(
       anchor: { occurrence: { instancePath: path, node: nodeId }, port: { node: nodeId, port: input.input.address.port as PortRef['port'] } },
       ref: { graphId: defId, nodeId, valueKey: valueKeyOf(input.input), direction: 'input' },
     }
-    return { value: fallback, typeId: assetSourceTypeOf(input.input, fallback) ?? typeId, ...(passedAutomatic !== undefined ? { passedAutomatic } : {}) }
+    return { value: bindSeed(fallback), typeId: assetSourceTypeOf(input.input, fallback) ?? typeId, ...(passedAutomatic !== undefined ? { passedAutomatic } : {}) }
   }
 
   for (const { defId, path } of graphOccurrences) {
@@ -2399,6 +2434,12 @@ function compileImpl(
             { anchor: passed.anchor, refs: [passed.ref], data: { input: passed.ref.valueKey } }))
         }
         if (baked !== undefined) {
+          if (asDinksterLink(baked.value)?.node === DINKSTER_SEEDS_PSEUDO_NODE) {
+            consumer.inputs[dst.inputId] = baked.value
+            consumer.linkedInputs.add(dst.inputId)
+            recordSuccessfulDelivery(dst)
+            continue
+          }
           // Passthrough traced to a known value or tap value: bake, same
           // precedence as a connection through one delivery path with no
           // write-through). Same typed-literal lowering as the direct
@@ -2998,15 +3039,7 @@ function compileImpl(
       'Nothing would run: every output this run asks for is skipped, because an input it needs receives nothing. The warning on the first skipped node says why.'))
   }
 
-  const ownerRegionOf = (fn: FlatNode): RegionLowering | undefined => {
-    let owner: RegionLowering | undefined
-    for (const region of regions.values()) {
-      if (fn.occ.instancePath.length < region.childPath.length) continue
-      if (!region.childPath.every((segment, index) => fn.occ.instancePath[index] === segment)) continue
-      if (owner === undefined || region.childPath.length > owner.childPath.length) owner = region
-    }
-    return owner
-  }
+  const ownerRegionOf = (fn: FlatNode): RegionLowering | undefined => regionOfPath(fn.occ.instancePath)
   const localRuntimeId = (runtimeId: string, scopeRegion?: RegionLowering): string => {
     if (scopeRegion === undefined) return runtimeId
     const fn = flat.get(runtimeId)
@@ -3063,6 +3096,10 @@ function compileImpl(
         : 'knownValue' in source
           ? projectRoute({ kind: 'known', known: source.knownValue }, 'exact', diags)
           : [{ kind: 'output' as const, src: source }]
+    if (resolved.length === 1 && resolved[0]?.kind === 'value') {
+      const link = asDinksterLink(resolved[0].value)
+      if (link?.node === DINKSTER_SEEDS_PSEUDO_NODE) return link
+    }
     const outputs = resolved.filter((terminal): terminal is Extract<BypassTrace, { readonly kind: 'output' }> => terminal.kind === 'output')
     if (outputs.length !== 1 || resolved.length !== 1) return fail('does not resolve to exactly one body output')
     const output = outputIdOf(outputs[0]!.src)
@@ -3182,7 +3219,7 @@ function compileImpl(
         ? { residentAffinity: resolveNode(fn.graphId, fn.node)!.residentAffinity } : {}),
     }
   }
-  const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = ''): DinksterGraphWire => {
+  const buildNativeGraph = (scopeRegion?: RegionLowering, prefix = '', exports: readonly { readonly node: string; readonly output: string }[] = []): DinksterGraphWire => {
     const nodes: Record<string, DinksterGraphEntryWire> = {}
     for (const fn of flat.values()) {
       if (!included.has(fn.runtimeId) || ownerRegionOf(fn)?.runtimeId !== scopeRegion?.runtimeId) continue
@@ -3241,7 +3278,7 @@ function compileImpl(
           ...(contract.statePorts !== undefined ? { statePorts: contract.statePorts } : {}),
           ...(contract.binding !== undefined ? { binding: contract.binding } : {}),
           inputs: nativeInputs(compiled, scopeRegion),
-          body: buildNativeGraph(region, path),
+          body: buildNativeGraph(region, path, [...Object.values(outputs).map((output) => output.source), ...(continueSource ? [continueSource] : [])]),
           outputs,
           ...(contract.maxIterations !== undefined ? { maxIterations: contract.maxIterations } : {}),
           ...(continueSource !== undefined ? { continueSource } : {}),
@@ -3249,7 +3286,23 @@ function compileImpl(
         },
       }
     }
-    return { nodes }
+    const bindings: Record<string, NonNullable<DinksterGraphWire['seedFields']>[string]> = {}
+    const used = new Set([
+      ...exports,
+      ...Object.values(nodes).flatMap((node) => Object.values('region' in node ? node.region.inputs : node.inputs).flatMap((value) => {
+        const link = asDinksterLink(value)
+        return link ? [link] : []
+      })),
+    ].filter((link) => link.node === DINKSTER_SEEDS_PSEUDO_NODE).map((link) => link.output))
+    for (const [key, binding] of seedFields) {
+      if (binding.region.runtimeId !== scopeRegion?.runtimeId || !used.has(key)) continue
+      bindings[key] = binding.field
+      const source = nodes[binding.field.node]
+      if (source && !('region' in source)) {
+        nodes[binding.field.node] = { ...source, inputs: { ...source.inputs, [binding.field.input]: { $link: { node: DINKSTER_SEEDS_PSEUDO_NODE, output: key } } } }
+      }
+    }
+    return { nodes, ...(Object.keys(bindings).length > 0 ? { seedFields: bindings } : {}) }
   }
   const dinksterGraph = emitRegions && included.size > 0 ? buildNativeGraph() : undefined
   if (dinksterGraph !== undefined) diags.push(...validateDinksterGraph(dinksterGraph, validationContext, options?.placement))

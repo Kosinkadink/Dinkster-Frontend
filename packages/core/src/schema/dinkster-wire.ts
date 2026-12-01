@@ -1658,7 +1658,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
-  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename',
+  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'seed',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret',
 ]
 
@@ -1753,6 +1753,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     ...(!sent ? { sent: false as const } : {}),
     ...(hidden ? { hidden: true } : {}),
     ...(lazy ? { lazy: true } : {}),
+    ...(wireBoolean(entry['seed'], `${where}.seed`, false) ? { seed: true as const } : {}),
     ...(onEdit.length > 0 ? { onEdit } : {}),
     ...(entry['readOnly'] !== undefined ? { readOnly: wireFormulated<boolean>(entry['readOnly'], `${where}.readOnly`, 'boolean') } : {}),
     ...(entry['disabled'] !== undefined ? { disabled: wireFormulated<boolean>(entry['disabled'], `${where}.disabled`, 'boolean') } : {}),

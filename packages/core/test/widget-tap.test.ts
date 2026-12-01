@@ -3,7 +3,8 @@ import { companionSourcesOf } from '../src/companion.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import { compile } from '../src/compile/compile.js'
-import type { GraphDef, Json, WorkflowDocument } from '../src/format/document.js'
+import { boundaryOf, type GraphDef, type Json, type WorkflowDocument } from '../src/format/document.js'
+import { isDinksterRegionEntry } from '../src/compile/dinkster-graph.js'
 import { validateDocumentShape } from '../src/format/validate.js'
 import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, asRerouteId } from '../src/ids.js'
 import { checkDocument } from '../src/invariants.js'
@@ -101,6 +102,14 @@ const { schemas, diagnostics } = parseDinksterNodes({
       { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true, default: 17 },
       { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
     ] },
+    SeedSource: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true, seed: true, widget: { type: 'NUMBER', min: 0, max: 65535 } },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
+    ] },
+    NarrowSeed: { body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true, seed: true, widget: { type: 'NUMBER', min: 0, max: 15 } },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
+    ] },
     NoDefaultNode: { body: [
       { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true },
       { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
@@ -150,6 +159,75 @@ const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> 
 })
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
+
+it.each(['running', 'muted', 'bypassed', 'wired', 'unsupported', 'outside'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+  const child: GraphDef = {
+    ...compileGraph({
+      nodes: {
+        source: { ...typedNode('source', 'SeedSource', { value: 7 }), ...(state === 'muted' || state === 'bypassed' ? { mode: state } : {}) },
+        receiver: typedNode('receiver', 'NarrowSeed', { value: 3 }),
+        plain: typedNode('plain', 'ValueNode', { value: 99 }),
+        upstream: typedNode('upstream', 'ValueNode'),
+      },
+      links: {
+        first: link('first', tap('source', 'value'), port('receiver', 'value')),
+        chain: link('chain', tap('receiver', 'value'), port('plain', 'value')),
+        ...(state === 'wired' ? { incoming: link('incoming', port('upstream', 'out0'), port('source', 'value')) } : {}),
+      },
+    }),
+    id: asGraphDefId('body'),
+    boundary: boundaryOf(
+      [{ id: asPortId('item'), binds: { kind: 'port', ...port('upstream', 'value') } }],
+      [
+        { id: asPortId('seed'), binds: { kind: 'port', ...port('receiver', 'out0') } },
+        { id: asPortId('plain'), binds: { kind: 'port', ...port('plain', 'out0') } },
+        ...(state === 'running' ? [{ id: asPortId('source'), binds: { kind: 'port' as const, ...port('source', 'out0') } }] : []),
+      ],
+    ),
+  }
+  const root = compileGraph({ nodes: {
+    frame: { ...typedNode('frame', '#body', { item: state === 'outside' ? 0 : [0, 1, 2] }), ...(state !== 'outside' ? { region: { kind: 'map' as const, elementPorts: ['item'] } } : {}) },
+  } })
+  const result = compile({
+    document: { ...doc(root), graphs: { g0: root, body: child } },
+    revision: 1, resolve: (type) => schemas.get(type), scope: { kind: 'full' },
+    connection: asConnectionId('c0'), schemaHash: 'seed-tap-test',
+    graphFeatures: ['regions', 'absentInput', ...(state === 'unsupported' ? [] : ['seedFields'])],
+  })
+  if (state === 'unsupported') {
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.diagnostics.map((d) => d.code)).toContain('compile.seedFields.unsupported')
+    return
+  }
+  expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+  if (!result.ok) return
+  if (state === 'outside') {
+    expect(result.artifact.prompt['frame.receiver']!.inputs.value).toBe(7)
+    expect(result.artifact.prompt['frame.plain']!.inputs.value).toBe(7)
+    expect(result.artifact.dinksterGraph?.seedFields).toBeUndefined()
+    return
+  }
+  const frame = result.artifact.dinksterGraph!.nodes.frame!
+  expect(isDinksterRegionEntry(frame)).toBe(true)
+  if (!isDinksterRegionEntry(frame)) return
+  const body = frame.region.body
+  const expected = state === 'wired'
+    ? { $link: { node: 'upstream', output: 'out0' } }
+    : { $link: { node: '$seeds', output: '["frame.source","value"]' } }
+  for (const id of ['receiver', 'plain']) {
+    const receiver = body.nodes[id]!
+    expect(receiver).toBeDefined()
+    if (!isDinksterRegionEntry(receiver)) expect(receiver.inputs.value).toEqual(expected)
+  }
+  if (state === 'running') {
+    const source = body.nodes.source!
+    expect(source).toBeDefined()
+    if (!isDinksterRegionEntry(source)) expect(source.inputs.value).toEqual(expected)
+  }
+  expect(body.seedFields).toEqual(state === 'wired' ? undefined : {
+    '["frame.source","value"]': { node: 'source', nodeType: 'SeedSource', input: 'value', value: 7 },
+  })
+})
 
 describe('widget intrinsic defaults at compile (required inputs, not taps)', () => {
   it('lowers one ordered MULTI_COMBO array and preserves duplicates and OOV values', () => {
