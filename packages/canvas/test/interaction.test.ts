@@ -1998,6 +1998,49 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).diagnostics).toEqual([])
   expect(store.undo()).toBe(true)
   expect(store.doc).toEqual(before)
+  const branched: WorkflowDocument = { ...before, graphs: { ...before.graphs, body: { ...before.graphs.body!,
+    nodes: { ...before.graphs.body!.nodes, other: { id: asNodeId('other'), type: 'Consumer', values: {} } },
+    boundary: boundaryOf([{ id: 'old', binds: { kind: 'port', node: asNodeId('target'), port: asPortId('value'), viaReroute: 'first' as never } }], []),
+    links: { bend: before.graphs.body!.links.bend!, consume: before.graphs.body!.links.consume!,
+      branch: { id: 'branch' as never, from: { reroute: 'first' as never }, to: { node: asNodeId('other'), port: asPortId('value') } },
+    },
+  } } }
+  const branchStore = new DocumentStore(branched, coreCommandRegistry(), 200, undefined,
+    () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+  const branchScene = scene(branchStore.doc)
+  const branchInputs = branchScene.boundaryNodes.find((node) => node.side === 'inputs')!
+  const branchSlot = branchInputs.layout.pins.find((pin) => pin.portId === BOUNDARY_ADD_SLOT)!
+  const replace = interactionHarness(branchScene, { dispatch: (invocation) => branchStore.dispatch(invocation) })
+  replace.fire('pointerdown', branchInputs.x + branchInputs.layout.width, branchInputs.y + branchSlot.y)
+  replace.fire('pointermove', 300, 150)
+  replace.fire('pointerup', 300, 150)
+  const replaced = boundaryItems(branchStore.doc.graphs.body!.boundary, 'inputs')
+  expect(replaced).toHaveLength(1)
+  expect(replaced[0]!.id).not.toBe('old')
+  expect(replaced[0]!.binds).toEqual({ kind: 'port', node: 'other', port: 'value', viaReroute: 'first' })
+  expect(branchStore.doc.graphs.body!.links).toEqual(branched.graphs.body!.links)
+  expect(branchStore.undo()).toBe(true)
+  expect(branchStore.doc).toEqual(branched)
+  replace.controller.dispose()
+  schemas.TextConsumer = { ...schemas.Consumer!, type: 'TextConsumer',
+    body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'STRING' }, optional: false }] }
+  const mixed: WorkflowDocument = { ...branched, graphs: { ...branched.graphs, body: { ...branched.graphs.body!,
+    boundary: boundaryOf([], []), nodes: { ...branched.graphs.body!.nodes,
+      other: { ...branched.graphs.body!.nodes.other!, type: 'TextConsumer' },
+    },
+  } } }
+  const mixedStore = new DocumentStore(mixed, coreCommandRegistry(), 200, undefined,
+    () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+  const mixedScene = scene(mixedStore.doc)
+  const mixedInputs = mixedScene.boundaryNodes.find((node) => node.side === 'inputs')!
+  const mixedSlot = mixedInputs.layout.pins.find((pin) => pin.portId === BOUNDARY_ADD_SLOT)!
+  const incompatible = interactionHarness(mixedScene, { dispatch: (invocation) => mixedStore.dispatch(invocation) })
+  incompatible.fire('pointerdown', mixedInputs.x + mixedInputs.layout.width, mixedInputs.y + mixedSlot.y)
+  incompatible.fire('pointermove', 300, 150)
+  incompatible.fire('pointerup', 300, 150)
+  expect(mixedStore.doc).toEqual(mixed)
+  expect(mixedStore.canUndo).toBe(false)
+  incompatible.controller.dispose()
   const refusals: string[] = []
   const unfed = interactionHarness(initial, {
     dispatch: (invocation) => store.dispatch(invocation),

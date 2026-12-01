@@ -3021,6 +3021,7 @@
   "canvas.record.fieldOf": "Field of {record}",
   "canvas.members.cannotReorder": "Cannot reorder: this list has a fixed order.",
   "canvas.editRefused": "Cannot make that change: it is not supported here.",
+  "canvas.wire.rerouteUnfed": "Nothing feeds this point yet.",
   "videoPreview.frame": "Frame {frame}",
   "videoPreview.frames": "{count, plural, one {# frame} other {# frames}}",
   "videoPreview.aboutFrames": "{count, plural, one {about # frame} other {about # frames}}",

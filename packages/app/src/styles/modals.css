@@ -352,6 +352,13 @@
 .gesture-refusal-toast button:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 .gesture-refusal-toast svg { width: 15px; height: 15px; }
 
+.gesture-refusal-toast[data-wire] {
+  align-items: center;
+  width: max-content;
+  max-width: var(--dinkster-canvas-attached-max-width);
+}
+.gesture-refusal-toast[data-wire] > span { text-wrap: balance; }
+
 .dinkster-engine-settings :is(.dinkster-setting-locked, .dinkster-settings-note),
 .dinkster-engine-settings .dinkster-settings-section:has(.dinkster-setting-locked) > h2 {
   color: var(--dinkster-text-primary);

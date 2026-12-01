@@ -2327,8 +2327,7 @@ export class InteractionController {
    * into inner inputs (existing item = fan-out via boundary.addBinding,
    * blank slot = boundary.addItem); Outputs-side pins consume inner outputs
    * (existing item = re-point via boundary.setBinding, blank slot =
-   * boundary.addItem). Inputs bind to real input ports; outputs bind to real
-   * output ports or widget-output taps, never reroutes.
+   * boundary.addItem). Reroute attachments retain a real pin as schema authority.
    */
   private beginBoundaryLinkGesture(scene: Scene, hit: Extract<Hit, { kind: 'boundary-pin' }>, shift = false): Gesture {
     if (hit.regionIndex) {
@@ -2410,7 +2409,7 @@ export class InteractionController {
       ...(canonicalTypeIdOf(hit.type) !== undefined ? { anchorTypeName: canonicalTypeIdOf(hit.type)! } : {}),
       boundarySource: { side, ...(item !== undefined ? { item } : {}) },
       ...(boundaryPrev !== undefined ? { boundaryPrev } : {}),
-      dropTargets: this.innerPinTargets(scene, hit.type, seeking),
+      dropTargets: this.innerPinTargets(scene, hit.type, seeking, true),
       moved: false,
     }
   }
@@ -2469,7 +2468,7 @@ export class InteractionController {
    * Node pins of `direction` compatible with `type`. Input boundaries land on
    * real inputs; output boundaries may also land on widget-output taps.
    */
-  private innerPinTargets(scene: Scene, type: TypeExpr, direction: 'in' | 'out'): Set<string> {
+  private innerPinTargets(scene: Scene, type: TypeExpr, direction: 'in' | 'out', includeReroutes = false): Set<string> {
     const keys = new Set<string>()
     for (const node of scene.nodes) {
       for (const pin of node.layout.pins) {
@@ -2478,7 +2477,7 @@ export class InteractionController {
         if (ok) keys.add(dropTargetKey(node.id, pin.portId, pin.direction, pin.widgetTap === true))
       }
     }
-    for (const reroute of scene.reroutes) {
+    if (includeReroutes) for (const reroute of scene.reroutes) {
       const endpoint = direction === 'out'
         ? this.rerouteOutputEndpoint(scene, reroute.id)
         : this.rerouteInputEndpoint(scene, reroute.id, keys)
@@ -2491,6 +2490,7 @@ export class InteractionController {
     const visited = new Set<string>()
     const pending = [reroute]
     let endpoint: PortEndpointJson | undefined
+    const pins: PinLayout[] = []
     while (pending.length > 0) {
       const id = pending.pop()!
       if (visited.has(id)) continue
@@ -2500,10 +2500,15 @@ export class InteractionController {
       for (const link of links) {
         if (link.to.kind === 'reroute') pending.push(link.to.reroute)
         else if (link.to.kind === 'port' && (targets === undefined || targets.has(dropTargetKey(link.to.node, link.to.port, 'in')))) {
+          const to = link.to
+          const pin = scene.nodes.find((node) => node.id === to.node)?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to.port)
+          if (pin === undefined) return undefined
+          pins.push(pin)
           endpoint ??= { node: link.to.node, port: link.to.port }
         } else return undefined
       }
     }
+    if (pins.some((pin) => !linkTypesCompatible(scene, pins[0]!.type, pin.type, pin.acceptsList))) return undefined
     return endpoint === undefined ? undefined : { ...endpoint, viaReroute: reroute }
   }
 
@@ -4308,6 +4313,7 @@ export class InteractionController {
     // destination compacts in the same transaction when no reference remains.
     if (g.boundaryRewire !== undefined) {
       const br = g.boundaryRewire
+      if (hit.kind === 'reroute') return
       if (pinLegal && hit.direction === 'in') {
         const end = pinEndpoint(hit.node.id, hit.pin)
         if (sameEnd(end, br.prev)) return
@@ -4420,8 +4426,11 @@ export class InteractionController {
             if (link.to.kind !== 'reroute' || link.to.reroute !== end.viaReroute) continue
             if (link.from.kind === 'boundary') {
               if (link.from.item === bs.item) return
+              const binding = link.boundaryBinding
+              if (binding?.kind !== 'port') return
               removeDrivers.push({ command: 'boundary.unbind', params: {
-                graphId, side: 'inputs', itemId: link.from.item, ...endParams(end),
+                graphId, side: 'inputs', itemId: link.from.item, node: binding.node, port: binding.port,
+                ...(binding.viaReroute === undefined ? {} : { viaReroute: binding.viaReroute }),
               } } as CommandInvocation)
             } else removeDrivers.push({ command: 'link.disconnect', params: { graphId, linkId: link.id } } as CommandInvocation)
           }
