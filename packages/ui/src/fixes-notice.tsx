@@ -8,6 +8,9 @@ import {
   type JSX,
 } from 'solid-js'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
+import Eye from 'lucide-solid/icons/eye'
+import Redo2 from 'lucide-solid/icons/redo-2'
+import Undo2 from 'lucide-solid/icons/undo-2'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
 import {
@@ -306,18 +309,20 @@ export function ProductFixesNotice(props: {
           <Show
             when={props.state !== 'undone'}
             fallback={
-              <ProductButton fill="outline" onClick={() => props.onRedo()}>
+              <ProductButton icon={Redo2} fill="outline" onClick={() => props.onRedo()}>
                 {props.strings.redo}
               </ProductButton>
             }
           >
             <ProductButton
+              icon={Eye}
               aria-expanded={reviewing()}
               onClick={() => setReview(!review())}
             >
               {props.strings.review}
             </ProductButton>
             <ProductButton
+              icon={Undo2}
               disabled={props.state === 'refused'}
               onClick={() => props.onUndo()}
             >
