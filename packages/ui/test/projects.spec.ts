@@ -17,7 +17,7 @@ test('shortened paths reveal and copy their full value without wrapping', async 
     await expect(page.getByRole('tooltip').getByText(full, { exact: true })).toHaveCSS('font-family', /Noto Sans Mono/)
     await page.keyboard.press('Escape')
     await expect(page.getByRole('tooltip')).toHaveCount(0)
-    await page.getByRole('button', { name: 'Memory details', exact: true }).focus()
+    await page.getByRole('button', { name: 'Workflow overview', exact: true }).focus()
     await page.keyboard.press('Tab')
     await expect(path).toBeFocused()
     await expect(page.getByRole('tooltip')).toHaveText(full)
