@@ -2688,6 +2688,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   let armPaletteEntry: (entry: PaletteEntry, anchor?: PaletteAnchor) => boolean = () => false
   let commitArmedPlacement: (event: PointerEvent) => void = () => {}
   let openSplicePalette: (context: LinkDoubleClickContext) => void = () => {}
+  let insertRerouteAt: (context: LinkDoubleClickContext) => void = () => {}
   /** Set in onMount; closing the palette clears its pending noodle ghost. */
   let clearPaletteGhost: () => void = () => {}
 
@@ -3311,6 +3312,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       } finally {
         target.dispose()
       }
+    }
+    insertRerouteAt = (context): void => {
+      const tab = activeTab()
+      if (tab) void dispatchGesture(tab, { command: 'reroute.insert', params: {
+        graphId: currentGraphId(tab), linkId: context.linkId, position: context.position,
+      } })
     }
     const enterSubgraph = (tab: Tab, node: SceneNode): void => {
       const defId = subgraphDefIdOf(node.node.type)
@@ -4905,7 +4912,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         y: Math.round(p.worldY - (frame?.frame?.offsetY ?? 0)) }
       if (entry.type === '__dinkster.reroute') {
         if (p.splice) {
-          void dispatchGesture(tab, { command: 'reroute.insert', params: { graphId, linkId: p.splice.linkId, position: p.splice.position } })
+          insertRerouteAt(p.splice)
         } else if (p.linkDrop) {
           const expectedId = tab.store.predictedRerouteId(graphId)
           if (!expectedId) return
@@ -8988,9 +8995,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <div class="link-menu-layer" data-testid="link-double-click-backdrop" tabIndex={-1} onPointerDown={(event) => { if (event.target === event.currentTarget && performance.now() - linkMenuOpenedAt > LINK_MENU_DISMISS_GRACE_MS) setLinkDoubleClickMenu(undefined) }} onKeyDown={(event) => { if (event.key === 'Escape') setLinkDoubleClickMenu(undefined) }} ref={(element) => queueMicrotask(() => element.focus())}>
             <div class="link-double-click-menu" data-testid="link-double-click-menu" style={{ left: `${linkMenu.x}px`, top: `${linkMenu.y}px` }}>
               <ProductButton variant="ghost" size="compact" type="button" onClick={() => {
-                const tab = activeTab()
                 setLinkDoubleClickMenu(undefined)
-                if (tab) void dispatchGesture(tab, { command: 'reroute.insert', params: { graphId: currentGraphId(tab), linkId: linkMenu.context.linkId, position: linkMenu.context.position } })
+                insertRerouteAt(linkMenu.context)
               }}>Add reroute</ProductButton>
               <ProductButton variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)
