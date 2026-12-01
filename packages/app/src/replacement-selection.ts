@@ -204,6 +204,15 @@ export function replacementSlotMappings(
   const occurrenceOwners = new Map<GraphDef, OccurrenceRef>()
   const occurrenceInputs = new Map<GraphDef, ReturnType<typeof projectedParentTypes>['constraints']>()
   const occurrenceInputTargets: PortRef[] = []
+  const occurrenceOutputs = new Map<GraphDef, readonly { readonly from: PortRef; readonly consumer: string }[]>()
+  const consumerSchemas = new Map<string, NodeSchema>()
+  const fixedConsumerType = (type: TypeExpr): boolean => {
+    if (type.kind === 'concrete' || type.kind === 'union' || type.kind === 'wildcard') return true
+    if (type.kind === 'record') return type.templateId === undefined && type.fields.every((field) => fixedConsumerType(field.type))
+    if (type.kind === 'tuple') return type.elements.every(fixedConsumerType)
+    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return fixedConsumerType(type.element)
+    return false
+  }
   const topologies = { ...document.occurrenceTopologies }
   const visit = (parent: GraphDef, path: readonly string[], ancestors: ReadonlySet<string>): void => {
     for (const node of Object.values(parent.nodes)) {
@@ -218,13 +227,12 @@ export function replacementSlotMappings(
   visit(document.graphs[document.root]!, [], new Set([document.root]))
   let occurrenceStable = true
   let occurrenceSolvingStable = true
-  let projectedOutputs = false
+  let unresolvedProjectedOutputs = false
   for (const [key, topology] of Object.entries(topologies)) {
     if (topology.bodyGraph !== graph.id) continue
     const effective = effectiveOccurrenceTopology(document, documentResolver(document, resolve), topology.owner)
     if (effective === undefined) occurrenceSolvingStable = false
     if (effective !== undefined) {
-      projectedOutputs ||= effective.projectedParentLinks.some((link) => link.to.graphId !== graph.id)
       const view = occurrenceDynamicView(document, resolve, [...topology.owner.instancePath, topology.owner.node])
       occurrenceGraphs.push({
         ...graph,
@@ -242,7 +250,55 @@ export function replacementSlotMappings(
         ) as GraphDef['links'],
         nets: {},
       })
-      occurrenceOwners.set(occurrenceGraphs[occurrenceGraphs.length - 1]!, topology.owner)
+      const source = occurrenceGraphs[occurrenceGraphs.length - 1]!
+      occurrenceOwners.set(source, topology.owner)
+      const outputs: { from: PortRef; consumer: string }[] = []
+      for (const link of effective.projectedParentLinks) {
+        if (link.from.graphId !== graph.id || link.to.graphId === graph.id) continue
+        const caller = document.graphs[link.to.graphId]
+        const to = isPortEndpoint(link.to.endpoint) ? link.to.endpoint : undefined
+        const node = to === undefined ? undefined : caller?.nodes[to.node]
+        const consumer = node === undefined ? undefined : resolve(node.type)
+        const view = occurrenceDynamicView(document, resolve, link.to.instancePath)
+        const pin =
+          consumer === undefined || node === undefined || to === undefined
+            ? undefined
+            : elaborateInterface(consumer, {
+                ...node,
+                values: view.values.get(node.id) ?? node.values,
+                dynamic: view.dynamic.get(node.id) ?? node.dynamic ?? {},
+              }).items.find((item): item is ElaboratedInput => item.kind === 'input' && item.address.port === to.port)
+        if (pin !== undefined && !fixedConsumerType(pin.spec.type)) occurrenceStable = false
+        if (
+          !isPortEndpoint(link.from.endpoint) ||
+          pin === undefined ||
+          !fixedConsumerType(pin.spec.type) ||
+          allRowsOf(consumer!.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice')
+        ) {
+          unresolvedProjectedOutputs = true
+          continue
+        }
+        let id = `replacement-consumer-${consumerSchemas.size}`
+        while (
+          graph.nodes[id] !== undefined ||
+          graph.links[id] !== undefined ||
+          consumerSchemas.has(id) ||
+          schema.type === id ||
+          resolve(id) !== undefined
+        )
+          id += '-'
+        // A fixed consumer contributes its actual admission contract without
+        // importing caller-local variables or connections into this occurrence.
+        consumerSchemas.set(id, {
+          ...consumer!,
+          type: id,
+          body: [
+            { kind: 'input', id: 'value', type: pin.spec.type, optional: false, ...(pin.spec.acceptsList ? { acceptsList: true } : {}) },
+          ],
+        })
+        outputs.push({ from: link.from.endpoint, consumer: id })
+      }
+      occurrenceOutputs.set(source, outputs)
       const projection = projectedParentTypes(document, resolve, effective, graph.id)
       occurrenceInputs.set(occurrenceGraphs[occurrenceGraphs.length - 1]!, projection.constraints)
       occurrenceInputTargets.push(...projection.constraints.map((constraint) => constraint.to))
@@ -496,7 +552,7 @@ export function replacementSlotMappings(
           ((row.kind === 'input' || row.kind === 'output') && row.type.kind !== 'wildcard' && canonicalTypeIdOf(row.type) === undefined),
       ),
   )
-  const needsSolving = occurrenceInputTargets.length > 0 || typeDependent
+  const needsSolving = occurrenceInputTargets.length > 0 || consumerSchemas.size > 0 || typeDependent
   const trialGraph = (proposed: readonly ReplacementSlotMapping[], trialDynamic = dynamic, source = graph): GraphDef => {
     const nodeId = asNodeId([...selection][0]!)
     const endpoint = (end: PortRef, direction: 'input' | 'output'): PortRef | undefined => {
@@ -509,9 +565,14 @@ export function replacementSlotMappings(
       nodes: {
         ...Object.fromEntries(Object.entries(source.nodes).filter(([id]) => affected.has(id) && !selection.has(id))),
         [nodeId]: { id: nodeId, type: schema.type, values, dynamic: trialDynamic },
+        ...Object.fromEntries(
+          (occurrenceOutputs.get(source) ?? [])
+            .filter(({ from }) => affected.has(from.node))
+            .map(({ consumer }) => [consumer, { id: asNodeId(consumer), type: consumer, values: {} }]),
+        ),
       },
-      links: Object.fromEntries(
-        Object.entries(source.links).flatMap(([id, wire]) => {
+      links: Object.fromEntries([
+        ...Object.entries(source.links).flatMap(([id, wire]) => {
           if (!affected.has('node' in wire.from ? wire.from.node : `@${wire.from.reroute}`)) return []
           if ('node' in wire.from && 'node' in wire.to && selection.has(wire.from.node) && selection.has(wire.to.node)) return []
           const from = isPortEndpoint(wire.from)
@@ -522,7 +583,14 @@ export function replacementSlotMappings(
           const to = isPortEndpoint(wire.to) ? endpoint(wire.to, 'input') : wire.to
           return from === undefined || to === undefined ? [] : [[id, { ...wire, from, to }]]
         }),
-      ),
+        ...(occurrenceOutputs.get(source) ?? []).flatMap(({ from, consumer }) => {
+          if (!affected.has(from.node)) return []
+          const mapped = endpoint(from, 'output')
+          return mapped === undefined
+            ? []
+            : [[consumer, { id: consumer, from: mapped, to: { node: asNodeId(consumer), port: asPortId('value') } }]]
+        }),
+      ]),
       nets: Object.fromEntries(
         Object.entries(source.nets).flatMap(([id, net]) => {
           if (!affected.has(net.source.node)) return []
@@ -537,7 +605,10 @@ export function replacementSlotMappings(
       ),
     }
   }
-  const trialResolve: SchemaResolver = Object.assign((type: string) => (type === schema.type ? schema : resolve(type)), resolve)
+  const trialResolve: SchemaResolver = Object.assign(
+    (type: string) => consumerSchemas.get(type) ?? (type === schema.type ? schema : resolve(type)),
+    resolve,
+  )
   const baselines = needsSolving
     ? [graph, ...occurrenceGraphs].map((source) => {
         const baselineGraph = trialGraph([], dynamic, source)
@@ -573,7 +644,7 @@ export function replacementSlotMappings(
     .some((item) => item !== undefined && allRowsOf(item.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice'))
   const projectsReplacementState =
     occurrenceGraphs.length > 0 &&
-    boundaryItems(graph.boundary, 'inputs').some((item) =>
+    [...boundaryItems(graph.boundary, 'inputs'), ...boundaryItems(graph.boundary, 'outputs')].some((item) =>
       [item.binds, ...(item.alsoBinds ?? [])].some((binding) => 'node' in binding && selection.has(binding.node)),
     )
   const trialCommands = projectsReplacementState ? coreCommandRegistry() : undefined
@@ -623,6 +694,7 @@ export function replacementSlotMappings(
           ...trial,
           nodes: Object.fromEntries(
             Object.entries(trial.nodes).map(([id, node]) => {
+              if (consumerSchemas.has(node.type)) return [id, node]
               const actualId = id === replacementId ? addedNode : id
               const actual = prospective.graphs[graph.id]!.nodes[actualId]!
               return [
@@ -1010,7 +1082,7 @@ export function replacementSlotMappings(
       stable &&
       occurrenceStable &&
       (!needsSolving || occurrenceSolvingStable) &&
-      (!typeDependent || !projectedOutputs) &&
+      (!typeDependent || !unresolvedProjectedOutputs) &&
       !occurrenceInputTargets.some(
         (target) =>
           selection.has(target.node) &&

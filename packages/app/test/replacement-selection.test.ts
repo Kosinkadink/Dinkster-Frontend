@@ -1297,7 +1297,7 @@ describe('replace a node or selection', () => {
           : body,
       )
       const test = fixture(
-        [old, target],
+        [old, target, schema('sink', [input('value', 'MASK')])],
         { old: 'old' },
         [],
         {
@@ -1315,8 +1315,8 @@ describe('replace a node or selection', () => {
               id: 'parent',
               name: 'Caller',
               nextOrdinal: 0,
-              nodes: { instance: { id: 'instance', type: '#g0', values: { mode: true } } },
-              links: {},
+              nodes: { instance: { id: 'instance', type: '#g0', values: { mode: true } }, sink: { id: 'sink', type: 'sink', values: {} } },
+              links: { outgoing: link('outgoing', 'instance', 'value', 'sink', 'value') },
               nets: {},
               reroutes: {},
             },
@@ -1327,14 +1327,117 @@ describe('replace a node or selection', () => {
       const plan = test.replace(['old'], target)
       expect(plan.losses).toHaveLength(0)
       expect(plan.rowLosses).toEqual(incompatible ? [{ side: 'outputs', itemId: 'value', label: 'value' }] : [])
+      expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(incompatible ? ['outgoing'] : [])
       expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
         { kind: 'input', id: 'mode', binds: { kind: 'port', node: 'n100', port: 'mode' } },
         ...(incompatible ? [] : [{ kind: 'output', id: 'value', binds: { kind: 'port', node: 'n100', port: 'variant.value' } }]),
       ])
-      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+      expect(test.store.doc.graphs.parent!.links).toEqual(
+        incompatible ? {} : { outgoing: link('outgoing', 'instance', 'value', 'sink', 'value') },
+      )
       test.undo()
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
     },
   )
+
+  it.each([false, true].flatMap((conflict) => [false, true].map((list) => ({ conflict, list }))))(
+    'solves replacement MatchType outputs jointly with incoming wires and caller consumers, conflict=$conflict, list=$list',
+    ({ conflict, list }) => {
+      const old = schema('old', [input('in', 'IMAGE'), { ...output('out', 'IMAGE'), type: { kind: 'wildcard' } }])
+      const variable = { kind: 'variable' as const, templateId: 'T' }
+      const target = schema('target', [
+        { ...input('in', 'IMAGE'), type: variable },
+        { ...output('out', 'IMAGE'), type: list ? { kind: 'list', element: variable } : variable },
+      ])
+      const source = schema('source', [output('image', 'IMAGE')])
+      const sink = schema('sink', [{ ...input('value', conflict ? 'MASK' : 'IMAGE'), ...(list ? { acceptsList: true } : {}) }])
+      const outgoing = link('outgoing', 'instance', 'value', 'sink', 'value')
+      const test = fixture(
+        [old, target, source, sink],
+        { old: 'old', source: 'source' },
+        [link('incoming', 'source', 'image', 'old', 'in')],
+        { boundary: { body: [{ kind: 'output', id: 'value', binds: { kind: 'port', node: 'old', port: 'out' } }] } },
+        {
+          root: 'parent',
+          graphs: {
+            parent: {
+              id: 'parent',
+              name: 'Caller',
+              nextOrdinal: 0,
+              nodes: { instance: { id: 'instance', type: '#g0', values: {} }, sink: { id: 'sink', type: 'sink', values: {} } },
+              links: { outgoing },
+              nets: {},
+              reroutes: {},
+            },
+          },
+        },
+        { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+      )
+      const plan = test.replace(['old'], target)
+      expect(plan.losses).toEqual([])
+      expect(plan.rowLosses).toEqual(conflict ? [{ side: 'outputs', itemId: 'value', label: 'value' }] : [])
+      expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(conflict ? ['outgoing'] : [])
+      expect(test.store.doc.graphs.g0!.links.incoming!.to).toEqual({ node: 'n100', port: 'in' })
+      expect(test.store.doc.graphs.parent!.links).toEqual(conflict ? {} : { outgoing })
+      expect(test.store.doc.graphs.g0!.boundary!.body).toEqual(
+        conflict ? [] : [{ kind: 'output', id: 'value', binds: { kind: 'port', node: 'n100', port: 'out' } }],
+      )
+      test.undo()
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    },
+  )
+
+  it.each([false, true])('keeps fixed record consumers without separating shared record variables, shared=%s', (shared) => {
+    const fields = [{ id: 'seed', name: 'seed', type: { kind: 'concrete' as const, name: 'INT' }, optional: false }]
+    const old = schema(
+      'old',
+      ['a', 'b'].map((id) => ({ ...output(id, 'IMAGE'), type: { kind: 'wildcard' } })),
+    )
+    const target = schema(
+      'target',
+      ['A', 'B'].map((name) => ({ kind: 'output', id: name.toLowerCase(), type: { kind: 'record', name, fields } })),
+    )
+    const sink = schema(
+      'sink',
+      ['a', 'b'].map((id) => ({
+        ...input(id, 'IMAGE'),
+        type: { kind: 'record', name: 'Subset', ...(shared ? { templateId: 'R' } : {}), fields },
+      })),
+    )
+    const test = fixture(
+      [old, target, sink],
+      { old: 'old' },
+      [],
+      { boundary: { body: ['a', 'b'].map((id) => ({ kind: 'output', id, binds: { kind: 'port', node: 'old', port: id } })) } },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Caller',
+            nextOrdinal: 0,
+            nodes: { instance: { id: 'instance', type: '#g0', values: {} }, sink: { id: 'sink', type: 'sink', values: {} } },
+            links: Object.fromEntries(['a', 'b'].map((id) => [id, link(id, 'instance', id, 'sink', id)])),
+            nets: {},
+            reroutes: {},
+          },
+        },
+      },
+      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+    )
+    const resolve = (type: string) => [old, target, sink].find((item) => item.type === type)
+    const selection = new Set(['old'])
+    const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
+    const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)
+    if (!shared) expect(invocation).toBeDefined()
+    if (invocation !== undefined) {
+      expect(test.store.dispatch(invocation).ok).toBe(true)
+      const solved = solveGraphTypes(test.store.doc.graphs.parent!, documentResolver(test.store.doc, resolve))
+      expect([...solved.linkVerdicts.values()]).not.toContain('mismatch')
+      test.undo()
+    }
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+  })
 
   it.each(['local', 'definition', 'nested'].flatMap((delivery) => [false, true].map((callerMode) => ({ delivery, callerMode }))))(
     'uses prospective caller values rather than replacement defaults, $delivery, mode=$callerMode',
