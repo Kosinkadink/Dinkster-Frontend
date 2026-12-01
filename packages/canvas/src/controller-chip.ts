@@ -1,6 +1,6 @@
 /** Geometry shared by widget painting and interaction for after-generate chips. */
 
-import { formatWidgetValue, t as translate, type Json } from '@dinkster/core'
+import { formatWidgetValue, isNumberWidget, t as translate, type Json } from '@dinkster/core'
 import type { LayoutRow } from './layout.js'
 import { measureWidth } from './text-fit.js'
 import { canvasPaintTokens, type DesignTokens, type RowGeometry } from './tokens.js'
@@ -14,7 +14,7 @@ export function automaticNumberLayout(
   ctx: CanvasRenderingContext2D,
 ): { readonly labelWidth: number; readonly stepperZone: number } | undefined {
   if (value !== undefined || row.automatic === undefined || row.kept !== undefined
-    || (row.spec.widgetType !== 'INT' && row.spec.widgetType !== 'FLOAT')
+    || !isNumberWidget(row.spec)
     || (row.viewId !== 'core.number' && row.viewId !== 'core.slider')) return undefined
   const paint = canvasPaintTokens.widget
   const marks = (row.readOnly ? paint.readOnlyMark.size + paint.readOnlyMark.gap : 0)
