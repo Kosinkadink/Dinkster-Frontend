@@ -207,6 +207,7 @@ for (const denied of [true, false]) test(`recording asset flow, permission denie
     return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
   })
   await page.mouse.dblclick(point.x, point.y)
+  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
   const recorder = page.getByRole('region', { name: 'Record audio', exact: true })
   await expect(recorder).toBeVisible()
   expect(uploads).toBe(0)
