@@ -1756,23 +1756,28 @@ export function planExtractedGeometry(
 export function planFlattenedGeometry(
   bodyItems: readonly ResolvedGeometryItem[],
   occurrenceCenter: Vec2,
+  bodyOrigin?: Vec2,
 ): GeometryPlan | undefined {
   const inner = planExtractedGeometry(bodyItems, occurrenceCenter)
   if (inner === undefined) return undefined
   if (inner.usedPlacementFallback) return inner
-  const offsetX = occurrenceCenter.x - inner.center.x
-  const offsetY = occurrenceCenter.y - inner.center.y
+  const offsetX = bodyOrigin?.x ?? occurrenceCenter.x - inner.center.x
+  const offsetY = bodyOrigin?.y ?? occurrenceCenter.y - inner.center.y
+  const center = bodyOrigin === undefined ? { ...occurrenceCenter }
+    : { x: inner.center.x + offsetX, y: inner.center.y + offsetY }
   const bounds = inner.bounds === undefined ? undefined : {
     ...inner.bounds,
     x: inner.bounds.x + offsetX,
     y: inner.bounds.y + offsetY,
   }
   if (bounds !== undefined && !validBounds(bounds)) return undefined
-  const translated = inner.items.map((item) => ({ ...item, x: item.x + occurrenceCenter.x, y: item.y + occurrenceCenter.y }))
+  const translated = bodyOrigin === undefined
+    ? inner.items.map((item) => ({ ...item, x: item.x + center.x, y: item.y + center.y }))
+    : bodyItems.map((item) => ({ ...item, x: item.x + offsetX, y: item.y + offsetY }))
   if (translated.some((item) => !validGeometry(item))) return undefined
   return {
     ...inner,
-    center: { ...occurrenceCenter },
+    center,
     ...(bounds !== undefined ? { bounds } : {}),
     items: translated,
   }

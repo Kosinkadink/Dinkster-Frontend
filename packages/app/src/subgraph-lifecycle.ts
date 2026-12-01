@@ -119,6 +119,7 @@ export function flattenInvocation(
   occurrence: ResolvedGeometryItem,
   bodyGeometry: readonly ResolvedGeometryItem[],
   resolveSchema: (type: string) => NodeSchema | undefined,
+  bodyOrigin?: { readonly x: number; readonly y: number },
 ): CommandInvocation | undefined {
   const parent = doc.graphs[graphId]
   const node = parent?.nodes[nodeId]
@@ -149,7 +150,7 @@ export function flattenInvocation(
       instancePath: [...instancePath],
       nodeId,
       placementCenter: { x: occurrence.x + occurrence.width / 2, y: occurrence.y + occurrence.height / 2 },
-      resolvedGeometry: { occurrence, body: bodyGeometry },
+      resolvedGeometry: { occurrence, body: bodyGeometry, ...(bodyOrigin === undefined ? {} : { bodyOrigin }) },
       boundaryPlan: plan.boundaryPlan,
       statePlan: plan.statePlan,
       schemaSnapshot: plan.schemaSnapshot,

@@ -730,6 +730,7 @@ export async function flattenSubgraphThroughBridge(args: {
   readonly instancePath: readonly string[]
   readonly nodeId: string
   readonly occurrence: ResolvedGeometryItem | undefined
+  readonly bodyOrigin?: { readonly x: number; readonly y: number }
   readonly resolveSchema: (type: string) => NodeSchema | undefined
   readonly seedControllerEnabled: boolean
   readonly measure: TextMeasurer
@@ -775,6 +776,7 @@ export async function flattenSubgraphThroughBridge(args: {
       args.occurrence,
       geometryOfLifecycleScene(bodyScene),
       args.resolveSchema,
+      args.bodyOrigin,
     )
   } catch (error) {
     return report(`occurrence planning failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -3430,6 +3432,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const nodeId = selection.nodeIds[0]
       if (!tab || isReadOnlyTab(tab) || !reg || !nodeId || !canFlattenSubgraph()) return false
       const occurrence = selection.geometry.find((item) => item.kind === 'node' && item.id === nodeId)
+      const drawn = scene.nodes.find((node) => controller.getSelection().has(node.id))
+      const bodyOrigin = drawn?.frame === undefined ? undefined : {
+        x: drawn.frame.offsetX - (drawn.source?.offsetX ?? 0),
+        y: drawn.frame.offsetY - (drawn.source?.offsetY ?? 0),
+      }
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
         return await flattenSubgraphThroughBridge({
@@ -3438,6 +3445,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           instancePath: selection.instancePath,
           nodeId,
           occurrence,
+          ...(bodyOrigin === undefined ? {} : { bodyOrigin }),
           resolveSchema: reg.resolve,
           seedControllerEnabled: props.app.settings.get<boolean>('features.seedController.enabled'),
           measure,

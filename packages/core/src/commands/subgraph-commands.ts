@@ -1501,8 +1501,13 @@ const subgraphFlatten: CommandDefinition = {
     }
     const placementMatchesOccurrence = occurrenceCenter !== undefined &&
       occurrenceCenter.x === params.placementCenter.x && occurrenceCenter.y === params.placementCenter.y
-    const geometryPlan = geometryCoverage?.complete === true && placementMatchesOccurrence
-      ? planFlattenedGeometry(bodyItems!, occurrenceCenter)
+    const bodyOrigin = params.resolvedGeometry.bodyOrigin
+    const validBodyOrigin = bodyOrigin === undefined ||
+      doc.view.graphs[graphId]?.nodes[nodeId]?.frame?.open === true &&
+      isObj(bodyOrigin) && typeof bodyOrigin.x === 'number' && Number.isFinite(bodyOrigin.x) &&
+      typeof bodyOrigin.y === 'number' && Number.isFinite(bodyOrigin.y)
+    const geometryPlan = geometryCoverage?.complete === true && placementMatchesOccurrence && validBodyOrigin
+      ? planFlattenedGeometry(bodyItems!, occurrenceCenter, bodyOrigin as { x: number; y: number } | undefined)
       : undefined
     if (geometryPlan === undefined) {
       return [lifecycleError('subgraph.lifecycle.boundaryUnresolved', 'subgraph.flatten: resolved geometry must be finite, complete, unique, and body-exact', graphId, instancePath, nodeId)]

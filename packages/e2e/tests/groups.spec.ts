@@ -471,6 +471,13 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
     expect(restored).toEqual(graph)
   }
   await select(['first'])
+  await page.keyboard.press('Escape')
+  const outerBefore = await page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find(node => node.source?.nodeId === 'nested' && node.source.instancePath[0] === 'first')!
+    return { x: node.x, y: node.y }
+  })
+  await page.screenshot({ path: test.info().outputPath('outer-frame-before-flatten.png'), animations: 'disabled' })
+  await select(['first'])
   await page.locator('[data-item-id="core.subgraph.flatten"]').click()
   await expect.poll(async () => (await activeDoc(page)).graphs.root!.nodes.first).toBeUndefined()
   const outerFlattened = await activeDoc(page)
@@ -480,11 +487,52 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   const outerSpliced = Object.entries(outerFlattened.graphs.root!.nodes).find(([id]) => id !== 'second' && id !== 'beside')!
   expect(outerSpliced[1].type).toBe('#leaf')
   expect(outerFlattened.view.graphs.root!.nodes[outerSpliced[0]]!.frame!.open).toBe(true)
+  expect(await page.evaluate((id) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find(node => node.id === id)!
+    return { x: node.x, y: node.y }
+  }, outerSpliced[0])).toEqual(outerBefore)
   await page.screenshot({ path: test.info().outputPath('outer-frame-flattened.png'), animations: 'disabled' })
   await page.keyboard.press('Control+z')
   const outerUndone = await activeDoc(page)
   for (const [id, graph] of Object.entries(before.graphs)) {
     const { actorCursors: _cursors, ...restored } = outerUndone.graphs[id]!
+    expect(restored).toEqual(graph)
+  }
+  await select([firstA.id, firstB.id])
+  await group.click()
+  const bodyMarksBefore = await page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return { groups: scene.groups.map(({ x, y, width, height }) => ({ x, y, width, height })),
+      reroutes: scene.reroutes.map(({ x, y }) => ({ x, y })) }
+  })
+  const nestedBefore = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter(node => node.source?.instancePath[0] === 'first' && ['a', 'b'].includes(node.source.nodeId))
+    .map(node => ({ x: node.x, y: node.y })).sort((a, b) => a.x - b.x))
+  const nestedId = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find(node => node.source?.nodeId === 'nested' && node.source.instancePath[0] === 'first')!.id)
+  await select([nestedId])
+  await page.keyboard.press('Escape')
+  await page.screenshot({ path: test.info().outputPath('nested-frame-before-flatten.png'), animations: 'disabled' })
+  await page.keyboard.press('Control+Shift+F')
+  await expect.poll(async () => (await activeDoc(page)).graphs.body!.nodes.nested).toBeUndefined()
+  const nestedFlattened = await activeDoc(page)
+  expect(nestedFlattened.graphs.root).toEqual(outerUndone.graphs.root)
+  expect(nestedFlattened.graphs.leaf).toEqual(outerUndone.graphs.leaf)
+  const nestedSpliced = Object.keys(nestedFlattened.graphs.body!.nodes)
+  expect(nestedSpliced).toHaveLength(2)
+  expect(await page.evaluate((ids) => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter(node => node.source?.instancePath[0] === 'first' && ids.includes(node.source.nodeId))
+    .map(node => ({ x: node.x, y: node.y })).sort((a, b) => a.x - b.x), nestedSpliced)).toEqual(nestedBefore)
+  expect(await page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return { groups: scene.groups.map(({ x, y, width, height }) => ({ x, y, width, height })),
+      reroutes: scene.reroutes.map(({ x, y }) => ({ x, y })) }
+  })).toEqual(bodyMarksBefore)
+  await page.screenshot({ path: test.info().outputPath('nested-frame-flattened.png'), animations: 'disabled' })
+  await page.keyboard.press('Control+z')
+  const nestedUndone = await activeDoc(page)
+  for (const [id, graph] of Object.entries(before.graphs)) {
+    const { actorCursors: _cursors, ...restored } = nestedUndone.graphs[id]!
     expect(restored).toEqual(graph)
   }
 })
