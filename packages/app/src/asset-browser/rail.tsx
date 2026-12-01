@@ -9,6 +9,7 @@
  */
 
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
+import EyeOff from 'lucide-solid/icons/eye-off'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
 import { ProductDisclosure, ProductErrorBanner, ProductToast, type ProductToastNotification } from '@dinkster/ui'
@@ -192,7 +193,7 @@ function ModelVisibilityAction(props: {
     } finally { if (owner === generation) setBusy(false) }
   }
   return <section class="model-visibility-action" data-testid="model-visibility-action">
-    <Show when={!hidden()}><ProductButton loading={busy()} onClick={() => void hide()}>{message('modelVisibility.hide')}</ProductButton></Show>
+    <Show when={!hidden()}><ProductButton icon={EyeOff} loading={busy()} onClick={() => void hide()}>{message('modelVisibility.hide')}</ProductButton></Show>
     <Show when={error()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
   </section>
 }

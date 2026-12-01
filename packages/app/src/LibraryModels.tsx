@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup,
 import type { DinksterConnection, ModelDownloadJob, ModelSettingsState, MountDescriptor } from '@dinkster/client'
 import { formatByteProgress, formatByteSize, type ReadonlySignal } from '@dinkster/core'
 import { PageLoadError, ProductErrorBanner, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, ProductToast, type ProductModel, type ProductToastNotification } from '@dinkster/ui'
-import { RotateCw } from 'lucide-solid'
+import { Folder, RotateCw } from 'lucide-solid'
 import { SearchInput } from './SearchSurface.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -297,7 +297,7 @@ export function LibraryModels(props: {
     } />}>
     <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('library.models.loading')} />}>
       <Show when={locations().length > 0} fallback={<ProductEmptyState title={message('library.models.empty')} action={
-        <ProductTextButton onClick={props.onAddModelFolder} label={message('library.models.addFolder')} />
+        <ProductTextButton icon={Folder} onClick={props.onAddModelFolder} label={message('library.models.addFolder')} />
       } />}>
         <div class="library-model-filters">
           <div class="model-search-row">

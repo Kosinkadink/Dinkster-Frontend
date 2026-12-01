@@ -22,7 +22,7 @@
  * - entry.ref stays OPAQUE: only the host's pick handler consumes it.
  */
 
-import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, type JSX } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
 import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
@@ -373,10 +373,22 @@ export function CollectionPanel(props: {
       ...(cur !== undefined ? { cursor: cur } : {}),
     }
     const scope = JSON.stringify([src.id, req.query, req.filters, req.folder, req.recursive, req.sort])
+    const refreshCount = !append && scope === loadedScope ? untrack(items).length : 0
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)
-    void pageLoad.load(() => requestWithDeadline((signal) => src.page({ ...req, signal: AbortSignal.any([req.signal, signal]) })), { retainValue: scope === loadedScope })
+    void pageLoad.load(() => requestWithDeadline(async (signal) => {
+      const request = { ...req, signal: AbortSignal.any([req.signal, signal]) }
+      let page = await src.page(request)
+      const refreshed = [...page.items]
+      // Refresh the loaded range, not just its first page, so readers do not lose later rows.
+      while (page.cursor !== undefined && page.error === undefined && refreshed.length < refreshCount) {
+        request.signal.throwIfAborted()
+        page = await src.page({ ...request, cursor: page.cursor })
+        refreshed.push(...page.items)
+      }
+      return { ...page, items: refreshed }
+    }), { retainValue: scope === loadedScope })
       .then(() => {
         if (gen !== generation) return // a newer query/source superseded us
         if (pageLoad.error()) throw pageLoad.error()
@@ -406,7 +418,7 @@ export function CollectionPanel(props: {
         }
         if (focusedRowId !== undefined) {
           queueMicrotask(() => {
-            focusEntry(visibleItems().some((e) => e.id === focusedRowId) ? focusedRowId : rovingId())
+            focusEntry(visibleItems().some((e) => e.id === focusedRowId) ? focusedRowId : rovingId(), true, false)
           })
         }
       })
@@ -472,7 +484,7 @@ export function CollectionPanel(props: {
     })
   }
 
-  const focusEntry = (id: string | undefined, focus = true): void => {
+  const focusEntry = (id: string | undefined, focus = true, reveal = true): void => {
     if (id === undefined) return
     const entry = [...rootEl?.querySelectorAll<HTMLElement>('[data-entry]') ?? []]
       .find((element) => element.dataset.entry === id)
@@ -481,24 +493,14 @@ export function CollectionPanel(props: {
     while (viewport && rootEl?.contains(viewport) && !/^(auto|scroll)$/.test(getComputedStyle(viewport).overflowY))
       viewport = viewport.parentElement
     const scrolls = viewport !== null && rootEl?.contains(viewport) === true
-    if (focus) entry.focus({ preventScroll: scrolls })
-    if (viewport === null || !scrolls) return
+    if (focus) entry.focus({ preventScroll: !reveal || scrolls })
+    if (!reveal || viewport === null || !scrolls) return
     const entryRect = entry.getBoundingClientRect()
     const viewportRect = viewport.getBoundingClientRect()
     if (entryRect.bottom > viewportRect.bottom) viewport.scrollTop = Math.ceil(viewport.scrollTop + entryRect.bottom - viewportRect.bottom)
     else if (entryRect.top < viewportRect.top) viewport.scrollTop = Math.floor(viewport.scrollTop + entryRect.top - viewportRect.top)
   }
 
-  createEffect(() => {
-    if (!props.detailRail) return
-    selectedId()
-    loading()
-    const viewport = rootEl?.querySelector('.collection-items')
-    if (!viewport) return
-    const observer = new ResizeObserver(() => focusEntry(selectedId(), false))
-    observer.observe(viewport)
-    onCleanup(() => observer.disconnect())
-  })
   createEffect(() => {
     if (!props.detailRail) return
     const id = selectedId()
