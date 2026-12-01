@@ -2511,7 +2511,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const bottom = Math.max(0, ...geometry.map((item) => item.y + item.height))
     const verticalPad = input.tokens.padX * 2
     const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
-    const stripHeight = stripRow?.height ?? 0
+    const stripHeight = stripRow?.kind === 'widget'
+      ? stripRow.height + stripRow.inset - input.tokens.rowGeometry.fieldInsetY : 0
     const repeatInset = node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
     const headerExtra = repeatInset * 2
     const headerHeight = node.layout.headerHeight + headerExtra
@@ -2559,7 +2560,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
                 ?.layout.pins.find((inner) => inner.portId === pin.portId)?.type ?? pin.type,
             }),
           }),
-          y: pin.direction === 'in' && pin.portId === countPort ? headerHeight + stripHeight / 2
+          y: pin.direction === 'in' && pin.portId === countPort ? headerHeight + (stripRow?.height ?? 0) / 2
             : (pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + verticalPad, pin.y)) + stripHeight + headerExtra,
         })),
       },
