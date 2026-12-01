@@ -219,7 +219,10 @@ export function replacementSlotMappings(
   for (const [key, topology] of Object.entries(topologies)) {
     if (topology.bodyGraph !== graph.id) continue
     const effective = effectiveOccurrenceTopology(document, documentResolver(document, resolve), topology.owner)
-    if (effective === undefined || effective.projectedParentLinks.some((link) => link.to.graphId !== graph.id))
+    if (
+      effective === undefined ||
+      effective.projectedParentLinks.some((link) => link.to.graphId !== graph.id || !isPortEndpoint(link.to.endpoint))
+    )
       occurrenceSolvingStable = false
     if (effective !== undefined) {
       const view = occurrenceDynamicView(document, resolve, [...topology.owner.instancePath, topology.owner.node])
@@ -586,7 +589,14 @@ export function replacementSlotMappings(
       if (
         projectedInputs.length > 0 &&
         solved.diagnostics.some((item) =>
-          ['solve.linkMismatch', 'solve.varConflict', 'solve.listIntoScalar', 'solve.scalarIntoList'].includes(item.code),
+          [
+            'solve.linkMismatch',
+            'solve.varConflict',
+            'solve.listIntoScalar',
+            'solve.scalarIntoList',
+            'solve.tupleArity',
+            'solve.recordMismatch',
+          ].includes(item.code),
         )
       )
         return false
@@ -919,6 +929,15 @@ export function replacementSlotMappings(
       stable &&
       occurrenceStable &&
       (!needsSolving || occurrenceSolvingStable) &&
+      ![...occurrenceInputs.values()].some((constraints) =>
+        constraints.some(
+          (constraint) =>
+            selection.has(constraint.to.node) &&
+            !mappings.some(
+              (mapping) => mapping.direction === 'input' && mapping.node === constraint.to.node && mapping.port === constraint.to.port,
+            ),
+        ),
+      ) &&
       !boundaryItems(graph.boundary, 'inputs').some((item) =>
         item.alsoBinds?.some((binding) => binding.kind === 'construct' && selection.has(binding.node)),
       ),
