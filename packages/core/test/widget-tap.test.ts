@@ -168,14 +168,15 @@ const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> 
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
 
-it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsupported', 'outside', 'grouped'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested'] as const)('binds repeating seed taps at their origin: %s', (state) => {
   const seedInput = state === 'grouped' ? 'mode.seeds.first' : 'value'
+  const origin = state === 'nested' ? 'source.inner' : 'source'
   const child: GraphDef = {
     ...compileGraph({
       nodes: {
         source: state === 'grouped'
           ? { ...typedNode('source', 'GroupSeedSource', { [seedInput]: 7 }, 'muted'), dynamic: { mode: { selected: 'large' }, 'mode.seeds': { members: ['first'] } } }
-          : { ...typedNode('source', 'SeedSource', { value: 7 }), ...(state === 'muted' || state === 'bypassed' ? { mode: state } : {}) },
+          : { ...typedNode('source', state === 'nested' ? '#seed-body' : 'SeedSource', { value: 7 }), ...(state === 'muted' || state === 'bypassed' ? { mode: state } : {}) },
         receiver: typedNode('receiver', 'NarrowSeed', { value: 3 }),
         plain: typedNode('plain', 'ValueNode', { value: 99 }),
         upstream: typedNode('upstream', 'ValueNode'),
@@ -201,8 +202,16 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsuppor
   const root = compileGraph({ nodes: {
     frame: { ...typedNode('frame', '#body', { item: state === 'outside' ? 0 : [0, 1, 2] }), ...(state !== 'outside' ? { region: { kind: 'map' as const, elementPorts: ['item'] } } : {}) },
   } })
+  const seedBody: GraphDef = {
+    ...compileGraph({ nodes: { inner: typedNode('inner', 'SeedSource', { value: 7 }) } }),
+    id: asGraphDefId('seed-body'),
+    boundary: boundaryOf(
+      [{ id: asPortId('value'), promoted: true, binds: { kind: 'port', ...port('inner', 'value') } }],
+      [{ id: asPortId('out0'), binds: { kind: 'port', ...port('inner', 'out0') } }],
+    ),
+  }
   const result = compile({
-    document: { ...doc(root), graphs: { g0: root, body: child } },
+    document: { ...doc(root), graphs: { g0: root, body: child, ...(state === 'nested' ? { 'seed-body': seedBody } : {}) } },
     revision: 1, resolve: (type) => schemas.get(type), scope: { kind: 'full' },
     connection: asConnectionId('c0'), schemaHash: 'seed-tap-test',
     graphFeatures: ['regions', 'absentInput', ...(state === 'unsupported' ? [] : ['seedFields'])],
@@ -228,7 +237,7 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsuppor
     ? { $link: { node: 'upstream', output: 'out0' } }
     : state === 'boundary' || state === 'index'
       ? { $link: { node: '$region', output: state === 'boundary' ? 'item' : 'index' } }
-    : { $link: { node: '$seeds', output: JSON.stringify(['frame.source', seedInput]) } }
+    : { $link: { node: '$seeds', output: JSON.stringify([`frame.${origin}`, seedInput]) } }
   for (const id of ['receiver', 'plain']) {
     const receiver = body.nodes[id]!
     expect(receiver).toBeDefined()
@@ -241,10 +250,10 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsuppor
     if (!isDinksterRegionEntry(source)) expect(source.inputs.value).toEqual(expected)
   }
   expect(body.seedFields).toEqual(['wired', 'boundary', 'index'].includes(state) ? undefined : {
-    [JSON.stringify(['frame.source', seedInput])]: state === 'grouped'
+    [JSON.stringify([`frame.${origin}`, seedInput])]: state === 'grouped'
       ? { node: 'source', nodeType: 'GroupSeedSource', input: seedInput, value: 7,
           context: { source: { nodeType: 'GroupSeedSource', inputs: { [seedInput]: null }, outputMembers: { 'mode.seeds': ['first'] }, slotVariants: { mode: 'large' } } } }
-      : { node: 'source', nodeType: 'SeedSource', input: 'value', value: 7 },
+      : { node: origin, nodeType: 'SeedSource', input: 'value', value: 7 },
   })
 })
 
