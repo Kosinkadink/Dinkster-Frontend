@@ -22,10 +22,66 @@ import {
   type GroupMembership,
   scopeRowsOf,
 } from '@dinkster/core'
+import { REROUTE_RADIUS, type Scene, type SceneNode } from '@dinkster/canvas'
 
 export interface LifecycleSelectionSnapshot extends LifecycleSelectionInput {
   readonly geometry: readonly ResolvedGeometryItem[]
   readonly groupMembership?: GroupMembership
+}
+
+/** Clear a newly created Repeat frame without moving its body or breaking a side's arrangement. */
+export function repeatRoomInvocation(
+  document: WorkflowDocument,
+  scene: Scene,
+  frame: SceneNode,
+  selected: readonly ResolvedGeometryItem[],
+  gap: number,
+): CommandInvocation | undefined {
+  const box = { left: Math.min(...selected.map((item) => item.x)), top: Math.min(...selected.map((item) => item.y)),
+    right: Math.max(...selected.map((item) => item.x + item.width)), bottom: Math.max(...selected.map((item) => item.y + item.height)) }
+  const nodes = scene.nodes.filter((node) => node.id !== frame.id && node.source === undefined)
+  const reroutes = scene.reroutes.filter((item) => item.source === undefined)
+  const groups = scene.groups.filter((item) => Object.hasOwn(document.view.graphs[scene.graphId]?.groups ?? {}, item.id))
+  const netViews = scene.netStubs.filter((item) => item.nodeId !== frame.id && Object.hasOwn(document.graphs[scene.graphId]!.nets, item.netId))
+  const items = [
+    ...nodes.map((node) => ({ kind: 'nodes' as const, id: node.id, x: node.x, y: node.y, width: node.layout.width, height: node.layout.height })),
+    ...reroutes.map((item) => ({ ...item, kind: 'reroutes' as const, x: item.x - REROUTE_RADIUS, y: item.y - REROUTE_RADIUS,
+      width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 })),
+    ...groups.map((item) => ({ ...item, kind: 'groups' as const })),
+    ...scene.boundaryNodes.map((item) => ({ kind: 'boundary' as const, id: item.side, x: item.x, y: item.y,
+      width: item.layout.width, height: item.layout.height })),
+    ...netViews.map((item) => ({ ...item, kind: 'netViews' as const })),
+  ]
+  const distances = { left: 0, right: 0, top: 0, bottom: 0 }
+  const sides = items.map((item) => {
+    const choices: { side: keyof typeof distances; distance: number }[] = []
+    if (item.x + item.width <= box.left) choices.push({ side: 'left', distance: Math.max(0, item.x + item.width - frame.x + gap) })
+    if (item.x >= box.right) choices.push({ side: 'right', distance: Math.max(0, frame.x + frame.layout.width + gap - item.x) })
+    if (item.y + item.height <= box.top) choices.push({ side: 'top', distance: Math.max(0, item.y + item.height - frame.y + gap) })
+    if (item.y >= box.bottom) choices.push({ side: 'bottom', distance: Math.max(0, frame.y + frame.layout.height + gap - item.y) })
+    const side = choices.length === 1 ? choices[0] : undefined
+    if (side !== undefined) distances[side.side] = Math.max(distances[side.side], side.distance)
+    return side?.side
+  })
+  const params: Record<string, Json> = { graphId: scene.graphId }
+  items.forEach((item, index) => {
+    const side = sides[index]
+    if (side === undefined || distances[side] === 0) return
+    const dx = side === 'left' ? -distances[side] : side === 'right' ? distances[side] : 0
+    const dy = side === 'top' ? -distances[side] : side === 'bottom' ? distances[side] : 0
+    if (item.kind === 'netViews') {
+      const stub = netViews.find((stub) => stub.id === item.id)!
+      const entries = (params.netViews ??= []) as Json[]
+      entries.push({ netId: stub.netId, role: stub.role, ...(stub.role === 'sink' ? { to: { node: stub.nodeId, port: stub.portId } } : {}),
+        position: { x: stub.x + dx, y: stub.y + dy } })
+    } else {
+      const source = item.kind === 'nodes' ? nodes.find((node) => node.id === item.id) : undefined
+      const positions = (params[item.kind] ??= {}) as Record<string, Json>
+      positions[item.id] = { x: item.x + dx + (item.kind === 'reroutes' ? REROUTE_RADIUS : 0),
+        y: item.y + dy + (item.kind === 'reroutes' ? REROUTE_RADIUS : (source?.frame?.stripHeight ?? 0) + (source?.frame?.headerExtra ?? 0)) }
+    }
+  })
+  return Object.keys(params).length === 1 ? undefined : { command: 'selection.move', params }
 }
 
 export type ExtractCommit =

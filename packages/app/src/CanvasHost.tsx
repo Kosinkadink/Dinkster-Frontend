@@ -210,7 +210,7 @@ import { deprecationBadgeInfo, subgraphBadgeInfo } from './badge-info.js'
 import { isInNodeTextEditor, unresolvedAssetBasename, WidgetEditor, withMaterializeFrames, type EditorTarget, type WidgetEditorState } from './WidgetEditor.js'
 import { assetQuickListAllowed } from './editors/AssetQuickList.js'
 import { GLSL_EDITOR_KIND, type EditorHostContext } from './editors.js'
-import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
+import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatRoomInvocation, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
 import { classifyDroppedFile, insertDroppedMedia, insertDroppedLatent, singleUseFileDropChoice, startCanvasFileDrop, watchFileDropGraphOwner } from './file-drop.js'
 import type { LatentMetadata } from './latent-metadata.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -3390,14 +3390,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           { kind: 'initial', schemaResolverFor: () => reg.resolve })
         if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) { showGestureRefusal(diagnostics); return false }
         const nodeId = Object.keys(tx.current.graphs[graphId]!.nodes).find((id) => before.graphs[graphId]!.nodes[id] === undefined)!
-        const frame = buildScene({ document: tx.current, graphId, resolve: documentResolver(tx.current, reg.resolve),
+        const projected = buildScene({ document: tx.current, graphId, resolve: documentResolver(tx.current, reg.resolve),
           tokens: defaultTokens, measure, widgetMeasure,
           seedControllerEnabled: props.app.settings.get<boolean>('features.seedController.enabled'),
-        }).nodes.find((node) => node.id === nodeId)!
+        })
+        const frame = projected.nodes.find((node) => node.id === nodeId)!
         const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
+        const origin = { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y }
         invocation = { ...invocation, params: { ...invocation.params as JsonObject,
-          repeatFrameOrigin: { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y },
+          repeatFrameOrigin: origin,
         } }
+        const room = repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
+          (invocation.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2)
+        if (room !== undefined) invocation = { command: 'batch', params: { invocations: [invocation, room] as unknown as Json[] } }
       }
       const target = captureLifecycleTarget(tab, graphId)
       try {
