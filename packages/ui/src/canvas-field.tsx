@@ -487,7 +487,11 @@ export function CanvasRowFrame(
         </div>
       </Show>
       <svg class="dinkster-canvas-field-outline" aria-hidden="true">
-        <path d={outline()} transform={`translate(0 ${columnTop()})`} />
+        <path
+          class="dinkster-canvas-field-outline-path"
+          d={outline()}
+          transform={`translate(0 ${columnTop()})`}
+        />
       </svg>
     </div>
   )
