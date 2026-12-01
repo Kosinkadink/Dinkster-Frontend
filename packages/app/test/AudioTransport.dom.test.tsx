@@ -35,7 +35,7 @@ describe('shared audio transport lifecycle', () => {
       root.querySelector('audio')!.dispatchEvent(new Event('error'))
       expect(root.querySelector('[role="alert"]')?.textContent).toBe('This sound cannot be played.')
       expect(root.querySelector('.audio-waveform')).toBeNull()
-      for (const label of ['Play audio', 'Audio position', 'Loop audio', 'Audio volume']) {
+      for (const label of ['Play audio', 'Audio position', 'Loop', 'Preview volume']) {
         expect(root.querySelector(`[aria-label="${label}"]`)).toBeNull()
       }
     },

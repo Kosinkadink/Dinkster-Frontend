@@ -301,9 +301,9 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
     const loop = preview.getByRole('button', { name: 'Loop', exact: true })
     const element = preview.locator('audio')
     if (state === 'failure') {
-      await expect(preview.getByRole('status')).toHaveText('This browser cannot play this sound')
-      await expect(play).toBeDisabled()
-      await expect(seek).toHaveAttribute('aria-disabled', 'true')
+      await expect(preview.getByRole('alert')).toHaveText('This sound cannot be played.')
+      await expect(play).toHaveCount(0)
+      await expect(seek).toHaveCount(0)
     } else {
       await expect(play).toBeEnabled()
       await expect.poll(() => element.evaluate((audio: HTMLAudioElement) => audio.readyState)).toBeGreaterThan(0)
