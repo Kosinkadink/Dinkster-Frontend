@@ -222,6 +222,7 @@ test('Projects Open restores only this person and project selection without losi
   ])
 
   await home(page)
+  await expect(page.getByTestId('projects-open')).toBeVisible()
   reachable = false
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(page.getByTestId('projects-page').getByText('Dinkster is restarting', { exact: true })).toBeVisible()
