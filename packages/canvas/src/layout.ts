@@ -62,12 +62,14 @@ import {
 } from '@dinkster/core'
 import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.js'
 
-/** The line under a lookup note's text: a spinner or an info mark, and its words. */
+/** The line under a lookup note's text: a state mark and its words. */
 export interface NoteLookupLine {
-  readonly tone: 'busy' | 'info'
+  readonly tone: 'busy' | 'info' | 'warning'
   readonly text: string
-  /** The call Try again asks for again, on its own row under the line. */
+  /** The call Try again asks for again. */
   readonly retry?: LookupCallSpec
+  /** Measured warning and action spans, for painting and hit testing alike. */
+  readonly retryInline?: { readonly offset: number; readonly width: number }
 }
 
 /**
@@ -87,7 +89,7 @@ export function noteLookupLine(state: LookedState, label: (port: string) => stri
     case 'off':
       return { tone: 'info', text: translate('canvas.lookup.off') }
     case 'stale':
-      return { tone: 'info', text: translate('canvas.lookup.couldNotRefresh'), retry: state.call }
+      return { tone: 'warning', text: translate('canvas.lookup.couldNotRefresh'), retry: state.call }
     case 'unavailable':
       // A file the host has not checked yet is waited for, with no Try again.
       if (state.reason === 'file-unchecked') return { tone: 'info', text: translate('canvas.lookup.fileUnchecked') }
@@ -102,6 +104,24 @@ export function noteLookupLine(state: LookedState, label: (port: string) => stri
 /** Rows a lookup note takes: its text, the state line, and Try again under that. */
 export const noteLookupRows = (line: NoteLookupLine): number =>
   line.retry === undefined ? canvasPaintTokens.node.lookupNote.stateRows : canvasPaintTokens.node.lookupNote.retryRows
+
+/** The retry's local box; a warning's action follows its words when it fits. */
+export function noteLookupRetryRect(row: Extract<LayoutRow, { kind: 'note' }>, nodeWidth: number): {
+  readonly x: number; readonly y: number; readonly width: number; readonly height: number
+} | undefined {
+  const line = row.lookup
+  if (line?.retry === undefined) return undefined
+  const inset = canvasPaintTokens.widget.labelInset
+  const room = (row.width ?? nodeWidth - row.inset * 2) - inset * 2
+  const inline = line.retryInline !== undefined && line.retryInline.offset + line.retryInline.width <= room
+  const unit = row.height / noteLookupRows(line)
+  return {
+    x: row.inset + inset + (inline ? line.retryInline!.offset : 0),
+    y: row.y + unit * (inline ? 1 : noteLookupRows(line) - 1),
+    width: inline ? line.retryInline!.width : room,
+    height: unit,
+  }
+}
 
 /** Injected text measurement (canvas measureText in the app; approximate in tests). */
 export type TextMeasurer = (text: string, role: 'title' | 'renamedTitle' | 'label' | 'value') => number
@@ -1592,7 +1612,15 @@ export function layoutNode(
                   const input = items.find((other): other is ElaboratedInput => other.kind === 'input' && other.spec.id === port)
                   return input?.spec.displayName ?? port
                 })
-                return line === undefined ? {} : { lookup: line }
+                if (line === undefined) return {}
+                const paint = canvasPaintTokens.node.lookupNote
+                return { lookup: {
+                  ...line,
+                  ...(line.tone !== 'warning' || line.retry === undefined ? {} : { retryInline: {
+                    offset: Math.max(paint.markMinRadius, tokens.fontSize * paint.markRadiusScale) * 2 + paint.textGap * 2 + measure(line.text, 'label'),
+                    width: measure(translate('canvas.lookup.tryAgain'), 'label'),
+                  } }),
+                } }
               })()),
             } }
           : { button: {

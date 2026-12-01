@@ -106,8 +106,9 @@ const retimeSchema: NodeSchema = {
 interface AutomaticState {
   readonly state: "worked-out" | "default" | "loading" | "not-known";
   readonly value: number;
-  /** One plain line in the side part: why the value shown is not fresh. */
+  /** Why the value shown is not fresh. */
   readonly note?: string;
+  readonly kept?: "stale";
 }
 
 interface AutomaticExample {
@@ -130,6 +131,7 @@ const STALE: AutomaticState = {
   state: "worked-out",
   value: 25,
   note: "Could not refresh",
+  kept: "stale",
 };
 const PAUSED: AutomaticState = { state: "worked-out", value: 25, note: "Paused" };
 const OFFLINE: AutomaticState = {
@@ -217,7 +219,7 @@ const groups: readonly {
       {
         id: "open-stale",
         caption:
-          "Opened while the kept answer could not be refreshed: its 25 is the hint, one plain grey line says Could not refresh, and the default line reads automatic (25). No warning.",
+          "Opened while the kept answer could not be refreshed: its 25 is the hint, an amber mark precedes ordinary Could not refresh text and Try again, and the default line reads automatic (25).",
         automatic: STALE,
         open: { text: "" },
       },
@@ -500,7 +502,13 @@ function AutomaticExampleView(props: {
         }))}
         help={RATE_HELP}
       >
-        <Show when={automatic.note}>
+        <Show when={automatic.kept === "stale"}>
+          <CanvasSidePart problem={<>
+            {automatic.note}{" "}
+            <CanvasSideLink onClick={() => undefined}>Try again</CanvasSideLink>
+          </>} />
+        </Show>
+        <Show when={automatic.kept !== "stale" && automatic.note}>
           <p class="dinkster-canvas-side-note">{automatic.note}</p>
         </Show>
       </CanvasSidePart>
