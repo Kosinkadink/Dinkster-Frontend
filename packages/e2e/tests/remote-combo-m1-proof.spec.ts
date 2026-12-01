@@ -26,7 +26,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
       requests += 1
       if (requests === 1) {
         await readyGate
-        return route.fulfill({ json: ['Landscape', portrait] })
+        return route.fulfill({ json: ['a', portrait] })
       }
       if (requests === 2) return route.fulfill({ status: 400, body: 'refresh failed' })
       return route.fulfill({ json: [portrait, 'Line art'] })
@@ -43,7 +43,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
         body: ['style', 'empty'].map((id) => ({
           kind: 'input', id, displayName: id === 'style' ? 'Style' : 'Empty list',
           type: { kind: 'concrete', name: widgetType }, optional: false,
-          widget: { widgetType, options: {}, ...(!multi ? { default: 'Landscape' } : {}), remote: {
+          widget: { widgetType, options: {}, ...(!multi ? { default: 'a' } : {}), remote: {
             route: id === 'style' ? '/api/choices/proof' : '/api/choices/proof-empty', refreshButton: true,
           } },
         })),
@@ -51,9 +51,9 @@ test('engine-provided choices keep the saved value through loading, refresh fail
       await window.__dinksterTest!.app.openDocument({
         format: 'dinkster-workflow', formatVersion: 1, lineage: multi ? 'multiple-choices' : 'single-choice', root: 'g0',
         graphs: { g0: { id: 'g0', name: 'Styles', nodes: {
-          n0: { id: 'n0', type: 'Choices', values: { style: multi ? ['Landscape'] : 'Landscape', empty: multi ? [] : null } },
+          n0: { id: 'n0', type: 'Choices', values: { style: multi ? ['a'] : 'a', empty: multi ? [] : null } },
         }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
-        view: { graphs: { g0: { nodes: { n0: { position: { x: 160, y: 140 }, size: { width: 340, height: 180 } } } } } },
+        view: { graphs: { g0: { nodes: { n0: { position: { x: 160, y: 140 }, size: { width: 220, height: 180 } } } } } },
       } as never, multi ? 'Multiple choices' : 'Single choice')
       window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
     }, multi)
@@ -64,13 +64,13 @@ test('engine-provided choices keep the saved value through loading, refresh fail
       const node = renderer.getScene().nodes.find((item) => item.id === 'n0')!
       const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'style')!
       const canvas = document.querySelector('[data-testid=graph-canvas]')!
-      renderer.setViewport({ x: 200, y: canvas.clientHeight - 65 - (node.y + row.y + row.height / 2) * 0.7, scale: 0.7 })
+      renderer.setViewport({ x: 200, y: canvas.clientHeight - 40 - (node.y + row.y + row.height / 2) * 0.7, scale: 0.7 })
     })
     const point = await rowPoint(page, 'style')
     await page.mouse.click(point.x, point.y)
     await expect(surface.getByText('Loading options', { exact: true })).toBeVisible()
     const side = surface.locator('.dinkster-canvas-field-side')
-    const defaultLink = side.getByRole('button', { name: 'Landscape', exact: true })
+    const defaultLink = side.getByRole('button', { name: 'a', exact: true })
     if (!multi) {
       await expect(side).toHaveAttribute('data-place', 'above-field')
       const label = (await side.locator('dt').filter({ hasText: 'Default' }).boundingBox())!
@@ -80,11 +80,14 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-loading.png`), animations: 'disabled' })
     const fixed = !multi ? await defaultLink.boundingBox() : undefined
+    const pointer = fixed ? { x: fixed.x + fixed.width / 2, y: fixed.y + fixed.height - 2 } : undefined
+    if (pointer) await page.mouse.move(pointer.x, pointer.y)
     releaseReady()
-    await expect(surface.getByRole('option')).toHaveText(['Landscape', portrait])
+    await expect(surface.getByRole('option')).toHaveText(['a', portrait])
     if (!multi) {
       await expect(side).toHaveAttribute('data-place', 'above-field')
       await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
+      expect(await defaultLink.evaluate((element, point) => element.contains(document.elementFromPoint(point.x, point.y)), pointer!)).toBe(true)
       await surface.locator('input').press('End')
       const highlighted = side.locator('.dinkster-canvas-side-fact').filter({ hasText: portrait })
       const label = (await highlighted.locator('dt').boundingBox())!
@@ -116,7 +119,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-ready.png`), animations: 'disabled' })
     await surface.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(surface.getByText('Could not refresh', { exact: true })).toBeVisible()
-    await expect(surface.getByRole('option')).toHaveText(['Landscape', portrait])
+    await expect(surface.getByRole('option')).toHaveText(['a', portrait])
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-stale.png`), animations: 'disabled' })
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)).toBe(false)
     await surface.getByRole('button', { name: 'Try again', exact: true }).click()
@@ -131,7 +134,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     if (multi) await surface.getByRole('button', { name: 'Cancel', exact: true }).click()
     else await page.keyboard.press('Escape')
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n0!.values)).toEqual({
-      style: multi ? ['Landscape'] : 'Landscape', empty: multi ? [] : null,
+      style: multi ? ['a'] : 'a', empty: multi ? [] : null,
     })
   }
 })

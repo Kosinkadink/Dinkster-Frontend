@@ -465,6 +465,7 @@ export function CanvasRowList(
       panel={listBody}
       wrapLabel
       panelPlace={props.listPlace ?? 'below'}
+      {...(props.listMaxHeight === undefined ? {} : { panelMaxHeight: props.listMaxHeight })}
       label={props.label}
       value={props.query}
       onInput={(text) => props.onQuery(text)}
