@@ -363,6 +363,8 @@ export class BoardWorkspace {
     if (title === entry.title) return
     await this.assertNameAvailable(entry, title)
     if (!this.entries.get().includes(entry)) throw new Error('Board changed while renaming')
+    if (this.entries.get().some((other) => other !== entry && other.title === title))
+      throw new Error(DUPLICATE_BOARD_NAME)
     if (entry.shared) {
       await this.options.transport.rename!(entry.baseUrl, entry.shared.descriptor.sessionId, title)
     } else {

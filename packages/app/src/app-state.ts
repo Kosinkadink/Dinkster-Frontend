@@ -6854,6 +6854,8 @@ export class AppState {
     const problem = await this.workflowNameProblem(tab, title)
     if (problem !== undefined) return problem
     if (!this.tabs.get().includes(tab)) return
+    if (this.tabs.get().some((other) => other.id !== tab.id && !isReadOnlyTab(other) && other.title === title))
+      return DUPLICATE_WORKFLOW_NAME
     const latest = this.lastEndedExecutionForTab(tab)
     if (latest !== undefined) this.clearedTabResults.update((results) => new Map(results).set(tab.id, latest.key))
     this.markTabDirty(tab.id)

@@ -1147,6 +1147,12 @@ describe('saveWorkflow', () => {
       ? 'A workflow with this name already exists.' : 'A board with this name already exists.')
     expect(await rename(ids[0]!, base)).toBe(kind === 'workflow'
       ? 'A workflow with this name already exists.' : 'A board with this name already exists.')
+    const simultaneous = await Promise.all([rename(ids[0]!, 'Shared title'), rename(ids[1]!, 'Shared title')])
+    expect(simultaneous.filter((problem) => problem === undefined)).toHaveLength(1)
+    expect(simultaneous.filter((problem) => problem !== undefined)).toEqual([kind === 'workflow'
+      ? 'A workflow with this name already exists.' : 'A board with this name already exists.'])
+    await rename(ids[0]!, names[0]!)
+    await rename(ids[1]!, names[1]!)
     for (const id of ids) {
       if (kind === 'workflow') expect(await app.saveWorkflow(id)).toBe(true)
       else await app.boards.save(id)
