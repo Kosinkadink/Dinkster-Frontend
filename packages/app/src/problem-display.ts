@@ -194,12 +194,10 @@ function diagnosticRow(diagnostic: Diagnostic, nodeId: string, portSideOf: PortS
   }
   for (const ref of diagnostic.refs ?? []) {
     if (ref.nodeId !== nodeId) continue
-    if (ref.direction === 'output') {
-      if (ref.portId !== undefined) return outputRowKey(ref.portId)
-      continue
-    }
-    const row = ref.valueKey ?? ref.portId
-    if (row !== undefined) return row
+    if (ref.portId === undefined) continue
+    const direction = ref.direction ?? (diagnostic.data?.['input'] === ref.portId
+      ? 'input' : portSideOf?.(nodeId, ref.portId))
+    return direction === 'output' ? outputRowKey(ref.portId) : ref.portId
   }
   return undefined
 }

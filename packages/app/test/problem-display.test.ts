@@ -351,7 +351,7 @@ describe('deriveNodeProblems', () => {
       .toEqual({ '@boundary:outputs': { [outputRowKey('next')]: 'error' } })
     const nestedProblem = diag('warning', 'compile', 'pin.warning', 'Nested value warning', {
       anchor: { occurrence: { instancePath: [asNodeId('outer')], node: asNodeId('instance') } },
-      refs: [{ graphId: 'container', nodeId: 'instance', portId: 'next', direction: 'output' }],
+      refs: [{ graphId: 'container', nodeId: 'instance', portId: 'next' }],
     })
     expect(deriveProblemProjection({ document: withBoundary, graphId: 'inner', instancePath: ['outer', 'instance'],
       diagnostics: [...diagnostics, nestedProblem] }).rows).toEqual({ '@boundary:outputs': { [outputRowKey('next')]: 'warning' } })
@@ -373,6 +373,9 @@ describe('deriveNodeProblems', () => {
     expect(projected.rows).toEqual({ 'first-frame': { [outputRowKey('next')]: 'warning' } })
     expect(projected.nodes['first-frame']?.[0]?.diagnostic).toEqual(nestedPortProblem)
     expect(projected.nodes['second-frame']).toBeUndefined()
+    expect(deriveProblemProjection({ ...inline, diagnostics: [nestedProblem],
+      portSideOf: () => 'output',
+    }).rows).toEqual({ 'first-frame': { [outputRowKey('next')]: 'warning' } })
     expect(deriveProblemProjection({ ...inline, diagnostics: [diag('error', 'schema', 'input.problem', 'Invalid starting value', {
       refs: [{ graphId: 'container', nodeId: 'instance', portId: 'start', direction: 'input' }],
     })] }).rows).toEqual({ 'first-frame': { start: 'error' }, 'second-frame': { start: 'error' } })
@@ -393,12 +396,18 @@ describe('deriveNodeProblems', () => {
     const selection = diag('warning', 'schema', 'record-field-removed', "Record field 'seed' was removed.", {
       anchor: { port: { node: asNodeId('n5-a1b2'), port: asPortId('field') } }, data: { input: 'field' },
     })
+    const refInput = diag('error', 'compile', 'input.ref', 'Missing input', {
+      refs: [{ graphId: 'g0', nodeId: 'n5-a1b2', portId: 'latent', direction: 'input' }],
+    })
+    const refField = diag('warning', 'schema', 'field.ref', 'Invalid field', {
+      refs: [{ graphId: 'g0', nodeId: 'n5-a1b2', portId: 'field' }], data: { input: 'field' },
+    })
     const projection = deriveProblemProjection({
-      document: document(), graphId: 'g0', instancePath: [], diagnostics: [viaRef, viaAnchor, onInput, selection],
+      document: document(), graphId: 'g0', instancePath: [], diagnostics: [viaRef, viaAnchor, onInput, selection, refInput, refField],
       portSideOf: (_node, port) => port === 'latent' || port === 'field' ? 'output' : 'input',
     })
     expect(projection.rows).toEqual({
-      'n5-a1b2': { [outputRowKey('image')]: 'warning', [outputRowKey('latent')]: 'warning', image: 'error', field: 'warning' },
+      'n5-a1b2': { [outputRowKey('image')]: 'warning', [outputRowKey('latent')]: 'warning', image: 'error', field: 'warning', latent: 'error' },
     })
     expect(groupNodeProblems([viaRef], document(), 'g0', [])[0]?.lines[0]?.row).toBe(outputRowKey('image'))
     expect(problemBoxLines(projection.nodes['n5-a1b2']!, [{ key: 'field', name: 'Field', field: true }], (row) => row))
