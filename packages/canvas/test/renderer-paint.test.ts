@@ -239,18 +239,25 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
   }
 })
 
-it.each([false, true])('keeps held pins, fields and whole wires at their release positions (Repeat: %s)', (repeat) => {
+it.each(['plain', 'repeat', 'carried'])('keeps held pins, fields and whole wires at their release positions (%s)', (mode) => {
+  const repeat = mode !== 'plain'
+  const ports = mode === 'carried' ? ['', '2', '3'] : ['']
   const type = { kind: 'concrete' as const, name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
-    body: [{ kind: 'input', id: 'in', type, optional: true }, { kind: 'output', id: 'out', type }] }
+    body: ports.flatMap((suffix) => [{ kind: 'input' as const, id: `in${suffix}`, type, optional: true },
+      { kind: 'output' as const, id: `out${suffix}`, type }]) }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'held-frame-wire', root: 'root', graphs: {
-    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body', values: repeat ? { $times: 3 } : {},
-      ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) } }, links: {}, nets: {}, reroutes: {} },
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body',
+      values: repeat ? { $times: 3, ...(mode === 'carried' ? { input: 1, input2: 2, input3: 3 } : {}) } : {},
+      ...(repeat ? { region: { kind: 'repeat', countPort: '$times', ...(mode === 'carried' ? {
+        statePorts: ports.map((suffix) => `input${suffix}`),
+        outputRoles: Object.fromEntries(ports.map((suffix) => [`output${suffix}`, { kind: 'state', statePort: `input${suffix}` }])),
+      } : {}) } } : {}) } }, links: {}, nets: {}, reroutes: {} },
     body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, links: {}, nets: {}, reroutes: {},
-      boundary: { body: [
-        { kind: 'input', id: 'input', binds: { kind: 'port', node: 'inner', port: 'in' } },
-        { kind: 'output', id: 'output', binds: { kind: 'port', node: 'inner', port: 'out' } },
-      ] } },
+      boundary: { body: ports.flatMap((suffix) => [
+        { kind: 'input', id: `input${suffix}`, binds: { kind: 'port', node: 'inner', port: `in${suffix}` } },
+        { kind: 'output', id: `output${suffix}`, binds: { kind: 'port', node: 'inner', port: `out${suffix}` } },
+      ]) } },
   }, view: { graphs: { root: { nodes: { frame: { position: { x: 400, y: 200 }, frame: { open: true } } } },
     body: { nodes: { inner: { position: { x: 80, y: 70 } } } } } } }).document!
   const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })

@@ -306,7 +306,7 @@ export interface SceneNode {
     readonly offsetY: number
     readonly stripHeight: number
     readonly headerExtra?: number
-    readonly padding?: { readonly x: number; readonly y: number }
+    readonly padding?: { readonly x: number; readonly y: number; readonly bottom?: number }
   }
   readonly layout: NodeLayout
   readonly node: NodeData
@@ -2443,7 +2443,7 @@ export function buildScene(input: BuildSceneInput): Scene {
 export function frameBoundsForMoves(
   scene: Scene,
   moves: ReadonlyMap<string, { readonly dx: number; readonly dy: number }>,
-  paddings: ReadonlyMap<string, { readonly x: number; readonly y: number }> = new Map(),
+  paddings: ReadonlyMap<string, { readonly x: number; readonly y: number; readonly bottom?: number }> = new Map(),
 ): ReadonlyMap<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
   const bounds = new Map<string, { x: number; y: number; width: number; height: number }>()
   const frames = scene.nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)
@@ -2454,6 +2454,8 @@ export function frameBoundsForMoves(
     const padding = paddings.get(frame.id) ?? frame.frame!.padding!
     const dx = Math.max(0, padding.x - frame.frame!.padding!.x)
     const dy = Math.max(0, padding.y - frame.frame!.padding!.y)
+    const bottomPadding = padding.bottom ?? padding.y
+    const bottomGrowth = Math.max(0, bottomPadding - (frame.frame!.padding!.bottom ?? frame.frame!.padding!.y))
     const geometry = children.map((node) => {
       const grown = bounds.get(node.id)
       const move = moves.get(node.id)
@@ -2462,7 +2464,7 @@ export function frameBoundsForMoves(
     const x = Math.min(frame.x - dx, ...geometry.map((item) => item.x - padding.x))
     const y = Math.min(frame.y - dy, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight - frame.frame!.stripHeight))
     const right = Math.max(frame.x + frame.layout.width + dx, ...geometry.map((item) => item.x + item.width + padding.x))
-    const bottom = Math.max(frame.y + frame.layout.height + dy, ...geometry.map((item) => item.y + item.height + padding.y))
+    const bottom = Math.max(frame.y + frame.layout.height + bottomGrowth, ...geometry.map((item) => item.y + item.height + bottomPadding))
     bounds.set(frame.id, { x, y, width: right - x, height: bottom - y })
   }
   return bounds
@@ -2562,7 +2564,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
       .map((item) => item.id as string))
     const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
-      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra, padding: { x: edgePad, y: verticalPad } },
+      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra,
+        padding: { x: edgePad, y: verticalPad, bottom: verticalPad + returnRoom } },
       layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,
         minHeight: minHeight + stripHeight + headerExtra, rows: [], boxes: [], lines: [],
         pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
