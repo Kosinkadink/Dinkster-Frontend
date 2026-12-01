@@ -310,6 +310,7 @@ export const canvasPaintTokens = {
   region: {
     inset: 3,
     wallWidth: 40,
+    footHeight: canvasSemanticTokens.space[8],
     markHeight: 18,
     markInset: 4,
     markLineGap: 4.5,

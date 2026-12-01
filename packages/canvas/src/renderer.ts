@@ -4218,7 +4218,7 @@ export class CanvasRenderer {
         const top = node.y + l.headerHeight + stripHeight
         ctx.beginPath()
         ctx.rect(node.x + wall, top, l.width - wall * 2,
-          l.height - l.headerHeight - stripHeight - canvasPaintTokens.region.inset)
+          l.height - l.headerHeight - stripHeight - canvasPaintTokens.region.footHeight)
         ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
         ctx.fill()
         ctx.strokeStyle = t.colors.nodeIdleOutline
@@ -4242,7 +4242,7 @@ export class CanvasRenderer {
       ? tintHex(headerColor, t.colors.error, canvasPaintTokens.node.errorHeaderTint)
       : nodeColor === undefined ? headerColor : tintHex(headerColor, nodeColor, canvasPaintTokens.node.identityHeaderTint)
     ctx.fill()
-    paintHeaderRule(ctx, t, node.x, node.y, l.width, l.headerHeight, l.height)
+    if (!repeatFrame) paintHeaderRule(ctx, t, node.x, node.y, l.width, l.headerHeight, l.height)
     // Bypass wash: over body+header, under text, so content stays legible.
     if (mode === 'bypassed') {
       ctx.beginPath()
