@@ -26,17 +26,19 @@ export interface RowPlacement extends CanvasSideLayout {
  * grown by one pixel on every side, so its outline sits half in the gap
  * between rows. It keeps its normal size when zoomed out and scales with the
  * canvas when zoomed in. `bounds` is the visible canvas, in the same
- * coordinates as the viewport.
+ * coordinates as the viewport. `closed` keeps the painted row's width when
+ * zoomed out, since the focus outline has no input needing normal size.
  */
 export function rowPlacement(
   row: RowBox,
   viewport: { readonly x: number; readonly y: number; readonly scale: number },
   bounds: CanvasBox,
   side: CanvasSideSize,
+  closed = false,
 ): RowPlacement {
   const grow = row.look === 'flat-title' ? 1 : 0
-  const rowWidth = row.rect.width + grow * 2
   const scale = viewport.scale
+  const rowWidth = row.rect.width * (closed ? Math.min(1, scale) : 1) + grow * 2
   // Zoomed in, the whole box scales, its one-pixel growth included.
   const zoom = Math.max(1, scale)
   const screen = {

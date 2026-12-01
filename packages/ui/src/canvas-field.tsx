@@ -11,7 +11,7 @@ import {
   type JSX,
 } from 'solid-js'
 import { Dynamic, Portal } from 'solid-js/web'
-import { ArrowDown, ArrowUp, ChevronDown, Dice5, Lock, Minus, Plus } from 'lucide-solid'
+import { ArrowDown, ArrowUp, ChevronDown, CircleAlert, Dice5, Lock, Minus, Plus } from 'lucide-solid'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductTextArea } from './controls.js'
 
@@ -714,7 +714,8 @@ export function CanvasSidePart(props: {
           role="alert"
           id={props.problemId}
         >
-          {props.problem}
+          <CircleAlert class="dinkster-canvas-side-problem-glyph" aria-hidden="true" />
+          <span>{props.problem}</span>
         </p>
       </Show>
       {props.children}
