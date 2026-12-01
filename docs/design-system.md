@@ -119,7 +119,7 @@ workflow tabs and confirms closing dirty pages. Pages remain session-only;
 context's `replaceWithWorkflow(tab)` takes the real tab returned by a workflow
 open and retains the page's position in its editor group, including splits.
 
-The Canvas pages include Tabs at controls and content zoom in both themes:
+The Canvas pages include Tabs at controls and content zoom in dark:
 the subgraph mark in the title bar, tabs above and below the node, crowded
 icon strips and an overflow count, on open and minimized nodes. Hover reveals
 a strip's words; clicking a tab or overflow opens its full details. The tab
@@ -360,9 +360,9 @@ artifact is built; the Python service does not need Node to consume it.
 
 ## App semantic projection
 
-The document's `data-theme="light"` selects the light CSS projection; dark
-is the default. Settings -> Dinkster -> Theme switches both DOM and canvas
-chrome immediately and persists across startup and Desktop preparation.
+The app, desktop About and gallery use dark appearance regardless of system,
+stored settings or URL theme choices. There is no theme setting. Light token
+values remain unused source data; restoring light appearance requires a new issue.
 Primary actions use cyan with ink text, never white text on
 cyan. Semantic danger reads the theme's danger entry, not identity coral.
 Status foregrounds use their semantic status colors on panel surfaces.
@@ -548,7 +548,7 @@ metadata, exact stored JSON and stale-link disconnection behavior.
 
 Disabled primary buttons use the neutral raised surface and secondary text
 without fading their labels. The missing accent fill distinguishes them from
-enabled primary actions while keeping the action name readable in both themes.
+enabled primary actions while keeping the action name readable.
 
 | Primitive            | Contract                                                                                                                                          | Adopted surfaces                                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -846,9 +846,8 @@ side list under Canvas, in headings Nodes, Tabs and states, Rows, Wires,
 Subgraphs and Zoom. Only the heading holding the current page starts open; a
 heading opens and closes on a click, Enter or Space, and opening a page opens
 its heading. Each page has its own link, `?page=<id>#canvas`. The foot of the
-page links the previous and next page in list order by name. Only the dark
-theme is designed, so the page has no theme control; `&theme=light` in the
-address shows the light theme for checks. Each page
+page links the previous and next page in list order by name. The page is dark
+and has no theme control or URL theme selection. Each page
 has one sentence on what to look at. Each example is its own card: a canvas
 sized to the example's nodes, links, tabs and toolbar, with its name as the
 caption, in rows that wrap. Whole graphs (structural parts, subgraph pages and
@@ -946,17 +945,16 @@ current outline (After) on idle, hovered and selected nodes. The app and
 gallery default to the shared subtle idle border; Before overrides only that
 page's `nodeIdleOutline` role to retain the former strong-border comparison.
 
-The app canvas and gallery use contrast-adjusted type colors in both themes.
-The named palette keeps each hue and meets 3:1 against that theme's node body;
+The app canvas and gallery use contrast-adjusted dark type colors.
+The named palette keeps each hue and meets 3:1 against the node body;
 colors already meeting the threshold remain unchanged. Unknown types keep their
-stable hashed hue with theme-specific lightness. Live app theme changes update
-chrome and type paint together. The Pins and links page retains the previous
+stable hashed hue with contrast-adjusted lightness. The Pins and links page retains the previous
 colors as a page-only Before; it cannot change app defaults or other gallery pages.
 
 Node titles retain normal letter widths and end in an ellipsis when they do not
 fit the space left by header marks. The typed `titleOverflow` default applies to
 app canvases and node previews. Node titles and Node titles at content zoom
-compare this current look with Previous squeezing in both themes, using fitting,
+compare this current look with Previous squeezing in dark, using fitting,
 long, renamed and minimized titles in the same production layout. Only those
 gallery pages can select the previous look; it cannot change other pages or the
 app. Title placement, available width and overview title painting are unchanged.
@@ -978,8 +976,8 @@ visibility filter. These gallery-only pages use the shared canvas presentation
 API, not an adopted app-view policy, and draw the run state as the product's
 bottom tab.
 
-`packages/ui/test/canvas-gallery.spec.ts` compares each page in dark and light
-themes in the same Linux Chromium job as the shared component screenshots, and
+`packages/ui/test/canvas-gallery.spec.ts` compares each page in dark
+in the same Linux Chromium job as the shared component screenshots, and
 checks that no page scrolls sideways at 390px and that the column is centered.
 Intentional paint changes include reviewed picture differences; token-only
 moves preserve the pictures. `packages/canvas/src/tokens.ts` owns shared
@@ -1254,11 +1252,11 @@ arbitrary environment names are outside this toolbar contract. These are shared
 patterns, not app adoption or OS-input acceptance.
 
 `ProductAbout` renders the bundled theme-specific wordmark, product title and
-version with shared typography and spacing. Its `theme` follows the host
-window's theme; `title` carries the host's identity, including QA markings.
+version with shared typography and spacing. Hosts use the dark wordmark;
+`title` carries the host's identity, including QA markings.
 `ProductStringsProvider` can replace the Version label. The component adds no
 controls, navigation or network activity. The gallery's Desktop information
-page shows dark and light appearances and the QA title at narrow widths.
+page shows the dark appearance and the QA title at narrow widths.
 
 ## Account site assets
 

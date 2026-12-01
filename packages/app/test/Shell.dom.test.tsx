@@ -263,9 +263,8 @@ describe('the one app shell', () => {
     await new Promise((resolve) => setTimeout(resolve, 600))
     expect(view.navigated).toEqual([])
 
-    document.documentElement.dataset['theme'] = 'light'
     view.become({ state: 'ready', installationFrontend: 'http://127.0.0.1:3637' })
-    await vi.waitFor(() => expect(view.navigated).toEqual(['http://127.0.0.1:3637/?dinksterProject=bookshop&dinksterTheme=light']))
+    await vi.waitFor(() => expect(view.navigated).toEqual(['http://127.0.0.1:3637/?dinksterProject=bookshop']))
     expect(view.root.querySelector('[data-testid="app-shell-cover"]')?.classList.contains('app-shell-covered')).toBe(true)
     expect(view.editors).toEqual([])
     expect(view.recorded).toEqual(['bookshop'])
