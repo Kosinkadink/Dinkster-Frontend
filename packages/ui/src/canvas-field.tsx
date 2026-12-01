@@ -560,7 +560,8 @@ export function CanvasRowField(
     />
   ))
   onMount(() => {
-    const ctx = document.createElement('canvas').getContext('2d')!
+    const ctx = document.createElement('canvas').getContext('2d')
+    if (ctx === null) return
     let narrowest = Infinity
     let opening = true
     let live = true
