@@ -26,8 +26,8 @@ export function TooltipsGallery() {
       if (dom.kind !== 'dom') return undefined
       const picture = dom.element?.hasAttribute('data-tooltip-picture') ? (() => {
         const canvas = document.createElement('canvas')
-        const width = canvasPaintTokens.minimap.fallbackWidth * 2
-        const height = canvasPaintTokens.minimap.fallbackHeight * 2
+        const width = canvasPaintTokens.minimap.fallbackWidth * 1.25
+        const height = canvasPaintTokens.minimap.fallbackHeight * 1.25
         canvas.width = width
         canvas.height = height
         drawMinimapGraph(canvas.getContext('2d')!, { width, height, tokens: defaultTokens, nodes: [

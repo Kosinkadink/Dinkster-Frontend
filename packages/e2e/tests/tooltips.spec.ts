@@ -34,6 +34,8 @@ test('workflow tab help previews that document without activating it and preserv
   const picture = tooltip.locator('img')
   await tab(ids.whole).hover()
   await expect(picture).toBeVisible()
+  await expect(picture).toHaveJSProperty('clientWidth', 200)
+  await expect(picture).toHaveJSProperty('clientHeight', 120)
   await expect(tooltip).toHaveText('')
   const wholePicture = await picture.getAttribute('src')
   await page.screenshot({ path: info.outputPath('tab-current-whole.png') })

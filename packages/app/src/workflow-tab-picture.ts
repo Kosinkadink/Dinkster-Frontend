@@ -16,8 +16,8 @@ export function workflowTabPicture(app: AppState, tab: Tab): TooltipContent['pic
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
   if (!ctx) return undefined
-  const width = canvasPaintTokens.minimap.fallbackWidth * 2
-  const height = canvasPaintTokens.minimap.fallbackHeight * 2
+  const width = canvasPaintTokens.minimap.fallbackWidth * 1.25
+  const height = canvasPaintTokens.minimap.fallbackHeight * 1.25
   const dpr = window.devicePixelRatio || 1
   canvas.width = Math.round(width * dpr)
   canvas.height = Math.round(height * dpr)
