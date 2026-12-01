@@ -63,13 +63,12 @@ interface AssetPreview {
 
 function AssetVideoPreview(props: {
   readonly preview: AssetPreview
-  readonly onError: (error?: unknown) => void
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
 }) {
   const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
   return <div class="asset-video-preview" data-testid="asset-video-preview">
     <VideoPreview media={{ kind: 'video', src: props.preview.src, ...(props.preview.mime ? { mime: props.preview.mime } : {}) }}
-      preferences={preferences()} onPreferences={setPreferences} onMediaError={() => props.onError()}
+      preferences={preferences()} onPreferences={setPreferences}
       onDimensions={(dimensions) => {
         if (dimensions.width > 0 && dimensions.height > 0) props.onDimensions(dimensions)
       }} />
@@ -1015,21 +1014,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                       />
                     </Show>
                   }>
-                    <Show when={!assetPreviewFailed()} fallback={
-                      <div class="asset-preview asset-preview-fallback" data-testid="asset-video-fallback" role="status">
-                        <span>Video preview unavailable.</span>
-                        <PreviewDownload class="" download={preview()} label="Download video" />
-                      </div>
-                    }>
-                      <AssetVideoPreview
-                        preview={preview()}
-                        onError={(error) => {
-                          if (error !== undefined) setAssetError(failureMessage(error, 'Video preview unavailable.'))
-                          setAssetPreviewFailed(true)
-                        }}
-                        onDimensions={setAssetPreviewDims}
-                      />
-                    </Show>
+                    <AssetVideoPreview
+                      preview={preview()}
+                      onDimensions={setAssetPreviewDims}
+                    />
                   </Show>
                   </Show>
                 )}
