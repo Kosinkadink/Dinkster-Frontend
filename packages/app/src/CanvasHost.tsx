@@ -7421,7 +7421,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (r.graph !== graph) continue
           actors.push({
             id: r.actorId,
-            label: r.identity?.displayName ?? actorLabel(r.actorId),
+            label: actorLabel(r.actorId, r.identity, message),
             color: actorColor(r.actorId),
             selection: new Set(r.selection),
             rerouteSelection: new Set(r.reroutes),
@@ -7440,6 +7440,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       minimap.paint()
     })
     refreshPresenceProjection = () => presenceProjector.refresh()
+    createEffect(() => {
+      locale()
+      presenceProjector.refresh()
+    })
     createEffect(() => {
       // `stack` changes only for graph navigation, unlike docTick (which
       // changes for every local or remote document op). A node drop must not
