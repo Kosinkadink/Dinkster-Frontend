@@ -977,7 +977,7 @@ export function sceneVisualBounds(
 }
 
 /** Core's sparse world-anchored grid uses the same layer door as packs. */
-export function canvasGridLayer(tokens: DesignTokens): CanvasLayerContribution {
+export function canvasGridLayer(tokens: DesignTokens, paint: Readonly<{ spacing: number; minScreenSpacing: number; dotRadius: number }> = canvasPaintTokens.grid): CanvasLayerContribution {
   let pattern: CanvasPattern | null | undefined
   let patternSpacing = 0
   let patternPixels = 0
@@ -988,7 +988,6 @@ export function canvasGridLayer(tokens: DesignTokens): CanvasLayerContribution {
     order: -1000,
     draw: ({ context, viewport, colors }) => {
       const gridDot = colors?.gridDot ?? tokens.colors.gridDot
-      const paint = canvasPaintTokens.grid
       let spacing: number = paint.spacing
       while (spacing * viewport.scale < paint.minScreenSpacing) spacing *= 2
       const pixels = Math.max(1, Math.ceil(spacing * viewport.scale * (globalThis.devicePixelRatio ?? 1)))
@@ -1068,6 +1067,7 @@ export class CanvasRenderer {
   private graphTileTransform = ''
   private graphTileSurface: OffscreenCanvas | undefined
   private canvasLayers: readonly CanvasLayerContribution[] = []
+  private readonly frameGrid: CanvasLayerContribution
   private canvasLayerNodes: readonly CanvasLayerNode[] = []
   private canvasLayerError: (id: string, error: unknown) => void = () => {}
   private readonly failedCanvasLayers = new Set<string>()
@@ -1078,6 +1078,7 @@ export class CanvasRenderer {
     private readonly paintWidget: WidgetPainter = defaultWidgetPainter,
   ) {
     this.fixedDetailMinScale = tokens.detailMinScale
+    this.frameGrid = canvasGridLayer(tokens, canvasPaintTokens.frameGrid)
     this.loop = this.loop.bind(this)
     this.scheduleFrame()
   }
@@ -4082,6 +4083,15 @@ export class CanvasRenderer {
         ? tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
         : nodeColor === undefined ? t.colors.nodeBody : tintHex(t.colors.nodeBody, nodeColor, canvasPaintTokens.node.identityBodyTint)
     ctx.fill()
+    if (node.frame !== undefined) {
+      ctx.save()
+      ctx.clip()
+      ctx.translate(node.x, node.y + l.headerHeight)
+      this.frameGrid.draw({ context: ctx, colors: t.colors, nodes: [], viewport: {
+        x: 0, y: 0, width: l.width, height: l.height - l.headerHeight, scale,
+      } })
+      ctx.restore()
+    }
     // Header.
     ctx.beginPath()
     ctx.roundRect(node.x, node.y, l.width, l.headerHeight, [t.cornerRadius, t.cornerRadius, 0, 0])

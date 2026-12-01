@@ -3,6 +3,7 @@ import type { InputSpec, NodeSchema, WidgetRegistry } from '@dinkster/core'
 import {
   CanvasRenderer,
   canvasColorsForTheme,
+  canvasGridLayer,
   canvasPaintTokens,
   canvasTypePaintForTheme,
   createRegistryPainter,
@@ -142,25 +143,32 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
     canvas.style.height = `${nested ? 350 : 315}px`
     const renderer = new CanvasRenderer(canvas, tokens, createRegistryPainter(props.registry))
     renderer.setReducedMotion(true)
-    renderer.setGridVisible(false)
     renderer.setViewport({ x: 0, y: 0, scale: 0.9 })
     renderer.setScene(scene)
     const marks = [subgraphBadge(1), { id: 'gallery.close', glyph: 'Close', icon: 'panel-top-close' as const,
       placement: 'title' as const, color: tokens.colors.label }]
     renderer.setBadges(open ? { frame: marks, 'closed-comparison': [subgraphBadge(1)],
       ...(nested ? { 'nested-frame': marks } : {}) } : { pass: [subgraphBadge(1)] })
-    if (open) renderer.setCanvasLayers([{
+    const frameGrid = canvasGridLayer(tokens, canvasPaintTokens.frameGrid)
+    if (open) renderer.setCanvasLayers([canvasGridLayer(tokens), {
       id: 'gallery.subgraphSurface', position: 'background',
-      draw: ({ context: ctx }) => {
+      draw: ({ context: ctx, viewport }) => {
         const surface = (bounds: typeof frame, share: number) => {
+          ctx.save()
           ctx.beginPath()
           ctx.roundRect(bounds.x, bounds.y, bounds.width, bounds.height, tokens.cornerRadius)
+          ctx.clip()
           ctx.fillStyle = tokens.colors.canvasBackground
           ctx.fill()
           ctx.fillStyle = tokens.colors.nodeBody
           ctx.globalAlpha = share
           ctx.fill()
           ctx.globalAlpha = 1
+          ctx.translate(bounds.x, bounds.y + header.layout.headerHeight)
+          frameGrid.draw({ context: ctx, colors: tokens.colors, nodes: [], viewport: {
+            x: 0, y: 0, width: bounds.width, height: bounds.height - header.layout.headerHeight, scale: viewport.scale,
+          } })
+          ctx.restore()
         }
         surface(frame, 1 / 3)
         if (nested) surface(inner, 2 / 3)
