@@ -1068,6 +1068,49 @@ describe('type choice MatchType binding', () => {
     dynamic: { source: { selected } },
   })
 
+  it('preserves scalar or list outputs and defaults an unplugged image choice to one image', () => {
+    const parsed = parseDinksterSchema('ShapePass', {
+      schemaVersion: 2,
+      nodeType: 'ShapePass',
+      body: [
+        {
+          kind: 'typeChoice', id: 'source', required: true, typeVariable: 'T', default: 'one',
+          variants: [
+            { key: 'one', type: { kind: 'concrete', types: ['IMAGE'] } },
+            { key: 'many', type: { kind: 'list', element: { kind: 'concrete', types: ['IMAGE'] } } },
+          ],
+        },
+        { kind: 'output', id: 'out', type: { kind: 'variable', templateId: 'T' } },
+      ],
+    })
+    expect(parsed.diagnostics).toEqual([])
+    const listSink = schemaOf('ListSink', [input('in', { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } })])
+    const localResolve: SchemaResolver = (type) => type === 'ShapePass' ? parsed.schema : type === 'ListSink' ? listSink : resolve(type)
+    for (const selected of ['one', 'many'] as const) {
+      const source = selected === 'one' ? 'ImageSrc' : 'ListImageSrc'
+      const def = defOf({
+        nodes: { src: { type: source }, pass: { type: 'ShapePass', dynamic: { source: { selected } } },
+          scalar: { type: 'ImageSink' }, list: { type: 'ListSink' } },
+        links: {
+          incoming: { from: ['src', 'out'], to: ['pass', 'source'] },
+          scalar: { from: ['pass', 'out'], to: ['scalar', 'in'] },
+          list: { from: ['pass', 'out'], to: ['list', 'in'] },
+        },
+      })
+      const solved = solveGraphTypes(def, localResolve)
+      expect(solved.portTypeOf(n('pass'), 'output', 'out')).toEqual(selected === 'one'
+        ? { kind: 'concrete', name: 'IMAGE' }
+        : { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } })
+      expect(solved.linkVerdicts.get('incoming' as never)).toBe('ok')
+      expect(solved.linkVerdicts.get('scalar' as never)).toBe(selected === 'one' ? 'ok' : 'mismatch')
+      expect(solved.linkVerdicts.get('list' as never)).toBe(selected === 'many' ? 'ok' : 'mismatch')
+    }
+    for (const dynamic of [undefined, { source: { selected: 'many' } }]) {
+      const unplugged = solveGraphTypes(defOf({ nodes: { pass: { type: 'ShapePass', ...(dynamic === undefined ? {} : { dynamic }) } } }), localResolve)
+      expect(unplugged.portTypeOf(n('pass'), 'output', 'out')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+    }
+  })
+
   it.each([
     ['image', 'IMAGE'],
     ['mask', 'MASK'],
