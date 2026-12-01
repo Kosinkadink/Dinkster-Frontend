@@ -4164,6 +4164,18 @@ export class CanvasRenderer {
     ctx.stroke()
     ctx.globalAlpha = restingAlpha
     if (dash !== undefined) ctx.setLineDash([])
+    if (node.frame !== undefined && selected && contentDetail) {
+      const grip = canvasPaintTokens.frameResizeGrip
+      const right = node.x + l.width - grip.inset
+      const bottom = node.y + l.height - grip.inset
+      ctx.beginPath()
+      for (const length of [grip.length, grip.shortLength]) {
+        ctx.moveTo(right - length, bottom)
+        ctx.lineTo(right, bottom - length)
+      }
+      ctx.strokeStyle = t.colors.nodeSelectedEdge
+      ctx.stroke()
+    }
     if (running && !this.reducedMotion) this.drawRunningAccent(ctx, node.x, node.y, l.width, l.height)
     if (node.regionKind !== undefined) {
       const paint = canvasPaintTokens.region

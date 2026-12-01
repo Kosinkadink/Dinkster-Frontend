@@ -184,11 +184,14 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
           ctx.stroke()
           ctx.textBaseline = 'middle'
           if (selection) {
+            const grip = canvasPaintTokens.frameResizeGrip
+            const right = bounds.x + bounds.width - grip.inset
+            const bottom = bounds.y + bounds.height - grip.inset
             ctx.beginPath()
-            ctx.moveTo(bounds.x + bounds.width - 12, bounds.y + bounds.height - 4)
-            ctx.lineTo(bounds.x + bounds.width - 4, bounds.y + bounds.height - 12)
-            ctx.moveTo(bounds.x + bounds.width - 7, bounds.y + bounds.height - 4)
-            ctx.lineTo(bounds.x + bounds.width - 4, bounds.y + bounds.height - 7)
+            for (const length of [grip.length, grip.shortLength]) {
+              ctx.moveTo(right - length, bottom)
+              ctx.lineTo(right, bottom - length)
+            }
             ctx.stroke()
           }
         }
