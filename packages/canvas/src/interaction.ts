@@ -160,6 +160,16 @@ export function commandForScene(scene: Scene, invocation: CommandInvocation): Co
   }
   if (params.graphId !== scene.graphId) return invocation
   const sourceOf = (id: string) => scene.nodes.find((node) => node.id === id)?.source
+  if (command === 'link.connect' && object(params.from) && object(params.to) &&
+    typeof params.from.node === 'string' && typeof params.to.node === 'string') {
+    const from = sourceOf(params.from.node)
+    const to = sourceOf(params.to.node)
+    if (from !== undefined && to !== undefined && from.frameId === to.frameId) {
+      return { command, params: { ...params, graphId: from.graphId,
+        from: { ...params.from, node: from.nodeId }, to: { ...params.to, node: to.nodeId },
+      } }
+    }
+  }
   if (typeof params.nodeId === 'string') {
     const source = sourceOf(params.nodeId)
     if (source === undefined) return invocation

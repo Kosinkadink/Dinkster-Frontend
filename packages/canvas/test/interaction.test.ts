@@ -486,16 +486,17 @@ afterEach(() => vi.unstubAllGlobals())
 it('edits and moves shared inner nodes through their frame without moving the body when the frame moves', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
-      widget: { widgetType: 'INT', options: { min: 0, max: 100 }, default: 7 } }] }
+      widget: { widgetType: 'INT', options: { min: 0, max: 100 }, default: 7 } },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-edit', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 3, nets: {}, reroutes: {}, links: {}, nodes: {
       first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
     } },
     body: { id: 'body', name: 'Body', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
-      nodes: { inner: { id: 'inner', type: 'Amount', values: { amount: 7 } } } },
+      nodes: { inner: { id: 'inner', type: 'Amount', values: { amount: 7 } }, target: { id: 'target', type: 'Amount', values: {} } } },
   }, view: { graphs: {
     root: { nodes: { first: { position: { x: 200, y: 100 }, frame: { open: true } }, second: { position: { x: 900, y: 200 } } } },
-    body: { nodes: { inner: { position: { x: 45, y: 30 } } } },
+    body: { nodes: { inner: { position: { x: 45, y: 30 } }, target: { position: { x: 350, y: 100 } } } },
   } } }).document!
   const store = new DocumentStore(document, coreCommandRegistry())
   const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
@@ -507,6 +508,18 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   harness.fire('pointerup', child.x + child.layout.width - 12, child.y + row.y + row.height / 2)
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(8)
   expect(store.doc.graphs.root!.nodes.first!.values).toEqual({})
+  const target = harness.renderer.getScene().nodes.find((node) => node.source?.nodeId === 'target')!
+  const output = child.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === 'out')!
+  const input = target.layout.pins.find((pin) => pin.direction === 'in')!
+  harness.fire('pointerdown', child.x + child.layout.width, child.y + output.y)
+  harness.fire('pointermove', target.x, target.y + input.y)
+  harness.fire('pointerup', target.x, target.y + input.y)
+  expect(Object.values(store.doc.graphs.body!.links).map((link) => ({ from: link.from, to: link.to }))).toEqual([
+    { from: { node: 'inner', port: 'out' }, to: { node: 'target', port: 'amount' } },
+  ])
+  expect(store.doc.graphs.root!.links).toEqual({})
+  expect(store.undo()).toBe(true)
+  expect(store.doc.graphs.body!.links).toEqual({})
   harness.replaceScene(scene())
   harness.fire('pointerdown', child.x + 35, child.y + 10)
   harness.fire('pointermove', child.x + 66, child.y + 27)
