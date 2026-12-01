@@ -1,4 +1,5 @@
 export * from './badges.js'
+export { buttonIconNodes } from './button-icons.js'
 export * from './toolbox.js'
 export * from './icons.js'
 export * from './controller-chip.js'

@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, 
 import { activeLocale, formatDate } from '@dinkster/core'
 import { ProductErrorBanner, ProductLogRow } from '@dinkster/ui'
 import Copy from 'lucide-solid/icons/copy'
+import { ArrowDownToLine, CircleX } from 'lucide-solid'
 import type { AppLogEntry } from './app-state.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
@@ -132,7 +133,7 @@ export function ActivityLog(props: ActivityLogProps) {
             <Show when={filter !== 'all'}><span>{props.entries().filter((entry) => entry.severity === filter).length}</span></Show>
           </ProductButton>}</For>
         </div>
-        <Show when={props.onClear}><ProductButton variant="ghost" size="compact" class="log-clear" data-testid="logs-clear" onClick={props.onClear}>
+        <Show when={props.onClear}><ProductButton icon={CircleX} variant="ghost" size="compact" class="log-clear" data-testid="logs-clear" onClick={props.onClear}>
           {message('shell.action.clear')}
         </ProductButton></Show>
         <LogCopyButton list={() => list} />
@@ -169,7 +170,7 @@ export function ActivityLog(props: ActivityLogProps) {
         </Show>
       </div>
       <Show when={!followsTail() && entries().length > 0}>
-        <ProductButton variant="secondary" size="compact" class="execution-log-resume" data-testid="activity-log-resume" onClick={() => {
+        <ProductButton icon={ArrowDownToLine} variant="secondary" size="compact" class="execution-log-resume" data-testid="activity-log-resume" onClick={() => {
           setFollowsTail(true)
           followTail()
         }}>{message('executionLog.action.jumpLatest')}</ProductButton>

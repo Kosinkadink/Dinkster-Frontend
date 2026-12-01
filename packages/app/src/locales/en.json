@@ -2942,7 +2942,6 @@
   "setup.buildVersions": "Build versions",
   "setup.python": "Python",
   "setup.pytorch": "PyTorch",
-  "setup.cuda": "CUDA",
   "setup.notChosen": "Not chosen",
   "setup.useCpu": "Use CPU only",
   "setup.graphics.unnamedVendor": "{vendor} graphics card",

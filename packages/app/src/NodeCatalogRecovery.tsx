@@ -1,4 +1,6 @@
 import { createResource, createSignal, onCleanup, Show } from 'solid-js'
+import Package from 'lucide-solid/icons/package'
+import Wrench from 'lucide-solid/icons/wrench'
 import { ProductFieldError, ProductLoading, ProductRecoveryNotice } from '@dinkster/ui'
 import { ProjectRevisionConflictError } from '@dinkster/client'
 import type { AppState, Backend } from './app-state.js'
@@ -54,6 +56,7 @@ export function NodeCatalogRecovery(props: {
       <Show when={facts()}>{(value) => <ProductRecoveryNotice
         message={message(value().hasInstalledNodes ? 'catalog.noneEnabled' : 'catalog.noneInstalled')}
         {...(value().canWrite !== true ? {} : { action: {
+          icon: value().hasInstalledNodes ? Package : Wrench,
           label: message(value().hasInstalledNodes ? 'catalog.enableAll' : 'catalog.setup'),
           pending: busy(),
           onSelect: () => { if (value().hasInstalledNodes) void enable(); else props.app.nodeCatalogSetupRequested.set(true) },
