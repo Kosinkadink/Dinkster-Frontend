@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '../visual.js'
-import { executionDetails, unfoldNodeEditor, waitForWorkspaceReady } from './fixtures.js'
+import { unfoldNodeEditor, waitForWorkspaceReady } from './fixtures.js'
 
 const backend = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
 const nativeFrontend = process.env['DINKSTER_E2E_NATIVE_FRONTEND']
@@ -56,7 +56,6 @@ async function run(page: Page): Promise<{ clientId: string; jobId: string }> {
   const { clientId, jobId } = request.postDataJSON() as { clientId: string; jobId: string }
   const row = page.getByTestId('execution-row').first()
   await expect(row.locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
-  await expect((await executionDetails(row)).locator('.execution-id')).toHaveText(jobId)
   return { clientId, jobId }
 }
 
