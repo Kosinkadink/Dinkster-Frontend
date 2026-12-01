@@ -1,4 +1,6 @@
 import { Show, createMemo, createSignal, type JSX } from 'solid-js'
+import Save from 'lucide-solid/icons/save'
+import Undo2 from 'lucide-solid/icons/undo-2'
 import { ProductButton } from './controls.js'
 import { ProductErrorBanner } from './messages.js'
 import { useProductStrings } from './strings.js'
@@ -54,6 +56,7 @@ export function ProductForm<I extends ProductFormValues>(props: {
   }
   const undo = () => (
     <ProductButton
+      icon={Undo2}
       disabled={!dirty() || pending()}
       onClick={() => setValues(() => ({ ...baseline() }))}
     >
@@ -84,6 +87,7 @@ export function ProductForm<I extends ProductFormValues>(props: {
         <div class="dinkster-actions" data-layout={props.actions}>
           <Show when={props.actions === 'when-dirty'}>{undo()}</Show>
           <ProductButton
+            icon={Save}
             type="submit"
             fill="solid"
             disabled={!dirty()}
