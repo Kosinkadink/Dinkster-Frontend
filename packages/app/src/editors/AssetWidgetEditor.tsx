@@ -774,14 +774,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                     <span class="asset-section-eyebrow">Unresolved import</span>
                     <h3>Choose a local replacement</h3>
                   </div>
-                  <button
+                  <ProductButton size="compact"
                     type="button"
                     data-testid="asset-retry-match"
                     disabled={assetMatchPending() || assetUploading()}
                     onClick={() => { void retryAssetMatch() }}
                   >
                     <Icon icon={RotateCw} /> {assetMatchPending() ? 'Matching...' : 'Retry matching'}
-                  </button>
+                  </ProductButton>
                 </header>
                 <p>The imported reference is not available. Select an exact local asset below.</p>
                 <dl class="widget-modal-metadata">

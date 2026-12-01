@@ -674,7 +674,7 @@ export function CollectionPanel(props: {
         {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />, { sourceId, folder })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
-        <button
+        <ProductButton size="compact"
           type="button"
           class="collection-expand"
           data-testid="collection-expand"
@@ -687,7 +687,7 @@ export function CollectionPanel(props: {
           }}
         >
           {message(expandedIds().has(p.entry.id) ? 'collection.action.hideRuns' : 'collection.action.showRuns')}
-        </button>
+        </ProductButton>
       </Show>
       <Show when={props.entryContent === undefined && props.detailRail === undefined && p.entry.id === selectedId() && p.entry.description}>
         <p>{p.entry.description}</p>
@@ -914,7 +914,7 @@ export function CollectionPanel(props: {
             </ProductButton>
           )}
         </For>
-        <Show when={props.listOnly !== true && props.navigation === undefined}><button
+        <Show when={props.listOnly !== true && props.navigation === undefined}><ProductButton size="compact"
           class="collection-mode"
           data-testid="collection-mode"
           data-tooltip-label={message(mode() === 'list' ? 'collection.mode.grid' : 'collection.mode.list')}
@@ -924,7 +924,7 @@ export function CollectionPanel(props: {
           <Show when={mode() === 'list'} fallback={<Icon icon={List} />}>
             <Icon icon={Grid2X2} />
           </Show>
-        </button></Show>
+        </ProductButton></Show>
         {props.toolbarActions?.(sourceId())}
         </Show>
       </div>
