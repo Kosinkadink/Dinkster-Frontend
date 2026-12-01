@@ -279,7 +279,7 @@ export function ProductBoardResultBar(props: {
     onKeyDown={(event) => event.stopPropagation()}>
     <Show when={props.differences?.length}>
       <dl class="dinkster-board-take-values"><For each={props.differences}>{(field) => <div>
-        <dt>{field.name.toLowerCase()}</dt><dd title={field.value}>{field.value}</dd>
+        <dt>{field.name.toLowerCase()}</dt><dd data-tooltip-label={field.value} data-tooltip-visible-label>{field.value}</dd>
       </div>}</For></dl>
     </Show>
     <div class="dinkster-board-result-bar">
