@@ -131,6 +131,9 @@ test('administration waits for answers and retains controls while refreshing', a
   await expect(page.getByText('Alice', { exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('administration-empty.png') })
   expect(await input!.evaluate((node) => node === document.querySelector('input[type="search"]'))).toBe(true)
+  await search.fill('')
+  await expect(page.getByText('No matching accounts')).toBeVisible()
+  await expect(page.getByText('No accounts yet')).toHaveCount(0)
 
   await page.getByRole('link', { name: 'Invitations', exact: true }).click()
   await expect(page.getByText('No invitations yet')).toHaveCount(0)
@@ -179,7 +182,9 @@ test('administration only offers paging to existing account rows', async ({ page
       adminView({root:document.getElementById('root'), request:async path => {
         const query = new URL(path, location.origin).searchParams;
         const offset = Number(query.get('offset'));
-        return Array.from({length:window.count}, (_,i) => ({id:String(i),kind:'user',name:'Account '+i,email:null,admin:false,real_partner_access:false,daily_limit_mode:'default',daily_limit_usd:null})).slice(offset, offset+Number(query.get('limit')));
+        const rows = Array.from({length:window.count}, (_,i) => ({id:String(i),kind:'user',name:'Account '+i,email:null,admin:false,real_partner_access:false,daily_limit_mode:'default',daily_limit_usd:null})).slice(offset, offset+Number(query.get('limit')));
+        if (window.hold) return new Promise(resolve => window.release = () => resolve(rows));
+        return rows;
       }});
     </script></body></html>`,
   }))
@@ -193,7 +198,15 @@ test('administration only offers paging to existing account rows', async ({ page
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   await expect(next).toBeVisible()
   await expect(page.getByText('Account 50', { exact: true })).toHaveCount(0)
+  await page.evaluate(() => { (window as unknown as {hold:boolean}).hold = true })
   await next.click()
+  await expect(previous).toHaveCount(0)
+  await expect(page.getByText('Account 49', { exact: true })).toBeVisible()
+  await page.evaluate(() => {
+    const state = window as unknown as {hold:boolean;release():void}
+    state.hold = false
+    state.release()
+  })
   await expect(page.getByText('Account 50', { exact: true })).toBeVisible()
   await expect(previous).toBeVisible()
   await expect(next).toBeVisible()

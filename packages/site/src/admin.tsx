@@ -113,29 +113,39 @@ export function adminView(options: AdminOptions) {
   const [limits, setLimits] = createSignal<Limits>()
   const [changes, setChanges] = createSignal<Change[]>([])
   const [search, setSearch] = createSignal('')
+  const [answeredSearch, setAnsweredSearch] = createSignal('')
   const [offset, setOffset] = createSignal(0)
+  const [answeredOffset, setAnsweredOffset] = createSignal(0)
   const [hasNext, setHasNext] = createSignal(false)
   const [editing, setEditing] = createSignal<Account>()
   const [adding, setAdding] = createSignal(false)
   const [removing, setRemoving] = createSignal<Invitation>()
   const [pending, setPending] = createSignal(false)
-  const [page, setPage] =
-    createSignal<
-      ReturnType<typeof createPageLoad<{ data: unknown; current: Section }>>
-    >()
+  const [page, setPage] = createSignal<
+    ReturnType<
+      typeof createPageLoad<{
+        data: unknown
+        current: Section
+        search: string
+        offset: number
+      }>
+    >
+  >()
   let disposePage = () => {}
 
   async function read() {
     const current = section()
+    const submittedSearch = search()
+    const submittedOffset = offset()
     try {
       const query =
         current === 'accounts'
-          ? `?search=${encodeURIComponent(search())}&offset=${offset()}&limit=51`
+          ? `?search=${encodeURIComponent(submittedSearch)}&offset=${submittedOffset}&limit=51`
           : current === 'history'
-            ? `?offset=${offset()}&limit=51`
+            ? `?offset=${submittedOffset}&limit=51`
             : ''
       const data = await options.request(`/admin/api/${current}${query}`)
-      return { data, current }
+      return { data, current, search: submittedSearch, offset: submittedOffset }
     } catch (cause) {
       const accessDenied =
         cause instanceof Error &&
@@ -156,13 +166,20 @@ export function adminView(options: AdminOptions) {
     disposePage()
     const current = createRoot((dispose) => {
       disposePage = dispose
-      const current = createPageLoad<{ data: unknown; current: Section }>()
+      const current = createPageLoad<{
+        data: unknown
+        current: Section
+        search: string
+        offset: number
+      }>()
       createEffect(() => {
         const answer = current.value()
         if (!answer) return
         untrack(() => {
+          setAnsweredOffset(answer.offset)
           if (answer.current === 'accounts') {
             const rows = answer.data as Account[]
+            setAnsweredSearch(answer.search)
             setHasNext(rows.length > 50)
             setAccounts(rows.slice(0, 50))
           }
@@ -385,12 +402,12 @@ export function adminView(options: AdminOptions) {
   }
   function paging(count: number) {
     return (
-      <Show when={count > 0 && (offset() > 0 || hasNext())}>
+      <Show when={count > 0 && (answeredOffset() > 0 || hasNext())}>
         <div class="dinkster-actions">
-          <Show when={offset() > 0}>
+          <Show when={answeredOffset() > 0}>
             <ProductButton
               onClick={() => {
-                setOffset(offset() - 50)
+                setOffset(answeredOffset() - 50)
                 void load()
               }}
             >
@@ -400,7 +417,7 @@ export function adminView(options: AdminOptions) {
           <Show when={hasNext()}>
             <ProductButton
               onClick={() => {
-                setOffset(offset() + 50)
+                setOffset(answeredOffset() + 50)
                 void load()
               }}
             >
@@ -496,7 +513,7 @@ export function adminView(options: AdminOptions) {
                                 fallback={
                                   <ProductPanelMessage
                                     message={
-                                      search()
+                                      answeredSearch()
                                         ? 'No matching accounts'
                                         : 'No accounts yet'
                                     }
