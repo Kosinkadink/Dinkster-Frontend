@@ -1,5 +1,6 @@
 import {
   CanvasRenderer,
+  InteractionController,
   canvasColorsForTheme,
   canvasTypePaintForTheme,
   createRegistryPainter,
@@ -14,8 +15,21 @@ import {
   widgetRegistrationDoors,
 } from '@dinkster/widgets'
 import { rowStateExamples } from '../../../canvas/gallery/row-states.js'
+import { createSignal } from 'solid-js'
+import { render } from 'solid-js/web'
+import { CanvasRowField } from '../../src/canvas-field.js'
 
-export function mount() {
+export function mountTyping() {
+  const container = document.createElement('div')
+  document.body.replaceChildren(container)
+  const [value, setValue] = createSignal('1')
+  const dispose = render(() => <CanvasRowField look="flat-title" rowWidth={222}
+    label="A considerably longer field name" subgraphMark value={value()} initialValue="1"
+    onInput={setValue} inputLabel="Drag name" onStep={() => undefined} place="right" sideTop={0} />, container)
+  return { dispose }
+}
+
+export function mount(pointer = false) {
   const registry = createWidgetRegistry()
   registerCoreWidgets(widgetRegistrationDoors(registry))
   const tokens = {
@@ -154,6 +168,7 @@ export function mount() {
   dragCanvas.style.height = '400px'
   document.body.append(dragCanvas)
   let name = ''
+  const { readOnly: _readOnly, disabled: _disabled, inert: _inert, boundaryOwned: _boundaryOwned, ...editable } = original
   const renderer = new CanvasRenderer(dragCanvas, tokens, (args) => {
     const draw = args.ctx.fillText.bind(args.ctx)
     args.ctx.fillText = (text, x, y) => {
@@ -166,6 +181,10 @@ export function mount() {
     }
     painter(args)
     args.ctx.fillText = draw
+    if (args.row.label === 'A considerably longer field name') {
+      dragCanvas.dataset.name = name
+      dragCanvas.dataset.value = String(args.value)
+    }
   })
   renderer.setReducedMotion(true)
   renderer.setScene({
@@ -182,7 +201,7 @@ export function mount() {
               ...candidate.layout,
               width: 220 + original.inset * 2,
               rows: [
-                { ...original, label: 'A considerably longer field name' },
+                { ...editable, spec: { widgetType: 'INT', options: {} }, label: 'A considerably longer field name' },
               ],
             },
             node: {
@@ -192,9 +211,18 @@ export function mount() {
           },
     ),
   })
-  renderer.setViewport({ x: -node.x + 20, y: -node.y + 20, scale: 1 })
+  const scale = pointer ? 2 : 1
+  renderer.setViewport({ x: -node.x * scale + 20, y: -node.y * scale + 20, scale })
   renderer.renderNow()
   const idle = name
+  if (pointer) {
+    canvas.remove()
+    dragCanvas.style.width = '1000px'
+    new InteractionController(dragCanvas, renderer, {
+      dispatch: () => ({ ok: true }),
+    })
+    return { samples, idle, edits: [], point: { x: 20 + (original.inset + 150) * scale, y: 20 + (original.y + original.height / 2) * scale } }
+  }
   const edits = [1, 10, 100, 1000, 999, 1000, 1, 1].map((value, index) => {
     renderer.setRowDrag(
       index < 7

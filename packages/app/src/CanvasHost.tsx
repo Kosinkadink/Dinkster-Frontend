@@ -6490,6 +6490,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...(renderer.getLensCapabilities().widgetRowAffordance?.(hit.node, hit.row) === undefined ? {} : { right: false }),
           },
           storedAtOpen: stored ?? null,
+          ...(hit.row.subgraphMark === undefined ? {} : { subgraphMark: true }),
           ...(hit.row.optional === true ? { optional: true as const } : {}),
           ...(hit.row.recordSelection === undefined ? {} : { recordSelectionDepth: hit.row.recordSelection.depth }),
           handOff: (popover = true) => setRowHandedOff(popover ? untrack(editor) : undefined),

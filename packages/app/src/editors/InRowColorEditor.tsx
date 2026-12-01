@@ -324,6 +324,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         look={inRow.look}
         rowWidth={placement().rowWidth}
         label={ed.label}
+        subgraphMark={inRow.subgraphMark === true}
         mark={<CanvasColorSquare color={draft().live} />}
         value={text()}
         onInput={(value) => {

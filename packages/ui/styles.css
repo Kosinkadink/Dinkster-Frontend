@@ -1227,6 +1227,12 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-field-step { display: grid; place-items: center; flex: none; width: var(--dinkster-space-12); height: 100%; padding: 0; border: 0; background: transparent; color: var(--dinkster-text-secondary); cursor: pointer; }
 .dinkster-canvas-field-glyph { width: var(--dinkster-space-12); height: var(--dinkster-space-12); stroke-width: 3; }
 .dinkster-canvas-field-label { position: relative; flex: none; max-width: 50%; padding-left: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); overflow: hidden; color: var(--dinkster-text-secondary); white-space: nowrap; text-overflow: ellipsis; }
+.dinkster-canvas-field-row[data-fitted-name='true'] .dinkster-canvas-field-label { max-width: none; padding-right: calc(var(--dinkster-space-4) - var(--dinkster-border-width)); }
+.dinkster-canvas-field-row[data-fitted-name='true'] input, .dinkster-canvas-field-row[data-fitted-name='true'] textarea { box-sizing: border-box; min-width: 0; flex: none; }
+.dinkster-canvas-field-name-mark { display: flex; flex: none; align-items: center; padding-left: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); padding-right: var(--dinkster-space-4); color: var(--dinkster-accent-foreground); }
+.dinkster-canvas-field-name-mark > svg { width: calc(var(--dinkster-space-12) + var(--dinkster-space-4) / 2); height: calc(var(--dinkster-space-12) + var(--dinkster-space-4) / 2); }
+.dinkster-canvas-field-row .dinkster-canvas-field-name-mark + .dinkster-canvas-field-label { padding-left: 0; }
+.dinkster-canvas-field[data-look='flat-title'] .dinkster-canvas-field-row[data-steppers='true'] .dinkster-canvas-field-name-mark { padding-left: 0; }
 .dinkster-canvas-field-baseline { display: inline-block; visibility: hidden; width: 0; height: 0; padding: 0; border: 0; margin: 0; }
 .dinkster-canvas-field-row[data-steppers='false'] .dinkster-canvas-field-label { padding-left: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); }
 .dinkster-canvas-field-mark + .dinkster-canvas-field-input { margin-left: 0; min-width: 0; }

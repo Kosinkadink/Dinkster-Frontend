@@ -437,7 +437,9 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         look={inRow.look}
         rowWidth={placement().rowWidth}
         label={ed.label}
+        subgraphMark={inRow.subgraphMark === true}
         value={draft()}
+        initialValue={formatWidgetValue(unfixed ? automatic!().value : ed.initial, spec)}
         onInput={(value) => {
           setDraft(value)
           setInvalid(undefined)

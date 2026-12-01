@@ -35,8 +35,9 @@ test('Field names use the unused room before their drawn values', async ({ page 
   const bundle = await build({
     configFile: false,
     logLevel: 'error',
+    plugins: [solid()],
     build: { write: false, lib: {
-      entry: fileURLToPath(new URL('./fixtures/row-labels.ts', import.meta.url)),
+      entry: fileURLToPath(new URL('./fixtures/row-labels.tsx', import.meta.url)),
       name: 'rowLabelsFixture', formats: ['iife'],
     } },
   })
@@ -48,7 +49,7 @@ test('Field names use the unused room before their drawn values', async ({ page 
   await page.evaluate(() => document.fonts.ready)
   await page.addScriptTag({ content: script.code })
   const { samples, idle, edits } = await page.evaluate(() => (window as typeof window & {
-    rowLabelsFixture: typeof import('./fixtures/row-labels.js')
+    rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
   }).rowLabelsFixture.mount())
   const strength = samples.find((sample) => sample.width === 153 && sample.kind === 'Number' && sample.label === 'strength' && sample.value === 0.75)!
   expect(strength.draws.map((draw) => draw.text)).toContain('strength')
@@ -64,6 +65,20 @@ test('Field names use the unused room before their drawn values', async ({ page 
   expect(edits[6]).toBe(edits[3])
   expect(edits[7]).toBe(edits[0])
   expect(edits[3]!.length).toBeLessThan(edits[0]!.length)
+  await page.evaluate(() => (window as typeof window & {
+    rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
+  }).rowLabelsFixture.mountTyping())
+  const input = page.getByRole('textbox', { name: 'Drag name' })
+  const label = page.locator('.dinkster-canvas-field-label')
+  await expect(label).toHaveText(idle)
+  const typed: string[] = []
+  for (const value of ['10', '100', '1000', '999', '1000', '1']) {
+    await input.fill(value)
+    typed.push((await label.textContent())!)
+  }
+  expect(typed[5]).toBe(typed[2])
+  expect(typed[2]!.length).toBeLessThan(idle.length)
+  for (let index = 1; index < typed.length; index++) expect(typed[index]!.length).toBeLessThanOrEqual(typed[index - 1]!.length)
 })
 
 test('import wording follows phase changes without resizing the node', async ({ page }) => {

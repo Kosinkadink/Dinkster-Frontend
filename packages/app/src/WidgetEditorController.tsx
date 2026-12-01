@@ -167,6 +167,8 @@ export interface WidgetEditorState {
     readonly help?: string
     /** Deeper record choices edit the root selection and have no default of their own. */
     readonly recordSelectionDepth?: number
+    /** The mark shown before a promoted field's name on its node row. */
+    readonly subgraphMark?: boolean
     /** The raw stored value when the field opened (null when none was stored). */
     readonly storedAtOpen: Json
     readonly optional?: true

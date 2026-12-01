@@ -11,6 +11,8 @@ import {
   type JSX,
 } from 'solid-js'
 import { Dynamic, Portal } from 'solid-js/web'
+import { canvasPaintTokens, fitText, measureWidth, rowLabelFloor, SUBGRAPH_ICON } from '@dinkster/canvas'
+import { Icon as LucideBaseIcon, type IconNode } from 'lucide-solid'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
@@ -502,6 +504,8 @@ export function CanvasRowField(
   props: CanvasRowFrameProps & {
     label: string
     value: string
+    /** The formatted readout before opening, when the input holds different raw text. */
+    initialValue?: string
     onInput: (text: string) => void
     onKeyDown?: (event: KeyboardEvent) => void
     inputRef?: (element: HTMLInputElement) => void
@@ -517,13 +521,18 @@ export function CanvasRowField(
     fill?: number
     /** A mark about the value, such as a seed's mode icon, shown before it. */
     mark?: JSX.Element
+    /** Keep the canvas row's subgraph mark before its name while editing. */
+    subgraphMark?: boolean
   },
 ) {
   let fill: HTMLDivElement | undefined
+  let label!: HTMLSpanElement
+  let input!: HTMLInputElement | HTMLTextAreaElement
+  const [name, setName] = createSignal(props.label)
   const flat = () => props.look === 'flat-title'
   const control = untrack(() => props.textareaRef === undefined ? (
     <input
-      ref={props.inputRef}
+      ref={(element) => { input = element; props.inputRef?.(element) }}
       class="dinkster-canvas-field-input"
       type="text"
       value={props.value}
@@ -538,7 +547,7 @@ export function CanvasRowField(
     />
   ) : (
     <ProductTextArea
-      ref={(element) => props.textareaRef?.(element)}
+      ref={(element) => { input = element; props.textareaRef?.(element) }}
       density="canvas"
       rows={1}
       wrap="off"
@@ -550,6 +559,47 @@ export function CanvasRowField(
       onKeyDown={(event) => props.onKeyDown?.(event)}
     />
   ))
+  onMount(() => {
+    const ctx = document.createElement('canvas').getContext('2d')!
+    let narrowest = Infinity
+    let opening = true
+    let live = true
+    const fit = (): void => {
+      if (!live || props.wrapLabel) return
+      const row = label.parentElement!
+      row.dataset.fittedName = 'true'
+      const font = getComputedStyle(label)
+      ctx.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`
+      const namePadding = parseFloat(font.paddingLeft) + parseFloat(font.paddingRight)
+      const controlStyle = getComputedStyle(input)
+      const controlPadding = parseFloat(controlStyle.paddingLeft) + parseFloat(controlStyle.paddingRight)
+      const rowStyle = getComputedStyle(row)
+      const reserve = Array.from(row.children).reduce((width, child) => child === label || child === input
+        || getComputedStyle(child).position === 'absolute' ? width : width + (child as HTMLElement).offsetWidth, 0)
+        + parseFloat(rowStyle.paddingLeft) + parseFloat(rowStyle.paddingRight)
+      const gap = canvasPaintTokens.widget.labelValueGap
+      const separation = Math.max(0, gap - parseFloat(font.paddingRight) - parseFloat(controlStyle.paddingLeft))
+      const available = Math.max(0, row.clientWidth - reserve - namePadding - controlPadding - separation)
+      const floor = rowLabelFloor(ctx, props.label)
+      ctx.font = `${controlStyle.fontWeight} ${controlStyle.fontSize} ${controlStyle.fontFamily}`
+      const valueWidth = Math.min(measureWidth(ctx, (props.value || props.placeholder || '').split('\n')[0]!),
+        Math.max(0, available - floor))
+      const openingWidth = opening ? Math.min(measureWidth(ctx, props.initialValue ?? props.value),
+        Math.max(0, available - floor)) : 0
+      opening = false
+      narrowest = Math.min(narrowest, Math.max(0, available - Math.max(valueWidth, openingWidth)))
+      ctx.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`
+      const shown = fitText(ctx, props.label, narrowest)
+      setName(shown)
+      label.style.width = `${measureWidth(ctx, shown) + namePadding}px`
+      input.style.width = `${valueWidth + controlPadding}px`
+    }
+    createEffect(() => { void [props.value, props.placeholder, props.label, props.rowWidth, props.mark]; fit() })
+    const observer = new ResizeObserver(fit)
+    observer.observe(label.parentElement!)
+    void document.fonts.ready.then(fit)
+    onCleanup(() => { live = false; observer.disconnect() })
+  })
   // In the flat-title look the open field is its row's field grown by one
   // pixel on every side, so the fill spans the row's field inside that.
   createEffect(() => {
@@ -612,7 +662,12 @@ export function CanvasRowField(
           </button>
         )}
       </Show>
-      <span class="dinkster-canvas-field-label">{props.label}</span>
+      <Show when={props.subgraphMark}>
+        <span class="dinkster-canvas-field-name-mark" aria-hidden="true">
+          <LucideBaseIcon iconNode={SUBGRAPH_ICON as IconNode} />
+        </span>
+      </Show>
+      <span ref={label} class="dinkster-canvas-field-label">{props.wrapLabel ? props.label : name()}</span>
       <Show when={props.mark}>
         <span class="dinkster-canvas-field-mark">{props.mark}</span>
       </Show>
