@@ -2937,7 +2937,6 @@
   "setup.buildVersions": "构建版本信息",
   "setup.python": "Python",
   "setup.pytorch": "PyTorch",
-  "setup.cuda": "CUDA",
   "setup.notChosen": "未选择",
   "setup.useCpu": "仅使用 CPU",
   "setup.graphics.unnamedVendor": "{vendor} 显卡",

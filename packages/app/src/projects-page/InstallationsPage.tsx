@@ -1,5 +1,7 @@
 import { createEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
+import Square from 'lucide-solid/icons/square'
+import ExternalLink from 'lucide-solid/icons/external-link'
 import {
   createPageLoad,
   PageLoadError,
@@ -209,7 +211,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
     {(facts) => <ProductProjectFacts label={message('installations.facts')} columns={[
       [
         { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder && !openingFolder()}>
-          <ProductTextButton label={message('projects.facts.showInFolder')} onClick={() => { void openFolder() }} />
+          <ProductTextButton icon={ExternalLink} label={message('projects.facts.showInFolder')} onClick={() => { void openFolder() }} />
         </Show> },
         { label: message('installations.host'), value: facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer') },
         { label: message('setup.build'), value: facts.build?.label ?? message('installations.noSelectedBuild') },
@@ -419,6 +421,7 @@ export function InstallationsView(props: {
                       onSelect: () => setRemoving({ root, name: installation().name, running: canStop(installation()) }),
                     }]} />
                     <Show when={canStop(installation())}><ProductButton
+                      icon={Square}
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </Show>} />
                 <JobsReadFailure />

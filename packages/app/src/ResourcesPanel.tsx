@@ -1,5 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import MemoryStick from 'lucide-solid/icons/memory-stick'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import { RuntimeSettingsError } from '@dinkster/client'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
@@ -183,7 +185,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               <div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div>
               <For each={models(device).map((model) => model.key)}>{(key) => {
                 const model = () => models(device).find((entry) => entry.key === key)!
-                return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton intent="remove" fill="quiet" data-resource-release disabled={pending() || stale()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={() => {
+                return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton icon={MemoryStick} intent="remove" fill="quiet" data-resource-release disabled={pending() || stale()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={() => {
                   const selected = model()
                   void act(() => connection().unloadMemory(device, selected.consumer, selected.item.itemId))
                 }}>{message('resources.unload')}</ProductButton>}><span>{message('resources.inUse')}</span></Show></span></div>
@@ -195,7 +197,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         <Show when={status() && cards().length === 0}><ProductFacts label={message('resources.work')} items={[{ label: message('resources.running'), value: status()!.queue.running.length }, { label: message('resources.queued'), value: status()!.queue.queued }]} /></Show>
         <Show when={details() !== undefined}><div class="dinkster-resource-footer">
           <span class="dinkster-metadata">{loadedModels().every((item) => item.inUse !== undefined) ? message('resources.loadedAndInUse', { loaded: loadedModels().length, inUse: loadedModels().filter((item) => item.inUse === true).length }) : message('resources.loadedCount', { loaded: loadedModels().length })}</span>
-          <Show when={unload().length > 0}><ProductButton intent="remove" fill="quiet" data-resource-release disabled={stale() || pending()} onClick={() => void act(async () => { for (const device of unload()) await connection().unloadMemory(device) })}>{message('resources.unloadUnused')}</ProductButton></Show>
+          <Show when={unload().length > 0}><ProductButton icon={MemoryStick} intent="remove" fill="quiet" data-resource-release disabled={stale() || pending()} onClick={() => void act(async () => { for (const device of unload()) await connection().unloadMemory(device) })}>{message('resources.unloadUnused')}</ProductButton></Show>
         </div></Show>
         <div class="dinkster-resource-folds">
         <Show when={cards().length > 0}>
@@ -205,7 +207,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               return <div class="dinkster-stack">
                 <Show when={cards().length > 1}><strong>{graphicsCardName(row().measured?.gpuName ?? device)}</strong></Show>
                 <ProductFacts label={message('resources.cardDetails', { device })} items={[
-                  ...(row().peakUsedBytes === undefined || row().peakUsedBytes === null ? [] : [{ label: message('resources.peak'), value: <span class="dinkster-resource-peak"><ProductButton fill="quiet" disabled={stale() || pending()} onClick={() => void act(() => connection().resetMemoryPeak(device))}>{message('resources.reset')}</ProductButton>{formatByteSize(row().peakUsedBytes!)}</span> }]),
+                  ...(row().peakUsedBytes === undefined || row().peakUsedBytes === null ? [] : [{ label: message('resources.peak'), value: <span class="dinkster-resource-peak"><ProductButton icon={RotateCcw} fill="quiet" disabled={stale() || pending()} onClick={() => void act(() => connection().resetMemoryPeak(device))}>{message('resources.reset')}</ProductButton>{formatByteSize(row().peakUsedBytes!)}</span> }]),
                   ...(row().measured === null ? [] : [{ label: message('resources.freeOnCard'), value: formatByteSize(row().measured!.driverFreeBytes ?? row().measured!.freeBytes) }]),
                   ...(row().availableBytes === null ? [] : [{ label: message('resources.freeUnderLimit'), value: formatByteSize(row().availableBytes!) }]),
                   ...(row().measured?.torchReservedBytes === undefined ? [] : [{ label: message('resources.heldByBackend'), value: formatByteSize(row().measured!.torchReservedBytes!) }]),

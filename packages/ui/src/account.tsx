@@ -101,6 +101,7 @@ export function ProductCopyValue(props: {
         value={props.value}
         action={
           <ProductButton
+            icon={Copy}
             pending={pending()}
             onClick={async () => {
               if (pending()) return

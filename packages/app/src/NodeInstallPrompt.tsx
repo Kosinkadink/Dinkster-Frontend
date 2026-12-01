@@ -1,5 +1,9 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
 import { ProductCommandBlock } from '@dinkster/ui'
+import Check from 'lucide-solid/icons/check'
+import Eye from 'lucide-solid/icons/eye'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import X from 'lucide-solid/icons/x'
 import { PackInstallError, PackPreparationError, type PackInstallPlan, type PackPreparationProgress } from '@dinkster/client'
 import type { AppState } from './app-state.js'
 import type { CatalogNode } from './node-catalog.js'
@@ -162,7 +166,7 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
       <Show when={plan()} keyed>{(value) => <>
         <pre class="node-install-review">{value.review}</pre>
         <Show when={value.commands} fallback={
-          <ProductButton variant="primary" disabled={busy()} onClick={() => { void install() }}>{message('search.installConfirm')}</ProductButton>
+          <ProductButton icon={Check} variant="primary" disabled={busy()} onClick={() => { void install() }}>{message('search.installConfirm')}</ProductButton>
         }>{(commands) => <>
           <p>{message('search.installTerminalHint')}</p>
           <div class="dinkster-stack" data-testid="node-install-commands"><For each={commands()}>{(command) =>
@@ -170,11 +174,11 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
           }</For></div>
         </>}</Show>
       </>}</Show>
-      <Show when={!applied() && !uncertain() && !preparing()}><ProductButton disabled={busy()} onClick={() => { void review() }}>{message('search.installReview')}</ProductButton></Show>
-      <Show when={(uncertain() || plan()?.commands !== undefined) && !busy()}><ProductButton onClick={() => { void refresh() }}>{message('search.installRefresh')}</ProductButton></Show>
+      <Show when={!applied() && !uncertain() && !preparing()}><ProductButton icon={Eye} disabled={busy()} onClick={() => { void review() }}>{message('search.installReview')}</ProductButton></Show>
+      <Show when={(uncertain() || plan()?.commands !== undefined) && !busy()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('search.installRefresh')}</ProductButton></Show>
       <p role="status">{preparing() ? <PackPreparationStatus progress={progress()} /> : busy() ? message('search.installWorking') : status()}</p>
       <Show when={busy() && uncertain()}><p>{message('search.installCancelWarning')}</p></Show>
-      <ProductButton onClick={close}>{message(busy() ? 'search.installCancelWaiting' : 'search.close')}</ProductButton>
+      <ProductButton icon={X} labels={[message('search.installCancelWaiting'), message('search.close')]} onClick={close}>{message(busy() ? 'search.installCancelWaiting' : 'search.close')}</ProductButton>
     </div>
   </ModalSurface>
 }
