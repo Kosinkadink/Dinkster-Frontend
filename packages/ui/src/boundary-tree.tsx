@@ -1,12 +1,10 @@
 import { For, Match, Show, Switch, mergeProps, type JSX } from 'solid-js'
-import {
-  ChevronDown,
-  ChevronRight,
-  MousePointer2,
-  Eye,
-  GripVertical,
-  TriangleAlert,
-} from 'lucide-solid'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import MousePointer2 from 'lucide-solid/icons/mouse-pointer-2'
+import Eye from 'lucide-solid/icons/eye'
+import GripVertical from 'lucide-solid/icons/grip-vertical'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { ProductIcon } from './controls.js'
 
 /** One field, output or button of a subgraph node. */

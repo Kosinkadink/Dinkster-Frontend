@@ -11,7 +11,11 @@ import {
   useContext,
   type JSX,
 } from 'solid-js'
-import { CircleAlert, Clock, LoaderCircle, X, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
+import Clock from 'lucide-solid/icons/clock'
+import LoaderCircle from 'lucide-solid/icons/loader-circle'
+import X from 'lucide-solid/icons/x'
 import { Dynamic } from 'solid-js/web'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { useProductStrings } from './strings.js'

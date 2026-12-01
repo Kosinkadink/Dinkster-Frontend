@@ -26,11 +26,9 @@ import { batch, createEffect, createSignal as createSolidSignal, createUniqueId,
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
 import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
-// Barrel import, NOT lucide-solid/icons/* deep imports: this module is
-// transitively imported by unit-tested code (WidgetEditor), and the deep
-// icon paths resolve to lucide's client-compiled ESM under vitest's node
-// resolution, which crashes on solid-js/web server stubs at module scope.
-import { Grid2X2, List, X } from 'lucide-solid'
+import Grid2X2 from 'lucide-solid/icons/grid-2x2'
+import List from 'lucide-solid/icons/list'
+import X from 'lucide-solid/icons/x'
 import { initialsOf, readCollectionViewMode, safeLocalStorage, writeCollectionViewMode, type CollectionViewMode } from './collections.js'
 import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'

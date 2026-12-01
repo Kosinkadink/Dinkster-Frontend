@@ -1,6 +1,7 @@
 import { BOARD_MAX_NAME, boardMediaKindOf, emptyBoard, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef } from '@dinkster/core'
 import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner } from '@dinkster/ui'
-import { Images, Workflow } from 'lucide-solid'
+import Images from 'lucide-solid/icons/images'
+import Workflow from 'lucide-solid/icons/workflow'
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Accessor } from 'solid-js'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
