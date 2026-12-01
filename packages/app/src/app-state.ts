@@ -5615,6 +5615,8 @@ export class AppState {
       readonly discover?: (url: string) => Promise<BackendDiscovery>
       /** Connect + fetch schemas after add (default true); unit tests pass false. */
       readonly start?: boolean
+      /** Saved-row retries may adopt an entry added by cross-window storage sync. */
+      readonly reuseExisting?: boolean
       readonly onFailure?: (diagnostic: Diagnostic) => void
       readonly problemOwner?: ProblemOwner
     },
@@ -5640,11 +5642,15 @@ export class AppState {
     }
     if (found.kind === 'dinkster') {
       const duplicate = this.backends.get().find((backend) => canonicalBackendUrl(backend.baseUrl) === trimmed)
-      if (duplicate) {
+      if (duplicate && !options?.reuseExisting) {
         return reject(diag('error', 'schema', 'backend.duplicate', `backend '${trimmed}' is already in the list`, { data: { name: duplicate.label } }))
       }
       this.clearBackendConnectionProblems(trimmed)
       if (options?.problemOwner !== undefined) this.clearProblems(options.problemOwner)
+      if (duplicate) {
+        if ((options?.start ?? true) && duplicate.connection.status.get() === 'disconnected') void this.startBackend(duplicate)
+        return duplicate
+      }
       return this.addBackend(
         trimmed,
         options?.label,
