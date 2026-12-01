@@ -359,6 +359,8 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     await route.fulfill({ json: { templates: [] } })
   } else if (path.endsWith('/api/sessions')) {
     await route.fulfill({ json: { sessions: [] } })
+  } else if (path.endsWith('/api/library')) {
+    await route.fulfill({ json: { records: [] } })
   } else if (path.endsWith('/api/history') || path.endsWith('/api/history/runs')) {
     await route.fulfill({ json: { records: [] } })
   } else if (path.endsWith('/api/projects/default')) {
