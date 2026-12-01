@@ -97,7 +97,7 @@ function BackendRow(props: {
   }
   const connect = async () => {
     if (props.backend) await props.app.startBackend(props.backend)
-    else if (!await props.app.addBackendByUrl(props.url, { label: props.name, onFailure: setConnectionFailure })) setConnectFailed(true)
+    else if (!await props.app.addBackendByUrl(props.url, { label: props.name, reuseExisting: true, onFailure: setConnectionFailure })) setConnectFailed(true)
   }
   const remove = async () => {
     const backend = props.backend
