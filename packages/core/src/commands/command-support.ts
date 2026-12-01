@@ -80,7 +80,7 @@ export function newBoundaryDisplayName(
   const kind = side === 'inputs' || binding.kind === 'widgetTap' ? 'input' : 'output'
   const port = binding.kind === 'widgetTap' ? binding.tap : binding.port
   const item = items.find((item) => item.kind === kind && item.spec.id === port)
-  return item?.kind === 'input' || item?.kind === 'output' ? item.spec.displayName ?? item.spec.id : undefined
+  return item?.kind === 'input' || item?.kind === 'output' ? item.ownLabel ?? item.spec.displayName ?? item.spec.id : undefined
 }
 
 export function ensureCommandViewGraph(tx: TransactionBuilder, graphId: string): void {
