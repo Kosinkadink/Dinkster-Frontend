@@ -67,6 +67,7 @@ import {
   withBoundaryItems,
   type IntegerWidgetValue,
   typesCompatible,
+  rerouteInputTargets,
   rerouteOutputSource,
   type CommandInvocation,
   type BoundaryItem,
@@ -265,10 +266,11 @@ export function commandForScene(
     : [{ from: fromEndpoint, to: params.to, movingLink }]
   if ((command === 'link.connect' || movingLink !== undefined || sourceLinks !== undefined) &&
     connections.every((connection) => object(connection.from) && object(connection.to) &&
-      (typeof connection.from.node === 'string' || typeof connection.from.reroute === 'string') && typeof connection.to.node === 'string')) {
+      (typeof connection.from.node === 'string' || typeof connection.from.reroute === 'string') &&
+      (typeof connection.to.node === 'string' || typeof connection.to.reroute === 'string'))) {
     if (document !== undefined && connections.some((connection) =>
       endpointSource(connection.from as JsonObject) !== undefined ||
-      sourceOf((connection.to as JsonObject).node as string) !== undefined)) {
+      endpointSource(connection.to as JsonObject) !== undefined)) {
       const ancestors = (frameId: string | undefined): string[] => {
         const ids: string[] = []
         while (frameId !== undefined) {
@@ -306,10 +308,12 @@ export function commandForScene(
       const disconnectInput = (graphId: string, end: JsonObject): void => {
         const graph = document.graphs[graphId]!
         for (const link of Object.values(graph.links)) {
-          if ('node' in link.to && link.to.node === end.node && 'port' in link.to && link.to.port === end.port)
+          if (typeof end.viaReroute === 'string'
+            ? 'reroute' in link.to && link.to.reroute === end.viaReroute
+            : 'node' in link.to && link.to.node === end.node && 'port' in link.to && link.to.port === end.port)
             disconnect(graphId, link.id)
         }
-        if (Object.values(graph.nets).some((net) => net.sinks.some((sink) => sink.node === end.node && sink.port === end.port)))
+        if (end.viaReroute === undefined && Object.values(graph.nets).some((net) => net.sinks.some((sink) => sink.node === end.node && sink.port === end.port)))
           invocations.push({ command: 'net.disconnectInput', params: { graphId, to: end } })
       }
       const expose = (endpoint: JsonObject, frames: string[],
@@ -322,7 +326,8 @@ export function commandForScene(
           const graph = document.graphs[graphId]!
           if (typeof end.reroute === 'string') {
             const viaReroute = end.reroute
-            const source = rerouteOutputSource(graph, viaReroute)
+            const source = side === 'outputs' ? rerouteOutputSource(graph, viaReroute)
+              : rerouteInputTargets(graph, viaReroute)?.[0]
             if (source === undefined) return undefined
             end = { ...source, viaReroute }
           }
@@ -372,9 +377,9 @@ export function commandForScene(
       }
       for (const connection of connections) {
         const fromEndpoint = connection.from as JsonObject
-        const toEndpoint = connection.to as JsonObject & { node: string }
+        const toEndpoint = connection.to as JsonObject
         const from = endpointSource(fromEndpoint)
-        const to = sourceOf(toEndpoint.node)
+        const to = endpointSource(toEndpoint)
         const fromFrames = ancestors(from?.frameId)
         const toFrames = ancestors(to?.frameId)
         const common = fromFrames.find((id) => toFrames.includes(id))
@@ -4605,6 +4610,18 @@ export class InteractionController {
       hit.kind === 'boundary-pin' && hit.regionIndex !== true && g.dropTargets.has(boundaryTargetKey(hit.bnode.side, hit.item))
     if (requireLegalTarget && dropEnd === undefined && !boundaryLegal) return false
     const graphId = scene.graphId
+    const crossesFrame = (pinLegal || rerouteLegal) &&
+      scene.reroutes.find((dot) => dot.id === g.fromReroute)?.source?.frameId !==
+        (pinLegal ? hit.node.source?.frameId : rerouteLegal ? hit.reroute.source?.frameId : undefined)
+    if (g.moved && g.fromReroute !== undefined && crossesFrame &&
+        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined) {
+      this.host.onLinkDropRefused?.('wire.rerouteUnfed', {
+        x: w.x, y: w.y,
+        nodeTop: pinLegal ? hit.node.y : w.y,
+        nodeBottom: pinLegal ? hit.node.y + hit.node.layout.height : w.y,
+      })
+      return
+    }
     if (g.moved && g.fromReroute !== undefined && hit.kind === 'boundary-pin' && hit.bnode.side === 'outputs' &&
         this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined) {
       this.host.onLinkDropRefused?.('wire.rerouteUnfed', {

@@ -930,6 +930,67 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(routed.doc.graphs.body).toEqual(routedBefore.graphs.body)
   expect(routed.doc.graphs.root!.links).toEqual({})
   routedHarness.controller.dispose()
+  const inwardRoute = new DocumentStore(loadDocument({ ...routedBefore, graphs: { ...routedBefore.graphs,
+    leaf: { ...routedBefore.graphs.leaf!, nodes: { ...routedBefore.graphs.leaf!.nodes,
+      target: { id: 'target', type: 'Amount', values: {} } },
+      links: { ...routedBefore.graphs.leaf!.links,
+        consume: { id: 'consume', from: { reroute: 'last' }, to: { node: 'target', port: 'amount' } },
+      } },
+  } }).document!, coreCommandRegistry())
+  const inwardBefore = inwardRoute.doc
+  const inwardScene = () => buildScene({ document: inwardRoute.doc, graphId: 'root',
+    resolve: documentResolver(inwardRoute.doc, () => schema), tokens: defaultTokens,
+    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const inwardHarness = interactionHarness(inwardScene(), {
+    dispatch: (invocation) => inwardRoute.dispatch(commandForScene(inwardScene(), invocation, inwardRoute.doc)),
+  })
+  const entering = inwardScene().nodes.find((node) => node.id === 'source')!
+  const enteringPin = entering.layout.pins.find((pin) => pin.direction === 'out')!
+  const firstBend = inwardScene().reroutes.find((dot) => dot.source?.id === 'first')!
+  inwardHarness.fire('pointerdown', entering.x + entering.layout.width, entering.y + enteringPin.y)
+  inwardHarness.fire('pointermove', firstBend.x, firstBend.y)
+  inwardHarness.fire('pointerup', firstBend.x, firstBend.y)
+  expect(boundaryItems(inwardRoute.doc.graphs.leaf!.boundary, 'inputs').map((item) => item.binds)).toEqual([
+    { kind: 'port', node: 'target', port: 'amount', viaReroute: 'first' },
+  ])
+  expect(Object.values(inwardRoute.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+    { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'amount' } },
+  ])
+  expect(inwardRoute.doc.graphs.leaf!.links).toEqual({
+    bend: inwardBefore.graphs.leaf!.links.bend, consume: inwardBefore.graphs.leaf!.links.consume,
+  })
+  expect(deriveBoundarySchema(inwardRoute.doc.graphs.leaf!, () => schema).diagnostics).toEqual([])
+  expect(inwardScene().links.some((link) => link.boundary && link.to.kind === 'reroute' && link.to.reroute === firstBend.id)).toBe(true)
+  expect(loadDocument(JSON.parse(JSON.stringify(inwardRoute.doc))).document).toEqual(inwardRoute.doc)
+  expect(inwardRoute.undo()).toBe(true)
+  expect(inwardRoute.doc.graphs.leaf).toEqual(inwardBefore.graphs.leaf)
+  expect(inwardRoute.doc.graphs.body).toEqual(inwardBefore.graphs.body)
+  expect(inwardRoute.doc.graphs.root!.links).toEqual({})
+  inwardHarness.controller.dispose()
+  const unfedRoute = new DocumentStore({ ...inwardBefore, graphs: { ...inwardBefore.graphs,
+    leaf: { ...inwardBefore.graphs.leaf!, links: {
+      bend: inwardBefore.graphs.leaf!.links.bend!, consume: inwardBefore.graphs.leaf!.links.consume!,
+    } },
+  } }, coreCommandRegistry())
+  const unfedBefore = unfedRoute.doc
+  const unfedScene = buildScene({ document: unfedBefore, graphId: 'root',
+    resolve: documentResolver(unfedBefore, () => schema), tokens: defaultTokens,
+    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const refusals: string[] = []
+  const unfedHarness = interactionHarness(unfedScene, {
+    dispatch: (invocation) => unfedRoute.dispatch(commandForScene(unfedScene, invocation, unfedRoute.doc)),
+    onLinkDropRefused: (code) => refusals.push(code),
+  })
+  const unfedBend = unfedScene.reroutes.find((dot) => dot.source?.id === 'first')!
+  const outsideTarget = unfedScene.nodes.find((node) => node.id === 'sink')!
+  const outsideInput = outsideTarget.layout.pins.find((pin) => pin.direction === 'in')!
+  unfedHarness.fire('pointerdown', unfedBend.x, unfedBend.y, { altKey: true })
+  unfedHarness.fire('pointermove', outsideTarget.x, outsideTarget.y + outsideInput.y)
+  unfedHarness.fire('pointerup', outsideTarget.x, outsideTarget.y + outsideInput.y)
+  expect(refusals).toEqual(['wire.rerouteUnfed'])
+  expect(unfedRoute.doc).toBe(unfedBefore)
+  expect(unfedRoute.canUndo).toBe(false)
+  unfedHarness.controller.dispose()
   const tapped = new DocumentStore(loadDocument({ ...routedBefore, graphs: { ...routedBefore.graphs,
     leaf: { ...routedBefore.graphs.leaf!, nodes: { ...routedBefore.graphs.leaf!.nodes,
       field: { id: 'field', type: 'Amount', values: { amount: 7 } } },
