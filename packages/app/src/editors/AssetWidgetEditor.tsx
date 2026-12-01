@@ -82,8 +82,6 @@ interface AssetPickerVocabulary {
   readonly titlePlural: string
 }
 
-const withArticle = (noun: string): string => (/^[aeiou]/i.test(noun) ? `an ${noun}` : `a ${noun}`)
-
 const assetPickerNoun = (kind: string | undefined): string =>
   kind?.startsWith('model/') === true ? 'model'
     : kind === 'data/latent' ? 'latent'
@@ -343,8 +341,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       replaceAssetPreview({ kind, src: url, name: ref.name,
         ...(kind === 'model3d' ? { mime: ref.mediaType } : {}),
       }, url)
-    } catch (error) {
-      if (live && request === assetPreviewRequest) setAssetError(failureMessage(error))
+    } catch {
+      if (live && request === assetPreviewRequest) {
+        clearAssetPreview()
+        setAssetPreviewFailed(true)
+      }
     }
   }
   onCleanup(() => {
@@ -380,13 +381,13 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         const allFailed = sourceErrors.size === scoped.length ||
           (folders.length > 0 && folders.every((source) => sourceErrors.has(source)) && result.models.length === 0)
         setLogicalModelsError(allFailed || result.diagnostics.length > 0
-          ? message('panel.modelsLoadFailed')
+          ? message('assets.picker.loadFailed')
           : message('assets.models.partialFailure', { folders: scoped.filter((source) => sourceErrors.has(source)).map((source) => source.label).join(', ') }))
       }
     } catch {
       if (live && load === logicalModelLoad) {
         setLogicalModels([])
-        setLogicalModelsError(message('panel.modelsLoadFailed'))
+        setLogicalModelsError(message('assets.picker.loadFailed'))
       }
     } finally {
       if (live && load === logicalModelLoad) setLogicalModelsLoading(false)
@@ -409,7 +410,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     } catch (reason) {
       if (live && props.backend() === backend && props.current()) {
         setAssetSources(local)
-        setMountDiscoveryError(pageLoadFailure(reason, 'Could not load folders'))
+        setMountDiscoveryError(pageLoadFailure(reason, message('assets.picker.loadFailed')))
         void loadLogicalModels(local)
       }
     } finally {
@@ -862,11 +863,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <SearchState kind="loading" title={`Loading ${assetVocabulary().singular} sources`} detail="Discovering readable mounts on this backend." />
               </Show>
               <Show when={!mountDiscoveryError() && assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty'}>
-                <SearchState
-                  kind="empty"
-                  title={`No browsable ${assetVocabulary().singular} sources`}
-                  detail={usesLogicalModelSource() ? 'No mounted models are available.' : `You can still upload ${withArticle(assetVocabulary().singular)} below.`}
-                />
+                <ProductEmptyState title={message(usesLogicalModelSource() ? 'assets.picker.noModelFolders' : 'assets.picker.noFolders')} />
               </Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'ready'}>
                 <Show when={!usesLogicalModelSource() || logicalModels() !== undefined} fallback={
@@ -876,6 +873,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 }>
                   <Show when={usesLogicalModelSource()} fallback={<CollectionPanel
                     variant="select"
+                    errorMessage={message('assets.picker.loadFailed')}
                     sources={assetPanelSources()}
                     pageSize={60}
                     pagination="scroll"
@@ -926,7 +924,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                         void loadLogicalModels(assetSources() ?? [])
                       }} />
                     <div id={modelResultsId}>
-                    <Show when={logicalModelsError()}>{(failure) => <ProductPanelMessage tone="error" message={failure()} action={
+                    <Show when={!mountDiscoveryError() ? logicalModelsError() : undefined}>{(failure) => <ProductPanelMessage tone="error" message={failure()} action={
                       <ProductTextButton label={message('common.tryAgain')} disabled={logicalModelsLoading()} onClick={() => { void loadLogicalModels(assetSources() ?? []) }} />
                     } />}</Show>
                     <ProductModelList label={message('assets.models.title')} models={modelRows()} selected={selectedModelKeys()} inlineDetails={false}
@@ -936,7 +934,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                         if (detail?.variant.localRef !== undefined) pickLogicalModelRef(detail.variant.localRef, detail)
                       }} />
                     <Show when={modelRows().length === 0 && !logicalModelsLoading() && !logicalModelsError() && !mountDiscoveryError()}>
-                      <ProductEmptyState title={message(modelQuery().trim() ? 'library.models.noMatch' : 'assets.models.empty')} />
+                      <ProductEmptyState title={message(modelQuery().trim() ? 'library.models.noMatch' : 'assets.picker.noModelFolders')} />
                     </Show>
                     </div>
                   </Show>
@@ -970,6 +968,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 />}</Show>
               </header>
               <div class="asset-selection-content">
+              <Show when={assetPreviewFailed() && !assetPreview()}>
+                <ProductPanelMessage tone="error" message={message('assets.picker.previewFailed')} />
+              </Show>
               <Show when={assetPreview()}>
                 {(preview) => (
                   <Show when={preview().kind !== 'model3d'} fallback={
