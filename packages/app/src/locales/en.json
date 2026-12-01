@@ -2836,6 +2836,7 @@
   "installations.sandbox.unavailableComputer": "Not available on this computer",
   "installations.sandbox.makeAvailable": "How to make it available",
   "installations.sandbox.cause.apparmor": "Ubuntu blocks what the sandbox needs.",
+  "installations.sandbox.runCommands": "Run these in a terminal, then press Check again.",
   "installations.sandbox.cause.namespaces": "This computer blocks the full protection the sandbox needs.",
   "installations.sandbox.cause.bubblewrap": "The sandbox needs bubblewrap, which is not installed.",
   "installations.sandbox.cause.protection": "This computer's sandbox tools do not support the protection Dinkster needs.",

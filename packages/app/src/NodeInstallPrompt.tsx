@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, Show } from 'solid-js'
+import { createSignal, For, onCleanup, Show } from 'solid-js'
+import { ProductCommandBlock } from '@dinkster/ui'
 import { PackInstallError, PackPreparationError, type PackInstallPlan, type PackPreparationProgress } from '@dinkster/client'
 import type { AppState } from './app-state.js'
 import type { CatalogNode } from './node-catalog.js'
@@ -14,7 +15,6 @@ import { activeProjectId } from './projects.js'
 export function NodeInstallPrompt(props: { readonly app: AppState; readonly request: CatalogNode & { readonly backendId: string } }) {
   const message = useAppMessage()
   const [plan, setPlan] = createSignal<PackInstallPlan>()
-  const [commandsCopied, setCommandsCopied] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
   const [preparing, setPreparing] = createSignal(false)
@@ -55,7 +55,6 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     if (busy() || applied() || uncertain()) return
     controller = new AbortController()
     clearTimeout(expiryTimer)
-    setCommandsCopied(false)
     setBusy(true); setPlan(undefined); setStatus(''); setProgress(undefined); setPreparing(true)
     try {
       const target = backend()
@@ -112,25 +111,27 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
     }
     finally { if (!disposed) setBusy(false) }
   }
-  const copyCommands = async (reviewed: PackInstallPlan) => {
-    if (reviewed.commands === undefined || plan() !== reviewed) return
-    if (Date.now() >= expiresAt) { expire(); return }
-    setCommandsCopied(false); setStatus('')
+  const copyCommand = async (reviewed: PackInstallPlan, command: string) => {
+    if (plan() !== reviewed) throw new Error(message('search.installExpired'))
+    if (Date.now() >= expiresAt) { expire(); throw new Error(message('search.installExpired')) }
+    setStatus('')
     try {
       backend()
-      let copied = true
-      try { await navigator.clipboard.writeText(reviewed.commands.join('\n')) }
-      catch { copied = false }
-      backend()
-      if (!disposed && plan() === reviewed) {
-        if (copied) setCommandsCopied(true)
-        else setStatus(message('search.installCopyFailed'))
-      }
     } catch (error) {
       if (!disposed && plan() === reviewed) {
         setPlan(undefined); clearTimeout(expiryTimer)
         failure(error)
       }
+      throw error
+    }
+    await navigator.clipboard.writeText(command)
+    try { backend() }
+    catch (error) {
+      if (!disposed && plan() === reviewed) {
+        setPlan(undefined); clearTimeout(expiryTimer)
+        failure(error)
+      }
+      throw error
     }
   }
   const refresh = async () => {
@@ -164,8 +165,9 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
           <ProductButton variant="primary" disabled={busy()} onClick={() => { void install() }}>{message('search.installConfirm')}</ProductButton>
         }>{(commands) => <>
           <p>{message('search.installTerminalHint')}</p>
-          <pre class="node-install-review" data-testid="node-install-commands">{commands().join('\n')}</pre>
-          <ProductButton disabled={busy()} onClick={() => { void copyCommands(value) }}>{message(commandsCopied() ? 'search.installCopied' : 'search.installCopyCommands')}</ProductButton>
+          <div class="dinkster-stack" data-testid="node-install-commands"><For each={commands()}>{(command) =>
+            <ProductCommandBlock value={command} disabled={busy()} copy={(text) => copyCommand(value, text)} />
+          }</For></div>
         </>}</Show>
       </>}</Show>
       <Show when={!applied() && !uncertain() && !preparing()}><ProductButton disabled={busy()} onClick={() => { void review() }}>{message('search.installReview')}</ProductButton></Show>

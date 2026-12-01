@@ -7,6 +7,7 @@ import {
 import { requestFailure, requestFetch } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
+import { SandboxRemediation, sandboxRemediationCommands } from '../SandboxRemediation.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -123,6 +124,11 @@ export function InstallationSandbox(props: {
               : detail.startsWith('Install an engine before') ? 'engineMissing'
               : detail.startsWith('The selected engine could not report') ? 'engineReport'
               : status.platform === 'macos' ? 'macos' : 'failed'
+            const commands = sandboxRemediationCommands(detail)
+            const help = () => <>
+              <Show when={optionalUnavailable || commands.length}><p class="dinkster-description">{message(`installations.sandbox.cause.${cause}`)}<Show when={commands.length}> {message('installations.sandbox.runCommands')}</Show></p></Show>
+              <SandboxRemediation detail={detail} />
+            </>
             return <div class="dinkster-stack">
             <div class={optionalUnavailable ? 'dinkster-project-section-header' : 'dinkster-actions'}>
               <Show when={switchAvailable && !changing() && !readiness.pending() && !readiness.error()}>
@@ -143,8 +149,7 @@ export function InstallationSandbox(props: {
             <Show when={optionalUnavailable}>
               <ProductDisclosure title={message('installations.sandbox.makeAvailable')}>
                 <div class="dinkster-stack">
-                  <p class="dinkster-description">{message(`installations.sandbox.cause.${cause}`)}</p>
-                  <Show when={detail}><p class="dinkster-description">{detail}</p></Show>
+                  {help()}
                   <Show when={!changing() && !readiness.pending()}><div class="dinkster-actions"><ProductButton onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></div></Show>
                 </div>
               </ProductDisclosure>
@@ -152,7 +157,7 @@ export function InstallationSandbox(props: {
             <Show when={!status.available && !windows && status.sandboxPacks}>
               <ProductNotice tone="warning">{message(`installations.sandbox.cause.${cause}`)}</ProductNotice>
               <Show when={status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.blocked')}</p></Show>
-              <Show when={detail}><ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{detail}</p></ProductDisclosure></Show>
+              <Show when={detail}><ProductDisclosure title={message('setup.details')}>{help()}</ProductDisclosure></Show>
               <Show when={!changing() && !readiness.pending()}><ProductButton onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
             </Show>
             <Show when={status.sandboxPacks && !(windows && !status.available)}>

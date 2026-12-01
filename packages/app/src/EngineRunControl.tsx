@@ -5,6 +5,7 @@ import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Power from 'lucide-solid/icons/power'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { useAppMessage } from './locale.js'
+import { SandboxRemediation, sandboxRemediationCommands } from './SandboxRemediation.js'
 
 export function EngineRunControl(props: {
   readonly status: SupervisorStatus
@@ -109,9 +110,12 @@ export function EngineRunControl(props: {
           <Show when={props.status.reason?.code === 'sandbox-unavailable'} fallback={
             <strong>{(props.status.detail || message('shell.engine.notAnswering')).replace(/^./u, (letter) => letter.toLocaleUpperCase())}</strong>
           }>
-            <strong>{sandboxDetail()
+            <strong>{sandboxRemediationCommands(sandboxDetail() ?? '').length
+              ? message(sandboxDetail()!.startsWith('AppArmor restricts') ? 'installations.sandbox.cause.apparmor' : 'installations.sandbox.cause.namespaces')
+              : sandboxDetail()
               ? message('shell.engine.sandboxReason', { detail: sandboxDetail()! })
               : message('shell.engine.sandboxUnavailable')}</strong>
+            <Show when={sandboxRemediationCommands(sandboxDetail() ?? '').length}><div class="dinkster-stack"><SandboxRemediation detail={sandboxDetail()!} /></div></Show>
             <p class="dinkster-description">{message('shell.engine.sandboxFix')}</p>
           </Show>
           <div class="engine-run-reason-actions">
