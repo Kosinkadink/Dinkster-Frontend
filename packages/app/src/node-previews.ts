@@ -179,8 +179,6 @@ export interface PreviewLoader {
   resolveFrame?(key: string, payload: Blob | ArrayBuffer): CanvasImageSource | undefined
   /** True after a content-addressed asset decode failed definitively. */
   unavailable?(source: PreviewSource): boolean
-  /** Record a definitive host media-element failure for this exact source URL. */
-  markUnavailable?(source: PreviewSource): void
   dispose?(): void
 }
 
@@ -1177,13 +1175,6 @@ export function createPreviewLoader(deps: {
     },
     unavailable(source) {
       return source.refusal !== undefined || ((source.declaredIntent === true || source.imageBatch !== undefined) && peekMisses.has(source.key)) || imageMisses.has(source.failureKey ?? source.key)
-    },
-    markUnavailable(source) {
-      if (!isUrlBackedSourceKey(source.key)) return
-      evict(source.key)
-      if (imageMisses.size >= IMAGE_MISS_MAX) imageMisses.clear()
-      imageMisses.add(source.failureKey ?? source.key)
-      deps.onDecoded()
     },
     dispose() {
       disposed = true
