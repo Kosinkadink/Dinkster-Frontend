@@ -407,9 +407,6 @@ documentTest('row-opened submenus align their first row and move only to stay in
       await owner.hover()
       const child = page.getByTestId('context-submenu')
       await expect(child).toBeVisible()
-      const path = testInfo.outputPath(`submenu-${side}-${index}.png`)
-      await page.screenshot({ path, animations: 'disabled' })
-      await testInfo.attach(`submenu-${side}-${index}`, { path, contentType: 'image/png' })
       await expect.poll(async () => {
         const parent = (await owner.boundingBox())!
         const first = (await child.locator('.menu-item').first().boundingBox())!
@@ -423,6 +420,9 @@ documentTest('row-opened submenus align their first row and move only to stay in
       expect(panel.y).toBeGreaterThanOrEqual(bounds.y + 8)
       expect(panel.y + panel.height).toBeLessThanOrEqual(bounds.y + bounds.height - 8)
       if (side === 'left') expect(panel.x).toBeLessThan(parent.x)
+      const path = testInfo.outputPath(`submenu-${side}-${index}.png`)
+      await page.screenshot({ path, animations: 'disabled' })
+      await testInfo.attach(`submenu-${side}-${index}`, { path, contentType: 'image/png' })
       await page.keyboard.press('Escape')
       await expect(menu(page)).not.toBeVisible()
     }
@@ -432,6 +432,8 @@ documentTest('row-opened submenus align their first row and move only to stay in
 test('oversized root and child menus stay in a short viewport, flip left, and retain scroll identity', {
   annotation: { type: 'mock-legacy-discovery' },
 }, async ({ page }, testInfo) => {
+  const needs = page.getByRole('dialog', { name: 'Project needs', exact: true })
+  if (await needs.isVisible()) await needs.getByRole('button', { name: 'Close', exact: true }).click()
   await page.setViewportSize({ width: 700, height: 350 })
   await page.addStyleTag({ content: '.context-menu .menu-item { padding-top: 30px; padding-bottom: 30px; }' })
   await page.getByRole('button', { name: 'Toggle right rail' }).click()
@@ -479,7 +481,8 @@ test('oversized root and child menus stay in a short viewport, flip left, and re
   await page.keyboard.press('ArrowDown')
   await expect(childPanel).toHaveAttribute('data-identity-probe', 'stable')
   expect(await childPanel.evaluate((element) => element.scrollTop)).toBe(scrollTop)
-  await menuItem(page, 'core.node.color.blue').hover()
+  // Hover the visible panel without Playwright scrolling an off-screen row into view.
+  await childPanel.hover()
   await expect(childPanel).toHaveAttribute('data-identity-probe', 'stable')
   expect(await childPanel.evaluate((element) => element.scrollTop)).toBe(scrollTop)
 
