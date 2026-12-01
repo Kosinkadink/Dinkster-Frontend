@@ -3127,6 +3127,7 @@ function compileImpl(
         : 'knownValue' in source
           ? projectRoute({ kind: 'known', known: source.knownValue }, 'exact', diags)
           : [{ kind: 'output' as const, src: source }]
+    if (resolved.some((terminal) => terminal.kind === 'muted')) return fail('is driven by a muted occurrence')
     if (resolved.length === 1 && resolved[0]?.kind === 'value') {
       const link = asDinksterLink(resolved[0].value)
       if (link?.node === DINKSTER_SEEDS_PSEUDO_NODE || link?.node === DINKSTER_REGION_PSEUDO_NODE) return link

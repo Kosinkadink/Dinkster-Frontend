@@ -168,10 +168,10 @@ const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> 
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
 
-it.each(['running', 'muted', 'muted-legacy', 'bypassed', 'wired', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+it.each(['running', 'muted', 'muted-legacy', 'muted-export', 'bypassed', 'wired', 'boundary', 'index', 'unsupported', 'outside', 'grouped', 'nested'] as const)('binds repeating seed taps at their origin: %s', (state) => {
   const seedInput = state === 'grouped' ? 'mode.seeds.first' : 'value'
   const origin = state === 'nested' ? 'source.inner' : 'source'
-  const muted = state === 'muted' || state === 'muted-legacy'
+  const muted = state === 'muted' || state === 'muted-legacy' || state === 'muted-export'
   const child: GraphDef = {
     ...compileGraph({
       nodes: {
@@ -196,7 +196,7 @@ it.each(['running', 'muted', 'muted-legacy', 'bypassed', 'wired', 'boundary', 'i
         { id: asPortId('seed'), binds: { kind: 'port', ...port('receiver', 'out0') } },
         { id: asPortId('plain'), binds: { kind: 'port', ...port('plain', 'out0') } },
         ...(state === 'running' ? [{ id: asPortId('source'), binds: { kind: 'port' as const, ...port('source', 'out0') } }] : []),
-        ...(state !== 'grouped' && !muted ? [{ id: asPortId('field'), binds: { kind: 'widgetTap' as const, ...tap('source', seedInput) } }] : []),
+        ...(state !== 'grouped' && (!muted || state === 'muted-export') ? [{ id: asPortId('field'), binds: { kind: 'widgetTap' as const, ...tap('source', seedInput) } }] : []),
       ],
     ),
   }
@@ -220,6 +220,13 @@ it.each(['running', 'muted', 'muted-legacy', 'bypassed', 'wired', 'boundary', 'i
   if (state === 'unsupported') {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.diagnostics.map((d) => d.code)).toContain('compile.seedFields.unsupported')
+    return
+  }
+  if (state === 'muted-export') {
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'compile.region.outputUnresolved', message: "region output 'field' is driven by a muted occurrence",
+    }))
     return
   }
   expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
