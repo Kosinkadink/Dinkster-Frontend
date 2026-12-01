@@ -253,6 +253,121 @@ class FakeCollabServer {
 describe('Board workspace collaboration', () => {
   beforeEach(() => { vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { href: 'http://collab/' } })) })
 
+  it('publishes a saved workflow occurrence to Board peers and follows once without replacing an open tab', async () => {
+    const server = new FakeCollabServer()
+    const a = makeApp(server)
+    const b = makeApp(server)
+    for (const app of [a, b]) {
+      const backend = app.backends.get().find((candidate) => candidate.baseUrl === 'http://collab')!
+      vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({
+        id: 'saved', scope: 'local', name: 'Inside', digest: `blake3:${'a'.repeat(64)}`,
+        mediaType: 'application/x-dinkster-workflow+json', labels: ['workflow'],
+        created: 1, modified: 2, revision: 1,
+      })
+      vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(seedSubgraph))
+      expect(await app.openFromLibrary('saved', backend.id)).toBe(true)
+    }
+    const local = a.boards.open(emptyBoard(), 'References', 'http://collab')
+    expect(local.session.dispatch({ command: 'board.item.add', params: { items: [{
+      id: 'card', kind: 'workflow', name: 'Inside', source: { kind: 'library', recordId: 'saved' },
+      values: {}, rect: { x: 17, y: 29, width: 340, height: 188 },
+    }] } }).ok).toBe(true)
+    const shared = await a.boards.share(local.id)
+    const joined = await b.boards.join(shared.shared!.descriptor.sessionId)
+    const alice = activeTab(a)
+    const bob = activeTab(b)
+    alice.graphStack.set(['g0', 'g1'])
+    alice.instancePath.set(['n0'])
+    const before = joined.session.doc
+    const revision = joined.session.revision
+    a.publishBoardWorkflowPresence(alice, { x: -173, y: 91, w: 820, h: 410 })
+    await until(() => joined.shared!.presence.remotes.get().get(a.collabActorId)?.workflow !== undefined, 'workflow presence')
+    const peer = joined.shared!.presence.remotes.get().get(a.collabActorId)!
+    expect(peer.workflow).toMatchObject({ source: { kind: 'library', recordId: 'saved' },
+      documentId: 'lineage-seed-subgraph', graphStack: ['g0', 'g1'], instancePath: ['n0'] })
+    b.activeTabId.set(`page:board:${joined.id}`)
+    const tabs = b.tabs.get()
+    const document = bob.store.doc
+    expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(true)
+    expect(b.activeTab()).toBe(bob)
+    expect(b.tabs.get()).toBe(tabs)
+    expect(bob.store.doc).toBe(document)
+    expect(b.boardWorkflowJump.get()).toEqual({ tab: bob, view: {
+      graphStack: ['g0', 'g1'], instancePath: ['n0'], view: { x: -173, y: 91, width: 820, height: 410 },
+    } })
+    const jump = b.boardWorkflowJump.get()
+    a.publishBoardWorkflowPresence(alice, { x: 200, y: 300, w: 100, h: 50 })
+    await until(() => joined.shared!.presence.remotes.get().get(a.collabActorId)?.view?.x === 200, 'changed peer view')
+    expect(b.boardWorkflowJump.get()).toBe(jump)
+    a.boards.leave(shared.id)
+    expect(joined.shared!.presence.remotes.get().has(a.collabActorId)).toBe(false)
+    b.activeTabId.set(`page:board:${joined.id}`)
+    expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(true)
+    expect(b.activeTab()).toBe(bob)
+    expect(b.boardWorkflowJump.get()).toBeUndefined()
+    expect(joined.session.doc).toBe(before)
+    expect(joined.session.revision).toBe(revision)
+    expect(joined.session.canUndo).toBe(false)
+    b.activeTabId.set(`page:board:${joined.id}`)
+    const connection = b.backends.get().find((candidate) => candidate.baseUrl === 'http://collab')!.connection
+    vi.mocked(connection.getLibraryRecord).mockResolvedValueOnce(undefined)
+    expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(false)
+    expect(b.activeTabId.get()).toBe(`page:board:${joined.id}`)
+    expect(b.boardWorkflowJump.get()).toBeUndefined()
+    vi.mocked(connection.fetchAssetText).mockImplementationOnce(async () => {
+      b.activeTabId.set(bob.id)
+      return JSON.stringify(seedSubgraph)
+    })
+    expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(false)
+    expect(b.boardWorkflowJump.get()).toBeUndefined()
+    expect(b.tabs.get()).toBe(tabs)
+    expect(bob.store.doc).toBe(document)
+  })
+
+  it.each([false, true])('opens an authorized source without trusting a mismatched shared-session hint=%s', async (mismatched) => {
+    const server = new FakeCollabServer()
+    const a = makeApp(server)
+    const b = makeApp(server)
+    const aBackend = a.backends.get().find((candidate) => candidate.baseUrl === 'http://collab')!
+    const bBackend = b.backends.get().find((candidate) => candidate.baseUrl === 'http://collab')!
+    for (const backend of [aBackend, bBackend]) {
+      vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({
+        id: 'saved', scope: 'local', name: 'Inside', digest: `blake3:${'a'.repeat(64)}`,
+        mediaType: 'application/x-dinkster-workflow+json', labels: ['workflow'],
+        created: 1, modified: 2, revision: 1,
+      })
+      vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(seedSubgraph))
+    }
+    expect(await a.openFromLibrary('saved', aBackend.id)).toBe(true)
+    expect(await a.shareActiveTab()).toBeUndefined()
+    const alice = activeTab(a)
+    const local = a.boards.open(emptyBoard(), 'References', 'http://collab')
+    local.session.dispatch({ command: 'board.item.add', params: { items: [{
+      id: 'card', kind: 'workflow', name: 'Inside', source: { kind: 'library', recordId: 'saved' },
+      values: {}, rect: { x: 17, y: 29, width: 340, height: 188 },
+    }] } })
+    const shared = await a.boards.share(local.id)
+    const joined = await b.boards.join(shared.shared!.descriptor.sessionId)
+    a.publishBoardWorkflowPresence(alice, { x: 31, y: -47, w: 700, h: 350 })
+    await until(() => joined.shared!.presence.remotes.get().get(a.collabActorId)?.workflow !== undefined)
+    if (mismatched) {
+      const get = server.transport.get
+      server.transport.get = async (baseUrl, id) => {
+        const descriptor = await get(baseUrl, id)
+        return descriptor ? { ...descriptor, documentId: 'unrelated-workflow' } : undefined
+      }
+    }
+    const prior = activeTab(b)
+    const doc = prior.store.doc
+    expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(true)
+    expect(b.activeTab()?.store.doc.lineage).toBe('lineage-seed-subgraph')
+    expect(b.tabs.get()).toHaveLength(2)
+    expect(b.tabs.get()).toContain(prior)
+    expect(prior.store.doc).toBe(doc)
+    expect(b.collabFor(activeTab(b).id) !== undefined).toBe(!mismatched)
+    expect(b.boardWorkflowJump.get()?.view.view).toEqual({ x: 31, y: -47, width: 700, height: 350 })
+  })
+
   it('imports every media kind as one shared undoable edit without removing a foreign note', async () => {
     const server = new FakeCollabServer()
     const a = makeApp(server)
