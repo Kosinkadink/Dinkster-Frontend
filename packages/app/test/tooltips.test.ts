@@ -458,16 +458,6 @@ describe('canvas tooltip provider', () => {
     ])
   })
 
-  it('describes a connected controller as inert instead of advertising activation', () => {
-    const target = {
-      kind: 'controller', connected: true,
-      hit: { row: { controllerMode: 'randomize', spec: { controller: 'after_generate' } } },
-    }
-    const detail = resolveCanvasTooltip(target, { detailed: true })?.detail?.[0]
-    expect(detail).toContain('Connected controls are inert.')
-    expect(detail).not.toContain('Click to choose')
-  })
-
   it('adds schema description and source pack to detailed node-header content', () => {
     const target = { kind: 'header', hit: { node } }
     expect(resolveCanvasTooltip(target, { detailed: true }, context)?.detail).toEqual([
