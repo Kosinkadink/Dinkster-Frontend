@@ -278,6 +278,9 @@ interface DinksterTestBridge {
       | { ok: false; diagnostics: readonly unknown[] }
   } | undefined): void
   app: {
+    boards: {
+      entries: { get(): { session: { doc: import('@dinkster/core').BoardDocument; undo(): boolean } }[] }
+    }
     shell: {
       activityBarVisible: { set(visible: boolean): void }
     }

@@ -3,6 +3,7 @@ import { createContext, mergeProps, useContext, type JSX } from 'solid-js'
 export const defaultProductStrings = {
   mainNavigation: 'Main navigation',
   toggleNavigation: 'Toggle navigation',
+  contextHelp: 'Context help',
   accountMenu: 'Account menu',
   signedIn: 'Signed in',
   qaServices: 'QA services',
