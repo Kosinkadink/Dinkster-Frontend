@@ -21,7 +21,8 @@
  * - The WS at .../events is delivery + ephemeral presence, never an op
  *   ingestion path. Frames: {"type":"session"} descriptor-first (the
  *   gap-free replay baseline), then {"type":"op"} replay/live frames,
- *   {"type":"presence"} relays from OTHER subscribers, and
+ *   {"type":"presence"} cursor relays from OTHER subscribers and a
+ *   server-owned session name roster including self, and
  *   {"type":"session_closed"} on DELETE. Anything else is noise.
  * - A server-side slow-subscriber drop closes the socket; reconnect +
  *   catch-up is lossless (duplicates possible, gaps impossible - the
