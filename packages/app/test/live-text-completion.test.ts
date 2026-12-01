@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppState, type Backend, type Tab } from '../src/app-state.js'
+import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -7,7 +8,7 @@ let app: AppState
 let tab: Tab
 
 beforeEach(() => {
-  app = new AppState()
+  app = createWorkflowApp()
   tab = app.tabs.get()[0]!
 })
 
