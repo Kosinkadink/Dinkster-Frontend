@@ -2295,6 +2295,8 @@ describe('replace a node or selection', () => {
     ['b', 'b', 'direct'],
     ['b', undefined, 'enclosing'],
     ['b', undefined, 'nested-local'],
+    ['b', undefined, 'nested-trigger'],
+    ['b', undefined, 'nested-outputs'],
     ['b', undefined, 'dependent'],
     ['a', undefined, 'dependent'],
     ['b', 'a', 'dependent'],
@@ -2305,7 +2307,10 @@ describe('replace a node or selection', () => {
     ['b', undefined, 'dependent-reactivating-boundary'],
     ['b', undefined, 'dependent-oscillating'],
   ])('preserves effective choices when promoting option %s with caller pick %s and delivery %s', (survivor, callerPick, delivery) => {
-    const dependent = delivery?.startsWith('dependent') === true
+    const localTrigger = delivery === 'nested-trigger'
+    const localOutputs = delivery === 'nested-outputs'
+    const closedNested = delivery === 'nested-local' || localTrigger || localOutputs
+    const dependent = delivery?.startsWith('dependent') === true || localTrigger || localOutputs
     const reactivating = delivery?.startsWith('dependent-reactivating') === true
     const viaNet = delivery === 'net' || delivery?.endsWith('-net') === true
     const choice: BodyRow = {
@@ -2325,15 +2330,22 @@ describe('replace a node or selection', () => {
               {
                 ...choice,
                 id: 'aux',
-                leader: reactivating
-                  ? '"a" if linked(mode.gain) or not linked(aux2.gain) else "b"'
-                  : delivery === 'dependent-oscillating'
-                    ? '"a" if linked(mode.gain) or not linked(aux.gain) else "b"'
-                    : '"a" if linked(mode.gain) else "b"',
+                leader: localOutputs
+                  ? '"a" if linked(mode.gain) or len(outs) > 0 else "b"'
+                  : localTrigger
+                    ? '"a" if linked(mode.gain) or linked(trigger) else "b"'
+                    : reactivating
+                      ? '"a" if linked(mode.gain) or not linked(aux2.gain) else "b"'
+                      : delivery === 'dependent-oscillating'
+                        ? '"a" if linked(mode.gain) or not linked(aux.gain) else "b"'
+                        : '"a" if linked(mode.gain) else "b"',
               },
             ]
           : []),
         ...(reactivating ? [{ ...choice, id: 'aux2', leader: '"a" if linked(mode.gain) else "b"' }] : []),
+        ...(localTrigger ? [input('trigger', 'FLOAT')] : []),
+        ...(localOutputs ? [{ kind: 'group', id: 'outs', value: output('value', 'FLOAT'),
+          keys: { kind: 'numbered', prefix: 'out', start: 0, pad: 0 }, grows: 'button', minMembers: 0 } as BodyRow] : []),
       ]),
       target = schema('target', [])
     const source = schema('source', [output('value', 'FLOAT')])
@@ -2346,6 +2358,7 @@ describe('replace a node or selection', () => {
         nodes: {
           primary: { id: 'primary', type: 'old', values: {}, dynamic: { mode: { selected: 'a' } } },
           secondary: { id: 'secondary', type: 'old', values: {}, dynamic: { mode: { selected: survivor } } },
+          ...(localTrigger ? { localSource: { id: 'localSource', type: 'source', values: {} } } : {}),
         },
         boundary: {
           body: [
@@ -2357,12 +2370,20 @@ describe('replace a node or selection', () => {
             },
             ...(dependent ? [{ kind: 'input', id: 'publicAux', binds: { kind: 'construct', node: 'secondary', port: 'aux' } }] : []),
             ...(reactivating ? [{ kind: 'input', id: 'publicAux2', binds: { kind: 'construct', node: 'secondary', port: 'aux2' } }] : []),
+            ...(localTrigger ? [{ kind: 'input', id: 'publicTrigger', binds: { kind: 'port', node: 'secondary', port: 'trigger' } }] : []),
+            ...(localOutputs ? [{ kind: 'output', id: 'publicOuts', binds: { kind: 'construct', node: 'secondary', port: 'outs' } }] : []),
           ],
         },
       },
       {
-        root: delivery === 'enclosing' || delivery === 'nested-local' ? 'outer' : 'parent',
+        root: delivery === 'enclosing' || closedNested ? 'outer' : 'parent',
         view: { graphs: {} },
+        ...(localTrigger ? { occurrenceTopologies: {
+          'inherited.instance': { owner: { instancePath: ['inherited'], node: 'instance' }, bodyGraph: 'g0', nextOrdinal: 0,
+            links: { trigger: { id: 'trigger', from: { kind: 'body', endpoint: { node: 'localSource', port: 'value' } },
+              to: { kind: 'boundary', occurrence: { instancePath: ['inherited'], node: 'instance' }, address: { port: 'publicTrigger' },
+                route: [{ graph: 'g0', boundaryId: 'publicTrigger', binding: { kind: 'port', node: 'secondary', port: 'trigger' } }] } } } },
+        } } : {}),
         graphs: {
           parent: {
             id: 'parent',
@@ -2382,7 +2403,7 @@ describe('replace a node or selection', () => {
               delivery === 'direct' || delivery === 'enclosing' || delivery === 'nested-local' || (dependent && !viaNet)
                 ? {
                     caller: link('caller', 'source', 'value', 'instance', callerPort),
-                    ...(delivery === 'dependent' || delivery === 'dependent-reactivating' || delivery === 'dependent-oscillating'
+                    ...(delivery === 'dependent' || delivery === 'dependent-reactivating' || delivery === 'dependent-oscillating' || localTrigger || localOutputs
                       ? { aux: link('aux', 'source', 'value', 'instance', 'publicAux.gain') }
                       : {}),
                     ...(reactivating ? { auxSecond: link('auxSecond', 'source', 'value', 'instance', 'publicAux2.gain') } : {}),
@@ -2405,9 +2426,10 @@ describe('replace a node or selection', () => {
             reroutes: {},
             boundary: {
               body: [
-                ...(delivery === 'nested-local'
+                ...(closedNested
                   ? []
                   : [{ kind: 'input', id: 'forwardedMode', binds: { kind: 'construct', node: 'instance', port: 'publicMode' } }]),
+                ...(localOutputs ? [{ kind: 'output', id: 'forwardedOuts', binds: { kind: 'construct', node: 'instance', port: 'publicOuts' } }] : []),
                 ...(delivery === 'boundary'
                   ? [{ kind: 'input', id: 'forwardedGain', binds: { kind: 'port', node: 'instance', port: callerPort } }]
                   : []),
@@ -2427,6 +2449,7 @@ describe('replace a node or selection', () => {
                 type: '#parent',
                 values: {},
                 ...(delivery === 'enclosing' ? { dynamic: { forwardedMode: { selected: 'a' } } } : {}),
+                ...(localOutputs ? { dynamic: { forwardedOuts: { members: ['out0'], seq: 1 } } } : {}),
               },
               overridden: { id: 'overridden', type: '#parent', values: {}, dynamic: { forwardedMode: { selected: 'b' } } },
             },
@@ -2444,7 +2467,11 @@ describe('replace a node or selection', () => {
         document.graphs.parent!.nodes.instance!,
         buildGraphConnectivity(document.graphs.parent!)(document.graphs.parent!.nodes.instance!.id),
       )
-    if (delivery === 'enclosing' || delivery === 'dependent-oscillating') {
+    if (delivery === 'enclosing' || delivery === 'dependent-oscillating' || localTrigger || localOutputs) {
+      if (localTrigger)
+        expect(occurrenceDynamicView(test.document, resolve, ['inherited', 'instance']).inputPorts.get('secondary')).toContain('trigger')
+      if (localOutputs)
+        expect(occurrenceDynamicView(test.document, resolve, ['inherited', 'instance']).dynamic.get('secondary')?.outs?.members).toEqual(['out0'])
       const selection = new Set(['primary'])
       const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
       expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()

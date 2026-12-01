@@ -572,8 +572,8 @@ export function replacementSlotMappings(
     })
     // Promotion follows the survivor's default without pinning inherited
     // caller choices, which would change the survivor's effective state.
-    // A closed nested caller has no projected input or local topology override
-    // that could require a different cleanup at another use.
+    // Input and output constructs can project per-use state, and child-owned
+    // topology can feed a closed caller too. Nested cleanup requires neither.
     return (
       canonicalJson(withoutPick(primaryNode) as unknown as Json) === canonicalJson(withoutPick(survivorNode) as unknown as Json) &&
       Object.values(document.graphs).every((caller) =>
@@ -583,7 +583,8 @@ export function replacementSlotMappings(
             row.options.some((option) => option.key === node.dynamic?.[item.id]?.selected) ||
             caller.id === document.root ||
             (boundaryItems(caller.boundary, 'inputs').length === 0 &&
-              !Object.values(document.occurrenceTopologies ?? {}).some((topology) => topology.bodyGraph === caller.id)),
+              boundaryItems(caller.boundary, 'outputs').length === 0 &&
+              Object.keys(document.occurrenceTopologies ?? {}).length === 0),
         ),
       )
     )

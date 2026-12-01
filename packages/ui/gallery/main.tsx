@@ -507,7 +507,7 @@ function Gallery() {
                 </ProductPanel>
                 <ProductNotice tone="error">Setup failed. Check the connection, then try again.</ProductNotice>
                 <ProductNotice tone="status">Checking the installation...</ProductNotice>
-                <ProductNotice tone="status" action={<ProductTextButton label="Check again" onClick={() => setActivity('Checking the installation...')} />}>Checking the installation...</ProductNotice>
+                <ProductNotice tone="status" action={<ProductTextButton label="Check again" pending={activity() === 'Checking the installation...'} onClick={() => setActivity('Checking the installation...')} />}>Checking the installation...</ProductNotice>
                 <ProductPanel fill="quiet">
                   <ProductNotice tone="warning" detail="Stop it, then check again.">Another Dinkster installation is running.</ProductNotice>
                 </ProductPanel>
