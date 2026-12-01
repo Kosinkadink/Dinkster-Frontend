@@ -100,6 +100,7 @@ import {
   elabOutputsOf,
   effectiveOccurrenceTopology,
   effectiveWidgetDefault,
+  normalizedComboOptions,
   elabInputsOf,
   lookupSitesOf,
   formatReadOnlyWidgetValue,
@@ -2936,6 +2937,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // DOM focus, so the capture-phase host must defer to the target handler.
       if (editorOpen && isInside(event, '.product-select[aria-expanded="true"]')) return
       if (editorOpen && isInside(event, '.dinkster-canvas-side-representation-list')) return
+      if (editorOpen && isInside(event, '[data-editor-surface="choice-options"]')) return
       // So does the open mount list in a save target's box: it closes before the box.
       if (editorOpen && isInside(event, '.dinkster-canvas-target-choice[aria-expanded="true"]')) return
       // A shared type menu owns the first Escape and restores its trigger focus.
@@ -4103,8 +4105,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const removal = memberNode === undefined ? undefined : memberRemovalAt(memberNode.layout, worldY - memberNode.y)
         if (memberNode !== undefined && removal !== undefined) {
           additionalGroups.push({ group: '45-member-remove', items: [{
-            id: 'core.member.remove', label: 'Remove', disabled: isReadOnlyTab(tab) || removal.disabledReason !== undefined,
-            ...(removal.disabledReason === undefined ? {} : { disabledReason: removal.disabledReason }),
+            id: 'core.member.remove', label: 'Remove', disabled: isReadOnlyTab(tab),
             action: { kind: 'host', action: 'removeMember', params: { nodeId: memberNode.id, construct: removal.construct, member: removal.member } },
           }] })
         }
@@ -6447,7 +6448,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           storedAtOpen: stored ?? null,
           ...(hit.row.optional === true ? { optional: true as const } : {}),
           ...(hit.row.recordSelection === undefined ? {} : { recordSelectionDepth: hit.row.recordSelection.depth }),
-          handOff: () => setRowHandedOff(untrack(editor)),
+          handOff: (popover = true) => setRowHandedOff(popover ? untrack(editor) : undefined),
           ...(help === undefined ? {} : { help }),
           ...(caret === undefined || hit.row.viewId !== 'core.line' ? {} : { caret }),
           ...(hit.row.controllerMode === undefined ? {} : { controllerMode: hit.row.controllerMode }),
@@ -6641,7 +6642,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const panelWire = rowNodeOf(node.id)?.wired?.[row.valueKey]
       const companion = renderer.fieldCompanion(node.id, row.valueKey) ?? (panelWire === undefined ? undefined
         : panelWire.value === undefined ? { value: null, state: 'unknown' as const } : { value: panelWire.value })
-      const stored = formatReadOnlyWidgetValue(Object.hasOwn(node.node.values, row.valueKey) ? node.node.values[row.valueKey] : declared, row.spec)
+      const storedValue = Object.hasOwn(node.node.values, row.valueKey) ? node.node.values[row.valueKey] : declared
+      const stored = formatReadOnlyWidgetValue(storedValue, row.spec)
+      const optionsState = node.elaborated === undefined ? undefined
+        : elabInputsOf(node.elaborated).find((input) => input.spec.id === row.inputId)?.looked?.['options']
+      const missingChoice = !driven && row.viewId === 'core.select' && row.spec.remote === undefined &&
+        storedValue !== undefined && storedValue !== null &&
+        (optionsState === undefined || ['ready', 'stale', 'paused'].includes(optionsState.state)) &&
+        !normalizedComboOptions(row.spec).some((option) => option.value === storedValue)
       const arriving = !driven ? undefined
         : companion === undefined || companion.state === 'nothing' || companion.state === 'unknown'
           ? <CanvasRowAbsence state={companion?.state === 'nothing' ? 'nothing' : 'unknown'} stored={stored} />
@@ -6666,6 +6674,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(renderer.getLensCapabilities().widgetRowAffordance?.(node, row) === undefined ? {} : { right: false }),
         },
         ...(defaultText == null ? {} : { defaultText }),
+        ...(missingChoice ? { keptValue: String(storedValue) } : {}),
         ...(help === undefined ? {} : { help }),
         ...(arriving === undefined ? {} : { arriving }),
         ...(rowRepresentationOf(tab, node, row) === undefined ? {} : { representation: rowRepresentationOf(tab, node, row)! }),

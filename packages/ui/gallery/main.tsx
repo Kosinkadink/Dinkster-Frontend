@@ -92,6 +92,7 @@ import {
   ProductSwitch,
   ProductTable,
   ProductTextArea,
+  ProductTextListEditor,
   ProductTextButton,
   ProductTextInput,
   ProductToast,
@@ -135,6 +136,7 @@ import { SettingsSectionGallery } from './settings-section.js'
 import { FieldAlignmentGallery, SelectGallery } from './select.js'
 import { TooltipsGallery } from './tooltips.js'
 import { ToastGallery } from './toasts.js'
+import { ResizeGallery } from './resize.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 
 const navigation = [
@@ -280,6 +282,8 @@ function Gallery() {
             ? 'Field alignment'
             : route() === '#tooltips'
             ? 'Tooltips'
+            : route() === '#resize'
+            ? 'Resize surfaces'
             : route() === '#toasts'
             ? 'Toast stack'
             : route() === '#signed-out'
@@ -704,6 +708,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#dropdowns'}>
               <SelectGallery />
+            </Match>
+            <Match when={route() === '#resize'}>
+              <ResizeGallery />
             </Match>
             <Match when={route() === '#tooltips'}>
               <TooltipsGallery />
@@ -1152,6 +1159,9 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#lists'}>
+              <Section title="Editable text rows" components="ProductTextListEditor">
+                <ProductTextListEditor initialValues={['Landscape', 'Portrait', 'Line art']} label="Options" addLabel="Add option" fieldLabel={(index) => `Option ${index + 1}`} moveLabel={(label) => `Move ${label}`} removeLabel={(label) => `Remove ${label}`} onChange={() => {}} />
+              </Section>
               <Section title="Grouped expandable rows" components="ProductList, ProductListRow, ProductFacts, ProductMenu">
                 <ProductList label="Backend servers" variant="grouped">
                   <ProductListRow

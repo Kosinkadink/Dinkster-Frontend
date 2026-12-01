@@ -8,7 +8,7 @@ import { ExposedParameterInput, ExposedParameterRow, isBooleanParameter } from '
 import { ExposedAssetField } from './ExposedAssetField.js'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionStatusLabel } from './ExecutionActivityCard.js'
-import { buildParamRows, comboOptions, fetchRemoteComboOptions, type ParamRow } from './app-view-rows.js'
+import { buildParamRows, comboOptions, fetchRemoteComboOptions, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { applyCardInputs, type BoardEntry } from './board-workspace.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -255,7 +255,7 @@ export function BoardCard(props: {
   const rows = createMemo(() => new Map(projection().rows.map((row) => [exposedKey(row.entry), row])))
   const supported = (row: LiveRow) => row.spec !== undefined &&
     ['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'ASSET'].includes(row.spec.widgetType)
-  const editable = (row: LiveRow) => !row.linked && !row.derived && supported(row)
+  const editable = (row: LiveRow) => parameterValueEditable(row) && supported(row)
   const commit = (row: LiveRow, value: Json): boolean => {
     const latest = rows().get(exposedKey(row.entry))
     if (!latest || latest.kind !== 'live' || !editable(latest) || !backend() ||

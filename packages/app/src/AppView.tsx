@@ -4,7 +4,7 @@
  *
  * This file intentionally imports nothing from
  * @dinkster/canvas. It reads the same DocumentSession, resolves the same
- * schema registry, writes through the same node.setValue command, and
+ * schema registry, writes through the same widget value commands, and
  * queues through the same AppState.queue path as the graph editor - an
  * exposed value edited here is the identical document write a canvas
  * widget edit produces.
@@ -15,8 +15,7 @@
  * commit/reorder/rename dispatches.
  *
  * Inline control coverage: INT/FLOAT, STRING (single/multiline), BOOLEAN,
- * COLOR, ASSET, and static/remote COMBO. Selector-derived rows remain
- * read-only with an "edit on canvas" hint.
+ * COLOR, ASSET, and static/remote COMBO, including a node's own selector.
  */
 
 import { For, Match, Show, Switch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, untrack, type JSX } from 'solid-js'
@@ -60,6 +59,8 @@ import {
   moveExposedInvocation,
   moveExposedPreviewInvocation,
   numberAttr,
+  parameterValueCommand,
+  parameterValueEditable,
   previewRuntimeMapping,
   type ParamRow,
   type PreviewRow,
@@ -905,15 +906,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     const store = tab.store
     const owner = commitOwner
     try {
-      const outcome = await props.app.dispatchTo(tab, {
-        command: 'node.setValue',
-        params: {
-          graphId: row.entry.graphId,
-          nodeId: row.entry.nodeId,
-          inputId: row.valueKey,
-          value,
-        },
-      })
+      const outcome = await props.app.dispatchTo(tab, parameterValueCommand(row, value))
       if (!live || !stillWanted() || owner !== commitOwner || activeTab() !== tab || tab.store !== store) return false
       if (!outcome.ok) setError(row.entry, outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))
       return outcome.ok
@@ -1405,11 +1398,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   const editableKinds = new Set(['INT', 'FLOAT', 'STRING', 'LIST', 'BOOLEAN', 'COLOR', 'COMBO', 'VIDEO_EDIT', 'ASSET'])
   const editable = (row: Extract<ParamRow, { kind: 'live' }>): boolean =>
     !frozen() &&
-    !row.linked &&
-    !row.derived &&
-    row.item.kept === undefined &&
-    !row.item.readOnly &&
-    !row.item.disabled &&
+    parameterValueEditable(row) &&
     row.spec !== undefined &&
     editableKinds.has(row.spec.widgetType)
 

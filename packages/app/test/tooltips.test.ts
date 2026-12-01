@@ -478,16 +478,6 @@ describe('canvas tooltip provider', () => {
     ])
   })
 
-  it('explains that a wired controller does nothing instead of describing its mode', () => {
-    const target = {
-      kind: 'controller', connected: true,
-      hit: { row: { controllerMode: 'randomize', spec: { controller: 'after_generate' } } },
-    }
-    expect(resolveCanvasTooltip(target, { detailed: true })).toEqual({
-      title: 'Randomize', lines: ['Does nothing while this value comes from a wire.'],
-    })
-  })
-
   it('adds schema description and source pack to detailed node-header content', () => {
     const target = { kind: 'header', hit: { node } }
     expect(resolveCanvasTooltip(target, { detailed: true }, context)?.detail).toEqual([

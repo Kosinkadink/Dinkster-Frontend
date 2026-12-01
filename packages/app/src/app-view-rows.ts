@@ -54,6 +54,7 @@ import {
 } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { selectedPreviewAssetForRows, type SelectedPreviewAsset } from './node-previews.js'
+import { widgetInputValueCommand } from './widget-editor-command.js'
 
 /** One exposed entry resolved against the live document + schemas. */
 export type ParamRow =
@@ -70,7 +71,7 @@ export type ParamRow =
       readonly value: Json | undefined
       /** Connection-driven inputs (link OR net sink) are not form-editable. */
       readonly linked: boolean
-      /** Selector-derived value (never in node.values): read-only here. */
+      /** Value held outside node.values, including a choice's own selector. */
       readonly derived: boolean
     }
   | { readonly kind: 'stale'; readonly entry: ExposedParameter; readonly reason: string }
@@ -95,7 +96,7 @@ function resolveRow(
   connectivityFor: (graphId: string) => (node: NodeId) => Connectivity,
   lookupAnswers: ElaborateOptions['lookupAnswers'],
   fileFacts: ElaborateOptions['fileFacts'],
-): ParamRow {
+): ParamRow | undefined {
   const def = doc.graphs[entry.graphId]
   if (!def) return { kind: 'stale', entry, reason: 'graph no longer exists' }
   const node = def.nodes[entry.nodeId]
@@ -107,7 +108,16 @@ function resolveRow(
     ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
   })
   const item = elabInputsOf(elaborated).find((i) => i.spec.id === entry.inputId)
-  if (!item) return { kind: 'stale', entry, reason: `input '${entry.inputId}' no longer exists` }
+  if (!item) {
+    // An exposed option keeps its place and stored value while another is chosen.
+    const census = elabInputsOf(elaborateInterface(schema, node, connectivity, {
+      includeDormant: true,
+      ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
+    }))
+    const dormant = census.some((input) => input.spec.id === entry.inputId) && census.some((input) =>
+      input.origin.kind === 'selector' && entry.inputId.startsWith(`${input.origin.construct}.`))
+    return dormant ? undefined : { kind: 'stale', entry, reason: `input '${entry.inputId}' no longer exists` }
+  }
   const valueKey = valueKeyOf(item)
   const linked = connectivity.isInputConnected(item.address.port as string)
   const spec = item.spec.widget
@@ -128,6 +138,20 @@ function resolveRow(
     linked,
     derived,
   }
+}
+
+export function parameterValueEditable(row: Extract<ParamRow, { kind: 'live' }>): boolean {
+  return !row.linked && row.item.kept === undefined && !row.item.readOnly && !row.item.disabled && !row.item.inert &&
+    (!row.derived || row.item.origin.kind === 'selector')
+}
+
+/** Exposed fields write the same node state as their canvas row. */
+export function parameterValueCommand(row: Extract<ParamRow, { kind: 'live' }>, value: Json): CommandInvocation {
+  return widgetInputValueCommand(row.entry.graphId, {
+    kind: 'input', nodeId: row.entry.nodeId, valueKey: row.valueKey,
+    ...(row.item.origin.kind === 'selector' ? { selector: { construct: row.item.origin.construct } } : {}),
+    ...(row.item.materialize !== undefined ? { materialize: row.item.materialize } : {}),
+  }, value)
 }
 
 /**
@@ -151,7 +175,7 @@ export function buildParamRows(
   }
   return exposedParameters(doc).flatMap((entry) => {
     const row = resolveRow(doc, entry, resolveSchema, connectivityFor, lookupAnswers, fileFacts)
-    return !includeHidden && row.kind === 'live' && row.item.spec.hidden === true ? [] : [row]
+    return row === undefined || !includeHidden && row.kind === 'live' && row.item.spec.hidden === true ? [] : [row]
   })
 }
 
