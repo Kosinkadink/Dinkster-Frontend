@@ -516,6 +516,7 @@ it.each(['build', 'no-published-build', 'driver-too-old'] as const)('shows card 
   vi.useFakeTimers()
   const cpu = plan.choices![1]!
   for (const [reported, displayed] of [
+    ['Intel graphics', 'Intel graphics'],
     ['Intel(R) Arc(TM) B570 Graphics', 'Intel Arc B570 Graphics'],
     ['Intel (R) Arc (TM) B570 (C) Graphics', 'Intel Arc B570 Graphics'],
     ['(C) Intel(R)(TM) Arc  B570 Graphics (R)', 'Intel Arc  B570 Graphics'],
@@ -533,7 +534,7 @@ it.each(['build', 'no-published-build', 'driver-too-old'] as const)('shows card 
     vi.stubGlobal('fetch', async () => answer({ plan: current, activeJob: null }))
     dispose = render(() => <SetupForm surface="projects" />, document.body)
     await vi.advanceTimersByTimeAsync(0)
-    if (state === 'build') expect([...document.querySelectorAll('.setup-facts p')].map((node) => node.textContent)).toEqual([displayed])
+    if (state === 'build') expect([...document.querySelectorAll('.setup-facts p')].map((node) => node.textContent)).toEqual(displayed === 'Intel graphics' ? [] : [displayed])
     else expect(document.querySelector('[role="note"]')?.textContent).toContain(state === 'no-published-build'
       ? `${displayed}: no build for Intel graphics on Windows yet.`
       : `${displayed}: needs Intel driver 32.0.101.8801 or newer, has 32.0.101.6257.`)

@@ -121,6 +121,7 @@ export function SetupForm(props: {
       counts.set(card.name, (counts.get(card.name) ?? 0) + 1)
     }
     return [...counts].map(([name, count]) => count > 1 ? `${count} x ${graphicsCardName(name)}` : graphicsCardName(name))
+      .filter((name) => name !== buildLabel())
   }
   const repairable = () => setup.plan()?.unusableCards?.some((card) =>
     card.reason === 'driver-too-old' || card.reason === 'detection-tool-missing' || card.reason === 'detection-tool-failed') ?? false
