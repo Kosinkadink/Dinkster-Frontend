@@ -401,7 +401,7 @@ const blueprintEntry = (r: LibraryRecord, backend: Backend): CollectionEntry => 
   owner: backend.id,
   title: r.name,
   subtitle: `Saved ${formatCollectionDate(r.modified * 1000)}`,
-  actions: [{ id: 'rename', label: 'Rename' }, { id: 'remove', label: 'Remove' }],
+  actions: [{ id: 'rename', label: 'Rename', icon: 'pencil' }, { id: 'remove', label: 'Remove', icon: 'trash-2' }],
 })
 
 /** The open project's saved blueprints, newest first, paged by the engine like Workflows. */

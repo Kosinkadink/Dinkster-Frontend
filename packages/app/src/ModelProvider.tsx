@@ -1,4 +1,10 @@
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import X from 'lucide-solid/icons/x'
+import LogIn from 'lucide-solid/icons/log-in'
+import LogOut from 'lucide-solid/icons/log-out'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import KeyRound from 'lucide-solid/icons/key-round'
+import Save from 'lucide-solid/icons/save'
 import type { DinksterConnection, ModelProviderSignIn, ModelProviderStatus } from '@dinkster/client'
 import { PageLoadError, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductPanelMessage, ProductTextButton, ProductTextInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
@@ -120,20 +126,20 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
       <ProductNotice tone="info">{message('modelProvider.pending')}</ProductNotice>
       <Show when={current().method === 'device'}><div class="dinkster-stack"><span class="dinkster-description">{message('modelProvider.code')}</span><code class="dinkster-mono">{current().method === 'device' ? (current() as Extract<ModelProviderSignIn, { method: 'device' }>).userCode : ''}</code></div></Show>
       <ProductLink href={current().method === 'pkce' ? (current() as Extract<ModelProviderSignIn, { method: 'pkce' }>).authorizationUrl : (current() as Extract<ModelProviderSignIn, { method: 'device' }>).verificationUri} target="_blank" rel="noopener noreferrer">{message('modelProvider.open')}</ProductLink>
-      <ProductButton disabled={busy()} onClick={() => void cancel()}>{message('modelProvider.cancel')}</ProductButton>
+      <ProductButton icon={X} disabled={busy()} onClick={() => void cancel()}>{message('modelProvider.cancel')}</ProductButton>
     </>}</Show>
     <Show when={!flow()}><div class="dinkster-actions">
-      <ProductButton disabled={busy()} onClick={() => void signIn()}>{message('modelProvider.signIn')}</ProductButton>
-      <ProductButton disabled={busy()} onClick={refresh}>{message('modelProvider.refresh')}</ProductButton>
-      <ProductButton disabled={busy()} onClick={() => { setFallback(!fallback()); setToken(''); setForgetting(false) }}>{message('modelProvider.fallback')}</ProductButton>
-      <Show when={status()?.configured || status()?.expired}><ProductButton disabled={busy()} onClick={() => { setForgetting(true); setFallback(false); setToken('') }}>{message('modelProvider.forget')}</ProductButton></Show>
+      <ProductButton icon={LogIn} disabled={busy()} onClick={() => void signIn()}>{message('modelProvider.signIn')}</ProductButton>
+      <ProductButton icon={RotateCw} disabled={busy()} onClick={refresh}>{message('modelProvider.refresh')}</ProductButton>
+      <ProductButton icon={KeyRound} disabled={busy()} onClick={() => { setFallback(!fallback()); setToken(''); setForgetting(false) }}>{message('modelProvider.fallback')}</ProductButton>
+      <Show when={status()?.configured || status()?.expired}><ProductButton icon={LogOut} disabled={busy()} onClick={() => { setForgetting(true); setFallback(false); setToken('') }}>{message('modelProvider.forget')}</ProductButton></Show>
     </div></Show>
     <Show when={fallback() && !flow()}><div class="dinkster-stack">
       <ProductField label={message('modelProvider.token')}>{(attributes) => <ProductTextInput id={attributes.id} type="password" autocomplete="off" value={token()} disabled={busy()} onInput={(event) => setToken(event.currentTarget.value)} />}</ProductField>
-      <ProductButton fill="solid" disabled={busy() || !token().trim()} onClick={save}>{message('modelProvider.save')}</ProductButton>
+      <ProductButton icon={Save} fill="solid" disabled={busy() || !token().trim()} onClick={save}>{message('modelProvider.save')}</ProductButton>
     </div></Show>
     <Show when={forgetting()}><ProductConfirmation surface="inherit" consequence={message('modelProvider.forgetNotice')}
-      actionLabel={message('modelProvider.forget')} intent="remove" pending={busy()}
+      actionIcon={LogOut} actionLabel={message('modelProvider.forget')} intent="remove" pending={busy()}
       onCancel={() => setForgetting(false)} onConfirm={() => void perform(() => connection.forgetModelProvider())} /></Show>
   </section>
 }
