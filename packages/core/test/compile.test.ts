@@ -1055,6 +1055,33 @@ const dynDoc = (parts: {
 const dynCompile = (doc: WorkflowDocument, scope: ExecutionScope = { kind: 'full' }) =>
   compile({ ...compileInput(doc, scope), resolve: dynResolve })
 
+it('warns for cleared required file lists without rejecting optional or non-file empty lists', () => {
+  const file: TypeExpr = { kind: 'asset', element: IMAGE }
+  const list: TypeExpr = { kind: 'list', element: file }
+  const schema = dynSchemaOf('Files', [
+    dynInput('required', { type: list, widget: { widgetType: 'ASSET', options: {} } }),
+    dynInput('optional', { type: list, optional: true, widget: { widgetType: 'ASSET', options: {} } }),
+    dynInput('single', { type: file, widget: { widgetType: 'ASSET', options: {} } }),
+    dynInput('numbers', { type: { kind: 'list', element: INT } }),
+  ])
+  for (const element of [file, { kind: 'concrete', name: 'ASSET' }] as const) {
+    const resolve = () => ({ ...schema, body: schema.body.map((row) =>
+      row.kind === 'input' && (row.id === 'required' || row.id === 'optional')
+        ? { ...row, type: { kind: 'list' as const, element } } : row) })
+    const run = (values: Record<string, unknown>) => {
+      const result = compile({ ...compileInput(dynDoc({ nodes: { files: { type: 'Files', values } } })), resolve })
+      expect(result.ok).toBe(true)
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+      return result.artifact.diagnostics.filter((diagnostic) => diagnostic.code === 'compile.input.missing')
+    }
+    const cleared = run({ required: [], optional: [], single: null, numbers: [] })
+    const unset = run({ single: null, numbers: [] })
+    expect(cleared).toEqual(unset)
+    expect(cleared.map((diagnostic) => diagnostic.anchor?.port?.port)).toEqual(['required', 'single'])
+    expect(cleared.every((diagnostic) => diagnostic.blocksExecution)).toBe(true)
+  }
+})
+
 describe('secret names', () => {
   it('refuses outgoing name taps on active and bypassed nodes, including selected choice fields', () => {
     const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
