@@ -61,7 +61,7 @@ export interface CollectionEntry {
    * on the SELECTED entry only and route clicks to their action handler;
    * an action click never doubles as activation.
    */
-  readonly actions?: readonly { readonly id: string; readonly label: string }[]
+  readonly actions?: readonly { readonly id: string; readonly label: string; readonly icon?: string }[]
   /**
    * Identity of the backend/service instance that SERVED this entry
    * (remote sources set it; local sources omit it). Activation and entry

@@ -21,6 +21,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
     const beside = rect !== undefined && (tip.paintedRect !== undefined || Boolean(tip.element?.closest('.left-sidebar, .context-menu, .dinkster-menu-row-action')))
     const before = (tip.paintedRect !== undefined || Boolean(tip.element?.closest('.dinkster-menu-row-action'))) && rect !== undefined && rect.left - leftEdge > rightEdge - rect.right
     element.style.maxWidth = `${Math.min(360, Math.max(1, beside ? before ? rect.left - leftEdge - 16 : rightEdge - rect.right - 16 : rightEdge - leftEdge - 16))}px`
+    content.style.width = tip.picture ? `${tip.picture.width}px` : ''
     content.style.webkitLineClamp = ''
     const naturalHeight = element.getBoundingClientRect().height
     if (tip.fit !== undefined) readoutHeight ??= naturalHeight
@@ -118,7 +119,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
   })
   return (
     <aside ref={element} popover="manual" class="app-tooltip" aria-label={props.label} data-testid="app-tooltip">
-      <div ref={content} role="tooltip" data-path={props.tip.element?.matches('.dinkster-path') ? '' : undefined}>
+      <div ref={content} role="tooltip" data-picture={displayed().picture ? '' : undefined} data-path={props.tip.element?.matches('.dinkster-path') ? '' : undefined}>
         <Show when={displayed().title}><div class="app-tooltip-title">
           {displayed().title}<Show when={displayed().shortcut}>{(keys) => <>{' '}<ProductShortcut keys={keys()} /></>}</Show>
         </div></Show>

@@ -11,7 +11,8 @@ import {
   useContext,
   type JSX,
 } from 'solid-js'
-import type { LucideIcon } from 'lucide-solid'
+import { Icon as LucideBaseIcon, type IconNode, type LucideIcon } from 'lucide-solid'
+import { buttonIconNodes } from '@dinkster/canvas'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Clock from 'lucide-solid/icons/clock'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
@@ -28,13 +29,15 @@ import googleMark from '../../../branding/providers/google-mark.svg?url'
 /** Reserve the widest translated state label without adding it to the accessible name. */
 export function ProductActionLabel(props: {
   readonly labels?: readonly string[] | undefined
+  readonly icon?: LucideIcon | undefined
   readonly children: JSX.Element
 }) {
+  const content = () => <><Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>{props.children}</>
   return (
-    <Show when={props.labels?.length} fallback={props.children}>
-      <span class="dinkster-action-label">
+    <Show when={props.labels?.length} fallback={content()}>
+      <span class="dinkster-action-label" data-icon={props.icon ? '' : undefined}>
         <For each={props.labels}>{(label) => <span class="dinkster-action-label-reserve" data-label={label} aria-hidden="true" />}</For>
-        <span>{props.children}</span>
+        <span>{content()}</span>
       </span>
     </Show>
   )
@@ -51,6 +54,12 @@ type ButtonAttributes = Omit<
 /** Follows `icon`, so a control can swap its icon with its state, as Record becomes Stop. */
 export function ProductIcon(props: { icon: LucideIcon }) {
   return <Dynamic component={props.icon} class="dinkster-icon" aria-hidden="true" />
+}
+
+/** Resolve the same named icons used by declared canvas buttons. */
+export function declaredButtonIcon(name: string | undefined): LucideIcon | undefined {
+  const nodes = buttonIconNodes(name)
+  return nodes ? (props) => <LucideBaseIcon {...props} iconNode={nodes as IconNode} /> : undefined
 }
 
 export function ProductRunActivity(props: {
@@ -99,6 +108,8 @@ function Button(
     intent: ProductRole | undefined
     fill: ProductFill | 'quiet'
     pending?: boolean | undefined
+    icon?: LucideIcon | undefined
+    labels?: readonly string[] | undefined
     iconOnly?: boolean
   },
 ) {
@@ -107,6 +118,8 @@ function Button(
     'intent',
     'fill',
     'pending',
+    'icon',
+    'labels',
     'iconOnly',
     'disabled',
     'onClick',
@@ -151,10 +164,12 @@ function Button(
         else if (handler) handler[0](handler[1], event)
       }}
     >
-      <Show when={local.pending}>
+      <Show when={local.pending && !local.icon}>
         <span class="dinkster-spinner" aria-hidden="true" />
       </Show>
-      {local.children}
+      <ProductActionLabel labels={local.labels} icon={local.icon}>
+        {local.children}
+      </ProductActionLabel>
     </button>
   )
 }
@@ -163,6 +178,8 @@ export function ProductButton(
   props: ButtonAttributes & {
     intent?: ProductRole
     fill?: ProductFill
+    icon?: LucideIcon | undefined
+    labels?: readonly string[] | undefined
     pending?: boolean
     /** panel: as tall as a list row, for the dense settings of a side panel. */
     density?: 'panel'
@@ -173,6 +190,9 @@ export function ProductButton(
     'fill',
     'pending',
     'density',
+    'icon',
+    'labels',
+    'children',
   ])
   return (
     <Button
@@ -181,7 +201,11 @@ export function ProductButton(
       intent={local.intent}
       fill={local.fill ?? 'outline'}
       pending={local.pending}
-    />
+      icon={local.icon}
+      labels={local.labels}
+    >
+      {local.children}
+    </Button>
   )
 }
 
@@ -318,7 +342,7 @@ export function ProductTextButton(
   props: Omit<ButtonAttributes, 'children'> & {
     label: string
     labels?: readonly string[] | undefined
-    icon?: LucideIcon
+    icon?: LucideIcon | undefined
     intent?: ProductRole
   },
 ) {
@@ -331,8 +355,9 @@ export function ProductTextButton(
       class="dinkster-text-button"
       data-role={local.intent ?? 'neutral'}
     >
-      <Show when={local.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-      <span><ProductActionLabel labels={local.labels}>{local.label}</ProductActionLabel></span>
+      <span><ProductActionLabel labels={local.labels} icon={local.icon}>
+        {local.label}
+      </ProductActionLabel></span>
     </button>
   )
 }
