@@ -407,7 +407,7 @@ try {
       await recordListSpace('selected-tall-picture')
       await editor
         .getByRole('radiogroup', { name: 'File view' })
-        .getByText('Names', { exact: true })
+        .getByText('List', { exact: true })
         .click()
       await recordListSpace('names-tall-picture')
       await editor

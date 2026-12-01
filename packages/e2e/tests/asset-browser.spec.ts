@@ -133,8 +133,9 @@ async function openAsset(page: Page, enterFolder = true, nodeId = 'asset'): Prom
     }
   }, nodeId)
   await page.mouse.click(point.x, point.y)
+  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
   await expect(page.getByTestId('collection-panel')).toBeVisible()
-  await selectProductOption(page, page.getByTestId('collection-source-select'), 'mount:input')
+  await selectProductOption(page, page.getByTestId('asset-source-select'), 'mount:input')
   if (enterFolder) {
     await page.getByRole('option', { name: /^photos/ }).click()
     await expect(page.getByRole('button', { name: 'photos' })).toBeVisible()
@@ -191,13 +192,13 @@ test.beforeEach(async ({ page }) => {
 
 test('lists ready and scanning sources and filters incompatible MIME types', async ({ page }) => {
   await openAsset(page)
-  await page.getByTestId('collection-source-select').click()
-  await expect(page.getByRole('listbox', { name: 'Source' }).getByRole('option')).toHaveText(['Local assets', 'input', 'shared', 'indexing'])
+  await page.getByTestId('asset-source-select').click()
+  await expect(page.getByRole('listbox', { name: 'Mount' }).getByRole('option')).toHaveText(['All mounts', 'input', 'shared', 'indexing'])
   await page.keyboard.press('Escape')
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /style\.safetensors/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /readme\.txt/ })).toHaveCount(0)
-  await selectProductOption(page, page.getByTestId('collection-source-select'), 'mount:indexing')
+  await selectProductOption(page, page.getByTestId('asset-source-select'), 'mount:indexing')
   await page.getByRole('option', { name: /^photos/ }).click()
   await expect(page.getByRole('button', { name: 'photos' })).toBeVisible()
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()

@@ -1,4 +1,4 @@
 .audio-recorder { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--dinkster-space-12); }
 .audio-recorder p { flex-basis: 100%; margin: 0; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); }
 .audio-recorder label { display: flex; align-items: center; gap: var(--dinkster-space-8); }
-.audio-recorder .product-number { width: calc(var(--dinkster-space-32) * 4); }
+.audio-recorder .product-number { width: calc(var(--dinkster-space-32) * 4); box-sizing: border-box; min-height: var(--dinkster-control-compact-height); height: var(--dinkster-control-compact-height); }

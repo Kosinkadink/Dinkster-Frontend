@@ -186,7 +186,7 @@ describe('Assets dock body', () => {
       expect(rows[0]!.querySelector('.asset-entry-folder .dinkster-visually-hidden')?.textContent).toBe('landscape')
       expect(rows[1]!.querySelector('.asset-entry-folder .dinkster-visually-hidden')?.textContent).toBe('portrait')
       expect(root.querySelector('[data-testid="asset-selection-summary"]')).toBeNull()
-      root.querySelector<HTMLButtonElement>('[aria-label="Pictures"]')!.click()
+      root.querySelector<HTMLInputElement>('input[type="radio"][value="grid"]')!.click()
       expect(rows[0]!.textContent).toContain('1024 x 256')
       expect(rows[1]!.textContent).toContain('320 x 800')
       rows[0]!.querySelector('img')!.dispatchEvent(new Event('error'))
@@ -348,7 +348,7 @@ describe('Assets dock body', () => {
           const details = root.querySelector('[data-testid="asset-rail-details"]')!
           expect(details.textContent).toContain('PNG image')
           expect([...details.querySelectorAll('dt')].map((label) => label.textContent)).toEqual(['File type', 'Checksum'])
-          root.querySelector<HTMLButtonElement>('[aria-label="Pictures"]')!.click()
+          root.querySelector<HTMLInputElement>('input[type="radio"][value="grid"]')!.click()
           expect(localStorage.getItem('dinkster.assetBrowser.view.v1')).toBe('grid')
           expect(root.querySelector('.collection-content > [data-testid="asset-selection-summary"]')).not.toBeNull()
           const blob = createUrl.mock.calls[0]![0] as Blob
