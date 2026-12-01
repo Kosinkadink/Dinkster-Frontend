@@ -1292,6 +1292,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-side-mode:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -1px; }
 .dinkster-canvas-side-mode-glyph { position: relative; width: var(--dinkster-space-12); height: var(--dinkster-space-12); stroke-width: 2.5; }
 .dinkster-canvas-side-mode-meaning { margin: 0; color: var(--dinkster-text-secondary); }
+.dinkster-canvas-side-alternatives { display: grid; min-width: 0; max-width: 100%; }
+.dinkster-canvas-side-alternative, .dinkster-canvas-side-current { grid-area: 1 / 1; min-width: 0; }
+.dinkster-canvas-side-alternative { visibility: hidden; pointer-events: none; }
 .dinkster-canvas-side-loading { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); }
 .dinkster-canvas-side-note { margin: 0; color: var(--dinkster-text-muted); }
 /* At least 24px wide to click, however short the value; the dotted line stays under the text. */

@@ -742,6 +742,21 @@ export function CanvasSidePart(props: {
   )
 }
 
+/** Reserve the widest and tallest wrapped alternative before a control changes its text. */
+export function CanvasSideAlternatives(props: {
+  alternatives: readonly JSX.Element[]
+  children?: JSX.Element
+}) {
+  return (
+    <div class="dinkster-canvas-side-alternatives">
+      <For each={props.alternatives}>
+        {(alternative) => <div class="dinkster-canvas-side-alternative" aria-hidden="true" inert>{alternative}</div>}
+      </For>
+      <div class="dinkster-canvas-side-current">{props.children}</div>
+    </div>
+  )
+}
+
 export interface CanvasSideRepresentationProps {
   /** The declared looks, by id with their display names, in declared order. */
   readonly choices: readonly { readonly id: string; readonly label: string }[]
@@ -1152,9 +1167,13 @@ export function CanvasSideModes(props: {
           }}
         </For>
       </div>
-      <p class="dinkster-canvas-side-mode-meaning">
-        {meaning(pointed() ?? props.current)}
-      </p>
+      <CanvasSideAlternatives alternatives={SEED_MODES.map((mode) => (
+        <p class="dinkster-canvas-side-mode-meaning">{meaning(mode)}</p>
+      ))}>
+        <p class="dinkster-canvas-side-mode-meaning">
+          {meaning(pointed() ?? props.current)}
+        </p>
+      </CanvasSideAlternatives>
       <CanvasSideLink onClick={() => props.onNewSeed()}>
         {strings.fieldNewSeed}
       </CanvasSideLink>
