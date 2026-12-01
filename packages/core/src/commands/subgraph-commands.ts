@@ -224,7 +224,7 @@ function remapBinding(binding: BoundaryBinding, nodeIds: ReadonlyMap<string, str
   if (!isNodeBoundaryBinding(binding)) return binding
   const node = nodeIds.get(binding.node)
   if (node === undefined) throw new Error(`subgraph.extract: no node map for '${binding.node}'`)
-  if (binding.kind === 'port' && binding.viaReroute !== undefined) {
+  if (binding.viaReroute !== undefined) {
     const reroute = rerouteIds?.get(binding.viaReroute)
     if (reroute === undefined) throw new Error(`subgraph.extract: no reroute map for '${binding.viaReroute}'`)
     return { ...binding, node: asNodeId(node), viaReroute: asRerouteId(reroute) }
@@ -994,10 +994,10 @@ function portFromBinding(binding: BoundaryBinding): PortRef {
 }
 
 function endpointFromBinding(binding: BoundaryBinding): LinkEndpoint {
-  return binding.kind === 'widgetTap'
-    ? { node: binding.node, tap: binding.tap }
-    : binding.kind === 'port' && binding.viaReroute !== undefined
-      ? { reroute: binding.viaReroute }
+  return binding.viaReroute !== undefined
+    ? { reroute: binding.viaReroute }
+    : binding.kind === 'widgetTap'
+      ? { node: binding.node, tap: binding.tap }
       : portFromBinding(binding)
 }
 
@@ -1092,8 +1092,9 @@ function flattenStatePlanFromJson(
   }
   const binding = (entry: Json | undefined): boolean => isObj(entry) && (
     entry.kind === 'widgetTap'
-      ? exactKeys(entry, ['kind', 'node', 'tap']) && typeof entry.node === 'string' &&
-        typeof entry.tap === 'string' && entry.tap.length > 0
+      ? exactKeys(entry, ['kind', 'node', 'tap'], ['viaReroute']) && typeof entry.node === 'string' &&
+        typeof entry.tap === 'string' && entry.tap.length > 0 &&
+        (entry.viaReroute === undefined || typeof entry.viaReroute === 'string' && entry.viaReroute.length > 0)
       : entry.kind === 'construct'
       ? exactKeys(entry, ['kind', 'node', 'port']) && typeof entry.node === 'string' &&
         typeof entry.port === 'string' && entry.port.length > 0

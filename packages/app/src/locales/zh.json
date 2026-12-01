@@ -3030,6 +3030,7 @@
   "listCount.estimate.use": "使用 {count}",
   "listCount.estimate.reading": "正在读取数量...",
   "listCount.estimate.unavailable": "数量不可用",
+  "canvas.wire.rerouteUnfed": "此点尚未连接任何来源。",
   "videoPreview.frame": "第 {frame} 帧",
   "videoPreview.frames": "{count} 帧",
   "videoPreview.aboutFrames": "约 {count} 帧",

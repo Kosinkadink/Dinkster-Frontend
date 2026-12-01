@@ -41,6 +41,7 @@ import {
   type PlacementGhost,
   type LinkDoubleClickContext,
   type LinkDropContext,
+  type WireDropPin,
   type CompanionDisplay,
   type CompanionMap,
   type EditorSummaryMap,
@@ -1482,7 +1483,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly y: number
     readonly maxHeight: number
     readonly contentMaxHeight: number
-    readonly input?: { readonly x: number; readonly y: number; readonly nodeTop: number; readonly nodeBottom: number }
+    readonly input?: WireDropPin
     readonly read?: {
       readonly choices: readonly { readonly label: string; readonly invocation: CommandInvocation }[]
       readonly valid: () => boolean
@@ -3926,6 +3927,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       onOccurrenceMutationRefused: (code, message) => {
         const tab = activeTab()
         if (tab && !refuseFrozenEdit()) reportGestureRefusal([diag('warning', 'command', code, message)])
+      },
+      onLinkDropRefused: (code, pin) => {
+        if (refuseFrozenEdit()) return
+        const rect = canvasEl.getBoundingClientRect()
+        const viewport = editorViewport()
+        showGestureRefusal([diag('warning', 'command', code, message('canvas.wire.rerouteUnfed'))], {
+          input: {
+            x: rect.left + viewport.x + pin.x * viewport.scale,
+            y: rect.top + viewport.y + pin.y * viewport.scale,
+            nodeTop: rect.top + viewport.y + pin.nodeTop * viewport.scale,
+            nodeBottom: rect.top + viewport.y + pin.nodeBottom * viewport.scale,
+          },
+        })
       },
       resolveWidgetDefault: effectiveWidgetDefault,
       onBoundaryExposureRefused: (_code, source, side) => {
@@ -8455,6 +8469,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 const canvas = canvasEl.getBoundingClientRect()
                 element.style.width = ''
                 element.style.maxWidth = `${Math.max(0, Math.min(340, canvas.width - 24))}px`
+                if (refusal.read === undefined) {
+                  const text = element.querySelector('span')!
+                  const range = document.createRange()
+                  range.selectNodeContents(text)
+                  const longestLine = Math.max(...[...range.getClientRects()].map((line) => line.width))
+                  const textStyle = getComputedStyle(text)
+                  const unusedWidth = text.clientWidth - parseFloat(textStyle.paddingLeft) - parseFloat(textStyle.paddingRight) - Math.ceil(longestLine)
+                  // Balanced lines do not shrink their container's intrinsic width.
+                  element.style.width = `${element.getBoundingClientRect().width - Math.max(0, unusedWidth)}px`
+                }
                 const size = element.getBoundingClientRect()
                 const placement = placeFloatingSurface({
                   surface: size,
