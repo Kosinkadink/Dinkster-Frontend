@@ -532,7 +532,7 @@ describe('Dinkster app menu', () => {
 
   it('tracks undo and redo availability from the active document history', async () => {
     const app = prepareWorkflowApp(new AppState())
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => (
@@ -562,9 +562,9 @@ describe('Dinkster app menu', () => {
     dispose()
   })
 
-  it('omits canvas commands without a bridge and keeps fit available with an empty selection', () => {
+  it('omits canvas commands without a bridge and keeps fit available with an empty selection', async () => {
     const app = prepareWorkflowApp(new AppState())
-    app.createWorkflow()
+    await app.createWorkflow()
     const fitSelection = vi.fn()
     const root = document.createElement('div')
     document.body.append(root)

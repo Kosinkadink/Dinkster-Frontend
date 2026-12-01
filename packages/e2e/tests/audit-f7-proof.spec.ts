@@ -111,9 +111,9 @@ test('product close confirmation preserves every decision boundary and keyboard 
   await expect(dialog).toHaveCount(0)
   await expect(page.locator(`.tab[data-tab-id="${dirty.id}"]`)).toHaveCount(0)
 
-  const confirmTarget = await page.evaluate(() => {
+  const confirmTarget = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as any
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     const original = app.requestCloseTab.bind(app)
     ;(window as unknown as { __closeRequests?: number }).__closeRequests = 0
     app.requestCloseTab = (id: string, decide: () => boolean) => {
@@ -139,9 +139,9 @@ test('product close confirmation preserves every decision boundary and keyboard 
   await expect(page.locator(`.tab[data-tab-id="${confirmTarget.id}"]`)).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { __closeRequests?: number }).__closeRequests)).toBe(1)
 
-  const cleanId = await page.evaluate(() => {
+  const cleanId = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as any
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     return tab.id
   })
   await page.waitForFunction((tabId) => {

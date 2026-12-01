@@ -256,7 +256,7 @@ test.describe('shared native library', () => {
     const peer = process.env['DINKSTER_SHARED_LIBRARY_PEER']
     test.skip(peer === undefined, 'requires a second real engine sharing the native library')
     const title = uniqueName('published-by-peer')
-    await page.evaluate(() => { window.__dinksterTest!.app.createWorkflow() })
+    await page.evaluate(() => window.__dinksterTest!.app.createWorkflow())
     await targetNativeBackend(page)
     await openNamedCopy(page, uniqueName('unsaved-local-work'))
     await waitForDocumentToSettle(page)
@@ -478,7 +478,7 @@ test.describe('project of a saved workflow', () => {
     await targetNativeBackend(page)
     await page.evaluate((name) => {
       const app = window.__dinksterTest!.app
-      app.renameTab(app.activeTab()!.id, name)
+      return app.renameTab(app.activeTab()!.id, name)
     }, title)
     await page.screenshot({ path: testInfo.outputPath('project-before-save.png') })
     await save('POST')
