@@ -7,7 +7,7 @@
  */
 
 import type { Hit, OccurrenceMutationPlanner, Scene } from '@dinkster/canvas'
-import { boundaryItems, constructsOf, coreCommandRegistry, createTransactionBuilder, effectiveOccurrenceTopology, executeCommand, isPortEndpoint, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { boundaryItems, buildGraphConnectivity, catalogTypesCompatible, constructsOf, coreCommandRegistry, createTransactionBuilder, deriveBoundarySchema, effectiveOccurrenceTopology, elabInputsOf, elabOutputsOf, elaborateInterface, executeCommand, isPortEndpoint, subgraphDefIdOf, typesCompatible, widgetRepresentationsOf, type BoundaryBinding, type CommandInvocation, type Json, type LinkEndpoint, type MenuContext, type MenuItem, type MenuRegistry, type MenuTarget, type NodeSchema, type ResolvedMenuGroup, type SchemaResolver, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 
 /** Where and on what the menu opened; anchored in canvas-pane CSS px. */
 export interface MenuAnchor {
@@ -206,6 +206,64 @@ export function widgetRepresentationAddress(
     nodeId: hit.row.familyOwner?.nodeId ?? hit.node.id,
     inputId: hit.row.familyOwner?.valueKey ?? hit.row.valueKey,
   }
+}
+
+/** Pair choices use the body-facing types, not collected outer list types. */
+export function carriedPairMenuGroup(input: {
+  readonly document: WorkflowDocument
+  readonly scene: Scene
+  readonly graphId: string
+  readonly nodeId: string
+  readonly side: 'in' | 'out'
+  readonly port: string
+  readonly resolve: SchemaResolver
+  readonly disabled: boolean
+}): ResolvedMenuGroup | undefined {
+  const node = input.document.graphs[input.graphId]?.nodes[input.nodeId]
+  const region = node?.region
+  if (node === undefined || region?.kind !== 'repeat') return undefined
+  const bodyId = subgraphDefIdOf(node.type)
+  const body = bodyId === undefined ? undefined : input.document.graphs[bodyId]
+  if (body === undefined || input.side === 'in' &&
+      (region.elementPorts?.includes(input.port) || region.countPort === input.port)) return undefined
+  const schema = deriveBoundarySchema(body, input.resolve).schema
+  if (schema === undefined) return undefined
+  const elab = elaborateInterface(schema, node)
+  const parent = input.document.graphs[input.graphId]!
+  const connected = buildGraphConnectivity(parent)(node.id)
+  const boundaryDriven = new Set<string>(boundaryItems(parent.boundary, 'inputs').flatMap((item) =>
+    [item.binds, ...(item.alsoBinds ?? [])].flatMap((binding) =>
+      binding.kind === 'port' && binding.node === node.id ? [binding.port] : [])))
+  const wireless = new Set(boundaryItems(body.boundary, 'inputs')
+    .filter((item) => item.wireHidden === true && !connected.isInputConnected(item.id) && !boundaryDriven.has(item.id)).map((item) => item.id))
+  const inputs = elabInputsOf(elab).map((pin) => pin.spec)
+    .filter((pin) => !region.elementPorts?.includes(pin.id) && pin.id !== region.countPort && !wireless.has(pin.id))
+  const outputs = elabOutputsOf(elab).map((pin) => pin.spec).filter((pin) => pin.id !== region.untilOutput)
+  const existing = input.side === 'in'
+    ? Object.entries(region.outputRoles ?? {}).find(([, role]) => role.kind === 'state' && role.statePort === input.port)
+    : Object.entries(region.outputRoles ?? {}).find(([id, role]) => id === input.port && role.kind === 'state')
+  const action = (inputId: string, outputId: string, carried: boolean) => ({ kind: 'command' as const, invocation: {
+    command: 'region.setCarriedPair', params: { graphId: input.graphId, nodeId: input.nodeId, inputId, outputId, carried },
+  } })
+  if (existing?.[1].kind === 'state') return { group: '41-repeat-carry', items: [{
+    id: 'core.repeat.carry', label: 'Carry to next round', checked: true, disabled: input.disabled,
+    action: action(existing[1].statePort, existing[0], false),
+  }] }
+  const target = (input.side === 'in' ? inputs : outputs).find((pin) => pin.id === input.port)
+  if (target === undefined) return undefined
+  const candidates = (input.side === 'in' ? outputs : inputs).filter((pin) => {
+    const from = input.side === 'in' ? pin.type : target.type
+    const to = input.side === 'in' ? target.type : pin.type
+    return (input.scene.typeAcceptance === undefined ? undefined : catalogTypesCompatible(from, to, input.scene.typeAcceptance))
+      ?? typesCompatible(from, to)
+  }).map((pin): MenuItem => ({
+    id: `core.repeat.carry.${pin.id}`, label: pin.displayName ?? pin.id, disabled: input.disabled,
+    action: action(input.side === 'in' ? input.port : pin.id, input.side === 'out' ? input.port : pin.id, true),
+  }))
+  if (candidates.length === 0) return undefined
+  return { group: '41-repeat-carry', items: [{ id: 'core.repeat.carry', label: 'Carry to next round', disabled: input.disabled,
+    ...(candidates.length === 1 ? { action: candidates[0]!.action! } : { children: candidates }),
+  }] }
 }
 
 /** Until disconnects only the entered occurrence, never its shared body. */

@@ -3,7 +3,7 @@ import { buildScene, defaultTokens, type Hit } from '@dinkster/canvas'
 import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 import { intKind } from '@dinkster/widgets'
 import { toolboxMenuRequest } from '../src/CanvasHost.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
 
 const item = (id: string): MenuItem => ({
   id,
@@ -348,6 +348,96 @@ describe('curve histogram menu', () => {
       expect(menu(store.doc, 1, false, occurrence).label).toBe('Show histogram input')
     })
   }
+})
+
+it('pairs compatible Repeat pins from either menu and ends the pair in one undo step', () => {
+  const number = { kind: 'concrete' as const, name: 'FLOAT' }
+  const schema: NodeSchema = { type: 'Work', displayName: 'Work', category: 'test', source: 'v3', isOutputNode: false,
+    body: [
+      { kind: 'input', id: 'value', type: number, optional: false },
+      { kind: 'input', id: 'items', type: number, optional: false },
+      { kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: false },
+      { kind: 'output', id: 'next', type: number }, { kind: 'output', id: 'alternate', type: number },
+      { kind: 'output', id: 'done', type: { kind: 'concrete', name: 'BOOLEAN' } },
+    ] }
+  const resolve = () => schema
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'carry-menu', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
+      first: { id: 'first', type: '#body', values: { value: 2, items: [1, 3] }, region: { kind: 'repeat', elementPorts: ['items'] } },
+      second: { id: 'second', type: '#body', values: {}, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { work: { id: 'work', type: 'Work', values: {} } }, boundary: { body: [
+        ...['value', 'items', 'text'].map((id) => ({ kind: 'input', id, binds: { kind: 'port', node: 'work', port: id } })),
+        ...['next', 'alternate', 'done'].map((id) => ({ kind: 'output', id, displayName: `${id} result`, binds: { kind: 'port', node: 'work', port: id } })),
+      ] } },
+  }, view: { graphs: {} } })
+  expect(loaded.diagnostics).toEqual([])
+  const document = loaded.document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const menu = (side: 'in' | 'out', port: string, disabled = false) => {
+    const scene = buildScene({ document: store.doc, graphId: 'root', resolve, tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    return carriedPairMenuGroup({ document: store.doc, scene, graphId: 'root', nodeId: 'first', side, port, resolve, disabled })?.items[0]
+  }
+  expect(menu('in', 'items')).toBeUndefined()
+  expect(menu('in', 'text')).toBeUndefined()
+  expect(menu('out', 'done')).toBeUndefined()
+  expect(menu('in', 'value', true)?.disabled).toBe(true)
+  const choices = menu('in', 'value')!.children!
+  expect(choices.map((item) => item.label)).toEqual(['next result', 'alternate result'])
+  const selected = choices[1]!
+  if (selected.action?.kind !== 'command') throw new Error('pair command missing')
+  expect(store.dispatch(selected.action.invocation).ok).toBe(true)
+  expect(store.doc.graphs.root!.nodes.first!.region?.outputRoles?.alternate).toEqual({ kind: 'state', statePort: 'value' })
+  expect(menu('in', 'value')!.checked).toBe(true)
+  const unpair = menu('out', 'alternate')!
+  expect(unpair.checked).toBe(true)
+  expect(store.doc.graphs.body).toEqual(document.graphs.body)
+  expect(store.doc.graphs.root!.nodes.second).toEqual(document.graphs.root!.nodes.second)
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(document)
+  const direct = menu('out', 'next')!
+  expect(direct.children).toBeUndefined()
+  if (direct.action?.kind !== 'command') throw new Error('direct pair command missing')
+  expect(store.dispatch(direct.action.invocation).ok).toBe(true)
+  const end = menu('in', 'value')!
+  if (end.action?.kind !== 'command') throw new Error('unpair command missing')
+  expect(store.dispatch(end.action.invocation).ok).toBe(true)
+  expect(store.doc.graphs.root!.nodes.first!.region?.statePorts).toBeUndefined()
+  expect(store.doc.graphs.root!.nodes.first!.region?.outputRoles?.next).toEqual({ kind: 'last' })
+  expect(store.undo()).toBe(true)
+  expect(menu('in', 'value')!.checked).toBe(true)
+})
+
+it('offers hidden Repeat fields only when driven and always lets an existing carry end', () => {
+  const number = { kind: 'concrete' as const, name: 'FLOAT' }
+  const schema: NodeSchema = { type: 'Work', displayName: 'Work', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'value', type: number, optional: false }, { kind: 'output', id: 'next', type: number }] }
+  const resolve = () => schema
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'carry-hidden', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+      loop: { id: 'loop', type: '#body', values: { value: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { work: { id: 'work', type: 'Work', values: {} } }, boundary: { body: [
+        { kind: 'input', id: 'value', promoted: true, wireHidden: true, binds: { kind: 'port', node: 'work', port: 'value' } },
+        { kind: 'output', id: 'next', binds: { kind: 'port', node: 'work', port: 'next' } },
+      ] } },
+  }, view: { graphs: {} } })
+  expect(loaded.diagnostics).toEqual([])
+  const document = loaded.document!
+  const menu = (doc: WorkflowDocument) => carriedPairMenuGroup({ document: doc,
+    scene: buildScene({ document: doc, graphId: 'root', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }), graphId: 'root', nodeId: 'loop', side: 'out', port: 'next', resolve, disabled: false })?.items[0]
+  expect(menu(document)).toBeUndefined()
+  const driven = { ...document, graphs: { ...document.graphs, root: { ...document.graphs.root!, boundary: { body: [
+    { kind: 'input' as const, id: 'start', binds: { kind: 'port' as const, node: asNodeId('loop'), port: 'value' } },
+  ] } } } }
+  expect(menu(driven)?.label).toBe('Carry to next round')
+  const store = new DocumentStore(document, coreCommandRegistry())
+  expect(store.dispatch({ command: 'region.setCarriedPair', params: { graphId: 'root', nodeId: 'loop', inputId: 'value', outputId: 'next', carried: true } }).ok).toBe(true)
+  expect(menu(store.doc)?.checked).toBe(true)
 })
 
 it('disconnects Until through its short menu without changing its body or sibling', () => {
