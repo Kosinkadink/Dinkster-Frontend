@@ -70,9 +70,13 @@ test('Field names use the unused room before their drawn values', async ({ page 
   const wholeValue = policies.find((sample) => sample.label === 'choice' && sample.width === 130)!
   expect(wholeValue.draws.find((draw) => draw.align === 'right')!.text).toBe('abcdefghijk')
   expect(wholeValue.draws.find((draw) => draw.align === 'left')!.text).not.toBe('choice')
+  const noRoom = policies.find((sample) => sample.label === 'choice' && sample.width === 95)!
+  expect(noRoom.draws.find((draw) => draw.align === 'left')!.text).not.toBe('choice')
   for (const sample of policies.filter((sample) => sample.label === 'populated')) {
     expect(sample.draws.map((draw) => draw.text)).toContain('populated')
-    expect(sample.draws.find((draw) => draw.align === 'right')!.text).toBe(Array.isArray(sample.value) ? '3 selected' : '3 lines')
+    const value = sample.width === 168 ? Array.isArray(sample.value) ? '3 selected' : '3 lines'
+      : Array.isArray(sample.value) ? 'DPM++ 2M SDE, Euler, DPM++ 2M' : '# Heading (3 lines)'
+    expect(sample.draws.find((draw) => draw.align === 'right')!.text).toBe(value)
   }
   expect(edits[0]).toBe(idle)
   for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)

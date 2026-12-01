@@ -169,8 +169,7 @@ export function mount(pointer = false) {
   ctx.rect(0, 0, 0, 0)
   ctx.clip()
   for (const label of ['choice', 'text 1', 'text 12']) {
-    for (const value of ['A deliberately long value that cannot fit', 'abcdefghijk']) {
-      const width = value === 'abcdefghijk' ? 130 : 220
+    for (const [width, value] of [[220, 'A deliberately long value that cannot fit'], [130, 'abcdefghijk'], [95, 'A deliberately long value that cannot fit']] as const) {
       draws = []
       painter({ ctx, row: { ...original, label, viewId: 'core.line', spec: { widgetType: 'STRING', options: {} } },
         value, x: 0, y: 0, width, rowHeight: original.height, tokens, connected: false })
@@ -181,10 +180,12 @@ export function mount(pointer = false) {
     ['core.markdown', { widgetType: 'MARKDOWN', options: {} }, '# Heading\nline two\nline three'],
     ['core.multiSelect', { widgetType: 'MULTI_COMBO', options: {} }, ['DPM++ 2M SDE', 'Euler', 'DPM++ 2M']],
   ] as const) {
-    draws = []
-    painter({ ctx, row: { ...original, label: 'populated', viewId, spec },
-      value: value as Json, x: 0, y: 0, width: 168, rowHeight: original.height, tokens, connected: false })
-    policies.push({ label: 'populated', width: 168, value: value as Json, draws })
+    for (const width of [168, 320]) {
+      draws = []
+      painter({ ctx, row: { ...original, label: 'populated', viewId, spec },
+        value: value as Json, x: 0, y: 0, width, rowHeight: original.height, tokens, connected: false })
+      policies.push({ label: 'populated', width, value: value as Json, draws })
+    }
   }
   ctx.restore()
   document.body.replaceChildren(canvas)
