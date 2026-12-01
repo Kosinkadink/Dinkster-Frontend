@@ -451,28 +451,33 @@ test('saved workflows and blueprints drag from the library onto a Board at the d
   expect(await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))).toEqual(saved.document)
 })
 
-test('row help disappears outside its list and returns with its still-current row', async ({ page }, testInfo) => {
+test('row help disappears outside its list and returns with its still-current row', async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.goto('/')
   await targetNativeBackend(page)
   const prefix = uniqueName('scroll-help')
-  await page.evaluate(async (prefix) => {
-    const app = window.__dinksterTest!.app
-    const backend = app.backendForTab(app.activeTab()!)
-    if (backend.protocol !== 'dinkster') throw new Error('Native backend required')
-    const digest = await backend.connection.uploadAsset(JSON.stringify(app.activeTab()!.store.doc))
-    for (let index = 0; index < 28; index++) {
-      await backend.connection.createLibraryRecord({ scope: 'local', name: `${prefix}-${index}`, digest,
-        mediaType: 'application/vnd.dinkster.workflow+json', labels: ['workflow'] })
-    }
-  }, prefix)
+  const document = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
+  const uploaded = await request.post(`${NATIVE_BACKEND}/api/assets`, {
+    headers: { 'Content-Type': 'application/octet-stream' }, data: document,
+  })
+  expect(uploaded.ok()).toBe(true)
+  const { digest } = await uploaded.json() as { digest: string }
+  for (let index = 0; index < 28; index++) {
+    const created = await request.post(`${NATIVE_BACKEND}/api/library`, { data: {
+      scope: 'local', project: 'default', name: `${prefix}-${index}`, digest,
+      mediaType: 'application/vnd.dinkster.workflow+json', labels: ['workflow'],
+    } })
+    expect(created.ok()).toBe(true)
+  }
   await openWorkflows(page)
   const library = page.getByTestId('library-overlay')
   await library.getByTestId('collection-search').fill(prefix)
   const rows = library.getByTestId('collection-entry')
+  await expect(rows.first()).toContainText(prefix)
   await rows.first().focus()
   await page.keyboard.press('ArrowDown')
   const row = rows.nth(1)
+  await row.hover()
   const tooltip = page.getByTestId('app-tooltip')
   await expect(tooltip).toBeVisible()
   const title = await tooltip.textContent()
