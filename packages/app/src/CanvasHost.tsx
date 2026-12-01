@@ -202,7 +202,7 @@ import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCor
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -3340,6 +3340,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const graphId = tab ? currentGraphId(tab) : ''
       const nodeId = [...controller.getSelection()][0]
       if (!tab || isReadOnlyTab(tab) || !reg || !nodeId || !canFlattenSubgraph()) return false
+      if (flattenRefusalOfSelection(tab) !== undefined) return false
       const occurrenceNode = scene.nodes.find((node) => node.id === nodeId)
       const target = captureLifecycleTarget(tab, graphId)
       try {
@@ -3508,15 +3509,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               action: { kind: 'host' as const, action: 'extractSubgraph' },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
             },
-            // Repeating subgraphs keep the action pressable so its refusal is shown.
             ...(canFlattenSubgraph() ? [{
               id: 'core.subgraph.flatten',
               label: 'Flatten subgraph',
               icon: 'ungroup',
               ...(props.app.keybindings.combo('subgraph.flatten') ? { shortcut: props.app.keybindings.combo('subgraph.flatten')! } : {}),
               action: { kind: 'host' as const, action: 'flattenSubgraph' },
-              disabled: isReadOnlyTab(tab) || (flattenRefusal !== undefined &&
-                flattenRefusal.code !== 'subgraph.flatten.repeatUnsupported'),
+              disabled: isReadOnlyTab(tab) || flattenRefusal !== undefined,
             }] : []),
             // Saving reads the document only, so a frozen run view may save too.
             ...(canFlattenSubgraph() ? [{
@@ -3541,7 +3540,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         : submenu?.children !== undefined
           ? [{ group: `toolbox-${submenuId}`, items: submenu.children }]
           : []
-      if (groups.length === 0) {
+      if (menuFlat(groups).length === 0) {
         if (target.kind === 'saveTarget') {
           openCanvasMenu({ kind: 'node', nodeId: target.nodeId }, worldX, worldY)
           return

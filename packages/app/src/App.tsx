@@ -42,6 +42,7 @@ import { CanvasHost, coreOccurrencePlanner } from './CanvasHost.js'
 import { tabPicture } from './tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
 import { ContextMenu } from './ContextMenu.js'
+import { menuFlat } from './menu-target.js'
 import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runAttributionLabel } from './run-attribution.js'
@@ -287,6 +288,7 @@ export function DinksterAppMenu(props: {
     }]
   }
   const show = (): void => {
+    if (menuFlat(groups()).length === 0) return
     const rect = button.getBoundingClientRect()
     setAnchor({ x: rect.left, y: rect.bottom + 2 })
     setOpen(true)
@@ -358,15 +360,14 @@ export function DinksterAppMenu(props: {
   )
 }
 
-/** Shell-level keybinding dispatch, including explanatory disabled Ctrl+S. */
+/** Shell-level keybinding dispatch. Unavailable Save also suppresses browser Save page. */
 export function dispatchAppCommandKey(
   app: Pick<AppState, 'commands' | 'keybindings'>,
   event: KeyboardEvent,
   hasActiveTab: boolean,
 ): void {
   if (event.defaultPrevented) return
-  // Native text surfaces own every key, including the unavailable-save path
-  // that intentionally crosses ordinary input and modal suppression.
+  // Native text surfaces own every key, including unavailable Save.
   if (isNativeTextScopeTarget(event.target)) return
   const save = app.commands.get('workflow.save')
   if (
@@ -374,11 +375,7 @@ export function dispatchAppCommandKey(
     save?.enabled?.() === false &&
     app.keybindings.combos('workflow.save').includes(comboFromEvent(event))
   ) {
-    // An unavailable Save is the one shortcut that must cross input/modal
-    // suppression: otherwise the browser handles Ctrl+S as "save page" and
-    // the user gets neither an app save nor the reason it is unavailable.
     event.preventDefault()
-    save.run()
     return
   }
   const commandId = app.keybindings.match(event)

@@ -279,13 +279,13 @@ describe('workflow tabs', () => {
     try {
       open('templates')
       expect([...root.querySelectorAll('[data-item-id]')].map((row) => row.getAttribute('data-item-id')))
-        .toEqual(['workflow.close', 'workflow.closeOthers'])
+        .toEqual(['workflow.close'])
       root.querySelector('[data-testid="context-menu"]')!.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
       )
       open('board')
       expect([...root.querySelectorAll('[data-item-id]')].map((row) => row.getAttribute('data-item-id')))
-        .toEqual(['workflow.share', 'workflow.close', 'workflow.closeOthers'])
+        .toEqual(['workflow.share', 'workflow.close'])
       root.querySelector('[data-item-id="workflow.share"]')!.dispatchEvent(
         new MouseEvent('mousedown', { bubbles: true, cancelable: true }),
       )
@@ -355,24 +355,24 @@ describe('workflow tabs', () => {
     view.dispose()
   })
 
-  it('disables the live previews submenu on a frozen execution snapshot tab', () => {
+  it('omits the live previews submenu on a frozen execution snapshot tab', () => {
     const set = vi.fn()
     const view = fixture({ mode: () => undefined, set })
     view.root.querySelector<HTMLElement>('[data-tab-id="two"]')!.dispatchEvent(
       new MouseEvent('contextmenu', { clientX: 120, clientY: 40, bubbles: true, cancelable: true }),
     )
 
-    expect(view.root.querySelector('[data-item-id="workflow.previews"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(view.root.querySelector('[data-item-id="workflow.previews"]')).toBeNull()
     view.dispose()
   })
 
-  it('disables Share when the targeted workflow cannot be shared', () => {
+  it('omits Share when the targeted workflow cannot be shared', () => {
     const view = fixture()
     view.root.querySelector<HTMLElement>('[data-tab-id="two"]')!.dispatchEvent(
       new MouseEvent('contextmenu', { clientX: 120, clientY: 40, bubbles: true, cancelable: true }),
     )
 
-    expect(view.root.querySelector('[data-item-id="workflow.share"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(view.root.querySelector('[data-item-id="workflow.share"]')).toBeNull()
     view.dispose()
   })
 

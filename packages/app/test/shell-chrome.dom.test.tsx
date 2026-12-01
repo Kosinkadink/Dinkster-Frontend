@@ -499,19 +499,18 @@ describe('Dinkster app menu', () => {
     dispose()
   })
 
-  it('exposes disabled Save semantics without dispatching it', async () => {
+  it('omits unavailable Save without dispatching it', async () => {
     const { root, save, dispose } = menuFixture(true)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
-    const saveItem = root.querySelector('[data-item-id="workflow.save"]')!
-    expect(saveItem.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="workflow.save"]')).toBeNull()
     root.querySelector('[data-testid="context-menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     root.querySelector('[data-testid="context-menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(save).not.toHaveBeenCalled()
     dispose()
   })
 
-  it('does not dispatch a disabled command row by mouse', () => {
+  it('does not open an application menu containing only unavailable commands', () => {
     const commands = new CommandRegistry()
     const settings = new SettingsRegistry(undefined)
     const keybindings = new KeybindingRegistry(settings)
@@ -524,9 +523,9 @@ describe('Dinkster app menu', () => {
       <DinksterAppMenu commands={commands} keybindings={keybindings} />
     ), root)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    const item = root.querySelector('[data-item-id="edit.undo"]')!
-    expect(item.getAttribute('aria-disabled')).toBe('true')
-    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(root.querySelector('[data-item-id="edit.undo"]')).toBeNull()
+    expect(root.querySelector('[role="menu"]')).toBeNull()
+    expect(root.querySelector('[data-testid="dinkster-menu-button"]')?.getAttribute('aria-expanded')).toBe('false')
     expect(undo).not.toHaveBeenCalled()
     dispose()
   })
@@ -545,8 +544,8 @@ describe('Dinkster app menu', () => {
     ), root)
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    expect(root.querySelector('[data-item-id="edit.undo"]')?.getAttribute('aria-disabled')).toBe('true')
-    expect(root.querySelector('[data-item-id="edit.redo"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="edit.undo"]')).toBeNull()
+    expect(root.querySelector('[data-item-id="edit.redo"]')).toBeNull()
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
 
     expect((await app.dispatchTo(tab, {
@@ -563,7 +562,7 @@ describe('Dinkster app menu', () => {
     dispose()
   })
 
-  it('disables canvas commands without a bridge and keeps fit enabled with an empty selection', () => {
+  it('omits canvas commands without a bridge and keeps fit available with an empty selection', () => {
     const app = prepareWorkflowApp(new AppState())
     app.createWorkflow()
     const fitSelection = vi.fn()
@@ -578,8 +577,8 @@ describe('Dinkster app menu', () => {
     ), root)
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    expect(root.querySelector('[data-item-id="edit.selectAll"]')?.getAttribute('aria-disabled')).toBe('true')
-    expect(root.querySelector('[data-item-id="view.fitSelection"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="edit.selectAll"]')).toBeNull()
+    expect(root.querySelector('[data-item-id="view.fitSelection"]')).toBeNull()
     app.canvasBridge.set({
       selectedNodes: () => [],
       groupMembers: () => undefined,
@@ -604,6 +603,31 @@ describe('Dinkster app menu', () => {
 })
 
 describe('canvas context menu availability', () => {
+  it('omits unavailable actions and empty submenus without leaving empty sections or menus', () => {
+    const action = (id: string, disabled = false) => ({ id, label: id, disabled, action: { kind: 'host' as const, action: id } })
+    const [groups, setGroups] = createSignal<readonly ResolvedMenuGroup[]>([
+      { group: 'empty-first', items: [action('unavailable-first', true)] },
+      { group: 'first', items: [action('first')] },
+      { group: 'empty-middle', items: [{ id: 'empty-parent', label: 'Empty parent', children: [action('unavailable-child', true)] }] },
+      { group: 'last', items: [{ id: 'parent', label: 'Parent', children: [action('unavailable-nested', true), action('available-nested')] }] },
+      { group: 'empty-last', items: [action('unavailable-last', true)] },
+    ])
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ContextMenu
+      menu={{ x: 10, y: 20, worldX: 10, worldY: 20, get groups() { return groups() } }}
+      onInvoke={() => undefined} onClose={() => undefined}
+    />, root)
+    expect([...root.querySelectorAll('[data-item-id]')].map((item) => item.getAttribute('data-item-id'))).toEqual(['first', 'parent'])
+    expect(root.querySelectorAll('[role="separator"]')).toHaveLength(1)
+    root.querySelector('[data-item-id="parent"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(root.querySelector('[data-item-id="unavailable-nested"]')).toBeNull()
+    expect(root.querySelector('[data-item-id="available-nested"]')).not.toBeNull()
+    setGroups([{ group: 'empty', items: [action('unavailable', true)] }])
+    expect(root.querySelector('[role="menu"]')).toBeNull()
+    dispose()
+  })
+
   it.each([
     ['en', 'Clear unused slots', 'Clear unused slots on 2 nodes'],
     ['zh', '\u6e05\u9664\u672a\u4f7f\u7528\u7684\u63d2\u69fd', '\u6e05\u9664 2 \u4e2a\u8282\u70b9\u4e0a\u672a\u4f7f\u7528\u7684\u63d2\u69fd'],
@@ -642,7 +666,7 @@ describe('canvas context menu availability', () => {
     }
   })
 
-  it('marks create empty subgraph aria-disabled and refuses invocation for a frozen tab', () => {
+  it('omits create empty subgraph for a frozen tab', () => {
     const registry = createMenuRegistry()
     for (const contribution of coreMenuContributions()) registry.register(contribution)
     const doc = {
@@ -668,9 +692,7 @@ describe('canvas context menu availability', () => {
         onClose={() => undefined}
       />
     ), root)
-    const item = root.querySelector('[data-item-id="core.canvas.createSubgraph"]')!
-    expect(item.getAttribute('aria-disabled')).toBe('true')
-    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(root.querySelector('[data-item-id="core.canvas.createSubgraph"]')).toBeNull()
     expect(onInvoke).not.toHaveBeenCalled()
     expect(root.querySelector('[data-testid="context-menu"]')).not.toBeNull()
     dispose()
@@ -1165,14 +1187,14 @@ describe('workflow file commands', () => {
     expect(app.toastNotifications.get().at(-1)?.message).toContain('picker blocked')
   })
 
-  it('consumes unavailable Ctrl+S and reports why the targeted snapshot cannot save', async () => {
+  it('consumes unavailable Ctrl+S without a refusal message', async () => {
     const app = executionSnapshotApp()
     const event = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true })
     dispatchAppCommandKey(app, event, true)
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
+    expect(app.toastNotifications.get()).toEqual([])
   })
 
   it('consumes unavailable Ctrl+S when it bubbles from an input', async () => {
@@ -1187,7 +1209,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
+    expect(app.toastNotifications.get()).toEqual([])
   })
 
   it('leaves unavailable Ctrl+S native inside a native text scope', async () => {
@@ -1219,7 +1241,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
+    expect(app.toastNotifications.get()).toEqual([])
   })
 
   it('dispatches extract and flatten through their registered keyboard shortcuts', () => {
