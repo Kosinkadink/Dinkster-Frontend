@@ -1665,7 +1665,7 @@ export class CanvasRenderer {
 
   /**
    * The row whose field is open over the canvas. The canvas leaves that row
-   * unpainted, so nothing of it shows around the field.
+   * unpainted, except a Repeat mark that keeps its pressed face beside its list.
    */
   setOpenRow(row: { readonly nodeId: string; readonly valueKey: string } | undefined): void {
     const next = row === undefined ? {} : { [row.nodeId]: row.valueKey }
@@ -5318,7 +5318,9 @@ export class CanvasRenderer {
       const x = node.x + row.inset
       const width = row.width!
       const y = rowY + row.height / 2
-      ctx.fillStyle = t.colors.widgetBackground
+      const hovered = this.overlay.hoveredWidget?.nodeId === sceneNode.id && this.overlay.hoveredWidget.valueKey === row.valueKey
+      ctx.fillStyle = this.openRows[sceneNode.id] === row.valueKey ? t.colors.buttonFillPressed
+        : hovered ? t.colors.buttonFillHover : t.colors.buttonFill
       ctx.fillRect(x, rowY, width, row.height)
       ctx.save()
       ctx.strokeStyle = pinColorOf(t, pin.innerType ?? pin.type)

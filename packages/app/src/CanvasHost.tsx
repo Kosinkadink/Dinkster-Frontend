@@ -4371,10 +4371,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
     const unsubscribePresentation = renderer.onPresentationChange(refreshPresentationNodes)
     const unsubscribeDetailScale = renderer.onDetailMinScaleChange(setDetailMinScale)
-    // A row edited in place is drawn by its field, so the canvas leaves it out.
+    // Fields draw open rows themselves; a Repeat mark keeps its pressed face.
     createEffect(() => {
       const ed = editor()
-      renderer.setOpenRow(ed?.inRow !== undefined && ed !== rowHandedOff() && ed.target.kind === 'input'
+      renderer.setOpenRow(ed?.target.kind === 'input' &&
+        (ed.target.repeatPin !== undefined || ed.inRow !== undefined && ed !== rowHandedOff())
         ? { nodeId: ed.target.nodeId, valueKey: ed.target.valueKey }
         : undefined)
     })
