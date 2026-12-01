@@ -1090,7 +1090,8 @@ describe('canvas hover targets', () => {
       harness.fire('pointermove', nameX, y - defaultTokens.fontSize)
       expect(hover.mock.lastCall?.[0]).toMatchObject({ kind: 'pin', hit: { pin: { label: pin.label }, type: pin.type } })
       const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
-      harness.replaceScene({ ...scene, nodes: [...scene.nodes, { ...inner, id: 'outside', source: undefined,
+      const { source: _source, ...outside } = inner
+      harness.replaceScene({ ...scene, nodes: [...scene.nodes, { ...outside, id: 'outside',
         x: nameX - 10, y: y - defaultTokens.fontSize - 10 }] })
       harness.fire('pointermove', nameX, y - defaultTokens.fontSize)
       expect(hover.mock.lastCall?.[0]).not.toMatchObject({ kind: 'pin', hit: { node: { id: 'frame' } } })

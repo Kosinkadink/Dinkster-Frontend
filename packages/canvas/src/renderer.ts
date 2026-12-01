@@ -3219,6 +3219,12 @@ export class CanvasRenderer {
         ctx.textAlign = pin.direction === 'in' ? 'left' : 'right'
         ctx.fillText(fitText(ctx, pin.label, t.nodeMinWidth), x + (pin.direction === 'in' ? t.padX : -t.padX), y - t.fontSize)
       }
+      if (contentDetail) {
+        const drawn = { ...node, x: node.x + o.dx, y: node.y + o.dy }
+        for (const row of node.layout.rows) {
+          if (row.kind === 'widget') this.drawFieldRow(ctx, node, drawn, row)
+        }
+      }
       ctx.restore()
     }
 

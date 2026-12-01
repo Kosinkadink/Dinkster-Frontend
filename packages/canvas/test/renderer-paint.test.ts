@@ -166,7 +166,10 @@ const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
 it('keeps an unrelated node above frame edge names and gives it the covered frame hits', () => {
   const type = { kind: 'concrete' as const, name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
-    body: [{ kind: 'input', id: 'in', type, optional: true }, { kind: 'output', id: 'out', type }] }
+    body: [{ kind: 'input', id: 'in', type, optional: true },
+      { kind: 'input', id: 'count', displayName: 'Count', type, optional: false,
+        widget: { widgetType: 'INT', options: {}, default: 7 } },
+      { kind: 'output', id: 'out', type }] }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-stacking', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
       outer: { id: 'outer', type: 'Pass', title: 'Unrelated node', values: {} },
@@ -178,9 +181,14 @@ it('keeps an unrelated node above frame edge names and gives it the covered fram
       ] } },
   }, view: { graphs: { root: { nodes: { frame: { position: { x: 300, y: 100 }, frame: { open: true } },
     outer: { position: { x: 0, y: 0 } } } }, body: { nodes: { inner: { position: { x: 60, y: 50 } } } } } } }).document!
-  const original = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
-  const frame = original.nodes.find((node) => node.id === 'frame')!
-  const outer = original.nodes.find((node) => node.id === 'outer')!
+  const built = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  const outer = built.nodes.find((node) => node.id === 'outer')!
+  const baseFrame = built.nodes.find((node) => node.id === 'frame')!
+  const field = outer.layout.rows.find((row) => row.kind === 'widget')!
+  const row = { ...field, label: 'Frame count', inset: defaultTokens.padX, width: defaultTokens.nodeMinWidth,
+    y: baseFrame.layout.pins[0]!.y + defaultTokens.rowHeight }
+  const frame = { ...baseFrame, layout: { ...baseFrame.layout, rows: [row] } }
+  const original = { ...built, nodes: built.nodes.map((node) => node.id === frame.id ? frame : node) }
   const pin = frame.layout.pins[0]!
   for (const last of [false, true]) for (const selected of ['frame', 'outer']) {
     const placed = { ...outer, x: frame.x - 40, y: frame.y + pin.y - 20 }
@@ -202,6 +210,15 @@ it('keeps an unrelated node above frame edge names and gives it the covered fram
       expect(hit.kind === 'header' ? hit.node.id : hit.kind).toBe('outer')
       expect(hitTestPin(scene, frame.x, frame.y + pin.y)).toBeUndefined()
       expect(hoveredNodeAt(scene, frame.x, frame.y + pin.y)?.id).toBe('outer')
+      const fieldAt = calls.findIndex((call) => call.method === 'fillText' && call.args[0] === 'Frame count')
+      expect(fieldAt).toBeGreaterThanOrEqual(0)
+      expect(outerAt).toBeGreaterThan(fieldAt)
+      const fieldX = frame.x + row.inset + 20
+      const fieldY = frame.y + row.y + row.height / 2
+      expect(hitTest(original, fieldX, fieldY)).toMatchObject({ kind: 'widget', node: { id: 'frame' } })
+      const fieldScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
+        ? { ...node, x: fieldX - 40, y: fieldY - 15 } : node) }
+      expect(hitTest(fieldScene, fieldX, fieldY)).toMatchObject({ kind: 'header', node: { id: 'outer' } })
       const headerScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
         ? { ...node, x: frame.x + 25, y: frame.y - 5 } : node) }
       const headerHit = hitTest(headerScene, frame.x + 50, frame.y + 10)
