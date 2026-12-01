@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob, ModelSettingsState, MountDescriptor } from '@dinkster/client'
 import { formatByteProgress, formatByteSize, type ReadonlySignal } from '@dinkster/core'
-import { PageLoadError, ProductButton, ProductConfirmation, ProductErrorBanner, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, type ProductModel } from '@dinkster/ui'
+import { PageLoadError, ProductErrorBanner, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, ProductToast, type ProductModel, type ProductToastNotification } from '@dinkster/ui'
 import { RotateCw } from 'lucide-solid'
 import { SearchInput } from './SearchSurface.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -11,7 +11,7 @@ import { mountAssetSource } from './asset-browser/mountAssetSource.js'
 import { localMountScanAdapter } from './asset-browser/local-mount-logical-model.js'
 import { ingestLogicalModels } from './asset-browser/logical-model-merge.js'
 import { logicalModelVariantName, modelOtherNames, modelVersionName } from './asset-browser/logical-model-collection-source.js'
-import { committableAssetRef, type CanonicalAssetRef } from './asset-browser/helpers.js'
+import { committableAssetRef } from './asset-browser/helpers.js'
 import type { LogicalModel, LogicalModelVariant } from './asset-browser/logical-model.js'
 import type { AssetBrowserItem } from './asset-browser/types.js'
 import { FolderPath } from './FolderPath.js'
@@ -43,19 +43,7 @@ export function LibraryModels(props: {
   const [partialError, setPartialError] = createSignal<PageLoadError>()
   const [loadFailed, setLoadFailed] = createSignal<PageLoadError>()
   const [busy, setBusy] = createSignal(false)
-  const [confirmation, setConfirmation] = createSignal<{
-    readonly modelId: string
-    readonly versionId: string
-    readonly name: string
-    readonly kind: string
-    readonly asset: CanonicalAssetRef
-  }>()
-  const [hideError, setHideError] = createSignal(false)
-  const cancelHide = () => {
-    setConfirmation(undefined)
-    setHideError(false)
-    setBusy(false)
-  }
+  const [notification, setNotification] = createSignal<ProductToastNotification>()
   let generation = 0
   let request = 0
   let controller: AbortController | undefined
@@ -134,7 +122,8 @@ export function LibraryModels(props: {
     setError('')
     setPartialError(undefined)
     setLoadFailed(undefined)
-    cancelHide()
+    setNotification(undefined)
+    setBusy(false)
     onCleanup(connection.onMountsChanged(() => { void load(connection) }))
     onCleanup(() => { generation++; controller?.abort() })
     untrack(() => { void load(connection) })
@@ -256,33 +245,36 @@ export function LibraryModels(props: {
     const variant = model?.variants.find((candidate) => versionKey(candidate) === versionId)
     return model && variant ? { model, variant } : undefined
   }
-  createEffect(() => {
-    query(); kind(); folder()
-    cancelHide()
-  })
-  const askHide = (modelId: string, versionId: string) => {
+  const hide = async (modelId: string, versionId: string) => {
     const selected = resolve(modelId, versionId)
-    if (!selected) return
+    if (!selected || busy()) return
     const asset = localRef(selected.model, selected.variant)
     if (!asset) return
-    setHideError(false)
-    setConfirmation({ modelId, versionId, name: selected.model.displayName, kind: selected.model.kind, asset })
-  }
-  const hide = async () => {
-    const selected = confirmation()
-    if (!selected || busy()) return
     const owner = generation
     const connection = props.connection
-    const current = () => owner === generation && confirmation() === selected
+    const current = () => owner === generation
     setBusy(true)
-    setHideError(false)
+    setError('')
     try {
-      await connection.hideModel(selected.asset, selected.kind)
+      await connection.hideModel(asset, selected.model.kind)
       if (!current()) return
-      cancelHide()
+      const show = async () => {
+        if (!current() || busy()) return
+        setBusy(true)
+        setError('')
+        try {
+          await connection.unhideModel(asset.digest)
+          if (current()) await load(connection)
+        } catch {
+          if (current()) setError(message('modelVisibility.error'))
+        } finally { if (current()) setBusy(false) }
+      }
       await load(connection)
+      if (current()) setNotification({ message: message('modelVisibility.hidden', { name: selected.model.displayName }),
+        action: { label: message('modelVisibility.undo'), onSelect: () => { void show() } },
+      })
     } catch {
-      if (current()) setHideError(true)
+      if (current()) setError(message('modelVisibility.error'))
     } finally { if (current()) setBusy(false) }
   }
   const copyName = async (modelId: string, versionId: string) => {
@@ -346,26 +338,12 @@ export function LibraryModels(props: {
                 const job = selected && jobFor(selected.model, selected.variant)
                 if (job && (job.status === 'failed' || job.status === 'cancelled')) props.onDownload?.(job)
               }}
-              onSelect={(modelId, versionId) => {
-                const current = confirmation()
-                if (current && (current.modelId !== modelId || current.versionId !== versionId)) cancelHide()
-              }}
               onShowFolder={(modelId, versionId) => {
                 const selected = resolve(modelId, versionId)
                 if (selected) props.onOpenStorage(providersFor(selected.variant)[0]?.id)
               }}
               onCopyName={(modelId, versionId) => { void copyName(modelId, versionId) }}
-              onHide={askHide}
-              renderActions={(modelId, versionId) => {
-                const current = confirmation()
-                if (!current || current.modelId !== modelId || current.versionId !== versionId) return undefined
-                return <ProductConfirmation surface="inherit"
-                  title={message('modelVisibility.hideTitle', { name: current.name })}
-                  consequence={message('modelVisibility.confirm')}
-                  actionLabel={message('modelVisibility.hide')} intent="remove"
-                  pending={busy()} error={hideError() ? message('modelVisibility.error') : undefined}
-                  onCancel={cancelHide} onConfirm={() => { void hide() }} />
-              }} />
+              onHide={(modelId, versionId) => { void hide(modelId, versionId) }} />
           </Show>
         </div>
         <Show when={!partialError() && visible().length > 0}><footer class="library-model-footer">{message('library.models.count', {
@@ -375,5 +353,6 @@ export function LibraryModels(props: {
       </Show>
     </Show>
     </Show>
+    <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </section>
 }

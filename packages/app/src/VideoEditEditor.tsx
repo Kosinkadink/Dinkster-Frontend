@@ -10,6 +10,7 @@ import { ProductButton, ProductCheckbox } from './ProductControls.js'
 import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductSlider } from './ProductSlider.js'
+import { VideoPreview } from './VideoPreview.js'
 import {
   isVideoEditObject,
   normalizedVideoCrop,
@@ -48,6 +49,7 @@ export function VideoEditEditor(props: VideoEditEditorProps) {
   const [playhead, setPlayhead] = createSignal(0)
   const [peek, setPeek] = createSignal<ValuePeekResult>()
   const [playPreview, setPlayPreview] = createSignal(false)
+  const [previewPreferences, setPreviewPreferences] = createSignal({ autoplay: false, muted: true, loop: false })
   const [decodeError, setDecodeError] = createSignal<string>()
   const [numericErrors, setNumericErrors] = createSignal<Record<string, string | undefined>>({})
   const numericError = () => Object.values(numericErrors()).find((error) => error !== undefined)
@@ -223,7 +225,10 @@ export function VideoEditEditor(props: VideoEditEditorProps) {
         {playPreview() ? 'Close bounded preview' : 'Load bounded source preview'}
       </ProductButton>
       <Show when={preview().error}><ProductNotice tone="status">{preview().error}</ProductNotice></Show>
-      <Show when={previewUrl()}>{(url) => <video aria-label="Bounded source preview" src={url()} controls muted preload="metadata" onError={() => setDecodeError('The bounded video preview could not be played.')} />}</Show>
+      <Show when={previewUrl()}>{(url) => <div class="video-edit-source-preview"><VideoPreview
+        media={{ kind: 'video', src: url() }} ariaLabel="Bounded source preview"
+        preferences={previewPreferences()} onPreferences={setPreviewPreferences}
+        onMediaError={() => setDecodeError('The bounded video preview could not be played.')} /></div>}</Show>
 
       <Show when={features().has('trim')}>
         <section class="video-edit-section" aria-label="Trim video">

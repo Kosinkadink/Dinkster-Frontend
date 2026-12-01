@@ -10,10 +10,10 @@ import {
   type LinkDropContext, type LinkDoubleClickContext,
 } from '@dinkster/canvas'
 import {
-  autoConnectTarget, cardinalityOf, hasKnownLinkDropAnchorType, hintsMatchLinkDrop,
+  autoConnectTarget, cardinalityOf, containsRecord, hasKnownLinkDropAnchorType, hintsMatchLinkDrop,
   hintsMatchPortFilters, isDeprecated, parseSearchFilters,
   rankSearch, schemaInputTypes, schemaMatchesLinkDrop,
-  schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, typeExprFromTypeId, typeIdOwner, typeListOwners,
+  schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeIdOwner, typeListOwners,
   type Json, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
@@ -350,6 +350,11 @@ export function NodePalette(props: {
         }))} />
   }
   const filters = <>{typeMenu('takes')}{typeMenu('gives')}</>
+  const isRecordId = (id: string): boolean => {
+    if (props.typeDisplayNames?.records?.has(id)) return true
+    const inner = parseListTypeId(id) ?? parseAssetTypeId(id) ?? parseStreamTypeId(id)
+    return inner !== undefined && isRecordId(inner)
+  }
   let panel!: HTMLDivElement
   const place = () => {
     if (!panel) return
@@ -390,7 +395,7 @@ export function NodePalette(props: {
         chips={[
           ...(props.anchor.linkDrop === undefined ? [] : [{
           label: typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames),
-          name: `${message(props.anchor.linkDrop.seeking === 'in' ? 'palette.filter.takes' : 'palette.filter.gives')} ${typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames)}${typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames) === typeExprCanonicalLabel(props.anchor.linkDrop.anchorType) ? '' : ` (${typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)})`}`,
+          name: `${message(props.anchor.linkDrop.seeking === 'in' ? 'palette.filter.takes' : 'palette.filter.gives')} ${typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames)}${containsRecord(props.anchor.linkDrop.anchorType) || isRecordId(typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)) || typeLabelOf(props.anchor.linkDrop.anchorType, props.typeDisplayNames) === typeExprCanonicalLabel(props.anchor.linkDrop.anchorType) ? '' : ` (${typeExprCanonicalLabel(props.anchor.linkDrop.anchorType)})`}`,
           direction: props.anchor.linkDrop.seeking === 'in' ? 'takes' as const : 'gives' as const,
           color: presentedType(defaultTokens, props.anchor.linkDrop.anchorType).color,
           shape: cardinalityOf(props.anchor.linkDrop.anchorType) === 'list' ? 'diamond' as const : 'circle' as const,
@@ -398,7 +403,7 @@ export function NodePalette(props: {
           }]),
           ...requirements().map((item) => {
             const label = productSearchTypeName(typeIdDisplayLabel(item.type, props.typeDisplayNames))
-            const name = `${message(item.direction === 'takes' ? 'palette.filter.takes' : 'palette.filter.gives')} ${label}${label === item.type ? '' : ` (${item.type})`}`
+            const name = `${message(item.direction === 'takes' ? 'palette.filter.takes' : 'palette.filter.gives')} ${label}${isRecordId(item.type) || label === item.type ? '' : ` (${item.type})`}`
             return { label, name, direction: item.direction, color: typeColor(defaultTokens, item.type), shape: typeShape(item.type),
               removeLabel: message('palette.filter.removeType', { type: name }),
               onRemove: () => { setRequirements((items) => items.filter((candidate) => candidate !== item)); setCurrent(undefined) } }

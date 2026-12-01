@@ -75,7 +75,7 @@ export const VideoEditWidgetEditor: Component<WidgetEditorProps> = (props) => (
     implementation={VideoEditImplementation}
     modal={{
       type: 'VIDEO_EDIT',
-      help: 'Edit the one-clip trim and crop node inputs. Cancel or close leaves the stored values unchanged.',
+      help: undefined,
       onRequestClose: (close) => close(),
     }}
   />

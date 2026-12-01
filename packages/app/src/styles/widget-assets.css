@@ -423,6 +423,8 @@
 .asset-editor .collection-content { flex: none; flex-wrap: nowrap; overflow: visible; }
 .asset-editor .collection-items,
 .asset-editor .collection-state-list { min-width: 0; min-height: 0; max-height: none; overflow: visible; }
+.asset-editor .collection-state-list,
+.asset-quick-list .collection-state-list { align-content: start; justify-items: start; }
 .asset-file-picker .asset-editor-body { min-height: 0; flex: 1; }
 .asset-file-picker .asset-browser-section { min-height: 0; overflow: hidden; }
 .asset-file-picker .asset-selection-summary { overflow-y: auto; }
@@ -433,8 +435,6 @@
 .asset-browser-selection { width: min(220px, 50%); box-sizing: border-box; flex: none; max-height: 100%; }
 .asset-browser-selection .asset-section-heading { flex-wrap: wrap; }
 .asset-browser-selection .asset-section-heading > div { flex: 1 1 120px; }
-.assets-panel .collection-content:has(.model-visibility-action .dinkster-confirmation) { flex-direction: column; }
-.assets-panel .asset-browser-selection:has(.dinkster-confirmation) { width: 100%; max-height: 50vh; }
 .assets-panel .collection-details { display: none; }
 .asset-editor .collection-footer { flex-wrap: wrap; flex: none; }
 .asset-editor > .product-action-footer { flex: none; padding-top: var(--dinkster-space-8); }
@@ -529,9 +529,16 @@
   .asset-file-picker .asset-editor-body[data-scroll-body='true'] .collection-panel { flex: none; overflow: visible; }
   .asset-file-picker .asset-editor-body[data-scroll-body='true'] .asset-selection-summary { max-height: none; grid-template-rows: auto auto; }
   .asset-file-picker .asset-editor-body[data-scroll-body='true'] .asset-selection-content { overflow: visible; }
+  .asset-file-picker .asset-editor-body[data-picture-budget='true'] .asset-browser-section { min-height: var(--asset-browse-minimum); }
+  .asset-file-picker .asset-editor-body[data-picture-budget='true'][data-scroll-body='true'] .asset-browser-section { height: var(--asset-browse-minimum); overflow: hidden; }
+  .asset-file-picker .asset-editor-body[data-picture-budget='true'][data-scroll-body='true'] .collection-panel { flex: 1; overflow: hidden; }
+  .asset-file-picker .asset-editor-body[data-picture-budget='true'] .asset-selection-summary { flex: none; max-height: none; grid-template-rows: auto auto; }
+  .asset-file-picker .asset-editor-body[data-picture-budget='true'] .asset-selection-content { min-height: 0; overflow: visible; }
+  .asset-file-picker .asset-editor-body[data-picture-budget='true'] img.asset-preview { min-height: 96px; max-height: var(--asset-preview-maximum); }
+  .asset-file-picker .asset-editor-body[data-hide-picture='true'][data-picture-budget='true'] img.asset-preview { display: none; }
 }
 @media (width < 560px) and (height <= 800px) {
-  .asset-file-picker .asset-browser-section { min-height: calc(var(--dinkster-space-32) * 7 + var(--dinkster-space-8) * 2 + var(--dinkster-border-width) * 2); }
+  .asset-file-picker .asset-editor-body:not([data-picture-budget='true']) .asset-browser-section { min-height: calc(var(--dinkster-space-32) * 7 + var(--dinkster-space-8) * 2 + var(--dinkster-border-width) * 2); }
 }
 
 @media (width >= 560px) {

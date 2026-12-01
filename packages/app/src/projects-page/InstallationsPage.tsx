@@ -428,7 +428,7 @@ export function InstallationsView(props: {
                 <InstallationSandbox root={root} engine={installation().engine}
                   onSetupWsl={canSetupWsl() && actionsAvailable() ? () => { setSetupHost('wsl'); setSettingUp(true); setNarrowDetail(true) } : undefined}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
-                  onRestart={canStop(installation()) ? () => { void changeEngine(installation(), 'restart') } : undefined} />
+                  onRestart={canStop(installation()) ? () => changeEngine(installation(), 'restart') : undefined} />
                 <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}
                   onRestore={(entry) => setRestoring({ root, entry })} />
               </>}</Show>

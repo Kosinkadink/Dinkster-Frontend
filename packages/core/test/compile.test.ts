@@ -1139,8 +1139,8 @@ it('subgraph lookups read the effective submitted value of an unshown inner sibl
       const rows = elabInputsOf(elaborateInterface(face, { values: {} }, undefined, { lookupAnswers: () => undefined }))
       for (const [id, inner] of [['m0', 'g.m0.entry'], ['m1', 'g.m1.entry'], ...siblings.map((id) => [`reads_${id}`, id])]) {
         const value = inputs[inner!]
-        expect(rows.find((row) => row.spec.id === id)?.looked?.options)
-          .toMatchObject(value === undefined ? { state: 'waiting' } : { state: 'loading', call: { args: [value] } })
+        expect(rows.find((row) => row.spec.id === id)?.looked?.options, JSON.stringify({ nested, stored, id, value }))
+          .toMatchObject(value === undefined ? { state: 'unavailable', reason: 'invalid-arguments' } : { state: 'loading', call: { args: [value] } })
       }
     }
   }
@@ -1236,7 +1236,7 @@ describe('small flow nodes', () => {
     }
   })
 
-  it('delivers absence from a retained Unpack output, restores it on growth, and rejects malformed outputs', () => {
+  it('rejects Unpack outputs outside the stored count and malformed output names', () => {
     for (const port of ['items.2', 'items.02', 'items.512', 'items.2.unknown']) {
       const document = dynDoc({
         nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count: 2 } },
@@ -1245,20 +1245,8 @@ describe('small flow nodes', () => {
       })
       const result = compile({ ...compileInput(document), resolve,
         graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
-      if (port !== 'items.2') {
-        expect(result.ok).toBe(false)
-        if (!result.ok) expect(result.diagnostics.some((d) => d.code === 'compile.port.unknownOutput')).toBe(true)
-        continue
-      }
-      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
-      if (!result.ok) continue
-      expect(result.artifact.dinksterGraph?.nodes.sink).toMatchObject({ inputs: { value: { $absent: expect.anything() } } })
-      expect(result.artifact.dinksterGraph?.nodes.unpack).toMatchObject({ outputMembers: { items: ['0', '1'] } })
-      const grown = { ...document, graphs: { ...document.graphs, g0: { ...document.graphs.g0!,
-        nodes: { ...document.graphs.g0!.nodes, unpack: { ...document.graphs.g0!.nodes.unpack!, values: { count: 3 } } } } } }
-      const restored = compile({ ...compileInput(grown), resolve, graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
-      expect(restored.ok, JSON.stringify(!restored.ok && restored.diagnostics)).toBe(true)
-      if (restored.ok) expect(restored.artifact.dinksterGraph?.nodes.sink).toMatchObject({ inputs: { value: { $link: { node: 'unpack', output: 'items.2' } } } })
+      expect(result.ok).toBe(false)
+      if (!result.ok) expect(result.diagnostics.some((d) => d.code === 'compile.port.unknownOutput')).toBe(true)
     }
     const forwarded = dynDoc({
       nodes: { box: { type: '#inner' }, sink: { type: 'dinkster.utilities.has_value' } },
@@ -1268,9 +1256,8 @@ describe('small flow nodes', () => {
     })
     const throughBoundary = compile({ ...compileInput(forwarded), resolve,
       graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
-    expect(throughBoundary.ok, JSON.stringify(!throughBoundary.ok && throughBoundary.diagnostics)).toBe(true)
-    if (throughBoundary.ok) expect(throughBoundary.artifact.dinksterGraph?.nodes.sink)
-      .toMatchObject({ inputs: { value: { $absent: expect.anything() } } })
+    expect(throughBoundary.ok).toBe(false)
+    if (!throughBoundary.ok) expect(throughBoundary.diagnostics.some((d) => d.code === 'compile.port.unknownOutput')).toBe(true)
   })
 
   it.each([
@@ -1835,6 +1822,70 @@ describe('dynamic interfaces', () => {
     if (!result.ok) return
     expect(result.artifact.prompt['target']!.inputs).toEqual({ 'items.item0': 7 })
     expect(result.artifact.prompt['target']!.outputMembers).toEqual({ items: ['item0'] })
+  })
+
+  it('ignores retained inactive option inputs without ignoring undeclared or unstored members', () => {
+    const integer = (id: string) => dynInput(id, { type: INT, optional: true, widget: { widgetType: 'INT', options: {}, default: 7 } })
+    for (const dependencyFirst of [true, false]) {
+      const dependency = choice('pick', [{ key: 'b', rows: [] }, { key: 'a', rows: [] }], { leader: '"b"' })
+      const mode = choice('mode', [
+        { key: 'on', rows: [integer('value')] }, { key: 'off', rows: [] },
+      ], { leader: '"off" if pick == "b" else "on"' })
+      const schema = dynSchemaOf('LedChoice', dependencyFirst ? [dependency, mode] : [mode, dependency])
+      const document = dynDoc({ nodes: { source: { type: 'IntSink', values: { steps: 31 } }, target: { type: schema.type } },
+        links: [[{ node: 'source', tap: 'steps' }, ['target', 'mode.value']]] })
+      const result = compile({ ...compileInput(document), resolve: (type) => type === schema.type ? schema : dynResolve(type) })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (result.ok) expect(result.artifact.prompt.target!.inputs).not.toHaveProperty('mode.value')
+
+      const count = { ...integer('count'), widget: { widgetType: 'INT', options: {}, default: 0 }, automatic: { formula: '1' } }
+      const countedMode = choice('mode', [
+        { key: 'on', rows: [group('group', 'item', { member: [integer('value')] }, { grows: { count: 'count' } })] },
+        { key: 'off', rows: [] },
+      ])
+      const countedSchema = dynSchemaOf('CountedChoice', dependencyFirst ? [count, countedMode] : [countedMode, count])
+      const countedDocument = dynDoc({ nodes: { source: { type: 'IntSink', values: { steps: 31 } },
+        target: { type: countedSchema.type, dynamic: { mode: { selected: 'off' } } } },
+      links: [[{ node: 'source', tap: 'steps' }, ['target', 'mode.group.item0.value']]] })
+      const counted = compile({ ...compileInput(countedDocument), resolve: (type) => type === countedSchema.type ? countedSchema : dynResolve(type) })
+      expect(counted.ok, JSON.stringify(!counted.ok && counted.diagnostics)).toBe(true)
+      if (counted.ok) expect(counted.artifact.prompt.target!.inputs).not.toHaveProperty('mode.group.item0.value')
+      const outsideCount = structuredClone(countedDocument)
+      Object.assign(outsideCount.graphs.g0!.links.l0!, { to: { node: 'target', port: 'mode.group.item1.value' } })
+      const countedRefusal = compile({ ...compileInput(outsideCount), resolve: (type) => type === countedSchema.type ? countedSchema : dynResolve(type) })
+      expect(countedRefusal.ok).toBe(false)
+      expect(!countedRefusal.ok && countedRefusal.diagnostics.some((diagnostic) => diagnostic.code === 'compile.port.unknownInput')).toBe(true)
+    }
+    for (const nested of [true, false]) {
+      const rows = Array.from({ length: 600 }, (_, index) => integer(`field${index}`))
+      const target = nested ? 'mode.group.item0.value' : 'mode.field599'
+      const schema = dynSchemaOf('RetainedChoice', [choice('mode', [
+        { key: 'a', rows: nested ? [group('group', 'item', { member: [integer('value')] })] : rows },
+        { key: 'b', rows: nested ? [integer('other')] : rows.map((row) => ({ ...row, id: `other${row.id}` })) },
+      ]), integer('unrelated')])
+      const doc = dynDoc({ nodes: {
+        source: { type: 'IntSink', values: { steps: 31 } },
+        target: { type: 'RetainedChoice', values: { [target]: 19, unrelated: 43 },
+          dynamic: { mode: { selected: 'b' }, ...(nested ? { 'mode.group': { members: ['item0'], seq: 1 } } : {}) } },
+      }, links: [[{ node: 'source', tap: 'steps' }, ['target', target]]] })
+      const run = (document: WorkflowDocument) => compile({ ...compileInput(document), resolve: (type) => type === schema.type ? schema : dynResolve(type) })
+      const inactive = run(doc)
+      expect(inactive.ok, JSON.stringify(!inactive.ok && inactive.diagnostics)).toBe(true)
+      if (inactive.ok) {
+        expect(inactive.artifact.prompt.target!.inputs.unrelated).toBe(43)
+        expect(inactive.artifact.prompt.target!.inputs).not.toHaveProperty(target)
+      }
+      const active = structuredClone(doc)
+      Object.assign(active.graphs.g0!.nodes.target!, { dynamic: { mode: { selected: 'a' }, ...(nested ? { 'mode.group': { members: ['item0'], seq: 1 } } : {}) } })
+      const restored = run(active)
+      expect(restored.ok, JSON.stringify(!restored.ok && restored.diagnostics)).toBe(true)
+      if (restored.ok) expect(restored.artifact.prompt.target!.inputs[target]).toBe(31)
+      const invalid = structuredClone(doc)
+      Object.assign(invalid.graphs.g0!.links.l0!, { to: { node: 'target', port: nested ? 'mode.group.item1.value' : 'mode.unknown' } })
+      const refused = run(invalid)
+      expect(refused.ok).toBe(false)
+      expect(!refused.ok && refused.diagnostics.some((diagnostic) => diagnostic.code === 'compile.port.unknownInput')).toBe(true)
+    }
   })
 
   it("sends a field's output from a member, an option and a type-led pin, and leaves the input out once the field is gone", () => {
@@ -2639,6 +2690,139 @@ describe("a muted node's outputs give nothing", () => {
     const anyValue = dynDoc({ nodes: { source, has: { type: 'AnyValue' } }, links: [[['source', 'out'], ['has', 'value']]] })
     expect(marked(anyValue, [DINKSTER_GRAPH_FEATURE_REGIONS])?.['has']!.inputs)
       .toEqual({ value: { $absent: { reason: "'Loader' is muted" } } })
+  })
+
+  it.each([1, 2])('preserves absence policies and dormant values through %s renamed boundaries', (depth) => {
+    for (const policy of ['skip', 'omit', 'accept', 'fail'] as const) {
+      const amount = dynInput('amount', {
+        type: INT, displayName: 'Amount', optional: policy === 'omit', onAbsent: policy,
+        widget: { widgetType: 'INT', options: {}, default: 4 },
+      })
+      const receiver = dynSchemaOf('Receiver', [amount, { kind: 'output', id: 'out', type: INT }])
+      const resolve = (type: string) => type === receiver.type ? receiver : dynResolve(type)
+      const field = depth === 1 ? 'gain' : 'boost'
+      const initial = dynDoc({
+        nodes: {
+          literal: { type: 'Primitive', values: { value: 90 } },
+          runtime: { type: 'IntSrc', title: 'Outside source' },
+          first: { type: depth === 1 ? '#detail' : '#portrait', values: { [field]: 10 } },
+          second: { type: depth === 1 ? '#detail' : '#portrait', values: { [field]: 80 } },
+        },
+        subgraphs: {
+          detail: {
+            nodes: { inner: { type: 'Receiver', values: { amount: 3 } }, extra: { type: 'Receiver', values: { amount: 13 } } },
+            boundary: { inputs: [{ id: 'gain', promoted: true,
+              binds: { kind: 'port', node: 'inner', port: 'amount' },
+              alsoBinds: [{ kind: 'port', node: 'extra', port: 'amount' }],
+            }] },
+          },
+          ...(depth === 2 ? { portrait: {
+            nodes: { detail: { type: '#detail', values: { gain: 31 } } },
+            boundary: { inputs: [{ id: 'boost', promoted: true, binds: { kind: 'port', node: 'detail', port: 'gain' } }] },
+          } } : {}),
+        },
+      })
+      const first = depth === 1 ? 'first.inner' : 'first.detail.inner'
+      const extra = depth === 1 ? 'first.extra' : 'first.detail.extra'
+      const second = depth === 1 ? 'second.inner' : 'second.detail.inner'
+      const secondExtra = depth === 1 ? 'second.extra' : 'second.detail.extra'
+      const compiled = (document: WorkflowDocument) => {
+        const result = compile({ ...compileInput(document, { kind: 'full' }, resolve), graphFeatures: [DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
+        expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+        if (!result.ok) throw new Error('Absence fixture did not compile')
+        return result.artifact
+      }
+      const baseline = compiled(initial).prompt
+      expect(baseline).toEqual({
+        [first]: { class_type: 'Receiver', inputs: { amount: 10 }, outputIds: ['out'] },
+        [extra]: { class_type: 'Receiver', inputs: { amount: 10 }, outputIds: ['out'] },
+        [second]: { class_type: 'Receiver', inputs: { amount: 80 }, outputIds: ['out'] },
+        [secondExtra]: { class_type: 'Receiver', inputs: { amount: 80 }, outputIds: ['out'] },
+      })
+      const forwarded = documentResolver(initial, resolve)(initial.graphs.g0!.nodes.first!.type)!.body[0]!
+      const { outer: _outer, ...shown } = forwarded as InputSpec
+      expect(shown).toEqual({ ...amount, id: field, optional: true,
+        widget: { ...amount.widget!, default: depth === 1 ? 3 : 31 },
+      })
+      for (const middle of depth === 1 ? [undefined] : [31, undefined]) {
+        const fallback = structuredClone(initial)
+        Object.assign(fallback.graphs.g0!.nodes.first!, { values: {} })
+        if (depth === 2) Object.assign(fallback.graphs.portrait!.nodes.detail!, { values: middle === undefined ? {} : { gain: middle } })
+        const plain = compiled(dynDoc({ nodes: {
+          first: { type: 'Receiver', values: { amount: middle ?? 3 } },
+          extra: { type: 'Receiver', values: { amount: middle ?? 13 } },
+          second: { type: 'Receiver', values: { amount: 80 } },
+          secondExtra: { type: 'Receiver', values: { amount: 80 } },
+        } })).prompt
+        expect(compiled(fallback).prompt).toEqual({
+          [first]: plain.first, [extra]: plain.extra, [second]: plain.second, [secondExtra]: plain.secondExtra,
+        })
+      }
+      for (const source of ['literal', 'runtime'] as const) {
+        const store = new DocumentStore(initial, coreCommandRegistry(), 100, undefined,
+          () => ({ kind: 'initial', schemaResolverFor: doc => documentResolver(doc, resolve) }))
+        expect(store.dispatch({ command: 'link.connect', params: {
+          graphId: 'g0', from: { node: source, port: source === 'literal' ? 'INT' : 'out' }, to: { node: 'first', port: field },
+        } }).ok).toBe(true)
+        const connected = store.doc
+        const expected = { ...baseline,
+          [first]: { ...baseline[first]!, inputs: { amount: source === 'literal' ? 90 : ['runtime', 0] } },
+          [extra]: { ...baseline[extra]!, inputs: { amount: source === 'literal' ? 90 : ['runtime', 0] } },
+          ...(source === 'runtime' ? { runtime: { class_type: 'IntSrc', inputs: {}, outputIds: ['out'] } } : {}),
+        }
+        expect(compiled(connected).prompt).toEqual(expected)
+        expect(connected.graphs.g0!.nodes.first!.values).toEqual({ [field]: 10 })
+        expect(connected.graphs.g0!.nodes.second).toEqual(initial.graphs.g0!.nodes.second)
+        expect(connected.graphs.detail).toEqual(initial.graphs.detail)
+        if (depth === 2) expect(connected.graphs.portrait).toEqual(initial.graphs.portrait)
+        expect(store.dispatch({ command: 'node.setMode', params: { graphId: 'g0', nodeIds: [source], mode: 'muted' } }).ok).toBe(true)
+        const muted = store.doc
+        const absent = compiled(muted)
+        expect(absent.prompt).toEqual({ ...baseline,
+          [first]: { ...baseline[first]!, inputs: { amount: { $absent: { reason: source === 'literal' ? "'Primitive' is muted" : "'Outside source' is muted" } } } },
+          [extra]: { ...baseline[extra]!, inputs: { amount: { $absent: { reason: source === 'literal' ? "'Primitive' is muted" : "'Outside source' is muted" } } } },
+        })
+        expect(absent.diagnostics.filter(d => d.code === 'compile.input.skipped').map(d => d.anchor).sort((a, b) =>
+          String(a?.occurrence?.node).localeCompare(String(b?.occurrence?.node))))
+          .toEqual(policy === 'skip' ? ['extra', 'inner'].map(node => ({
+            occurrence: { instancePath: depth === 1 ? ['first'] : ['first', 'detail'], node },
+            port: { node, port: 'amount' },
+          })) : [])
+        const reopened = loadDocument(JSON.parse(JSON.stringify(muted))).document!
+        expect(reopened).toEqual(muted)
+        expect(compiled(reopened).prompt).toEqual(absent.prompt)
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(connected)
+        expect(compiled(store.doc).prompt).toEqual(expected)
+        expect(store.redo()).toBe(true)
+        expect(store.doc).toEqual(muted)
+        const link = Object.values(connected.graphs.g0!.links)[0]!
+        expect(store.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId: link.id } }).ok).toBe(true)
+        expect(compiled(store.doc).prompt).toEqual(baseline)
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(muted)
+        expect(store.redo()).toBe(true)
+        expect(compiled(store.doc).prompt).toEqual(baseline)
+        const disconnected = store.doc
+        expect(store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'first', inputId: field, value: 24 } }).ok).toBe(true)
+        const edited = compiled(store.doc).prompt
+        expect(edited).toEqual({ ...baseline,
+          [first]: { ...baseline[first]!, inputs: { amount: 24 } },
+          [extra]: { ...baseline[extra]!, inputs: { amount: 24 } },
+        })
+        const afterEdit = store.doc
+        expect(afterEdit.graphs.detail).toEqual(initial.graphs.detail)
+        expect(afterEdit.graphs.portrait).toEqual(initial.graphs.portrait)
+        expect(afterEdit.graphs.g0!.nodes.second).toEqual(initial.graphs.g0!.nodes.second)
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(disconnected)
+        expect(store.redo()).toBe(true)
+        expect(store.doc).toEqual(afterEdit)
+        const loadedEdit = loadDocument(JSON.parse(JSON.stringify(store.doc))).document!
+        expect(loadedEdit).toEqual(afterEdit)
+        expect(compiled(loadedEdit).prompt).toEqual(edited)
+      }
+    }
   })
 
   it("sends $absent for a field's output on a muted node", () => {

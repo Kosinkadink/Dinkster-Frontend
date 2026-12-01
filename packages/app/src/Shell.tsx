@@ -406,20 +406,38 @@ export function Shell(props: {
     }
   }
 
+  const resumeEditor = async (): Promise<void> => {
+    const current = view()
+    if (current.kind !== 'editor' || pageShown() || opening() || document.visibilityState === 'hidden') return
+    const run = attempt
+    try {
+      const installation = await readProjectInstallation(current.projectId)
+      if (run !== attempt || view() !== current) return
+      if (installation === undefined || !sameInstallation(openInstallation, installation)) {
+        void open(current.projectId, installation)
+      }
+    } catch {
+      if (run === attempt && view() === current) void open(current.projectId)
+    }
+  }
+
   onMount(() => {
     window.addEventListener('popstate', follow)
+    window.addEventListener('focus', resumeEditor)
+    document.addEventListener('visibilitychange', resumeEditor)
     // The page restored from the back-forward cache after leaving on the frame colour.
     const restored = (event: PageTransitionEvent) => {
       if (!event.persisted) return
-      attempt += 1
-      setOpening(undefined)
       void cover(false)
+      follow()
     }
     window.addEventListener('pageshow', restored)
     onCleanup(() => {
       attempt += 1
       pageFade += 1
       window.removeEventListener('popstate', follow)
+      window.removeEventListener('focus', resumeEditor)
+      document.removeEventListener('visibilitychange', resumeEditor)
       window.removeEventListener('pageshow', restored)
       disposeEditor?.()
     })

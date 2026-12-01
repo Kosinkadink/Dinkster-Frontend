@@ -498,10 +498,32 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   await expect(accountLink).toHaveAttribute('target', '_blank')
   await expect(accountLink).toHaveAttribute('rel', 'noopener noreferrer')
   await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
-  await page.setViewportSize({ width: 1280, height: 900 })
-  await page.screenshot({ path: testInfo.outputPath('account-computers-1280.png'), animations: 'disabled' })
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.screenshot({ path: testInfo.outputPath('account-computers-390.png'), animations: 'disabled' })
+  for (const width of [1280, 360, 390, 430, 640, 641]) {
+    await page.setViewportSize({ width, height: width > 640 ? 900 : 844 })
+    await page.screenshot({ path: testInfo.outputPath(`account-computers-${width}.png`), animations: 'disabled' })
+  }
+  for (const width of [390, 430]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect.poll(() => settings.evaluate((element) => {
+      const row = (name: string) => element.querySelector(`[data-machine="${name}"]`)!
+      const right = row('TravelLaptop').querySelector('button')!.getBoundingClientRect().right
+      const textRect = (name: string) => {
+        const range = document.createRange()
+        range.selectNodeContents(row(name).querySelector('output')!)
+        return range.getBoundingClientRect()
+      }
+      const studio = row('Studio')
+      const details = studio.querySelector('.dinkster-setting-copy')!.getBoundingClientRect()
+      const insecure = studio.querySelector('output')!.getBoundingClientRect()
+      return {
+        statesAtRight: ['local', 'TravelLaptop', 'dinkster-cloud'].every((name) => Math.abs(textRect(name).right - right) < 1),
+        switchesAtRight: ['RipperPC', 'OfficePC'].every((name) => Math.abs(row(name).querySelector('[role="switch"]')!.getBoundingClientRect().right - right) < 1),
+        insecureBelow: insecure.top >= details.bottom,
+        insecureFullWidth: Math.abs(insecure.left - details.left) < 1 && Math.abs(insecure.right - right) < 1,
+        insecureLeftAligned: Math.abs(textRect('Studio').left - details.left) < 1,
+      }
+    })).toEqual({ statesAtRight: true, switchesAtRight: true, insecureBelow: true, insecureFullWidth: true, insecureLeftAligned: true })
+  }
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect(settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })).toBeVisible()
   await expect(settings.locator('.dinkster-settings-note').first()).toHaveText('A node that uses a secret runs only on a trusted machine.')
