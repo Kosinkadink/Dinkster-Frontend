@@ -94,6 +94,11 @@ export function CanvasGraphPath(props: {
       path.style.left = `${below ? toolbar.offsetLeft : left}px`
       path.style.top = `${below ? toolbar.offsetTop + toolbar.offsetHeight + gap : toolbar.offsetTop}px`
       path.style.maxWidth = `${limit}px`
+      levels.forEach((level, index) => {
+        const name = level.querySelector<HTMLElement>('.crumb-name')!
+        if (!hidden.has(index) && name.scrollWidth > name.clientWidth) name.parentElement!.dataset['tooltipLabel'] = props.levels[index]!
+        else delete name.parentElement!.dataset['tooltipLabel']
+      })
       stage.style.setProperty('--canvas-breadcrumb-height', below ? `${path.offsetHeight}px` : '0px')
       stage.style.setProperty('--canvas-breadcrumb-gap', below ? `${gap}px` : '0px')
       stage.dispatchEvent(new Event('canvas-chrome-layout'))
@@ -124,7 +129,7 @@ export function CanvasGraphPath(props: {
       <Show when={index() === 1}>
         <span class="crumb-overflow">
           <Icon icon={ChevronRight} />
-          <ProductMenu label="..." icon={Ellipsis} iconOnly fill="quiet" items={hiddenLevels().filter((index) => index < props.levels.length - 1).map((index) => ({
+          <ProductMenu label="..." title="" icon={Ellipsis} iconOnly fill="quiet" items={hiddenLevels().filter((index) => index < props.levels.length - 1).map((index) => ({
             label: props.levels[index]!, icon: index === 0 ? Workflow : Subgraph, onSelect: () => props.onNavigate(index + 1),
           }))} />
         </span>
@@ -132,11 +137,11 @@ export function CanvasGraphPath(props: {
       <span class="crumb-level" data-current={index() === props.levels.length - 1 ? '' : undefined}>
         <Show when={index() > 0}><Icon icon={ChevronRight} /></Show>
         <Show when={index() < props.levels.length - 1} fallback={
-          <span class="canvas-chrome-button crumb" aria-current="location" data-tooltip-label={name}>
+          <span class="canvas-chrome-button crumb" aria-current="location">
             <Icon icon={index() === 0 ? Workflow : Subgraph} /><span class="crumb-name">{name}</span>
           </span>
         }>
-          <ProductButton variant="ghost" class="canvas-chrome-button crumb" data-tooltip-label={name}
+          <ProductButton variant="ghost" class="canvas-chrome-button crumb"
             onClick={() => props.onNavigate(index() + 1)}>
             <Icon icon={index() === 0 ? Workflow : Subgraph} /><span class="crumb-name">{name}</span>
           </ProductButton>
