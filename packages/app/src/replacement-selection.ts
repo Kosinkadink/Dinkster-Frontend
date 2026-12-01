@@ -570,14 +570,19 @@ export function replacementSlotMappings(
         }),
       ),
     })
-    if (canonicalJson(withoutPick(primaryNode) as unknown as Json) !== canonicalJson(withoutPick(survivorNode) as unknown as Json))
-      return false
-    // An authored caller pick already drives every fan-out target. An
-    // inherited pick does not, so storing it would change surviving targets.
-    return Object.values(document.graphs).every((caller) =>
-      Object.values(caller.nodes).every(
-        (node) => subgraphDefIdOf(node.type) !== graph.id || row.options.some((option) => option.key === node.dynamic?.[item.id]?.selected),
-      ),
+    // Promotion follows the survivor's default without pinning inherited
+    // caller choices, which would change the survivor's effective state.
+    return (
+      canonicalJson(withoutPick(primaryNode) as unknown as Json) === canonicalJson(withoutPick(survivorNode) as unknown as Json) &&
+      Object.values(document.graphs).every((caller) =>
+        Object.values(caller.nodes).every(
+          (node) =>
+            subgraphDefIdOf(node.type) !== graph.id ||
+            row.options.some((option) => option.key === node.dynamic?.[item.id]?.selected) ||
+            (caller.id === document.root &&
+              !allRowsOf(previous!.body).some((candidate) => candidate.kind === 'choice' && candidate.leader !== undefined)),
+        ),
+      )
     )
   })
   const rowLossesFor = (proposed: readonly ReplacementSlotMapping[]) => [
@@ -659,9 +664,20 @@ export function replacementSlotMappings(
       }))
     let prospectiveResolve: SchemaResolver | undefined
     const previousResolve = documentResolver(document, resolve)
-    const losesTap = (node: GraphDef['nodes'][string], tap: string) => {
+    const losesAddress = (
+      caller: GraphDef,
+      node: GraphDef['nodes'][string],
+      direction: 'input' | 'output',
+      address: { port: string } | { tap: string },
+    ) => {
+      const hasAddress = (item: NodeSchema) =>
+        'tap' in address
+          ? resolveWidgetTap(item, node, address.tap).ok
+          : elaborateInterface(item, node, buildGraphConnectivity(caller)(node.id), { promoteGhosts: false }).items.some(
+              (pin) => (pin.kind === 'input' || pin.kind === 'output') && pin.kind === direction && pin.address.port === address.port,
+            )
       const previous = previousResolve(node.type)
-      if (previous === undefined || !resolveWidgetTap(previous, node, tap).ok) return false
+      if (previous === undefined || !hasAddress(previous)) return false
       if (prospectiveResolve === undefined) {
         const invocation = replacementSelectionInvocation(
           graph,
@@ -695,7 +711,7 @@ export function replacementSlotMappings(
         )
       }
       const next = prospectiveResolve(node.type)
-      return next !== undefined && !resolveWidgetTap(next, node, tap).ok
+      return next !== undefined && !hasAddress(next)
     }
     let index = 0
     while (true) {
@@ -727,26 +743,38 @@ export function replacementSlotMappings(
       }
       prospectiveResolve = undefined
       const count = unbinds.size
-      const invalidTaps: { graphId: string; itemId: string; binding: NodeBoundaryBinding }[] = []
+      const invalidBindings: { graphId: string; side: 'inputs' | 'outputs'; itemId: string; binding: NodeBoundaryBinding }[] = []
       for (const caller of Object.values(document.graphs)) {
-        for (const item of boundaryItems(caller.boundary, 'outputs')) {
-          const binding = item.binds
-          if (binding.kind !== 'widgetTap' || unbinds.has(unbindKey(caller.id, 'outputs', item.id, binding))) continue
-          const node = caller.nodes[binding.node]
-          if (node !== undefined && affectedDefinitions.has(subgraphDefIdOf(node.type) ?? '') && losesTap(node, binding.tap))
-            invalidTaps.push({ graphId: caller.id, itemId: item.id, binding })
+        for (const side of ['inputs', 'outputs'] as const) {
+          for (const item of boundaryItems(caller.boundary, side)) {
+            for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+              if ((binding.kind !== 'port' && binding.kind !== 'widgetTap') || unbinds.has(unbindKey(caller.id, side, item.id, binding)))
+                continue
+              const node = caller.nodes[binding.node]
+              if (
+                node !== undefined &&
+                affectedDefinitions.has(subgraphDefIdOf(node.type) ?? '') &&
+                losesAddress(
+                  caller,
+                  node,
+                  side === 'inputs' ? 'input' : 'output',
+                  binding.kind === 'widgetTap' ? { tap: binding.tap } : { port: binding.port },
+                )
+              )
+                invalidBindings.push({ graphId: caller.id, side, itemId: item.id, binding })
+            }
+          }
         }
       }
-      for (const { graphId, itemId, binding } of invalidTaps) {
-        unbinds.set(unbindKey(graphId, 'outputs', itemId, binding), { graphId, side: 'outputs', itemId, binding })
+      for (const { graphId, side, itemId, binding } of invalidBindings) {
+        unbinds.set(unbindKey(graphId, side, itemId, binding), { graphId, side, itemId, binding })
         affectedDefinitions.add(graphId)
-        if (!rows.some((row) => (row.graphId ?? graph.id) === graphId && row.side === 'outputs' && row.itemId === itemId))
-          rows.push({
-            graphId,
-            side: 'outputs',
-            itemId,
-            label: boundaryItems(document.graphs[graphId]!.boundary, 'outputs').find((item) => item.id === itemId)!.displayName ?? itemId,
-          })
+        const item = boundaryItems(document.graphs[graphId]!.boundary, side).find((item) => item.id === itemId)!
+        if (
+          [item.binds, ...(item.alsoBinds ?? [])].every((binding) => unbinds.has(unbindKey(graphId, side, itemId, binding))) &&
+          !rows.some((row) => (row.graphId ?? graph.id) === graphId && row.side === side && row.itemId === itemId)
+        )
+          rows.push({ graphId, side, itemId, label: item.displayName ?? itemId })
       }
       if (unbinds.size === count) break
     }
@@ -762,6 +790,7 @@ export function replacementSlotMappings(
       if (callers.size === 0) continue
       for (const net of Object.values(caller.nets)) {
         if (
+          (callers.has(net.source.node) && losesAddress(caller, caller.nodes[net.source.node]!, 'output', net.source)) ||
           rows.some(
             (row) =>
               row.side === 'outputs' &&
@@ -813,6 +842,9 @@ export function replacementSlotMappings(
           })
         const outgoing =
           loses('outputs') ||
+          (wire.from.kind === 'port' &&
+            callers.has(wire.from.node) &&
+            losesAddress(caller, caller.nodes[wire.from.node]!, 'output', wire.from)) ||
           (wire.from.kind === 'widgetTap' &&
             callers.has(wire.from.node) &&
             (rows.some(
@@ -822,8 +854,13 @@ export function replacementSlotMappings(
                 subgraphDefIdOf(caller.nodes[wire.from.node]?.type ?? '') === (row.graphId ?? graph.id) &&
                 ownsPort(row, wire.from.input),
             ) ||
-              losesTap(caller.nodes[wire.from.node]!, wire.from.input)))
-        if (outgoing || loses('inputs')) callerLosses.push({ graphId: caller.id, scene: callerScene, wire, incoming: !outgoing })
+              losesAddress(caller, caller.nodes[wire.from.node]!, 'input', { tap: wire.from.input })))
+        if (
+          outgoing ||
+          loses('inputs') ||
+          (wire.to.kind === 'port' && callers.has(wire.to.node) && losesAddress(caller, caller.nodes[wire.to.node]!, 'input', wire.to))
+        )
+          callerLosses.push({ graphId: caller.id, scene: callerScene, wire, incoming: !outgoing })
       }
       for (const { graphId, side, itemId, binding } of unbinds.values()) {
         if (graphId !== caller.id || rows.some((row) => row.graphId === graphId && row.side === side && row.itemId === itemId)) continue
