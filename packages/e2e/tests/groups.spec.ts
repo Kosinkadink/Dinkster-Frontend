@@ -373,10 +373,11 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   expect(groupExtracted.graphs.root).toEqual(before.graphs.root)
   expect(groupExtracted.graphs.leaf!.reroutes).toEqual({})
   const groupReplacement = Object.values(groupExtracted.graphs.leaf!.nodes)[0]!
-  const groupDefinition = groupExtracted.graphs[groupReplacement.type.slice(1)]!
+  const groupDefinitionId = groupReplacement.type.slice(1)
+  const groupDefinition = groupExtracted.graphs[groupDefinitionId]!
   expect(Object.keys(groupDefinition.nodes)).toHaveLength(2)
   expect(Object.keys(groupDefinition.reroutes)).toHaveLength(1)
-  expect(Object.keys(groupExtracted.view.graphs[groupDefinition.id]!.groups!)).toHaveLength(1)
+  expect(Object.keys(groupExtracted.view.graphs[groupDefinitionId]!.groups!)).toHaveLength(1)
   await page.keyboard.press('Control+z')
   expect((await activeDoc(page)).view.graphs.leaf!.groups).toEqual(grouped.view.graphs.leaf!.groups)
   await page.keyboard.press('Control+z')
