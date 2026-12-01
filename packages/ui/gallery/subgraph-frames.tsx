@@ -1,0 +1,222 @@
+import { For, createEffect, createSignal, onCleanup } from 'solid-js'
+import type { InputSpec, NodeSchema, WidgetRegistry } from '@dinkster/core'
+import {
+  CanvasRenderer,
+  canvasColorsForTheme,
+  canvasPaintTokens,
+  canvasTypePaintForTheme,
+  createRegistryPainter,
+  defaultTokens,
+  paintToolboxIcon,
+  pinPosition,
+  subgraphBadge,
+  type DesignTokens,
+  type TextMeasurer,
+  type WidgetMeasure,
+} from '@dinkster/canvas'
+import { sceneOf, type Graph } from '../../canvas/gallery/switch-primitive.js'
+import { ProductButton } from '../src/index.js'
+
+const image = { kind: 'concrete' as const, name: 'IMAGE' }
+const input: InputSpec = { kind: 'input', id: 'image', displayName: 'image', type: image, optional: false }
+const scale: InputSpec = {
+  kind: 'input', id: 'scale', displayName: 'Scale', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+  widget: { widgetType: 'FLOAT', default: 2, options: { min: 1, max: 4, step: 0.5 } },
+}
+const schema = (type: string, body: NodeSchema['body']): NodeSchema => ({
+  type, displayName: type, category: 'gallery', source: 'v3', isOutputNode: false, body,
+})
+const output = { kind: 'output' as const, id: 'image', displayName: 'image', type: image }
+const load = schema('Load image', [output])
+const upscale = schema('Upscale', [input, scale, output])
+const sharpen = schema('Sharpen', [input, output])
+const save = schema('Save image', [input])
+
+type Example = 'view' | 'wires' | 'nested' | 'selection' | 'field'
+const examples: readonly { id: Example; title: string; caption: string }[] = [
+  { id: 'view', title: 'A node and its open frame', caption: 'Open in place keeps the parent canvas visible. Close returns to the same subgraph node; entering the subgraph stays available.' },
+  { id: 'wires', title: 'Wires cross at boundary pins', caption: 'The image enters and leaves through a pin on each edge. The wire inside continues from that same pin to the inner node.' },
+  { id: 'nested', title: 'A frame inside a frame', caption: 'Sharpen is a second subgraph opened inside Upscale pass. Each frame keeps its own name, mark, Close control and boundary pins.' },
+  { id: 'selection', title: 'Select, move and resize', caption: 'Selection outlines the frame. Moving carries the contents; resizing changes the room around them, not the node sizes.' },
+  { id: 'field', title: 'A field shown without a wire', caption: 'Scale is shown on this placed subgraph without a wire. It stays on the frame below its title; the Upscale row inside is the same field, with the subgraph mark.' },
+]
+
+/** Gallery-only frame drawing; the product still draws subgraphs as nodes. */
+function FrameExample(props: { id: Example; registry: WidgetRegistry }) {
+  let canvas!: HTMLCanvasElement
+  const [opened, setOpened] = createSignal(props.id !== 'view')
+  const [selected, setSelected] = createSignal(props.id === 'selection')
+  const [moved, setMoved] = createSignal(false)
+  const [resized, setResized] = createSignal(false)
+
+  createEffect(() => {
+    const open = opened()
+    const picked = selected()
+    const dx = moved() ? 45 : 0
+    const dy = moved() ? 35 : 0
+    const nested = props.id === 'nested'
+    const field = props.id === 'field'
+    const frame = { x: 225 + dx, y: 25 + dy, width: (nested ? 600 : 520) + (resized() ? 70 : 0), height: (nested ? 290 : 220) + (resized() ? 45 : 0) }
+    const tokens: DesignTokens = {
+      ...defaultTokens,
+      ...canvasTypePaintForTheme('dark'),
+      colors: canvasColorsForTheme('dark'),
+    }
+    const context = document.createElement('canvas').getContext('2d')!
+    const measure: TextMeasurer = (text, role) => {
+      const title = role === 'title' || role === 'renamedTitle'
+      context.font = `${title ? `${canvasPaintTokens.type.semiboldWeight} ` : ''}${title ? tokens.titleFontSize : tokens.fontSize}px ${tokens.fontFamily}`
+      return context.measureText(text).width
+    }
+    const widgetMeasure: WidgetMeasure = (spec) => {
+      const kind = props.registry.kind(spec.widgetType)
+      const view = props.registry.viewsFor(spec.widgetType).find((view) => view.id === kind?.defaultView(spec))
+      return view ? { viewId: view.id, rows: view.measure(spec).rows } : undefined
+    }
+    const body: Graph = {
+      name: 'Upscale pass',
+      nodes: { up: { type: upscale, x: 0, y: 0 } },
+      boundary: { body: [
+        { kind: 'input', id: 'image', displayName: 'image', binds: { kind: 'port', node: 'up', port: 'image' } },
+        ...(field ? [{ kind: 'input', id: 'scale', displayName: 'Scale', binds: { kind: 'port', node: 'up', port: 'scale' }, promoted: true, wireHidden: true }] : []),
+        { kind: 'output', id: 'image-out', displayName: 'image', binds: { kind: 'port', node: 'up', port: 'image' } },
+      ] },
+    }
+    const graph: Graph = open ? {
+      nodes: {
+        load: { type: load, x: 15, y: 120, width: 165 },
+        up: { type: upscale, x: frame.x + 45, y: frame.y + (field ? 95 : 65), width: 180 },
+        sharp: { type: sharpen, x: frame.x + 295, y: frame.y + (nested ? 120 : field ? 95 : 65), width: 180 },
+        save: { type: save, x: 870, y: 120, width: 165 },
+      },
+      links: [['load', 'image', 'up', 'image'], ['up', 'image', 'sharp', 'image'], ['sharp', 'image', 'save', 'image']],
+    } : {
+      nodes: {
+        load: { type: load, x: 15, y: 120, width: 165 },
+        pass: { type: upscale, instanceOf: 'body', x: 330, y: 100, width: 230, values: { scale: 2 } },
+        save: { type: save, x: 870, y: 120, width: 165 },
+      },
+      links: [['load', 'image', 'pass', 'image'], ['pass', 'image-out', 'save', 'image']],
+    }
+    let scene = sceneOf(tokens, measure, widgetMeasure, { root: graph, body }, { graph: 'root' })
+    if (open) scene = {
+      ...scene,
+      links: scene.links.flatMap((link) => {
+        const crossings = link.from.kind === 'port' && link.from.node === 'load'
+          ? [{ x: frame.x, y: link.y2 }]
+          : link.to.kind === 'port' && link.to.node === 'save'
+            ? [...(nested ? [{ x: frame.x + 495, y: link.y1 }] : []), { x: frame.x + frame.width, y: link.y1 }]
+            : nested ? [{ x: frame.x + 270, y: link.y2 }] : []
+        const points = [{ x: link.x1, y: link.y1 }, ...crossings, { x: link.x2, y: link.y2 }]
+        return points.slice(1).map((point, index) => ({
+          ...link, id: `${link.id}:${index}`,
+          x1: points[index]!.x, y1: points[index]!.y, x2: point.x, y2: point.y,
+        }))
+      }),
+    }
+    if (field && open) scene = {
+      ...scene,
+      nodes: scene.nodes.map((node) => node.id !== 'up' ? node : {
+        ...node,
+        layout: { ...node.layout, rows: node.layout.rows.map((row) => row.kind === 'widget' && row.inputId === 'scale'
+          ? { ...row, subgraphMark: { item: 'scale', label: 'Scale' } } : row) },
+      }),
+    }
+    canvas.style.width = '940px'
+    canvas.style.height = `${nested ? 350 : 315}px`
+    const renderer = new CanvasRenderer(canvas, tokens, createRegistryPainter(props.registry))
+    renderer.setReducedMotion(true)
+    renderer.setGridVisible(false)
+    renderer.setViewport({ x: 0, y: 0, scale: 0.9 })
+    renderer.setScene(scene)
+    renderer.setBadges(open ? {} : { pass: [subgraphBadge(1)] })
+    if (open) renderer.setCanvasLayers([{
+      id: 'gallery.subgraphFrame', position: 'foreground',
+      draw: ({ context: ctx }) => {
+        const box = (bounds: typeof frame, title: string, selection = false) => {
+          ctx.strokeStyle = selection ? tokens.colors.nodeSelectedBorder : tokens.colors.nodeOutline
+          ctx.lineWidth = selection ? canvasPaintTokens.group.selectedStroke : canvasPaintTokens.group.stroke
+          ctx.beginPath()
+          ctx.roundRect(bounds.x, bounds.y, bounds.width, bounds.height, tokens.cornerRadius)
+          ctx.stroke()
+          ctx.fillStyle = tokens.colors.title
+          ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${tokens.titleFontSize}px ${tokens.fontFamily}`
+          ctx.textBaseline = 'middle'
+          ctx.fillText(title, bounds.x + tokens.padX, bounds.y + 20)
+          paintToolboxIcon(ctx, 'subgraph', bounds.x + bounds.width - 100, bounds.y + 13, 14, tokens.colors.title)
+          ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
+          ctx.fillText('Close', bounds.x + bounds.width - 58, bounds.y + 20)
+          if (selection) {
+            ctx.beginPath()
+            ctx.moveTo(bounds.x + bounds.width - 12, bounds.y + bounds.height - 4)
+            ctx.lineTo(bounds.x + bounds.width - 4, bounds.y + bounds.height - 12)
+            ctx.moveTo(bounds.x + bounds.width - 7, bounds.y + bounds.height - 4)
+            ctx.lineTo(bounds.x + bounds.width - 4, bounds.y + bounds.height - 7)
+            ctx.stroke()
+          }
+        }
+        box(frame, 'Upscale pass', picked)
+        const up = scene.nodes.find((node) => node.id === 'up')!
+        const sharp = scene.nodes.find((node) => node.id === 'sharp')!
+        const entry = pinPosition(up, 'image', 'in')!
+        const exit = pinPosition(sharp, 'image', 'out')!
+        const pin = (x: number, y: number, label: string, inside: boolean) => {
+          ctx.fillStyle = tokens.colors.canvasBackground
+          ctx.strokeStyle = tokens.typeColors['IMAGE'] ?? tokens.colors.linkDefault
+          ctx.lineWidth = canvasPaintTokens.group.selectedStroke
+          ctx.beginPath()
+          ctx.arc(x, y, tokens.pinRadius, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.stroke()
+          ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
+          ctx.textAlign = inside ? 'left' : 'right'
+          ctx.fillStyle = tokens.colors.label
+          ctx.fillText(label, x + (inside ? 10 : -10), y - 16)
+          ctx.textAlign = 'left'
+        }
+        pin(frame.x, entry.y, 'image', true)
+        pin(frame.x + frame.width, exit.y, 'image', false)
+        if (nested) {
+          const inner = { x: frame.x + 270, y: frame.y + 65, width: 225, height: 190 }
+          box(inner, 'Sharpen')
+          const inside = pinPosition(sharp, 'image', 'in')!
+          pin(inner.x, inside.y, 'image', true)
+          pin(inner.x + inner.width, exit.y, 'image', false)
+        }
+        if (field) {
+          ctx.fillStyle = tokens.colors.label
+          ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
+          paintToolboxIcon(ctx, 'subgraph', frame.x + tokens.padX, frame.y + 48, 14, tokens.colors.valueMark)
+          ctx.fillText('Scale', frame.x + tokens.padX + 24, frame.y + 55)
+          ctx.fillStyle = tokens.colors.value
+          ctx.fillText('2', frame.x + 145, frame.y + 55)
+        }
+      },
+    }])
+    renderer.renderNow()
+    canvas.dataset.ready = 'true'
+    onCleanup(() => { renderer.dispose(); delete canvas.dataset.ready })
+  })
+
+  return <div class="dinkster-canvas-comparison">
+    <div class="dinkster-actions">
+      <ProductButton onClick={() => setOpened(!opened())}>{opened() ? 'Close' : 'Open in place'}</ProductButton>
+      {props.id === 'selection' && <>
+        <ProductButton onClick={() => setSelected(!selected())}>{selected() ? 'Clear selection' : 'Select frame'}</ProductButton>
+        <ProductButton onClick={() => setMoved(!moved())}>{moved() ? 'Restore position' : 'Move frame'}</ProductButton>
+        <ProductButton onClick={() => setResized(!resized())}>{resized() ? 'Restore size' : 'Resize frame'}</ProductButton>
+      </>}
+    </div>
+    <div class="dinkster-canvas-example-stage">
+      <canvas ref={canvas} role="img" aria-label={examples.find((example) => example.id === props.id)!.title} data-example={props.id} />
+    </div>
+  </div>
+}
+
+export function SubgraphFramesGallery(props: { registry: WidgetRegistry }) {
+  return <For each={examples}>{(example) => <div class="dinkster-canvas-comparison">
+    <h3>{example.title}</h3>
+    <p class="dinkster-description">{example.caption}</p>
+    <FrameExample id={example.id} registry={props.registry} />
+  </div>}</For>
+}

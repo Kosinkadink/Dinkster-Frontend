@@ -111,6 +111,7 @@ export const canvasGalleryPages = [
   ['boundary-names', 'Subgraph names'],
   ['boundary-tree', 'Subgraph boundary tree'],
   ['subgraph-icon', 'Subgraph icon'],
+  ['subgraph-frames', 'Open subgraphs in place'],
   ['badges', 'Badges and toolbar'],
   ['previews', 'Previews'],
   ['zoom', 'Controls zoom'],

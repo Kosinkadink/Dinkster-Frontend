@@ -69,6 +69,7 @@ import { EditorChoicePlacementGallery } from './editor-choice-placement.js'
 import { RowAutomaticGallery } from './row-automatic.js'
 import { RowListsGallery } from './row-lists.js'
 import { BoundaryTreeGallery } from './boundary-tree.js'
+import { SubgraphFramesGallery } from './subgraph-frames.js'
 import { SaveTargetBoxGallery } from './save-target-box.js'
 import { LookupsGallery } from './lookups.js'
 import { ProblemBoxGallery } from './problem-box.js'
@@ -128,7 +129,7 @@ const pageGroups: readonly (readonly [string, readonly CanvasGalleryPage[]])[] =
       ],
     ],
     ['Wires', ['types', 'structure', 'wire-looks']],
-    ['Subgraphs', ['boundary', 'boundary-names', 'boundary-tree', 'subgraph-icon']],
+    ['Subgraphs', ['boundary', 'boundary-names', 'boundary-tree', 'subgraph-icon', 'subgraph-frames']],
     ['Flow nodes', ['switch-primitive', 'small-flow-nodes', 'type-conflict']],
     ['Problems with fixes', ['problem-box', 'fixes-notice']],
     ['Zoom', ['zoom', 'zoom-content', 'zoom-overview', 'minimap']],
@@ -276,6 +277,8 @@ const pageNotes: Record<CanvasGalleryPage, string> = {
     'Switch and Primitive as ordinary nodes, in every state of the design: a Switch picks one of its named branches for each subgraph node, and a Primitive holds a value with its limits as its own fields.',
   'subgraph-icon':
     'Every place the canvas draws the subgraph icon, a workflow in a frame, at the 14 px it is drawn at 100 percent: the mark in a subgraph node\'s title alone and with a count, the cyan mark on a field shown on the subgraph node, and the Create subgraph button on the toolbox over two plain nodes, which one selected subgraph node does not show. The title mark sits as far from the node\'s right edge as from the top and bottom of the title bar.',
+  'subgraph-frames':
+    'A gallery proposal, not the working editor: a subgraph opened on its parent canvas, with edge pins and editable nodes inside. The controls below switch the pictured states without changing a workflow.',
   'small-flow-nodes':
     'Or else, Has value, Only if and hand-count Unpack as ordinary nodes: they let a graph deal with nothing on purpose. A value on a wire is not painted by the canvas, so each caption names the values. A skipped node shows the Skipped state the canvas draws today, and a node that was not run shows no state, as today.',
   'wire-looks':
@@ -721,6 +724,7 @@ export function CanvasGallery() {
     const currentWidget = widgetId()
     document.documentElement.dataset.theme = currentTheme
     setPrepared([])
+    if (currentPage === 'subgraph-frames') return
     if (currentPage === 'exposure-rows') return
     if (currentPage === 'row-editing' || currentPage === 'row-states' || currentPage === 'row-lists' || currentPage === 'lookups' || currentPage === 'row-automatic' || currentPage === 'color-editing' || currentPage === 'in-node-editors' || currentPage === 'editor-choice-placement' || currentPage === 'node-look' || currentPage === 'problem-box' || currentPage === 'fixes-notice' || currentPage === 'save-target-box' || currentPage === 'row-file-previews') return
     let disposed = false
@@ -837,6 +841,9 @@ export function CanvasGallery() {
         </Show>
         <Show when={page() === 'boundary-tree'}>
           <BoundaryTreeGallery />
+        </Show>
+        <Show when={fontsReady() && page() === 'subgraph-frames'}>
+          <SubgraphFramesGallery registry={registry} />
         </Show>
         <Show when={fontsReady() && page() === 'save-target-box'}>
           <SaveTargetBoxGallery theme={theme()} />
