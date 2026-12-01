@@ -218,10 +218,10 @@ test('palette insertion awaits acceptance without stealing newer selection or na
   await expect.poll(state).toEqual({ nodes: [firstId, secondId], selection: [] })
 
   await insert()
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as any
     const original = app.activeTab()!
-    app.createWorkflow()
+    await app.createWorkflow()
     app.activeTabId.set(original.id)
   })
   await page.evaluate(() => (window as any).__completePalette(false))
@@ -232,10 +232,10 @@ test('palette insertion awaits acceptance without stealing newer selection or na
 
   const thirdId = await page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store as any).predictedNodeId('g0'))
   await insert()
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as any
     const original = app.activeTab()!
-    app.createWorkflow()
+    await app.createWorkflow()
     app.activeTabId.set(original.id)
   })
   await page.evaluate(() => (window as any).__completePalette(true))

@@ -7,6 +7,7 @@
 
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
+import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import { failureMessage, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
@@ -6836,20 +6837,23 @@ export class AppState {
     this.schedulePersistTabs()
   }
 
-  renameTab(tabId: string, title: string): void {
+  async renameTab(tabId: string, title: string): Promise<string | undefined> {
     const board = this.boards.entries.get().find((entry) => `page:board:${entry.id}` === tabId)
     if (board) {
       title = title.trim()
       if (!title || title === board.name) return
-      void this.boards.rename(board.id, title).catch((error: unknown) => {
-        this.reportProblems(board.id, [diag('error', 'collab', 'board.rename.refused', failureMessage(error, 'The board could not be renamed.'))])
-      })
+      try { await this.boards.rename(board.id, title) }
+      catch (error) { return error instanceof Error && error.message === DUPLICATE_BOARD_NAME
+        ? error.message : failureMessage(error, 'The board could not be renamed.') }
       return
     }
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId)
     title = title.trim()
     if (!tab || isReadOnlyTab(tab) || !title || title === tab.title ||
       ![GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(tab.editorKind)) return
+    const problem = await this.workflowNameProblem(tab, title)
+    if (problem !== undefined) return problem
+    if (!this.tabs.get().includes(tab)) return
     const latest = this.lastEndedExecutionForTab(tab)
     if (latest !== undefined) this.clearedTabResults.update((results) => new Map(results).set(tab.id, latest.key))
     this.markTabDirty(tab.id)
@@ -7518,9 +7522,16 @@ export class AppState {
   }
 
   /** Create and activate a structurally valid empty workflow. */
-  createWorkflow(): Tab {
+  async createWorkflow(): Promise<Tab> {
+    const backend = this.libraryBackend()
+    const records = backend !== undefined
+      ? await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE) : []
+    if (this.disposed) throw new Error('The project is closed')
     this.workflowOpenIntent += 1
-    const prepared = this.prepareDocumentOpen(emptyWorkflowJson(), 'Untitled')
+    const title = lowestFreeName('Untitled', [...records.map((record) => record.name),
+      ...this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).map((tab) => tab.title)])
+    if (backend !== undefined && !this.backends.get().includes(backend)) throw new Error('The backend is no longer connected')
+    const prepared = this.prepareDocumentOpen(emptyWorkflowJson(), title, backend)
     if (!prepared.ok) throw new Error('internal empty workflow did not validate')
     return prepared.publish()
   }
@@ -8839,7 +8850,7 @@ export class AppState {
     }
     if (this.disposed) return
     if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
-      const tab = this.createWorkflow()
+      const tab = await this.createWorkflow()
       this.setSavedWorkflow(tab.id, {
         token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
       })
@@ -8952,6 +8963,20 @@ export class AppState {
   /** In-flight save per tab id; saveWorkflow() chains onto it. */
   private readonly saveChains = new Map<string, Promise<boolean>>()
 
+  readonly documentNameProblems = createSignal<ReadonlyMap<string, string>>(new Map())
+
+  private async workflowNameProblem(tab: Tab, title: string): Promise<string | undefined> {
+    const backend = this.backendForTab(tab)
+    const link = this.libraryLinks.get(tab.id)
+    const records = backend.protocol === 'dinkster'
+      ? await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE) : []
+    if (records.some((record) => record.name === title &&
+      !(link?.connectionId === backend.id && record.id === link.recordId)) ||
+      this.tabs.get().some((other) => other.id !== tab.id && !isReadOnlyTab(other) && other.title === title))
+      return DUPLICATE_WORKFLOW_NAME
+    return undefined
+  }
+
   private saveUnavailableReason(tab: Tab): string | undefined {
     if (tab.execution) return 'Save is unavailable for an execution snapshot'
     if (tab.readOnlyDocument) return 'Save is unavailable for a read-only Blueprint'
@@ -8980,6 +9005,13 @@ export class AppState {
     const savedOwnership = this.savedWorkflows.get(tab.id)
     const sourceDigest = persistedWorkflowDigest(tab.store.doc)
     try {
+      if (link?.connectionId !== backend.id || link.title !== tab.title) {
+        const problem = await this.workflowNameProblem(tab, tab.title)
+        if (problem !== undefined) {
+          this.documentNameProblems.update((problems) => new Map(problems).set(tab.id, problem))
+          return false
+        }
+      }
       const payload = JSON.stringify(await this.documentWithAssetLocations(tab))
       const digest = await backend.connection.uploadAsset(payload)
       let record: LibraryRecord | undefined

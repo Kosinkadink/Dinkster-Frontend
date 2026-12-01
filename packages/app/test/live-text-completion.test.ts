@@ -46,7 +46,7 @@ describe('live prompt inventory scope', () => {
       text: 'embedding:c', caret: 11, signal: new AbortController().signal,
     })!.settled
 
-    app.createWorkflow()
+    await app.createWorkflow()
     resolve(['cats'])
 
     await expect(settled).resolves.toBeUndefined()

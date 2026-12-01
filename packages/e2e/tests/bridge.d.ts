@@ -353,7 +353,7 @@ interface DinksterTestBridge {
     confirmStartupOwnership(): Promise<void>
     enableWorkspaceAuthority(): Promise<void>
     activeTab(): DinksterBridgeTab | undefined
-    createWorkflow(): DinksterBridgeTab
+    createWorkflow(): Promise<DinksterBridgeTab>
     renameTab(id: string, title: string): void
     executionForTab(tab: DinksterBridgeTab): import('@dinkster/client').ExecutionState | undefined
     executionsForTab(tab: DinksterBridgeTab): readonly import('@dinkster/client').ExecutionState[]

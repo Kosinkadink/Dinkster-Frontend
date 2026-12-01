@@ -27,7 +27,7 @@ describe.skipIf(!LIVE_URL)('live native regions', () => {
     expect(registry.graphFeatures).toContain('regions')
     backend.registry.set(registry)
 
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     app.setTabTarget(tab.id, backend.id)
     const root = tab.store.doc.root
     const created = await app.createRegion(tab, root, { x: 0, y: 0 }, kind)

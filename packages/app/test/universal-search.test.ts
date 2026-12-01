@@ -88,8 +88,8 @@ describe('universal search model', () => {
     expect((provider.query('recent activations', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]).some((item) => item.id === SEARCH_RECENTS_SETTING)).toBe(false)
     dispose.forEach((fn) => fn())
   })
-  it('tabs provider activation selects the requested tab', () => {
-    const app = prepareWorkflowApp(new AppState()); const before = app.createWorkflow(); const after = app.createWorkflow()
+  it('tabs provider activation selects the requested tab', async () => {
+    const app = prepareWorkflowApp(new AppState()); const before = await app.createWorkflow(); const after = await app.createWorkflow()
     app.activeTabId.set(before.id)
     expect(runSearchAction(app, { kind: 'host', action: 'tab.activate', params: { id: after.id } })).toBe(true)
     expect(app.activeTabId.get()).toBe(after.id)

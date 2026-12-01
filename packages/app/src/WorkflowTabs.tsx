@@ -1,6 +1,6 @@
-import { createSignal, For, Show, type JSX } from 'solid-js'
+import { createEffect, createSignal, For, Show, type JSX } from 'solid-js'
 import type { MenuActionItem, MenuSubmenuItem, PreviewMode, ResolvedMenuGroup } from '@dinkster/core'
-import { createProductMenuPresence, ProductMenu, ProductRunIcon, scrollTabRow, type ProductMenuItem } from '@dinkster/ui'
+import { createProductMenuPresence, ProductFieldError, ProductMenu, ProductRunIcon, scrollTabRow, type ProductMenuItem } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import PanelsTopLeft from 'lucide-solid/icons/panels-top-left'
@@ -54,7 +54,9 @@ export interface WorkflowTabsProps<T extends WorkflowTabItem> {
   readonly setRoot: (root: HTMLElement) => void
   readonly onActivate: (event: MouseEvent, tab: T) => void
   readonly onClose: (tab: T) => void
-  readonly onRename?: ((tab: T, title: string) => void) | undefined
+  readonly onRename?: ((tab: T, title: string) => void | string | Promise<void | string>) | undefined
+  readonly renameProblem?: ((tab: T) => string | undefined) | undefined
+  readonly clearRenameProblem?: ((tab: T) => void) | undefined
   readonly canRename?: ((tab: T) => boolean) | undefined
   readonly renameName?: ((tab: T) => string | undefined) | undefined
   readonly onDuplicate?: ((tab: T) => void) | undefined
@@ -95,17 +97,36 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
   const menuPresence = createProductMenuPresence(menu)
   const [renaming, setRenaming] = createSignal<string>()
   const [renameValue, setRenameValue] = createSignal('')
+  const [renameError, setRenameError] = createSignal<string>()
+  const [renamePending, setRenamePending] = createSignal(false)
   const documentTab = (tab: T): boolean => tab.editorKind === undefined || tab.editorKind === 'graph' || tab.editorKind === 'app'
   const canRename = (tab: T): boolean => (props.canRename?.(tab) ?? documentTab(tab)) && !props.isFrozen(tab) && props.onRename !== undefined
   const startRename = (tab: T): void => {
     if (!canRename(tab)) return
+    setRenameError(undefined)
     setRenameValue(props.renameName ? props.renameName(tab) ?? '' : tab.title)
     setRenaming(tab.id)
   }
-  const finishRename = (tab: T, title: string): void => {
-    if (renaming() !== tab.id) return
-    setRenaming(undefined)
-    if (title.trim() && canRename(tab)) props.onRename?.(tab, title.trim())
+  createEffect(() => {
+    const tab = props.tabs.find((candidate) => props.renameProblem?.(candidate) !== undefined)
+    if (!tab) return
+    startRename(tab)
+    setRenameError(props.renameProblem?.(tab))
+    props.clearRenameProblem?.(tab)
+  })
+  const finishRename = async (tab: T, title: string): Promise<void> => {
+    if (renaming() !== tab.id || renamePending()) return
+    if (!title.trim() || !canRename(tab)) { setRenaming(undefined); return }
+    setRenamePending(true)
+    try {
+      const error = await props.onRename?.(tab, title.trim())
+      if (renaming() !== tab.id) return
+      if (error) { setRenameError(error); return }
+      setRenaming(undefined)
+      focusTab(tab)
+    } catch (error) {
+      if (renaming() === tab.id) setRenameError(error instanceof Error ? error.message : 'The name could not be changed.')
+    } finally { setRenamePending(false) }
   }
   const menuGroups = (tab: T): readonly ResolvedMenuGroup[] => [
     ...(documentTab(tab) || canRename(tab) ? [{
@@ -300,7 +321,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
             }}
           >
             {props.renderLeading?.(tab)}
-            <Show when={renaming() !== tab.id} fallback={<span class="tab-select">
+            <Show when={renaming() !== tab.id} fallback={<span class="tab-select tab-rename-field">
               <ProductRunIcon
                 icon={workflowTabIcon(tab, props.isFrozen(tab))}
                 running={props.runState?.(tab) === 'running'}
@@ -311,8 +332,11 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
                 class="tab-rename"
                 aria-label={message('shell.workflowTabs.rename')}
                 value={renameValue()}
+                invalid={renameError() !== undefined}
+                aria-describedby={renameError() ? `rename-error-${tab.id}` : undefined}
+                disabled={renamePending()}
                 placeholder={tab.title}
-                onInput={(event) => setRenameValue(event.currentTarget.value)}
+                onInput={(event) => { setRenameValue(event.currentTarget.value); setRenameError(undefined) }}
                 ref={(input) => queueMicrotask(() => { input.focus(); input.select() })}
                 onPointerDown={(event) => event.stopPropagation()}
                 onBlur={(event) => finishRename(tab, event.currentTarget.value)}
@@ -325,10 +349,10 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
                   } else if (event.key === 'Enter') {
                     event.preventDefault()
                     finishRename(tab, event.currentTarget.value)
-                    focusTab(tab)
                   }
                 }}
               />
+              <Show when={renameError()}>{(error) => <ProductFieldError id={`rename-error-${tab.id}`}>{error()}</ProductFieldError>}</Show>
             </span>}>
             <button
               id={workflowTabDomId(tab.id)}

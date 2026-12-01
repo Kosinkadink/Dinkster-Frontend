@@ -401,7 +401,7 @@ describe('AppState multi-window workspace', () => {
     expect(first.activeTabId.get()).toBe(page.id)
     expect(second.pages.tabs().every((tab) => tab.editorKind !== 'page')).toBe(true)
 
-    const created = first.createWorkflow()
+    const created = await first.createWorkflow()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(second.tabs.get().map((tab) => tab.id)).toContain(created.id)
     first.pages.open('example')
@@ -445,7 +445,7 @@ describe('AppState multi-window workspace', () => {
     first.glslEditorTarget.set(target)
     first.setTabEditorKind(tab.id, GLSL_EDITOR_KIND)
 
-    second.createWorkflow()
+    await second.createWorkflow()
     await drainTasks()
 
     expect(first.tabs.get().find((candidate) => candidate.id === tab.id)?.editorKind).toBe(GLSL_EDITOR_KIND)
@@ -585,7 +585,7 @@ describe('AppState multi-window workspace', () => {
     }
     const author = createEditableApp()
     author.registry.set(registry)
-    const tab = author.createWorkflow()
+    const tab = await author.createWorkflow()
     expect((await author.createRegion(tab, tab.store.doc.root, { x: 0, y: 0 }, 'map')).ok).toBe(true)
     const result = author.compileTab(tab)
     if (!result?.ok) throw new Error(JSON.stringify(result?.diagnostics))
@@ -1019,7 +1019,7 @@ describe('AppState multi-window workspace', () => {
       const first = prepareWorkflowApp(new AppState())
       first.flushPersistTabs()
       await first.enableWorkspaceAuthority(firstFactory.document, firstFactory.workspace)
-      const created = first.createWorkflow()
+      const created = await first.createWorkflow()
       first.dispose()
       await drainTasks()
 
@@ -1053,7 +1053,7 @@ describe('AppState multi-window workspace', () => {
       const first = prepareWorkflowApp(new AppState())
       first.flushPersistTabs()
       await first.enableWorkspaceAuthority(firstFactory.document, firstFactory.workspace)
-      const created = first.createWorkflow()
+      const created = await first.createWorkflow()
       first.closeTab(created.id)
       first.dispose()
       await drainTasks()

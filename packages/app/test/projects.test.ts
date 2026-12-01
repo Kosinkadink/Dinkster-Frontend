@@ -114,6 +114,7 @@ describe('opening a project editor', () => {
       if (url.pathname === '/api/principals') return Response.json([
         { principalId: person, kind: 'human', self: true, categories: {} },
       ])
+      if (url.pathname === '/api/library') return Response.json({ records: [] })
       if (url.pathname.startsWith('/api/library/')) {
         const basic = url.pathname.endsWith('/basic')
         if (basic && !basicExists) return new Response('{}', { status: 404 })
@@ -153,7 +154,7 @@ describe('opening a project editor', () => {
       await app!.openFromLibrary('other', 'local')
       expect((await open('alice', 'p-film')).tabs.get().map((tab) => tab.title)).toEqual(['Film workflow'])
       expect((await open('alice', 'p-photo')).tabs.get().map((tab) => tab.title)).toEqual(['Other workflow'])
-      app!.createWorkflow()
+      await app!.createWorkflow()
       blank(await open('alice', 'p-photo'))
       basicExists = false
       blank(await open('alice', 'p-film'))
@@ -168,7 +169,7 @@ describe('opening a project editor', () => {
       expect((await app!.dispatchTo(edited, { command: 'node.setTitle', params: {
         graphId: edited.store.doc.root, nodeId: 'n0', title: 'Unsaved film edit',
       } })).ok).toBe(true)
-      const draft = app!.createWorkflow()
+      const draft = await app!.createWorkflow()
       expect((await app!.dispatchTo(draft, { command: 'node.add', params: {
         graphId: draft.store.doc.root, type: 'TestNode', position: { x: 13, y: 29 },
       } })).ok).toBe(true)

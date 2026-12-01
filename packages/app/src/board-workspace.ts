@@ -1,5 +1,5 @@
 import {
-  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, elabInputsOf, elaborateInterface, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
+  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, elabInputsOf, elaborateInterface, emptyBoard, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
   type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
 } from '@dinkster/core'
 import type { AssetUploadDestination, DinksterConnection, LibraryRecord } from '@dinkster/client'
@@ -10,10 +10,11 @@ import { importAssetFile } from './asset-browser/import-file.js'
 import { buildParamRows, parameterValueCommand, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { assetGuessCandidateToRef } from './dialog-requests.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
+import { DUPLICATE_BOARD_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 
 type BoardConnection = Pick<DinksterConnection, 'uploadMediaAsset' | 'checkAssetAvailability' |
   'uploadAsset' | 'createLibraryRecord' | 'patchLibraryRecord' | 'getLibraryRecord' | 'fetchAssetText' |
-  'listLocalAssets' | 'guessAssets' | 'fetchMountSettings' | 'uploadNamedAsset' | 'uploadLatentAsset'> &
+  'listLibrary' | 'listLocalAssets' | 'guessAssets' | 'fetchMountSettings' | 'uploadNamedAsset' | 'uploadLatentAsset'> &
   Partial<Pick<DinksterConnection, 'fetchBlueprintBody'>>
 
 export interface BoardMediaFile {
@@ -255,6 +256,7 @@ export class BoardWorkspace {
     const snapshot = entry.session.doc
     const title = entry.title
     const link = this.saved.get(entry.id)
+    if (link?.record.name !== title) await this.assertNameAvailable(entry, title)
     const digest = await connection.uploadAsset(JSON.stringify(snapshot))
     if (!current()) throw new Error('Board changed while saving')
     let record: LibraryRecord
@@ -307,6 +309,27 @@ export class BoardWorkspace {
     } finally { if (this.opening.get(key) === token) this.opening.delete(key) }
   }
 
+  async create(baseUrl: string): Promise<BoardEntry> {
+    const connection = this.options.mediaConnection(baseUrl)
+    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    const records = await savedDocumentNames(connection, BOARD_MEDIA_TYPE)
+    if (this.options.mediaConnection(baseUrl) !== connection) throw new Error('Board backend changed')
+    const title = lowestFreeName('Untitled board', [...records.map((record) => record.name),
+      ...this.entries.get().map((entry) => entry.title)])
+    return this.open(emptyBoard(), title, baseUrl)
+  }
+
+  private async assertNameAvailable(entry: BoardEntry, title: string): Promise<void> {
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (!connection) throw new Error('This Board\'s backend is unavailable')
+    const records = await savedDocumentNames(connection, BOARD_MEDIA_TYPE)
+    const link = this.saved.get(entry.id)
+    if (records.some((record) => record.name === title &&
+      !(link?.connection === connection && link.record.id === record.id)) ||
+      this.entries.get().some((other) => other !== entry && other.title === title))
+      throw new Error(DUPLICATE_BOARD_NAME)
+  }
+
   open(document: BoardDocument, title: string | undefined, baseUrl: string): BoardEntry {
     if (this.disposed) throw new Error('Board workspace is closed')
     const existing = this.entries.get().find((entry) => entry.id === document.lineage)
@@ -337,6 +360,9 @@ export class BoardWorkspace {
     const entry = this.mediaEntry(id)
     if (!this.canRename(id)) throw new Error('This Board cannot be renamed')
     if (!isValidCollabTitle(title)) throw new Error('Board names must be non-blank and at most 200 characters')
+    if (title === entry.title) return
+    await this.assertNameAvailable(entry, title)
+    if (!this.entries.get().includes(entry)) throw new Error('Board changed while renaming')
     if (entry.shared) {
       await this.options.transport.rename!(entry.baseUrl, entry.shared.descriptor.sessionId, title)
     } else {
