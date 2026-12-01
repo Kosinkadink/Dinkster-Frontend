@@ -2966,6 +2966,8 @@ button.dinkster-row-main { cursor: pointer; }
 .app-tooltip-line[data-has-end] { display: flex; justify-content: space-between; gap: var(--dinkster-space-16); }
 .app-tooltip-note { color: var(--dinkster-text-secondary); }
 .app-tooltip-detail { color: var(--dinkster-text-secondary); margin-top: 3px; }
+.app-tooltip-picture { display: block; max-width: 100%; height: auto; border-radius: var(--dinkster-radius-small); }
+.app-tooltip-picture:not(:first-child) { margin-top: var(--dinkster-space-8); }
 
 .dinkster-middle-text { display: grid; min-width: 0; max-width: 100%; overflow: hidden; white-space: nowrap; }
 .dinkster-middle-text::before,

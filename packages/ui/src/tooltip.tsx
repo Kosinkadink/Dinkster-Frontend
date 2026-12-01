@@ -128,6 +128,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
         </div>}</For>
         <Show when={displayed().note}>{(note) => <div class="app-tooltip-note">{note()}</div>}</Show>
         <Show when={props.tip.detailed}><For each={displayed().detail}>{(line) => <div class="app-tooltip-detail">{line}</div>}</For></Show>
+        <Show when={displayed().picture}>{(picture) => <img class="app-tooltip-picture" src={picture().src} width={picture().width} height={picture().height} alt="" />}</Show>
       </div>
     </aside>
   )

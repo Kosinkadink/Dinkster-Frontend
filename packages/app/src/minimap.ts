@@ -21,13 +21,44 @@ import {
   minimapToWorld,
   minimapWheelViewport,
   type CanvasRenderer,
+  type MinimapInput,
   type MinimapTransform,
+  type Scene,
 } from '@dinkster/canvas'
 import type { NodeProgress } from '@dinkster/core'
 import type { SettingsRegistry } from './settings.js'
 
 const MINIMAP_W = canvasPaintTokens.minimap.fallbackWidth
 const MINIMAP_H = canvasPaintTokens.minimap.fallbackHeight
+
+/** Shared scene projection for the corner overview and tab pictures. */
+export function minimapSceneInput(sc: Scene, settings: SettingsRegistry, states: Readonly<Record<string, NodeProgress>> = {}): Pick<MinimapInput, 'nodes' | 'groups' | 'nodeColors' | 'renderErrorState' | 'visibility' | 'links' | 'linkColors' | 'reroutes'> {
+  return {
+    nodes: sc.nodes.map((n) => {
+      const state = states[n.id]?.state
+      return {
+        x: n.x, y: n.y, width: n.layout.width, height: n.layout.height,
+        bypassed: n.node.mode === 'bypassed',
+        ...(n.color !== undefined ? { color: n.color } : {}),
+        ...(state !== undefined ? { state } : {}),
+      }
+    }),
+    groups: sc.groups.map((g) => ({
+      x: g.x, y: g.y, width: g.width, height: g.height,
+      ...(g.color !== undefined ? { color: g.color } : {}),
+    })),
+    nodeColors: settings.get<boolean>('canvas.minimap.nodes'),
+    renderErrorState: settings.get<boolean>('canvas.minimap.errors'),
+    visibility: { groups: settings.get<boolean>('canvas.minimap.groups') },
+    links: settings.get<boolean>('canvas.minimap.noodles') ? sc.links.filter((link) => link.hidden !== true).map((link) => ({
+      from: { x: link.x1, y: link.y1 },
+      to: { x: link.x2, y: link.y2 },
+      ...(link.typeName !== undefined ? { typeName: link.typeName } : {}),
+    })) : [],
+    linkColors: settings.get<boolean>('canvas.minimap.nodes'),
+    reroutes: settings.get<boolean>('canvas.minimap.noodles') ? sc.reroutes.map((r) => ({ x: r.x, y: r.y })) : [],
+  }
+}
 
 /**
  * Height cap (CSS px) for a menu that opens straight above the bar under the
@@ -100,37 +131,7 @@ export function setupMinimap(deps: {
       tf = drawMinimapGraph(graphContext, {
         width,
         height,
-        nodes: sc.nodes.map((n) => {
-          const state = states[n.id]?.state
-          return {
-            x: n.x,
-            y: n.y,
-            width: n.layout.width,
-            height: n.layout.height,
-            bypassed: n.node.mode === 'bypassed',
-            ...(n.color !== undefined ? { color: n.color } : {}),
-            ...(state !== undefined ? { state } : {}),
-          }
-        }),
-        groups: sc.groups.map((g) => ({
-          x: g.x,
-          y: g.y,
-          width: g.width,
-          height: g.height,
-          ...(g.color !== undefined ? { color: g.color } : {}),
-        })),
-        // Colors off is the quiet minimap: no node or link colours and no
-        // title lines. Bypassed nodes and reroutes (with links) always draw.
-        nodeColors: settings.get<boolean>('canvas.minimap.nodes'),
-        renderErrorState: settings.get<boolean>('canvas.minimap.errors'),
-        visibility: { groups: settings.get<boolean>('canvas.minimap.groups') },
-        links: settings.get<boolean>('canvas.minimap.noodles') ? sc.links.filter((link) => link.hidden !== true).map((link) => ({
-          from: { x: link.x1, y: link.y1 },
-          to: { x: link.x2, y: link.y2 },
-          ...(link.typeName !== undefined ? { typeName: link.typeName } : {}),
-        })) : [],
-        linkColors: settings.get<boolean>('canvas.minimap.nodes'),
-        reroutes: settings.get<boolean>('canvas.minimap.noodles') ? sc.reroutes.map((r) => ({ x: r.x, y: r.y })) : [],
+        ...minimapSceneInput(sc, settings, states),
         viewport: {
           ...renderer.getViewport(),
           canvasWidth: mainCanvas.clientWidth,
