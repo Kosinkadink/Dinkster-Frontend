@@ -4,6 +4,7 @@ import type { CollectionPageRequest, CollectionSource, MessageParams } from '@di
 import { PageLoadError, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
+import FolderOpen from 'lucide-solid/icons/folder-open'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { assetCollectionSource, assetItemOf } from './asset-browser/collection-adapter.js'
 import { VIEW_PREFERENCE_KEY } from './asset-browser/helpers.js'
@@ -161,7 +162,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   return <div class="assets-panel" data-testid="assets-overlay">
     <Show when={outputUnconfigured()}>
       <ProductEmptyState testId="assets-output-unconfigured" title={message('outputMountSettings.none')} action={
-        <ProductTextButton label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} />
+        <ProductTextButton icon={FolderOpen} label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} />
       } />
     </Show>
     <Show when={discoveryError()} keyed>{(failure) =>

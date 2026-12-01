@@ -3,6 +3,9 @@ import type { ConnectionStatus, ExecutionState, SchemaRegistry } from '@dinkster
 import { documentIdentityOf, documentResolver } from '@dinkster/core'
 import Minus from 'lucide-solid/icons/minus'
 import Plus from 'lucide-solid/icons/plus'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { ModalSurface } from './ModalSurface.js'
 import { executedImageLabel, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
@@ -127,7 +130,7 @@ export function ExecutedImageFacts(props: {
       <Show when={props.image.virtualPath}>{(virtualPath) => <div><dt>{message('outputFile.writtenPath')}</dt><dd>
         <For each={virtualPath().split('/')}>{(segment, index) => <>{index() > 0 && <><span>/</span><wbr /></>}{segment}</>}</For>
       </dd></div>}</Show>
-      <Show when={props.onReveal}><div><dt>{message('outputFile.file')}</dt><dd><ProductButton size="compact" type="button" disabled={props.revealing} onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></dd></div></Show>
+      <Show when={props.onReveal}><div><dt>{message('outputFile.file')}</dt><dd><ProductButton icon={ExternalLink} size="compact" type="button" disabled={props.revealing} onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></dd></div></Show>
     </dl>
   )
 }
@@ -232,14 +235,14 @@ export function ExecutedImageViewer(props: {
         }
       }}>
       <strong>{side.name}</strong>
-      <ProductButton size="compact" type="button" aria-label={`Previous ${side.name.toLowerCase()} image`} disabled={selected() === 0} onClick={() => change(selected() - 1)}>Previous</ProductButton>
+      <ProductButton icon={ChevronLeft} size="compact" type="button" aria-label={`Previous ${side.name.toLowerCase()} image`} disabled={selected() === 0} onClick={() => change(selected() - 1)}>Previous</ProductButton>
       <label>Image <ProductNumberInput ariaLabel={`${side.name} image number`} integer min={1} max={count()} value={selected() + 1}
         normalizeCommit={(raw) => {
           const parsed = raw.trim() === '' ? NaN : Number(raw)
           return String(Number.isFinite(parsed) ? clamp(parsed - 1, count()) + 1 : selected() + 1)
         }} onCommit={(raw) => change(Number(raw) - 1)} /></label>
       <span>of {count()}</span>
-      <ProductButton size="compact" type="button" aria-label={`Next ${side.name.toLowerCase()} image`} disabled={selected() >= count() - 1} onClick={() => change(selected() + 1)}>Next</ProductButton>
+      <ProductButton icon={ChevronRight} size="compact" type="button" aria-label={`Next ${side.name.toLowerCase()} image`} disabled={selected() >= count() - 1} onClick={() => change(selected() + 1)}>Next</ProductButton>
     </div>
   }
 
@@ -271,9 +274,9 @@ export function ExecutedImageViewer(props: {
         </Show>
         <Show when={mode() === 'single'}>
           <Show when={count() > 1}>
-          <ProductButton size="compact" type="button" aria-label="Previous image" disabled={index() <= 0} onClick={() => page(-1)}>Previous</ProductButton>
+          <ProductButton icon={ChevronLeft} size="compact" type="button" aria-label="Previous image" disabled={index() <= 0} onClick={() => page(-1)}>Previous</ProductButton>
           <span data-testid="output-viewer-position" aria-live="polite">{index() + 1} / {count()}</span>
-          <ProductButton size="compact" type="button" aria-label="Next image" disabled={index() >= count() - 1} onClick={() => page(1)}>Next</ProductButton>
+          <ProductButton icon={ChevronRight} size="compact" type="button" aria-label="Next image" disabled={index() >= count() - 1} onClick={() => page(1)}>Next</ProductButton>
           </Show>
           <ProductButton size="compact" type="button" aria-label="Fit image" aria-pressed={scale() === 'fit'} onClick={() => setScale('fit')}>Fit</ProductButton>
           <ProductButton size="compact" type="button" aria-label="100%" aria-pressed={scale() === 100} onClick={() => setScale(100)}>100%</ProductButton>
@@ -281,9 +284,9 @@ export function ExecutedImageViewer(props: {
           <ProductIconButton label={message('canvas.corner.zoomIn')} icon={Plus} onClick={() => setScale((value) => Math.min(400, (value === 'fit' ? 100 : value) + 25))} />
         </Show>
         <Show when={mode() === 'grid' && count() > 4}>
-          <Show when={gridPage() > 0}><ProductButton size="compact" type="button" onClick={() => setGridPage((page) => page - 1)}>{message('appView.images.previousShort')}</ProductButton></Show>
+          <Show when={gridPage() > 0}><ProductButton icon={ChevronLeft} size="compact" type="button" onClick={() => setGridPage((page) => page - 1)}>{message('appView.images.previousShort')}</ProductButton></Show>
           <span>{gridPage() * 4 + 1}<Show when={gridPage() * 4 + 1 < count()}>-{Math.min(count(), gridPage() * 4 + 4)}</Show> of {count()}</span>
-          <Show when={(gridPage() + 1) * 4 < count()}><ProductButton size="compact" type="button" onClick={() => setGridPage((page) => page + 1)}>{message('appView.images.nextShort')}</ProductButton></Show>
+          <Show when={(gridPage() + 1) * 4 < count()}><ProductButton icon={ChevronRight} size="compact" type="button" onClick={() => setGridPage((page) => page + 1)}>{message('appView.images.nextShort')}</ProductButton></Show>
         </Show>
       </div>
       <Show when={mode() === 'slider' || mode() === 'side-by-side'}>

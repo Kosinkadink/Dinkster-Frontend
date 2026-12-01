@@ -1,7 +1,6 @@
 import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
-import Mic from 'lucide-solid/icons/mic'
-import { ProductIcon } from '@dinkster/ui'
 import { formatByteSize } from '@dinkster/core'
+import { Mic, Save, Square, Trash2 } from 'lucide-solid'
 import './audio-controls.css'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
@@ -141,11 +140,11 @@ export function AudioRecorder(props: {
         onSelect={(option) => setDevice(option.value)}
       /></label>
       <label>Limit (s) <ProductNumberInput ariaLabel="Recording limit in seconds" value={limit()} min={1} max={300} integer disabled={!idle() || props.disabled === true} onCommit={(value) => setLimit(Math.max(1, Math.min(300, Number(value) || 60)))} /></label>
-      <Show when={state() === 'idle'}><ProductButton type="button" variant="primary" disabled={props.disabled} onClick={() => void record()}><ProductIcon icon={Mic} /><span>Record</span></ProductButton></Show>
+      <Show when={state() === 'idle'}><ProductButton icon={Mic} type="button" variant="primary" disabled={props.disabled} onClick={() => void record()}>Record</ProductButton></Show>
     </Show>
-    <Show when={state() === 'recording'}><ProductButton type="button" variant="danger" onClick={stop}>Stop recording</ProductButton></Show>
-    <Show when={state() !== 'idle'}><ProductButton type="button" variant="ghost" disabled={state() === 'saving'} onClick={cancel}>Discard recording</ProductButton></Show>
-    <Show when={state() === 'ready'}><ProductButton type="button" variant="primary" disabled={props.disabled} onClick={() => void save()}>Save recording</ProductButton></Show>
+    <Show when={state() === 'recording'}><ProductButton icon={Square} type="button" variant="danger" onClick={stop}>Stop recording</ProductButton></Show>
+    <Show when={state() !== 'idle'}><ProductButton icon={Trash2} type="button" variant="ghost" disabled={state() === 'saving'} onClick={cancel}>Discard recording</ProductButton></Show>
+    <Show when={state() === 'ready'}><ProductButton icon={Save} type="button" variant="primary" disabled={props.disabled} onClick={() => void save()}>Save recording</ProductButton></Show>
     </Show>
   </section>
 }

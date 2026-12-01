@@ -3,6 +3,7 @@ import List from 'lucide-solid/icons/list'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import { assetMultiSelect, isAssetWidgetInput, type CollectionEntry, type WidgetSpec, type TypeExpr } from '@dinkster/core'
 import { CanvasRowField, CanvasRowPopup, ProductButton, ProductSegmented, type CanvasBox } from '@dinkster/ui'
+import { Folder, Upload } from 'lucide-solid'
 import { CollectionPanel } from '../CollectionPanel.js'
 import { ProductNotice } from '../ProductForm.js'
 import { ProductSelect } from '../ProductSelect.js'
@@ -148,8 +149,8 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
           </Show>
         </Show>
         <Show when={props.commitError()}>{(value) => <ProductNotice tone="error">{value()}</ProductNotice>}</Show>
-        <ProductButton onClick={() => handOff()}>{message('assets.quickList.browse')}</ProductButton>
-        <ProductButton ref={addButton} intent="add" onClick={() => chooser.click()}>
+        <ProductButton icon={Folder} onClick={() => handOff()}>{message('assets.quickList.browse')}</ProductButton>
+        <ProductButton icon={Upload} ref={addButton} intent="add" onClick={() => chooser.click()}>
           {message(nativeImport() || policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}
           <Show when={!nativeImport() && policy.label}>{(size) => <span class="asset-scope">{message('assets.quickList.limit', { size: size() })}</span>}</Show>
         </ProductButton>
