@@ -2150,7 +2150,6 @@ button.dinkster-row-main { cursor: pointer; }
 .product-button {
   display: inline-flex;
   align-items: center;
-  gap: var(--dinkster-space-8);
   justify-content: center;
   min-height: var(--dinkster-input-primary-height);
   padding: var(--dinkster-space-4) var(--dinkster-space-12);
