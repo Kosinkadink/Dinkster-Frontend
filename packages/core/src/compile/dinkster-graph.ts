@@ -148,6 +148,8 @@ export type DinksterInputWire = DinksterLinkWire | DinksterTypedLiteralWire | Di
 export interface DinksterNodeEntryWire {
   readonly nodeType: string
   readonly inputs: Readonly<Record<string, DinksterInputWire>>
+  /** Wired constants inlined by the compiler must not derive a receiver's seed. */
+  readonly fixedSeedInputs?: readonly string[]
   readonly outputMembers?: Readonly<Record<string, readonly string[]>>
   /**
    * Stored DynamicCombo and DynamicSlot choices, sibling of inputs. Omitted

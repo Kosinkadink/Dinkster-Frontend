@@ -582,6 +582,7 @@ function compileImpl(
   const regions = new Map<string, RegionLowering>()
   /** runtimeId -> inputId -> promoted-value override (first write wins: outer beats inner). */
   const overrides = new Map<string, Map<string, Json>>()
+  const wiredLiterals = new Set<string>()
   interface ControllerSource {
     readonly source: ControllerNodeInputSource
     readonly widget: WidgetSpec
@@ -2400,6 +2401,7 @@ function compileImpl(
             { anchor: passed.anchor, refs: [passed.ref], data: { input: passed.ref.valueKey } }))
         }
         if (baked !== undefined) {
+          wiredLiterals.add(JSON.stringify([dst.runtimeId, dst.inputId]))
           // Passthrough traced to a known value or tap value: bake, same
           // precedence as a connection through one delivery path with no
           // write-through). Same typed-literal lowering as the direct
@@ -3195,9 +3197,13 @@ function compileImpl(
       toSource[path] = occurrenceKey(fn.occ)
       validationContext.set(path, validationNode(fn))
       if (!region) {
+        const fixedSeedInputs = fn.elab.inputs.filter((input) => input.spec.seed === true && input.apiName !== undefined &&
+          !fn.linkedInputs.has(input.spec.id) && wiredLiterals.has(JSON.stringify([fn.runtimeId, input.spec.id])))
+          .map((input) => input.apiName!)
         nodes[nodeId] = {
           nodeType: compiled.class_type,
           inputs: nativeInputs(compiled, scopeRegion),
+          ...(fixedSeedInputs.length > 0 ? { fixedSeedInputs } : {}),
           ...(compiled.outputMembers ? { outputMembers: compiled.outputMembers } : {}),
           ...(compiled.slotVariants ? { slotVariants: compiled.slotVariants } : {}),
         }

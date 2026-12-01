@@ -11,6 +11,7 @@ import { validateDocumentShape } from '../src/format/validate.js'
 import { checkDocument } from '../src/invariants.js'
 import { asConnectionId } from '../src/ids.js'
 import { deriveBoundarySchema } from '../src/schema/derive-boundary.js'
+import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { inputsOf, outputsOf, type BodyRow, type NodeSchema } from '../src/schema/model.js'
 import { boundaryOf, boundaryItems, mapBoundaryItems } from '../src/format/document.js'
 
@@ -519,6 +520,39 @@ describe('region occurrence boundary projection', () => {
 })
 
 describe('region compile lowering', () => {
+  it('keeps an inlined wired seed fixed without exempting a typed seed beside it', () => {
+    const decoded = parseDinksterSchema('Marked', { outputNode: true, body: [
+      { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, seed: true,
+        default: 7, widget: { type: 'NUMBER', min: 0, max: 65535, step: 1 } },
+      { kind: 'output', id: 'out', type: { kind: 'concrete', types: ['INT'] } },
+    ] } as never)
+    expect(decoded.diagnostics).toEqual([])
+    const marked = decoded.schema!
+    const literal: NodeSchema = { ...marked, type: 'Literal', body: marked.body.map((row) => {
+      if (row.kind !== 'input') return row
+      const { seed: _seed, ...input } = row
+      return input
+    }) }
+    const base = documentWith({ kind: 'repeat', countPort: '$times' })
+    const document: WorkflowDocument = { ...base, graphs: { ...base.graphs,
+      root: { ...base.graphs.root!, nodes: { n0: { ...base.graphs.root!.nodes.n0!, values: { $times: 2 } } } },
+      body: { ...body(), nodes: {
+        source: { id: 'source' as never, type: 'Literal', values: { value: 7 } },
+        wired: { id: 'wired' as never, type: 'Marked', values: { value: 19 } },
+        typed: { id: 'typed' as never, type: 'Marked', values: { value: 7 } },
+      }, links: { l0: { id: 'l0' as never, from: { node: 'source' as never, tap: 'value' as never },
+        to: { node: 'wired' as never, port: 'value' as never } } }, boundary: boundaryOf([], []) },
+    } }
+    const result = compile({ document, revision: 1, resolve: (type) => type === 'Marked' ? marked : type === 'Literal' ? literal : undefined,
+      scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) return
+    const entry = result.artifact.dinksterGraph!.nodes.n0!
+    if (!('region' in entry)) throw new Error('Expected repeating frame')
+    expect(entry.region.body.nodes.wired).toEqual({ nodeType: 'Marked', inputs: { value: 7 }, fixedSeedInputs: ['value'] })
+    expect(entry.region.body.nodes.typed).toEqual({ nodeType: 'Marked', inputs: { value: 7 } })
+  })
+
   it('lowers Repeat counts, feedback and post-round until without changing ordinary input or output names', () => {
     for (const [count, until, valid] of [
       [undefined, false, true], [3, true, true], [0, false, true], [0, true, false],
