@@ -2633,7 +2633,7 @@ export class InteractionController {
       ...(canonicalTypeIdOf(hit.type) !== undefined ? { anchorTypeName: canonicalTypeIdOf(hit.type)! } : {}),
       fromPort: pinEndpoint(hit.node.id, hit.pin),
       ...(fixedMaterialize !== undefined ? { fixedMaterialize } : {}),
-      dropTargets: hit.pin.repeatControl === 'round' ? targets : this.withBoundaryTargets(scene, targets, hit.type, 'in'),
+      dropTargets: hit.pin.repeatControl === 'round' ? targets : this.withBoundaryTargets(scene, targets, hit.type, 'in', false, hit.node.source === undefined),
       moved: false,
     }
   }
@@ -2892,7 +2892,16 @@ export class InteractionController {
     type: TypeExpr,
     seeking: 'in' | 'out',
     acceptsList = false,
+    allowCarry = false,
   ): Set<string> {
+    if (allowCarry && seeking === 'in' && scene.occurrence?.region?.kind === 'repeat' && scene.occurrence.parentGraph !== undefined) {
+      const region = scene.occurrence.region
+      const entering = scene.boundaryNodes.find((node) => node.side === 'inputs')
+      for (const pin of entering?.layout.pins ?? []) {
+        if (pin.portId !== BOUNDARY_ADD_SLOT && pin.portId !== region.countPort && !pin.regionIndex && !region.elementPorts?.includes(pin.portId) &&
+            linkTypesCompatible(scene, type, pin.type)) keys.add(boundaryTargetKey('inputs', pin.portId))
+      }
+    }
     const side = seeking === 'in' ? 'outputs' : 'inputs'
     const bnode = scene.boundaryNodes.find((b) => b.side === side)
     if (!bnode) return keys
@@ -4635,6 +4644,14 @@ export class InteractionController {
     const dropMaterialize = pinLegal ? pinMaterialize(hit.node.id, hit.pin) : undefined
     const boundaryLegal =
       hit.kind === 'boundary-pin' && hit.regionIndex !== true && hit.regionUntil !== true && g.dropTargets.has(boundaryTargetKey(hit.bnode.side, hit.item))
+    if (boundaryLegal && hit.bnode.side === 'inputs' && g.seeking === 'in' && g.fromPort !== undefined &&
+        scene.occurrence?.region?.kind === 'repeat' && scene.occurrence.parentGraph !== undefined) {
+      this.host.dispatch(composeBatch(scene.graphId, [g.fixedMaterialize], [{ command: 'region.setCarriedPair', params: {
+        graphId: scene.occurrence.parentGraph, nodeId: scene.occurrence.owner.node,
+        inputId: hit.item, carried: true, from: g.fromPort,
+      } }]))
+      return
+    }
     if (requireLegalTarget && dropEnd === undefined && !boundaryLegal) return false
     const graphId = scene.graphId
     if (g.moved && g.fromReroute !== undefined && hit.kind === 'boundary-pin' && hit.bnode.side === 'outputs' &&

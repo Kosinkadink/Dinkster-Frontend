@@ -1639,14 +1639,16 @@ describe('occurrence region index pins', () => {
     harness.controller.dispose()
   })
 
-  it.each([false, true])('carries a body output dropped on either face of a Repeat entering pin (inner=%s)', (inner) => {
+  it.each(['outer', 'inner', 'entered', 'nested-entered'])('carries a body output dropped on a Repeat entering pin (%s)', (mode) => {
+    const entered = mode.endsWith('entered')
+    const parentGraph = mode === 'nested-entered' ? 'container' : 'root'
     const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', source: 'v3', category: 'test', isOutputNode: false,
       body: [
         { kind: 'input', id: 'value', optional: false, type: { kind: 'concrete', name: 'FLOAT' } },
         { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'FLOAT' } },
       ] }
     const resolve = (type: string) => type === 'Pass' ? schema : undefined
-    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'carry-drag', root: 'root', graphs: {
+    const base = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'carry-drag', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
         loop: { id: 'loop', type: '#body', values: { feed: 2 }, region: { kind: 'repeat', countPort: '$times' } },
         sibling: { id: 'sibling', type: '#body', values: { feed: 7 }, region: { kind: 'repeat', countPort: '$times' } },
@@ -1658,10 +1660,16 @@ describe('occurrence region index pins', () => {
         ] } },
     }, view: { graphs: { root: { nodes: { loop: { position: { x: 20, y: 30 }, frame: { open: true } },
       sibling: { position: { x: 900, y: 30 } } } }, body: { nodes: { work: { position: { x: 0, y: 50 } } } } } } }).document!
+    const document = mode !== 'nested-entered' ? base : loadDocument({ ...base, graphs: {
+      ...base.graphs, container: { ...base.graphs.root!, id: 'container', boundary: { body: [] } },
+      root: { ...base.graphs.root!, nodes: { outer: { id: 'outer', type: '#container', values: {} } } },
+    } }).document!
     const store = new DocumentStore(document, coreCommandRegistry())
-    const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+    const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root', resolve: documentResolver(store.doc, resolve),
       tokens: defaultTokens, measure: (text) => text.length * 6,
       widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      ...(entered ? { occurrence: { owner: { instancePath: parentGraph === 'root' ? [] : [asNodeId('outer')],
+        node: asNodeId('loop') }, plannerAvailable: true } } : {}),
     })
     const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
       const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
@@ -1669,18 +1677,19 @@ describe('occurrence region index pins', () => {
       return outcome
     } })
     const scene = sceneOf()
-    const frame = scene.nodes.find((node) => node.id === 'loop')!
+    const frame = entered ? scene.boundaryNodes.find((node) => node.side === 'inputs')!
+      : scene.nodes.find((node) => node.id === 'loop')!
     const entry = frame.layout.pins.find((pin) => pin.portId === 'feed')!
-    const work = scene.nodes.find((node) => node.source?.nodeId === 'work')!
+    const work = scene.nodes.find((node) => entered ? node.id === 'work' : node.source?.nodeId === 'work')!
     const result = work.layout.pins.find((pin) => pin.direction === 'out')!
     const from = { x: work.x + (result.x ?? work.layout.width), y: work.y + result.y }
-    const to = { x: frame.x + (inner ? entry.innerX! : entry.x ?? 0), y: frame.y + entry.y }
+    const to = { x: frame.x + (entered ? frame.layout.width : mode === 'inner' ? entry.innerX! : entry.x ?? 0), y: frame.y + entry.y }
     harness.fire('pointerdown', from.x, from.y)
     harness.fire('pointermove', to.x, to.y)
     harness.fire('pointerup', to.x, to.y)
-    expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', countPort: '$times',
+    expect(store.doc.graphs[parentGraph]!.nodes.loop!.region).toEqual({ kind: 'repeat', countPort: '$times',
       statePorts: ['feed'], outputRoles: { result: { kind: 'state', statePort: 'feed' } } })
-    expect(store.doc.graphs.root!.nodes.sibling).toEqual(document.graphs.root!.nodes.sibling)
+    expect(store.doc.graphs[parentGraph]!.nodes.sibling).toEqual(document.graphs[parentGraph]!.nodes.sibling)
     expect(store.doc.graphs.body).toEqual(document.graphs.body)
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(document)

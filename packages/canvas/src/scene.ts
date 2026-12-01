@@ -83,6 +83,7 @@ import {
   type OccurrenceLinkEndpoint,
   type OccurrenceRef,
   type PortRef,
+  type RegionContract,
   type RerouteTrace,
   type SchemaResolver,
   type TypeExpr,
@@ -609,7 +610,12 @@ export interface Scene {
    * event log, or every rebuild would duplicate entries.
    */
   readonly diagnostics: readonly Diagnostic[]
-  readonly occurrence?: { readonly owner: OccurrenceRef; readonly bodyGraph: GraphDefId }
+  readonly occurrence?: {
+    readonly owner: OccurrenceRef
+    readonly bodyGraph: GraphDefId
+    readonly parentGraph?: GraphDefId
+    readonly region?: RegionContract
+  }
 }
 
 /** Full rendered bounds used when creating a group or explicitly dropping an item. */
@@ -2413,7 +2419,10 @@ export function buildScene(input: BuildSceneInput): Scene {
     ...(typeAcceptance === undefined ? {} : { typeAcceptance }),
     ...(graphView?.groupMembership === undefined ? {} : { groupMembership: graphView.groupMembership }),
     diagnostics: [...solverDiagnostics, ...(effective?.diagnostics ?? []), ...fieldDiagnostics.values()],
-    ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id } } : {}),
+    ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id,
+      ...(ownerGraph === undefined ? {} : { parentGraph: ownerGraph.id }),
+      ...(ownerNode?.region === undefined ? {} : { region: ownerNode.region }),
+    } } : {}),
   }
   if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined) {
     positionedSceneCache.set(def, {
