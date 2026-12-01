@@ -1,0 +1,419 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import postcss from 'postcss'
+import ts from 'typescript'
+
+const files = execFileSync(
+  'git',
+  [
+    'ls-files',
+    '--cached',
+    '--others',
+    '--exclude-standard',
+    'packages',
+    'branding',
+  ],
+  { encoding: 'utf8' },
+)
+  .trim()
+  .split('\n')
+  .filter((file) => !/\/(?:test|tests|__tests__|fixtures|e2e)\//.test(file))
+const sources = files.filter((file) => /\.[cm]?[jt]sx?$/.test(file))
+const program = ts.createProgram(sources, {
+  jsx: ts.JsxEmit.Preserve,
+  jsxImportSource: 'solid-js',
+  target: ts.ScriptTarget.ESNext,
+  module: ts.ModuleKind.ESNext,
+  moduleResolution: ts.ModuleResolutionKind.Bundler,
+  allowJs: true,
+  resolveJsonModule: true,
+  skipLibCheck: true,
+})
+const checker = program.getTypeChecker()
+const dialogs = new Set(['alert', 'confirm', 'prompt'])
+const forbiddenTags = new Set(['select', 'progress', 'title'])
+const browserInputs = new Set([
+  'color',
+  'range',
+  'number',
+  'date',
+  'datetime-local',
+  'month',
+  'week',
+  'time',
+  'button',
+  'submit',
+  'reset',
+  'image',
+])
+const disclosures = new Map([
+  ['packages/ui/src/account.tsx', 'dinkster-disclosure'],
+  ['packages/ui/src/canvas-editor.tsx', 'dinkster-canvas-editor-section'],
+  ['packages/app/src/RuntimeSettingsPanel.tsx', 'runtime-setting-category'],
+])
+// These primitive forwarders receive HTML attributes checked at their callers.
+const forwarders = new Map([
+  [
+    'packages/app/src/ProductControls.tsx',
+    [
+      'ProductChoiceField',
+      'ProductButton',
+      'ProductFileInput',
+      'ProductTextInput',
+      'ProductTextArea',
+    ],
+  ],
+  ['packages/ui/src/byte-size.tsx', ['ProductByteSizeInput']],
+  ['packages/ui/src/color-input.tsx', ['ProductColorInput']],
+  [
+    'packages/ui/src/controls.tsx',
+    [
+      'Button',
+      'ProductButton',
+      'ProductProviderButton',
+      'ProductTextButton',
+      'ProductLink',
+      'ProductTextInput',
+      'ProductSearchInput',
+      'ProductTextArea',
+      'ProductCheckbox',
+      'ProductRadio',
+    ],
+  ],
+  ['packages/ui/src/messages.tsx', ['ProductProgress']],
+  ['packages/ui/src/projects.tsx', ['ProductPathInput']],
+  ['packages/ui/src/select.tsx', ['ProductAssetField', 'ProductSelect']],
+  ['packages/ui/src/settings.tsx', ['ProductShortcutCapture']],
+])
+let failures = 0
+const summaryStyles = new Map()
+let hiddenStyles
+const nativeMarkup =
+  /<(?:select|progress|details)\b|\stitle\s*=|<svg\b[\s\S]*<title\b|<input\b[^>]*\btype\s*=\s*["']?(?:color|checkbox|radio|range|date|number)\b/i
+
+for (const file of files) {
+  if (file.endsWith('.css')) {
+    const css = postcss.parse(readFileSync(file, 'utf8'), { from: file })
+    css.walkRules((rule) => {
+      const declarations = new Map(
+        rule.nodes
+          .filter((node) => node.type === 'decl')
+          .map((node) => [node.prop, node.value]),
+      )
+      if (rule.selectors.includes('.dinkster-visually-hidden')) {
+        hiddenStyles = declarations
+        if (
+          (declarations.has('clip-path') &&
+            declarations.get('clip-path') !== 'inset(50%)') ||
+          (declarations.has('position') &&
+            declarations.get('position') !== 'absolute')
+        ) {
+          console.error(
+            `${file}:${rule.source.start.line}: Do not expose the shared visually-hidden class`,
+          )
+          failures++
+        }
+      }
+      for (const name of disclosures.values()) {
+        if (rule.selectors.includes(`.${name} > summary`)) {
+          summaryStyles.set(
+            name,
+            new Map([...(summaryStyles.get(name) ?? []), ...declarations]),
+          )
+        }
+      }
+      if (
+        /\bsummary\b/.test(rule.selector) &&
+        (declarations.get('display') === 'list-item' ||
+          (declarations.has('list-style-type') &&
+            declarations.get('list-style-type') !== 'none'))
+      ) {
+        console.error(
+          `${file}:${rule.source.start.line}: Do not restore browser disclosure markers`,
+        )
+        failures++
+      }
+    })
+  } else if (/\.(?:svg|html)$/.test(file)) {
+    const markup = readFileSync(file, 'utf8')
+    if (nativeMarkup.test(markup)) {
+      console.error(
+        `${file}: Native controls or hover titles in embedded markup are forbidden`,
+      )
+      failures++
+    }
+  }
+}
+for (const name of disclosures.values()) {
+  const style = summaryStyles.get(name)
+  if (
+    !['flex', 'grid', 'none'].includes(style?.get('display')) &&
+    style?.get('list-style') !== 'none'
+  ) {
+    console.error(`.${name} > summary must suppress its browser marker`)
+    failures++
+  }
+}
+if (
+  hiddenStyles?.get('clip-path') !== 'inset(50%)' ||
+  hiddenStyles?.get('position') !== 'absolute'
+) {
+  console.error(
+    'The shared visually-hidden class must hide native checkbox/radio painting',
+  )
+  failures++
+}
+
+function browserDeclaration(symbol) {
+  return symbol?.declarations?.some((declaration) =>
+    /(?:lib\.dom\.d\.ts|solid-js\/types\/jsx\.d\.ts)$/.test(
+      declaration.getSourceFile().fileName.replaceAll('\\', '/'),
+    ),
+  )
+}
+
+for (const file of sources) {
+  const source = program.getSourceFile(file)
+  if (!source) continue
+  const report = (node, message) => {
+    const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
+    console.error(`${file}:${line + 1}: ${message}`)
+    failures++
+  }
+  const text = (node) => {
+    if (!node) return undefined
+    if (ts.isStringLiteralLike(node)) return node.text
+    if (ts.isJsxExpression(node)) return text(node.expression)
+    const type = checker.getTypeAtLocation(node)
+    return type.isStringLiteral() ? type.value : undefined
+  }
+  const property = (node) =>
+    ts.isPropertyAccessExpression(node)
+      ? node.name.text
+      : ts.isElementAccessExpression(node)
+        ? text(node.argumentExpression)
+        : undefined
+  const inputTypes = (node) => {
+    if (node && ts.isJsxExpression(node)) node = node.expression
+    if (!node) return []
+    const literal = text(node)
+    if (literal !== undefined) return [literal]
+    const type = checker.getTypeAtLocation(node)
+    return (type.isUnion() ? type.types : [type]).map((candidate) =>
+      candidate.isStringLiteral() ? candidate.value : undefined,
+    )
+  }
+  const symbol = (node) =>
+    ts.isPropertyAccessExpression(node)
+      ? checker.getSymbolAtLocation(node.name)
+      : ts.isElementAccessExpression(node)
+        ? checker
+            .getTypeAtLocation(node.expression)
+            .getProperty(property(node) ?? '')
+        : checker.getSymbolAtLocation(node)
+  const visit = (node) => {
+    if (ts.isStringLiteralLike(node) && nativeMarkup.test(node.text))
+      report(
+        node,
+        'Do not embed browser controls or hover titles in markup strings',
+      )
+    if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+      const tag = text(node.tagName) ?? node.tagName.getText(source)
+      const intrinsic = /^[a-z]/.test(tag)
+      const attributes = new Map(
+        node.attributes.properties
+          .filter(ts.isJsxAttribute)
+          .map((attribute) => [attribute.name.getText(source), attribute]),
+      )
+      const value = (name) => text(attributes.get(name)?.initializer)
+      if (forbiddenTags.has(tag))
+        report(node, `Use a shared product component instead of <${tag}>`)
+      if (
+        tag === 'details' &&
+        (!disclosures.has(file) || value('class') !== disclosures.get(file))
+      )
+        report(
+          node,
+          'Use ProductDisclosure; native disclosure markers are forbidden',
+        )
+      if (['audio', 'video'].includes(tag) && attributes.has('controls'))
+        report(node, 'Use product media controls instead of browser controls')
+      if (tag === 'input') {
+        const types = inputTypes(attributes.get('type')?.initializer)
+        if (types.some((type) => type === undefined || browserInputs.has(type)))
+          report(node, 'Browser-drawn input types are forbidden')
+        if (
+          types.some((type) => ['checkbox', 'radio'].includes(type)) &&
+          !(
+            file === 'packages/ui/src/controls.tsx' &&
+            value('class')?.split(/\s+/).includes('dinkster-visually-hidden')
+          )
+        )
+          report(node, 'Use ProductCheckbox, ProductRadio or ProductSegmented')
+        const hidden = attributes.get('hidden')
+        if (
+          types.includes('file') &&
+          (!hidden ||
+            (hidden.initializer &&
+              hidden.initializer.getText(source) !== '{true}'))
+        )
+          report(
+            node,
+            'Only hidden inputs may open the operating system file picker',
+          )
+      }
+      const signature = checker.getSignaturesOfType(
+        checker.getTypeAtLocation(node.tagName),
+        ts.SignatureKind.Call,
+      )[0]
+      const parameter = signature?.parameters[0]
+      const title =
+        parameter &&
+        checker
+          .getTypeOfSymbolAtLocation(parameter, node.tagName)
+          .getProperty('title')
+      const nativeTitle = intrinsic || browserDeclaration(title)
+      if (attributes.has('title') && (nativeTitle || !title))
+        report(
+          attributes.get('title'),
+          'Use product help instead of a browser title tooltip',
+        )
+      for (const attribute of node.attributes.properties) {
+        if (!ts.isJsxSpreadAttribute(attribute)) continue
+        const spread = checker.getTypeAtLocation(attribute.expression)
+        if (['audio', 'video'].includes(tag) && spread.getProperty('controls'))
+          report(attribute, 'This spread enables browser media controls')
+        const title = spread.getProperty('title')
+        let owner = node.parent
+        while (owner && !ts.isFunctionDeclaration(owner)) owner = owner.parent
+        const forwarding =
+          browserDeclaration(title) &&
+          forwarders.get(file)?.includes(owner?.name?.text)
+        if (
+          nativeTitle &&
+          !forwarding &&
+          (title ||
+            spread.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ||
+            spread.getStringIndexType())
+        )
+          report(
+            attribute,
+            'This spread forwards a browser title; use product help',
+          )
+        const inputType = spread.getProperty('type')
+        const overriddenType =
+          attributes.get('type')?.getStart(source) > attribute.getStart(source)
+        if (tag === 'input' && inputType && !overriddenType) {
+          const type = checker.getTypeOfSymbolAtLocation(
+            inputType,
+            attribute.expression,
+          )
+          const candidates = type.isUnion() ? type.types : [type]
+          if (
+            candidates.some(
+              (candidate) =>
+                candidate.flags &
+                  (ts.TypeFlags.String |
+                    ts.TypeFlags.Any |
+                    ts.TypeFlags.Unknown) ||
+                (candidate.isStringLiteral() &&
+                  (browserInputs.has(candidate.value) ||
+                    ['checkbox', 'radio', 'file'].includes(candidate.value))),
+            )
+          )
+            report(attribute, 'This spread can enable a browser-drawn input')
+        }
+      }
+    }
+    if (ts.isCallExpression(node)) {
+      const name = property(node.expression)
+      if (['createElement', 'createElementNS'].includes(name)) {
+        const tag = text(node.arguments[name === 'createElementNS' ? 1 : 0])
+        if (forbiddenTags.has(tag) || ['details', 'summary'].includes(tag))
+          report(node, `Do not create browser-drawn <${tag}> controls`)
+        if (tag === 'input') {
+          let owner = node.parent
+          while (owner && !ts.isMethodDeclaration(owner)) owner = owner.parent
+          const variable = ts.isVariableDeclaration(node.parent)
+            ? node.parent.name.getText(source)
+            : undefined
+          const hidden = owner?.body?.statements.some(
+            (statement) =>
+              ts.isExpressionStatement(statement) &&
+              ts.isBinaryExpression(statement.expression) &&
+              statement.expression.left.getText(source) ===
+                `${variable}.hidden` &&
+              statement.expression.right.kind === ts.SyntaxKind.TrueKeyword,
+          )
+          if (
+            file !== 'packages/app/src/app-state.ts' ||
+            owner?.name.getText(source) !== 'openWorkflowFilePicker' ||
+            !hidden
+          )
+            report(
+              node,
+              'Use shared input components; only the hidden workflow file picker creates an input directly',
+            )
+        }
+      }
+      if (name === 'setAttribute') {
+        const attribute = text(node.arguments[0])
+        const value = text(node.arguments[1])
+        if (
+          attribute === 'title' ||
+          attribute === 'controls' ||
+          (attribute === 'type' &&
+            (browserInputs.has(value) || ['checkbox', 'radio'].includes(value)))
+        )
+          report(node, `Do not enable native ${attribute} through setAttribute`)
+      }
+    }
+    if (ts.isObjectLiteralExpression(node)) {
+      const context = checker.getContextualType(node)
+      for (const member of node.properties) {
+        if (
+          member.name?.getText(source).replaceAll(/["']/g, '') === 'title' &&
+          browserDeclaration(context?.getProperty('title'))
+        )
+          report(
+            member,
+            'Do not put browser titles in forwarded HTML attributes',
+          )
+      }
+    }
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ) {
+      const name = property(node.left)
+      if (
+        browserDeclaration(symbol(node.left)) &&
+        ((name === 'title' &&
+          checker.typeToString(
+            checker.getTypeAtLocation(node.left.expression),
+          ) !== 'Document') ||
+          name === 'controls' ||
+          (name === 'type' &&
+            (browserInputs.has(text(node.right)) ||
+              ['checkbox', 'radio'].includes(text(node.right)))))
+      )
+        report(node, `Do not assign browser-drawn ${name}`)
+    }
+    if (
+      (ts.isIdentifier(node) ||
+        ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node)) &&
+      dialogs.has(ts.isIdentifier(node) ? node.text : property(node)) &&
+      browserDeclaration(symbol(node))
+    )
+      report(node, 'Use product messages or dialogs instead of browser dialogs')
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+}
+
+if (failures) process.exitCode = 1
+else
+  console.log(
+    `No browser-drawn controls in ${sources.length} production source files and their styles/markup`,
+  )
