@@ -261,6 +261,7 @@ export type LayoutRow = (
       readonly valueKey: string
       /** A Repeat pin's choice edits its contract, not a node value. */
       readonly repeatPin?: { readonly side: 'in' | 'out'; readonly port: string }
+      readonly repeatBinding?: true
       /** The drawn label. */
       readonly label: string
       /** The full name, when the drawn label is shorter: a row inside its member's box. */

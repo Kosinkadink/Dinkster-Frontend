@@ -1452,6 +1452,15 @@ export function deriveBoundarySchema(
         type: { kind: 'concrete', name: 'INT' }, optional: false,
         widget: { widgetType: 'INT', default: 2, options: { min: 0, step: 1, precision: 0 } },
       })
+    } else if (region.kind === 'repeat' && elements.size > 1) {
+      projected.unshift({ kind: 'input', id: '$lists', displayName: 'lists',
+        type: { kind: 'concrete', name: 'COMBO' }, optional: true, socketless: true, sent: false,
+        widget: { widgetType: 'COMBO', default: region.binding ?? 'zip', options: { options: [
+          { value: 'zip', label: 'side by side' },
+          { value: 'cross', label: 'every combination' },
+          { value: 'broadcast', label: 'repeat the last item' },
+        ] } },
+      })
     }
     derivedItems = projected
   }
@@ -1532,9 +1541,9 @@ export function deriveBoundarySchema(
   }
 
   const body = arrangedBody(def.boundary?.body ?? [], derivedItems)
-  const count = region?.kind === 'repeat' && region.countPort !== undefined
-    ? derivedItems.find((row) => 'id' in row && row.id === region.countPort) : undefined
-  if (count !== undefined) body.unshift(count)
+  const repeatRow = region?.kind === 'repeat'
+    ? derivedItems.find((row) => 'id' in row && row.id === (region.countPort ?? '$lists')) : undefined
+  if (repeatRow !== undefined) body.unshift(repeatRow)
   return {
     schema: {
       type: `#${def.id}`,

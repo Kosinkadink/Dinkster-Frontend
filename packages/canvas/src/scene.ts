@@ -2406,7 +2406,10 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
   scene = { ...scene, nodes: scene.nodes.map((node) => {
     const region = node.node.region
     if (region?.kind !== 'repeat') return node
-    return { ...node, layout: { ...node.layout, pins: node.layout.pins.map((pin) => {
+    return { ...node, layout: { ...node.layout,
+      rows: node.layout.rows.map((row) => row.kind === 'widget' && row.inputId === '$lists'
+        ? { ...row, repeatBinding: true as const, derivedValue: region.binding ?? 'zip' } : row),
+      pins: node.layout.pins.map((pin) => {
       if (pin.widgetTap) return pin
       const role = region.outputRoles?.[pin.portId]?.kind ?? 'gather'
       const entering = scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
@@ -2457,8 +2460,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const offsetX = node.x + edgePad - left
     const verticalPad = input.tokens.padX * 2
     const offsetY = node.y + node.layout.headerHeight + verticalPad - top
-    const countRow = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === countPort)
-    const stripHeight = countRow?.height ?? 0
+    const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
+    const stripHeight = stripRow?.height ?? 0
     const minWidth = Math.max(node.layout.minWidth, right - left + edgePad * 2)
     const minHeight = node.layout.headerHeight + bottom - top + verticalPad * 2
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
@@ -2505,8 +2508,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         spec: { widgetType: 'COMBO', default: pin.repeatChoice.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
       }]
     })
-    if (countRow?.kind === 'widget') layout.rows = [{ ...countRow, y: node.layout.headerHeight,
-      width: node.layout.minWidth - countRow.inset * 2 }, ...layout.rows]
+    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: node.layout.headerHeight,
+      width: node.layout.minWidth - stripRow.inset * 2 }, ...layout.rows]
     delete layout.preview
     delete layout.textOutput
     delete layout.minimized

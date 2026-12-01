@@ -6535,6 +6535,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             : hit.row.valueKey,
           ...(hit.row.parts !== undefined ? { parts: hit.row.parts } : {}),
           ...(hit.row.repeatPin !== undefined ? { repeatPin: hit.row.repeatPin } : {}),
+          ...(hit.row.repeatBinding === true ? { repeatBinding: true as const } : {}),
           ...(hit.row.familyOwner !== undefined ? { familyOwner: hit.row.familyOwner } : {}),
           ...(hit.row.optionsTarget !== undefined ? { optionsTarget: hit.row.optionsTarget } : {}),
           ...(hit.row.materialize !== undefined ? { materialize: hit.row.materialize } : {}),

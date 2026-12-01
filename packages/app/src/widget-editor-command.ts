@@ -34,6 +34,10 @@ export function widgetInputValueCommand(
   value: Json,
 ): CommandInvocation {
   const owner = target.familyOwner
+  if (target.repeatBinding === true) return {
+    command: 'region.setBinding', params: { graphId: owner?.graphId ?? graphId,
+      nodeId: owner?.nodeId ?? target.nodeId, binding: String(value) },
+  }
   if (target.repeatPin !== undefined) {
     const { side, port } = target.repeatPin
     return {
