@@ -1,4 +1,6 @@
 {
+  "collab.guest": "访客",
+  "collab.guest.numbered": "访客 {number}",
   "choiceList.loading": "正在加载选项",
   "choiceList.highlighted": "当前选项",
   "choiceList.detail": "详情",

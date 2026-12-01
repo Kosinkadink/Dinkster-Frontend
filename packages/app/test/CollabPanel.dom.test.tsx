@@ -54,7 +54,7 @@ function membership(
     descriptor: session,
     baseUrl: 'http://backend.test/a/long/collaboration/path',
     session: { status, doc: { lineage: session.documentId } },
-    presence: { remotes },
+    presence: { remotes, selfIdentity: createCoreSignal(undefined) },
   } as unknown as CollabTabState
 }
 
@@ -354,7 +354,7 @@ describe('CollabPanel', () => {
     expect(mounted.root.querySelector('[data-testid="collab-session"]')?.textContent).toContain(longSession.documentId)
     expect(mounted.root.querySelectorAll('[data-testid="collab-participant"]')).toHaveLength(12)
     const participants = mounted.root.querySelector<HTMLElement>('[data-testid="collab-participants"]')!
-    expect(participants.querySelector('[data-actor-id^="remote-11-"]')?.textContent).toContain('remote')
+    expect(participants.querySelector('[data-actor-id^="remote-11-"]')?.textContent).toContain('Guest')
     expect(participants.tabIndex).toBe(0)
     expect(participants.getAttribute('aria-label')).toBe('Participants in this collaboration session')
 

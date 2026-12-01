@@ -7,7 +7,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Json } from '@dinkster/core'
-import { actorColor, PresenceChannel, PresenceProjector, PRESENCE_HEARTBEAT_MS, PRESENCE_THROTTLE_MS, PRESENCE_TTL_MS, PRESENCE_VERSION, type RemotePresence, type PresenceSession } from '../src/collab-presence.js'
+import { actorColor, actorLabel, PresenceChannel, PresenceProjector, PRESENCE_HEARTBEAT_MS, PRESENCE_THROTTLE_MS, PRESENCE_TTL_MS, PRESENCE_VERSION, type RemotePresence, type PresenceSession } from '../src/collab-presence.js'
+import '../src/locale.js'
 
 class StubSession implements PresenceSession {
   readonly sent: Json[] = []
@@ -60,6 +61,22 @@ describe('PresenceChannel', () => {
   })
 
   const local = (x: number) => ({ graph: 'root', cursor: { x, y: 0 }, selection: [] as string[] })
+
+  it('uses server guest names for self and cursors, including count changes without pointer movement', () => {
+    const me = { kind: 'human', guestNumber: 1, guestCount: 3 }
+    const third = { kind: 'human', guestNumber: 3, guestCount: 3 }
+    const named = { kind: 'human', displayName: 'Avery' }
+    session.receive('_people', { v: 1, people: { me, third, named } })
+    session.receive('third', frame())
+    session.receive('named', frame())
+    expect(actorLabel('me', channel.selfIdentity.get())).toBe('Guest 1')
+    expect(actorLabel('third', channel.remotes.get().get('third')?.identity)).toBe('Guest 3')
+    expect(actorLabel('named', channel.remotes.get().get('named')?.identity)).toBe('Avery')
+    session.receive('_people', { v: 1, people: { me: { ...me, guestCount: 1 }, named } })
+    expect(actorLabel('me', channel.selfIdentity.get())).toBe('Guest')
+    expect(channel.remotes.get().has('third')).toBe(false)
+    expect(actorLabel('named', channel.remotes.get().get('named')?.identity)).toBe('Avery')
+  })
 
   describe('egress', () => {
     it('sends the first state immediately', () => {

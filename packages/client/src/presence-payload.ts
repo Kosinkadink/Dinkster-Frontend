@@ -24,6 +24,8 @@ export interface PresenceIdentity {
   readonly displayName?: string
   readonly owner?: string
   readonly harness?: string
+  readonly guestNumber?: number
+  readonly guestCount?: number
 }
 
 export interface AgentActivity {
@@ -130,12 +132,31 @@ const decodeIdentity = (raw: Json | undefined): PresenceIdentity | undefined => 
   const displayName = stringField('displayName')
   const owner = stringField('owner')
   const harness = stringField('harness')
+  const guestNumber = record['guestNumber']
+  const guestCount = record['guestCount']
   return {
     kind,
     ...(displayName !== undefined ? { displayName } : {}),
     ...(owner !== undefined ? { owner } : {}),
     ...(harness !== undefined ? { harness } : {}),
+    ...(typeof guestNumber === 'number' && Number.isSafeInteger(guestNumber) && guestNumber > 0 ? { guestNumber } : {}),
+    ...(typeof guestCount === 'number' && Number.isSafeInteger(guestCount) && guestCount > 0 ? { guestCount } : {}),
   }
+}
+
+/** Server-owned names for this shared session, including the receiving actor. */
+export function decodePresencePeople(payload: Json | undefined): ReadonlyMap<string, PresenceIdentity> | undefined {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return undefined
+  const record = payload as { [key: string]: Json | undefined }
+  if (record['v'] !== 1) return undefined
+  const people = record['people']
+  if (typeof people !== 'object' || people === null || Array.isArray(people)) return undefined
+  const result = new Map<string, PresenceIdentity>()
+  for (const [actorId, raw] of Object.entries(people as { [key: string]: Json })) {
+    const identity = decodeIdentity(raw)
+    if (identity !== undefined) result.set(actorId, identity)
+  }
+  return result
 }
 
 const encodeIdentity = (identity: PresenceIdentity): Json => {

@@ -17,6 +17,7 @@
  */
 import {
   decodePresence,
+  decodePresencePeople,
   encodePresence,
   PRESENCE_VERSION,
   type LocalPresence,
@@ -25,7 +26,7 @@ import {
   type PresenceRect,
   type SettingsProposal,
 } from '@dinkster/client'
-import { createSignal, jsonSameValue, type Json, type Signal } from '@dinkster/core'
+import { createSignal, jsonSameValue, t, type Json, type MessageParams, type Signal } from '@dinkster/core'
 
 export {
   decodePresence,
@@ -83,8 +84,16 @@ export function actorColor(actorId: string): string {
   return `hsl(${(h >>> 0) % 360} 70% 55%)`
 }
 
-/** Short cursor-label tag for an actor id (UUIDs are unreadable in full). */
-export const actorLabel = (actorId: string): string => actorId.slice(0, 6)
+export function actorLabel(
+  actorId: string,
+  identity: PresenceIdentity | undefined,
+  message: (key: string, params?: MessageParams) => string = t,
+): string {
+  if (identity?.displayName?.trim()) return identity.displayName
+  if (identity?.kind === 'agent') return actorId.slice(0, 6)
+  return identity?.guestNumber !== undefined && (identity.guestCount ?? 0) > 1
+    ? message('collab.guest.numbered', { number: identity.guestNumber }) : message('collab.guest')
+}
 
 const sameRect = (a: PresenceRect | undefined, b: PresenceRect | undefined): boolean =>
   a?.x === b?.x && a?.y === b?.y && a?.w === b?.w && a?.h === b?.h
@@ -147,6 +156,8 @@ export class PresenceChannel {
   /** Remote actors, keyed by actorId. Map identity changes on every update. */
   readonly remotes: Signal<ReadonlyMap<string, RemotePresence>> =
     createSignal<ReadonlyMap<string, RemotePresence>>(new Map())
+  readonly selfIdentity = createSignal<PresenceIdentity | undefined>(undefined)
+  private people: ReadonlyMap<string, PresenceIdentity> = new Map()
 
   private readonly session: PresenceSession
   private readonly selfId: string
@@ -241,15 +252,28 @@ export class PresenceChannel {
   }
 
   private ingest(actorId: string, payload: Json | undefined): void {
+    if (this.disposed) return
+    const people = decodePresencePeople(payload)
+    if (people !== undefined) {
+      this.people = people
+      this.selfIdentity.set(people.get(this.selfId))
+      this.remotes.update((remotes) => new Map([...remotes].flatMap(([id, remote]) => {
+        const identity = people.get(id)
+        return identity === undefined ? [] : [[id, { ...remote, identity }] as const]
+      })))
+      return
+    }
     // The backend relays to OTHER subscribers only; filtering our own id
     // anyway keeps a misbehaving relay from painting a ghost of ourselves.
-    if (this.disposed || actorId === this.selfId) return
+    if (actorId === this.selfId) return
     const decoded = decodePresence(payload)
     if (decoded === null) return
     this.remotes.update((m) => {
       const next = new Map(m)
       if (decoded === 'gone') next.delete(actorId)
-      else next.set(actorId, { actorId, lastSeen: this.now(), ...decoded })
+      else next.set(actorId, { actorId, lastSeen: this.now(), ...decoded,
+        ...(this.people.has(actorId) ? { identity: this.people.get(actorId)! } : {}),
+      })
       return next
     })
   }

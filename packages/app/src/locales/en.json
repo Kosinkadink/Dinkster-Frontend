@@ -1,4 +1,6 @@
 {
+  "collab.guest": "Guest",
+  "collab.guest.numbered": "Guest {number}",
   "choiceList.loading": "Loading options",
   "choiceList.highlighted": "Highlighted",
   "choiceList.detail": "Detail",

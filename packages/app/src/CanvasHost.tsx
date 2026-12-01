@@ -7400,7 +7400,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (r.graph !== graph) continue
           actors.push({
             id: r.actorId,
-            label: r.identity?.displayName ?? actorLabel(r.actorId),
+            label: actorLabel(r.actorId, r.identity),
             color: actorColor(r.actorId),
             selection: new Set(r.selection),
             rerouteSelection: new Set(r.reroutes),
