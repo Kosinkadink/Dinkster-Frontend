@@ -1794,6 +1794,62 @@ describe('small flow node wire gestures', () => {
     }
   })
 
+  it('keeps a moved wire on refused pins but disconnects when released away from a pin', () => {
+    const schemas = new Map(['source', 'sink', 'other'].map((id) => [id, parseDinksterSchema(id, {
+      schemaVersion: 2, nodeType: id, version: 1, displayName: id, interface: [],
+      body: [{ kind: id === 'source' ? 'output' : 'input', id: 'value',
+        type: { kind: 'concrete', types: [id === 'other' ? 'native.other' : 'native.value'] } }],
+    } as DinksterWireSchema).schema!]))
+    const resolve = (type: string) => schemas.get(type)
+    for (const target of ['wrong-type', 'wrong-direction', 'body', 'empty'] as const) {
+      const loaded = loadDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'moved-pin-refusal', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Refusal', nextOrdinal: 4, nodes: {
+          source: { id: 'source', type: 'source', values: {} },
+          sink: { id: 'sink', type: 'sink', values: {} },
+          other: { id: 'other', type: 'other', values: {} },
+        }, links: { original: { id: 'original', from: { node: 'source', port: 'value' }, to: { node: 'sink', port: 'value' } } }, nets: {}, reroutes: {} } },
+        view: { graphs: { g0: { nodes: {
+          source: { position: { x: 20, y: 20 } }, sink: { position: { x: 400, y: 20 } },
+          other: { position: { x: 400, y: 200 } },
+        } } } },
+      })
+      const store = new DocumentStore(loaded.document!, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+      const before = store.doc
+      const scene = buildScene({ document: before, graphId: 'g0', resolve, tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      const source = scene.nodes.find((node) => node.id === 'source')!
+      const sink = scene.nodes.find((node) => node.id === 'sink')!
+      const other = scene.nodes.find((node) => node.id === 'other')!
+      const input = sink.layout.pins.find((pin) => pin.direction === 'in')!
+      const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+      const otherInput = other.layout.pins.find((pin) => pin.direction === 'in')!
+      const end = target === 'wrong-type' ? { x: other.x, y: other.y + otherInput.y }
+        : target === 'wrong-direction' ? { x: source.x + source.layout.width, y: source.y + output.y }
+        : target === 'body' ? { x: other.x + other.layout.width / 2, y: other.y + other.layout.headerHeight / 2 }
+        : { x: 800, y: 500 }
+      let reason: string | undefined
+      const harness = interactionHarness(scene, {
+        dispatch: (invocation) => store.dispatch(invocation),
+        onLinkDropRefused: (code) => { reason = code },
+      })
+      harness.fire('pointerdown', sink.x, sink.y + input.y)
+      harness.fire('pointermove', end.x, end.y)
+      harness.fire('pointerup', end.x, end.y)
+      if (target === 'wrong-type' || target === 'wrong-direction') {
+        expect(store.doc, target).toEqual(before)
+        expect(reason).toBe(target === 'wrong-type' ? 'wire.typeRefused' : 'wire.direction')
+      } else {
+        expect(store.doc.graphs.g0!.links, target).toEqual({})
+        expect(reason).toBeUndefined()
+        store.undo()
+        expect(store.doc.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+      }
+      harness.controller.dispose()
+    }
+  })
+
   it.each([
     ['dinkster.utilities.or_else', 'values.2', 'PrimitiveInt', false],
     ['dinkster.utilities.or_else', 'values.2', 'EmptyImage', true],
@@ -1939,7 +1995,7 @@ describe('modifier parity across link endpoint kinds', () => {
 
   it.each([
     { kind: 'reroute' as const, id: 'r1', start: { x: 400 + REROUTE_SOCKET_OFFSET, y: 100 }, hover: { x: 400, y: 100 } },
-  ])('refuses a $kind as a direct boundary output producer', ({ kind, id, start, hover }) => {
+  ])('silently lets go of a $kind over an Outputs panel body', ({ start, hover }) => {
     const scene: Scene = {
       ...interactionScene(),
       boundaryNodes: [{
@@ -1951,25 +2007,21 @@ describe('modifier parity across link endpoint kinds', () => {
       }],
     }
     const refused = vi.fn()
-    const harness = interactionHarness(scene, { onBoundaryExposureRefused: refused })
+    const harness = interactionHarness(scene, { onLinkDropRefused: refused })
     if (hover) harness.fire('pointermove', hover.x, hover.y)
     harness.fire('pointerdown', start.x, start.y)
     harness.fire('pointermove', 850, 150)
     harness.fire('pointerup', 850, 150)
 
     expect(harness.dispatched).toEqual([])
-    expect(refused).toHaveBeenCalledWith(
-      'boundary.structuralProducerUnsupported',
-      { kind, id },
-      'outputs',
-    )
+    expect(refused).not.toHaveBeenCalled()
   })
 
   it.each(tapBoundaryExposureCases)('$name exposes the exact widget tap on the $surface', ({
     connected, startX, altKey, dropX, dropY, itemId,
   }) => {
     const refused = vi.fn()
-    const harness = interactionHarness(tapBoundaryScene(connected), { onBoundaryExposureRefused: refused })
+    const harness = interactionHarness(tapBoundaryScene(connected), { onLinkDropRefused: refused })
     harness.fire('pointermove', 50, 30)
     harness.fire('pointerdown', startX, 32, { altKey })
     harness.fire('pointermove', dropX, dropY, { altKey })

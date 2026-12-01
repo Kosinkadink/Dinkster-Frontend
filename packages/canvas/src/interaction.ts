@@ -416,9 +416,16 @@ function composeBatch(
   return { command: 'batch', params: { invocations } } as CommandInvocation
 }
 
+export interface WireDropPin {
+  readonly x: number
+  readonly y: number
+  readonly nodeTop: number
+  readonly nodeBottom: number
+}
+
 export interface InteractionHost {
   /** Submit a document command; the host owns its final result and diagnostics. */
-  dispatch(invocation: CommandInvocation): { readonly ok: boolean } | Promise<{ readonly ok: boolean }>
+  dispatch(invocation: CommandInvocation, pin?: WireDropPin): { readonly ok: boolean } | Promise<{ readonly ok: boolean }>
   /** A lookup note's Try again: ask for its call again. Nothing is stored. */
   retryLookup?(node: SceneNode, call: LookupCallSpec): void
   /** Current wheel policy; omitted hosts retain cursor-anchored zoom. */
@@ -427,17 +434,11 @@ export interface InteractionHost {
   /** Frozen inspection keeps navigation and layout gestures, without edit hover highlights. */
   frozen?(): boolean
   /** Plan and dispatch one drilled occurrence mutation through the injected capability. */
-  dispatchOccurrenceMutation?(intention: OccurrenceLinkIntention): { readonly ok: boolean } | Promise<{ readonly ok: boolean }>
+  dispatchOccurrenceMutation?(intention: OccurrenceLinkIntention, pin?: WireDropPin): { readonly ok: boolean } | Promise<{ readonly ok: boolean }>
   /** Report an occurrence gesture that cannot be represented atomically. */
   onOccurrenceMutationRefused?(code: string, message: string): void
   /** Resolve the same intrinsic value a registry-backed compact view paints. */
   resolveWidgetDefault?(spec: WidgetSpec): Json | undefined
-  /** Report a producer used on a boundary side that cannot represent it. */
-  onBoundaryExposureRefused?(
-    code: 'boundary.structuralProducerUnsupported',
-    source: BoundaryExposureSource,
-    side: 'inputs' | 'outputs',
-  ): void
   onSelectionChange?(
     nodes: ReadonlySet<string>,
     links: ReadonlySet<string>,
@@ -470,6 +471,8 @@ export interface InteractionHost {
    * batch after the pick.
    */
   onLinkDropOnEmpty?(context: LinkDropContext, worldX: number, worldY: number): void
+  /** A refused pin drop leaves the document untouched, including moved ends. */
+  onLinkDropRefused?(code: string, pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void
   /** A fresh explicit pin refusal; no document edit has been dispatched. */
   onLinkTypeRefused?(context: {
     readonly fromType: TypeExpr
@@ -524,10 +527,6 @@ export interface InteractionHost {
   /** Click (no drag) on a boundary pseudo-node row's name: host selects that boundary item. */
   onBoundaryRowSelect?(side: 'inputs' | 'outputs', itemId: string): void
 }
-
-export type BoundaryExposureSource =
-  | { readonly kind: 'widgetTap'; readonly node: string; readonly tap: string }
-  | { readonly kind: 'reroute'; readonly id: string }
 
 export type LinkDragPresenceOrigin =
   | { readonly kind: 'port'; readonly node: string; readonly port: string; readonly side: 'in' | 'out' }
@@ -4130,6 +4129,28 @@ export class InteractionController {
     const boundaryLegal =
       hit.kind === 'boundary-pin' && hit.regionIndex !== true && g.dropTargets.has(boundaryTargetKey(hit.bnode.side, hit.item))
     if (requireLegalTarget && dropEnd === undefined && !boundaryLegal) return false
+    const pin: WireDropPin | undefined = hit.kind === 'pin' || hit.kind === 'widgetTap'
+      ? { x: hit.x, y: hit.y, nodeTop: hit.node.y, nodeBottom: hit.node.y + hit.node.layout.height }
+      : hit.kind === 'boundary-pin'
+        ? { x: hit.x, y: hit.y, nodeTop: hit.bnode.y, nodeBottom: hit.bnode.y + hit.bnode.layout.height }
+        : undefined
+    if (g.moved && pin !== undefined && dropEnd === undefined && !boundaryLegal) {
+      if (g.fromTap !== undefined && hit.kind === 'boundary-pin' && hit.bnode.side === 'inputs') {
+        this.host.onLinkDropRefused?.('wire.fieldThroughOutputs', pin)
+        return
+      }
+      const direction = hit.kind === 'widgetTap' ? 'out' : hit.kind === 'pin' || hit.kind === 'boundary-pin' ? hit.direction : undefined
+      if (direction !== g.seeking) {
+        this.host.onLinkDropRefused?.('wire.direction', pin)
+        return
+      }
+      const fixedNode = g.fromPort?.node ?? g.fromTap?.node ?? g.intoPort?.node ??
+        (g.presenceOrigin?.kind === 'port' || g.presenceOrigin?.kind === 'widgetTap' ? g.presenceOrigin.node : undefined)
+      if ((hit.kind === 'pin' || hit.kind === 'widgetTap') && hit.node.id === fixedNode) {
+        this.host.onLinkDropRefused?.('link.selfLoop', pin)
+        return
+      }
+    }
     if (g.moved && g.rewireLinkId === undefined && g.netRewire === undefined &&
         g.boundarySource === undefined && g.boundaryRewire === undefined && g.moveSource === undefined &&
         hit.kind === 'pin' && hit.direction === g.seeking && !pinLegal) {
@@ -4149,6 +4170,17 @@ export class InteractionController {
         return
       }
     }
+    if (g.moved && pin !== undefined && dropEnd === undefined && !boundaryLegal) {
+      const from = g.seeking === 'in' ? g.anchorType : hit.kind === 'pin' || hit.kind === 'widgetTap' || hit.kind === 'boundary-pin' ? hit.type : g.anchorType
+      const to = g.seeking === 'out' ? g.anchorType : hit.kind === 'pin' || hit.kind === 'widgetTap' || hit.kind === 'boundary-pin' ? hit.type : g.anchorType
+      const acceptsList = hit.kind === 'pin' && hit.direction === 'in' && hit.pin.acceptsList === true
+      const input = admittedInputType(to, acceptsList, cardinalityOf(from))
+      this.host.onLinkDropRefused?.(linkTypesCompatible(scene, from, input) ? 'wire.refused' : 'wire.typeRefused', pin, { from, to: input })
+      return
+    }
+    // The drop owns its location across asynchronous command/planner outcomes.
+    const dispatch = (invocation: CommandInvocation) => this.host.dispatch(invocation, pin)
+    const dispatchOccurrence = (intention: OccurrenceLinkIntention) => this.host.dispatchOccurrenceMutation?.(intention, pin)
     const graphId = scene.graphId
     const sameEnd = (a: PortEndpointJson, b: PortEndpointJson): boolean =>
       a.node === b.node && a.port === b.port
@@ -4163,7 +4195,7 @@ export class InteractionController {
     if (g.moveSource !== undefined) {
       if (dropEnd) {
         if (scene.occurrence !== undefined && g.moveSource.effectiveLinks !== undefined) {
-          this.host.dispatchOccurrenceMutation?.({
+          dispatchOccurrence({
             kind: 'rewireSource',
             owner: scene.occurrence.owner,
             bodyGraph: scene.occurrence.bodyGraph,
@@ -4189,11 +4221,11 @@ export class InteractionController {
               }) as CommandInvocation,
           ),
         ]
-        if (moveOps.length > 0) this.host.dispatch(composeBatch(graphId, [dropMaterialize], moveOps))
+        if (moveOps.length > 0) dispatch(composeBatch(graphId, [dropMaterialize], moveOps))
       } else if (allowEmptyMoveSourceDisconnect && g.moved && hit.kind === 'empty') {
         if (scene.occurrence !== undefined && g.moveSource.effectiveLinks !== undefined) {
           if (g.moveSource.effectiveLinks.length === 1) {
-            this.host.dispatchOccurrenceMutation?.({
+            dispatchOccurrence({
               kind: 'disconnect',
               owner: scene.occurrence.owner,
               bodyGraph: scene.occurrence.bodyGraph,
@@ -4214,7 +4246,7 @@ export class InteractionController {
         const freedNodes = scene.links.flatMap((link) =>
           moved.has(link.id) && link.to.kind === 'port' ? [link.to.node] : [],
         )
-        this.host.dispatch(
+        dispatch(
           composeBatch(
             graphId,
             [],
@@ -4252,7 +4284,7 @@ export class InteractionController {
               }) as CommandInvocation,
           ),
         ]
-        this.host.dispatch(composeBatch(graphId, [dropMaterialize], ops))
+        dispatch(composeBatch(graphId, [dropMaterialize], ops))
       }
       return
     }
@@ -4282,9 +4314,9 @@ export class InteractionController {
                 params: { graphId, itemId: br.item, ...endParams(end) },
               } as CommandInvocation,
             ]
-        this.host.dispatch(composeBatch(graphId, [dropMaterialize], ops, [br.prev.node]))
+        dispatch(composeBatch(graphId, [dropMaterialize], ops, [br.prev.node]))
       } else if (g.moved) {
-        this.host.dispatch(
+        dispatch(
           composeBatch(
             graphId,
             [],
@@ -4308,7 +4340,7 @@ export class InteractionController {
     if (g.boundaryInputReplacement !== undefined) {
       const replacement = g.boundaryInputReplacement
       if (dropEnd) {
-        this.host.dispatch(
+        dispatch(
           composeBatch(graphId, [g.fixedMaterialize, dropMaterialize], [
             {
               command: 'boundary.unbind',
@@ -4335,7 +4367,7 @@ export class InteractionController {
               command: 'boundary.addBinding',
               params: { graphId, itemId: hit.item, ...endParams(replacement.prev) },
             } as CommandInvocation
-        this.host.dispatch(
+        dispatch(
           composeBatch(graphId, [g.fixedMaterialize], [
             {
               command: 'boundary.unbind',
@@ -4365,10 +4397,10 @@ export class InteractionController {
                   command: 'boundary.setBinding',
                   params: { graphId, side: 'outputs', itemId: bs.item, ...endParams(end) },
                 } as CommandInvocation)
-        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [op]))
+        dispatch(composeBatch(graphId, [dropMaterialize], [op]))
       } else if (g.moved && bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
         // Dragged an exposed output off into space: un-expose it.
-        this.host.dispatch(
+        dispatch(
           composeBatch(graphId, [], [
             {
               command: 'boundary.unbind',
@@ -4388,7 +4420,7 @@ export class InteractionController {
           hit.item === BOUNDARY_ADD_SLOT
             ? ({ command: 'boundary.addItem', params: { graphId, side: 'inputs', ...endParams(g.intoPort) } } as CommandInvocation)
             : ({ command: 'boundary.addBinding', params: { graphId, itemId: hit.item, ...endParams(g.intoPort) } } as CommandInvocation)
-        this.host.dispatch(composeBatch(graphId, [g.fixedMaterialize], [op]))
+        dispatch(composeBatch(graphId, [g.fixedMaterialize], [op]))
       } else if (hit.bnode.side === 'outputs' && g.seeking === 'in' && (g.fromPort !== undefined || g.fromTap !== undefined)) {
         const source = g.fromPort ?? g.fromTap!
         const op: CommandInvocation =
@@ -4398,7 +4430,7 @@ export class InteractionController {
                 command: 'boundary.setBinding',
                 params: { graphId, side: 'outputs', itemId: hit.item, ...endParams(source) },
               } as CommandInvocation)
-        this.host.dispatch(composeBatch(graphId, [g.fixedMaterialize], [op]))
+        dispatch(composeBatch(graphId, [g.fixedMaterialize], [op]))
       }
       return
     }
@@ -4414,7 +4446,7 @@ export class InteractionController {
         if ('node' in dropEnd && 'port' in dropEnd) {
           const end = dropEnd as PortEndpointJson
           if (sameEnd(end, nr.prev)) return
-          this.host.dispatch(
+          dispatch(
             composeBatch(
               graphId,
               [dropMaterialize],
@@ -4432,7 +4464,7 @@ export class InteractionController {
             ),
           )
         } else if (nr.source !== undefined) {
-          this.host.dispatch(
+          dispatch(
             composeBatch(
               graphId,
               [],
@@ -4451,7 +4483,7 @@ export class InteractionController {
           )
         }
       } else if (g.moved) {
-        this.host.dispatch(
+        dispatch(
           composeBatch(
             graphId,
             [],
@@ -4475,7 +4507,7 @@ export class InteractionController {
         : []
       if (dropEnd) {
         if (scene.occurrence !== undefined && oldLink?.effectiveIdentity !== undefined) {
-          this.host.dispatchOccurrenceMutation?.({
+          dispatchOccurrence({
             kind: 'rewire',
             owner: scene.occurrence.owner,
             bodyGraph: scene.occurrence.bodyGraph,
@@ -4484,7 +4516,7 @@ export class InteractionController {
           })
           return
         }
-        this.host.dispatch(
+        dispatch(
           composeBatch(
             graphId,
             [dropMaterialize],
@@ -4499,7 +4531,7 @@ export class InteractionController {
         )
       } else if (g.moved) {
         if (scene.occurrence !== undefined && oldLink?.effectiveIdentity !== undefined) {
-          this.host.dispatchOccurrenceMutation?.({
+          dispatchOccurrence({
             kind: 'disconnect',
             owner: scene.occurrence.owner,
             bodyGraph: scene.occurrence.bodyGraph,
@@ -4508,7 +4540,7 @@ export class InteractionController {
           return
         }
         // Dropped in space: detach and compact the freed destination together.
-        this.host.dispatch(
+        dispatch(
           composeBatch(
             graphId,
             [],
@@ -4535,21 +4567,6 @@ export class InteractionController {
       g.intoPort ??
       (g.intoReroute !== undefined ? { reroute: g.intoReroute } : undefined)
     if (!dropEnd) {
-      const boundarySide = hit.kind === 'boundary-pin' ? hit.bnode.side : this.boundaryOfBodyHit(hit)?.side
-      const unsupportedBoundarySource: BoundaryExposureSource | undefined =
-        g.fromTap !== undefined && boundarySide === 'inputs'
-          ? { kind: 'widgetTap', node: g.fromTap.node, tap: g.fromTap.tap }
-          : boundarySide === 'outputs' && g.fromReroute !== undefined
-            ? { kind: 'reroute', id: g.fromReroute }
-            : undefined
-      if (g.moved && unsupportedBoundarySource !== undefined && boundarySide !== undefined) {
-        this.host.onBoundaryExposureRefused?.(
-          'boundary.structuralProducerUnsupported',
-          unsupportedBoundarySource,
-          boundarySide,
-        )
-        return
-      }
       // A MOVED fresh drag released over truly empty canvas opens the
       // compatible-node search; any other miss (node body, incompatible
       // pin, unmoved click) stays a no-op. Rewires never reach here.
@@ -4585,7 +4602,7 @@ export class InteractionController {
       const occurrenceTo = this.occurrenceEndpoint(to)
       if (occurrenceFrom.kind === 'boundary' || occurrenceTo.kind === 'boundary' ||
           'node' in from && 'port' in from && from.node === '$region' && from.port === 'index') {
-        this.host.dispatchOccurrenceMutation?.({
+        dispatchOccurrence({
           kind: 'connect',
           owner: occurrence.owner,
           bodyGraph: occurrence.bodyGraph,
@@ -4597,7 +4614,7 @@ export class InteractionController {
     }
     // Either end (or both) may need materializing; a rejected connect then
     // rolls back the whole batch, so no orphan member is ever persisted.
-    this.host.dispatch(
+    dispatch(
       withMaterialize(scene.graphId, [g.fixedMaterialize, dropMaterialize], {
         command: 'link.connect',
         params: { graphId: scene.graphId, from, to },

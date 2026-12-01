@@ -40,6 +40,7 @@ import {
   type GhostLink,
   type LinkDoubleClickContext,
   type LinkDropContext,
+  type WireDropPin,
   type CompanionDisplay,
   type CompanionMap,
   type EditorSummaryMap,
@@ -58,7 +59,6 @@ import {
   type NodePreview,
   type OccurrenceLinkIntention,
   type OccurrenceMutationPlanner,
-  type BoundaryExposureSource,
   type ButtonPaint,
   type ButtonPaintMap,
   BUTTON_CANCEL_ZONE,
@@ -1002,27 +1002,6 @@ export function selectionDeleteInvocation(args: {
     : { command: 'batch', params: { invocations } } as unknown as CommandInvocation
 }
 
-export function reportBoundaryExposureRefusal(args: {
-  readonly tabId: string | undefined
-  readonly reportProblems: (tabId: string, diagnostics: readonly Diagnostic[]) => void
-  readonly source: BoundaryExposureSource
-  readonly side: 'inputs' | 'outputs'
-}): void {
-  if (args.tabId === undefined) return
-  const producer = args.source.kind === 'widgetTap'
-    ? `widget tap '${args.source.node}.${args.source.tap}'`
-    : `${args.source.kind} '${args.source.id}'`
-  const reason = args.source.kind === 'widgetTap'
-    ? 'widget taps are output bindings only'
-    : 'structural producers require stamped public output types'
-  args.reportProblems(args.tabId, [diag(
-    'warning',
-    'command',
-    'boundary.structuralProducerUnsupported',
-    `Cannot expose ${producer} on boundary ${args.side}: ${reason}`,
-  )])
-}
-
 function NodeMediaWorld(props: { readonly rect: EditorWorldRect; readonly scale: number; readonly children: JSX.Element }) {
   return <div class="node-media-world" style={{
     width: `${props.rect.width / props.scale}px`,
@@ -1565,6 +1544,31 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     })
     if (gestureRefusalTimer !== undefined) clearTimeout(gestureRefusalTimer)
     if (wire?.read === undefined) gestureRefusalTimer = setTimeout(() => dismissRefusal(), 4_000)
+  }
+
+  const showWireRefusal = (diagnostics: readonly Diagnostic[], pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void => {
+    const diagnostic = diagnostics[0]
+    if (diagnostic === undefined) return
+    if (diagnostic.code === 'Frozen') { showGestureRefusal(diagnostics); return }
+    const tab = activeTab()
+    const names = tab === undefined ? undefined : props.app.registryForTab(tab)?.typeDisplayNames
+    const text = diagnostic.code === 'wire.typeRefused' && types !== undefined
+      ? `Expected ${typeProblemWords(types.to, 'value', names)}; got ${typeProblemWords(types.from, 'value', names)}.`
+      : message(diagnostic.code === 'wire.direction' ? 'canvas.wire.direction'
+        : diagnostic.code === 'link.selfLoop' ? 'canvas.wire.selfLoop'
+        : diagnostic.code === 'boundary.duplicateBind' ? 'canvas.wire.boundaryDriven'
+        : diagnostic.code === 'occurrence.topology.definitionReferenced' ? 'canvas.wire.useDriven'
+        : diagnostic.code === 'link.tapCycle' ? 'canvas.wire.fieldCycle'
+        : diagnostic.code === 'wire.fieldThroughOutputs' ? 'canvas.wire.fieldThroughOutputs'
+        : 'canvas.wire.refused')
+    const rect = canvasEl.getBoundingClientRect()
+    const viewport = editorViewport()
+    showGestureRefusal([{ ...diagnostic, message: text }], { input: {
+      x: rect.left + viewport.x + pin.x * viewport.scale,
+      y: rect.top + viewport.y + pin.y * viewport.scale,
+      nodeTop: rect.top + viewport.y + pin.nodeTop * viewport.scale,
+      nodeBottom: rect.top + viewport.y + pin.nodeBottom * viewport.scale,
+    } })
   }
 
   createEffect(on(useSignal(props.app.frozenEditRefusal), (attempt) => {
@@ -3397,11 +3401,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         dispose: unsubscribe,
       }
     }
-    const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
+    const dispatchGesture = async (tab: Tab, invocation: CommandInvocation, pin?: WireDropPin): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
         const outcome = await props.app.dispatchEditTo(tab, invocation, logGestureRefusal)
-        if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
+        if (!outcome.ok && target.isCurrent()) {
+          if (pin === undefined) showGestureRefusal(outcome.diagnostics)
+          else showWireRefusal(outcome.diagnostics, pin)
+        }
         return outcome
       } finally {
         target.dispose()
@@ -3788,10 +3795,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (invocation !== undefined) dispatchGesture(tab, invocation)
     }
     controller = editorPictureHeights = new InteractionController(canvasEl, renderer, {
-      dispatch: (invocation) => {
+      dispatch: (invocation, pin) => {
         const tab = activeTab()
         if (!tab) return { ok: false }
-        return dispatchGesture(tab, specializeFreshConnect(invocation))
+        return dispatchGesture(tab, specializeFreshConnect(invocation), pin)
+      },
+      onLinkDropRefused: (code, pin, types) => {
+        if (refuseFrozenEdit()) return
+        const diagnostics = [diag('warning', 'command', code, code)]
+        logGestureRefusal(diagnostics)
+        showWireRefusal(diagnostics, pin, types)
       },
       onLinkTypeRefused: (context) => {
         const tab = activeTab()
@@ -3846,7 +3859,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           (answer) => typeof answer === 'string')
       },
       frozen,
-      dispatchOccurrenceMutation: (intention) => {
+      dispatchOccurrenceMutation: (intention, pin) => {
         const tab = activeTab()
         const reg = tab ? props.app.registryForTab(tab) : undefined
         if (!tab || refuseFrozenEdit() || !reg) return { ok: false }
@@ -3855,8 +3868,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           resolver: documentResolver(tab.store.doc, reg.resolve),
           intention,
           planner: occurrencePlanner(),
-          dispatch: (invocation) => dispatchGesture(tab, invocation),
-          report: reportGestureRefusal,
+          dispatch: (invocation) => dispatchGesture(tab, invocation, pin),
+          report: (diagnostics) => {
+            logGestureRefusal(diagnostics)
+            if (pin === undefined) showGestureRefusal(diagnostics)
+            else showWireRefusal(diagnostics, pin)
+          },
         })
       },
       onOccurrenceMutationRefused: (code, message) => {
@@ -3864,16 +3881,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (tab && !refuseFrozenEdit()) reportGestureRefusal([diag('warning', 'command', code, message)])
       },
       resolveWidgetDefault: effectiveWidgetDefault,
-      onBoundaryExposureRefused: (_code, source, side) => {
-        const tab = activeTab()
-        if (refuseFrozenEdit()) return
-        reportBoundaryExposureRefusal({
-          tabId: tab?.id,
-          reportProblems: (_tabId, diagnostics) => reportGestureRefusal(diagnostics),
-          source,
-          side,
-        })
-      },
       onSelectionChange: (nodes, links, reroutes, groups) => {
         setSelectedNodeIds(new Set(nodes))
         setSelectionSize(nodes.size)
