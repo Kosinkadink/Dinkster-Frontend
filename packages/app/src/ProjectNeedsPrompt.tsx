@@ -1,4 +1,8 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
+import Check from 'lucide-solid/icons/check'
+import Package from 'lucide-solid/icons/package'
+import Eye from 'lucide-solid/icons/eye'
+import X from 'lucide-solid/icons/x'
 import { PackInstallError, RequestFailure, type PackPreparationProgress } from '@dinkster/client'
 import { ProductErrorBanner, ProductNotice } from '@dinkster/ui'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
@@ -143,12 +147,12 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
       </div>
       <ProductActionFooter status={applying() ? <span role="status">{message('search.installWorking')}</span> : undefined}>
         <Show when={canConfirm()}>
-          <ProductButton variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void apply() }}>{message('search.installConfirm')}</ProductButton>
+          <ProductButton icon={Check} variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void apply() }}>{message('search.installConfirm')}</ProductButton>
         </Show>
-        <Show when={props.review.enable.length > 0 && !canConfirm()}><ProductButton variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void enable() }}>{message('projectNeeds.enable')}</ProductButton></Show>
-        <Show when={props.review.changes.length > 0 && !canConfirm()}><ProductButton disabled={busy() || uncertain() || projectScope && scope() === undefined} onClick={() => { void reviewInstallation() }}>{message('projectNeeds.reviewInstallation')}</ProductButton></Show>
-        <ProductButton disabled={busy()} onClick={() => { void reviewAgain() }}>{message('projectNeeds.reviewAgain')}</ProductButton>
-        <ProductButton disabled={busy() && !preparing()} onClick={close}>{message('common.close')}</ProductButton>
+        <Show when={props.review.enable.length > 0 && !canConfirm()}><ProductButton icon={Package} variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void enable() }}>{message('projectNeeds.enable')}</ProductButton></Show>
+        <Show when={props.review.changes.length > 0 && !canConfirm()}><ProductButton icon={Eye} disabled={busy() || uncertain() || projectScope && scope() === undefined} onClick={() => { void reviewInstallation() }}>{message('projectNeeds.reviewInstallation')}</ProductButton></Show>
+        <ProductButton icon={Eye} disabled={busy()} onClick={() => { void reviewAgain() }}>{message('projectNeeds.reviewAgain')}</ProductButton>
+        <ProductButton icon={X} disabled={busy() && !preparing()} onClick={close}>{message('common.close')}</ProductButton>
       </ProductActionFooter>
     </div>
   </ModalSurface>

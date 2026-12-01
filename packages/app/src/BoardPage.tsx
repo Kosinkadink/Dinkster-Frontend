@@ -1,6 +1,7 @@
 import { BOARD_MAX_NAME, boardMediaKindOf, isAssetRefValue, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef } from '@dinkster/core'
 import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner, type ProductBoardProps } from '@dinkster/ui'
 import Images from 'lucide-solid/icons/images'
+import X from 'lucide-solid/icons/x'
 import Workflow from 'lucide-solid/icons/workflow'
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor } from 'solid-js'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
@@ -483,7 +484,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
           <strong>{selected().title}</strong>
           <Show when={selected().description}>{(description) => <p>{description()}</p>}</Show>
           <ProductActionFooter>
-            <ProductButton variant="primary" loading={placing()} onClick={() => void pickCard(selected())}>
+            <ProductButton icon={request.kind === 'workflow' ? Workflow : BlueprintIcon} variant="primary" loading={placing()} onClick={() => void pickCard(selected())}>
               {t(request.kind === 'workflow' ? 'board.addWorkflow' : 'board.addBlueprint')}
             </ProductButton>
           </ProductActionFooter>
@@ -500,8 +501,8 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
         <UploadDestination connection={request.backend.connection} machine={request.backend.label} multipleMachines={backends().length > 1}
           value={destination()} disabled={busy()} onChange={setDestination} />
         <ProductActionFooter>
-          <ProductButton type="button" onClick={cancelImport}>{t('canvasImport.cancel')}</ProductButton>
-          <ProductButton type="button" variant="primary" data-testid="board-import-confirm" loading={busy()}
+          <ProductButton icon={X} type="button" onClick={cancelImport}>{t('canvasImport.cancel')}</ProductButton>
+          <ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" loading={busy()}
             onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton>
         </ProductActionFooter>
       </div>

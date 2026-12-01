@@ -17,6 +17,8 @@ import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from 
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
+import Check from 'lucide-solid/icons/check'
+import Trash2 from 'lucide-solid/icons/trash-2'
 import Images from 'lucide-solid/icons/images'
 import Blocks from 'lucide-solid/icons/blocks'
 import Library from 'lucide-solid/icons/library'
@@ -79,7 +81,7 @@ import { ImportAssetResolutionDialog } from './ImportAssetResolutionDialog.js'
 import { ModalSurface } from './ModalSurface.js'
 import { attachDomTooltips, resolveCanvasTooltip, TooltipController, type DomTooltipTarget } from './tooltips.js'
 import { activateProblem, ProblemsPanel, type ProblemFixActions } from './ProblemsPanel.js'
-import { problemFixIsImmediate, problemFixLabel, problemFixLabels } from './problem-fixes.js'
+import { problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels } from './problem-fixes.js'
 import { useSelectionContext } from './selection-context.js'
 import { RegionIterationInspector } from './RegionIterationInspector.js'
 import { regionIterationInventory } from './region-iteration.js'
@@ -483,7 +485,7 @@ export function App(props: {
     const tabId = dom.element?.closest('[data-tab-id]')?.getAttribute('data-tab-id')
     const picture = tabId && dom.element?.hasAttribute('data-tooltip-picture') ? tabPicture(app, tabId) : undefined
     return dom.label || picture ? {
-      lines: dom.label ? [dom.label] : [],
+      lines: dom.label ? picture ? dom.label.split('\n') : [dom.label] : [],
       ...(picture === undefined ? {} : { picture }),
       ...(dom.shortcut ? { shortcut: dom.shortcut } : {}),
       ...(opts.detailed && dom.detail ? { detail: dom.detail } : {}),
@@ -1955,6 +1957,7 @@ export function App(props: {
       if (fix === undefined) return undefined
       return {
         label: problemFixLabel(fix, message),
+        icon: problemFixIcon(fix),
         labels: problemFixLabels(fix, message),
         disabled: fix.state === 'storing',
         run: () => {
@@ -1975,6 +1978,7 @@ export function App(props: {
       const storing = fixes.some((fix) => fix.state === 'storing')
       return {
         label: message(storing ? 'problemFix.storing' : 'problemFix.fixAll'),
+        icon: Check,
         labels: [message('problemFix.fixAll'), message('problemFix.storing')],
         disabled: storing,
         run: () => app.problemFixes.apply(tab, fixes, { noWait: true }),
@@ -2283,7 +2287,7 @@ export function App(props: {
           <ProductEmptyState tone="error" testId="workflow-session-recovery"
             title={message('shell.workflow.recovery.failed')}
             hint={message('shell.workflow.recovery.description')}
-            action={<ProductButton variant="primary" loading={recovering()} onClick={() => void recover()}>
+            action={<ProductButton icon={Workflow} variant="primary" loading={recovering()} onClick={() => void recover()}>
               {message('shell.workflow.recovery.action')}
             </ProductButton>} />
         }>
@@ -2305,7 +2309,7 @@ export function App(props: {
       <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
         <div class="template-empty-canvas" data-testid="template-empty-canvas">
           <span>{message('templatesEntry.addNode')}</span>
-          <span>{message('templatesEntry.or')}{' '}<ProductTextButton label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
+          <span>{message('templatesEntry.or')}{' '}<ProductTextButton icon={LayoutTemplate} label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
         </div>
       </Show>
     </div>
@@ -3345,14 +3349,14 @@ export function App(props: {
             <div class="detached-workspace-state" data-testid="detached-workspace-state">
               <h2>{message('shell.workflow.detached.title')}</h2>
               <p>{message('shell.workflow.detached.description')}</p>
-              <ProductButton variant="primary" type="button" onClick={() => app.createWorkflow()}>{message('shell.workflow.new')}</ProductButton>
+              <ProductButton icon={Workflow} variant="primary" type="button" onClick={() => app.createWorkflow()}>{message('shell.workflow.new')}</ProductButton>
             </div>
           </Show>
           <Show when={managedContext().kind === 'workflow' && !paneActiveTab()}>
             <div class="detached-workspace-state" data-testid="detached-workflow-missing">
               <h2>{message('shell.workflow.unavailable.title')}</h2>
               <p>{message('shell.workflow.unavailable.description')}</p>
-              <ProductButton type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
+              <ProductButton icon={PanelTop} type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
             </div>
           </Show>
           <div class="canvas-stage-toolbar" ref={(toolbar) => {
@@ -3501,7 +3505,7 @@ export function App(props: {
             </Show>
             <h1>{message('shell.panel.unavailable.title')}</h1>
             <p>{message('shell.panel.unavailable.description')}</p>
-            <ProductButton type="button" data-testid="redock-window" onClick={redockCurrentWindow}>
+            <ProductButton icon={PanelTop} type="button" data-testid="redock-window" onClick={redockCurrentWindow}>
               {message('shell.window.moveToMain')}
             </ProductButton>
           </section>
@@ -3516,7 +3520,7 @@ export function App(props: {
                 {(indicator) => <PanelIndicatorBadge indicator={indicator} />}
               </Show>
             </h1>
-            <ProductButton variant="ghost" size="compact" type="button" class="shell-panel-header-action" data-testid="redock-window" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
+            <ProductButton icon={PanelTop} variant="ghost" size="compact" type="button" class="shell-panel-header-action" data-testid="redock-window" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
           </header>
           <div class="native-panel-window-content">
             {panel.component({
@@ -3539,7 +3543,7 @@ export function App(props: {
             modalId="close-tab"
             testId="close-tab-dialog"
             intent="remove"
-            actionLabel={message('shell.close.discard')}
+            actionIcon={Trash2} actionLabel={message('shell.close.discard')}
             onCancel={() => setPendingClose(undefined)}
             onConfirm={confirmPendingClose}
           />
@@ -3553,7 +3557,7 @@ export function App(props: {
           testId="close-other-tabs-dialog"
           items={pending.filter(isDirty).map((tab) => ({ name: tab.title, outcome: message('shell.close.unsaved') }))}
           intent="remove"
-          actionLabel={message('shell.close.discard')}
+          actionIcon={Trash2} actionLabel={message('shell.close.discard')}
           onCancel={() => setPendingCloseOthers(undefined)}
           onConfirm={confirmCloseOthers}
         />

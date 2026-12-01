@@ -1942,7 +1942,84 @@ describe('DockZoneHost', () => {
   })
 })
 
-describe('left rail tooltip hover session', () => {
+describe('tooltip hover sessions', () => {
+  it('swaps strip previews immediately and remembers only a visible, undismissed session during return grace', () => {
+    vi.useFakeTimers()
+    const root = document.createElement('div')
+    const strip = document.createElement('div')
+    strip.dataset['tooltipSession'] = 'tabs'
+    strip.setAttribute('data-tooltip-session-return', '')
+    const first = document.createElement('button')
+    first.dataset['tooltipLabel'] = 'Workflow'
+    const second = document.createElement('button')
+    second.dataset['tooltipLabel'] = 'Board'
+    const outside = document.createElement('button')
+    outside.dataset['tooltipLabel'] = 'Other help'
+    strip.append(first, second)
+    root.append(strip, outside)
+    document.body.append(root)
+    const controller = new TooltipController(() => 500)
+    controller.register({ id: 'dom', resolve: (target) => ({ lines: [(target as { label: string }).label] }) })
+    const detach = attachDomTooltips(root, controller)
+    const move = (from: HTMLElement, to: HTMLElement) => {
+      from.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: to }))
+      to.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: from }))
+    }
+    try {
+      move(document.body, first)
+      vi.advanceTimersByTime(250)
+      move(first, second)
+      vi.advanceTimersByTime(249)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(1)
+      expect(controller.visible?.lines).toEqual(['Board'])
+      move(second, first)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+      move(first, document.body)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(DOM_TOOLTIP_SESSION_GRACE_MS - 1)
+      move(document.body, second)
+      expect(controller.visible?.lines).toEqual(['Board'])
+      move(second, document.body)
+      vi.advanceTimersByTime(DOM_TOOLTIP_SESSION_GRACE_MS)
+      move(document.body, first)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(499)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(1)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+
+      // Empty strip space must not prevent immediate hiding at its outer edge.
+      move(first, strip)
+      move(strip, document.body)
+      expect(controller.visible).toBeUndefined()
+      move(document.body, first)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+      move(first, outside)
+      expect(controller.visible).toBeUndefined()
+      move(outside, second)
+      expect(controller.visible).toBeUndefined()
+      move(second, document.body)
+      move(document.body, first)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(500)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+
+      for (const dismiss of [
+        () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })),
+        () => first.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })),
+      ]) {
+        move(first, document.body)
+        dismiss()
+        move(document.body, second)
+        expect(controller.visible).toBeUndefined()
+        vi.advanceTimersByTime(500)
+        expect(controller.visible?.lines).toEqual(['Board'])
+        move(second, first)
+      }
+    } finally { detach() }
+  })
+
   it('keeps keyboard help when the pointer leaves an unrelated canvas without a session', () => {
     const root = document.createElement('div')
     const target = document.createElement('button')
