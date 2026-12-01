@@ -180,6 +180,8 @@ export interface WidgetEditorState {
      * automatic.
      */
     readonly automatic?: () => AutomaticState
+    /** Ask the current automatic lookup again without storing a value. */
+    readonly retryAutomatic?: () => void
     /** Where a click opened a text row, in client coordinates. */
     readonly caret?: { readonly x: number; readonly y: number }
     /** Draw the row while its editor shows a popover; false restores the in-row editor. */

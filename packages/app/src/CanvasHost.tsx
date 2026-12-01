@@ -6453,7 +6453,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(caret === undefined || hit.row.viewId !== 'core.line' ? {} : { caret }),
           ...(hit.row.controllerMode === undefined ? {} : { controllerMode: hit.row.controllerMode }),
           ...(rowRepresentationOf(tab, hit.node, hit.row) === undefined ? {} : { representation: rowRepresentationOf(tab, hit.node, hit.row)! }),
-          ...(automatic === undefined ? {} : { automatic }),
+          ...(automatic === undefined ? {} : { automatic, retryAutomatic: () => {
+            const call = automatic().call
+            if (call === undefined || isReadOnlyTab(tab)) return
+            lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(hit.node.node.type, lookupNodeKey(tab, nodeId), call, () => true)
+          } }),
           ...(rowLookups === undefined ? {} : { lookups: rowLookups }),
         } } : {}),
         initial: widgetKind === undefined ? JSON.stringify(value, null, 2) : value,
