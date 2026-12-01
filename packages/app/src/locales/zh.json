@@ -1818,6 +1818,7 @@
   "problemBox.outputSourceGone": "原先提供值的输出已不存在。",
   "problemBox.namedOutputSourceGone": "\"{node}\" 已没有原先提供值的输出。",
   "problemBox.cannotRunWiring": "按当前连线无法运行。",
+  "problemBox.wiringWarning": "按当前连线，此处可能无法正常工作。",
   "problemBox.listIntoSingle": "此输入需要一个值，但连接到它的是一个列表。",
   "problemBox.singleIntoList": "此输入需要一个列表，但连接到它的是一个值。",
   "problems.action.showOnCanvas": "显示在画布上",

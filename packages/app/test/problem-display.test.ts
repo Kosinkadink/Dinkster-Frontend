@@ -123,7 +123,9 @@ describe('problemDisplay', () => {
     const other = diag('warning', 'compile', 'compile.port.unknownInput', "[inner] no port 'stored_input' on 'StoredWork'", {
       refs: [{ graphId: 'g0', nodeId: 'sink' }],
     })
-    expect(problemDisplay(other, doc, { resolve })).toBe('This cannot run as it is wired.')
+    expect(problemDisplay(other, doc, { resolve })).toBe('Something here may not work as it is wired.')
+    expect(problemDisplay({ ...other, severity: 'error' }, doc, { resolve })).toBe('This cannot run as it is wired.')
+    expect(compilerProblemMessage({ ...other, message: 'The selected output receives nothing.' }, doc, { resolve })).toBeUndefined()
     expect(uniqueProblemDiagnostics([...result.diagnostics, other], doc)).toHaveLength(2)
     expect(unique[0]!.message).toContain("no port 'removed_output' on 'StoredWork'")
   })

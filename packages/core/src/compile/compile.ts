@@ -992,9 +992,8 @@ function compileImpl(
       const diagnostic = diag(d.severity, 'compile', d.code, `[${where}] ${d.message}`, {
         ...(d.anchor !== undefined ? { anchor: d.anchor } : {}),
         ...(rule ? { refs: ruleProblemRefs(d, owner.graphId, owner.nodeId), data: { ...d.data, nodeMessage: d.message } }
-          : boundary ? { refs: (d.refs ?? [{}]).map((ref) => ({ ...ref, graphId: owner.graphId, nodeId: owner.nodeId })),
-            data: { ...d.data, compilerMessage: d.message } }
-          : d.refs !== undefined ? { refs: d.refs } : {}),
+          : { refs: (d.refs ?? [{}]).map((ref) => ({ ...ref, graphId: owner.graphId, nodeId: owner.nodeId })),
+            ...(boundary ? { data: { ...d.data, compilerMessage: d.message } } : d.data === undefined ? {} : { data: d.data }) }),
       })
       diags.push(diagnostic)
       elaborationDiagnosticOwners.set(diagnostic, owner)

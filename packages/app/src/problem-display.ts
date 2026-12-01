@@ -360,7 +360,27 @@ export function compilerProblemMessage(
       return title === undefined ? t('problemBox.outputSourceGone') : t('problemBox.namedOutputSourceGone', { node: title })
     }
   }
-  return t('problemBox.cannotRunWiring')
+  const rawNames: string[] = []
+  if (document !== undefined && registry !== undefined) {
+    const resolve = documentResolver(document, registry.resolve)
+    for (const target of diagnosticNodeTargets(diagnostic, document)) {
+      const node = target.graphId === undefined ? undefined : document.graphs[target.graphId]?.nodes[target.nodeId]
+      if (node === undefined) continue
+      const schema = resolve(node.type)
+      const title = node.title || schema?.displayName
+      if (title !== undefined) {
+        if (node.id !== title) rawNames.push(node.id)
+        if (node.type !== title) rawNames.push(node.type)
+      }
+      for (const row of schema === undefined ? [] : [...inputsOf(schema), ...outputsOf(schema)]) {
+        if (row.displayName !== undefined && row.displayName !== row.id) rawNames.push(row.id)
+      }
+    }
+  }
+  const message = diagnostic.message
+  const compilerWords = message.includes('[') || /\b(?:boundary|port)\b/iu.test(message) || rawNames.some((name) =>
+    new RegExp(`(^|['"./])${name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}($|['".:/])`, 'u').test(message))
+  return compilerWords ? t(diagnosticBlocksExecution(diagnostic) ? 'problemBox.cannotRunWiring' : 'problemBox.wiringWarning') : undefined
 }
 
 /** Adds drawn names without exposing compiler addresses in Problems. */
