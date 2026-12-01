@@ -148,12 +148,12 @@ test('node search ghost appears at the selection cursor with zero movement and E
   await page.getByTestId('topbar-search').click()
   await page.getByTestId('universal-search-input').fill('@ KSampler')
   await page.locator('[data-group="core.nodes"] [role="option"]', { hasText: 'KSampler' }).first().click()
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
-      createWorkflow(): { id: string }
+      createWorkflow(): Promise<{ id: string }>
       activeTabId: { set(id: string): void }
     }
-    const other = app.createWorkflow()
+    const other = await app.createWorkflow()
     app.activeTabId.set(other.id)
   })
   await expect(page.getByTestId('placement-status')).toHaveCount(0)

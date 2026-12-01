@@ -528,7 +528,7 @@ describe('BoundaryPanel rows and settings', () => {
     expect(root.querySelector('[data-testid="boundary-prompt"]')).toBeNull()
     expect(root.querySelector('[data-entry-id]')).not.toBeNull()
 
-    app.createWorkflow()
+    await app.createWorkflow()
     expect(root.querySelector('[data-testid="boundary-prompt"]')?.textContent).toContain('Open a subgraph on the canvas')
     expect(root.querySelector('[data-testid="boundary-prompt"] button')).toBeNull()
     unmount()

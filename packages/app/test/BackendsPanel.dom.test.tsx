@@ -75,7 +75,7 @@ describe('BackendsPanel', () => {
   it('explains discovery failures for added and saved addresses and reveals their own Problems entry', async () => {
     createConnectionProfile('Studio', 'http://saved.test')
     const { app, root } = mount(prepareWorkflowApp(new AppState()))
-    app.createWorkflow()
+    await app.createWorkflow()
     const problemRoot = document.createElement('div')
     document.body.append(problemRoot)
     disposers.push(render(() => {
