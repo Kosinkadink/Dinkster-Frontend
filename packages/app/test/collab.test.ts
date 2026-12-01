@@ -253,7 +253,9 @@ class FakeCollabServer {
 describe('Board workspace collaboration', () => {
   beforeEach(() => { vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { href: 'http://collab/' } })) })
 
-  it.each([GRAPH_EDITOR_KIND, APP_EDITOR_KIND])('follows a saved workflow once while preserving its open %s document', async (editorKind) => {
+  it.each([GRAPH_EDITOR_KIND, APP_EDITOR_KIND].flatMap((editorKind) =>
+    [false, true].map((crossBackend) => ({ editorKind, crossBackend }))))(
+    'follows once while preserving an open $editorKind document, crossBackend=$crossBackend', async ({ editorKind, crossBackend }) => {
     const server = new FakeCollabServer()
     const a = makeApp(server)
     const b = makeApp(server)
@@ -267,6 +269,7 @@ describe('Board workspace collaboration', () => {
       vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(seedSubgraph))
       expect(await app.openFromLibrary('saved', backend.id)).toBe(true)
     }
+    expect(await a.shareActiveTab()).toBeUndefined()
     const local = a.boards.open(emptyBoard(), 'References', 'http://collab')
     expect(local.session.dispatch({ command: 'board.item.add', params: { items: [{
       id: 'card', kind: 'workflow', name: 'Inside', source: { kind: 'library', recordId: 'saved' },
@@ -274,9 +277,16 @@ describe('Board workspace collaboration', () => {
     }] } }).ok).toBe(true)
     const shared = await a.boards.share(local.id)
     const joined = await b.boards.join(shared.shared!.descriptor.sessionId)
+    if (crossBackend) {
+      const backend = b.addBackend('http://other-workflow', 'Other workflow', false, 'dinkster', false)!
+      b.setTabTarget(activeTab(b).id, backend.id)
+    }
     const alice = activeTab(a)
     b.setTabEditorKind(activeTab(b).id, editorKind)
     let bob = activeTab(b)
+    b.renameTab(bob.id, 'Unsaved original title')
+    bob = activeTab(b)
+    const originalBackend = b.backendForTab(bob)
     alice.graphStack.set(['g0', 'g1'])
     alice.instancePath.set(['n0'])
     const before = joined.session.doc
@@ -294,6 +304,9 @@ describe('Board workspace collaboration', () => {
     expect(b.activeTab()?.id).toBe(bob.id)
     expect(b.activeTab()?.editorKind).toBe(GRAPH_EDITOR_KIND)
     expect(b.activeTab()?.store).toBe(store)
+    expect(b.activeTab()?.title).toBe('Unsaved original title')
+    expect(b.backendForTab(activeTab(b))).toBe(originalBackend)
+    expect(b.collabFor(activeTab(b).id)).toBeUndefined()
     expect(b.tabs.get().map((tab) => tab.id)).toEqual(tabs.map((tab) => tab.id))
     bob = activeTab(b)
     const graphTabs = b.tabs.get()
@@ -310,6 +323,9 @@ describe('Board workspace collaboration', () => {
     b.activeTabId.set(`page:board:${joined.id}`)
     expect(await b.followBoardWorkflow(joined, 'card', a.collabActorId)).toBe(true)
     expect(b.activeTab()).toBe(bob)
+    expect(bob.store).toBe(store)
+    expect(bob.title).toBe('Unsaved original title')
+    expect(b.backendForTab(bob)).toBe(originalBackend)
     expect(b.boardWorkflowJump.get()).toBeUndefined()
     expect(joined.session.doc).toBe(before)
     expect(joined.session.revision).toBe(revision)

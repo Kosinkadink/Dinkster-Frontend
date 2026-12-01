@@ -7306,7 +7306,7 @@ export class AppState {
       const document = await this.boards.loadCardDocument(entry.id, cardId, current)
       if (!current()) return false
       let tab = this.tabs.get().find((candidate) => candidate.execution === undefined &&
-        candidate.store.doc.lineage === document.lineage && this.backendForTab(candidate).baseUrl === entry.baseUrl)
+        candidate.store.doc.lineage === document.lineage)
       if (tab) this.activeTabId.set(tab.id)
       else {
         if (location?.sessionId && location.documentId === document.lineage) {
