@@ -286,11 +286,14 @@ it('fits long boundary names to the minimum node width in frames and entered vie
         const shown = labels.find((label) => label.endsWith('...') && name.startsWith(label.slice(0, -3)))
         expect(shown, `${graphId}: ${JSON.stringify(labels)}`).toBeDefined()
         expect(measure(shown!, 'label')).toBeLessThanOrEqual(nodeMinWidth)
+        expect(shown).not.toMatch(/\s\.\.\.$/)
         expect(labels).not.toContain(name)
       }
       expect(labels).toContain('Short')
       if (graphId === 'root') expect(scene.nodes.find((node) => node.id === 'frame')!.frame!.padding!.x)
         .toBe(nodeMinWidth + 2 * tokens.padX)
+      else for (const panel of scene.boundaryNodes) expect(panel.layout.width)
+        .toBeLessThanOrEqual(nodeMinWidth + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2)
     }
   }
 })
@@ -3806,7 +3809,7 @@ describe('badge and toolbox paint on the live renderer', () => {
 
     expect(texts(paintWith(withRoom(200, '4 steps'), decorate))).toEqual(expect.arrayContaining([target.layout.title, '4 steps decorated']))
     // Too narrow for the whole suffix: it is cut, and the title stays whole.
-    expect(texts(paint(withRoom(60, 'twelve steps more')))).toEqual(expect.arrayContaining([target.layout.title, 'twelve ...']))
+    expect(texts(paint(withRoom(60, 'twelve steps more')))).toEqual(expect.arrayContaining([target.layout.title, 'twelve...']))
     // Fewer than three of its characters would show: dropped whole.
     const dropped = texts(paint(withRoom(30, 'twelve steps more')))
     expect(dropped).toContain(target.layout.title)

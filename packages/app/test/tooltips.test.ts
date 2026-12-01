@@ -126,6 +126,15 @@ describe('canvas tooltip provider', () => {
   it('adds the input doc string to detailed pin content', () => {
     const target = { kind: 'pin', hit: { node, direction: 'in', portId: 'model', pin: { label: 'model' }, type: { kind: 'concrete', name: 'MODEL' } } }
     expect(resolveCanvasTooltip(target, { detailed: true }, context)?.detail).toEqual(['Model used for sampling.'])
+    for (const side of ['inputs', 'outputs']) {
+      const direction = side === 'inputs' ? 'out' : 'in'
+      const slot = { portId: 'model', label: 'The whole boundary name', type: target.hit.type }
+      const boundary = { kind: 'boundary-pin', hit: { item: 'model', direction, type: slot.type,
+        bnode: { side, layout: { rows: [{ kind: 'ports', [direction === 'in' ? 'input' : 'output']: slot }] } } } }
+      const ordinary = { ...target, hit: { ...target.hit, direction: side === 'inputs' ? 'in' : 'out', pin: { label: slot.label } } }
+      expect(resolveCanvasTooltip(boundary, { detailed: false }))
+        .toEqual(resolveCanvasTooltip(ordinary, { detailed: false }))
+    }
   })
 
   it('names the owning pack only in pin provenance, never from storage or an unowned name', () => {

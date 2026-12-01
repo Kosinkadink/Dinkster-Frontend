@@ -3994,11 +3994,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         setButtonHover(undefined)
         if (!target) { props.tooltips?.hideMatching((candidate) => (candidate as { kind?: string } | null | undefined)?.kind !== 'dom', tooltipOwner); return }
-        if (target.kind === 'pin' && target.hit.node.frame !== undefined &&
-          renderer.measureWidgetText(target.hit.pin.label ?? target.hit.portId) > renderer.getDesignTokens().nodeMinWidth) {
-          props.tooltips?.hideMatching((candidate) => (candidate as { kind?: string } | null | undefined)?.kind !== 'dom', tooltipOwner)
-          return
-        }
         if (target.kind !== 'badge') {
           let tooltipTarget: unknown = target
           if (target.kind === 'widget' || target.kind === 'controller') {

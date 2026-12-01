@@ -2771,7 +2771,7 @@ export function layoutBoundaryNode(
     if (row.kind !== 'ports') continue
     const slot = row.input ?? row.output
     if (!slot) continue
-    width = Math.max(width, measure(slot.label, 'label') + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2)
+    width = Math.max(width, Math.min(tokens.nodeMinWidth, measure(slot.label, 'label')) + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2)
   }
   width = Math.min(width, tokens.nodeMaxAutoWidth)
   // Shared-line cells already have their ordinary node widths. Keep that

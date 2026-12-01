@@ -35,6 +35,8 @@ describe('fitText', () => {
     const { ctx } = countingCtx()
     // 6px/char: 'abcdefghij' = 60px. At 42px, prefix+'...' must be <= 7 chars.
     expect(fitText(ctx, 'abcdefghij', 42)).toBe('abcd...')
+    expect(fitText(ctx, 'alpha beta gamma', 54)).toBe('alpha...')
+    expect(fitText(ctx, 'alpha  ', 54)).toBe('alpha  ')
   })
 
   it('matches the naive strip-one-character loop on every width', () => {
@@ -46,7 +48,7 @@ describe('fitText', () => {
       if (18 > w) return ''
       let end = t.length
       while (end > 0 && (end + 3) * 6 > w) end -= 1
-      return `${t.slice(0, end)}...`
+      return `${t.slice(0, end).trimEnd()}...`
     }
     for (let w = 0; w <= text.length * 6 + 6; w += 1) {
       expect(fitText(ctx, text, w)).toBe(naive(text, w))

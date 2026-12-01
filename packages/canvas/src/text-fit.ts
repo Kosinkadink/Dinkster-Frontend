@@ -117,7 +117,7 @@ function computeFit(ctx: CanvasRenderingContext2D, text: string, width: number):
     if (measureWidth(ctx, `${text.slice(0, mid)}${ELLIPSIS}`) <= width) lo = mid
     else hi = mid - 1
   }
-  return `${text.slice(0, lo)}${ELLIPSIS}`
+  return `${text.slice(0, lo).trimEnd()}${ELLIPSIS}`
 }
 
 /** Share the stem's room between its beginning and end, keeping the extension whole. */

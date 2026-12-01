@@ -103,6 +103,7 @@ import {
   boundaryFieldNode,
   boundarySceneId,
   boundaryNodesInGroup,
+  frameOccludedAt,
   nodesInGroup,
   groupsInGroup,
   groupItemGeometry,
@@ -816,6 +817,7 @@ export type LinkDragPresenceOrigin =
 export type CanvasHoverTarget =
   | { readonly kind: 'badge'; readonly hit: BadgeHit; readonly x: number; readonly y: number }
   | { readonly kind: 'pin'; readonly hit: Extract<Hit, { kind: 'pin' }>; readonly x: number; readonly y: number }
+  | { readonly kind: 'boundary-pin'; readonly hit: Extract<Hit, { kind: 'boundary-pin' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'widgetTap'; readonly hit: Extract<Hit, { kind: 'widgetTap' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'widget'; readonly hit: Extract<Hit, { kind: 'widget' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'button'; readonly hit: Extract<Hit, { kind: 'button' }>; readonly x: number; readonly y: number }
@@ -3548,6 +3550,25 @@ export class InteractionController {
       row.kind === 'note' && row.text !== '' &&
       w.y >= hit.node.y + row.y && w.y < hit.node.y + row.y + row.height &&
       w.x >= hit.node.x + row.inset && w.x < hit.node.x + row.inset + (row.width ?? hit.node.layout.width - row.inset * 2)) : undefined
+    let framePin: Extract<Hit, { kind: 'pin' }> | undefined
+    if (!overview && !toolboxInside && badge === undefined) {
+      const tokens = this.renderer.getDesignTokens()
+      for (let i = scene.nodes.length - 1; i >= 0 && framePin === undefined; i--) {
+        const node = scene.nodes[i]!
+        if (node.frame === undefined || frameOccludedAt(scene, node, w.x, w.y)) continue
+        for (const pin of node.layout.pins) {
+          if (pin.label === undefined) continue
+          const x = node.x + (pin.direction === 'in' ? 0 : node.layout.width)
+          const y = node.y + pin.y
+          const width = Math.min(tokens.nodeMinWidth, this.renderer.measureWidgetText(pin.label))
+          const left = pin.direction === 'in' ? x + tokens.padX : x - tokens.padX - width
+          if (w.x >= left && w.x <= left + width && Math.abs(w.y - y + tokens.fontSize) <= tokens.fontSize / 2) {
+            framePin = { kind: 'pin', node, pin, portId: pin.portId, direction: pin.direction, x, y, type: pin.type }
+            break
+          }
+        }
+      }
+    }
     this.host.onHoverTarget?.(toolboxButton
       ? { kind: 'toolbox', button: toolboxButton, x: clientX, y: clientY }
       : badge
@@ -3558,7 +3579,9 @@ export class InteractionController {
         ? { kind: 'subgraphMark', mark: subgraphMark, x: clientX, y: clientY }
       : note
         ? { kind: 'note', row: note, x: clientX, y: clientY }
-      : hit && (hit.kind === 'pin' || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
+      : framePin
+        ? { kind: 'pin', hit: framePin, x: clientX, y: clientY }
+      : hit && (hit.kind === 'pin' || hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
         hit.kind === 'link' && (hit.link.mismatch === true || hit.link.fromType?.kind === 'record'))
         ? { kind: hit.kind, hit, x: clientX, y: clientY } as CanvasHoverTarget
         : undefined)

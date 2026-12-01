@@ -1062,6 +1062,55 @@ describe('marquee selection', () => {
 })
 
 describe('canvas hover targets', () => {
+  it('offers whole pin names and types at frame names and rings and entered boundary rows', () => {
+    const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'in', type: { kind: 'concrete', name: 'INT' }, optional: true },
+        { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'FLOAT' } }] }
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'pin-help', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body', values: {} } }, links: {}, nets: {}, reroutes: {} },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, links: {}, nets: {}, reroutes: {},
+        boundary: { body: [
+          { kind: 'input', id: 'input', displayName: 'A long input name that is cut on the frame', binds: { kind: 'port', node: 'inner', port: 'in' } },
+          { kind: 'output', id: 'output', displayName: 'Short', binds: { kind: 'port', node: 'inner', port: 'out' } },
+        ] } },
+    }, view: { graphs: { root: { nodes: { frame: { position: { x: 300, y: 100 }, frame: { open: true } } } },
+      body: { nodes: { inner: { position: { x: 70, y: 70 } } } } } } }).document!
+    const resolve = documentResolver(document, () => schema)
+    const scene = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    const frame = scene.nodes.find((node) => node.id === 'frame')!
+    const hover = vi.fn()
+    const harness = interactionHarness(scene, { onHoverTarget: hover })
+    for (const pin of frame.layout.pins) {
+      const x = frame.x + (pin.direction === 'in' ? 0 : frame.layout.width)
+      const y = frame.y + pin.y
+      harness.fire('pointermove', x, y)
+      expect(hover.mock.lastCall?.[0]).toMatchObject({ kind: 'pin', hit: { pin: { label: pin.label }, type: pin.type } })
+      const nameX = x + (pin.direction === 'in' ? 30 : -30)
+      harness.fire('pointermove', nameX, y - defaultTokens.fontSize)
+      expect(hover.mock.lastCall?.[0]).toMatchObject({ kind: 'pin', hit: { pin: { label: pin.label }, type: pin.type } })
+      const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
+      harness.replaceScene({ ...scene, nodes: [...scene.nodes, { ...inner, id: 'outside', source: undefined,
+        x: nameX - 10, y: y - defaultTokens.fontSize - 10 }] })
+      harness.fire('pointermove', nameX, y - defaultTokens.fontSize)
+      expect(hover.mock.lastCall?.[0]).not.toMatchObject({ kind: 'pin', hit: { node: { id: 'frame' } } })
+      harness.replaceScene(scene)
+    }
+    const entered = buildScene({ document, graphId: 'body', resolve, tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    harness.replaceScene(entered)
+    for (const panel of entered.boundaryNodes) {
+      const pin = panel.layout.pins[0]!
+      for (const x of [panel.x + panel.layout.width / 2, panel.x + (pin.direction === 'in' ? 0 : panel.layout.width)]) {
+        harness.fire('pointermove', x, panel.y + pin.y)
+        expect(hover.mock.lastCall?.[0]).toMatchObject({ kind: 'boundary-pin', hit: { item: pin.portId, type: pin.type } })
+      }
+    }
+    harness.fire('pointermove', 5000, 5000)
+    expect(hover.mock.lastCall?.[0]).toBeUndefined()
+    harness.controller.dispose()
+  })
+
   const sceneWithPins = (): Scene => {
     const scene = interactionScene() as any
     scene.nodes[0].layout.pins = [
