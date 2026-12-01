@@ -113,15 +113,30 @@ function Menu(props: {
   const presence = createProductMenuPresence(() => open() ? true : undefined)
   const [query, setQuery] = createSignal('')
   const [activeItem, setActiveItem] = createSignal<HTMLButtonElement>()
+  const availableEntries = createMemo(() => {
+    const entries: MenuEntry[] = []
+    let separator = false
+    for (const entry of props.items) {
+      if (entry === 'separator') {
+        separator = entries.length > 0
+        continue
+      }
+      if (menuItem(entry)?.disabled === true) continue
+      if (separator) entries.push('separator')
+      entries.push(entry)
+      separator = false
+    }
+    return entries
+  })
   const entries = createMemo(() => {
     const search = props.filter ? query().trim().toLocaleLowerCase() : ''
     return search
-      ? props.items.filter((entry) => {
+      ? availableEntries().filter((entry) => {
         const item = menuItem(entry)
         return item !== undefined && [item.label, item.accessibleDescription ?? '']
           .some((text) => text.toLocaleLowerCase().includes(search))
       })
-      : props.items
+      : availableEntries()
   })
   const id = createUniqueId()
   let root!: HTMLDivElement
@@ -175,6 +190,7 @@ function Menu(props: {
     ;(item ?? menu).focus({ preventScroll: true })
   }
   const show = (last = false) => {
+    if (!availableEntries().some((entry) => menuItem(entry)) && !props.identity && !props.heading) return
     setQuery('')
     setOpen(true)
     props.onOpen?.()

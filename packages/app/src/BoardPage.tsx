@@ -221,6 +221,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
   const boardBackend = () => backends().find((backend) => backend.baseUrl === props.entry.baseUrl && backend.protocol === 'dinkster')
   const executions = useSignal(props.app.store.executions)
   const submissions = useSignal(props.app.boardCardSubmissions)
+  const sectionRuns = useSignal(props.app.boardSectionRuns)
   const changed = useSignal(props.app.boards.changed)
   const pendingRuns = createMemo(() => {
     executions(); changed(); backends()
@@ -411,6 +412,18 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     start={{ message: t('board.start.message'), media: t('board.addMedia'), workflow: t('board.addWorkflow'), note: t('board.addNote') }}
     wheelNavigationMode={wheelNavigationMode()}
     pendingRuns={pendingRuns()}
+    sectionRun={(id) => {
+      const run = sectionRuns().get(props.app.boardCardKey(props.entry, id))
+      const start = (all = false) => {
+        clearError()
+        void props.app.queueBoardSection(props.entry, id, all).catch((reason) => {
+          if (live) setError(reason instanceof Error ? reason.message : String(reason))
+        })
+      }
+      return { progress: run ? `Running ${Math.min(run.index + 1, run.cards.length || 1)} of ${run.cards.length || 1}` : undefined,
+        onRun: () => start(), onRunAll: () => start(true),
+        onStop: () => { void props.app.stopBoardSection(props.entry, id).catch((reason) => setError(String(reason))) } }
+    }}
     onCompare={setCompare}
     result={(item, select, remove, actionsRef) => <BoardResultActions app={props.app} entry={props.entry}
       item={item} select={select} remove={remove} actionsRef={actionsRef} choose={chooseCard} onError={setError} />}

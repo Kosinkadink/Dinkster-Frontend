@@ -1,8 +1,75 @@
 import { readFile } from 'node:fs/promises'
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 import { waitForProductFonts } from '../visual.js'
+import type { BoardCardItem } from '@dinkster/core'
+import type { DinksterConnection } from '@dinkster/client'
 
 const backend = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
+
+test('Board asset quick lists browse, clear and undo without starting a Board gesture', async ({ page, request }) => {
+  const response = await request.post(`${backend}/api/assets?scope=local&mount=output&name=picker-${Date.now()}.webm`, {
+    data: await readFile(new URL('../fixtures/media-overlay/visible-2s.webm', import.meta.url)),
+    headers: { 'Content-Type': 'video/webm' },
+  })
+  expect(response.ok(), await response.text()).toBe(true)
+  const { asset } = await response.json()
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page)
+  const cardId = await page.evaluate(async (asset) => {
+    const app = window.__dinksterTest!.app
+    const owner = app.backends.get()[0]!
+    app.registerSchemas([{ type: 'BoardVideoPicker', displayName: 'Video picker', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'file', optional: false, type: { kind: 'concrete', name: 'ASSET' },
+        widget: { widgetType: 'ASSET', kind: 'media/video', options: { accept: ['video/*'] }, allowUpload: true } }],
+    }])
+    const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'board-picker', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Video', nodes: { n0: { id: 'n0', type: 'BoardVideoPicker', values: { file: asset } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
+      ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'n0', inputId: 'file' }] } }
+    const connection = owner.connection as DinksterConnection
+    const digest = await connection.uploadAsset(JSON.stringify(source))
+    const record = await connection.createLibraryRecord({ scope: 'local', name: `Video picker ${Date.now()}`, digest,
+      mediaType: 'application/x-dinkster-workflow+json', labels: ['workflow'] })
+    app.settings.set('features.board.enabled', true)
+    await (app.commands.get('board.new') as { run(): Promise<void> }).run()
+    const board = app.boards.entries.get().at(-1)!
+    const added = board.session.dispatch({ command: 'board.item.add', params: { items: [{ kind: 'workflow',
+      source: { kind: 'library', recordId: record.id }, name: 'Video picker', values: {},
+      rect: { x: 120, y: 100, width: 340, height: 220 } }] } })
+    if (!added.ok) throw new Error(JSON.stringify(added.diagnostics))
+    app.dock.setOpen('right', false)
+    return added.created[0]!
+  }, asset)
+  const board = page.getByRole('region', { name: 'Board', exact: true })
+  const field = board.locator('.dinkster-asset-field')
+  await expect(field).toContainText(asset.name)
+  await field.click()
+  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  const picker = page.getByTestId('asset-editor')
+  await expect(picker).toBeVisible()
+  await picker.locator('.dinkster-segment').filter({ has: page.getByRole('radio', { name: 'List', exact: true }) }).click()
+  const selected = picker.getByRole('option').filter({ hasText: asset.name })
+  await expect(selected).toHaveAttribute('aria-selected', 'true')
+  const before = await page.evaluate(() => window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.doc)
+  await selected.click()
+  await expect(page.getByTestId('asset-apply')).toHaveText('Use none')
+  await page.getByTestId('asset-apply').click()
+  await expect(picker).toHaveCount(0)
+  await expect(field).toContainText('Choose video')
+  expect(await page.evaluate((id) => {
+    const item = window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.doc.items[id] as BoardCardItem
+    return item.values[JSON.stringify(['g0', 'n0', 'file'])]
+  }, cardId)).toBeNull()
+  await board.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(field).toContainText(asset.name)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.doc)).toEqual(before)
+  await field.click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-editor-surface="asset-quick-list"]')).toHaveCount(0)
+  await field.click()
+  await board.getByRole('button', { name: 'Select', exact: true }).click()
+  await expect(page.locator('[data-editor-surface="asset-quick-list"]')).toHaveCount(0)
+})
 
 test('adds existing mixed media at the Board Add point as one undo step without a system dialog', async ({ browser, request }, testInfo) => {
   for (const [name, mediaType, path] of [

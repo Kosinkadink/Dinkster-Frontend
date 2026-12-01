@@ -310,6 +310,12 @@ export function ProductBoardResultBar(props: {
 
 export interface ProductBoardProps {
   readonly store: BoardSession
+  readonly sectionRun?: (id: string) => {
+    readonly progress?: string | undefined
+    readonly onRun: () => void
+    readonly onRunAll: () => void
+    readonly onStop: () => void
+  }
   readonly fill?: boolean
   readonly start?: {
     readonly message: string
@@ -1409,11 +1415,14 @@ export function ProductBoard(props: ProductBoardProps) {
                           onPointerDown={(event) => {
                             event.stopPropagation()
                             setSelected(id)
-                            if (!(event.target as Element).closest('input'))
+                            if (!(event.target as Element).closest('input, button'))
                               surface.focus({ preventScroll: true })
                           }}
-                          onDblClick={() => setEditingSection(id)}
+                          onDblClick={(event) => {
+                            if (!(event.target as Element).closest('button')) setEditingSection(id)
+                          }}
                         >
+                          <span class="dinkster-board-section-title">
                           <Show
                             when={editingSection() === id}
                             fallback={section().name}
@@ -1447,6 +1456,16 @@ export function ProductBoard(props: ProductBoardProps) {
                               }}
                             />
                           </Show>
+                          </span>
+                          <Show when={props.sectionRun?.(id)}>{(run) => <>
+                            <Show when={run().progress}>{(progress) => <span class="dinkster-metadata" role="status">{progress()}</span>}</Show>
+                            <ProductButton intent={run().progress ? 'neutral' : 'add'} onClick={() => run().progress ? run().onStop() : run().onRun()}>
+                              <ProductIcon icon={run().progress ? Square : Play} />
+                              {run().progress ? 'Stop' : 'Run'}
+                            </ProductButton>
+                            <ProductMenu label={`More for ${section().name}`} iconOnly icon={Ellipsis}
+                              items={[{ label: 'Run all', icon: Play, onSelect: () => run().onRunAll() }]} />
+                          </>}</Show>
                         </div>
                       )}
                     </Show>
