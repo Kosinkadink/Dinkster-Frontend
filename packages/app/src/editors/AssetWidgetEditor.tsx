@@ -747,7 +747,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       }} />
     <ProductButton onClick={abortAssetUploadAndClose}>Cancel</ProductButton>
     <Show when={assetSelection().length > 0 || hasInitialValue}>
-    <ProductButton size="compact" variant="accent" data-testid="asset-apply" disabled={assetUploading()}
+    <ProductButton icon={Check} size="compact" variant="accent" data-testid="asset-apply" disabled={assetUploading()}
       onClick={() => {
         if (!pickerContextCurrent()) { setAssetError(message('widgetEditor.commitRefused')); return }
         const selection = assetSelection()
@@ -757,9 +757,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           : selection
         commitEditorValue(assetScalarMerge && committed.length === 0 ? null : [...committed])
       }}>
-      <Icon icon={Check} /><span>{assetSelection().length === 0 ? message('assets.picker.useNone') : assetMulti
+      {assetSelection().length === 0 ? message('assets.picker.useNone') : assetMulti
         ? `Use ${assetSelection().length} ${assetSelection().length === 1 ? assetVocabulary().singular : assetVocabulary().plural}`
-        : `Use ${assetVocabulary().singular}`}</span>
+        : `Use ${assetVocabulary().singular}`}
     </ProductButton>
     </Show>
   </ProductActionFooter>

@@ -140,7 +140,7 @@ export function AudioRecorder(props: {
         onSelect={(option) => setDevice(option.value)}
       /></label>
       <label>Limit (s) <ProductNumberInput ariaLabel="Recording limit in seconds" value={limit()} min={1} max={300} integer disabled={!idle() || props.disabled === true} onCommit={(value) => setLimit(Math.max(1, Math.min(300, Number(value) || 60)))} /></label>
-      <Show when={state() === 'idle'}><ProductButton icon={Mic} type="button" variant="primary" disabled={props.disabled} onClick={() => void record()}>Record</ProductButton></Show>
+      <Show when={state() === 'idle'}><ProductButton icon={Mic} type="button" variant="primary" disabled={props.disabled} onClick={() => void record()}>{appMessage('inNodeAudio.record')}</ProductButton></Show>
     </Show>
     <Show when={state() === 'recording'}><ProductButton icon={Square} type="button" variant="danger" onClick={stop}>Stop recording</ProductButton></Show>
     <Show when={state() !== 'idle'}><ProductButton icon={Trash2} type="button" variant="ghost" disabled={state() === 'saving'} onClick={cancel}>Discard recording</ProductButton></Show>
