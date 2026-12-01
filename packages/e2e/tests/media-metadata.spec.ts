@@ -64,11 +64,11 @@ test('inspects every media kind through the owning value API without mutating th
   }, descriptors)
   await page.locator('.dock-zone').getByRole('tab', { name: 'Runs', exact: true }).click()
   await inspectRun(page.getByTestId('runs-panel').getByTestId('execution-row').first())
-  await expect(page.locator('.media-value-inspector')).toHaveCount(4)
+  await expect(page.locator('[data-surface="media-inspection"]')).toHaveCount(4)
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
   const outputs = await page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'media-metadata-run')!.outputs)
   for (const [kind, expected] of [['image', 'straight'], ['mask', 'coverage'], ['audio', '48000'], ['video', 'HDR PQ']]) {
-    const inspector = page.locator('.media-value-inspector').filter({ has: page.locator('summary', { hasText: `Inspect media / ${kind}` }) })
+    const inspector = page.locator('[data-surface="media-inspection"]').filter({ has: page.locator('summary', { hasText: `Inspect media / ${kind}` }) })
     await inspector.locator('summary').click()
     await expect(inspector).toContainText(expected!)
     await expect(inspector).toContainText(`${kind}-source`)
@@ -83,7 +83,7 @@ test('inspects every media kind through the owning value API without mutating th
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   await page.getByTestId('runs-panel').screenshot({ path: testInfo.outputPath('media-output-inspection.png') })
   await expect.poll(() => socket !== undefined).toBe(true)
-  const videoInspector = page.locator('.media-value-inspector').filter({ has: page.locator('summary', { hasText: 'Inspect media / video' }) })
+  const videoInspector = page.locator('[data-surface="media-inspection"]').filter({ has: page.locator('summary', { hasText: 'Inspect media / video' }) })
   await videoInspector.evaluate((element) => { element.setAttribute('data-mounted-identity', 'video-inspector') })
   const receipt = JSON.stringify({ type: 'value_diagnostics', jobId: 'media-metadata-run', nodeId: 'media', detail: { diagnostics: [
       { code: 'alpha_dropped', nodeId: 'media', outputId: 'image', inputId: 'rgba' },

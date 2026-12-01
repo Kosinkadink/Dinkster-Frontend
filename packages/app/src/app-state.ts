@@ -9404,8 +9404,11 @@ export class AppState {
       if (catalogs.length > 0) catalogsByPack.set(packId, catalogs)
     }))
     if (!current() || activeLocale.get().tag !== locale) return
-    const localized = overlayPackLocales(source, catalogsByPack)
-    this.packLocaleSources.set(localized, source)
+    // No presentation changed; publishing would reload unrelated backend data.
+    // An existing overlay must still be removed when this locale has no catalog.
+    if (catalogsByPack.size === 0 && held === source) return
+    const localized = catalogsByPack.size === 0 ? source : overlayPackLocales(source, catalogsByPack)
+    if (localized !== source) this.packLocaleSources.set(localized, source)
     const ruleOffers = this.tabs.get().filter((tab) => this.backendForTab(tab) === backend)
       .map((tab) => ({ tab, before: this.scanTabProblemFixes(tab) }))
     backend.registry.set(localized)
