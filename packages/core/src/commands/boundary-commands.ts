@@ -751,7 +751,7 @@ function unbindParams(doc: WorkflowDocument, params: JsonObject, context: Comman
   if (resolve === undefined) return params
   const schema = deriveBoundarySchema(def, documentResolver(doc, resolve), undefined, (node) => documentNodeResolver(doc, resolve)(def.id, node)).schema
   const output = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === params.itemId)
-  return output === undefined ? params : { ...params, retainType: output.type as unknown as Json,
+  return output === undefined ? params : { ...params, retainType: (output.isList === true ? { kind: 'list', element: output.type } : output.type) as unknown as Json,
     ...(output.displayName === undefined ? {} : { retainName: output.displayName }),
   }
 }
