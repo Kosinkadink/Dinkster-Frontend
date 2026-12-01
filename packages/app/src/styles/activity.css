@@ -79,7 +79,7 @@
 .output-facts { display: grid; min-width: 0; gap: var(--dinkster-space-4); margin: 0; font-size: var(--dinkster-type-metadata-size); }
 .output-facts > div { display: grid; min-width: 0; grid-template-columns: minmax(72px, auto) minmax(0, 1fr); gap: var(--dinkster-space-8); }
 .output-facts dt { color: var(--dinkster-text-muted); }
-.output-facts dd { min-width: 0; margin: 0; color: var(--dinkster-text-secondary); font-family: var(--dinkster-font-mono); overflow-wrap: anywhere; word-break: break-word; }
+.output-facts dd { min-width: 0; margin: 0; color: var(--dinkster-text-secondary); overflow-wrap: anywhere; word-break: break-word; }
 .outputs > [data-state] { grid-column: 1 / -1; }
 .output-viewer-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--dinkster-space-8); padding: var(--dinkster-space-8); border-bottom: 1px solid var(--dinkster-border-subtle); }
 .output-viewer-single { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 32%); }
@@ -91,7 +91,7 @@
 .output-viewer-unavailable { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--dinkster-space-8); min-height: 220px; padding: var(--dinkster-space-16); color: var(--dinkster-danger-foreground); overflow-wrap: anywhere; }
 .output-viewer-grid { min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); align-content: start; gap: var(--dinkster-space-12); padding: var(--dinkster-space-12); }
 .output-viewer-grid > [role='listitem'] { min-width: 0; }
-.output-viewer-grid .product-button { display: grid; width: 100%; min-width: 0; gap: var(--dinkster-space-4); overflow: hidden; text-align: left; }
+.output-viewer-grid .product-button { display: grid; width: 100%; min-width: 0; gap: var(--dinkster-space-4); overflow: hidden; border: 0; background: var(--dinkster-surface-quiet); text-align: left; }
 .output-viewer-grid-preview { display: grid; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; place-items: center; background: var(--dinkster-surface-canvas); border-radius: var(--dinkster-radius-small); }
 .output-viewer-grid img { width: 100%; height: 100%; object-fit: contain; }
 .output-viewer-grid-position { color: var(--dinkster-text-primary); font-weight: var(--dinkster-weight-bold); }
