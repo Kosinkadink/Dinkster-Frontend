@@ -478,7 +478,7 @@ test.describe('project of a saved workflow', () => {
     await targetNativeBackend(page)
     await page.evaluate((name) => {
       const app = window.__dinksterTest!.app
-      app.renameTab(app.activeTab()!.id, name)
+      return app.renameTab(app.activeTab()!.id, name)
     }, title)
     await page.screenshot({ path: testInfo.outputPath('project-before-save.png') })
     await save('POST')

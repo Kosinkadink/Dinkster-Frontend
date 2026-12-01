@@ -209,7 +209,7 @@ test('a run\'s details name the workflow it was queued under, in both scopes, an
   // Renaming the workflow afterwards leaves the run under the name it was queued with.
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
+    return app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
   })
   const workflowLine = (details: Locator) => details.locator('div').filter({ has: page.getByText('Workflow', { exact: true }) })
 
@@ -245,7 +245,7 @@ test('a run\'s row is named after the workflow it was queued under, through a re
   await expect.poll(async () => (await durableRecords()).some((record) => record.jobId === jobId)).toBe(true)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
+    return app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
   })
 
   await openRailPanel(page, 'Runs')
