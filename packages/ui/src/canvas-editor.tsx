@@ -141,7 +141,7 @@ export function CanvasFileCopy(props: { state: CanvasFileCopyState }) {
     onCleanup(() => observer.disconnect())
   })
   return <div class="dinkster-canvas-file-copy" data-phase={props.state.phase} role="status">
-    <div class="dinkster-canvas-file-copy-heading" ref={heading} title={description()}>
+    <div class="dinkster-canvas-file-copy-heading" ref={heading} data-tooltip-label={description()} data-tooltip-visible-label>
       <span class="dinkster-canvas-file-copy-label" data-hidden={hideDestination() ? 'true' : undefined}>
         <span class="dinkster-canvas-file-copy-prefix" data-measuring={shortLabel() !== undefined ? 'true' : undefined} ref={prefix}>{props.state.label}</span>
         <Show when={shortLabel()}>{(label) => <span>{label()}</span>}</Show>

@@ -1500,6 +1500,9 @@ function wireType(value: unknown, where: string): TypeExpr {
       return { kind: 'tuple', elements: type['elements'].map((element, index) => wireType(element, `${where}.elements[${index}]`)) }
     }
     case 'record': {
+      if (type['displayName'] !== undefined && typeof type['displayName'] !== 'string') {
+        throw new Error(`${where}.displayName must be a string`)
+      }
       if (type['templateId'] !== undefined && (typeof type['templateId'] !== 'string' || type['templateId'] === '')) {
         throw new Error(`${where}.templateId must be a non-empty string`)
       }
@@ -1524,6 +1527,7 @@ function wireType(value: unknown, where: string): TypeExpr {
           ...(field['default'] !== undefined && field['default'] !== null ? { default: field['default'] as Json } : {}) }
       })
       return { kind: 'record', name: types[0]!, fields,
+        ...(type['displayName'] !== undefined ? { displayName: type['displayName'] as string } : {}),
         ...(type['templateId'] !== undefined ? { templateId: type['templateId'] as string } : {}) }
     }
     case 'record_field':

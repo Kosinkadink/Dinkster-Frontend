@@ -377,6 +377,13 @@ export async function localMountScanAdapter(...args) {
         const graphs = await page.evaluate(
           () => window.__dinksterTest.app.activeTab().store.doc.graphs,
         );
+        await page.waitForFunction(
+          ({ x, y }) =>
+            document
+              .elementFromPoint(x, y)
+              ?.closest('[data-testid="graph-canvas"]'),
+          { x, y },
+        );
         await page.mouse.click(x, y);
         const editor = page.getByTestId("asset-editor");
         if (missingOnly) {
