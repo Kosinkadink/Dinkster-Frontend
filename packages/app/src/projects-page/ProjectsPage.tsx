@@ -458,7 +458,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         <div class="projects-page-body dinkster-root">
           <Show when={props.shell.recovery?.state() === 'failed' && !props.shell.recovery.bannerDismissed()}>
             <ProductErrorBanner onDismiss={() => props.shell.recovery?.dismissBanner()}
-              action={<ProductTextButton label={message('common.tryAgain')} onClick={() => props.shell.recovery?.retry()} />}>
+              action={<ProductTextButton label={message('common.tryAgain')} pending={props.shell.recovery?.retrying()} onClick={() => { void props.shell.recovery?.retry() }} />}>
               {message('shell.status.notAnsweringSentence')}
             </ProductErrorBanner>
           </Show>

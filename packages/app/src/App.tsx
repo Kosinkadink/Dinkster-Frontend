@@ -402,6 +402,7 @@ export function App(props: {
   useFieldFocus()
   const app = props.app
   const homeRecovery = props.shell?.recovery
+  app.homeRecovery = homeRecovery
   onCleanup(() => app.dispose())
   const browserParams = new URLSearchParams(window.location.search)
   const browserWindowContext: DesktopWindowContext = browserParams.get('dinksterWorkflow')
@@ -3428,9 +3429,9 @@ export function App(props: {
                         url={app.assetUrlForExecution(entry.ref, asset().digest)} mediaType={asset().mediaType} />}</Show>}
                       owner={{ id: tab().id, title: tab().title, lineage: tab().store.doc.lineage }}
                       executions={paneWorkflowExecutions()}
-                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined)}
+                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined || (app.backendForTab(tab()).id === 'local' && homeRecovery !== undefined && homeRecovery.state() !== 'ready'))}
                       blockedReason={(backendsTick(), app.engineOffReason(tab(), message))}
-                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
+                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined && (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready') ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
                           onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
                             ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
@@ -3680,7 +3681,7 @@ export function App(props: {
       <Show when={homeRecovery?.state() === 'failed' && !homeRecovery.bannerDismissed()}>
         <div class="dinkster-root">
           <ProductErrorBanner onDismiss={() => homeRecovery?.dismissBanner()}
-            action={<ProductTextButton label={message('common.tryAgain')} onClick={() => homeRecovery?.retry()} />}>
+            action={<ProductTextButton label={message('common.tryAgain')} pending={homeRecovery?.retrying()} onClick={() => { void homeRecovery?.retry() }} />}>
             {message('shell.status.notAnsweringSentence')}
           </ProductErrorBanner>
         </div>

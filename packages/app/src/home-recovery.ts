@@ -5,9 +5,10 @@ export interface HomeRecovery {
   readonly state: Accessor<'ready' | 'restarting' | 'failed'>
   readonly revision: Accessor<number>
   readonly bannerDismissed: Accessor<boolean>
+  readonly retrying: Accessor<boolean>
   dismissBanner(): void
   read<T>(work: () => Promise<T>): Promise<T>
-  retry(): void
+  retry(): Promise<void>
 }
 
 const RESTART_GRACE_MS = 60_000
@@ -18,6 +19,7 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
   const [state, setState] = createSignal<'ready' | 'restarting' | 'failed'>('ready')
   const [revision, setRevision] = createSignal(0)
   const [bannerDismissed, setBannerDismissed] = createSignal(false)
+  const [retrying, setRetrying] = createSignal(false)
   let alive = true
   let since: number | undefined
   let wasReady = initial.state === 'ready'
@@ -61,6 +63,7 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
     state,
     revision,
     bannerDismissed,
+    retrying,
     dismissBanner: () => setBannerDismissed(true),
     async read<T>(work: () => Promise<T>): Promise<T> {
       while (alive) {
@@ -74,11 +77,10 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
       }
       throw new DOMException('The project view was closed', 'AbortError')
     },
-    retry() {
-      since = Date.now()
-      setBannerDismissed(false)
-      setState('restarting')
-      void probe()
+    async retry() {
+      if (retrying()) return
+      setRetrying(true)
+      try { await probe() } finally { setRetrying(false) }
     },
   }
 }
