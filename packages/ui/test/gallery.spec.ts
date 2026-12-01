@@ -99,6 +99,30 @@ test('resource history stays named for assistive technology without browser tool
   await expect(history.locator('title')).toHaveCount(0)
 })
 
+test('tab and presence names show full-name help only when clipped', async ({ page }) => {
+  for (const [route, selector, name] of [
+    ['page-tabs', '.tab-select', 'Diner shot'],
+    ['board-presence', '.dinkster-board-presence-summary', 'Sam is inside'],
+  ] as const) {
+    await page.goto(`/#${route}`)
+    await page.clock.install()
+    const target = page.locator(selector).filter({ hasText: name }).first()
+    const label = route === 'page-tabs' ? target.locator('.tab-title') : target
+    await target.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+    await page.mouse.move(0, 0)
+    await label.evaluate((element) => {
+      element.style.maxWidth = '24px'
+    })
+    await target.hover()
+    await page.clock.fastForward(1000)
+    await expect(page.getByRole('tooltip')).toHaveText(name)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('tooltip')).toHaveCount(0)
+  }
+})
+
 test('icon help uses shared labels and releases the dedicated tooltip gallery', async ({ page }) => {
   await page.goto('/#controls')
   await page.clock.install()
@@ -849,7 +873,7 @@ test('enabled controls expose actual hover, keyboard focus and pressed states', 
     name: 'Button roles and fills',
     exact: true,
   })
-  const button = page.getByRole('button', { name: 'Add outline', exact: true })
+  const button = page.getByRole('button', { name: 'Add dim', exact: true })
   await page.mouse.move(0, 0)
   const rest = await background(button)
   await button.hover()
@@ -1018,7 +1042,8 @@ test('quiet text menus keep shared focus, checked selection and dismissal withou
     await expect(trigger).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
     await expect(trigger).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     const outlined = page.getByRole('button', { name: 'Package actions', exact: true })
-    await expect(outlined).not.toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     for (const property of ['min-height', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'color']) {
       await expect(trigger).toHaveCSS(property, await outlined.evaluate((element, property) => getComputedStyle(element).getPropertyValue(property), property))
     }
@@ -1070,7 +1095,7 @@ test('quiet text menus keep shared focus, checked selection and dismissal withou
     await outlined.click()
     await page.mouse.move(0, 0)
     await expect(section.getByRole('menu')).toBeVisible()
-    await expect(outlined).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(outlined).toHaveCSS('background-color', await token(page, '--dinkster-action-neutral-pressed'))
     await page.keyboard.press('Escape')
   }
 })

@@ -760,6 +760,56 @@ describe('region compile lowering', () => {
     expect(session.doc.graphs.body).toEqual(document.graphs.body)
   })
 
+  it('keeps bypassed boundary inputs body-local through ordinary outputs and downstream taps', () => {
+    const pass: NodeSchema = {
+      type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', type: INTEGER, optional: false, widget: { widgetType: 'INT', options: {}, default: 13 } },
+        { kind: 'output', id: 'out0', type: INTEGER },
+      ],
+    }
+    const list: NodeSchema = {
+      ...pass, type: 'ListSource',
+      body: [{ kind: 'output', id: 'out0', type: { kind: 'list', element: INTEGER } }],
+    }
+    const document = documentWith({ kind: 'map', elementPorts: ['item'] })
+    ;(document.graphs as Record<string, GraphDef>).body = {
+      ...body(),
+      nodes: {
+        source: { id: 'source' as never, type: 'Pass', mode: 'bypassed', values: { value: 43 } },
+        receiver: { id: 'receiver' as never, type: 'Pass', values: { value: 5 } },
+        plain: { id: 'plain' as never, type: 'Pass', values: { value: 101 } },
+      },
+      links: {
+        a: { id: 'a' as never, from: { node: 'source' as never, port: 'out0' as never }, to: { node: 'receiver' as never, port: 'value' as never } },
+        b: { id: 'b' as never, from: { node: 'receiver' as never, tap: 'value' as never }, to: { node: 'plain' as never, port: 'value' as never } },
+      },
+      boundary: boundaryOf(
+        [{ id: 'item' as never, binds: { kind: 'port', node: 'source' as never, port: 'value' as never } }],
+        [{ id: 'result' as never, binds: { kind: 'port', node: 'plain' as never, port: 'out0' as never } }],
+      ),
+    }
+    ;(document.graphs.root!.nodes as Record<string, unknown>).up = { id: 'up', type: 'ListSource', values: {} }
+    ;(document.graphs.root!.links as Record<string, unknown>).feed = {
+      id: 'feed', from: { node: 'up', port: 'out0' }, to: { node: 'n0', port: 'item' },
+    }
+    const result = compile({
+      document, revision: 1, resolve: (type) => type === 'Pass' ? pass : type === 'ListSource' ? list : undefined,
+      scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'],
+    })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) return
+    expect(result.artifact.dinksterGraph).toMatchObject({ nodes: {
+      n0: { region: {
+        inputs: { item: { $link: { node: 'up', output: 'out0' } } },
+        body: { nodes: {
+          receiver: { inputs: { value: { $link: { node: '$region', output: 'item' } } } },
+          plain: { inputs: { value: { $link: { node: '$region', output: 'item' } } } },
+        } },
+      } },
+    } })
+  })
+
   it('authors the implicit immediate iteration index without a boundary port', () => {
     const document = documentWith({ kind: 'map', elementPorts: ['item'] })
     ;(document.graphs.body!.nodes as Record<string, unknown>).indexSink = { id: 'indexSink', type: 'IndexSink', values: {} }

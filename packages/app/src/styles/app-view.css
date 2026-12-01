@@ -291,15 +291,8 @@
   align-self: center;
   margin: 8px;
   padding: 5px 10px;
-  color: var(--dinkster-text-primary);
-  border: 1px solid var(--dinkster-border-subtle);
   border-radius: 4px;
-  background: var(--dinkster-surface-raised);
-  text-decoration: none;
 }
-.app-preview-download:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
-.app-preview-download:hover { background: var(--dinkster-interaction-hover); }
-.app-preview-download:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 .app-preview-text {
   box-sizing: border-box;
   width: 100%;

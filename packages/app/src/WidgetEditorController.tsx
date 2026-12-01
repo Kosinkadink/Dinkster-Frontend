@@ -19,6 +19,7 @@ import {
   semanticDesignTokens,
   type AutomaticState,
   type CommandInvocation,
+  type CommandOutcome,
   type EditorSizing,
   type HostUiProviderV1,
   type Json,
@@ -213,6 +214,8 @@ export interface WidgetEditorState {
 
 export interface WidgetEditorProps {
   app: AppState
+  /** An exposed host may store an editor's writes as private card overrides. */
+  dispatchEdit?: (invocation: CommandInvocation) => CommandOutcome | Promise<CommandOutcome>
   /** Visible host region that floating child surfaces must not leave. */
   boundary?: HTMLElement
   /** Plain value: the host's keyed Show remounts this component per open. */
@@ -351,7 +354,7 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
     setCommitPending(true)
     setCommitError(undefined)
     try {
-      const outcome = await props.app.dispatchEditTo(ed.tab, invocation)
+      const outcome = await (props.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(ed.tab, invocation))
       if (!live || ed.tab.store !== store) return false
       if (!outcome.ok) {
         setCommitError(outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))

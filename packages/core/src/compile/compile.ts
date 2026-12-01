@@ -1405,6 +1405,8 @@ function compileImpl(
    * bound by one of this definition's boundary INPUT items ('port' kind),
    * climb to the parent occurrence and look for a driver of the instance's
    * corresponding port - repeatedly, so chained boundary bindings resolve.
+   * A region boundary supplies its body-local input, not its parent's driver:
+   * element and state ports can have a different value on each round.
    */
   function driverOfInput(
     path: readonly NodeId[],
@@ -1437,6 +1439,13 @@ function compileImpl(
       const parentPath = curPath.slice(0, -1)
       const parentCtx = occCtxByPath.get(pathKey(parentPath))
       if (!parentCtx) return undefined
+      if (graphOf(parentCtx.defId)?.nodes[instanceNode]?.region !== undefined) {
+        return {
+          endpoint: { node: DINKSTER_REGION_PSEUDO_NODE as NodeId, port: asPortId(outerPort) },
+          path: curPath,
+          defId: curDefId,
+        }
+      }
       curPath = parentPath
       curDefId = parentCtx.defId
       curNode = instanceNode
@@ -1446,6 +1455,7 @@ function compileImpl(
 
   type BypassTrace =
     | { readonly kind: 'output'; readonly src: ResolvedOutput }
+    | { readonly kind: 'region-input'; readonly inputId: string }
     /**
      * A baked literal. `typeId` is the source's canonical runtime type when
      * one is known (tap fallbacks always carry it), feeding the $typed
@@ -1539,6 +1549,9 @@ function compileImpl(
           if (!def) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `graph definition '${at.defId}' is unavailable` } }] }
           const index = rerouteIndexFor(at.path, at.defId as GraphDefId)
           const endpoint = at.endpoint
+          if (isPortEndpoint(endpoint) && endpoint.node === DINKSTER_REGION_PSEUDO_NODE) {
+            return { steps: [{ kind: 'terminal', terminal: { kind: 'region-input', inputId: endpoint.port } }] }
+          }
           if (isRerouteRef(endpoint)) {
             viaFor?.(at.defId).reroutes.add(endpoint.reroute)
             const driver = rerouteDriverOf(def, endpoint.reroute, index)
@@ -2186,9 +2199,9 @@ function compileImpl(
         else wouldRunVia.set(destination.runtimeId, [record])
         let anyCandidateDelivers = false
         for (const terminal of all) {
-          if (terminal.kind === 'value') {
+          if (terminal.kind === 'value' || terminal.kind === 'region-input') {
             anyCandidateDelivers = true
-            if (queryingSources && terminal.controllerSources !== undefined) {
+            if (queryingSources && terminal.kind === 'value' && terminal.controllerSources !== undefined) {
               const consumer = flat.get(destination.runtimeId)!
               // A Switch's Pick that takes names offers its branch names, so
               // a Choice that feeds it lists them.
@@ -2366,6 +2379,16 @@ function compileImpl(
             if (receiver) {
               receiver.inputs[dst.inputId] = absentInputWire(trace.reason)
               receiver.linkedInputs.delete(dst.inputId)
+              recordSuccessfulDelivery(dst)
+            }
+            continue
+          }
+          if (trace.kind === 'region-input') {
+            diags.push(...routeDiagnostics)
+            const consumer = flat.get(dst.runtimeId)
+            if (consumer) {
+              consumer.inputs[dst.inputId] = { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: trace.inputId } }
+              consumer.linkedInputs.add(dst.inputId)
               recordSuccessfulDelivery(dst)
             }
             continue
@@ -3071,6 +3094,9 @@ function compileImpl(
         : 'knownValue' in source
           ? projectRoute({ kind: 'known', known: source.knownValue }, 'exact', diags)
           : [{ kind: 'output' as const, src: source }]
+    if (resolved.length === 1 && resolved[0]!.kind === 'region-input') {
+      return { node: DINKSTER_REGION_PSEUDO_NODE, output: resolved[0]!.inputId }
+    }
     const outputs = resolved.filter((terminal): terminal is Extract<BypassTrace, { readonly kind: 'output' }> => terminal.kind === 'output')
     if (outputs.length !== 1 || resolved.length !== 1) return fail('does not resolve to exactly one body output')
     const output = outputIdOf(outputs[0]!.src)
@@ -3280,8 +3306,8 @@ function compileImpl(
     if (!included.has(fn.runtimeId) || regions.has(fn.runtimeId)) continue
     if (fn.selector !== undefined && !Array.isArray(fn.inputs[fn.selectorInputKey!])) continue
     for (const conflict of solvedTypesOf(fn.graphId, fn.occ.instancePath)?.diagnostics ?? []) {
-      if (conflict.code === 'solve.linkMismatch' && conflict.severity === 'error' && conflict.anchor?.port?.node === fn.node.id) {
-        diags.push(diag('error', 'compile', 'compile.inputTypeMismatch', conflict.message, {
+      if ((conflict.code === 'solve.linkMismatch' || conflict.code === 'solve.listIntoScalar' || conflict.code === 'solve.scalarIntoList') && conflict.severity === 'error' && conflict.anchor?.port?.node === fn.node.id) {
+        diags.push(diag('error', 'compile', conflict.code === 'solve.linkMismatch' ? 'compile.inputTypeMismatch' : conflict.code, conflict.message, {
           ...(conflict.accessibleDescription === undefined ? {} : { accessibleDescription: conflict.accessibleDescription }),
           anchor: { occurrence: fn.occ, port: conflict.anchor.port },
           ...(conflict.refs === undefined ? {} : { refs: conflict.refs }),

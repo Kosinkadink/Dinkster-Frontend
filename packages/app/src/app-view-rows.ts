@@ -32,6 +32,7 @@ import {
   subgraphDefIdOf,
   valueKeyOf,
   asNodeId,
+  asPortId,
   normalizedComboOptions,
   type Connectivity,
   type CommandInvocation,
@@ -63,6 +64,8 @@ export type ParamRow =
       readonly entry: ExposedParameter
       readonly node: NodeData
       readonly item: ElaboratedInput
+      /** A socketless declaration editor writes its named companion inputs. */
+      readonly editor?: true
       readonly valueKey: string
       readonly label: string
       /** Node title context so identical labels stay tellable-apart. */
@@ -107,29 +110,45 @@ function resolveRow(
   const elaborated = elaborateInterface(schema, node, connectivity, {
     ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
   })
-  const item = elabInputsOf(elaborated).find((i) => i.spec.id === entry.inputId)
+  const editor = elaborated.items.find((item) => item.kind === 'editor' && item.id === entry.inputId)
+  const inputs = elabInputsOf(elaborated)
+  const written = editor?.kind === 'editor' ? Object.values(editor.parts.writes) : []
+  const companion = written.length === 1 ? inputs.find((input) => valueKeyOf(input) === written[0]) : undefined
+  const item: ElaboratedInput | undefined = inputs.find((i) => i.spec.id === entry.inputId) ??
+    (editor?.kind !== 'editor' ? undefined : {
+      ...companion,
+      kind: 'input', address: { port: asPortId(editor.id) },
+      spec: { kind: 'input', id: editor.id, type: { kind: 'wildcard' }, optional: false, widget: editor.widget },
+      origin: editor.origin, parts: editor.parts,
+      ...(companion?.derivedValue === undefined ? {} : { readOnly: true as const }),
+      ...(editor.materialize === undefined ? {} : { materialize: editor.materialize }),
+    })
   if (!item) {
     // An exposed option keeps its place and stored value while another is chosen.
-    const census = elabInputsOf(elaborateInterface(schema, node, connectivity, {
+    const census = elaborateInterface(schema, node, connectivity, {
       includeDormant: true,
       ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
-    }))
-    const dormant = census.some((input) => input.spec.id === entry.inputId) && census.some((input) =>
-      input.origin.kind === 'selector' && entry.inputId.startsWith(`${input.origin.construct}.`))
+    })
+    const dormantInputs = elabInputsOf(census)
+    const dormant = census.items.some((item) => item.kind === 'editor' && item.id === entry.inputId && item.inactiveOption) ||
+      dormantInputs.some((input) => input.spec.id === entry.inputId) && dormantInputs.some((input) =>
+        input.origin.kind === 'selector' && entry.inputId.startsWith(`${input.origin.construct}.`))
     return dormant ? undefined : { kind: 'stale', entry, reason: `input '${entry.inputId}' no longer exists` }
   }
-  const valueKey = valueKeyOf(item)
-  const linked = connectivity.isInputConnected(item.address.port as string)
+  const valueKey = written.length === 1 ? written[0]! : valueKeyOf(item)
+  const linked = connectivity.isInputConnected((companion?.address.port ?? item.address.port) as string)
   const spec = item.spec.widget
   const stored = node.values[valueKey]
-  const derived = item.origin.kind === 'selector' || item.derivedValue !== undefined
+  const derived = editor === undefined && (item.origin.kind === 'selector' || item.derivedValue !== undefined)
   // An automatic field with nothing stored shows the value it has in use.
-  const value = derived ? item.derivedValue : stored ?? item.automatic?.value ?? (spec ? effectiveWidgetDefault(spec) : undefined)
+  const value = derived ? item.derivedValue : stored ?? item.automatic?.value ??
+    (companion?.spec.widget ? effectiveWidgetDefault(companion.spec.widget) : spec ? effectiveWidgetDefault(spec) : undefined)
   return {
     kind: 'live',
     entry,
     node,
     item,
+    ...(editor === undefined ? {} : { editor: true as const }),
     valueKey,
     label: entry.label ?? item.spec.displayName ?? entry.inputId,
     context: node.title ?? node.type,

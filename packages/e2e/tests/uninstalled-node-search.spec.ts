@@ -100,7 +100,15 @@ test(`${entryPoint} uninstalled search renders the same real preview as installe
   await expect.poll(() => preview.evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL())).toBe(uninstalledLightPixels)
   if (proof) await page.screenshot({ path: join(proof, 'installed-search.png') })
   await page.setViewportSize({ width: 620, height: 820 })
-  await expect(preview).toBeHidden()
+  if (entryPoint === 'global') await expect(preview).toBeHidden()
+  else {
+    await expect(preview).toBeVisible()
+    await expect(page.getByTestId('search-preview')).toHaveAttribute('data-fits', 'true')
+    await expect.poll(() => page.getByTestId('search-preview').evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      return box.top >= 8 && box.bottom <= 812
+    })).toBe(true)
+  }
   await expect(row).toBeVisible()
   if (proof) await page.screenshot({ path: join(proof, 'installed-search-narrow.png') })
   await row.click()
@@ -126,7 +134,7 @@ test(`${entryPoint} uninstalled search renders the same real preview as installe
 })
 }
 
-async function openInstallPrompt(page: Page) {
+async function openInstallPrompt(page: Page, nativeProject = false) {
   const state = { installed: false }
   const wire = { ...catalog.nodes['comfy.EmptyImage'], pack: 'image-tools', displayName: 'Catalog Image', searchTerms: ['catalog-resample'] }
   const body = JSON.stringify({ packName: 'image-tools', version: '1.10.0', schemas: [{ nodeType: 'image.catalog', schemaVersion: 1, schemaWireVersion: 2, schemaSignature: 'catalog-image', role: 'executing', schema: wire }] })
@@ -136,7 +144,10 @@ async function openInstallPrompt(page: Page) {
     body: route.request().url().endsWith('index.json') ? JSON.stringify({ schemaVersion: 1, items: [{ name: 'image-tools', publisher: 'dinkster', version: '1.10.0', displayName: 'Image Tools', platforms: ['linux'], url: 'packs/image-tools/1.10.0/schemas.json', digest: `sha256:${createHash('sha256').update(body).digest('hex')}` }] }) : body,
   }))
   await page.addInitScript(() => localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'search.registryUrl': 'https://catalog.example/static' } })))
-  await page.goto('/')
+  if (nativeProject) await page.addInitScript(() => {
+    Object.assign(window, { dinksterDesktop: { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: true }) } })
+  })
+  await page.goto(nativeProject ? '/?dinksterProject=default' : '/')
   const open = async () => {
     await page.getByTestId('topbar-search').click()
     await page.getByTestId('universal-search-input').fill('@ catalog-resample')
@@ -237,6 +248,28 @@ for (const timing of ['before-copy', 'during-copy'] as const) {
   })
 }
 
+test('installation review explains changed project needs without preparing or placing a node', async ({ page }, testInfo) => {
+  let changed = false
+  let preparations = 0
+  await page.route('**/api/projects/default', (route) => route.fulfill({ json: { project: {
+    id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film',
+    created: '2026-01-01T00:00:00Z', revision: 1, deleted: false, packs: { extra: [] }, accountProject: null,
+  } } }))
+  await page.route('**/api/projects/default/needs', (route) => route.fulfill(changed
+    ? { status: 404, json: { error: 'project-not-found' } }
+    : { json: { packs: [], extra: [], unknown: [], installed: [] } }))
+  await page.route('**/api/packs/install/prepare', (route) => { preparations++; return route.abort() })
+  const { prompt } = await openInstallPrompt(page, true)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]?.connection.status.get())).toBe('connected')
+  changed = true
+  await prompt.getByRole('button', { name: 'Review installation', exact: true }).click()
+  await expect(prompt.getByRole('status')).toHaveText('Project or installed packs changed. Review its needs again.')
+  await expect(prompt.getByRole('button', { name: 'Confirm installation', exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('graph-canvas')).not.toHaveAttribute('data-placement-ghost', 'visible')
+  expect(preparations).toBe(0)
+  await prompt.screenshot({ path: testInfo.outputPath('project-needs-changed.png') })
+})
+
 const reviewPlan = { confirmation: 'review-token', plan: { format: 'dinkster.plan/1' }, review: 'Install Image Tools 1.10.0', expiresInSeconds: 900 }
 
 for (const outcome of ['lost-response', 'malformed-success', 'cancel-waiting'] as const) {
@@ -305,7 +338,7 @@ test('hanging installation planning can be dismissed and expired review cannot b
   if (proof) await page.screenshot({ path: join(proof, 'expired-prompt.png') })
 })
 
-for (const outcome of ['ready', 'stalled', 'cancelled', 'status-lost'] as const) {
+for (const outcome of ['ready', 'stalled', 'expired', 'failed', 'host-cancelled', 'malformed', 'access-denied', 'unavailable', 'cancelled', 'status-lost'] as const) {
   test(`slow progressing preparation ends as ${outcome} without reconnect advice`, async ({ page }, testInfo) => {
     const { prompt } = await openInstallPrompt(page)
     await page.clock.install()
@@ -321,6 +354,13 @@ for (const outcome of ['ready', 'stalled', 'cancelled', 'status-lost'] as const)
       expect(route.request().postDataJSON()).toEqual({ preparation: 'slow-review' })
       if (!finish) return route.fulfill({ json: snapshot() })
       if (outcome === 'status-lost') return new Promise<void>(() => {})
+      if (outcome === 'access-denied') return route.fulfill({ status: 403, json: { error: 'access-denied' } })
+      if (outcome === 'unavailable') return route.fulfill({ status: 404, json: { error: 'not-found' } })
+      if (outcome === 'malformed') return route.fulfill({ json: { ...snapshot(), progress: null } })
+      if (outcome === 'host-cancelled') return route.fulfill({ json: { ...snapshot(), state: 'cancelled' } })
+      if (outcome === 'expired' || outcome === 'failed') return route.fulfill({ json: {
+        ...snapshot(), state: 'failed', error: outcome === 'expired' ? 'preparation-expired' : 'unknown-host-diagnostic',
+      } })
       return route.fulfill({ json: outcome === 'stalled' ? { ...snapshot(), state: 'failed', error: 'preparation-stalled' }
         : { ...snapshot(), state: 'ready', result: reviewPlan } })
     })
@@ -351,9 +391,18 @@ for (const outcome of ['ready', 'stalled', 'cancelled', 'status-lost'] as const)
       await page.clock.runFor(1000)
       if (outcome === 'ready') await expect(prompt.getByRole('button', { name: 'Confirm installation', exact: true })).toBeVisible()
       else if (outcome === 'stalled') await expect(prompt).toContainText('no progress for 120 seconds')
+      else if (outcome === 'expired') await expect(prompt).toContainText('Pack preparation exceeded 30 minutes. No installation was confirmed.')
+      else if (outcome === 'failed') await expect(prompt).toContainText('Pack preparation failed. No installation was confirmed. Request a new review after checking the host diagnostics.')
+      else if (outcome === 'host-cancelled') await expect(prompt).toContainText('Pack preparation was cancelled. No installation was confirmed.')
+      else if (outcome === 'malformed') {
+        await expect(prompt.getByRole('status')).toHaveText('The action could not be completed.')
+        await expect(prompt).not.toContainText('Malformed pack preparation')
+      }
+      else if (outcome === 'access-denied') await expect(prompt.getByRole('status')).toHaveText('You do not have access.')
+      else if (outcome === 'unavailable') await expect(prompt).toContainText('Pack installation is not available from this backend. No node has been placed.')
       else {
         await page.clock.runFor(30_000)
-        await expect(prompt).toContainText('preparation status is unavailable after 30 seconds')
+        await expect(prompt.getByRole('status')).toHaveText('The engine did not answer.')
       }
       await expect(prompt).not.toContainText('Retry to reconnect')
       await prompt.screenshot({ path: testInfo.outputPath(`preparation-${outcome}.png`) })

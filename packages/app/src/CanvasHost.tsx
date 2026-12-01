@@ -1482,7 +1482,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const showGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic?.code !== 'Frozen') {
-      props.app.showTransientStatus(diagnostic?.code.startsWith('solve.') && diagnostic.message
+      props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
@@ -1891,6 +1891,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setSecretFacts({})
       setSecretRevision((revision) => revision + 1)
     }))
+    onCleanup(backend.connection.secretRevision.subscribe(() => setSecretRevision((revision) => revision + 1)))
   })
   // An in-row editor that handed its row to a popover, which leaves the row drawn.
   const [rowHandedOff, setRowHandedOff] = createSolidSignal<WidgetEditorState | undefined>(undefined)
@@ -3580,6 +3581,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const scopes = source === undefined && menuNodeIds.length > 0
         ? props.app.previewSelectionExecutionScopes(tab, menuNodeIds)
         : undefined
+      const flattenRefusal = canFlattenSubgraph() ? flattenRefusalOfSelection(tab) : undefined
       const resolvedGroups = [
         ...additionalGroups.filter((group) => group.group === '40-repeat-choice'),
         // Keep the node's own buttons above its standard actions.
@@ -3612,15 +3614,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               action: { kind: 'host' as const, action: 'repeatSelection' },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
             }]),
-            // As on the toolbox, Flatten is offered only for one selected
-            // subgraph node, disabled when that node cannot be flattened.
+            // Repeating subgraphs keep the action pressable so its refusal is shown.
             ...(canFlattenSubgraph() ? [{
               id: 'core.subgraph.flatten',
               label: 'Flatten subgraph',
               icon: 'ungroup',
               ...(props.app.keybindings.combo('subgraph.flatten') ? { shortcut: props.app.keybindings.combo('subgraph.flatten')! } : {}),
               action: { kind: 'host' as const, action: 'flattenSubgraph' },
-              disabled: isReadOnlyTab(tab) || flattenRefusalOfSelection(tab) !== undefined,
+              disabled: isReadOnlyTab(tab) || (flattenRefusal !== undefined &&
+                flattenRefusal.code !== 'subgraph.flatten.repeatUnsupported'),
             }] : []),
             // Saving reads the document only, so a frozen run view may save too.
             ...(canFlattenSubgraph() ? [{
@@ -6419,7 +6421,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           id: 'core.flattenSubgraph',
           icon: 'ungroup',
           label: message('canvas.hover.toolbox.flatten'),
-          ...(flattenRefusal !== undefined ? { disabled: true, reason: flattenRefusal.message } : {}),
+          ...(flattenRefusal !== undefined ? {
+            disabled: flattenRefusal.code !== 'subgraph.flatten.repeatUnsupported',
+            reason: flattenRefusal.message,
+          } : {}),
         }))
       }
       rows.push([
@@ -8173,7 +8178,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       queuedAt: state?.queuedAt,
       sync: props.app.frozenSyncStatus(tab),
       boardRun: state?.artifact?.snapshot.ext?.['dinkster.boardCard'] !== undefined,
-      tooltip: message('frozen.runTooltip', { id: tab.execution.prompt.slice(0, 8),
+      tooltip: message('frozen.runTooltip', {
         state: state === undefined ? '' : executionStatusLabel(state.status).toLocaleLowerCase() }),
       live: props.app.liveTabFor(tab.store.doc.lineage),
       // The compile-time registry is gone (e.g. app restarted, backend

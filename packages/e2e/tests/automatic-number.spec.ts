@@ -32,7 +32,7 @@ test('automatic numbers keep their value and default dot at minimum width', asyn
     app.store.register({ connection: compiled.artifact.connection, prompt: 'automatic-number' }, compiled.artifact, Date.now())
   })
 
-  for (const [state, value] of [['default', 24], ['worked-out', 99]] as const) {
+  for (const [state, value] of [['default', 24], ['worked-out', 99], ['default', 1234567]] as const) {
     await page.evaluate(async ({ state, value }) => {
       const app = window.__dinksterTest!.app
       const ref = [...app.store.executions.get().values()].find((run) => run.ref.prompt === 'automatic-number')!.ref
@@ -56,6 +56,7 @@ test('automatic numbers keep their value and default dot at minimum width', asyn
         const renderer = bridge.renderer! as NonNullable<typeof bridge.renderer> & { invalidate(): void; renderNow(): void }
         const node = renderer.getScene().nodes.find((node) => node.id === 'source')!
         const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'fps')!
+        if (row.kind !== 'widget' || row.inset === undefined) throw new Error('Missing fps field')
         const texts: Array<{ text: string; left: number; right: number; clipLeft: number; clipRight: number }> = []
         const dots: number[] = []
         const restores = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
@@ -81,19 +82,28 @@ test('automatic numbers keep their value and default dot at minimum width', asyn
           return () => Object.assign(prototype, original)
         })
         try { renderer.invalidate(); renderer.renderNow() } finally { restores.forEach((restore) => restore()) }
-        return { texts, dots }
+        return { texts, dots, fieldLeft: node.x + row.inset, fieldRight: node.x + row.inset + (row.width ?? node.layout.width - row.inset * 2) }
       })
       const number = painted.texts.find((call) => call.text === `${value}.0`)
       expect(number).toBeDefined()
       const auto = painted.texts.find((call) => call.text === 'auto')!
       expect(auto).toBeDefined()
+      if (width === 140) {
+        const label = painted.texts.find((call) => call.text === 'fps')
+        if (value === 1234567) expect(label).toBeUndefined()
+        else {
+          expect(label).toBeDefined()
+          expect(label!.left - painted.fieldLeft).toBeCloseTo(6)
+        }
+        expect(painted.fieldRight - number!.right).toBeCloseTo(6)
+      }
       for (const text of [number!, auto]) {
         expect(text.left).toBeGreaterThanOrEqual(text.clipLeft)
         expect(text.right).toBeLessThanOrEqual(text.clipRight)
       }
       expect(painted.dots.length > 0).toBe(state === 'default')
       if (state === 'default') expect(painted.dots.every((x) => x < auto.left)).toBe(true)
-      await page.screenshot({ path: info.outputPath(`automatic-${state}-${width}.png`) })
+      await page.screenshot({ path: info.outputPath(`automatic-${state}-${value}-${width}.png`) })
     }
   }
 })
