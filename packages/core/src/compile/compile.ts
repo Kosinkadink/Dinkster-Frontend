@@ -2037,6 +2037,8 @@ function compileImpl(
     for (const [key, value] of Object.entries(fn.node.values)) {
       const input = fn.elab.inputsByValueKey.get(key)
       if (!input) {
+        // Lists determine the rounds while Repeat keeps the typed count for switching back.
+        if (fn.node.region?.kind === 'repeat' && key === '$times') continue
         // Dormant dynamic-scoped values (inactive combo branches, hidden
         // dependents, removed members) are preserved-by-design state, not
         // junk - never warn, never compile.

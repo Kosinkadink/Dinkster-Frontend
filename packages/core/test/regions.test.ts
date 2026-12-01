@@ -1447,6 +1447,10 @@ describe('region commands and atomic composition', () => {
     expect(store.doc.graphs.root!.nodes.n0!.values.$times).toBe(7)
     expect(store.doc.graphs.root!.links).toEqual({})
     expect(boundaryItems(store.doc.graphs.root!.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n0', port: 'other' })
+    const listRun = compile({ document: store.doc, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(listRun.ok, JSON.stringify(!listRun.ok && listRun.diagnostics)).toBe(true)
+    if (listRun.ok) expect(listRun.artifact.diagnostics.map((diagnostic) => diagnostic.code)).not.toContain('compile.value.unknownInput')
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(doc)
     expect(store.redo()).toBe(true)
