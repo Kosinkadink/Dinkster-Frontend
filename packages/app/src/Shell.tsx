@@ -248,9 +248,10 @@ export function Shell(props: {
     }
   }
 
-  const openInstallationEngine = async (installation: ProjectInstallation): Promise<void> => {
+  const openInstallationEngine = async (installation: ProjectInstallation, run: number): Promise<void> => {
     if (sameInstallation(openInstallation, installation)) return
-    const answer = await recovery.read(() => postJson('/supervisor/engine', installation))
+    const answer = await recovery.read(async () => run === attempt ? postJson('/supervisor/engine', installation) : undefined)
+    if (run !== attempt || answer === undefined) return
     if (answer.error !== undefined) throw new RequestFailure('POST', '/supervisor/engine', 200, answer.message ?? answer.error)
     openInstallation = installation
   }
@@ -267,7 +268,7 @@ export function Shell(props: {
     push({ kind: 'projects', newProject: false })
     if (!pageShown() || !pageOpaque()) await fadePage(true)
     try {
-      await openInstallationEngine(installation)
+      await openInstallationEngine(installation, run)
       let status: HomeStatus | undefined
       while (run === attempt) {
         status = await recovery.read(async () => {
@@ -307,7 +308,7 @@ export function Shell(props: {
         initialProjectName = (await recovery.read(() => connection.getProject(projectId))).name
         if (run !== attempt) return
       }
-      if (installation !== undefined) await openInstallationEngine(installation)
+      if (installation !== undefined) await openInstallationEngine(installation, run)
     } catch (error) {
       if (run === attempt && installation !== undefined) setOpening(failedOpening({ projectId, line }, installation, error))
       return
