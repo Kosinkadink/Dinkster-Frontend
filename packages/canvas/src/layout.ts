@@ -183,8 +183,11 @@ export interface MemberGrip {
   readonly member: string
   /** Node-local x of the grip's center. */
   readonly gripX: number
-  /** The group's only member: the grip is dimmed and does nothing. */
+  /** This member cannot be moved: the grip is dimmed and does nothing. */
   readonly alone?: true
+  readonly owner?: DynamicEditOwner
+  readonly ownerMember?: string
+  readonly ownerOffset?: number
 }
 
 /** Direct removal of a stored member; absent on offered and count-driven members. */
@@ -193,7 +196,7 @@ export interface MemberRemoval {
   readonly member: string
 }
 
-export type LayoutRow =
+export type LayoutRow = (
   | {
       readonly kind: 'ports'
       readonly y: number
@@ -253,6 +256,8 @@ export type LayoutRow =
       readonly unsent?: true
       /** Limits direct user value edits, not wires or action writes. */
       readonly readOnly?: true
+      /** The entered subgraph shows a value owned by its boundary construct. */
+      readonly boundaryOwned?: true
       readonly disabled?: true
       readonly inert?: true
       readonly disabledReason?: string
@@ -434,6 +439,7 @@ export type LayoutRow =
       readonly sectionId: string
       readonly box: 'section' | 'group'
       readonly label: string
+      readonly subgraphMark?: { readonly item: string; readonly label: string }
       /** Effective state: view override if present, else collapsedByDefault. */
       readonly collapsed: boolean
       /** An open box that shows no name: the row is the tab strip above its rows. */
@@ -477,6 +483,20 @@ export type LayoutRow =
       /** The member can be moved: its grip in the header. */
       readonly reorder?: MemberGrip
     }
+  ) & { readonly editOwner?: DynamicEditOwner }
+
+/** The group mark occupies the space before its count, without shifting the name or count. */
+export function sectionSubgraphMarkRect(row: Extract<LayoutRow, { kind: 'section' }>, width: number, tokens: DesignTokens, measure: (text: string) => number): {
+  readonly x: number; readonly y: number; readonly size: number
+} {
+  const box = canvasPaintTokens.node.box
+  const mark = canvasPaintTokens.widget.subgraphMark
+  const count = row.maxCount === undefined ? String(row.count) : translate('canvas.box.countOfMax', { count: row.count, max: row.maxCount })
+  const countWidth = row.collapsed || row.box === 'group' ? measure(count) + box.dotGap : 0
+  const changedWidth = row.collapsed && row.hiddenModified !== undefined ? box.dotRadius * 2 + box.dotGap : 0
+  return { x: width - row.inset - box.textInset - countWidth - changedWidth - mark.size,
+    y: row.top + (tokens.rowHeight - tokens.rowGeometry.fieldInsetY * 2 - mark.size) / 2, size: mark.size }
+}
 
 /** The input a curve's widget names as its histogram, drawn as a pin and no row of its own. */
 export interface CurveHistogramPin extends DynamicAnnotations {
@@ -1435,7 +1455,7 @@ export function layoutNode(
       ...(item.origin.kind === 'member' || (item.ancestry?.length ?? 0) > 0 ? { familyMember: true } : {}),
       ...(frames !== undefined ? { materialize: frames } : {}),
       ...(dynamicSlot !== undefined ? { dynamicSlot } : {}),
-      ...(selectorDisplay?.[item.address.port] === 'inactive' || item.kept !== undefined ? { inactive: true } : {}),
+      ...(selectorDisplay?.[item.address.port] === 'inactive' || item.spec.unavailable !== undefined || item.kept !== undefined ? { inactive: true } : {}),
       ...(item.kept !== undefined ? { kept: item.kept } : {}),
       ...(item.kind === 'input' && item.spec.acceptsList ? { acceptsList: true } : {}),
     }
@@ -2546,7 +2566,9 @@ export function insetRowStack(
 ): { readonly top: number; readonly bottom: number } {
   const insets = rowStackInsets(rows[0]?.kind, rows.at(-1)?.kind, tokens)
   if (insets.top !== 0) {
-    rows.splice(0, rows.length, ...rows.map((row) => ({ ...row, y: row.y + insets.top })))
+    rows.splice(0, rows.length, ...rows.map((row) => ({ ...row, y: row.y + insets.top,
+      ...('top' in row ? { top: row.top + insets.top } : {}),
+    })))
     pins.splice(0, pins.length, ...pins.map((pin) => ({ ...pin, y: pin.y + insets.top })))
   }
   return insets
@@ -2585,6 +2607,8 @@ export interface BoundarySlotInfo {
   readonly fields?: readonly Omit<Extract<LayoutRow, { kind: 'widget' }>, 'kind' | 'y' | 'height' | 'inset' | 'width'>[]
   /** Inputs panel only: the space of each unfolded editor among the fields, by its row's value key. */
   readonly editorSpaces?: Readonly<Record<string, Omit<Extract<LayoutRow, { kind: 'editorSpace' }>, 'kind' | 'y' | 'inset' | 'width' | 'rowAbove'>>>
+  /** The ordinary node layout of a whole exposed construct, without its node header. */
+  readonly tree?: NodeLayout
   /** Inputs panel only: host-owned status heights under its fields, by value key. */
   readonly fieldStatus?: Readonly<Record<string, number>>
   /** Fields drawn without their wire: no pin. */
@@ -2624,9 +2648,23 @@ export function layoutBoundaryNode(
   const title = side === 'inputs' ? 'Inputs' : 'Outputs'
   const rows: LayoutRow[] = []
   const pins: PinLayout[] = []
+  const boxes: LayoutBox[] = []
+  const trees: { first: number; last: number; width: number }[] = []
   let y = tokens.headerHeight
   for (const slot of slots) {
     const type: TypeExpr = slot.type ?? { kind: 'wildcard' }
+    if (slot.tree !== undefined && direction === 'out') {
+      const tree = slot.tree
+      const first = rows.length
+      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type })
+      rows.push(...tree.rows.map((row): LayoutRow => ({ ...row, y: row.y + y,
+        ...('top' in row ? { top: row.top + y } : {}),
+      })))
+      trees.push({ first, last: rows.length, width: tree.width })
+      boxes.push(...(tree.boxes ?? []).map((box) => ({ ...box, y: box.y + y, first: box.first + first, last: box.last + first })))
+      y += tree.height
+      continue
+    }
     if (slot.fields !== undefined && slot.fields.length > 0 && direction === 'out') {
       if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type, ...(slot.acceptsList ? { acceptsList: true } : {}) })
       for (const [index, field] of slot.fields.entries()) {
@@ -2708,18 +2746,41 @@ export function layoutBoundaryNode(
     width = Math.max(width, measure(slot.label, 'label') + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2)
   }
   width = Math.min(width, tokens.nodeMaxAutoWidth)
+  // Shared-line cells already have their ordinary node widths. Keep that
+  // floor so the panel's hit bounds contain every copied field.
+  const minWidth = Math.max(tokens.nodeMinWidth, ...slots.map((slot) => slot.tree?.width ?? 0))
+  width = Math.max(width, minWidth)
 
+  // As on an ordinary node, the first cell takes extra room and any
+  // remaining cells keep their widths against the right edge.
+  for (const tree of trees) {
+    const extra = width - tree.width
+    const cells = rows.slice(tree.first, tree.last).filter((row) =>
+      row.kind === 'widget' || row.kind === 'note' || row.kind === 'button')
+    for (let index = tree.first; index < tree.last; index++) {
+      const row = rows[index]!
+      if (!('width' in row) || row.width === undefined) continue
+      const above = row.kind === 'editorSpace'
+        ? cells.find((cell) => cell.kind === 'widget' && cell.valueKey === row.valueKey) : row
+      if (above === undefined) continue
+      const trailing = cells.some((cell) => cell.y === above.y && cell.inset < above.inset)
+      rows[index] = { ...row, inset: row.inset + (trailing ? extra : 0), width: row.width + (trailing ? 0 : extra) }
+    }
+  }
   const stackInsets = insetRowStack(rows, pins, tokens)
   const height = y + stackInsets.top + stackInsets.bottom
   return {
     width,
     height,
-    minWidth: tokens.nodeMinWidth,
+    minWidth,
     minHeight: height,
     headerHeight: tokens.headerHeight,
     title,
     ...(subtitle !== undefined ? { subtitle } : {}),
     rows,
     pins,
+    ...(boxes.length > 0 ? { boxes: boxes.map((box) => ({ ...box, y: box.y + stackInsets.top,
+      width: width - box.x * 2,
+    })) } : {}),
   }
 }

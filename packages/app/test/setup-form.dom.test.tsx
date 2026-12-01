@@ -372,7 +372,7 @@ it.each([
   { reason: 'driver-too-old', driver: null, minimum: '26.40.40196', warning: 'Needs Intel driver 26.40.40196 or newer.' },
   { reason: 'driver-too-old', driver: '1.18.40195', minimum: undefined, warning: 'Needs a newer Intel driver.' },
   { reason: 'driver-too-old', driver: null, minimum: undefined, warning: 'Needs a newer Intel driver.' },
-  { reason: 'detection-tool-failed', driver: null, minimum: '26.40.40196', warning: 'Intel Arc B570: libze_intel_gpu failed, so its driver cannot be checked.' },
+  { reason: 'detection-tool-failed', driver: null, minimum: '26.40.40196', warning: 'Intel Arc B570: its driver could not be checked.' },
 ] as const)('shows the Intel driver requirement for $reason with installed version $driver and minimum $minimum', async ({ reason, driver, minimum, warning }) => {
   vi.useFakeTimers()
   let otherGraphicsSelected = false
@@ -406,6 +406,7 @@ it.each(['projects', 'editor'] as const)('requires an explicit CPU choice for re
     { id: '0', name: 'Intel Arc A770', vendor: 'intel', reason: 'detection-tool-missing', tool: 'xpu-smi' },
     { id: '0', name: null, vendor: 'amd', reason: 'detection-tool-failed', tool: 'amd-smi' },
     { id: '3', name: 'NVIDIA Quadro P600', vendor: 'nvidia', reason: 'driver-too-old', minimumDriver: '580', driver: null },
+    { id: '4', name: 'NVIDIA RTX 5070', vendor: 'nvidia', reason: 'detection-tool-missing', tool: 'nvidia-smi' },
   ]
   const cpu = { variant: 'linux-cpu', vendor: null, gpus: [], label: 'CPU only', reason: 'Does not use the graphics card and is much slower.' }
   const repairable: SetupPlan = { ...plan, variant: null, graphicsVendor: null, buildLabel: null, gpus: [], choices: [cpu],
@@ -439,9 +440,10 @@ it.each(['projects', 'editor'] as const)('requires an explicit CPU choice for re
   expect(notice.textContent).toBe([
     'Update or repair the graphics driver, then check again. Or use CPU only, which is much slower.',
     '2 x NVIDIA Quadro P400: needs NVIDIA driver 580 or newer, has 535.12.',
-    'Intel Arc A770: xpu-smi is missing, so its driver cannot be checked.',
-    'AMD graphics card: amd-smi failed, so its driver cannot be checked.',
+    'Intel Arc A770: its driver could not be checked.',
+    'AMD graphics card: its driver could not be checked.',
     'NVIDIA Quadro P600: needs NVIDIA driver 580 or newer.',
+    'NVIDIA RTX 5070: needs the NVIDIA driver.',
   ].join(''))
   expect(document.querySelectorAll('[role="note"]')).toHaveLength(1)
   expect(notice.previousElementSibling).toBe(document.querySelector('.setup-facts'))

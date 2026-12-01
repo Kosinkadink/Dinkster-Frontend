@@ -11,6 +11,7 @@ import { pageLoadFailure } from './request-failure.js'
 export function UploadDestination(props: {
   readonly connection: Pick<DinksterConnection, 'fetchMountSettings' | 'fetchMountLocations' | 'onMountsChanged'>
   readonly machine: string
+  readonly multipleMachines?: boolean
   readonly value: UploadDestinationChoice
   readonly disabled?: boolean
   readonly onChange: (value: UploadDestinationChoice) => void
@@ -59,7 +60,7 @@ export function UploadDestination(props: {
     <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
       action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={props.disabled} onClick={() => void load()} /> : undefined} />}</Show>
     <ProductField controlId={`${id}-mount`} label={message('uploadDestination.folder')} layout="stack"
-      description={message('uploadDestination.machine', { machine: props.machine })}>
+      description={props.multipleMachines ? message('uploadDestination.machine', { machine: props.machine }) : undefined}>
       <ProductSelect id={`${id}-mount`} testId="upload-destination-mount" selectedId={props.value.mount ?? ''}
         ariaLabel={message('uploadDestination.folder')} disabled={props.disabled === true}
         options={[
@@ -78,7 +79,6 @@ export function UploadDestination(props: {
         disabled={props.disabled === true} ariaLabel={message('uploadDestination.remember')}
         onChange={(remember) => props.onChange({ ...props.value, remember })} />
     </ProductField>
-    <Show when={selected()}>{(mount) => <ProductNotice tone="info">{message('uploadDestination.selected', { path: mount().path, folder: props.value.folder ?? '' })}</ProductNotice>}</Show>
     <Show when={locations() && !props.value.mount && !selected()}><ProductNotice tone="warning">{message('uploadDestination.defaultUnavailable')}</ProductNotice></Show>
     <Show when={settings()?.restartRequired}><ProductNotice tone="warning">{message('uploadDestination.restart')}</ProductNotice></Show>
     <Show when={unavailable()}><ProductNotice tone="error">{message('uploadDestination.missing', { mount: props.value.mount! })}</ProductNotice></Show>

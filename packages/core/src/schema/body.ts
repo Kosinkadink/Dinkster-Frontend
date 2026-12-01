@@ -4,6 +4,7 @@
  * what a formula may name in a scope, how a shared row is placed under an
  * option, and the checks a declaration passes when it loads.
  */
+import { decodeStep } from '../actions/steps.js'
 import { Formula, FormulaRefused, FormulaTable, type FormulaNameKind, type FormulaScalar, type FormulaScope, type FormulaTableValue } from '../mirror/formula.js'
 import {
   isFormulaSpec,
@@ -16,6 +17,7 @@ import {
   type NodeSchema,
   type OptionRow,
   type StateSpec,
+  type StepSpec,
   type TypeChoiceSpec,
   type TypeExpr,
   type UseSpec,
@@ -327,7 +329,9 @@ export interface ScopeNames {
   readonly counted: Set<string>
 }
 
-export function scopeNamesOf(rows: readonly OptionRow[]): ScopeNames {
+export function scopeNamesOf(rows: readonly OptionRow[], cache?: WeakMap<readonly OptionRow[], ScopeNames>): ScopeNames {
+  const cached = cache?.get(rows)
+  if (cached !== undefined) return cached
   const found: ScopeNames = { names: new Map(), inputs: new Set(), assets: new Set(), counted: new Set() }
   const add = (name: string, kind: FormulaNameKind, input: boolean, asset = false): void => {
     if (!found.names.has(name)) found.names.set(name, kind)
@@ -352,11 +356,11 @@ export function scopeNamesOf(rows: readonly OptionRow[]): ScopeNames {
         break
       case 'choice':
         add(row.id, 'choice', false)
-        nested(row.id, scopeNamesOf(choiceScopeRows(row)), false)
+        nested(row.id, scopeNamesOf(choiceScopeRows(row), cache), false)
         break
       case 'group':
         add(row.id, 'group', false)
-        if (row.member !== undefined) nested(row.id, scopeNamesOf(row.member), true)
+        if (row.member !== undefined) nested(row.id, scopeNamesOf(row.member, cache), true)
         if (typeof row.grows === 'object' && 'count' in row.grows) {
           for (const name of found.names.keys()) if (name.startsWith(`${row.id}.`)) found.counted.add(name)
           found.counted.add(row.id)
@@ -364,13 +368,14 @@ export function scopeNamesOf(rows: readonly OptionRow[]): ScopeNames {
         break
       case 'typeChoice':
         add(row.id, 'opaque', true)
-        nested(row.id, scopeNamesOf(row.rows), false)
+        nested(row.id, scopeNamesOf(row.rows, cache), false)
         break
       case 'described':
         add(row.id, 'opaque', false)
         break
     }
   }
+  cache?.set(rows, found)
   return found
 }
 
@@ -378,10 +383,10 @@ export function scopeNamesOf(rows: readonly OptionRow[]): ScopeNames {
  * What a formula sees from inside nested scopes: each enclosing scope's own
  * rows, the innermost winning when two scopes use one name.
  */
-export function framesNamesOf(frames: readonly (readonly OptionRow[])[]): ScopeNames {
+export function framesNamesOf(frames: readonly (readonly OptionRow[])[], cache?: WeakMap<readonly OptionRow[], ScopeNames>): ScopeNames {
   const merged: ScopeNames = { names: new Map(), inputs: new Set(), assets: new Set(), counted: new Set() }
   for (const rows of frames) {
-    const inner = scopeNamesOf(rows)
+    const inner = scopeNamesOf(rows, cache)
     for (const [name, kind] of inner.names) {
       merged.names.set(name, kind)
       if (inner.counted.has(name)) merged.counted.add(name)
@@ -696,14 +701,13 @@ function checkFormulaProperties(
       const declared = new Map(locals)
       for (const entry of item) {
         walk(entry, false, declared, context)
-        if (typeof entry !== 'object' || entry === null) continue
-        if (entry.step === 'pick' && typeof entry.name === 'string') declared.set(entry.name, 'choice')
-        if (entry.step !== 'ask' || !Array.isArray(entry.rows)) continue
-        for (const row of entry.rows) {
-          if (typeof row?.id !== 'string') continue
-          const kind = row.widget?.type === 'MULTI_COMBO' ? 'text[]'
-            : row.type?.kind === 'concrete' ? VALUE_KINDS[row.type.types?.[0]] ?? 'opaque' : 'opaque'
-          declared.set(row.id, kind)
+        if (context !== 'step' || typeof entry !== 'object' || entry === null || (entry.step !== 'ask' && entry.step !== 'pick')) continue
+        const step = decodeStep(entry as StepSpec)
+        const added = step.step === 'pick' ? [[step.name, 'choice'] as const]
+          : step.step === 'ask' ? step.rows.map((row) => [row.id, rowKind(row)] as const) : []
+        for (const [name, kind] of added) {
+          if (declared.has(name) || names.names.has(name)) throw new Error(`step ${step.step}: '${name}' is also the id of a field`)
+          declared.set(name, kind)
         }
       }
       return

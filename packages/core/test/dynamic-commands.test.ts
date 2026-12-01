@@ -987,7 +987,7 @@ describe('materializeFramesOf', () => {
 })
 
 describe('a count that shrinks', () => {
-  it('keeps wired later outputs, nets and forwards in the same undo step', () => {
+  it('removes later wires, nets and forwards in the same undo step without restoring them on growth', () => {
     const field = (id: string): InputSpec => ({
       ...socketInput(id, 'INT'), widget: { widgetType: 'INT', options: {}, default: 1 },
     })
@@ -1015,9 +1015,14 @@ describe('a count that shrinks', () => {
     const store = new DocumentStore(initial, coreCommandRegistry(), 200, undefined,
       () => ({ kind: 'initial', schemaResolverFor: () => (type) => type === 'Batch' ? schema : undefined }))
     expect(store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'count', value: 1 } }).ok).toBe(true)
-    expect(store.doc.graphs['g0']!.links).toEqual(initial.graphs['g0']!.links)
-    expect(store.doc.graphs['g0']!.nets).toEqual(initial.graphs['g0']!.nets)
-    expect(store.doc.graphs['g0']!.boundary).toEqual(initial.graphs['g0']!.boundary)
+    expect(store.doc.graphs['g0']!.links).toEqual({ kept: initial.graphs['g0']!.links.kept })
+    expect(store.doc.graphs['g0']!.nets).toEqual({})
+    expect(store.doc.graphs['g0']!.boundary).toEqual(boundaryOf([], [
+      { id: 'first', binds: { kind: 'widgetTap', node: asNodeId('n1'), tap: asPortId('items.item0.amount') } },
+    ]))
+    expect(store.dispatch({ command: 'node.setValues', params: { graphId: 'g0', nodeId: 'n1', values: { count: 4 } } }).ok).toBe(true)
+    expect(Object.keys(store.doc.graphs['g0']!.links)).toEqual(['kept'])
+    expect(store.undo()).toBe(true)
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(initial)
     // A count that grows removes nothing.

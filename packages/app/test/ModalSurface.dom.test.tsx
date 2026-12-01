@@ -183,6 +183,7 @@ describe('ModalSurface', () => {
       Object.assign(connection, assetLocationMethods)
       const dispatchTo = vi.fn()
       const app = { backendForTab: () => ({ protocol: 'dinkster', connection }), registryForTab: () => undefined,
+        backends: createCoreSignal([{ protocol: 'dinkster', connection }]),
         workflowAssetReader: () => ({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
         dispatchEditTo: dispatchTo } as unknown as AppState
       const root = document.createElement('div'); document.body.append(root)
@@ -445,14 +446,14 @@ describe('ASSET widget modal integration', () => {
     const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
       viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
     try {
-      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Could not load folders'))
-      expect(mounted.root.textContent).not.toContain('No browsable')
+      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Could not load files'))
+      expect(mounted.root.textContent).not.toContain('No folders to browse')
       expect(mounted.root.textContent).not.toContain('No files found')
       const retry = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!
       expect(retry).toBeDefined()
       retry.click()
       await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
-      expect(mounted.root.textContent).not.toContain('Could not load folders')
+      expect(mounted.root.textContent).not.toContain('Could not load files')
       expect(mounted.root.textContent).toContain('shared.safetensors')
       expect(mounted.dispatchTo).not.toHaveBeenCalled()
     } finally { dispose() }
@@ -1014,12 +1015,12 @@ describe('ASSET widget modal integration', () => {
     const mounted = catalogAssetEditor('model/checkpoint')
     const readEntries = mounted.connection.listMountEntries.getMockImplementation()!
     mounted.connection.listMountEntries.mockRejectedValue(new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable'))
-    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models Try again'))
+    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load files Try again'))
     expect(mounted.root.textContent).not.toContain('The engine reported an error')
 
     const refresh = mounted.root.querySelector<HTMLButtonElement>('[data-testid="logical-model-refresh"]')!
     expect(refresh.disabled).toBe(false)
-    expect(mounted.root.textContent).not.toContain('No models yet')
+    expect(mounted.root.textContent).not.toContain('No model folders')
     const search = mounted.root.querySelector<HTMLInputElement>('input[type="search"]')!
     search.value = 'missing'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
     expect(mounted.root.textContent).not.toContain('No matching models')
@@ -1038,7 +1039,7 @@ describe('ASSET widget modal integration', () => {
     expect(mounted.root.querySelector('[role="alert"]')).toBeNull()
     mounted.connection.listMountEntries.mockResolvedValue({ entries: [] })
     refresh.click()
-    await vi.waitFor(() => expect(mounted.root.textContent).toContain('No models yet'))
+    await vi.waitFor(() => expect(mounted.root.textContent).toContain('No model folders'))
     mounted.unmount()
   })
 

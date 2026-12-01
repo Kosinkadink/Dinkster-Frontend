@@ -1,4 +1,5 @@
-import { For, Match, Switch, type JSX } from 'solid-js'
+import { For, Match, Switch, createSignal, type JSX } from 'solid-js'
+import { VideoPreview } from '../VideoPreview.js'
 import type { MarkdownBlock, MarkdownInline } from './markdownParser.js'
 
 export interface MarkdownAssets {
@@ -56,13 +57,14 @@ const Block = (props: { readonly value: MarkdownBlock; readonly assets: Markdown
     )}</Match>
     <Match when={props.value.kind === 'table' ? props.value : undefined}>{(value) => <table><thead><tr><For each={value().head}>{(cell) => <th><Inlines values={cell} assets={props.assets} /></th>}</For></tr></thead><tbody><For each={value().rows}>{(row) => <tr><For each={row}>{(cell) => <td><Inlines values={cell} assets={props.assets} /></td>}</For></tr>}</For></tbody></table>}</Match>
     <Match when={props.value.kind === 'media' ? props.value : undefined}>{(value) => {
+      const [preferences, setPreferences] = createSignal({ autoplay: false, muted: false, loop: false })
       const asset = () => props.assets[value().asset]
       const video = () => asset()?.mediaType.startsWith('video/') === true ? asset() : undefined
       const poster = () => {
         const resolved = value().poster === undefined ? undefined : props.assets[value().poster!]
         return resolved?.mediaType.startsWith('image/') === true ? resolved.url : undefined
       }
-      return <Switch fallback={<p>{value().caption ?? value().asset}</p>}><Match when={video()}>{(resolved) => <figure><div class="dinkster-markdown-video"><video controls preload="metadata" src={resolved().url} poster={poster()} /></div><Switch><Match when={value().caption}>{(caption) => <figcaption>{caption()}</figcaption>}</Match></Switch></figure>}</Match></Switch>
+      return <Switch fallback={<p>{value().caption ?? value().asset}</p>}><Match when={video()}>{(resolved) => <figure><div class="dinkster-markdown-video"><VideoPreview media={{ kind: 'video', src: resolved().url, mime: resolved().mediaType }} poster={poster()} preferences={preferences()} onPreferences={setPreferences} /></div><Switch><Match when={value().caption}>{(caption) => <figcaption>{caption()}</figcaption>}</Match></Switch></figure>}</Match></Switch>
     }}</Match>
   </Switch>
 )
