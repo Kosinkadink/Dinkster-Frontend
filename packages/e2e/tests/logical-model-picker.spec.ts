@@ -177,6 +177,6 @@ test('groups model versions and stages exact assets before applying', async ({ p
   await selectProductOption(page, mediaEditor.getByTestId('asset-source-select'), 'mount:left')
   await expect(mediaEditor.getByTestId('collection-items')).toHaveAttribute('data-mode', 'grid')
   await expect(mediaEditor.getByTestId('asset-upload-trigger')).toBeEnabled()
-  await expect(mediaEditor.getByText('up to 256 MiB', { exact: true })).toBeVisible()
+  await expect(mediaEditor.getByText('up to 256 MB', { exact: true })).toBeVisible()
   await expect(mediaEditor.getByRole('option', { name: /photo\.png/ })).toBeVisible()
 })
