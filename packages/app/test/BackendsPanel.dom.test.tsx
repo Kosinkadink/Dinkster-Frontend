@@ -370,7 +370,7 @@ describe('BackendsPanel', () => {
     const enter = (value: string) => { input.value = value; input.dispatchEvent(new InputEvent('input', { bubbles: true })) }
     enter('/')
     input.closest('form')!.requestSubmit()
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('already connected')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This is the same backend as Local.')
     expect(discover).not.toHaveBeenCalled()
     enter('http://new.test:9000')
     input.closest('form')!.requestSubmit()
@@ -391,7 +391,7 @@ describe('BackendsPanel', () => {
     next.value = 'http://new.test:9000/'
     next.dispatchEvent(new InputEvent('input', { bubbles: true }))
     next.closest('form')!.requestSubmit()
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain('already connected')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('This is the same backend as New.')
     expect(discover).toHaveBeenCalledTimes(2)
   })
 })

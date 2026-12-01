@@ -5194,6 +5194,7 @@ export class AppState {
           // Connection transitions retire server-lifetime state before any
           // synchronous observer can act on the new status.
           onStatusChange?.(s)
+          if (s === 'connected') this.clearBackendConnectionProblems(baseUrl)
           this.backendsTick.update((v) => v + 1)
           this.log(s === 'disconnected' ? 'warn' : 'info', label, s)
           reconcileConnected()
@@ -5590,6 +5591,16 @@ export class AppState {
     return entry
   }
 
+  private readonly backendConnectionProblemOwners = new Map<string, symbol>()
+
+  clearBackendConnectionProblems(baseUrl: string): void {
+    const url = canonicalBackendUrl(baseUrl)
+    const owner = this.backendConnectionProblemOwners.get(url)
+    if (owner === undefined) return
+    this.clearProblems(owner)
+    this.backendConnectionProblemOwners.delete(url)
+  }
+
   /**
    * URL-only add: identify a native engine or supervisor before adding it.
    * Nothing is added when the URL is unreachable or unrecognized; each
@@ -5605,11 +5616,17 @@ export class AppState {
       /** Connect + fetch schemas after add (default true); unit tests pass false. */
       readonly start?: boolean
       readonly onFailure?: (diagnostic: Diagnostic) => void
+      readonly problemOwner?: ProblemOwner
     },
   ): Promise<Backend | undefined> {
     const trimmed = canonicalBackendUrl(baseUrl)
     const reject = (diagnostic: Diagnostic): undefined => {
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
+      let owner = options?.problemOwner ?? this.backendConnectionProblemOwners.get(trimmed)
+      if (owner === undefined) {
+        owner = Symbol(`backend-connection:${trimmed}`)
+        this.backendConnectionProblemOwners.set(trimmed, owner)
+      }
+      this.replaceProblems(owner, [diagnostic])
       options?.onFailure?.(diagnostic)
       return undefined
     }
@@ -5622,9 +5639,12 @@ export class AppState {
       return reject(diag('error', 'schema', 'backend.discovery-failed', failureMessage(e, 'The backend could not be found.')))
     }
     if (found.kind === 'dinkster') {
-      if (this.backends.get().some((backend) => canonicalBackendUrl(backend.baseUrl) === trimmed)) {
-        return reject(diag('error', 'schema', 'backend.duplicate', `backend '${trimmed}' is already connected`))
+      const duplicate = this.backends.get().find((backend) => canonicalBackendUrl(backend.baseUrl) === trimmed)
+      if (duplicate) {
+        return reject(diag('error', 'schema', 'backend.duplicate', `backend '${trimmed}' is already in the list`, { data: { name: duplicate.label } }))
       }
+      this.clearBackendConnectionProblems(trimmed)
+      if (options?.problemOwner !== undefined) this.clearProblems(options.problemOwner)
       return this.addBackend(
         trimmed,
         options?.label,
@@ -5687,6 +5707,7 @@ export class AppState {
     const list = this.backends.get()
     const entry = list.find((b) => b.id === id)
     if (!entry || entry === list[0]) return // default is not removable
+    this.clearBackendConnectionProblems(entry.baseUrl)
     this.releaseModelDownloads(entry)
     this.supervisorPolls.get(id)?.()
     entry.connection.disconnect()
@@ -6215,9 +6236,9 @@ export class AppState {
       for (const [id, link] of Object.entries(topology.links)) for (const side of ['from', 'to'] as const) {
         const previous = current.links[id]?.[side]
         if (previous === undefined || !jsonSameValue(previous as unknown as Json, link[side] as unknown as Json)) continue
-        const oldEnd = resolveOccurrenceLinkEndpoint(tab.store.doc, current.owner, previous, side).endpoint
+        const oldEnd = resolveOccurrenceLinkEndpoint(tab.store.doc, rawResolve, current.owner, previous, side).endpoint
         if (oldEnd === undefined) continue
-        const end = resolveOccurrenceLinkEndpoint(restored, topology.owner, link[side], side).endpoint
+        const end = resolveOccurrenceLinkEndpoint(restored, rawResolve, topology.owner, link[side], side).endpoint
         // A surviving authored route must still reach the same address.
         if (end === undefined || end.graphId !== oldEnd.graphId ||
           JSON.stringify(end.instancePath) !== JSON.stringify(oldEnd.instancePath) ||
@@ -6239,7 +6260,7 @@ export class AppState {
           const before = notice.records.find((record) => record.forward.some((op) =>
             op.path[0] === 'graphs' && op.path[1] === graph.id && op.path[2] === 'nodes' && op.path[3] === node.id))?.before
           const original = before && Object.values(before.occurrenceTopologies?.[key]?.links ?? {}).some((candidate) => {
-            const originalEnd = resolveOccurrenceLinkEndpoint(before, topology.owner, candidate[side], side).endpoint
+            const originalEnd = resolveOccurrenceLinkEndpoint(before, rawResolve, topology.owner, candidate[side], side).endpoint
             return originalEnd !== undefined && originalEnd.graphId === end.graphId &&
               JSON.stringify(originalEnd.instancePath) === JSON.stringify(end.instancePath) &&
               jsonSameValue(originalEnd.endpoint as unknown as Json, end.endpoint as unknown as Json)
