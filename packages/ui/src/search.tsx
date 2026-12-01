@@ -17,6 +17,7 @@ import { parseAssetTypeId, parseListTypeId, parseStreamTypeId } from '@dinkster/
 import { ProductIcon, ProductSwitch } from './controls.js'
 import { ProductShortcut } from './shortcut.js'
 import { ProductContextMenu, type ProductMenuItem } from './menu.js'
+import { scrollTabRow } from './tab-scroll.js'
 
 /** A kind of result, shown as a named tab; Tab steps through them. */
 export interface ProductSearchKind {
@@ -586,7 +587,7 @@ export function ProductSearch(props: {
         <Show when={props.resultsVisible !== false}>
         <Show when={(props.kinds?.length ?? 0) > 0 || props.filters !== undefined}>
           <div class="dinkster-search-kinds">
-            <div role="tablist" aria-label={props.label} class="dinkster-search-tabs">
+            <div role="tablist" aria-label={props.label} class="dinkster-search-tabs" on:wheel={scrollTabRow}>
               <For each={props.kinds ?? []}>
                 {(kind) => (
                   <button
