@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
-import { Database, FolderOpen, Plug, Server, SlidersHorizontal, Trash2, X } from 'lucide-solid'
+import { Database, FolderOpen, Plug, Server, Settings, Trash2, X } from 'lucide-solid'
 import type { Diagnostic } from '@dinkster/core'
 import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
@@ -198,7 +198,7 @@ function BackendRow(props: {
               <div class="backend-row-destinations">
                 <Show when={props.onOpenStorage}><ProductTextButton icon={FolderOpen} onClick={() => props.onOpenStorage?.(backend)} label={message('storagePanel.title')} /></Show>
                 <Show when={props.onOpenResources}><ProductTextButton icon={Database} onClick={() => props.onOpenResources?.(backend)} label={message('backendsPanel.resources')} /></Show>
-                <Show when={props.onOpenSettings}><ProductTextButton icon={SlidersHorizontal} onClick={() => props.onOpenSettings?.(backend)} label={message('shell.panel.settings.title')} /></Show>
+                <Show when={props.onOpenSettings}><ProductTextButton icon={Settings} onClick={() => props.onOpenSettings?.(backend)} label={message('shell.panel.settings.title')} /></Show>
               </div>
             </>}</Show>
           </div>
