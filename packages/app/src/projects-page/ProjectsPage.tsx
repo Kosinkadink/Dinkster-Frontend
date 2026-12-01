@@ -38,7 +38,6 @@ import {
   ProductErrorBanner,
   ProductField,
   ProductIcon,
-  ProductIconButton,
   ProductMenu,
   createPageLoad,
   ProductPageAnswer,

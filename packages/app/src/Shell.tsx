@@ -60,7 +60,7 @@ export interface ShellNavigation {
   readonly selectedProjectId: Accessor<string | undefined>
   readonly editorProjectName: Accessor<string | undefined>
   setEditorProjectName(name: string | undefined): void
-  /** Without an installation, read the project's saved installation from Home. */
+  /** Reuse the current editor; otherwise read its saved installation from Home when absent. */
   openProject(projectId: string, installation?: ShellInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
   returnToEditor(): void
@@ -418,8 +418,11 @@ export function Shell(props: {
 
   const follow = (): void => {
     const next = viewFromUrl(new URL(location.href))
-    if (next.kind === 'editor') void open(next.projectId)
-    else {
+    if (next.kind === 'editor') {
+      const current = view()
+      if (current.kind === 'editor' && current.projectId === next.projectId && !pageShown()) void resumeEditor()
+      else void open(next.projectId)
+    } else {
       attempt += 1
       setOpening(undefined)
       setView(next)
