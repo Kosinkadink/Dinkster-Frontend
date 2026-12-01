@@ -22,6 +22,7 @@ import { ProductIcon, ProductSwitch } from './controls.js'
 import { ProductShortcut } from './shortcut.js'
 import { ProductContextMenu, type ProductMenuItem } from './menu.js'
 import { scrollTabRow } from './tab-scroll.js'
+import { visibleAnchor } from './anchor-visibility.js'
 
 /** A kind of result, shown as a named tab; Tab steps through them. */
 export interface ProductSearchKind {
@@ -381,29 +382,38 @@ export function ProductSearch(props: {
   })
   /**
    * Stay level with the results while the preview fits. Height can move it
-   * up or shrink its drawing, but only insufficient width hides it.
+   * up or shrink its drawing, but an offscreen current row has no preview.
    */
   const placeFloating = () => {
     const panel = floating
     if (panel === undefined || list === undefined) return
+    const key = current()
+    const row = key === undefined ? null : list.querySelector<HTMLElement>(`#${CSS.escape(optionId(key))}`)
     const box = root.getBoundingClientRect()
     const results = list.querySelector<HTMLElement>('.dinkster-search-group') ?? list
     const gap = parseFloat(getComputedStyle(panel).left) - box.width
     const room = document.documentElement.clientWidth - FLOATING_EDGE_GAP - (box.right + gap)
     panel.style.width = `${Math.min(FLOATING_WIDEST, Math.max(FLOATING_NARROWEST, room))}px`
-    panel.dataset['fits'] = String(room >= FLOATING_NARROWEST)
-    const height = document.documentElement.clientHeight - FLOATING_EDGE_GAP * 2
+    panel.dataset['fits'] = String(room >= FLOATING_NARROWEST && row !== null && visibleAnchor(row) !== undefined)
+    const topEdge = Math.max(FLOATING_EDGE_GAP, box.top)
+    const height = document.documentElement.clientHeight - FLOATING_EDGE_GAP - topEdge
     const drawing = panel.querySelector<HTMLElement>('.dinkster-search-node-drawing')
     if (drawing !== null) {
       const words = panel.getBoundingClientRect().height - drawing.getBoundingClientRect().height
       drawing.style.maxHeight = `${Math.max(1, Math.floor(height - words))}px`
     }
-    const top = Math.max(FLOATING_EDGE_GAP, Math.min(
-      results.getBoundingClientRect().top,
+    const top = Math.max(topEdge, Math.min(
+      Math.max(list.getBoundingClientRect().top, results.getBoundingClientRect().top),
       document.documentElement.clientHeight - FLOATING_EDGE_GAP - panel.getBoundingClientRect().height,
     ))
     panel.style.top = `${top - box.top}px`
   }
+  createEffect(() => {
+    current()
+    props.groups
+    props.preview
+    queueMicrotask(placeFloating)
+  })
   let floatingObserver: ResizeObserver | undefined
   onMount(() => {
     if (props.autofocus) queueMicrotask(() => input.focus())
@@ -658,7 +668,10 @@ export function ProductSearch(props: {
             class="dinkster-search-list"
             role="listbox"
             aria-label={props.label}
-            onScroll={() => { for (const window of windows) window.update() }}
+            onScroll={() => {
+              for (const window of windows) window.update()
+              queueMicrotask(placeFloating)
+            }}
           >
             <For each={groups.filter((group) => group.rows.length > 0 || group.note !== undefined)}>
               {(group) => {
