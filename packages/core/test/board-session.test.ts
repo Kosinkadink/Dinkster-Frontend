@@ -135,7 +135,7 @@ describe('Board sessions', () => {
         expect(session.dispatch({ command: 'board.item.add', params: { items: [{
           id: 'card', kind, name: 'Continue', source: { kind: 'library', recordId: 'source' },
           values: { '["g","n","image"]': 'original-file' }, autoSize: true,
-          continuedFrom: { itemId: 'result', inputKey: '["g","n","image"]' },
+          continuedFrom: [{ itemId: 'result', inputKey: '["g","n","image"]' }],
           rect: { x: 344, y: 80, width: 340, height: 188 },
         }] } }).ok).toBe(true)
         fit(374)

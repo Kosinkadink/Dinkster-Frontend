@@ -32,7 +32,7 @@ export function BoardLinesGallery() {
               source: { kind: 'library', recordId: 'diner' },
               values: index === 1 ? { [inputKey]: asset } : {},
               ...(index === 1
-                ? { continuedFrom: { itemId: 'result-0-0', inputKey } }
+                ? { continuedFrom: [{ itemId: 'result-0-0', inputKey }] }
                 : {}),
               rect: { x, y, width: large() ? 260 : 230, height: 188 },
             },
@@ -94,7 +94,7 @@ export function BoardLinesGallery() {
           >
             <p
               class="dinkster-metadata"
-              data-board-input-key={card().continuedFrom?.inputKey}
+              data-board-input-key={card().continuedFrom?.[0]?.inputKey}
             >
               {card().continuedFrom
                 ? 'Picture: Diner.jpg'
