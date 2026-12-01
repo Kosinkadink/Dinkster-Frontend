@@ -3142,6 +3142,15 @@ function compileImpl(
     outputId: string,
     endpoint?: LinkEndpoint,
   ): { readonly node: string; readonly output: string } | undefined => {
+    const item = endpoint === undefined ? boundaryItems(graphOf(region.childId)?.boundary, 'outputs').find((item) => item.id === outputId) : undefined
+    if (item?.binds.kind === 'unbound' && region.node.region?.outputRoles?.[outputId]?.kind === 'state') {
+      diags.push(diag('warning', 'compile', 'compile.input.missing', `Carried output '${item.displayName ?? item.id}' has no value or connection`, {
+        blocksExecution: true,
+        anchor: { occurrence: region.occ, port: { node: region.node.id, port: asPortId(outputId) } },
+        refs: [{ graphId: region.parentDefId, nodeId: region.node.id, portId: outputId, direction: 'output' }],
+      }))
+      return undefined
+    }
     const source = endpoint !== undefined
       ? { structuralSource: { path: region.childPath, defId: region.childId, endpoint } }
       : resolveOutputPort(

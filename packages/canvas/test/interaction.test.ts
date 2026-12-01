@@ -1639,7 +1639,7 @@ describe('occurrence region index pins', () => {
     harness.controller.dispose()
   })
 
-  it.each(['outer', 'inner', 'entered', 'nested-entered'])('carries a body output dropped on a Repeat entering pin (%s)', (mode) => {
+  it.each(['outer', 'inner', 'entered', 'nested-entered'])('carries and unplugs a body output without removing its Repeat pair (%s)', (mode) => {
     const entered = mode.endsWith('entered')
     const parentGraph = mode === 'nested-entered' ? 'container' : 'root'
     const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', source: 'v3', category: 'test', isOutputNode: false,
@@ -1664,7 +1664,8 @@ describe('occurrence region index pins', () => {
       ...base.graphs, container: { ...base.graphs.root!, id: 'container', boundary: { body: [] } },
       root: { ...base.graphs.root!, nodes: { outer: { id: 'outer', type: '#container', values: {} } } },
     } }).document!
-    const store = new DocumentStore(document, coreCommandRegistry())
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
     const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root', resolve: documentResolver(store.doc, resolve),
       tokens: defaultTokens, measure: (text) => text.length * 6,
       widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
@@ -1691,6 +1692,28 @@ describe('occurrence region index pins', () => {
       statePorts: ['feed'], outputRoles: { result: { kind: 'state', statePort: 'feed' } } })
     expect(store.doc.graphs[parentGraph]!.nodes.sibling).toEqual(document.graphs[parentGraph]!.nodes.sibling)
     expect(store.doc.graphs.body).toEqual(document.graphs.body)
+    const paired = store.doc
+    const pairedScene = sceneOf()
+    const outputs = entered ? pairedScene.boundaryNodes.find((node) => node.side === 'outputs')!
+      : pairedScene.nodes.find((node) => node.id === 'loop')!
+    const output = outputs.layout.pins.find((pin) => pin.portId === 'result')!
+    harness.replaceScene(pairedScene)
+    const x = outputs.x + (entered ? 0 : output.innerX!)
+    const y = outputs.y + output.y
+    harness.fire('pointerdown', x, y)
+    harness.fire('pointermove', -500, 800)
+    harness.fire('pointerup', -500, 800)
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
+      { kind: 'output', id: 'result', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
+    ])
+    expect(store.doc.graphs[parentGraph]).toEqual(paired.graphs[parentGraph])
+    expect(sceneOf().links.some((link) => link.boundary && link.to.kind === 'boundary' && link.to.item === 'result')).toBe(false)
+    const run = compile({ document: store.doc, revision: store.revision, resolve, scope: { kind: 'full' },
+      connection: 'test' as never, schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(run.diagnostics).toContainEqual(expect.objectContaining({ code: 'compile.input.missing', blocksExecution: true,
+      anchor: expect.objectContaining({ port: { node: 'loop', port: 'result' } }) }))
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(paired)
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(document)
     harness.controller.dispose()
