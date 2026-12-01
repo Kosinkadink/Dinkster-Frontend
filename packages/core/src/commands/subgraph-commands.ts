@@ -494,6 +494,10 @@ const subgraphExtract: CommandDefinition = {
     }
     if (params.repeat !== undefined && typeof params.repeat !== 'boolean')
       return [err('params.invalid', 'subgraph.extract: repeat must be a boolean')]
+    if (params.repeatFrameOrigin !== undefined && (!isObj(params.repeatFrameOrigin) ||
+        typeof params.repeatFrameOrigin.x !== 'number' || !Number.isFinite(params.repeatFrameOrigin.x) ||
+        typeof params.repeatFrameOrigin.y !== 'number' || !Number.isFinite(params.repeatFrameOrigin.y)))
+      return [err('params.invalid', 'subgraph.extract: repeatFrameOrigin must be a finite {x,y}')]
     if (params.repeatListInputs !== undefined && (!Array.isArray(params.repeatListInputs) ||
         params.repeatListInputs.some((value) => portRefFromJson(value) === undefined)))
       return [err('params.invalid', 'subgraph.extract: repeatListInputs must contain input port references')]
@@ -902,8 +906,12 @@ const subgraphExtract: CommandDefinition = {
       ...(innerCollapsedNets.length > 0 ? { collapsedNets: innerCollapsedNets } : {}),
       ...(innerGuideNets.length > 0 ? { guideNets: innerGuideNets } : {}),
     }
-    const occurrenceView = { position: { ...geometryPlan.center },
-      ...(params.repeat === true ? { frame: { open: true } } : {}),
+    const frameOrigin = params.repeat === true ? params.repeatFrameOrigin as { x: number; y: number } | undefined : undefined
+    const occurrenceView = { position: {
+      x: geometryPlan.center.x - (frameOrigin?.x ?? 0),
+      y: geometryPlan.center.y - (frameOrigin?.y ?? 0),
+    },
+      ...(params.repeat === true ? { frame: { open: true, ...(frameOrigin === undefined ? {} : { origin: frameOrigin }) } } : {}),
     }
     parentViewNodes[occurrenceId] = occurrenceView
 

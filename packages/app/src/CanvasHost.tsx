@@ -3384,6 +3384,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return [{ node: target?.source?.nodeId ?? to.node, port: to.port }]
         })
         invocation = { ...invocation, params: { ...invocation.params as JsonObject, repeat: true, repeatListInputs } }
+        const before = tab.store.doc
+        const tx = createTransactionBuilder(before)
+        const diagnostics = executeCommand(coreCommandRegistry().get('subgraph.extract')!, before, invocation.params!, tx,
+          { kind: 'initial', schemaResolverFor: () => reg.resolve })
+        if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) { showGestureRefusal(diagnostics); return false }
+        const nodeId = Object.keys(tx.current.graphs[graphId]!.nodes).find((id) => before.graphs[graphId]!.nodes[id] === undefined)!
+        const frame = buildScene({ document: tx.current, graphId, resolve: documentResolver(tx.current, reg.resolve),
+          tokens: defaultTokens, measure, widgetMeasure,
+          seedControllerEnabled: props.app.settings.get<boolean>('features.seedController.enabled'),
+        }).nodes.find((node) => node.id === nodeId)!
+        const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
+        invocation = { ...invocation, params: { ...invocation.params as JsonObject,
+          repeatFrameOrigin: { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y },
+        } }
       }
       const target = captureLifecycleTarget(tab, graphId)
       try {

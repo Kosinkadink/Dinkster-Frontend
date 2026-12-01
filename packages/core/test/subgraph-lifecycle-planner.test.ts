@@ -509,6 +509,7 @@ describe('subgraph.extract L3 command', () => {
     const planned = extractInvocation(initial, 'root', ['inside', 'inside2'])
     expect(session.dispatch({ ...planned, params: { ...planned.params,
       repeat: true, repeatListInputs: list ? [{ node: 'inside', port: 'image' }] : [],
+      repeatFrameOrigin: { x: 217, y: 119 },
     } }).ok).toBe(true)
     const repeated = session.doc
     expect(repeated.graphs.root!.nodes.n20!.region).toEqual(list
@@ -516,6 +517,13 @@ describe('subgraph.extract L3 command', () => {
       : { kind: 'repeat', countPort: '$times' })
     expect(repeated.graphs.root!.nodes.n20!.values.$times).toBe(2)
     expect(repeated.view.graphs.root!.nodes.n20!.frame?.open).toBe(true)
+    const frameView = repeated.view.graphs.root!.nodes.n20!
+    const bodyViews = Object.values(repeated.view.graphs.g0!.nodes)
+    expect(bodyViews.map((view) => ({
+      x: view.position!.x + frameView.position!.x + frameView.frame!.origin!.x,
+      y: view.position!.y + frameView.position!.y + frameView.frame!.origin!.y,
+    }))).toEqual([{ x: 10, y: 20 }, { x: 40, y: 80 }])
+    expect(repeated.view.graphs.root!.nodes.outside).toEqual(initial.view.graphs.root!.nodes.outside)
     expect(repeated.graphs.root!.links.entering!.to).toEqual(port('n20', 'image'))
     expect(repeated.graphs.root!.links.leaving!.from).toEqual(port('n20', 'out'))
     expect(Object.values(repeated.graphs.g0!.links)).toEqual([
@@ -525,6 +533,7 @@ describe('subgraph.extract L3 command', () => {
     expect(session.doc.graphs.root!.nodes).toEqual(initial.graphs.root!.nodes)
     expect(session.doc.graphs.root!.links).toEqual(initial.graphs.root!.links)
     expect(session.doc.graphs.g0).toBeUndefined()
+    expect(session.doc.view.graphs.root).toEqual(initial.view.graphs.root)
     expect(session.redo()).toBe(true)
     expect(session.doc.graphs.root!.nodes.n20!.region).toEqual(repeated.graphs.root!.nodes.n20!.region)
     expect(session.doc.view.graphs.root!.nodes.n20!.frame?.open).toBe(true)
