@@ -168,6 +168,25 @@ test('administration waits for answers and retains controls while refreshing', a
   await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
   await expect(page.getByText('No changes yet.')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('administration-refusal.png') })
+
+  await page.addInitScript(() => {
+    const releases: (() => void)[] = []
+    document.fonts.load = () => new Promise<FontFace[]>((resolve) => releases.push(() => resolve([])))
+    ;(window as unknown as { releaseFonts(): void }).releaseFonts = () => releases.forEach((release) => release())
+  })
+  await page.goto('/admin-fixture')
+  const heading = page.getByRole('heading', { name: 'Accounts', exact: true })
+  await expect(heading).toBeHidden()
+  await page.clock.runFor(199)
+  await expect(heading).toBeHidden()
+  await page.clock.runFor(1)
+  await expect(heading).toBeVisible()
+  await expect(page.getByRole('img', { name: 'Dinkster', exact: true })).toBeVisible()
+
+  await page.goto('/admin-fixture')
+  await expect(heading).toBeHidden()
+  await page.evaluate(() => (window as unknown as { releaseFonts(): void }).releaseFonts())
+  await expect(heading).toBeVisible()
 })
 
 test('account load failures keep the previous answer and only offer usable retries', async ({ page }, testInfo) => {
