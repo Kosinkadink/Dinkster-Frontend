@@ -288,7 +288,7 @@ test('edits a nested frame group through its menu without changing the parent gr
   const openGroupMenu = async () => {
     const point = await page.evaluate(() => {
       const renderer = window.__dinksterTest!.renderer!
-      const group = renderer.getScene().groups.find(group => group.source?.graphId === 'leaf')!
+      const group = renderer.getScene().groups.find(group => group.title === 'Work' || group.title === 'Loaders')!
       const viewport = renderer.getViewport()
       const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
       return { x: rect.left + viewport.x + (group.x + 40) * viewport.scale,
@@ -300,9 +300,10 @@ test('edits a nested frame group through its menu without changing the parent gr
   const before = await documentState()
   await openGroupMenu()
   await page.locator('[data-item-id="core.group.rename"]').click()
+  await expect(page.getByTestId('context-menu')).toBeHidden()
   await page.getByTestId('group-prompt-input').fill('Loaders')
-  await page.keyboard.press('Enter')
-  expect((await documentState()).view.graphs.leaf!.groups!.work!.title).toBe('Loaders')
+  await page.getByTestId('group-prompt-input').press('Enter')
+  await expect.poll(async () => (await documentState()).view.graphs.leaf!.groups!.work!.title).toBe('Loaders')
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.filter(group => group.title === 'Loaders').length)).toBe(2)
   await openGroupMenu()
   await page.locator('[data-item-id="core.group.color"]').hover()
