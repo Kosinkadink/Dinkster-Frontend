@@ -223,6 +223,9 @@ describe('LibraryPanel', () => {
       expect(installed.querySelector('.dinkster-metadata')).toBeNull()
       expect(row('archive').textContent).toContain('38%, 3 of 8 KB')
       installed.click()
+      installed.focus()
+      jobs.set(jobs.get().map((job) => ({ ...job })))
+      expect(document.activeElement).toBe(installed)
       const facts = installed.closest('li')!.querySelector('dl')!
       expect(facts.querySelector('code .dinkster-visually-hidden')?.textContent).toBe('alpha.safetensors')
       expect(facts.querySelector('code[title]')).toBeNull()

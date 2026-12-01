@@ -16,7 +16,6 @@ export function CollectionImage(props: {
   const [failed, setFailed] = createSignal(false)
   const [rendered, setRendered] = createSignal<string>()
   onMount(() => {
-    if (props.loading === 'eager') return
     const observer = new IntersectionObserver(([entry]) => setVisible(entry?.isIntersecting === true))
     observer.observe(host.parentElement!)
     onCleanup(() => observer.disconnect())

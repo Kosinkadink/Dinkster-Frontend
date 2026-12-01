@@ -10,6 +10,8 @@ test('collection thumbnails retain appended rows and cancel previews outside the
     const { render } = await import(renderModule)
     const module = '/src/CollectionPanel.tsx'
     const { CollectionPanel } = await import(module)
+    const imageModule = '/src/CollectionImage.tsx'
+    const { CollectionImage } = await import(imageModule)
     const host = document.createElement('section')
     host.id = 'thumbnail-proof'
     host.className = 'dinkster-root'
@@ -31,6 +33,20 @@ test('collection thumbnails retain appended rows and cancel previews outside the
       defaultMode: 'list',
     }), host)
     host.addEventListener('dispose-preview', dispose, { once: true })
+    host.addEventListener('show-eager-preview', () => {
+      const detail = document.createElement('div')
+      detail.style.cssText = 'position:fixed;bottom:24px;left:24px;width:100px;height:100px'
+      host.append(detail)
+      const disposeDetail = render(() => CollectionImage({
+        entry: { thumbRender: (signal: AbortSignal) => {
+          host.dataset.started += 'detail,'
+          signal.addEventListener('abort', () => { host.dataset.cancelled += 'detail,' }, { once: true })
+          return new Promise(() => {})
+        } },
+        class: 'detail-preview', alt: 'Selected picture', fallback: 'Preview', loading: 'eager',
+      }), detail)
+      host.addEventListener('dispose-preview', disposeDetail, { once: true })
+    }, { once: true })
   }, new URL(renderModule!, page.url()).href)
   await page.addStyleTag({ content: '#thumbnail-proof .collection-items { height:160px;flex:none;overflow:auto } #thumbnail-proof .collection-entry { min-height:100px }' })
   const host = page.locator('#thumbnail-proof')
@@ -49,6 +65,10 @@ test('collection thumbnails retain appended rows and cancel previews outside the
   await expect(first.locator('img')).toHaveCount(0)
   await first.scrollIntoViewIfNeeded()
   await expect.poll(async () => (await host.getAttribute('data-started'))!.split(',').filter((id) => id === '0').length).toBe(2)
+  await host.dispatchEvent('show-eager-preview')
+  await expect(host).toHaveAttribute('data-started', /(^|,)detail,/)
+  await host.evaluate((element) => { element.style.display = 'none' })
+  await expect(host).toHaveAttribute('data-cancelled', /(^|,)detail,/)
   await host.dispatchEvent('dispose-preview')
   expect((await host.getAttribute('data-cancelled'))!.split(',').filter((id) => id === '0')).toHaveLength(2)
 })

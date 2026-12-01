@@ -24,7 +24,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('retains the loaded Library page and selection when a dock resize is committed', async () => {
+it('retains the loaded Library page through dock resize and supervisor updates', async () => {
   app = new AppState()
   const backend = app.backends.get()[0]!
   vi.spyOn(backend.connection, 'listMounts').mockResolvedValue([])
@@ -64,6 +64,33 @@ it('retains the loaded Library page and selection when a dock resize is committe
   await vi.waitFor(() => expect(library().querySelector('[data-source="boards"]')).toBeNull())
   app.settings.set('features.board.enabled', true)
   await vi.waitFor(() => expect(library().querySelector('[data-source="boards"]')).not.toBeNull())
+
+  if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
+  const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'always-on' as const }
+  vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
+    settings: { version: 1, downloadLocation: null, locations: [location] },
+    locations: [{ ...location, mounts: ['models'], enabled: true, active: true }],
+    revision: 'one', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+  })
+  vi.mocked(backend.connection.listMounts).mockResolvedValue([{ id: 'models', mode: 'read', state: 'ready' }])
+  vi.spyOn(backend.connection, 'listMountEntries').mockResolvedValue({ entries: [{
+    name: 'landscape.safetensors', virtualPath: 'mounts/models/landscape.safetensors',
+    digest: `blake3:${'a'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/lora',
+  }] })
+  const models = library().querySelector<HTMLInputElement>('input[value="models"]')!
+  models.checked = true
+  models.dispatchEvent(new Event('change', { bubbles: true }))
+  await vi.waitFor(() => expect(library().querySelector('.dinkster-model-name')?.textContent).toBe('landscape.safetensors'))
+  const search = library().querySelector<HTMLInputElement>('[placeholder="Search models"]')!
+  search.value = 'landscape'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
+  const model = library().querySelector<HTMLButtonElement>('.library-model-items .dinkster-row-main')!
+  model.focus()
+  for (let snapshot = 0; snapshot < 3; snapshot++) {
+    backend.supervisor.set({ protocol: 1, state: 'ready', detail: `Observed ${snapshot}` })
+    expect(library().querySelector<HTMLInputElement>('[placeholder="Search models"]')?.value).toBe('landscape')
+    expect(document.activeElement).toBe(model)
+  }
 })
 
 it('replaces Assets backend ownership and rejects pending old file locations when the tab target changes', async () => {
