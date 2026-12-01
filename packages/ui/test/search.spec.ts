@@ -98,6 +98,41 @@ test('the preview floats beside the list on a node or blueprint row and is gone 
   await expect(preview.getByRole('heading')).toHaveText('Gradient Image')
 })
 
+test('floating node previews stay whole and return to the results after a shorter row', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.goto('/#search')
+  const search = example(page, 'search-typed')
+  const preview = search.getByTestId('search-preview')
+  await field(search).fill('Gradient Image')
+  await field(search).focus()
+  await expect(preview.locator('canvas[data-ready]')).toBeVisible()
+  const textSize = await preview.getByRole('heading').evaluate((element) => getComputedStyle(element).fontSize)
+  const originalDrawing = (await preview.locator('canvas').boundingBox())!.height
+  await page.setViewportSize({ width: 1600, height: 300 })
+  await expect(preview).toHaveAttribute('data-fits', 'true')
+  await expect.poll(() => preview.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    return box.top >= 8 && box.bottom <= 292
+  })).toBe(true)
+  expect((await preview.locator('canvas').boundingBox())!.height).toBeLessThan(originalDrawing)
+  expect(await preview.getByRole('heading').evaluate((element) => getComputedStyle(element).fontSize)).toBe(textSize)
+  await field(search).fill('Image Batch to List')
+  await expect(preview.getByRole('heading')).toHaveText('Image Batch to List')
+  await expect.poll(async () => {
+    const results = (await search.locator('.dinkster-search-group').first().boundingBox())!
+    const panel = (await preview.boundingBox())!
+    return Math.abs(panel.y - Math.max(8, Math.min(results.y, 292 - panel.height)))
+  }).toBeLessThanOrEqual(1)
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await search.evaluate((element) => element.scrollIntoView({ block: 'start' }))
+  await expect.poll(async () => {
+    const results = (await search.locator('.dinkster-search-group').first().boundingBox())!
+    return Math.abs((await preview.boundingBox())!.y - results.y)
+  }).toBeLessThanOrEqual(1)
+  await expect(field(search)).toBeFocused()
+  expect(await preview.evaluate((element) => getComputedStyle(element).pointerEvents)).toBe('none')
+})
+
 test('the typed words are marked in each result title', async ({ page }) => {
   await page.goto('/#search')
   const search = example(page, 'search-typed')
