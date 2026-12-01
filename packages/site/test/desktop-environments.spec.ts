@@ -152,7 +152,59 @@ test.beforeEach(async ({ page }) => {
 test('advanced controls stay collapsed, preserve saved device choices and invalidate approval', async ({
   page,
 }) => {
+  const now = new Date('2026-12-01T18:00:00Z')
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now)
+  await page.addInitScript(() => {
+    const bridge = window.dinksterProjects!
+    const list = bridge.list
+    let first = true
+    let reject!: () => void
+    const held = new Promise<never>((_resolve, fail) => {
+      reject = () => fail(new Error('Private saved environment details'))
+    })
+    Object.assign(window, {
+      rejectFirstEnvironmentRead: () => reject(),
+      environmentFrames: [] as string[],
+      dinksterProjects: {
+        ...bridge,
+        list: async () => {
+          if (first) {
+            first = false
+            await held
+          }
+          return list()
+        },
+      },
+    })
+    const record = () => {
+      const list = document.querySelector('[aria-label="Saved environments"]')
+      if (list) (window as unknown as { environmentFrames: string[] }).environmentFrames.push(list.textContent ?? '')
+      requestAnimationFrame(record)
+    }
+    requestAnimationFrame(record)
+  })
   await page.goto('/desktop-environments.html')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Environments')
+  await expect(page.getByLabel('Environment name', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('No environments yet', { exact: true })).toHaveCount(0)
+  const loading = page.getByRole('status').filter({ hasText: 'Loading environments' })
+  await page.clock.runFor(199)
+  await expect(loading).toHaveCount(0)
+  await page.clock.runFor(1)
+  await expect(loading).toHaveText('Loading environments')
+  await page.evaluate(() => (window as unknown as { rejectFirstEnvironmentRead(): void }).rejectFirstEnvironmentRead())
+  await page.clock.runFor(300)
+  await expect(page.getByRole('alert')).toHaveText('Could not load environments Try again')
+  await expect(page.getByText('Private saved environment details')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  const saved = page.getByRole('list', { name: 'Saved environments', exact: true })
+  await expect(saved).toContainText('Local studio')
+  await page.clock.runFor(32)
+  const frames = await page.evaluate(() => (window as unknown as { environmentFrames: string[] }).environmentFrames)
+  expect(frames.length).toBeGreaterThan(0)
+  expect([...new Set(frames)]).toEqual([await saved.textContent()])
+  await page.clock.resume()
   await page.getByRole('button', { name: 'Manage Render', exact: true }).click()
   await expect(
     page.getByLabel('Install location', { exact: true }),
