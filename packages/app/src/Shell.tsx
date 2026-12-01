@@ -58,7 +58,8 @@ export interface ShellNavigation {
   readonly opening: Accessor<ProjectOpening | undefined>
   /** The project the page shows selected: the open or opening one. */
   readonly selectedProjectId: Accessor<string | undefined>
-  readonly editorProjectId: Accessor<string | undefined>
+  readonly editorProjectName: Accessor<string | undefined>
+  setEditorProjectName(name: string | undefined): void
   /** Without an installation, read the project's saved installation from Home. */
   openProject(projectId: string, installation?: ShellInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
@@ -107,6 +108,7 @@ export function Shell(props: {
   const [covered, setCovered] = createSignal(false)
   const [opening, setOpening] = createSignal<ProjectOpening>()
   const [editorProject, setEditorProject] = createSignal<string>()
+  const [editorProjectName, setEditorProjectName] = createSignal<string>()
   let editorHost!: HTMLDivElement
   let heldHost!: HTMLDivElement
   let coverElement!: HTMLDivElement
@@ -224,6 +226,7 @@ export function Shell(props: {
       disposeEditor?.()
       disposeEditor = undefined
       setEditorProject(undefined)
+      setEditorProjectName(undefined)
       try {
         const dispose = await props.mountEditor(projectId, editorHost, navigation, initialProjectName)
         if (run !== attempt) dispose()
@@ -392,7 +395,8 @@ export function Shell(props: {
     view,
     opening,
     selectedProjectId: () => opening()?.projectId ?? editorProject() ?? (view().kind === 'editor' ? activeProjectId() : undefined),
-    editorProjectId: editorProject,
+    editorProjectName: () => editorProject() === undefined ? undefined : editorProjectName(),
+    setEditorProjectName,
     openProject: (projectId, installation, projectName) => void open(projectId, installation, projectName),
     returnToEditor: () => {
       const projectId = editorProject()
