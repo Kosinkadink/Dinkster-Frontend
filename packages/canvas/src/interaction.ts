@@ -62,6 +62,7 @@ import {
   isNumberWidget,
   numericStepConstraints,
   numericStepPrecision,
+  portRefKey,
   stepNumericValue,
   withBoundaryItems,
   type IntegerWidgetValue,
@@ -278,6 +279,23 @@ export function commandForScene(
       }
       const invocations: CommandInvocation[] = []
       const pending = new Map<string, BoundaryItem[]>()
+      const inputSources = new Map<string, string>()
+      const endpointOf = (end: SceneLinkEnd): JsonObject => end.kind === 'port' ? { node: end.node, port: end.port }
+        : end.kind === 'widgetTap' ? { node: end.node, tap: end.input }
+          : end.kind === 'reroute' ? { reroute: end.reroute } : { boundary: end.side, item: end.item }
+      const endpointKey = (end: JsonObject): string => typeof end.node === 'string' && typeof end.port === 'string'
+        ? portRefKey({ node: asNodeId(end.node), port: asPortId(end.port) }) : JSON.stringify([end.node, end.tap, end.reroute, end.boundary, end.item])
+      const originalSource = (end: JsonObject, visited = new Set<string>()): string => {
+        const key = endpointKey(end)
+        if (visited.has(key) || !scene.nodes.some((node) => node.id === end.node && node.frame !== undefined)) return key
+        visited.add(key)
+        const link = scene.links.find((link) => link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port)
+        return link === undefined ? key : originalSource(endpointOf(link.from), visited)
+      }
+      const itemsFor = (graphId: string, side: 'inputs' | 'outputs'): BoundaryItem[] => {
+        return [...new Map([...boundaryItems(document.graphs[graphId]!.boundary, side), ...(pending.get(`${graphId}:${side}`) ?? [])]
+          .map((item) => [item.id, item])).values()]
+      }
       const disconnected = new Set<string>()
       const disconnect = (graphId: string, linkId: string): void => {
         const key = JSON.stringify([graphId, linkId])
@@ -285,8 +303,17 @@ export function commandForScene(
         disconnected.add(key)
         invocations.push({ command: 'link.disconnect', params: { graphId, linkId } })
       }
+      const disconnectInput = (graphId: string, end: JsonObject): void => {
+        const graph = document.graphs[graphId]!
+        for (const link of Object.values(graph.links)) {
+          if ('node' in link.to && link.to.node === end.node && 'port' in link.to && link.to.port === end.port)
+            disconnect(graphId, link.id)
+        }
+        if (Object.values(graph.nets).some((net) => net.sinks.some((sink) => sink.node === end.node && sink.port === end.port)))
+          invocations.push({ command: 'net.disconnectInput', params: { graphId, to: end } })
+      }
       const expose = (endpoint: JsonObject, frames: string[],
-        side: 'inputs' | 'outputs', common: string | undefined): JsonObject | undefined => {
+        side: 'inputs' | 'outputs', common: string | undefined, sourceKey?: string): JsonObject | undefined => {
         let end = localEndpoint(endpoint)
         for (const frameId of frames) {
           if (frameId === common) break
@@ -300,10 +327,23 @@ export function commandForScene(
             end = { ...source, viaReroute }
           }
           if (typeof end.node !== 'string') return undefined
-          const items = [...boundaryItems(graph.boundary, side), ...(pending.get(`${graphId}:${side}`) ?? [])]
+          const items = itemsFor(graphId, side)
           let item = items.find((item) => [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
             (binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
             binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) && binding.viaReroute === end.viaReroute))
+          const inputKey = JSON.stringify([frameId, sourceKey])
+          if (side === 'inputs' && sourceKey !== undefined && item === undefined) {
+            const driven = scene.links.find((link) => link.to.kind === 'port' && link.to.node === frameId &&
+              originalSource(endpointOf(link.from)) === sourceKey)
+            const id = inputSources.get(inputKey) ?? (driven?.to.kind === 'port' ? driven.to.port : undefined)
+            const shared = items.find((entry) => entry.id === id && entry.binds.kind === 'port' && entry.wireHidden !== true)
+            if (shared !== undefined && typeof end.port === 'string' && end.viaReroute === undefined) {
+              disconnectInput(graphId, end)
+              invocations.push({ command: 'boundary.addBinding', params: { graphId, itemId: shared.id, ...end } })
+              item = { ...shared, alsoBinds: [...(shared.alsoBinds ?? []), { kind: 'port', node: asNodeId(end.node), port: asPortId(end.port) }] }
+              pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []).filter((entry) => entry.id !== item!.id), item])
+            }
+          }
           if (item === undefined || item.wireHidden === true) {
             let id = item?.id
             if (id === undefined) {
@@ -313,14 +353,7 @@ export function commandForScene(
               id = base
               for (let suffix = 2; taken.some((entry) => entry.id === id); suffix++) id = `${base}_${suffix}`
             }
-            if (side === 'inputs') {
-              for (const link of Object.values(graph.links)) {
-                if ('node' in link.to && link.to.node === end.node && 'port' in link.to && link.to.port === end.port)
-                  disconnect(graphId, link.id)
-              }
-              if (Object.values(graph.nets).some((net) => net.sinks.some((sink) => sink.node === end.node && sink.port === end.port)))
-                invocations.push({ command: 'net.disconnectInput', params: { graphId, to: end } })
-            }
+            if (side === 'inputs') disconnectInput(graphId, end)
             invocations.push({ command: 'boundary.addItem', params: { graphId, side, ...end,
               ...(item?.wireHidden === true ? {} : { itemId: id }),
             } })
@@ -332,6 +365,7 @@ export function commandForScene(
               pending.set(`${graphId}:${side}`, [...(pending.get(`${graphId}:${side}`) ?? []), item])
             }
           }
+          if (side === 'inputs' && sourceKey !== undefined) inputSources.set(inputKey, item.id)
           end = { node: frame.source?.nodeId ?? frame.id, port: item.id }
         }
         return end
@@ -345,7 +379,7 @@ export function commandForScene(
         const toFrames = ancestors(to?.frameId)
         const common = fromFrames.find((id) => toFrames.includes(id))
         const fromEnd = expose(fromEndpoint, fromFrames, 'outputs', common)
-        const toEnd = expose(toEndpoint, toFrames, 'inputs', common)
+        const toEnd = expose(toEndpoint, toFrames, 'inputs', common, originalSource(fromEndpoint))
         if (fromEnd === undefined || toEnd === undefined) return invocation
         const graphId = common === undefined ? scene.graphId : scene.nodes.find((node) => node.id === common)!.frame!.graphId
         const moving = connection.movingLink
@@ -369,7 +403,7 @@ export function commandForScene(
           for (const side of ['inputs', 'outputs'] as const) {
             const items = pending.get(`${id}:${side}`)
             if (items !== undefined) graph = { ...graph, boundary: withBoundaryItems(graph.boundary, side,
-              [...boundaryItems(document.graphs[id]!.boundary, side), ...items]) }
+              itemsFor(id, side)) }
           }
           graphs[id] = graph
         }

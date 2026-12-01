@@ -2489,7 +2489,10 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const pinY = new Map<string, number>()
     for (const link of body.links) {
       if (link.hidden) continue
-      if (link.from.kind === 'boundary') pinY.set(`in:${link.from.item}`, link.y2 + offsetY - node.y)
+      if (link.from.kind === 'boundary') {
+        const key = `in:${link.from.item}`
+        pinY.set(key, Math.min(pinY.get(key) ?? Infinity, link.y2 + offsetY - node.y))
+      }
       if (link.to.kind === 'boundary') pinY.set(`out:${link.to.item}`, link.y1 + offsetY - node.y)
     }
     const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')

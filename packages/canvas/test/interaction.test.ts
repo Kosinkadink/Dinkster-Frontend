@@ -828,23 +828,36 @@ it('connects through nested frame edges atomically and reuses their boundary pin
         first: { id: 'first', from: { node: 'inner', port: 'out' }, to: { node: 'firstSink', port: 'amount' } },
         second: { id: 'second', from: { node: 'inner', port: 'out' }, to: { node: 'secondSink', port: 'amount' } },
       } },
-  } }).document!, coreCommandRegistry())
+  }, view: { graphs: { ...document.view.graphs, leaf: { nodes: {
+    ...document.view.graphs.leaf!.nodes,
+    firstSink: { position: { x: 350, y: 200 } }, secondSink: { position: { x: 350, y: 0 } },
+  } } } } }).document!, coreCommandRegistry())
   const outwardBefore = outward.doc
-  const outwardScene = buildScene({ document: outward.doc, graphId: 'root', resolve: documentResolver(outward.doc, () => schema),
+  const outwardScene = () => buildScene({ document: outward.doc, graphId: 'root', resolve: documentResolver(outward.doc, () => schema),
     tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
-  const movedLinks = outwardScene.links.filter((link) => link.source?.graphId === 'leaf').map((link) => link.id)
-  const moveFanout = (node: string) => outward.dispatch(commandForScene(outwardScene, { command: 'link.rewireSource',
+  const movedLinks = outwardScene().links.filter((link) => link.source?.graphId === 'leaf').map((link) => link.id)
+  const moveFanout = (node: string) => outward.dispatch(commandForScene(outwardScene(), { command: 'link.rewireSource',
     params: { graphId: 'root', linkIds: movedLinks, from: { node, port: 'out' } },
   }, outward.doc))
   expect(moveFanout('source').ok).toBe(true)
   expect(outward.doc.graphs.leaf!.links).toEqual({})
   expect(Object.values(outward.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
     { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'amount' } },
-    { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'amount_2' } },
   ])
-  expect(boundaryItems(outward.doc.graphs.leaf!.boundary, 'inputs').map((item) => item.binds)).toEqual([
-    { kind: 'port', node: 'firstSink', port: 'amount' }, { kind: 'port', node: 'secondSink', port: 'amount' },
+  expect(boundaryItems(outward.doc.graphs.leaf!.boundary, 'inputs')).toMatchObject([
+    { id: 'amount', binds: { kind: 'port', node: 'firstSink', port: 'amount' },
+      alsoBinds: [{ kind: 'port', node: 'secondSink', port: 'amount' }] },
   ])
+  expect(boundaryItems(outward.doc.graphs.body!.boundary, 'inputs')).toMatchObject([
+    { id: 'amount', binds: { kind: 'port', node: 'nested', port: 'amount' } },
+  ])
+  const sharedScene = outwardScene()
+  const upperTarget = sharedScene.nodes.find((node) => node.source?.nodeId === 'secondSink')!
+  const upperY = upperTarget.y + upperTarget.layout.pins.find((pin) => pin.direction === 'in')!.y
+  for (const frame of sharedScene.nodes.filter((node) => node.frame !== undefined)) {
+    expect(frame.layout.pins.filter((pin) => pin.direction === 'in')).toHaveLength(1)
+    expect(frame.y + frame.layout.pins.find((pin) => pin.direction === 'in')!.y).toBe(upperY)
+  }
   expect(outward.undo()).toBe(true)
   expect(outward.doc).toEqual({ ...outwardBefore, graphs: { ...outwardBefore.graphs,
     root: { ...outwardBefore.graphs.root!, nextOrdinal: 3 },
@@ -852,6 +865,33 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   const outwardUndone = outward.doc
   expect(moveFanout('missing').ok).toBe(false)
   expect(outward.doc).toEqual(outwardUndone)
+  const connectInward = (target: string, port = 'amount') => {
+    const current = outwardScene()
+    const inner = current.nodes.find((node) => node.source?.nodeId === target)!
+    return outward.dispatch(commandForScene(current, { command: 'link.connect', params: {
+      graphId: 'root', from: { node: 'source', port: 'out' }, to: { node: inner.id, port },
+    } }, outward.doc))
+  }
+  expect(connectInward('firstSink').ok).toBe(true)
+  const oneInput = outward.doc
+  expect(connectInward('secondSink').ok).toBe(true)
+  expect(Object.values(outward.doc.graphs.root!.links)).toHaveLength(1)
+  expect(boundaryItems(outward.doc.graphs.body!.boundary, 'inputs')).toHaveLength(1)
+  expect(boundaryItems(outward.doc.graphs.leaf!.boundary, 'inputs')).toMatchObject([
+    { id: 'amount', binds: { kind: 'port', node: 'firstSink', port: 'amount' },
+      alsoBinds: [{ kind: 'port', node: 'secondSink', port: 'amount' }] },
+  ])
+  expect(outward.doc.graphs.leaf!.links).toEqual({})
+  const twoInputs = outward.doc
+  expect(outward.dispatch(commandForScene(outwardScene(), { command: 'link.connect', params: {
+    graphId: 'root', from: { node: 'source', port: 'out' }, to: { node: 'missing', port: 'amount' },
+  } }, outward.doc)).ok).toBe(false)
+  expect(outward.doc).toBe(twoInputs)
+  expect(outward.undo()).toBe(true)
+  expect(outward.doc.graphs.leaf).toEqual(oneInput.graphs.leaf)
+  expect(outward.doc.graphs.body).toEqual(oneInput.graphs.body)
+  expect(Object.values(outward.doc.graphs.root!.links).map(({ from, to }) => ({ from, to })))
+    .toEqual(Object.values(oneInput.graphs.root!.links).map(({ from, to }) => ({ from, to })))
   const routed = new DocumentStore(loadDocument({ ...document, graphs: { ...document.graphs,
     leaf: { ...document.graphs.leaf!, reroutes: { first: { id: 'first' }, last: { id: 'last' } }, links: {
       feed: { id: 'feed', from: { node: 'inner', port: 'out' }, to: { reroute: 'first' } },
