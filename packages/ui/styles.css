@@ -2804,8 +2804,6 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-dialog .dinkster-shortcut-bindings > [data-add-shortcut], .dinkster-shortcut-bindings > [data-add-shortcut] { left: calc(-1 * var(--dinkster-space-16)); width: var(--dinkster-space-16); max-width: var(--dinkster-space-16); }
   .dinkster-setting-row:has(.dinkster-switch) > .dinkster-setting-control { width: auto; }
   .dinkster-setting-row[data-full-width='true'] > .dinkster-setting-control { width: 100%; }
-}
-@media (width: 390px) {
   [data-machine] .dinkster-setting-control > [data-setting-reset]:empty { display: none; }
   [data-machine] .machine-trust-locked { text-align: right; }
   [data-machine] .dinkster-setting-control:has([data-insecure='true']) { grid-column: 1 / -1; width: 100%; max-width: none; justify-content: start; }
