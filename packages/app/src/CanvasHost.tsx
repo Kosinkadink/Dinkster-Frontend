@@ -3289,7 +3289,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const selectedSurface = () => selectionOnSurface(scene, {
       nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
     })
-    const lifecycleSelection = (): LifecycleSelectionSnapshot => {
+    const lifecycleSelection = () => {
       const surface = selectedSurface()
       return {
         nodeIds: surface?.nodes.map((node) => node.id) ?? [...controller.getSelection()].filter((id) => scene.nodes.some((node) => node.id === id)),
