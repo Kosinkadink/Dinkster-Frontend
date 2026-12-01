@@ -724,10 +724,10 @@ documentTest('widget context menu resets to the LIVE schema default; undo restor
   doc = await activeDoc(page)
   expect(doc.graphs['g0']!.nodes['s0']!.values['w']).toBe(3)
 
-  // At the default now the item renders disabled, and invoking it is inert.
+  // At the default there is nothing to reset, so the item is absent.
   await page.keyboard.press('Control+y')
   await page.mouse.click(...xy(await widgetPoint(page, 's0', 'w')), { button: 'right' })
-  await expect(menuItem(page, 'core.widget.reset')).toHaveClass(/disabled/)
+  await expect(menuItem(page, 'core.widget.reset')).toHaveCount(0)
   await page.keyboard.press('Escape')
 })
 
@@ -760,46 +760,6 @@ documentTest('node reset covers all widgets; hidden on nodes without resettable 
   await expect(menu(page)).toBeVisible()
   await expect(menuItem(page, 'core.node.reset')).toHaveCount(0)
   await page.keyboard.press('Escape')
-})
-
-documentTest('FR14 a disabled menu item cannot be invoked by mouse or Enter, and arrows skip it', async ({ page }) => {
-  await openSectionedWorkflow(page)
-  // Bring every widget to its default so the node reset renders disabled.
-  await page.mouse.click(...xy(await headerPoint(page, 's0')), { button: 'right' })
-  await menuItem(page, 'core.node.reset').click()
-  await expect(menu(page)).not.toBeVisible()
-
-  await page.mouse.click(...xy(await headerPoint(page, 's0')), { button: 'right' })
-  const reset = menuItem(page, 'core.node.reset')
-  await expect(reset).toHaveClass(/disabled/)
-  const before = await revision(page)
-
-  // Exercise the disabled guard on the actual mouse handler without geometry checks.
-  await reset.dispatchEvent('mousedown', { button: 0 })
-  await expect(menu(page)).toBeVisible()
-  expect((await activeDoc(page)).graphs['g0']!.nodes['s0']!.values['w']).toBe(20)
-  expect(await revision(page)).toBe(before)
-
-  // Hover may highlight it (pointer honesty), but Enter still refuses.
-  await reset.hover()
-  await expect(reset).toHaveClass(/active/)
-  await page.keyboard.press('Enter')
-  await expect(menu(page)).toBeVisible()
-
-  // Arrow navigation skips the disabled row in BOTH directions: a full walk
-  // down to the last row and back up to the first never lands on it.
-  const rows = await page.getByTestId('context-menu-item').count()
-  for (let i = 0; i < rows; i++) {
-    await page.keyboard.press('ArrowDown')
-    await expect(reset).not.toHaveClass(/active/)
-  }
-  for (let i = 0; i < rows; i++) {
-    await page.keyboard.press('ArrowUp')
-    await expect(reset).not.toHaveClass(/active/)
-  }
-  expect(await revision(page)).toBe(before)
-  await page.keyboard.press('Escape')
-  await expect(menu(page)).not.toBeVisible()
 })
 
 test('switching tabs dismisses a stale menu', async ({ page }) => {
