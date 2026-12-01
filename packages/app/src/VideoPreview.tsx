@@ -1,10 +1,9 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
-import { ProductIconButton } from '@dinkster/ui'
+import { ProductFieldError, ProductIconButton, ProductNotice } from '@dinkster/ui'
 import { StepBack, StepForward } from 'lucide-solid'
 import { ProductSlider } from './ProductSlider.js'
 import { PreviewDownload } from './PreviewDownload.js'
-import { failureMessage } from './request-failure.js'
 import { useAppMessage } from './locale.js'
 import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoPreferences } from './video-preview.js'
 import './video-preview.css'
@@ -23,7 +22,6 @@ export function VideoPreview(props: {
 }) {
   const message = useAppMessage()
   let video: HTMLVideoElement | undefined
-  let poster: HTMLCanvasElement | undefined
   let presentedTime: number | undefined
   let presentationRequest: number | undefined
   let focused = false
@@ -45,7 +43,8 @@ export function VideoPreview(props: {
   const [indexedFrame, setIndexedFrame] = createSignal<number>()
   const [thumbs, setThumbs] = createSignal<string>()
   const [hovering, setHovering] = createSignal(false)
-  const [error, setError] = createSignal('')
+  const [error, setError] = createSignal<'frame' | number>()
+  const [decodeFailed, setDecodeFailed] = createSignal(false)
   const [color, setColor] = createSignal<string>()
   const [playbackColor, setPlaybackColor] = createSignal<string>()
   const [thumbColor, setThumbColor] = createSignal<string>()
@@ -68,6 +67,7 @@ export function VideoPreview(props: {
   const canSelectFrame = () => inspection()?.canSelectFrame === true && !busy()
   const canStep = () => canSelectFrame() && !framePending()
   const canPlay = () => mime()?.startsWith('video/') !== false && src() !== undefined
+  const unavailable = () => decodeFailed() || !canPlay()
   const source = createMemo(() => props.media.src)
   const autoplay = createMemo(() => preferences().autoplay)
   const releaseFrame = (): void => {
@@ -99,11 +99,12 @@ export function VideoPreview(props: {
     })
   }
   const play = async (): Promise<void> => {
-    if (!video) return
+    if (!video || unavailable()) return
     setInspecting(false)
     releaseFrame()
     setColor(playbackColor())
-    try { await video.play() } catch { setError('Autoplay was blocked. Use Play to start the preview.') }
+    setError(undefined)
+    try { await video.play() } catch { /* A paused preview already offers Play. */ }
   }
   const changePreference = (key: keyof VideoPreferences): void => {
     const next = { ...preferences(), [key]: !preferences()[key] }
@@ -125,7 +126,8 @@ export function VideoPreview(props: {
     setPosition(0)
     setDuration(0)
     setInspecting(false)
-    setError('')
+    setError(undefined)
+    setDecodeFailed(false)
     setColor(props.media.colorTransform)
     setPlaybackColor(props.media.colorTransform)
     setBusy(false)
@@ -139,15 +141,8 @@ export function VideoPreview(props: {
     if (autoplay && canPlay()) void play()
     else video?.pause()
   }))
-  createEffect(() => {
-    const image = props.media.image
-    if (poster === undefined || image === undefined) return
-    poster.width = props.media.width ?? 1
-    poster.height = props.media.height ?? 1
-    poster.getContext('2d')?.drawImage(image, 0, 0, poster.width, poster.height)
-  })
   const seek = async (selector: number | `${number}s`, delta = 0): Promise<void> => {
-    if (busy()) return
+    if (busy() || unavailable()) return
     setInspecting(true)
     video?.pause()
     releaseFrame()
@@ -173,9 +168,10 @@ export function VideoPreview(props: {
         if (next !== result.frameIndex) result = await source.request('frame', { frame: next, signal: controller.signal })
       }
       if (controller.signal.aborted) return
-      if (!result.available) { setError(`Frame unavailable. ${result.error}`); return }
-      if (result.mime !== 'image/png') { setError('Frame unavailable: expected a PNG rendition'); return }
-      if (result.frameIndex === undefined || result.frameTime === undefined) { setError('Frame unavailable: missing decoded position'); return }
+      if (!result.available || result.mime !== 'image/png' || result.frameIndex === undefined || result.frameTime === undefined) {
+        setError('frame')
+        return
+      }
       if (frame()) URL.revokeObjectURL(frame()!)
       setFrame(URL.createObjectURL(new Blob([result.bytes], { type: result.mime })))
       setIndexedFrame(result.frameIndex)
@@ -184,15 +180,15 @@ export function VideoPreview(props: {
       setPosition(time)
       if (video) video.currentTime = time
       setColor(result.colorTransform)
-      setError('')
-    } catch (error) {
-      if (!controller.signal.aborted) setError(failureMessage(error, 'Frame unavailable.'))
+      setError(undefined)
+    } catch {
+      if (!controller.signal.aborted) setError('frame')
     } finally {
       if (frameRequest === controller) setFramePending(false)
     }
   }
   const step = (delta: number): void => {
-    if (!canStep()) return
+    if (unavailable() || !canStep()) return
     const current = indexedFrame()
     if (current === undefined) void seek(`${presentedTime ?? video?.currentTime ?? position()}s`, delta)
     else {
@@ -203,19 +199,18 @@ export function VideoPreview(props: {
   const showThumbs = async (): Promise<void> => {
     setHovering(true)
     const source = inspection()
-    if (busy() || source?.thumbnailCount === undefined || thumbs() !== undefined || thumbsRequest !== undefined) return
+    if (unavailable() || busy() || source?.thumbnailCount === undefined || thumbs() !== undefined || thumbsRequest !== undefined) return
     const generation = selection
     const controller = new AbortController()
     thumbsRequest = controller
     try {
       const result = await source.request('thumbs', { thumbs: source.thumbnailCount, signal: controller.signal })
       if (controller.signal.aborted || generation !== selection) return
-      if (!result.available) { setError(`Thumbnails unavailable. ${result.error}`); return }
-      if (result.mime !== 'image/png') { setError('Thumbnails unavailable: expected a PNG strip'); return }
+      if (!result.available || result.mime !== 'image/png') return
       setThumbs(URL.createObjectURL(new Blob([result.bytes], { type: result.mime })))
       setThumbColor(result.colorTransform)
-    } catch (error) {
-      if (!controller.signal.aborted && generation === selection) setError(failureMessage(error, 'Thumbnails unavailable.'))
+    } catch {
+      // The optional hover strip does not affect playback or frame selection.
     }
   }
   const select = async (index: number): Promise<void> => {
@@ -229,7 +224,7 @@ export function VideoPreview(props: {
     releaseFrame()
     releaseThumbs()
     setBusy(true)
-    setError('')
+    setError(undefined)
     try {
       const result = await source.select(index, controller.signal)
       if (request !== selection) return
@@ -237,6 +232,7 @@ export function VideoPreview(props: {
       if (selectedUrl) URL.revokeObjectURL(selectedUrl)
       selectedUrl = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
       setInspection(result.inspection)
+      setDecodeFailed(false)
       setMime(result.mime)
       setSrc(selectedUrl)
       presentedTime = undefined
@@ -244,8 +240,8 @@ export function VideoPreview(props: {
       setInspecting(false)
       setColor(result.colorTransform)
       setPlaybackColor(result.colorTransform)
-    } catch (error) {
-      if (request === selection) setError(failureMessage(error, `Video ${index + 1} unavailable.`))
+    } catch {
+      if (request === selection) setError(index + 1)
     } finally {
       if (request === selection) setBusy(false)
       if (selectionRequest === controller) selectionRequest = undefined
@@ -262,7 +258,7 @@ export function VideoPreview(props: {
     queueMicrotask(() => props.onActiveChange?.(false))
   })
   return (
-    <div class="video-preview" role="group" aria-label="Video preview controls" aria-live="off" tabindex="0"
+    <div class="video-preview" role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
       onPointerEnter={() => void showThumbs()} onPointerLeave={() => setHovering(false)}
       onFocusIn={() => { focused = true; void showThumbs(); props.onActiveChange?.(true) }}
       onFocusOut={(event) => {
@@ -278,14 +274,10 @@ export function VideoPreview(props: {
           event.preventDefault(); event.stopPropagation(); void select((inspection()?.index ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1))
         }
       }}>
+      <Show when={!unavailable()} fallback={<ProductNotice tone="error">{message('videoPreview.cannotPlay')}</ProductNotice>}>
       <div class="video-preview-picture">
-        <Show when={canPlay()} fallback={
-          <Show when={src() === props.media.src && props.media.image !== undefined} fallback={<img src={src()} alt="Video poster" />}>
-            <canvas ref={poster} data-testid={props.appView ? 'app-preview-image' : undefined} class="app-preview-image" aria-label="Video poster" />
-          </Show>
-        }>
           <video ref={video} src={src()} poster={props.poster} data-testid={props.appView ? 'app-preview-video' : undefined}
-            aria-label={props.ariaLabel ?? 'Video preview'} playsinline preload="metadata" loop={preferences().loop}
+            aria-label={props.ariaLabel ?? message('videoPreview.preview')} playsinline preload="metadata" loop={preferences().loop}
             muted={props.overview === true || preferences().muted}
             onLoadedMetadata={(event) => {
               sync()
@@ -294,20 +286,28 @@ export function VideoPreview(props: {
               props.onDimensions?.({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
               if (preferences().autoplay) void play()
             }} onTimeUpdate={sync} onPlay={sync} onPause={sync}
-            onError={() => { setError('Video preview unavailable: the browser could not decode this rendition.'); props.onMediaError?.() }} />
-        </Show>
-        <Show when={frame()}>{(url) => <img class="video-preview-frame" src={url()} alt={`Video ${frameLabel()}`} />}</Show>
-        <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><img src={url()} alt={`${inspection()?.thumbnailCount} video timeline thumbnails`} /><Show when={thumbColor()}>{(label) => <span>Thumbnails: {label()}</span>}</Show></div>}</Show>
+            onError={() => {
+              video?.pause()
+              if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
+              setPlaying(false)
+              releaseFrame()
+              releaseThumbs()
+              setDecodeFailed(true)
+              props.onActiveChange?.(focused)
+              props.onMediaError?.()
+            }} />
+        <Show when={frame()}>{(url) => <img class="video-preview-frame" src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })} onError={() => { releaseFrame(); setError('frame') }} />}</Show>
+        <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><img src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
       </div>
       <div class="video-preview-controls">
-        <ProductSlider ariaLabel="Video position" min={0} max={total()} step={0.01}
+        <ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01}
           value={position()} disabled={busy() || total() <= 0} onInput={(value) => { void seek(`${value}s`) }} />
         <div class="video-preview-buttons">
-          <button type="button" disabled={!canPlay() || busy()} aria-label={playing() ? 'Pause video' : 'Play video'} onClick={() => { if (playing()) video?.pause(); else void play() }}>{playing() ? 'Pause' : 'Play'}</button>
+          <button type="button" disabled={!canPlay() || busy()} aria-label={message(playing() ? 'videoPreview.pauseLabel' : 'videoPreview.playLabel')} onClick={() => { if (playing()) video?.pause(); else void play() }}>{message(playing() ? 'videoPreview.pause' : 'videoPreview.play')}</button>
           {/* Pending requests use aria-disabled to retain keyboard focus. */}
-          <ProductIconButton label="Previous frame" icon={StepBack} data-tooltip-label="Previous frame" data-tooltip-shortcut="," disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(-1)} />
-          <ProductIconButton label="Next frame" icon={StepForward} data-tooltip-label="Next frame" data-tooltip-shortcut="." disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(1)} />
-          <For each={['loop', 'muted', 'autoplay'] as const}>{(key) => <button type="button" aria-label={key === 'muted' ? 'Mute video' : `${key === 'loop' ? 'Loop' : 'Autoplay'} video`} aria-pressed={preferences()[key]} onClick={() => changePreference(key)}>{key === 'muted' ? 'Mute' : key === 'loop' ? 'Loop' : 'Auto'}</button>}</For>
+          <ProductIconButton label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-label={message('videoPreview.previousFrame')} data-tooltip-shortcut="," disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(-1)} />
+          <ProductIconButton label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-label={message('videoPreview.nextFrame')} data-tooltip-shortcut="." disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(1)} />
+          <For each={['loop', 'muted', 'autoplay'] as const}>{(key) => <button type="button" aria-label={message(`videoPreview.${key}Label`)} aria-pressed={preferences()[key]} onClick={() => changePreference(key)}>{message(`videoPreview.${key}`)}</button>}</For>
         </div>
         <div class="video-preview-readout" data-testid="video-timing">
           {clock(position())} / {clock(total())}
@@ -317,24 +317,26 @@ export function VideoPreview(props: {
             <span>{message('videoPreview.fps', { rate: Number(fps()!.toFixed(3)) })}</span>
           </Show>
         </div>
-        <Show when={(inspection()?.count ?? 0) > 1}>
-          <div class="video-preview-navigation" aria-label="Video outputs">
-            <button type="button" aria-label="Previous video" disabled={busy() || inspection()!.index === 0} onClick={() => void select(inspection()!.index - 1)}>Previous</button>
+        <Show when={color()}>{(label) => <span class="video-preview-readout" data-testid="video-color-transform">{message('videoPreview.color', { transform: label() })}</span>}</Show>
+      </div>
+      </Show>
+      <Show when={(inspection()?.count ?? 0) > 1}>
+          <div class="video-preview-navigation" aria-label={message('videoPreview.outputs')}>
+            <button type="button" aria-label={message('videoPreview.previousVideo')} disabled={busy() || inspection()!.index === 0} onClick={() => void select(inspection()!.index - 1)}>{message('videoPreview.previous')}</button>
             <span>{inspection()!.index + 1} / {inspection()!.count}</span>
             <For each={Array.from({ length: Math.min(9, inspection()!.count) }, (_, offset) => Math.max(0, Math.min(inspection()!.index - 4, inspection()!.count - 9)) + offset)}>{(index) =>
-              <button class="video-preview-dot" type="button" aria-label={`Video ${index + 1}`} aria-pressed={inspection()!.index === index} disabled={busy()} onClick={() => void select(index)} />
+              <button class="video-preview-dot" type="button" aria-label={message('videoPreview.video', { index: index + 1 })} aria-pressed={inspection()!.index === index} disabled={busy()} onClick={() => void select(index)} />
             }</For>
-            <button type="button" aria-label="Next video" disabled={busy() || inspection()!.index === inspection()!.count - 1} onClick={() => void select(inspection()!.index + 1)}>Next</button>
+            <button type="button" aria-label={message('videoPreview.nextVideo')} disabled={busy() || inspection()!.index === inspection()!.count - 1} onClick={() => void select(inspection()!.index + 1)}>{message('videoPreview.next')}</button>
           </div>
         </Show>
-        <Show when={color()}>{(label) => <span class="video-preview-readout" data-testid="video-color-transform">Preview color: {label()}</span>}</Show>
-        <Show when={inspection()?.notice}>{(notice) => <span class="video-preview-notice" role="status">{notice()}</span>}</Show>
-        <Show when={error()}>{(message) => <span class="video-preview-notice" role="status">{message()}</span>}</Show>
-        <Show when={busy()}><span role="status">Loading video...</span></Show>
-      </div>
-      <Show when={props.media.download && src()}>
+      <Show when={error() !== undefined && (!unavailable() || typeof error() === 'number')}>
+        <ProductFieldError>{error() === 'frame' ? message('videoPreview.cannotShowFrame') : message('videoPreview.cannotLoadVideo', { index: error()! })}</ProductFieldError>
+      </Show>
+      <Show when={busy()}><span role="status">{message('videoPreview.loading')}</span></Show>
+      <Show when={props.media.download && src() && !decodeFailed()}>
         <PreviewDownload class="app-preview-download" {...(props.appView ? { testId: 'app-preview-download' } : {})}
-          download={{ src: frame() ?? src()!, name: `preview.${frame() || !canPlay() ? 'png' : mime() === 'video/webm' ? 'webm' : 'mp4'}` }} label="Download preview" />
+          download={{ src: frame() ?? src()!, name: `preview.${frame() || !canPlay() ? 'png' : mime() === 'video/webm' ? 'webm' : 'mp4'}` }} label={message('videoPreview.download')} />
       </Show>
     </div>
   )

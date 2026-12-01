@@ -337,7 +337,7 @@ test('shows real frame rendition refusals without an original download', async (
   const requests = await install(page, 'frame')
   const controls = page.getByRole('group', { name: 'Video preview controls', exact: true })
   await controls.getByRole('button', { name: 'Next frame', exact: true }).click()
-  await expect(controls.getByRole('status')).toHaveText('Frame unavailable. frame decoder unavailable')
+  await expect(controls.getByRole('alert')).toHaveText('This frame could not be shown.')
   await controls.screenshot({ path: testInfo.outputPath('video-frame-refusal.png') })
   expect(requests.some((url) => url.searchParams.get('rendition') === 'original')).toBe(false)
 })

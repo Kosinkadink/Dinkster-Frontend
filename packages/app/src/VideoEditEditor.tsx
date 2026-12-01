@@ -226,8 +226,7 @@ export function VideoEditEditor(props: VideoEditEditorProps) {
       <Show when={preview().error}><ProductNotice tone="status">{preview().error}</ProductNotice></Show>
       <Show when={previewUrl()}>{(url) => <div class="video-edit-source-preview"><VideoPreview
         media={{ kind: 'video', src: url() }} ariaLabel="Bounded source preview"
-        preferences={previewPreferences()} onPreferences={setPreviewPreferences}
-        onMediaError={() => setDecodeError('The bounded video preview could not be played.')} /></div>}</Show>
+        preferences={previewPreferences()} onPreferences={setPreviewPreferences} /></div>}</Show>
 
       <Show when={features().has('trim')}>
         <section class="video-edit-section" aria-label="Trim video">
