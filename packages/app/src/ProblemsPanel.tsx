@@ -2,7 +2,6 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup,
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Eye from 'lucide-solid/icons/eye'
 import Download from 'lucide-solid/icons/download'
-import Copy from 'lucide-solid/icons/copy'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
@@ -23,7 +22,8 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isNativeProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
+import { ProductCommandBlock, ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
+import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
   editor: Pick<DiagnosticFocusRequest, 'openField' | 'openAssetInput'> = {}): void {
@@ -105,7 +105,6 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const [install, setInstall] = createSignal<PackInstallReview>()
   const [progress, setProgress] = createSignal<PackPreparationProgress>()
   let preparationController: AbortController | undefined
-  const [commandsCopied, setCommandsCopied] = createSignal(false)
   createEffect(() => {
     activeTabId()
     tabs()
@@ -130,7 +129,6 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     const controller = new AbortController()
     preparationController = controller
     setProgress(undefined)
-    setCommandsCopied(false)
     setInstall(request)
     try {
       const packs = missingPacks().filter(([pack]) => selectedPack === undefined || pack === selectedPack).map(([pack, nodes]) => {
@@ -312,6 +310,17 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return action === undefined || action.disabled ? undefined : { label: action.label, icon: action.icon, run: () => void runFix(action) }
   }
 
+  const missingPack = ([pack, nodes]: ReturnType<typeof missingPacks>[number]) => <section class="problem" data-pack={pack}>
+    <h3>{packDisplayName(pack)}</h3>
+    <ul><For each={nodes}>{(node) => <li>
+      <span>{node.sourceClass}</span>
+      <code>{node.graphId}/{node.nodeId}</code>
+      <span class="imported-pack-status">{message('problems.importedPacks.installable')}</span>
+    </li>}</For></ul>
+    <ProductButton icon={Eye} variant="secondary" size="compact" disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
+      onClick={() => void planInstall(pack)}>{message('problems.importedPacks.planOne')}</ProductButton>
+  </section>
+
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
       <ProductProblems label={message('shell.panel.problems.title')} scope={selectionOnly() ? 'selection' : 'workflow'}
@@ -361,43 +370,29 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             <span class="problems-group-count">{missingPacks().length}</span>
           </div>
           <p>{message('problems.importedPacks.hint')}</p>
-          <For each={missingPacks()}>{([pack, nodes]) => (
-            <section class="problem" data-pack={pack}>
-              <h3>{pack}</h3>
-              <ul>
-                <For each={nodes}>{(node) => (
-                  <li>
-                    <span>{node.sourceClass}</span>
-                    <code>{node.graphId}/{node.nodeId}</code>
-                    <span class="imported-pack-status">{message('problems.importedPacks.installable')}</span>
-                  </li>
-                )}</For>
-              </ul>
-              <ProductButton icon={Eye} variant="secondary" size="compact"
-                disabled={install()?.phase === 'planning' || install()?.phase === 'applying'}
-                onClick={() => void planInstall(pack)}>{message('problems.importedPacks.planOne')}</ProductButton>
-            </section>
-          )}</For>
+          <Show when={missingPacks().some(([pack]) => isDinksterPack(pack))}>
+            <DinksterPackGroup count={missingPacks().filter(([pack]) => isDinksterPack(pack)).length} open={!missingPacks().some(([pack]) => !isDinksterPack(pack))}>
+              <For each={missingPacks().filter(([pack]) => isDinksterPack(pack))}>{missingPack}</For>
+            </DinksterPackGroup>
+          </Show>
+          <For each={missingPacks().filter(([pack]) => !isDinksterPack(pack))}>{missingPack}</For>
           <Show when={install()?.plan}>{(plan) => (
             <div class="problem-detail" data-testid="pack-install-review">
               <p>{message(plan().commands === undefined ? 'problems.importedPacks.reviewHint' : 'problems.importedPacks.terminalHint')}</p>
               <pre>{plan().review}</pre>
-              <Show when={plan().commands}>{(commands) => <>
-                <pre>{commands().join('\n')}</pre>
-                <ProductButton icon={Copy} labels={[message('problems.importedPacks.copied'), message('problems.importedPacks.copyCommands')]} variant="secondary" size="compact" onClick={async () => {
+              <Show when={plan().commands}>{(commands) => <div class="dinkster-command-list">
+                <For each={commands()}>{(command) => <ProductCommandBlock value={command} copy={async (text) => {
                   const review = install()
-                  setCommandsCopied(false)
+                  if (!review?.current()) throw new Error(message('projectNeeds.changed'))
                   try {
-                    await navigator.clipboard.writeText(commands().join('\n'))
-                    if (install() === review && review?.current()) {
-                      setInstall({ current: review.current, phase: 'review', plan: plan() })
-                      setCommandsCopied(true)
-                    }
-                  } catch {
+                    await navigator.clipboard.writeText(text)
+                    if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
+                  } catch (error) {
                     if (install() === review && review?.current()) setInstall({ ...review, error: message('problems.importedPacks.copyFailed') })
+                    throw error
                   }
-                }}>{message(commandsCopied() ? 'problems.importedPacks.copied' : 'problems.importedPacks.copyCommands')}</ProductButton>
-              </>}</Show>
+                }} />}</For>
+              </div>}</Show>
             </div>
           )}</Show>
           <Show when={install()?.error}>{(error) => (

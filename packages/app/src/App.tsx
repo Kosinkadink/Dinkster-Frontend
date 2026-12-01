@@ -397,10 +397,12 @@ export function App(props: {
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
-  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects'>
+  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName' | 'recovery'>
 }) {
   useFieldFocus()
   const app = props.app
+  const homeRecovery = props.shell?.recovery
+  app.homeRecovery = homeRecovery
   onCleanup(() => app.dispose())
   const browserParams = new URLSearchParams(window.location.search)
   const browserWindowContext: DesktopWindowContext = browserParams.get('dinksterWorkflow')
@@ -529,6 +531,7 @@ export function App(props: {
   const settingsRequest = useSignal(app.settingsOpenRequest)
   const activeTabId = useSignal(app.activeTabId)
   const dirtyTabs = useSignal(app.dirtyTabs)
+  const documentNameProblems = useSignal(app.documentNameProblems)
   const tabResultClears = useSignal(app.clearedTabResults)
   const collabTabs = useSignal(app.collabTabs)
   const boards = useSignal(app.boards.entries)
@@ -1488,7 +1491,7 @@ export function App(props: {
         ])
       } finally { setRetrying(false) }
     }
-    return <Show when={disconnected() || error()} fallback={props.children}>
+    return <Show when={(!homeRecovery || homeRecovery.state() === 'ready') && (disconnected() || error())} fallback={props.children}>
       <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
         <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
       } />
@@ -2173,7 +2176,7 @@ export function App(props: {
   }
   onCleanup(app.frontendDoors.command('workflow.new', {
     get label() { return message('templatesEntry.blank') },
-    run: () => { app.createWorkflow() },
+    run: async () => { await app.createWorkflow() },
   }))
   onCleanup(app.keybindings.register({ command: 'workflow.new', combo: 'Alt+N' }))
   const documentKeys = (command: string): readonly string[] | undefined => {
@@ -2202,8 +2205,8 @@ export function App(props: {
             ? app.openRemoteTemplate(ref.template, entry.title, backend.id, context.tab)
             : app.openTemplate(ref.pack, ref.id, entry.title, backend.id, context.tab)
         }}
-        onBlank={() => {
-          const workflow = app.createWorkflow()
+        onBlank={async () => {
+          const workflow = await app.createWorkflow()
           app.setTabTarget(workflow.id, backend.id)
           context.replaceWithWorkflow(workflow)
         }}
@@ -2930,6 +2933,7 @@ export function App(props: {
     observer.observe(trigger, { attributes: true, attributeFilter: ['aria-expanded'] })
   }), { defer: true }))
   const [projectName, setProjectName] = createSolidSignal(props.initialProjectName)
+  createEffect(() => props.shell?.setEditorProjectName(projectName()))
   // The name is read again when a modal closes, since the Projects dialog renames projects.
   createEffect(() => {
     const backend = backends()[0]
@@ -3235,6 +3239,12 @@ export function App(props: {
             onActivate={(event, tab) => activateTab(event, tab.id, p.groupId)}
             onClose={managedContext().kind === 'workflow' ? redockCurrentWindow : closeTab}
             onRename={(tab, title) => app.renameTab(tab.id, title)}
+            renameProblem={(tab) => documentNameProblems().get(tab.id)}
+            clearRenameProblem={(tab) => app.documentNameProblems.update((problems) => {
+              const next = new Map(problems)
+              next.delete(tab.id)
+              return next
+            })}
             canRename={(tab) => {
               const board = boardForTab(tab.id)
               return board ? app.boards.canRename(board.id) : !isPageTab(tab) && ['graph', 'app'].includes(tab.editorKind)
@@ -3427,9 +3437,9 @@ export function App(props: {
                         url={app.assetUrlForExecution(entry.ref, asset().digest)} mediaType={asset().mediaType} />}</Show>}
                       owner={{ id: tab().id, title: tab().title, lineage: tab().store.doc.lineage }}
                       executions={paneWorkflowExecutions()}
-                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined)}
+                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined || (app.backendForTab(tab()).id === 'local' && homeRecovery !== undefined && homeRecovery.state() !== 'ready'))}
                       blockedReason={(backendsTick(), app.engineOffReason(tab(), message))}
-                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
+                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined && (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready') ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
                           onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
                             ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
@@ -3676,6 +3686,14 @@ export function App(props: {
         )}
       </Show>
 
+      <Show when={homeRecovery?.state() === 'failed' && !homeRecovery.bannerDismissed()}>
+        <div class="dinkster-root">
+          <ProductErrorBanner onDismiss={() => homeRecovery?.dismissBanner()}
+            action={<ProductTextButton label={message('common.tryAgain')} pending={homeRecovery?.retrying()} onClick={() => { void homeRecovery?.retry() }} />}>
+            {message('shell.status.notAnsweringSentence')}
+          </ProductErrorBanner>
+        </div>
+      </Show>
       <div class="body" ref={bodyElement} onPointerDown={beginPanelDrag}>
         <IconBar
           hidden={!activityBarVisible()}
@@ -3858,6 +3876,7 @@ export function App(props: {
 
       <Show when={!panelDrag()?.started && tabDrag() === undefined ? tooltip() : undefined}>{(tip) => <ShellTooltip tip={tip()} />}</Show>
       <StatusBar app={app} backend={activeBackend} tab={activeTab} problems={problemsIndicator}
+        recovery={homeRecovery}
         setupStatus={setupStatus}
         visible={statusBarVisible} placement={placementStatus}
         context={() => {

@@ -233,6 +233,8 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
   await expect.poll(() => value(page, 'code')).toBe(0xab1203)
   await expect(editor(page)).toHaveCount(0)
 
+  // Close the code row's Display controls before moving another row under them.
+  await page.keyboard.press('Escape')
   await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
