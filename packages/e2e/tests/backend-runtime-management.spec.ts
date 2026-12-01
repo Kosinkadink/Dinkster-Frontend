@@ -32,13 +32,14 @@ test('saving an access token retries unloaded nodes without another action', asy
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(() => {
-    window.dinksterDesktop = {
+    const desktopWindow = window as Window & { dinksterDesktop?: unknown }
+    desktopWindow.dinksterDesktop = {
       locale: async () => 'en', info: async () => ({}),
       connectionCredentials: async () => ({ custody: true, profiles: ['cp-token'] }),
       setConnectionCredential: async (_id: string, _url: string | undefined, secret: string | null) => {
         await (window as unknown as { saveStudioToken(token: string | null): Promise<void> }).saveStudioToken(secret)
       },
-    } as typeof window.dinksterDesktop
+    }
   })
   await page.getByTestId('backends-sidebar-toggle').click()
   await setShellRegion(page, 'right', false)
