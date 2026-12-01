@@ -1,4 +1,6 @@
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import Mic from 'lucide-solid/icons/mic'
+import { ProductIcon } from '@dinkster/ui'
 import { formatByteSize } from '@dinkster/core'
 import './audio-controls.css'
 import { useAppMessage } from './locale.js'
@@ -34,7 +36,7 @@ export function AudioRecorder(props: {
   const [recordedBytes, setRecordedBytes] = createSignal(0)
   const [state, setState] = createSignal<'idle' | 'permission' | 'recording' | 'ready' | 'saving'>('idle')
   createEffect(() => props.onPendingChange?.(state() !== 'idle'))
-  const [message, setMessage] = createSignal(provider ? 'Microphone is off. Recording requires browser permission.' : 'Recording unavailable: this browser needs MediaRecorder and a secure microphone context.')
+  const [message, setMessage] = createSignal('')
   let generation = 0
   let stream: MediaStream | undefined
   let recorder: MediaRecorder | undefined
@@ -59,9 +61,9 @@ export function AudioRecorder(props: {
       const available = await provider?.devices() ?? []
       if (!live || generation !== request) return
       setDevices(available)
-      setMessage(available.length ? 'Choose a microphone, then Record. Device names may require permission.' : 'No microphone devices found. Connect a microphone or check browser permission.')
-    } catch (error) { if (live && generation === request) setMessage(`Device discovery failed: ${error instanceof Error ? error.message : String(error)}`) }
+    } catch { if (live && generation === request) setMessage('Could not find microphones. Check your browser microphone permission.') }
   }
+  onMount(() => { if (provider) void discover() })
   const stop = () => { if (recorder?.state === 'recording') recorder.stop(); release() }
   const record = async () => {
     if (!provider) return
@@ -97,12 +99,16 @@ export function AudioRecorder(props: {
       }
       recorder.start(250)
       setState('recording'); setMessage(`Recording microphone. Stops after ${limit()} seconds or 32 MB.`)
+      void discover()
       timer = setTimeout(() => { stop() }, limit() * 1000)
     } catch (error) {
       if (!live || generation !== request) return
       release(); setState('idle')
       const name = error instanceof Error ? error.name : ''
-      setMessage(name === 'NotAllowedError' ? 'Microphone permission denied. No audio captured.' : name === 'NotFoundError' ? 'No microphone device is available.' : `Recording unavailable: ${error instanceof Error ? error.message : String(error)}`)
+      setMessage(name === 'NotAllowedError' ? 'Microphone permission denied. Allow microphone access in your browser to record.'
+        : name === 'NotFoundError' ? 'No microphone device is available. Connect a microphone to record.'
+          : name === 'NotReadableError' ? 'The microphone could not be opened. Close other apps using it and try again.'
+            : 'Recording could not start. Check your microphone and browser permission, then try again.')
     }
   }
   const save = async () => {
@@ -119,12 +125,14 @@ export function AudioRecorder(props: {
   onCleanup(() => { live = false; cancel() })
   const idle = () => state() === 'idle' || state() === 'ready'
   return <section class="audio-recorder" aria-label="Record audio">
-    <p role="status">{state() === 'ready' && showReadyMessage
+    <Show when={provider} fallback={<p role="status">{window.isSecureContext === false
+      ? 'Recording is not available over this connection. Open Dinkster on the computer it runs on to record.'
+      : 'Recording is not available in this browser. Try a browser that supports microphone recording.'}</p>}>
+    <Show when={message() || state() === 'ready'}><p role="status">{state() === 'ready' && showReadyMessage
       ? appMessage('audioRecorder.ready', { bytes: formatByteSize(recordedBytes()) })
-      : message()}</p>
+      : message()}</p></Show>
     <Show when={state() === 'recording'}><p data-testid="audio-recorded-bytes">{appMessage('audioRecorder.recorded', { bytes: formatByteSize(recordedBytes()) })}</p></Show>
     <Show when={state() !== 'ready' && state() !== 'saving'}>
-      <ProductButton type="button" disabled={!provider || !idle() || props.disabled} onClick={() => void discover()}>Find microphones</ProductButton>
       <label>Microphone <ProductSelect
         ariaLabel="Microphone"
         disabled={!idle() || props.disabled === true}
@@ -132,11 +140,12 @@ export function AudioRecorder(props: {
         options={[{ id: '', label: 'Browser default', value: '' }, ...devices().map((entry, index) => ({ id: entry.deviceId, label: entry.label || `Microphone ${index + 1}`, value: entry.deviceId }))]}
         onSelect={(option) => setDevice(option.value)}
       /></label>
-      <label>Limit (s) <ProductNumberInput value={limit()} min={1} max={300} integer disabled={!idle() || props.disabled === true} onCommit={(value) => setLimit(Math.max(1, Math.min(300, Number(value) || 60)))} /></label>
-      <ProductButton type="button" variant="primary" disabled={!provider || !idle() || props.disabled} onClick={() => void record()}>Record microphone</ProductButton>
+      <label>Limit (s) <ProductNumberInput ariaLabel="Recording limit in seconds" value={limit()} min={1} max={300} integer disabled={!idle() || props.disabled === true} onCommit={(value) => setLimit(Math.max(1, Math.min(300, Number(value) || 60)))} /></label>
+      <Show when={state() === 'idle'}><ProductButton type="button" variant="primary" disabled={props.disabled} onClick={() => void record()}><ProductIcon icon={Mic} /><span>Record</span></ProductButton></Show>
     </Show>
     <Show when={state() === 'recording'}><ProductButton type="button" variant="danger" onClick={stop}>Stop recording</ProductButton></Show>
     <Show when={state() !== 'idle'}><ProductButton type="button" variant="ghost" disabled={state() === 'saving'} onClick={cancel}>Discard recording</ProductButton></Show>
     <Show when={state() === 'ready'}><ProductButton type="button" variant="primary" disabled={props.disabled} onClick={() => void save()}>Save recording</ProductButton></Show>
+    </Show>
   </section>
 }

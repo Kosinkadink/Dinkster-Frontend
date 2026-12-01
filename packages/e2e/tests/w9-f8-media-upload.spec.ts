@@ -203,7 +203,7 @@ test('source media upload adopts canonical refs and preserves list and cancel se
 
   const committedRevision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
   await openAsset(page)
-  await page.getByTestId('asset-editor').getByTestId('asset-selection-remove').click()
+  await page.getByTestId('asset-chip').first().getByRole('button').click()
   await page.getByTestId('asset-editor').getByRole('button', { name: 'cancel' }).click()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(committedRevision)
   expect(await page.evaluate(() =>
@@ -257,7 +257,7 @@ test('source media upload adopts canonical refs and preserves list and cancel se
   const uploadingEditor = page.getByTestId('asset-editor')
   await expect(uploadingEditor.getByText('Uploading files...', { exact: true })).toBeVisible()
   await expect(uploadingEditor.getByTestId('asset-upload-trigger')).toBeDisabled()
-  await expect(uploadingEditor.getByTestId('asset-selection-remove')).toBeDisabled()
+  await expect(uploadingEditor.getByTestId('asset-selection-remove')).toHaveCount(0)
   await expect(uploadingEditor.getByRole('button', { name: 'Cancel' })).toBeEnabled()
   await page.screenshot({ path: `${PROOF}/uploading-1600x950.png`, fullPage: true })
   await page.getByTestId('asset-editor').getByRole('button', { name: 'cancel' }).click()

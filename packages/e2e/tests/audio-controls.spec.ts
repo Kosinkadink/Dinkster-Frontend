@@ -21,7 +21,8 @@ test.beforeEach(async ({ page }) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated test' }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'test' }, devices: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'audio-test', schemaWire: 2 }, nodes: {} } }))
-  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/mounts*', (route) => route.fulfill({ json: { mounts: [{ id: 'recordings', mode: 'readwrite', state: 'ready' }], importMount: 'recordings' } }))
+  await page.route('/api/mounts/locations*', (route) => route.fulfill({ json: { mounts: [{ id: 'recordings', path: '/recordings' }], activeMounts: [{ id: 'recordings', path: '/recordings', mode: 'readwrite', state: 'ready' }], importMount: 'recordings', locations: [] } }))
   await page.routeWebSocket('**/api/events?*', () => {})
 })
 
@@ -139,6 +140,7 @@ test('waveform, window scrub, batch, local loop/gain and App playback', async ({
   await transport.getByRole('button', { name: 'Pause audio' }).click()
   await transport.getByRole('button', { name: 'Loop', exact: true }).click()
   await expect(transport.getByRole('button', { name: 'Loop', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await transport.getByRole('button', { name: 'Preview volume', exact: true }).click()
   await transport.getByRole('slider', { name: 'Preview volume', exact: true }).press('Home')
   expect(await transport.locator('audio').evaluate((el) => (el as HTMLAudioElement).volume)).toBe(0)
   await transport.getByRole('button', { name: 'Next audio batch' }).click()
@@ -176,7 +178,55 @@ test('missing audio rendition capabilities stay visible without a full download'
   await transport.screenshot({ path: info.outputPath('audio-capability-unavailable.png') })
 })
 
+test('audio chooser uses the waveform to seek and toggles the chosen file', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const asset = { digest: `blake3:${'d'.repeat(64)}`, name: 'Evening birds.wav', size: wav().length, mediaType: 'audio/wav', virtualPath: 'mounts/sounds/Evening birds.wav', kind: 'media/audio' }
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [{ id: 'sounds', path: '/sounds', mode: 'readwrite', state: 'ready', kind: 'media/audio' }] } }))
+  await page.route('/api/mounts/locations*', (route) => route.fulfill({ json: { mounts: [{ id: 'sounds', path: '/sounds', mode: 'readwrite', state: 'ready' }], activeMounts: [{ id: 'sounds', path: '/sounds', mode: 'readwrite', state: 'ready' }], importMount: 'sounds', locations: [{ storage: 'mount', mount: 'sounds', virtualPath: asset.virtualPath, path: '/sounds/Evening birds.wav' }] } }))
+  await page.route(/\/api\/mounts\/(?:[^/]+\/)?entries/, (route) => route.fulfill({ json: { entries: [asset] } }))
+  await page.route('**/api/assets/blake3%3A*', (route) => route.fulfill({ contentType: 'audio/wav', body: wav() }))
+  await graph(page)
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((entry) => entry.id === 'audio')!
+    const row = node.layout.rows.find((entry) => entry.kind === 'widget' && entry.inputId === 'clip')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
+  })
+  await page.mouse.dblclick(point.x, point.y)
+  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  const editor = page.getByTestId('asset-editor')
+  await expect(editor).toBeVisible()
+  await editor.screenshot({ path: info.outputPath('chooser-empty.png') })
+  await editor.getByText(asset.name, { exact: true }).first().click()
+  const transport = editor.locator('.audio-transport')
+  await expect(transport.getByRole('button', { name: 'Play audio' })).toBeEnabled()
+  await editor.screenshot({ path: info.outputPath('chooser-selected.png') })
+  const waveform = transport.locator('.audio-waveform')
+  const bounds = (await waveform.boundingBox())!
+  await page.mouse.move(bounds.x + bounds.width * 0.2, bounds.y + bounds.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(bounds.x + bounds.width * 0.7, bounds.y + bounds.height / 2, { steps: 12 })
+  await page.mouse.up()
+  await expect.poll(() => transport.locator('audio').evaluate((audio) => (audio as HTMLAudioElement).currentTime)).toBeCloseTo(2.1, 1)
+  await transport.getByRole('button', { name: 'Play audio' }).click()
+  await expect(transport.getByRole('button', { name: 'Pause audio' })).toBeVisible()
+  await editor.screenshot({ path: info.outputPath('chooser-playing.png') })
+  await expect(transport.getByRole('slider', { name: 'Preview volume', exact: true })).toBeHidden()
+  await transport.getByRole('button', { name: 'Preview volume', exact: true }).click()
+  await transport.getByRole('slider', { name: 'Preview volume', exact: true }).press('Home')
+  expect(await transport.locator('audio').evaluate((audio) => (audio as HTMLAudioElement).volume)).toBe(0)
+  await expect(editor.getByRole('radio', { name: 'List', exact: true })).toBeVisible()
+  await expect(editor.getByRole('radio', { name: 'Grid', exact: true })).toBeVisible()
+  await expect(editor.getByText('Clear selection', { exact: true })).toHaveCount(0)
+  await expect(editor.getByText('Copy path', { exact: true })).toHaveCount(0)
+  await editor.locator('.collection-items').getByText(asset.name, { exact: true }).click()
+  await expect(editor.getByTestId('asset-selection-summary')).toContainText('Nothing selected')
+  await expect(transport).toHaveCount(0)
+})
+
 for (const denied of [true, false]) test(`recording asset flow, permission denied ${denied}`, async ({ page }, info) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
   await page.addInitScript((deny) => {
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => {
       if (deny) throw new DOMException('Test denial', 'NotAllowedError')
@@ -210,8 +260,9 @@ for (const denied of [true, false]) test(`recording asset flow, permission denie
   await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
   const recorder = page.getByRole('region', { name: 'Record audio', exact: true })
   await expect(recorder).toBeVisible()
+  await page.getByTestId('asset-editor').screenshot({ path: info.outputPath('recorder-ready.png') })
   expect(uploads).toBe(0)
-  await recorder.getByRole('button', { name: 'Record microphone' }).click()
+  await recorder.getByRole('button', { name: 'Record', exact: true }).click()
   if (denied) {
     await expect(recorder).toContainText('Microphone permission denied')
     await recorder.screenshot({ path: info.outputPath('audio-permission-denied.png') })
@@ -219,6 +270,7 @@ for (const denied of [true, false]) test(`recording asset flow, permission denie
   } else {
     await expect(recorder).toContainText('Recording microphone')
     await expect(recorder.getByTestId('audio-recorded-bytes')).toHaveText(/^Recorded [1-9][0-9]*(?:\.[0-9]+)? (?:B|KB|MB)$/)
+    await page.getByTestId('asset-editor').screenshot({ path: info.outputPath('recorder-recording.png') })
     await recorder.getByRole('button', { name: 'Stop recording' }).click()
     await expect(recorder.getByRole('button', { name: 'Save recording' })).toBeVisible()
     await recorder.getByRole('button', { name: 'Save recording' }).click()

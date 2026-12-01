@@ -142,28 +142,24 @@ test(PHYSICAL_MICROPHONE
   await selectProductOption(page, page.getByTestId('upload-destination-mount'), 'output')
   let selectedDevice: Buffer | undefined
   if (PHYSICAL_MICROPHONE) {
-    await recorder.getByRole('button', { name: 'Find microphones' }).click()
     const microphone = recorder.getByRole('combobox', { name: 'Microphone' })
-    const matchingDevices = () => microphone.locator('option').evaluateAll(
-      (options, label) => options.filter((option) => option.textContent === label).length,
-      PHYSICAL_MICROPHONE,
-    )
-    if (await matchingDevices() === 0) {
-      await recorder.getByRole('button', { name: 'Record microphone' }).click()
+    await microphone.click()
+    if (await page.getByRole('option', { name: PHYSICAL_MICROPHONE, exact: true }).count() === 0) {
+      await page.keyboard.press('Escape')
+      await recorder.getByRole('button', { name: 'Record', exact: true }).click()
       await expect(recorder).toContainText('Recording microphone')
       await recorder.getByRole('button', { name: 'Discard recording' }).click()
       await expect(recorder).toContainText('Recording cancelled')
       await page.evaluate(() => {
         (window as unknown as { __dinksterRecordedAudioChunks: Promise<readonly number[]>[] }).__dinksterRecordedAudioChunks.length = 0
       })
-      await recorder.getByRole('button', { name: 'Find microphones' }).click()
+      await microphone.click()
     }
-    await expect.poll(matchingDevices).toBe(1)
-    await microphone.selectOption({ label: PHYSICAL_MICROPHONE })
+    await page.getByRole('option', { name: PHYSICAL_MICROPHONE, exact: true }).click()
     selectedDevice = await page.getByTestId('asset-editor').screenshot({ animations: 'disabled' })
     await testInfo.attach('physical-microphone-selected', { body: selectedDevice, contentType: 'image/png' })
   }
-  await recorder.getByRole('button', { name: 'Record microphone' }).click()
+  await recorder.getByRole('button', { name: 'Record', exact: true }).click()
   await expect(recorder).toContainText('Recording microphone')
   await expect(recorder.getByTestId('audio-recorded-bytes')).toHaveText(/Recorded [1-9][0-9]* bytes/)
   if (PHYSICAL_MICROPHONE) {

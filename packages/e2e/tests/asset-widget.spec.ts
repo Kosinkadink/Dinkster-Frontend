@@ -172,9 +172,10 @@ test('asset editing uses the product modal with focus, close, touchscreen, and n
   await expect(page.getByTestId('graph-canvas')).toBeFocused()
 })
 
-test('clear stages an empty selection and Apply commits null', async ({ page }) => {
+test('choosing the stored row again stages an empty selection and Apply commits null', async ({ page }) => {
   await openAsset(page)
-  await page.getByTestId('asset-editor').getByTestId('asset-selection-remove').click()
+  const name = (await value(page))!.name
+  await page.getByTestId('asset-editor').getByRole('option').filter({ hasText: name }).click()
   // Clear only stages: the editor stays open until Apply commits.
   await expect(page.getByTestId('asset-editor')).toBeVisible()
   await page.getByTestId('asset-apply').click()
@@ -573,7 +574,8 @@ test.describe('multi-select on list-of-asset declarations', () => {
     await expect(editor.getByTestId('asset-chip')).toHaveCount(2)
     // Clear is staged under multi-select: the editor stays open and the
     // stored array is untouched until Apply (scalar keeps commit-and-close).
-    await editor.getByTestId('asset-selection-remove').click()
+    await editor.getByRole('button', { name: 'Remove img1.png' }).click()
+    await editor.getByRole('button', { name: 'Remove img2.png' }).click()
     await expect(editor.getByTestId('asset-chip')).toHaveCount(0)
     await expect(editor).toBeVisible()
     expect(await value(page)).toEqual([ref(1), ref(2)])
@@ -582,7 +584,8 @@ test.describe('multi-select on list-of-asset declarations', () => {
     expect(await value(page)).toEqual([ref(1), ref(2)])
     // Clear then Apply commits the empty array.
     await openAsset(page)
-    await editor.getByTestId('asset-selection-remove').click()
+    await editor.getByRole('button', { name: 'Remove img1.png' }).click()
+    await editor.getByRole('button', { name: 'Remove img2.png' }).click()
     await editor.getByTestId('asset-apply').click()
     await expect(editor).not.toBeVisible()
     expect(await value(page)).toEqual([])
@@ -645,7 +648,8 @@ test.describe('multi-select on list-of-asset declarations', () => {
       await openAsset(page)
       const editor = page.getByTestId('asset-editor')
       await expect(editor.getByTestId('asset-chip')).toHaveCount(2)
-      await editor.getByTestId('asset-selection-remove').click()
+      await editor.getByRole('button', { name: 'Remove img1.png' }).click()
+      await editor.getByRole('button', { name: 'Remove img2.png' }).click()
       await expect(editor.getByTestId('asset-chip')).toHaveCount(0)
       await editor.getByTestId('asset-apply').click()
       await expect(editor).not.toBeVisible()

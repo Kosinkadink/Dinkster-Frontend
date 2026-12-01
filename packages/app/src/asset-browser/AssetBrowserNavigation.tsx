@@ -1,4 +1,6 @@
 import { For, Show } from 'solid-js'
+import List from 'lucide-solid/icons/list'
+import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import type { CollectionSource } from '@dinkster/core'
 import { ProductSegmented, ProductTextButton } from '@dinkster/ui'
 import type { CollectionViewMode } from '../collections.js'
@@ -41,7 +43,7 @@ export function AssetBrowserNavigation(props: {
       </Show>
       <Show when={!props.firstLoadFailed}><div class="asset-view-switch">
         <ProductSegmented label={message('assets.view.label')} value={props.mode} onChange={(value) => props.setMode(value as CollectionViewMode)}
-          options={[{ value: 'list', label: message('assets.view.names') }, { value: 'grid', label: message('assets.view.pictures') }]} />
+          options={[{ value: 'list', label: message('assets.view.list'), icon: List }, { value: 'grid', label: message('assets.view.grid'), icon: Grid2X2 }]} />
       </div></Show>
     </div>
     <p class="asset-scope" data-testid="asset-scope">{message(props.recursive ? 'assets.scope.subfolders' : 'assets.scope.this', {

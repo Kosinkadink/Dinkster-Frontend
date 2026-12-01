@@ -40,7 +40,6 @@ import { AssetSelectionEditor } from './AssetSelectionEditor.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { activeProjectId } from '../projects.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
-import { AssetFileLocation } from '../AssetFileLocation.js'
 import { FileName } from '../FileName.js'
 import { ModalSurface } from '../ModalSurface.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
@@ -266,6 +265,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     setAssetSelection(change(assetSelection()))
     setAssetError(undefined)
     published()
+    if (assetSelection().length === 0) {
+      setAssetSelectedItem(undefined); setAssetSelectedModel(undefined); setInspectedModel(undefined); clearAssetPreview()
+    }
     return true
   }
   const sameAssetRef = (a: AssetRef, b: AssetRef): boolean =>
@@ -556,8 +558,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     pickAssetRef(ref)
   }
 
-  /** Stage a pick into the selection panel; the footer Apply button
-   * commits. Multi-select toggles membership; single-select replaces. */
+  /** Stage a pick into the selection panel; choosing it again clears it. */
   const pickAssetRef = (ref: AssetRef): void => {
     if (assetUploading()) return
     if (assetMulti) {
@@ -566,14 +567,16 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       })
       return
     }
-    void stageAssetSelection(() => [ref], () => { void publishAssetRefPreview(ref) })
+    void stageAssetSelection((current) => current.some((selected) => sameAssetRef(selected, ref)) ? [] : [ref], () => {
+      if (assetSelection().length > 0) void publishAssetRefPreview(ref)
+    })
   }
 
   const pickLogicalModelRef = (ref: AssetRef, detail: LogicalModelPickDetail): void => {
     if (assetUploading()) return
     setAssetSelectedItem(undefined)
     if (!assetMulti) {
-      void stageAssetSelection(() => [ref], () => {
+      void stageAssetSelection((current) => current.some((selected) => selected.digest === ref.digest) ? [] : [ref], () => {
         setAssetSelectedModel(detail)
         void publishAssetRefPreview(ref)
       })
@@ -753,9 +756,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           : selection
         commitEditorValue(assetScalarMerge && committed.length === 0 ? null : [...committed])
       }}>
-      <Icon icon={Check} /> {assetSelection().length === 0 ? message('assets.picker.useNone') : assetMulti
+      <Icon icon={Check} /><span>{assetSelection().length === 0 ? message('assets.picker.useNone') : assetMulti
         ? `Use ${assetSelection().length} ${assetSelection().length === 1 ? assetVocabulary().singular : assetVocabulary().plural}`
-        : `Use ${assetVocabulary().singular}`}
+        : `Use ${assetVocabulary().singular}`}</span>
     </ProductButton>
     </Show>
   </ProductActionFooter>
@@ -1073,24 +1076,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               <Show when={inspectedModelDetail() ?? selectionDetailModel()} keyed>
                 {(detail) => <LogicalModelVariantFacts detail={detail} />}
               </Show>
-              <div class="asset-selection-actions">
-              <Show when={uploadBackend.protocol === 'dinkster' ? uploadBackend : undefined} keyed>
-                {(backend) => <Show when={assetSelection()[0]} keyed>{(ref) => <AssetFileLocation compact connection={backend.connection}
-                  backendUrl={backend.baseUrl} digest={ref.digest} name={ref.name} project={project}
-                  isCurrent={() => live && props.backend() === backend && activeProjectId() === project} />}</Show>}
-              </Show>
-              <Show when={assetSelection().length > 0}>
-                {/* Clearing only stages an empty selection: nothing commits
-                    before the footer commit, Cancel restores the stored
-                    value. */}
-                <ProductTextButton
-                  label={message('assets.selection.clear')}
-                  data-testid="asset-selection-remove"
-                  disabled={assetUploading()}
-                  onClick={() => { void stageAssetSelection(() => [], () => { setAssetSelectedItem(undefined); setAssetSelectedModel(undefined); setInspectedModel(undefined); clearAssetPreview() }) }}
-                />
-              </Show>
-              </div>
               </div>
             </section>
             </Show>

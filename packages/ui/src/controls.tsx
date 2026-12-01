@@ -347,7 +347,7 @@ export function ProductSegmented(props: {
    * `disabled` is the reason an option cannot be chosen. The option keeps its
    * place, and the reason is its accessible description and its tooltip.
    */
-  options: readonly { value: string; label: string; disabled?: string | undefined }[]
+  options: readonly { value: string; label: string; icon?: LucideIcon; disabled?: string | undefined }[]
   onChange: (value: string) => void
 }) {
   useFieldFocus()
@@ -383,6 +383,7 @@ export function ProductSegmented(props: {
                   aria-describedby={option.disabled === undefined ? undefined : reasonId}
                   onChange={() => props.onChange(option.value)}
                 />
+                <Show when={option.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
                 <span>{option.label}</span>
               </label>
               {/* Outside the label, so the reason never joins the option's name. */}

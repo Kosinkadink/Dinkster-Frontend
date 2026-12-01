@@ -436,7 +436,7 @@ try {
       await assets.getByTestId('collection-search').fill('png')
       await expect(assets.getByTestId('collection-entry')).toHaveCount(3)
       await assets
-        .getByRole('button', { name: 'Pictures', exact: true })
+        .getByRole('radio', { name: 'Grid', exact: true })
         .click()
       await capture('assets-pictures')
       await assets
@@ -444,7 +444,7 @@ try {
         .filter({ hasText: '000074.png' })
         .click()
       await capture('assets-selected')
-      await assets.getByRole('button', { name: 'Names', exact: true }).click()
+      await assets.getByRole('radio', { name: 'List', exact: true }).click()
       await capture('assets-names')
     } catch (error) {
       await capture('failed')

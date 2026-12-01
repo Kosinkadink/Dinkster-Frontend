@@ -922,12 +922,9 @@ describe('ASSET widget modal integration', () => {
 
     expect(mounted.root.querySelector('[data-testid="asset-apply"]') === null).toBe(!stored)
     choices[0]!.click()
-    await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-selection-remove"]')).not.toBeNull())
-    const remove = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-selection-remove"]')
-    expect(remove).not.toBeNull()
-    expect(remove?.textContent).toContain('Clear selection')
-    remove!.click()
-    await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-selection-remove"]')).toBeNull())
+    await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-apply"]')?.textContent).toContain('Use model'))
+    choices[0]!.click()
+    await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toContain('Nothing selected'))
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
     const apply = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')
     if (stored) {
@@ -1726,7 +1723,7 @@ describe('registered interactive widget expanded-editor integration', () => {
     }
     const backend = { protocol: 'dinkster', id: 'native', connection: {
       ...assetLocationMethods, fetchAssetBlob,
-      listMountEntries: async () => ({ entries: [{
+      listMountEntries: async () => ({ entries: [action === 'remove' ? { ...ref, kind: 'media/image' } : {
         ...ref, digest: `blake3:${'b'.repeat(64)}`, name: 'replacement.png', virtualPath: 'mounts/input/replacement.png', kind: 'media/image',
       }] }),
       fetchAssetMetadata: async () => undefined,
@@ -1756,7 +1753,10 @@ describe('registered interactive widget expanded-editor integration', () => {
         await vi.waitFor(() => expect(signal).not.toBe(original))
         expect(signal!.aborted).toBe(false)
       }
-      else root.querySelector<HTMLButtonElement>('[data-testid="asset-selection-remove"]')!.click()
+      else {
+        await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-entry"]')).not.toBeNull())
+        root.querySelector<HTMLElement>('[data-testid="collection-entry"]')!.click()
+      }
       await vi.waitFor(() => expect(original.aborted).toBe(true))
       finishOriginal(new Blob([new Uint8Array(4)]))
       await new Promise<void>((resolve) => queueMicrotask(resolve))

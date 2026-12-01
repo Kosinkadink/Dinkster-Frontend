@@ -19,6 +19,7 @@ import {
   CircleAlert,
   Download,
   Ellipsis,
+  Grid2X2,
   LayoutList,
   PanelLeft,
   PanelBottom,
@@ -179,8 +180,13 @@ function Section(props: {
 function SegmentedStates() {
   const [scope, setScope] = createSignal('all')
   const [range, setRange] = createSignal('day')
+  const [view, setView] = createSignal('list')
   return (
     <Section title="Unavailable choices" components="ProductSegmented">
+      <div><ProductSegmented label="File view" value={view()} onChange={setView} options={[
+        { value: 'list', label: 'List', icon: LayoutList },
+        { value: 'grid', label: 'Grid', icon: Grid2X2 },
+      ]} /></div>
       <div><ProductSegmented label="Runs scope" value={scope()} onChange={setScope} options={[
         { value: 'workflow', label: 'This workflow', disabled: 'A page is in front, not a workflow.' },
         { value: 'all', label: 'All workflows' },
