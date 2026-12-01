@@ -678,8 +678,12 @@ export function ProductBoard(props: ProductBoardProps) {
     let spacing = 48
     while (spacing * view.scale < 20) spacing *= 2
     spacing *= view.scale
-    const radius = Math.max(3, 4 * view.scale)
     const pixel = 1 / bounds.density
+    // The center occupies one device pixel; whole-pixel arms make the total extent odd.
+    const radius = Math.max(
+      Math.ceil((5 * bounds.density - 1) / 2),
+      Math.round((7 * view.scale * bounds.density - 1) / 2),
+    ) * pixel
     const snapX = (x: number) => Math.round((x + bounds.x) * bounds.density) / bounds.density - bounds.x
     const snapY = (y: number) => Math.round((y + bounds.y) * bounds.density) / bounds.density - bounds.y
     const startX = ((view.x + spacing / 2) % spacing + spacing) % spacing - spacing
@@ -687,13 +691,13 @@ export function ProductBoard(props: ProductBoardProps) {
     const marks: string[] = []
     // Draw in screen space: fractional SVG pattern tiles are resampled even with crispEdges.
     for (let y = startY; y < bounds.height + radius; y += spacing) {
-      const top = snapY(y - radius)
-      const bottom = snapY(y + radius)
       const middleY = snapY(y)
+      const top = middleY - radius
+      const bottom = middleY + radius + pixel
       for (let x = startX; x < bounds.width + radius; x += spacing) {
-        const left = snapX(x - radius)
-        const right = snapX(x + radius)
         const middleX = snapX(x)
+        const left = middleX - radius
+        const right = middleX + radius + pixel
         marks.push(`M ${left} ${middleY} H ${middleX} V ${top} h ${pixel} V ${middleY} H ${right} v ${pixel} H ${middleX + pixel} V ${bottom} h ${-pixel} V ${middleY + pixel} H ${left} Z`)
       }
     }
