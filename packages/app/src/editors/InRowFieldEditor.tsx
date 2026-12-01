@@ -365,11 +365,11 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           ),
         })}
         messages={noteLine === undefined ? undefined : automatic?.().kept === 'stale'
-          ? <p class="dinkster-canvas-side-problem">
+          ? <CanvasSidePart problem={<>
               {noteLine}{' '}
               {automatic()?.call === undefined || inRow.retryAutomatic === undefined ? null
                 : <CanvasSideLink onClick={() => inRow.retryAutomatic!()}>{message('common.tryAgain')}</CanvasSideLink>}
-            </p>
+            </>} />
           : <p class="dinkster-canvas-side-note">{noteLine}</p>}
         facts={facts}
         {...(result === undefined ? {} : { result })}
