@@ -26,8 +26,78 @@ async function expectWholeTabs(tablist: Locator, tabs: Locator): Promise<void> {
 }
 
 test.beforeEach(async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/')
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
+})
+
+test('phone side sheets keep their content and controls inside both edges', async ({ page }) => {
+  const mount = 'photography-studio-numbered-render-library'
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [
+    { id: 'output', mode: 'readwrite', state: 'ready', entryCount: 0 },
+    { id: mount, mode: 'read', state: 'ready', entryCount: 0 },
+  ] } }))
+  await page.route('**/api/mounts/*/entries?*', (route) => route.fulfill({ json: { entries: [] } }))
+  await page.reload()
+  await expect(page.getByTestId('queue-button')).toBeEnabled()
+  await setShellRegion(page, 'right', false)
+  for (const width of [390, 520, 521, 1440]) {
+    await page.setViewportSize({ width, height: 844 })
+    for (const [toggle, body] of [
+      ['assets-toggle', 'assets-overlay'],
+      ['library-toggle', 'library-overlay'],
+      ['backends-sidebar-toggle', 'backends-panel'],
+      ['storage-sidebar-toggle', 'storage-panel'],
+      ['extensions-toggle', 'extensions-panel'],
+    ] as const) {
+      await page.getByTestId(toggle).click()
+      const panel = page.getByTestId(body)
+      await expect(panel).toBeVisible()
+      if (body === 'assets-overlay') {
+        await panel.getByTestId('asset-source-select').click()
+        await page.getByRole('option', { name: `${mount} 0`, exact: true }).click()
+      }
+      const dock = page.getByTestId('dock-panel')
+      await expect.poll(async () => {
+        const sheet = (await dock.boundingBox())!
+        const content = (await panel.boundingBox())!
+        return content.x >= sheet.x - 1 && content.x + content.width <= sheet.x + sheet.width + 1
+      }).toBe(true)
+      if (body === 'assets-overlay' || body === 'library-overlay') {
+        const sheet = (await dock.boundingBox())!
+        await expect(panel.getByTestId('collection-search')).toBeVisible()
+        const search = (await panel.getByTestId('collection-search').boundingBox())!
+        expect(search.x).toBeGreaterThan(sheet.x)
+        expect(search.x + search.width).toBeLessThan(sheet.x + sheet.width)
+        const collection = panel.locator('.collection-panel')
+        if (body === 'assets-overlay') {
+          const source = panel.getByTestId('asset-source-select')
+          for (const view of ['Pictures', 'Names']) {
+            await panel.getByRole('button', { name: view, exact: true }).click()
+            const choice = (await source.boundingBox())!
+            const slot = (await panel.locator('.asset-path-source').boundingBox())!
+            expect(choice.x).toBeGreaterThan(sheet.x)
+            expect(choice.x + choice.width).toBeLessThan(sheet.x + sheet.width)
+            expect(choice.x + choice.width).toBeLessThanOrEqual(slot.x + slot.width)
+            expect(await collection.evaluate((element) => element.scrollLeft)).toBe(0)
+          }
+        }
+        expect(await collection.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0)
+      }
+      await page.getByTestId('dock-zone-left').getByTestId('dock-zone-close').click()
+      await expect(dock).not.toBeVisible()
+    }
+    await setShellRegion(page, 'right', true)
+    const rail = page.getByRole('complementary', { name: 'Inspector panels' })
+    const zone = page.getByTestId('dock-zone-right')
+    await expect.poll(async () => {
+      const sheet = (await rail.boundingBox())!
+      const content = (await zone.boundingBox())!
+      return content.x >= sheet.x - 1 && content.x + content.width <= sheet.x + sheet.width + 1
+    }).toBe(true)
+    await zone.getByTestId('dock-zone-close').click()
+    await expect(rail).not.toBeVisible()
+  }
 })
 
 test('bottom zone repairs its rendered active tab across when flips and runtime registration', async ({ page }) => {
