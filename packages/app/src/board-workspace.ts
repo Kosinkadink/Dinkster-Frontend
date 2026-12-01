@@ -1,5 +1,5 @@
 import {
-  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, elabInputsOf, elaborateInterface, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
+  BOARD_MAX_NAME, BOARD_MEDIA_TYPE, DocumentStore, assetMultiSelect, boardMediaKindOf, buildGraphConnectivity, connectSharedBoardSession, coreCommandRegistry, createLocalBoardSession, createSignal, defaultValuesOf, documentResolver, effectiveWidgetDefault, elabInputsOf, elaborateInterface, exposedKey, exposedToJson, isAssetWidgetInput, isValidCollabTitle, jsonSameValue, loadBoard, loadDocument, planBoardCommand, t, valueKeyOf,
   type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type BoardTake, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
 } from '@dinkster/core'
 import type { AssetUploadDestination, DinksterConnection, LibraryRecord } from '@dinkster/client'
@@ -104,8 +104,16 @@ export function boardTakeValues(document: WorkflowDocument, resolve: (type: stri
       values[key] = row.value
       names[key] = row.label
     }
-    for (const [valueKey, entry] of cardEditorWrites(row, document, resolve)) {
-      const value = row.node.values[valueKey]
+    const writes = cardEditorWrites(row, document, resolve)
+    if (!writes.size) continue
+    const schema = documentResolver(document, resolve)(row.node.type)
+    const graph = document.graphs[row.entry.graphId]!
+    const inputs = schema ? elabInputsOf(elaborateInterface(schema, row.node, buildGraphConnectivity(graph)(row.node.id))) : []
+    for (const [valueKey, entry] of writes) {
+      const input = inputs.find((input) => valueKeyOf(input) === valueKey)
+      const stored = row.node.values[valueKey]
+      const value = stored !== undefined ? stored : input?.automatic?.value ??
+        (input?.spec.widget ? effectiveWidgetDefault(input.spec.widget) : undefined)
       if (value === undefined) continue
       const key = exposedKey(entry)
       values[key] = value

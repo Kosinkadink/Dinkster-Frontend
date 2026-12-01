@@ -425,9 +425,23 @@ describe('Board card sources', () => {
 
   it('delivers only a card run\'s recorded saved files, including partial saves, without replaying removed results', async () => {
     const { backend } = await nativeSetup()
+    const registry = backend.registry.get()!
+    const destination: NodeSchema = { type: 'test.destination', displayName: 'Destination', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'mount', optional: false, type: { kind: 'concrete', name: 'STRING' },
+          widget: { widgetType: 'STRING', options: {}, default: 'output' } },
+        { kind: 'input', id: 'name', optional: false, type: { kind: 'concrete', name: 'STRING' },
+          widget: { widgetType: 'STRING', options: {}, default: 'Saved take' } },
+        { kind: 'editor', id: 'target', widget: { widgetType: 'SAVE_TARGET', options: {}, writes: { mount: 'mount', name: 'name' } } },
+      ] }
+    backend.registry.set({ ...registry, resolve: (type) => type === destination.type ? destination : registry.resolve(type) })
     vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue(record())
     vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify({ ...CHAIN_DOC,
-      ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'n0', inputId: 'a' }] },
+      graphs: { g0: { ...CHAIN_DOC.graphs.g0, nodes: { ...CHAIN_DOC.graphs.g0.nodes,
+        destination: { id: 'destination', type: destination.type, values: {} },
+      } } },
+      ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'n0', inputId: 'a' },
+        { graphId: 'g0', nodeId: 'destination', inputId: 'target' }] },
     }))
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
     let available = true
@@ -488,13 +502,18 @@ describe('Board card sources', () => {
       expect(board.session.doc.items[ids[0]!]).toMatchObject({ asset: { digest: DIGEST,
         origin: { job: `native-${count}`, node: 'save-video' } } })
       const take = board.session.doc.runs![`native-${count}`]!
-      expect(take).toMatchObject({ card, items: ids, values: { [inputKey]: 16 + count } })
+      const expectedValues = { [inputKey]: 16 + count,
+        [exposedKey({ graphId: 'g0', nodeId: 'destination', inputId: 'mount' })]: 'output',
+        [exposedKey({ graphId: 'g0', nodeId: 'destination', inputId: 'name' })]: 'Saved take',
+      }
+      expect(take).toMatchObject({ card, items: ids, values: expectedValues })
       const reloaded = loadBoard(JSON.parse(JSON.stringify(board.session.doc))).document!
-      expect(reloaded.runs![`native-${count}`]!.values).toEqual({ [inputKey]: 16 + count })
+      expect(reloaded.runs![`native-${count}`]!.values).toEqual(expectedValues)
       const beforeRestore = board.session.doc
       board.session.dispatch({ command: 'board.card.inputs', params: { id: card, values: take.values! } })
       const restored = await app.boards.loadCard(board.id, card, backend.registry.get()!.resolve)
       expect(restored.graphs['g0']!.nodes['n0']!.values['a']).toBe(16 + count)
+      expect(restored.graphs['g0']!.nodes['destination']!.values).toEqual({ mount: 'output', name: 'Saved take' })
       expect(board.session.undo()).toBe(true)
       expect(board.session.doc).toEqual(beforeRestore)
       expect(app.store.get(ref)!.status).toBe(status)
