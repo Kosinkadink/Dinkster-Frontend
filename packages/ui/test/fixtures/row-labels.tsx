@@ -187,6 +187,16 @@ export function mount(pointer = false) {
       policies.push({ label: 'populated', width, value: value as Json, draws })
     }
   }
+  for (const width of [150, 300, 600]) {
+    const value = ['a.png', 'clip.webm', 'c.png', 'd.png', 'e.png'].map((name) => ({
+      name, digest: `blake3:${'a'.repeat(64)}`, mediaType: 'image/png', size: 100, virtualPath: `input/${name}`,
+    }))
+    draws = []
+    painter({ ctx, row: { ...original, label: 'files', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: { accept: ['image/*', 'video/*'] } } },
+      value, x: 0, y: 0, width, rowHeight: original.height, tokens, connected: false,
+      editorSummary: { thumbnails: value.map(() => canvas) } })
+    policies.push({ label: 'files', width, value, draws })
+  }
   ctx.restore()
   document.body.replaceChildren(canvas)
   const dragCanvas = document.createElement('canvas')

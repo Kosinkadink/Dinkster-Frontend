@@ -78,6 +78,10 @@ test('Field names use the unused room before their drawn values', async ({ page 
       : Array.isArray(sample.value) ? 'DPM++ 2M SDE, Euler, DPM++ 2M' : '# Heading (3 lines)'
     expect(sample.draws.find((draw) => draw.align === 'right')!.text).toBe(value)
   }
+  const files = (width: number) => policies.find((sample) => sample.label === 'files' && sample.width === width)!.draws.map((draw) => draw.text)
+  expect(files(150)).toContain('5 assets')
+  expect(files(300)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm +3']))
+  expect(files(600)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm', 'c.png', 'd.png', 'e.png']))
   expect(edits[0]).toBe(idle)
   for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
   expect(edits[6]).toBe(edits[3])
