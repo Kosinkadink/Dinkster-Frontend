@@ -35,19 +35,10 @@
   left: 6px;
   z-index: 1;
   padding: 3px 8px;
-  color: var(--dinkster-text-primary);
-  background: var(--dinkster-surface-panel);
-  border: 1px solid var(--dinkster-border-subtle);
   border-radius: 4px;
-  cursor: pointer;
   font-size: 11px;
   pointer-events: auto;
-  text-decoration: none;
 }
-.node-output-download:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
-
-.node-output-download:hover { background: var(--dinkster-interaction-hover); }
-.node-output-download:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 
 .node-media-failed {
   color: var(--dinkster-danger-foreground);
@@ -73,18 +64,10 @@
 .node-model3d-close {
   margin: 6px;
   padding: 3px 8px;
-  color: var(--dinkster-text-primary);
-  background: var(--dinkster-surface-panel);
-  border: 1px solid var(--dinkster-border-subtle);
   border-radius: 4px;
-  cursor: pointer;
   font-size: 11px;
   pointer-events: auto;
 }
-.node-model3d-open:where(:hover:not(:disabled)), .node-model3d-close:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
-
-.node-model3d-open:hover,
-.node-model3d-close:hover { background: var(--dinkster-interaction-hover); }
 
 .node-model3d-viewport {
   position: relative;

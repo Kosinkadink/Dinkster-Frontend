@@ -413,11 +413,7 @@
   align-items: center;
   gap: var(--dinkster-space-4);
   padding: 0 var(--dinkster-space-8);
-  color: var(--dinkster-text-primary);
-  background: var(--dinkster-surface-selected);
-  border: 1px solid var(--dinkster-border-selected);
   border-radius: var(--dinkster-radius-capsule);
-  cursor: pointer;
 }
 .collection-active-filter span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .collection-active-filter svg { flex: none; width: 14px; height: 14px; }

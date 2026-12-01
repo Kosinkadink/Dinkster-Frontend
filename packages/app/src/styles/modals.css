@@ -272,16 +272,8 @@
   min-width: var(--dinkster-control-compact-height);
   min-height: var(--dinkster-control-compact-height);
   padding: var(--dinkster-space-4) var(--dinkster-space-8);
-  color: var(--dinkster-text-secondary);
-  background: var(--dinkster-surface-raised);
-  border: 1px solid var(--dinkster-border-subtle);
-  border-radius: var(--dinkster-radius-control);
-  cursor: pointer;
   pointer-events: auto;
 }
-.canvas-file-drop-action:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
-.canvas-file-drop-action:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
-.canvas-file-drop-action:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
 .canvas-file-drop-action svg { width: 16px; height: 16px; }
 
 @media (max-width: 520px) {

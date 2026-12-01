@@ -862,10 +862,10 @@ export function CollectionPanel(props: {
         <Show when={activeFilters().length > 0}>
           <div class="collection-active-filters" data-testid="collection-active-filters" aria-label={message('collection.filter.active')}>
             <For each={activeFilters()}>{(filter) => (
-              <button type="button" class="collection-active-filter" aria-label={message('collection.action.removeFilter', { filter: filter.label })} onClick={() => clearFilter(filter.id)}>
+              <ProductButton size="compact" type="button" class="collection-active-filter" aria-label={message('collection.action.removeFilter', { filter: filter.label })} onClick={() => clearFilter(filter.id)}>
                 <span>{filter.label}: {filter.valueLabel}</span>
                 <Icon icon={X} />
-              </button>
+              </ProductButton>
             )}</For>
           </div>
         </Show>
