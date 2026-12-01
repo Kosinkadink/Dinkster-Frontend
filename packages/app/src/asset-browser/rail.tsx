@@ -11,15 +11,13 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
-import { ProductDisclosure } from '@dinkster/ui'
+import { ProductDisclosure, ProductErrorBanner, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { AssetFileLocation } from '../AssetFileLocation.js'
 import { CollectionImage } from '../CollectionImage.js'
 import { FileName } from '../FileName.js'
 import { FolderPath } from '../FolderPath.js'
 import { activeProjectId } from '../projects.js'
-import { ProductNotice } from '../ProductForm.js'
 import { ProductButton } from '../ProductControls.js'
-import { ProductConfirmation } from '@dinkster/ui'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { useAppMessage } from '../locale.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
@@ -160,9 +158,9 @@ function ModelVisibilityAction(props: {
   readonly connection: Pick<DinksterConnection, 'hideModel'>
   readonly isCurrent: () => boolean
   readonly onChanged?: (() => void) | undefined
+  readonly onHidden: (identity: string, onShown: () => void) => void
 }) {
   const message = useAppMessage()
-  const [confirming, setConfirming] = createSignal(false)
   const [busy, setBusy] = createSignal(false)
   const [hidden, setHidden] = createSignal(false)
   const [error, setError] = createSignal(false)
@@ -171,7 +169,7 @@ function ModelVisibilityAction(props: {
     props.connection
     props.item
     generation++
-    setConfirming(false); setBusy(false); setHidden(false); setError(false)
+    setBusy(false); setHidden(false); setError(false)
   })
   onCleanup(() => { generation++ })
   const hide = async () => {
@@ -181,23 +179,21 @@ function ModelVisibilityAction(props: {
     if (typeof asset !== 'object' || asset === null || !props.item.kind) return
     setBusy(true); setError(false)
     try {
-      await props.connection.hideModel(asset as Record<string, unknown>, props.item.kind)
+      const state = await props.connection.hideModel(asset as Record<string, unknown>, props.item.kind)
       if (owner !== generation || !props.isCurrent()) return
-      setHidden(true); setConfirming(false)
+      // Hiding appends the selected preference; its identity also covers unhashed local files.
+      const identity = state.hiddenModels?.at(-1)?.identities[0] ?? props.item.digest
+      if (identity === undefined) throw new Error('Missing hidden model identity')
+      setHidden(true)
+      props.onHidden(identity, () => { if (owner === generation) setHidden(false) })
       props.onChanged?.()
     } catch {
       if (owner === generation && props.isCurrent()) setError(true)
     } finally { if (owner === generation) setBusy(false) }
   }
   return <section class="model-visibility-action" data-testid="model-visibility-action">
-    <Show when={hidden()} fallback={
-      <Show when={confirming()} fallback={<ProductButton class="model-hide-outline" onClick={() => setConfirming(true)}>{message('modelVisibility.hide')}</ProductButton>}>
-        <ProductConfirmation title={message('modelVisibility.hideTitle', { name: props.item.name })}
-          consequence={message('modelVisibility.confirm')} actionLabel={message('modelVisibility.hide')} intent="remove"
-          pending={busy()} error={error() ? message('modelVisibility.error') : undefined}
-          onCancel={() => { setError(false); setConfirming(false) }} onConfirm={() => void hide()} />
-      </Show>
-    }><ProductNotice tone="info">{message('modelVisibility.hidden')}</ProductNotice></Show>
+    <Show when={!hidden()}><ProductButton loading={busy()} onClick={() => void hide()}>{message('modelVisibility.hide')}</ProductButton></Show>
+    <Show when={error()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
   </section>
 }
 
@@ -207,15 +203,20 @@ export function AssetEntrySelection(props: {
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
   readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails'>
-  readonly visibilityConnection?: Pick<DinksterConnection, 'hideModel'>
+  readonly visibilityConnection?: Pick<DinksterConnection, 'hideModel' | 'unhideModel'>
   readonly onVisibilityChanged?: () => void
   readonly backendUrl: string
   readonly backendLabel?: string | undefined
 }) {
   const message = useAppMessage()
   const item = createMemo((): AssetBrowserItem | undefined => selectionItemOf(props.entry))
+  const [notification, setNotification] = createSignal<ProductToastNotification>()
+  const [showError, setShowError] = createSignal(false)
+  let showing = false
+  createEffect(() => { props.connection; props.backendUrl; activeProjectId(); setNotification(undefined); setShowError(false) })
   return (
     <section class="asset-selection-summary asset-browser-selection" data-testid="asset-selection-summary" aria-label={message('assets.selection.title')}>
+      <Show when={showError()}><ProductErrorBanner onDismiss={() => setShowError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
       <Show when={item()} keyed fallback={
         <>
           <header class="asset-section-heading">
@@ -234,6 +235,24 @@ export function AssetEntrySelection(props: {
           return <>
             <Show when={props.visibilityConnection && selected.kind?.startsWith('model/') && selected.virtualPath && selected.rawRef && (selected.digest || (typeof selected.rawRef === 'object' && 'localBinding' in selected.rawRef)) ? props.visibilityConnection : undefined}>{(visibility) => <ModelVisibilityAction
               item={selected} connection={visibility()} onChanged={props.onVisibilityChanged}
+              onHidden={(identity, onShown) => {
+                const visibilityConnection = visibility()
+                const current = () => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project
+                const show = async () => {
+                  if (!current() || showing) return
+                  showing = true
+                  setShowError(false)
+                  try {
+                    await visibilityConnection.unhideModel(identity)
+                    if (current()) { onShown(); props.onVisibilityChanged?.() }
+                  } catch {
+                    if (current()) setShowError(true)
+                  } finally { showing = false }
+                }
+                setNotification({ message: message('modelVisibility.hidden', { name: selected.name }),
+                  action: { label: message('modelVisibility.undo'), onSelect: () => { void show() } },
+                })
+              }}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>
             <AssetEntrySelectionContent item={selected} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)}
               actions={<Show when={committableAssetRef(selected)}>{(ref) => <AssetFileLocation compact
@@ -243,6 +262,7 @@ export function AssetEntrySelection(props: {
           </>
         }}
       </Show>
+      <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
     </section>
   )
 }

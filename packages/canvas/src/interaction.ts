@@ -470,6 +470,8 @@ export interface InteractionHost {
    * batch after the pick.
    */
   onLinkDropOnEmpty?(context: LinkDropContext, worldX: number, worldY: number): void
+  /** A fresh wire released on a pin whose type does not fit; no edit is made. */
+  onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr): void
   /** Double-click on an ordinary link; the host chooses reroute vs node splice. */
   onLinkDoubleClick?(context: LinkDoubleClickContext, screenX: number, screenY: number): void
   /**
@@ -4506,6 +4508,19 @@ export class InteractionController {
       g.intoPort ??
       (g.intoReroute !== undefined ? { reroute: g.intoReroute } : undefined)
     if (!dropEnd) {
+      if (g.moved && hit.kind === 'pin' && hit.direction === g.seeking &&
+          hit.node.id !== (g.fromPort?.node ?? g.intoPort?.node ?? g.fromTap?.node)) {
+        const from = g.seeking === 'in' ? g.anchorType : hit.type
+        const to = g.seeking === 'in' ? hit.type : g.anchorType
+        const into = g.intoPort
+        const fixedInput = into === undefined ? undefined : scene.nodes
+          .find((node) => node.id === into.node)?.layout.pins
+          .find((pin) => pin.direction === 'in' && pin.portId === into.port)
+        const input = admittedInputType(to, (g.seeking === 'in' ? hit.pin : fixedInput)?.acceptsList === true, cardinalityOf(from))
+        if (!linkTypesCompatible(scene, from, input)) {
+          this.host.onLinkDropTypeMismatch?.(from, input)
+        }
+      }
       const boundarySide = hit.kind === 'boundary-pin' ? hit.bnode.side : this.boundaryOfBodyHit(hit)?.side
       const unsupportedBoundarySource: BoundaryExposureSource | undefined =
         g.fromTap !== undefined && boundarySide === 'inputs'

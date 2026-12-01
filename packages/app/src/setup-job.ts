@@ -18,6 +18,7 @@ export interface UnusableGraphicsCard {
   readonly reason: 'driver-too-old' | 'card-too-old' | 'detection-tool-missing' | 'detection-tool-failed' | 'no-published-build'
   readonly minimumDriver?: string
   readonly driver?: string | null
+  readonly driverSource?: 'kernel' | 'module'
   readonly tool?: string
 }
 
@@ -41,6 +42,7 @@ export interface SetupPlan {
     readonly name: string
     readonly vendor?: 'nvidia' | 'amd' | 'intel'
     readonly driver: string | null
+    readonly driverSource?: 'kernel' | 'module'
     readonly computeCapability: string | null
     readonly memoryMiB: number | null
   }[] | null

@@ -19,6 +19,10 @@ import type { BodyRow, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeExpr } 
 import { netSinkKey, solveGraphTypes } from '../src/schema/solve.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 import { typeDisplayNamesForCatalog } from '../src/schema/type-presentation.js'
+import { registerCatalog } from '../src/i18n/index.js'
+import english from '../../app/src/locales/en.json'
+
+registerCatalog('en', english)
 
 // ---------------------------------------------------------------------------
 // Builders

@@ -631,7 +631,7 @@ test('backend add error and Resources rows at desktop and compact widths', async
     if (!await backends.getByTestId('backend-url-input').isVisible()) await backends.getByRole('button', { name: 'Add backend', exact: true }).click()
     await backends.getByTestId('backend-url-input').fill('http://127.0.0.1:1')
     await backends.getByTestId('backend-add').click()
-    await expect(backends.getByRole('alert').filter({ hasText: /could not|failed|unreachable/i }).first()).toBeVisible()
+    await expect(backends.locator('#backend-add-error')).toHaveText('Nothing answered at this address.')
     const fonts = await backends.locator('input, button, select, textarea').evaluateAll((controls) =>
       controls.map((control) => getComputedStyle(control).fontFamily),
     )

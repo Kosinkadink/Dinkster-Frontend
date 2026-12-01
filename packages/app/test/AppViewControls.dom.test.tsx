@@ -99,7 +99,7 @@ it('shows each product value once and keeps canvas-only values out of read-only 
       const editable = rows[index]!
       const connected = rows[index + 9]!
       const readonly = connected.querySelector('[data-testid="app-view-readonly"]')!
-      expect(readonly.textContent).toContain('Driven by a link - edit on the canvas')
+      expect(readonly.textContent).toContain('Set by a wire')
       if (id === 'video') {
         expect(editable.querySelector('canvas')).not.toBeNull()
         expect(editable.querySelector('button')?.getAttribute('aria-label')).toContain('Edit')

@@ -38,6 +38,7 @@ import {
   IN_NODE_EDITORS,
   type Hit,
   type GhostLink,
+  type PlacementGhost,
   type LinkDoubleClickContext,
   type LinkDropContext,
   type CompanionDisplay,
@@ -113,6 +114,7 @@ import {
   canonicalJson,
   jsonSameValue,
   canonicalTypeIdOf,
+  typeProblemWords,
   nodeSearchFields,
   searchVisibilityOf,
   isAssetWidgetInput,
@@ -1448,10 +1450,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   const showGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
     const diagnostic = diagnostics[0]
-    if (diagnostic === undefined) return
-    if (diagnostic.code !== 'Frozen') {
-      props.app.showTransientStatus(message(diagnostic.code === 'dynamic.notReorderable'
-        ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
+    if (diagnostic?.code !== 'Frozen') {
+      props.app.showTransientStatus(diagnostic?.code.startsWith('solve.') && diagnostic.message
+        ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
+          ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
       return
     }
     const canvas = canvasEl?.getBoundingClientRect()
@@ -2535,6 +2537,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (tab === undefined) return undefined
       const backend = props.app.backendForTab(tab)
       return backend.protocol === 'dinkster' ? backend.connection.assetUrl(digest) : undefined
+    },
+    inputVideoAvailable: async (digest, signal) => {
+      const tab = activeTab()
+      if (tab === undefined) return false
+      const backend = props.app.backendForTab(tab)
+      return backend.protocol === 'dinkster' && (await backend.connection.checkAssetAvailability([digest], {
+        scope: 'local', ...(signal === undefined ? {} : { signal }),
+      }))[0]?.status === 'available'
     },
     onDecoded: () => setPreviewTick((v) => v + 1),
     validateMediaRendition: validateBrowserMediaRendition,
@@ -3992,6 +4002,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // fixed anchor to drop point, oriented by what the drag was seeking.
         controller.setPaletteGhost(linkDropPaletteGhost(context, worldX, worldY))
       },
+      onLinkDropTypeMismatch: (from, to) => {
+        if (refuseFrozenEdit()) return
+        const names = (registry() ?? keptRegistry())?.typeDisplayNames
+        reportGestureRefusal([diag('warning', 'schema', 'solve.linkMismatch',
+          `Expected ${typeProblemWords(to, 'value', names)}; got ${typeProblemWords(from, 'value', names)}.`)])
+      },
       onContextMenu: (hit, worldX, worldY) => {
         const tab = activeTab()
         if (!tab) return
@@ -4706,6 +4722,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       owner?: { readonly tab: Tab; readonly graphId: string },
       startValues?: Readonly<Record<string, Json>>,
       wire?: GhostLink,
+      ghost?: PlacementGhost,
     ): Promise<void> => {
       const tab = owner?.tab ?? activeTab()
       if (!tab) return
@@ -4759,7 +4776,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (p.linkDrop !== undefined && connect.length === 0) return
       const target = captureLifecycleTarget(tab, graphId)
       const selectionVersion = selVersion()
-      if (wire !== undefined) renderer.setPlacementWire(expectedId, wire)
+      if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(expectedId, { linkId: p.splice.linkId })
+      else if (wire !== undefined) renderer.setPlacementWire(expectedId, wire, ghost)
       try {
         const outcome = await props.app.dispatchEditTo(
           tab,
@@ -7661,6 +7679,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const topLeft = titleCenteredPlacement(pointer, placement.geometry)
       const wire = placement.anchor?.linkDrop === undefined ? undefined : renderer.getOverlay().ghostLink
+      const ghost = wire === undefined ? undefined : armedPlacementGhost(placement.displayName, pointer, placement.geometry)
       clearArmedPlacement()
       void commitPaletteEntry(placement.entry, {
         ...placement.anchor,
@@ -7669,7 +7688,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         worldX: topLeft.x,
         worldY: topLeft.y,
       }, { tab: placement.tab, graphId: placement.graphId },
-      placement.anchor?.suggestedNode?.type === placement.entry.type ? placement.anchor.suggestedNode.values : undefined, wire)
+      placement.anchor?.suggestedNode?.type === placement.entry.type ? placement.anchor.suggestedNode.values : undefined, wire, ghost)
     }
     canvasEl.addEventListener('pointerdown', commitArmedPlacement, true)
 

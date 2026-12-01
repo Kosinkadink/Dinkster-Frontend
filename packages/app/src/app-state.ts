@@ -3137,6 +3137,7 @@ export class AppState {
   readonly dirtyTabs: Signal<ReadonlySet<string>> = createSignal<ReadonlySet<string>>(new Set())
   readonly clearedTabResults = createSignal<ReadonlyMap<string, string>>(new Map())
   readonly problems: Signal<readonly OwnedDiagnostic[]> = createSignal<readonly OwnedDiagnostic[]>([])
+  readonly problemReveal = createSignal<Diagnostic | undefined>(undefined)
   /** Session-only reports of the editor's own changes, per tab; never stored in documents. */
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
@@ -5591,8 +5592,7 @@ export class AppState {
 
   /**
    * URL-only add: identify a native engine or supervisor before adding it.
-   * Nothing is added when the URL is unreachable, unrecognized, or a
-   * wire-incompatible Dinkster - each
+   * Nothing is added when the URL is unreachable or unrecognized; each
    * lands as a named problem instead, so a typo or down server is a loud
    * diagnosis, not a dead backend row. `discover` is injectable for tests.
    */
@@ -5604,21 +5604,27 @@ export class AppState {
       readonly discover?: (url: string) => Promise<BackendDiscovery>
       /** Connect + fetch schemas after add (default true); unit tests pass false. */
       readonly start?: boolean
+      readonly onFailure?: (diagnostic: Diagnostic) => void
     },
   ): Promise<Backend | undefined> {
     const trimmed = canonicalBackendUrl(baseUrl)
+    const reject = (diagnostic: Diagnostic): undefined => {
+      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
+      options?.onFailure?.(diagnostic)
+      return undefined
+    }
     let found: BackendDiscovery
     try {
       found = await (options?.discover?.(trimmed) ?? discoverBackend(trimmed))
     } catch (e) {
       // The live probe never throws, but an injected discovery can; keep
       // the named-problem contract instead of an unhandled rejection.
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-        diag('error', 'schema', 'backend.discovery-failed', failureMessage(e, 'The backend could not be found.')),
-      ])
-      return undefined
+      return reject(diag('error', 'schema', 'backend.discovery-failed', failureMessage(e, 'The backend could not be found.')))
     }
     if (found.kind === 'dinkster') {
+      if (this.backends.get().some((backend) => canonicalBackendUrl(backend.baseUrl) === trimmed)) {
+        return reject(diag('error', 'schema', 'backend.duplicate', `backend '${trimmed}' is already connected`))
+      }
       return this.addBackend(
         trimmed,
         options?.label,
@@ -5627,10 +5633,8 @@ export class AppState {
       )
     }
     const message = `'${trimmed}': ${found.detail}`
-    this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-      diag('error', 'schema', `backend.${found.kind}`, message),
-    ])
-    return undefined
+    return reject(diag('error', 'schema', `backend.${found.kind}`, message,
+      found.kind === 'unrecognized' && found.status !== undefined ? { data: { status: found.status } } : undefined))
   }
 
   /**
@@ -7020,6 +7024,11 @@ export class AppState {
       return next
     })
     this.schedulePersistTabs()
+  }
+
+  showProblem(diagnostic: Diagnostic): void {
+    setPanelOpen(this.panels, this.dock, 'problems', 'right', true)
+    this.problemReveal.set({ ...diagnostic })
   }
 
   /**
