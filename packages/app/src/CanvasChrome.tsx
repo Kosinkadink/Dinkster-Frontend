@@ -3,6 +3,7 @@ import type { CommandOutcome } from '@dinkster/core'
 import { SUBGRAPH_ICON } from '@dinkster/canvas'
 import { Icon as LucideBaseIcon, type IconNode } from 'lucide-solid'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
 import type { LucideIcon } from 'lucide-solid'
 import AppWindow from 'lucide-solid/icons/app-window'
 import Bookmark from 'lucide-solid/icons/bookmark'
@@ -32,7 +33,7 @@ export function CanvasGraphPath(props: {
   readonly onNavigate: (depth: number) => void
 }) {
   let path!: HTMLElement
-  const [collapsed, setCollapsed] = createSignal(false)
+  const [hiddenLevels, setHiddenLevels] = createSignal<readonly number[]>([])
   onMount(() => {
     const stage = path.closest<HTMLElement>('.canvas-stage')!
     const toolbar = stage.querySelector<HTMLElement>('.canvas-stage-toolbar')!
@@ -49,17 +50,50 @@ export function CanvasGraphPath(props: {
         ...controls.filter((box) => box.top === view.getBoundingClientRect().top).map((box) => box.left - area.left - gap))
       const available = Math.max(0, right - left)
       path.style.maxWidth = 'none'
-      delete path.dataset['collapsed']
-      delete path.dataset['truncateCurrent']
-      const fold = props.levels.length > 3 && path.offsetWidth > available
-      path.dataset['collapsed'] = String(fold)
-      setCollapsed(fold)
+      const levels = [...path.querySelectorAll<HTMLElement>('.crumb-level')]
+      const overflow = path.querySelector<HTMLElement>('.crumb-overflow')!
+      const hidden = new Set<number>()
+      const updateHidden = (): void => {
+        levels.forEach((level, index) => { level.style.display = hidden.has(index) ? 'none' : '' })
+        overflow.style.display = hidden.size > 0 ? 'flex' : 'none'
+        path.dataset['rootHidden'] = String(hidden.has(0))
+      }
+      for (const level of levels) level.querySelector<HTMLElement>('.crumb-name')!.style.maxWidth = 'none'
+      updateHidden()
+      if (props.levels.length > 3 && path.offsetWidth > available) {
+        for (let index = 1; index < levels.length - 2; index++) hidden.add(index)
+        updateHidden()
+      }
       const below = path.offsetWidth > available
+      const limit = Math.max(0, below ? area.width - 2 * toolbar.offsetLeft : available)
+      const previous = levels.length - 2
+      for (const index of [...new Set([previous, 0])]) {
+        if (path.offsetWidth <= limit) break
+        const name = levels[index]!.querySelector<HTMLElement>('.crumb-name')!
+        const letters = Array.from(props.levels[index]!)
+        const sample = name.cloneNode(false) as HTMLElement
+        sample.textContent = letters.slice(0, 3).join('')
+        sample.style.cssText = 'position:absolute;visibility:hidden;max-width:none;width:max-content'
+        name.parentElement!.append(sample)
+        const prefixWidth = sample.getBoundingClientRect().width
+        // CSS text-overflow does not kern the prefix and ellipsis together.
+        sample.textContent = letters.length > 3 ? '\u2026' : ''
+        const minimum = Math.ceil(prefixWidth + sample.getBoundingClientRect().width)
+        sample.remove()
+        name.style.maxWidth = `${Math.max(minimum, name.scrollWidth - (path.offsetWidth - limit))}px`
+      }
+      for (const index of [...new Set([0, previous])]) {
+        if (path.offsetWidth <= limit) break
+        hidden.add(index)
+        updateHidden()
+      }
+      const nextHidden = [...hidden].sort((a, b) => a - b)
+      if (nextHidden.join(',') !== hiddenLevels().join(',')) setHiddenLevels(nextHidden)
+      path.dataset['collapsed'] = String(hidden.size > 0)
       path.dataset['row'] = below ? 'below' : 'top'
       path.style.left = `${below ? toolbar.offsetLeft : left}px`
       path.style.top = `${below ? toolbar.offsetTop + toolbar.offsetHeight + gap : toolbar.offsetTop}px`
-      path.style.maxWidth = `${below ? area.width - 2 * toolbar.offsetLeft : available}px`
-      if (path.scrollWidth > path.clientWidth) path.dataset['truncateCurrent'] = 'true'
+      path.style.maxWidth = `${limit}px`
       stage.style.setProperty('--canvas-breadcrumb-height', below ? `${path.offsetHeight}px` : '0px')
       stage.style.setProperty('--canvas-breadcrumb-gap', below ? `${gap}px` : '0px')
       stage.dispatchEvent(new Event('canvas-chrome-layout'))
@@ -72,12 +106,14 @@ export function CanvasGraphPath(props: {
     })
     mutation.observe(toolbar, { childList: true, subtree: true, characterData: true })
     createEffect(() => { props.levels; queueMicrotask(place) })
+    document.fonts.addEventListener('loadingdone', place)
     void document.fonts.ready.then(place)
     place()
     onCleanup(() => {
       disposed = true
       observer.disconnect()
       mutation.disconnect()
+      document.fonts.removeEventListener('loadingdone', place)
       stage.style.removeProperty('--canvas-breadcrumb-height')
       stage.style.removeProperty('--canvas-breadcrumb-gap')
       queueMicrotask(() => stage.dispatchEvent(new Event('canvas-chrome-layout')))
@@ -88,13 +124,12 @@ export function CanvasGraphPath(props: {
       <Show when={index() === 1}>
         <span class="crumb-overflow">
           <Icon icon={ChevronRight} />
-          <ProductMenu label="..." fill="quiet" items={props.levels.slice(1, -2).map((label, i) => ({
-            label, icon: Subgraph, onSelect: () => props.onNavigate(i + 2),
-          }))} disabled={!collapsed()} />
+          <ProductMenu label="..." icon={Ellipsis} iconOnly fill="quiet" items={hiddenLevels().filter((index) => index < props.levels.length - 1).map((index) => ({
+            label: props.levels[index]!, icon: index === 0 ? Workflow : Subgraph, onSelect: () => props.onNavigate(index + 1),
+          }))} />
         </span>
       </Show>
-      <span class="crumb-level" data-middle={index() > 0 && index() < props.levels.length - 2 ? '' : undefined}
-        data-current={index() === props.levels.length - 1 ? '' : undefined}>
+      <span class="crumb-level" data-current={index() === props.levels.length - 1 ? '' : undefined}>
         <Show when={index() > 0}><Icon icon={ChevronRight} /></Show>
         <Show when={index() < props.levels.length - 1} fallback={
           <span class="canvas-chrome-button crumb" aria-current="location" title={name}>
