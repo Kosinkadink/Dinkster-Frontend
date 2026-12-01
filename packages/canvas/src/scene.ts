@@ -2441,7 +2441,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         path.length === 0 ? input.graphId : input.document.root),
     })
     const choiceWidth = (pin: PinLayout): number => pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2 ? 0
-      : Math.max(...pin.repeatChoice.choices.map((choice) => input.measure(choice.label, 'label')))
+      : input.measure(pin.repeatChoice.choices.find((choice) => choice.value === pin.repeatChoice!.value)?.label ?? pin.repeatChoice.value, 'label')
         + input.tokens.padX * 2 + input.tokens.rowGeometry.stepperZone
     const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
     const pad = Math.max(input.tokens.padX * 2,

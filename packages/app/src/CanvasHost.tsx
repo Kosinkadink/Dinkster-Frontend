@@ -3530,7 +3530,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ? props.app.previewSelectionExecutionScopes(tab, menuNodeIds)
         : undefined
       const resolvedGroups = [
-        // The node's own buttons come first: the menu scrolls past its height.
+        ...additionalGroups.filter((group) => group.group === '40-repeat-choice'),
+        // Keep the node's own buttons above its standard actions.
         ...nodeMenuButtonGroups(tab, target, targetSchema),
         ...resolveNodeMenuGroups(
           props.app.menuRegistry,
@@ -3580,7 +3581,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }] : []),
           ],
         }),
-        ...additionalGroups,
+        ...additionalGroups.filter((group) => group.group !== '40-repeat-choice'),
       ]
       const ancestorGroup = ancestorPromotionMenuGroup(resolvedGroups, tab.store.doc,
         tab.graphStack.get(), viewInstancePath(tab), tab.execution !== undefined, target)
