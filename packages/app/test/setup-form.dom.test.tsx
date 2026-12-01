@@ -510,6 +510,29 @@ it.each([false, true])('shows completed setup without changes or a note about se
   expect(button('Set up')).toBeUndefined()
 })
 
+it.each(['amd', 'intel', 'nvidia'] as const)('shows only product names below the %s build', async (vendor) => {
+  vi.useFakeTimers()
+  const brand = { amd: 'AMD', intel: 'Intel', nvidia: 'NVIDIA' }[vendor]
+  let name = ''
+  vi.stubGlobal('fetch', async () => answer({ plan: {
+    ...plan, graphicsVendor: vendor, buildLabel: `${brand} graphics`,
+    detectedCards: [{ id: '0', vendor, name, driver: '31.2', computeCapability: null, memoryMiB: 8192 }],
+    choices: [{ ...plan.choices![0]!, vendor }],
+  }, activeJob: null }))
+  const mount = async () => {
+    dispose = render(() => <SetupForm surface="projects" />, document.body)
+    await vi.advanceTimersByTimeAsync(0)
+    return document.querySelector('.setup-facts')!
+  }
+  const unnamed = await mount()
+  expect(unnamed.textContent).toContain(`${brand} graphics`)
+  expect(unnamed.querySelectorAll('p')).toHaveLength(0)
+  dispose!()
+  name = 'Test product'
+  const named = await mount()
+  expect([...named.querySelectorAll('p')].map((node) => node.textContent)).toEqual([name])
+})
+
 it.each(['win-nvidia-cu126', 'linux-cpu', 'unlisted-build'])('labels a running %s job without exposing identifiers and groups matching cards', async (variant) => {
   vi.useFakeTimers()
   const card = { id: '0', name: 'NVIDIA GeForce RTX 4090', driver: '595.84', computeCapability: '8.9', memoryMiB: 24564 }
