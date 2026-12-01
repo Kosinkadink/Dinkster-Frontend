@@ -58,7 +58,7 @@ import { asPortId, isPortEndpoint, type LinkId, type NodeId, type PortRef } from
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
-import { typeAtomDisplayLabel, typeDisplayAliases, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
+import { typeProblemWords, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
@@ -69,38 +69,7 @@ import {
 } from './elaborate.js'
 import { canonicalTypeIdOf, cardinalityOf, effectiveAbsentPolicy, inputsOf, outputsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type NodeSchema, type NodeSelectorSpec, type TypeExpr } from './model.js'
 
-/** Type words used by solver problems on every surface; never a type variable's storage name. */
-export function typeProblemWords(type: TypeExpr, form: 'value' | 'name' | 'plural' | 'one' = 'value', names?: TypeDisplayNames): string {
-  if (type.kind === 'concrete') {
-    const parsed = typeExprFromTypeId(type.name)
-    if (parsed.kind !== 'concrete') return typeProblemWords(parsed, form, names)
-    const words: Readonly<Record<string, readonly [string, string, string]>> = {
-      IMAGE: ['image', 'an image', 'images'], MASK: ['mask', 'a mask', 'masks'],
-      STRING: ['text', 'text', 'text values'], INT: ['whole number', 'a whole number', 'whole numbers'],
-      FLOAT: ['number', 'a number', 'numbers'], LATENT: ['latent data', 'latent data', 'latent values'],
-      BOOLEAN: ['true/false value', 'a true/false value', 'true/false values'],
-    }
-    const shown = typeAtomDisplayLabel(type.name, names)
-    const builtin = typeDisplayAliases[type.name] ?? type.name
-    const [name, value, plural] = Object.hasOwn(words, builtin) ? words[builtin]! : [shown, shown, `${shown} values`]
-    return form === 'name' ? name : form === 'plural' ? plural : form === 'one'
-      ? `one ${builtin === 'LATENT' ? 'latent value' : builtin === 'STRING' ? 'text value' : name}` : value
-  }
-  if (type.kind === 'union') return type.names.map((name) => typeProblemWords(typeExprFromTypeId(name), form, names)).join(' or ')
-  if (type.kind === 'variable') return type.allowedTypes?.length
-    ? type.allowedTypes.map((allowed) => typeProblemWords(allowed, form, names)).join(' or ')
-    : 'any type'
-  if (type.kind === 'wildcard') return 'any type'
-  if (type.kind === 'record') return `record ${type.name}`
-  if (type.kind === 'record_field') return 'a record field'
-  if (type.kind === 'tuple_element') return type.element === undefined ? 'a value from a group' : typeProblemWords(type.element, form, names)
-  if (type.kind === 'tuple') return `${form === 'plural' ? 'groups' : form === 'name' ? 'group' : 'a group'} of ${type.elements.length} values`
-  if (type.kind === 'asset') {
-    const element = typeProblemWords(type.element, form === 'plural' ? 'plural' : 'name', names)
-    return `${form === 'plural' || form === 'name' || element === 'latent data' || element === 'text' ? 'stored' : 'a stored'} ${element}`
-  }
-  return `${form === 'plural' ? `${type.kind}s` : form === 'name' ? type.kind : `a ${type.kind}`} of ${typeProblemWords(type.element, 'plural', names)}`
-}
+export { typeProblemWords } from './type-presentation.js'
 
 /** Every variable occurring in `t`, including inside list/asset elements. */
 function* nestedVariablesOf(t: TypeExpr): Generator<TypeExpr & { kind: 'variable' }> {
@@ -659,6 +628,12 @@ export function solveGraphTypes(
     options.onWork?.('constraint')
     const origin = typeEdges.get(sourceKey(source))?.find((edge) => edge.from.node === from.node && edge.from.port === from.port)
     const producer = source.kind === 'projectedInput' ? 'the outer input' : sourceName(from, origin?.fromSide)
+    const recordProblem = recordConnectionProblem(fromType, toType)
+    const recordMessage = recordProblem === undefined ? undefined
+      : recordProblem.fields.length === 0 && (fromType.kind === 'record' || toType.kind === 'record')
+        ? `Expected ${words(recordProblem.expected)}; got ${words(recordProblem.actual!)}.`
+      : `${capitalized(rowLabel(to, 'input'))} needs ${words(recordProblem.expected)}${recordProblem.fields.length === 0 ? ''
+        : ` in its field ${recordProblem.fields.map((field) => field.displayName || capitalized(field.name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' '))).join(' in field ')}`}, but ${producer} sends ${recordProblem.actual === undefined ? 'nothing' : words(recordProblem.actual)}.`
     // Consult the whole runtime type before peeling any constructor. An
     // atom counterpart does not imply list/asset/tuple equivalence.
     const accepted = allowCoercion && typeAcceptance !== undefined
@@ -666,7 +641,7 @@ export function solveGraphTypes(
     if (accepted !== undefined) {
       setVerdict(source, accepted ? 'ok' : 'mismatch')
       if (!accepted) diagnostics.push(
-        problem('error', 'solve.linkMismatch', to, 'input', sameNameRefusal(origin?.toType ?? toType, fromType) ?? `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(fromType)}.`, {
+        problem('error', 'solve.linkMismatch', to, 'input', (recordProblem?.fields.length ? recordMessage : undefined) ?? sameNameRefusal(origin?.toType ?? toType, fromType) ?? `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(fromType)}.`, {
           accessibleDescription: typeDescription(origin?.toType ?? toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
           data: { sourceNode: from.node, sourcePort: from.port },
@@ -687,10 +662,9 @@ export function solveGraphTypes(
     }
 
     if (fromType.kind !== 'variable' && toType.kind !== 'variable' && cardinalityOf(fromType) === cardinalityOf(toType)) {
-      const recordProblem = recordConnectionProblem(fromType, toType)
       if (recordProblem !== undefined && !(allowCoercion && assetCoercible(fromType, toType))) {
         setVerdict(source, 'mismatch')
-        diagnostics.push(problem('warning', 'solve.recordMismatch', to, 'input', recordProblem, {
+        diagnostics.push(problem('warning', 'solve.recordMismatch', to, 'input', recordMessage!, {
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
         }))
         return

@@ -114,12 +114,14 @@ function checkTypeExpr(c: ShapeChecker, v: unknown, path: string): void {
       return
     case 'record':
       c.str(v['name'], `${path}.name`, { nonEmpty: true })
+      if (v['displayName'] !== undefined) c.str(v['displayName'], `${path}.displayName`)
       if (v['templateId'] !== undefined) c.str(v['templateId'], `${path}.templateId`, { nonEmpty: true })
       if (c.arr(v['fields'], `${path}.fields`)) v['fields'].forEach((field, i) => {
         const at = `${path}.fields[${i}]`
         if (!c.obj(field, at)) return
         c.str(field['id'], `${at}.id`, { nonEmpty: true })
         c.str(field['name'], `${at}.name`, { nonEmpty: true })
+        if (field['displayName'] !== undefined) c.str(field['displayName'], `${at}.displayName`)
         c.bool(field['optional'], `${at}.optional`)
         checkTypeExpr(c, field['type'], `${at}.type`)
       })

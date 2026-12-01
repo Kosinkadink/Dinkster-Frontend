@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
+import type { Diagnostic } from '@dinkster/core'
 import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { backendConnectionStatus, canonicalBackendUrl } from './app-state.js'
@@ -11,6 +12,26 @@ import { ProductTextInput } from './ProductControls.js'
 import { useSignal } from './solid-adapter.js'
 import { failureMessage } from './request-failure.js'
 import { EngineRestartConfirmation, engineHasRunningOrQueuedWork } from './EngineRestartConfirmation.js'
+
+function ConnectionFailureMessage(props: { readonly app: AppState; readonly diagnostic?: Diagnostic | undefined; readonly name?: string | undefined }) {
+  const message = useAppMessage()
+  const problems = useSignal(props.app.problems)
+  const kind = () => {
+    if (props.diagnostic?.code === 'backend.unreachable') return 'unanswered'
+    if (props.diagnostic?.code === 'backend.duplicate') return 'duplicate'
+    if (props.diagnostic?.code !== 'backend.unrecognized') return 'addFailed'
+    const status = props.diagnostic.data?.['status']
+    if (status === 401 || status === 403) return 'access'
+    if (status === 429 || (typeof status === 'number' && status >= 500)) return 'server'
+    return 'unrecognized'
+  }
+  const showDetails = () => ['unrecognized', 'server', 'addFailed'].includes(kind()) && props.diagnostic !== undefined &&
+    problems().some((problem) => problem.code === props.diagnostic!.code && problem.message === props.diagnostic!.message)
+  return <span>{message(props.name === undefined ? `backendsPanel.error.${kind()}`
+    : `connectionProfiles.error.${kind() === 'addFailed' ? 'connect' : kind()}`, { name: props.name ?? '' })}
+    <Show when={showDetails()}>{' '}<ProductTextButton label={message('backendsPanel.action.showProblem')} onClick={() => props.app.showProblem(props.diagnostic!)} /></Show>
+  </span>
+}
 
 function BackendAddress(props: { readonly value: string }) {
   const address = createMemo(() => props.value.match(/^(https?:\/\/)(\[[^\]]+\]|[^/:]+)(:\d+)?(.*)$/i))
@@ -45,6 +66,7 @@ function BackendRow(props: {
   const [editingToken, setEditingToken] = createSignal(false)
   const [error, setError] = createSignal('')
   const [connectFailed, setConnectFailed] = createSignal(false)
+  const [connectionFailure, setConnectionFailure] = createSignal<Diagnostic>()
   const [opened, setOpened] = createSignal(props.backend?.id === (props.activeBackendId ?? props.defaultBackend.id))
   const [confirmRestart, setConfirmRestart] = createSignal(false)
   let retired = false
@@ -59,13 +81,14 @@ function BackendRow(props: {
     setBusy(true)
     setError('')
     setConnectFailed(false)
+    setConnectionFailure(undefined)
     try { await action() }
     catch (cause) { setError(failureMessage(cause)) }
     finally { setBusy(false) }
   }
   const connect = async () => {
     if (props.backend) await props.app.startBackend(props.backend)
-    else if (!await props.app.addBackendByUrl(props.url, { label: props.name })) setConnectFailed(true)
+    else if (!await props.app.addBackendByUrl(props.url, { label: props.name, onFailure: setConnectionFailure })) setConnectFailed(true)
   }
   const remove = async () => {
     const backend = props.backend
@@ -107,7 +130,7 @@ function BackendRow(props: {
         ...(props.backend !== props.defaultBackend ? [{ label: message('backendsPanel.action.remove'), intent: 'remove' as const, disabled: props.connections.busy(), onSelect: () => { setOpened(true); props.onRemove() } }] : []),
       ]} /></Show>}
   >
-    <Show when={!props.removing && (error() || connectFailed())}><ProductErrorBanner onDismiss={() => { setError(''); setConnectFailed(false) }}>{connectFailed() ? message('connectionProfiles.error.connect', { name: props.name }) : error()}</ProductErrorBanner></Show>
+    <Show when={!props.removing && (error() || connectFailed())}><ProductErrorBanner onDismiss={() => { setError(''); setConnectFailed(false) }}>{connectFailed() ? <ConnectionFailureMessage app={props.app} diagnostic={connectionFailure()} name={props.name} /> : error()}</ProductErrorBanner></Show>
     <Show when={props.removing} fallback={<>
           <Show when={connectionStatus() === 'connected' && schemaState()?.status === 'error'}><ProductPanelMessage tone="error" message={message('panel.backendLoadFailed')} action={
             <ProductTextButton disabled={busy()} onClick={() => { void perform(() => props.app.refreshBackendSchemas(props.backend!)) }} data-testid="backend-schema-retry" label={message('common.tryAgain')} />
@@ -160,6 +183,7 @@ export function BackendsPanel(props: {
   const [token, setToken] = createSignal('')
   const [discovering, setDiscovering] = createSignal(false)
   const [addError, setAddError] = createSignal('')
+  const [addFailure, setAddFailure] = createSignal<Diagnostic>()
   let panel!: HTMLElement
   onMount(() => {
     const fit = () => {
@@ -185,6 +209,7 @@ export function BackendsPanel(props: {
   const add = async () => {
     if (discovering() || connections.busy()) return
     setAddError('')
+    setAddFailure(undefined)
     if (!url().trim()) { setAddError('backendsPanel.error.addressRequired'); return }
     const candidate = canonicalBackendUrl(url())
     if (addresses().includes(candidate)) { setAddError('backendsPanel.error.duplicate'); return }
@@ -196,7 +221,7 @@ export function BackendsPanel(props: {
       // A failed probe keeps the new profile reachable for retry or token removal.
       if (token().trim() && !await connections.saveToken(candidate, name() || candidate, token().trim())) return
       const label = name().trim() || (validProfileUrl(candidate) ? new URL(candidate).host : candidate)
-      const added = await props.app.addBackendByUrl(candidate, { label })
+      const added = await props.app.addBackendByUrl(candidate, { label, onFailure: setAddFailure })
       if (added) { setUrl(''); setName(''); setToken(''); setAdding(false) }
       else setAddError('backendsPanel.error.addFailed')
     } catch { setAddError('backendsPanel.error.addFailed') }
@@ -215,7 +240,8 @@ export function BackendsPanel(props: {
           aria-describedby={addError() ? 'backend-add-error' : undefined}
           onInput={(event) => { setUrl(event.currentTarget.value); setAddError('') }} />
       </ProductField>
-      <Show when={addError()}><ProductFieldError id="backend-add-error">{message(addError())}</ProductFieldError></Show>
+      <Show when={addError()}><ProductFieldError id="backend-add-error">{addError() === 'backendsPanel.error.addFailed'
+        ? <ConnectionFailureMessage app={props.app} diagnostic={addFailure()} /> : message(addError())}</ProductFieldError></Show>
       <ProductField controlId="backend-name" label={message('connectionProfiles.label.name')} metadata={message('backendsPanel.optional')} layout="stack">
         <ProductTextInput id="backend-name" data-testid="profile-name-input" placeholder={nameHint()} value={name()} disabled={discovering()} onInput={(event) => setName(event.currentTarget.value)} />
       </ProductField>

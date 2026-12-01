@@ -260,7 +260,7 @@ test('pack doors render a center editor and right panel through host UI', async 
 })
 
 test('installed pack lists in the Extensions panel and its menu item serves', async ({ page }) => {
-  await expect(page.getByTestId('extensions-empty')).toContainText('No extensions')
+  await expect(page.getByTestId('extensions-empty')).toHaveText('No extensions')
   expect(await installDemoPack(page)).toEqual([])
 
   const panel = page.getByTestId('extensions-panel')
@@ -455,8 +455,8 @@ test('declarative status failures surface once in Problems and clear independent
     }).map((item) => item.code)
   })
   expect(diagnostics).toEqual(['extension.activate-failed', 'extension.rollback-complete'])
-  await expect(page.locator('[data-pack="demo.broken"]')).toContainText('Activation failed')
-  await expect(page.locator('[data-pack="demo.broken"]')).toContainText('injected activation failure')
+  await expect(page.locator('[data-pack="demo.broken"]')).toContainText('Could not start.')
+  await expect(page.locator('[data-pack="demo.broken"] [role="switch"]')).toHaveCount(0)
   await expect(page.locator('[data-host-ui-contribution="demo.monitor.status"]')).toContainText('monitor ready')
   await expect(page.locator('[data-host-ui-contribution="demo.broken.status"]')).toHaveCount(0)
   await expect(page.locator('[data-contribution="demo.vhs.preview-enabled"]')).toHaveAttribute('data-active', 'true')
@@ -592,25 +592,25 @@ test('event-consumer alone never imports presentation or calls its route', async
   expect(fixture.assetRequests()).toBe(0)
   expect(fixture.routeRequests()).toBe(0)
   await expect(page.locator(`[data-host-ui-contribution="${previewPack}.preview.status"]`)).toHaveCount(0)
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('lacks a required frontend privilege')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
 })
 
 test('missing event privilege prevents imports but does not block native schemas', async ({ page }) => {
   const fixture = await installSnapshot(page, { privileges: ['app-workflow'] })
   expect(fixture.assetRequests()).toBe(0)
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('lacks a required frontend privilege')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
   expect(await page.evaluate(() => window.__dinksterTest!.app.backendForTab(window.__dinksterTest!.app.activeTab()!).registry.get()!.schemas.has('video-preview.initialize'))).toBe(true)
 })
 
 test('snapshot activation failure rolls back a staged event consumer', async ({ page }) => {
   await installSnapshot(page, { source: previewModule.replace('context.onDispose', "throw new Error('proof activation failure'); context.onDispose") })
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('proof activation failure')
-  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveAttribute('data-active', 'false')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
+  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveCount(0)
   await captureEditorProof(page, 'snapshot-activation-rollback')
 })
 
 test('module digest mismatch rejects asset bytes without executing them', async ({ page }) => {
   await installSnapshot(page, { corruptAsset: true })
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('digest mismatch')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
   await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveAttribute('data-active', 'false')
 })

@@ -55,7 +55,6 @@ export interface ProblemsPanelProps {
   readonly importedNodes?: () => readonly ImportedNodePackResolution[]
   readonly selection?: ReturnType<typeof useSelectionContext>
   readonly fixes?: ProblemFixActions
-  readonly reveal?: Diagnostic | undefined
 }
 
 interface PackInstallReview {
@@ -171,19 +170,6 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     }
   }
   let panel!: HTMLElement
-  createEffect(() => {
-    const diagnostic = props.reveal
-    if (diagnostic === undefined) return
-    setSelectionOnly(false)
-    queueMicrotask(() => {
-      if (!panel.isConnected || props.reveal !== diagnostic) return
-      const key = problemBoxLineKey({ kind: diagnostic.severity === 'error' ? 'error' : 'warning', diagnostic })
-      const line = [...panel.querySelectorAll<HTMLElement>('[data-problem-key]')]
-        .find((element) => element.dataset['problemKey'] === key)
-      line?.scrollIntoView({ block: 'nearest' })
-      line?.focus({ preventScroll: true })
-    })
-  })
   const runFix = async (action: ProblemFixAction): Promise<void> => {
     const focused = document.activeElement
     const target = focused?.closest<HTMLElement>('.dinkster-context-menu') ?? panel
@@ -217,6 +203,26 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const groups = createMemo(() => {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     return tab === undefined ? [] : groupNodeProblems(listedDiagnostics(), tab.store.doc, currentGraphId(tab), viewInstancePath(tab))
+  })
+  const problemReveal = useSignal(props.app.problemReveal)
+  createEffect(() => {
+    const diagnostic = problemReveal()
+    if (diagnostic === undefined) return
+    setSelectionOnly(false)
+    const matches = (candidate: Diagnostic) => candidate.origin === diagnostic.origin &&
+      candidate.code === diagnostic.code && candidate.message === diagnostic.message
+    const group = groups().find((group) => group.lines.some((line) => matches(line.diagnostic)))
+    const line = group?.lines.find((line) => matches(line.diagnostic))
+    if (group === undefined || line === undefined) return
+    queueMicrotask(() => {
+      if (!panel.isConnected || props.app.problemReveal.get() !== diagnostic) return
+      const block = [...panel.querySelectorAll<HTMLElement>('.dinkster-problem-block')].find((block) => block.dataset['key'] === group.key)
+      const target = [...block?.querySelectorAll<HTMLElement>('.problem-box-line') ?? []].find((target) => target.dataset['key'] === problemBoxLineKey(line))
+      if (target === undefined) return
+      target.scrollIntoView({ block: 'nearest' })
+      target.focus({ preventScroll: true })
+      props.app.problemReveal.set(undefined)
+    })
   })
   const blocks = createMemo(() => {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
