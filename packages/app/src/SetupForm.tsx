@@ -142,7 +142,7 @@ export function SetupForm(props: {
       const name = graphicsCardName(card.name ?? '') || message(vendor ? 'setup.graphics.unnamedVendor' : 'setup.graphics.unnamed', { vendor })
       const params = {
         name: count > 1 ? `${count} x ${name}` : name,
-        vendor, minimum: card.minimumDriver ?? '', driver: card.driver ?? '', tool: card.tool ?? '',
+        vendor, minimum: card.minimumDriver ?? '', driver: card.driver ?? '',
         system: message(`setup.graphics.system.${setup.plan()?.system}`),
       }
       if (card.vendor === 'intel' && card.reason === 'driver-too-old' && card.driverSource !== 'kernel') {
@@ -156,6 +156,7 @@ export function SetupForm(props: {
       }
       const reason = description && card.reason.startsWith('detection-tool-') ? 'detection-unchecked' : card.reason
       const suffix = !vendor && reason === 'no-published-build' ? '-unknown'
+        : !description && reason === 'detection-tool-missing' && card.vendor === 'nvidia' ? '-nvidia'
         : !description && reason === 'driver-too-old' && card.driver ? '-known' : ''
       return message(`setup.graphics.${description ? 'unused' : 'warning'}.${reason}${suffix}`, params)
     })
