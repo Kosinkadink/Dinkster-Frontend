@@ -2,8 +2,8 @@ import { createEffect, createSignal, Match, onCleanup, Show, Switch } from 'soli
 import { Portal } from 'solid-js/web'
 import { buildGraphConnectivity, defaultValuesOf, elaborateInterface, elabInputsOf, valueKeyOf, type CommandInvocation, type CommandOutcome, type Json } from '@dinkster/core'
 import { isCurveValue } from '@dinkster/widgets'
-import { CanvasEditorSpace, ProductDialog } from '@dinkster/ui'
-import { viewInstancePath, type AppState, type Tab } from './app-state.js'
+import { CanvasEditorSpace, ProductDialog, ProductErrorBanner, ProductPanelMessage, ProductSecretDialog, useProductStrings } from '@dinkster/ui'
+import { viewInstancePath, type AppState, type Backend, type Tab } from './app-state.js'
 import { appViewWidgetPresentation, parameterValueCommand, type ParamRow } from './app-view-rows.js'
 import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { CAMERA_ANGLE_PARTS, CameraAngleSpace, CurveSpace, latestCurveHistogram } from './InNodeEditorSpaces.js'
@@ -16,7 +16,7 @@ import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
 
 export const exposedModalEditor = (kind: string | undefined): boolean =>
-  kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'VIDEO_EDIT' || exposedEditorSpace(kind)
+  kind === 'SECRET' || kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'VIDEO_EDIT' || exposedEditorSpace(kind)
 
 const exposedEditorSpace = (kind: string | undefined): boolean => kind === 'CURVE' || kind === 'CAMERA_ANGLE_VIEW' || kind === 'LOAD_3D'
 
@@ -28,8 +28,10 @@ export interface ExposedWidgetEditorSession {
 
 export function ExposedWidgetEditorField(props: {
   readonly app: AppState
+  readonly backend: Backend
   readonly row: Extract<ParamRow, { kind: 'live' }>
   readonly labelId: string
+  readonly disabled?: boolean
   readonly open: () => ExposedWidgetEditorSession
 }) {
   const message = useAppMessage()
@@ -38,17 +40,42 @@ export function ExposedWidgetEditorField(props: {
   let live = true
   let clickAway: (() => unknown) | undefined
   const tick = useSignal(props.app.backendsTick)
+  const [secretRevision, setSecretRevision] = createSignal(0)
+  const [secretFacts, setSecretFacts] = createSignal<Record<string, Json>>({})
   const [opened, setOpened] = createSignal<ReturnType<typeof props.open> & { readonly ed: WidgetEditorState }>()
   onCleanup(() => { live = false })
+  createEffect(() => {
+    secretRevision()
+    const backend = props.backend
+    const generation = backend.connection.principalGeneration.get()
+    const name = props.row.value
+    const request = new AbortController()
+    setSecretFacts({})
+    onCleanup(() => request.abort())
+    if (props.row.item.spec.secret !== true || typeof name !== 'string' || name === '') return
+    void backend.connection.fetchSecretPresence(name, request.signal).then((presence) => {
+      if (!request.signal.aborted && backend.connection.principalGeneration.get() === generation)
+        setSecretFacts({ [name]: presence.set })
+    }).catch(() => undefined)
+  })
   const close = () => {
     setOpened(undefined)
     queueMicrotask(() => { if (live && button.isConnected) button.focus() })
   }
   createEffect(() => {
+    const unsubscribe = props.backend.connection.principalGeneration.subscribe(() => {
+      close()
+      setSecretRevision((revision) => revision + 1)
+    })
+    onCleanup(unsubscribe)
+    onCleanup(props.backend.connection.secretRevision.subscribe(() => setSecretRevision((revision) => revision + 1)))
+  })
+  createEffect(() => {
     tick()
     const owner = opened()
     if (owner === undefined) return
     if (!owner.current()) { close(); return }
+    if (props.row.item.spec.secret === true) return
     const key = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); clickAway?.() }
     }
@@ -65,8 +92,12 @@ export function ExposedWidgetEditorField(props: {
   return <>
     <ProductButton ref={button} class="app-view-widget-action" type="button" aria-label={message('choiceList.editLabel', { label: props.row.label })}
       aria-describedby={props.labelId}
+      aria-description={props.row.item.spec.secret === true
+        ? message(secretFacts()[typeof props.row.value === 'string' ? props.row.value : ''] === true ? 'secretWidget.set' : 'secretWidget.notSet') : undefined}
+      disabled={props.disabled}
       aria-haspopup="dialog" aria-expanded={opened() !== undefined} data-testid="exposed-widget-editor"
       onClick={() => {
+        if (props.disabled) return
         if (opened()) { clickAway?.(); return }
         const owner = props.open()
         if (!owner.current()) return
@@ -82,21 +113,75 @@ export function ExposedWidgetEditorField(props: {
           rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
         } })
       }}>
-      <AppWidgetPreview row={props.row} registry={props.app.widgetRegistry} />
+      <AppWidgetPreview row={props.row} registry={props.app.widgetRegistry} facts={{ SECRET: secretFacts() }} />
     </ProductButton>
     <Show when={opened()} keyed>{(owner) => <Portal>
-      <div ref={layer} class={exposedEditorSpace(owner.ed.spec?.widgetType) ? 'dinkster-root' : 'dinkster-root palette-layer widget-popover-layer'}
-        onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onDblClick={(event) => event.stopPropagation()}>
-        <Show when={exposedEditorSpace(owner.ed.spec?.widgetType)} fallback={<WidgetEditor app={props.app} ed={owner.ed} viewport={() => ({ x: 0, y: 0, scale: 1 })}
-          dispatchEdit={(invocation) => {
-            if (!live || !owner.current()) return { ok: false, diagnostics: [] }
-            return owner.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(owner.tab, invocation)
-          }} bindClickAway={(handler) => { clickAway = handler }} onClose={close} />}>
-          <ExposedEditorSpace app={props.app} row={props.row} owner={owner} close={close} />
+      <div ref={layer} class={exposedEditorSpace(owner.ed.spec?.widgetType) || props.row.item.spec.secret === true ? 'dinkster-root' : 'dinkster-root palette-layer widget-popover-layer'}
+        onPointerDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()} onDblClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}>
+        <Show when={props.row.item.spec.secret === true} fallback={
+          <Show when={exposedEditorSpace(owner.ed.spec?.widgetType)} fallback={<WidgetEditor app={props.app} ed={owner.ed} viewport={() => ({ x: 0, y: 0, scale: 1 })}
+            dispatchEdit={(invocation) => {
+              if (!live || !owner.current()) return { ok: false, diagnostics: [] }
+              return owner.dispatchEdit?.(invocation) ?? props.app.dispatchEditTo(owner.tab, invocation)
+            }} bindClickAway={(handler) => { clickAway = handler }} onClose={close} />}>
+            <ExposedEditorSpace app={props.app} row={props.row} owner={owner} close={close} />
+          </Show>}>
+          <ExposedSecretEditor app={props.app} row={props.row} owner={owner} close={close}
+            onSaved={() => { close(); setSecretRevision((revision) => revision + 1) }} />
         </Show>
       </div>
     </Portal>}</Show>
   </>
+}
+
+function ExposedSecretEditor(props: {
+  readonly app: AppState
+  readonly row: Extract<ParamRow, { kind: 'live' }>
+  readonly owner: ExposedWidgetEditorSession
+  readonly close: () => void
+  readonly onSaved: () => void
+}) {
+  const strings = useProductStrings()
+  const backend = props.app.backendForTab(props.owner.tab)
+  const generation = backend.connection.principalGeneration.get()
+  const name = typeof props.row.value === 'string' ? props.row.value : ''
+  const [available, setAvailable] = createSignal<{ names: readonly string[]; canManageDeployment: boolean }>()
+  const [failed, setFailed] = createSignal(false)
+  let live = true
+  onCleanup(() => { live = false })
+  const current = () => live && props.owner.current() && backend.connection.principalGeneration.get() === generation
+  const requireCurrent = () => { if (!current()) throw new Error('Secret context changed') }
+  void backend.connection.fetchSecretNames().then((names) => {
+    if (current()) setAvailable(names)
+  }).catch(() => { if (current()) setFailed(true) })
+  const chooseName = async (chosen: string) => {
+    requireCurrent()
+    if (chosen === name) return
+    const command = parameterValueCommand(props.row, chosen)
+    const outcome = await (props.owner.dispatchEdit?.(command) ?? props.app.dispatchEditTo(props.owner.tab, command))
+    if (!outcome.ok) throw new Error('Cannot choose this secret')
+  }
+  return <Show when={available()} keyed fallback={<ProductDialog title={strings.setSecretTitle} onDismiss={props.close}>
+    <Show when={failed()} fallback={<ProductPanelMessage tone="loading" message={strings.loading} />}>
+      <ProductErrorBanner onDismiss={props.close}>{strings.secretAccessFailed}</ProductErrorBanner>
+    </Show>
+  </ProductDialog>}>{(names) => <ProductSecretDialog name={name} names={names.names}
+    contextKey={`${props.owner.tab.id}:${backend.id}:${generation}`} canManageDeployment={names.canManageDeployment}
+    onRead={async (chosen) => { requireCurrent(); return backend.connection.fetchSecretPresence(chosen) }}
+    onUse={async (chosen) => {
+      requireCurrent()
+      if (!(await backend.connection.fetchSecretPresence(chosen)).set) throw new Error('Secret is not set')
+      await chooseName(chosen)
+    }}
+    onSave={async (value, scope, chosen) => {
+      requireCurrent()
+      await backend.connection.saveSecret(chosen, value, scope)
+      await chooseName(chosen)
+      if (chosen === name && current()) props.app.store.resolveSecretErrors(backend.id, chosen)
+    }}
+    onRemove={async (chosen) => { requireCurrent(); await backend.connection.removeSecret(chosen) }}
+    onCancel={props.close} onSaved={props.onSaved} />}</Show>
 }
 
 function ExposedEditorSpace(props: {

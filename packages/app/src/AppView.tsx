@@ -1877,7 +1877,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         const owner = commitOwner
         return () => live && activeTab() === tab && tab.store === store && props.app.registryForTab(tab) === registry && owner === commitOwner && editable(liveRow())
       }} onCommit={(value, current) => commit(liveRow(), value, current)} />
-    const EditorControl = () => <ExposedWidgetEditorField app={props.app} row={liveRow()} labelId={accessibleLabelId}
+    const EditorControl = () => <ExposedWidgetEditorField app={props.app} backend={props.app.backendForTab(activeTab()!)} row={liveRow()} labelId={accessibleLabelId}
+      disabled={!editable(liveRow())}
       open={() => {
         const tab = activeTab()!
         const store = tab.store
@@ -2027,7 +2028,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           <>
             <Show when={!productControl()}>
-              <Show when={editorControl() && editable(liveRow())} fallback={<AppWidgetPreview row={liveRow()} registry={widgetRegistry()} />}>
+              <Show when={editorControl() && (editable(liveRow()) || liveRow().item.spec.secret === true)} fallback={<AppWidgetPreview row={liveRow()} registry={widgetRegistry()} />}>
                 <EditorControl />
               </Show>
             </Show>

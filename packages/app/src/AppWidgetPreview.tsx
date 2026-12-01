@@ -1,11 +1,12 @@
 import { Show, createEffect, onCleanup, onMount } from 'solid-js'
 import { canvasPaintTokens, createRegistryPainter, defaultTokens, multilineWidgetHeight, type LayoutRow } from '@dinkster/canvas'
-import type { WidgetRegistry } from '@dinkster/core'
+import type { Json, WidgetRegistry } from '@dinkster/core'
 import { appViewWidgetPresentation, type ParamRow } from './app-view-rows.js'
 
 export function AppWidgetPreview(props: {
   readonly row: Extract<ParamRow, { kind: 'live' }>
   readonly registry: WidgetRegistry
+  readonly facts?: Readonly<Record<string, Json>>
 }) {
   const presentation = () => {
     const resolved = appViewWidgetPresentation(props.row, props.registry)
@@ -66,6 +67,7 @@ export function AppWidgetPreview(props: {
       rowHeight: defaultTokens.rowHeight,
       connected: props.row.linked,
       tokens: defaultTokens,
+      ...(props.facts === undefined ? {} : { facts: props.facts }),
     })
   }
 
@@ -73,6 +75,7 @@ export function AppWidgetPreview(props: {
     props.row.value
     props.row.label
     props.row.linked
+    props.facts
     presentation()
     queueMicrotask(paint)
   })

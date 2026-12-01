@@ -112,7 +112,7 @@ function BoardCardInput(props: {
   const selected = () => options().findIndex((option) => jsonSameValue(option.value, props.row.value))
   const input = () => <ExposedParameterInput row={props.row} labelId={labelId} draftScopeId={labelId} onCommit={commit}
     onError={setError} onDraftActive={() => undefined}
-    editor={<ExposedWidgetEditorField app={props.app} row={props.row} labelId={labelId} open={() => props.openEditor(props.row)} />}
+    editor={<ExposedWidgetEditorField app={props.app} backend={props.backend} row={props.row} labelId={labelId} open={() => props.openEditor(props.row)} />}
     multiCombo={<ExposedMultiChoiceField app={props.app} row={props.row} backend={props.backend} labelId={labelId}
       captureCurrent={() => {
         const backend = props.backend
@@ -356,14 +356,20 @@ export function BoardCard(props: {
       const missing = () => (row() as LiveRow).value === undefined && supported(row() as LiveRow)
       return <Show when={row().kind === 'live'} fallback={<p class="dinkster-board-card-error" role="status">{(row() as Extract<ParamRow, { kind: 'stale' }>).reason}</p>}>
         <Show when={editable(row() as LiveRow)} fallback={<ExposedParameterRow head={<span class="app-view-label">{(row() as LiveRow).label}</span>}>
+          <Show when={(row() as LiveRow).item.spec.secret === true}>
+            <ExposedWidgetEditorField app={props.app} backend={backend()!} row={row() as LiveRow} labelId="" disabled
+              open={() => openEditor(row() as LiveRow)} />
+          </Show>
           <Show when={isAssetWidgetInput((row() as LiveRow).item.spec)}>
             <ExposedAssetField row={row() as LiveRow} backend={backend()!} labelId="" disabled
               captureCurrent={() => () => false} onCommit={async () => false} />
           </Show>
+          <Show when={(row() as LiveRow).item.spec.secret !== true}>
           <p data-board-input-key={key} class="app-view-readonly" data-tooltip-label={isAssetWidgetInput((row() as LiveRow).item.spec) || readable() || missing() ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : (row() as LiveRow).derived ? 'appView.readOnly.derived' : 'appView.readOnly.unsupported') : undefined}>
             {isAssetWidgetInput((row() as LiveRow).item.spec) ? t((row() as LiveRow).linked ? 'appView.readOnly.linked' : 'appView.readOnly.derived')
               : readable() ? (row() as LiveRow).value as string | number : missing() ? t('appView.value.unset') : t('appView.readOnly.unsupported')}
           </p>
+          </Show>
         </ExposedParameterRow>}>
           <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} openEditor={openEditor} onMode={chooseMode} />
         </Show>

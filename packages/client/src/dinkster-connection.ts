@@ -2212,6 +2212,8 @@ export class DinksterConnection {
   readonly status: ReadonlySignal<ConnectionStatus>
   private readonly principalChanges = createSignal(0)
   readonly principalGeneration: ReadonlySignal<number> = this.principalChanges
+  private readonly secretChanges = createSignal(0)
+  readonly secretRevision: ReadonlySignal<number> = this.secretChanges
   private principalRevision: string | undefined
   private principalRequests = new AbortController()
   private accountRequestGeneration = 0
@@ -2761,15 +2763,19 @@ export class DinksterConnection {
   }
 
   async saveSecret(name: string, value: string, scope: SecretScope = 'account'): Promise<SecretPresence> {
-    return this.requestSecret(name, '', {
+    const presence = await this.requestSecret(name, '', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ value, scope }),
     })
+    this.secretChanges.update((revision) => revision + 1)
+    return presence
   }
 
   async removeSecret(name: string, scope: SecretScope = 'account'): Promise<SecretPresence> {
-    return this.requestSecret(name, `?scope=${encodeURIComponent(scope)}`, { method: 'DELETE' })
+    const presence = await this.requestSecret(name, `?scope=${encodeURIComponent(scope)}`, { method: 'DELETE' })
+    this.secretChanges.update((revision) => revision + 1)
+    return presence
   }
 
   private async requestSecret(name: string, query: string, init: RequestInit): Promise<SecretPresence> {

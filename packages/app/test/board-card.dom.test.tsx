@@ -1,6 +1,6 @@
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
-import { emptyBoard, exposedKey, type BoardCardItem, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { createSignal, emptyBoard, exposedKey, type BoardCardItem, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { BoardCard } from '../src/BoardCard.js'
 import { AppView } from '../src/AppView.js'
 import { applyCardInputs } from '../src/board-workspace.js'
@@ -10,6 +10,105 @@ import { useSignal } from '../src/solid-adapter.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it('chooses secrets on cards and in App View without storing credentials or accepting stale chooser writes', async () => {
+  const schema: NodeSchema = { type: 'SecretCard', displayName: 'Secrets', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'credential', displayName: 'Credential', optional: false, secret: true,
+      type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'SECRET', options: {}, default: 'original' } }],
+  }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+  vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) { this.open = true })
+  vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.open = false })
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const backend = app.backends.get()[0]!
+  const principal = createSignal(0)
+  Object.defineProperty(backend.connection, 'principalGeneration', { value: principal })
+  const presence = { name: 'original', set: true, source: 'account' as const, fallback: false, canManageDeployment: false }
+  vi.spyOn(backend.connection, 'fetchSecretNames').mockResolvedValue({ names: ['original', 'saved'], canManageDeployment: false })
+  vi.spyOn(backend.connection, 'fetchSecretPresence').mockResolvedValue(presence)
+  const save = vi.spyOn(backend.connection, 'saveSecret').mockRejectedValue(new Error('Never display this server detail'))
+  const input = { graphId: 'g0', nodeId: 'n0', inputId: 'credential' }
+  const source = { format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'secret-source', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Secrets', nodes: { n0: { id: 'n0', type: schema.type, values: {} } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} }, ext: { 'dinkster.exposed': [input] } }
+  await app.openDocument(source, 'Secrets')
+  const tab = app.activeTab()!
+  const before = JSON.stringify(tab.store.doc)
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'secret-source', scope: 'local', name: 'Secrets',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(before)
+  const card: BoardCardItem = { id: 'secrets', kind: 'workflow', name: 'Secrets', source: { kind: 'library', recordId: 'secret-source' },
+    rect: { x: 0, y: 0, width: 340, height: 188 }, values: {} }
+  const board = app.boards.open({ ...emptyBoard(), items: { secrets: card }, order: ['secrets'] }, 'Secrets', backend.baseUrl)
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dispose = render(() => {
+    const doc = useSignal(board.session.document)
+    return <BoardCard app={app} entry={board} card={doc().items[card.id] as BoardCardItem} onRemove={() => undefined} />
+  }, root)
+  const dialog = () => document.querySelector<HTMLDialogElement>('dialog')!
+  const button = (label: string) => [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === label)!
+  const open = async () => {
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-widget-editor"]')).not.toBeNull())
+    root.querySelector<HTMLButtonElement>('[data-testid="exposed-widget-editor"]')!.click()
+    await vi.waitFor(() => expect(dialog()?.querySelector('input[type="password"]')).not.toBeNull())
+  }
+  try {
+    for (const surface of ['board', 'app']) {
+      if (surface === 'app') { dispose(); dispose = render(() => <AppView app={app} />, root) }
+      await open()
+      const password = dialog().querySelector<HTMLInputElement>('input[type="password"]')!
+      expect(password.value).toBe('')
+      password.value = 'typed-credential'
+      password.dispatchEvent(new Event('input', { bubbles: true }))
+      button('Save secret').click()
+      await vi.waitFor(() => expect(dialog().textContent).toContain('Could not save this secret.'))
+      expect(dialog().textContent).not.toContain('Never display this server detail')
+      expect(dialog().textContent).not.toContain('typed-credential')
+      expect(password.value).toBe('typed-credential')
+      button('Cancel').click()
+      await open()
+      expect(dialog().querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe('')
+      const name = dialog().querySelector<HTMLInputElement>('input[role="combobox"]')!
+      name.value = 'saved'
+      name.dispatchEvent(new Event('input', { bubbles: true }))
+      await vi.waitFor(() => expect(button('Use secret')?.disabled).toBe(false))
+      button('Use secret').click()
+      await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+      if (surface === 'board') {
+        const values = (board.session.doc.items[card.id] as BoardCardItem).values
+        expect(values[exposedKey(input)]).toBe('saved')
+        expect(JSON.stringify(tab.store.doc)).toBe(before)
+        expect(applyCardInputs(tab.store.doc, values, app.registryForTab(tab)!.resolve).graphs['g0']!.nodes['n0']!.values['credential']).toBe('saved')
+        board.session.undo()
+        expect((board.session.doc.items[card.id] as BoardCardItem).values).toEqual({})
+      } else {
+        expect(tab.store.doc.graphs['g0']!.nodes['n0']!.values['credential']).toBe('saved')
+        tab.store.undo()
+        expect(JSON.stringify(tab.store.doc)).toBe(before)
+      }
+      await open()
+      let release!: (value: typeof presence) => void
+      save.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+      const stalePassword = dialog().querySelector<HTMLInputElement>('input[type="password"]')!
+      const staleName = dialog().querySelector<HTMLInputElement>('input[role="combobox"]')!
+      staleName.value = 'must-not-commit'
+      staleName.dispatchEvent(new Event('input', { bubbles: true }))
+      stalePassword.value = 'stale-credential'
+      stalePassword.dispatchEvent(new Event('input', { bubbles: true }))
+      button('Save secret').click()
+      principal.update((generation) => generation + 1)
+      await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
+      release(presence)
+      await Promise.resolve(); await Promise.resolve()
+      expect(JSON.stringify(tab.store.doc)).toBe(before)
+      expect((board.session.doc.items[card.id] as BoardCardItem).values).toEqual({})
+      expect(stalePassword.value).toBe('')
+    }
+  } finally { dispose(); app.dispose() }
+})
 
 it('commits an exposed editor and its writable companions atomically without changing the saved source', async () => {
   const boolean = (id: string, readOnly = false) => ({ kind: 'input' as const, id, optional: false, readOnly,
