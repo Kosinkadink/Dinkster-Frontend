@@ -4,6 +4,7 @@ import {
   asNodeId,
   asPortId,
   boundaryItems,
+  buildGraphConnectivity,
   catalogTypesCompatible,
   canonicalJson,
   canonicalTypeIdOf,
@@ -24,6 +25,7 @@ import {
   netSinkKey,
   occurrenceDynamicView,
   occurrenceKey,
+  projectedParentTypes,
   resolveBoundaryRoute,
   scopeRowsOf,
   solveGraphTypes,
@@ -199,6 +201,7 @@ export function replacementSlotMappings(
   const occurrenceWires: SceneLink[] = []
   const occurrenceGraphs: GraphDef[] = []
   const occurrenceOwners = new Map<GraphDef, OccurrenceRef>()
+  const occurrenceInputs = new Map<GraphDef, ReturnType<typeof projectedParentTypes>['constraints']>()
   const topologies = { ...document.occurrenceTopologies }
   const visit = (parent: GraphDef, path: readonly string[], ancestors: ReadonlySet<string>): void => {
     for (const node of Object.values(parent.nodes)) {
@@ -216,7 +219,8 @@ export function replacementSlotMappings(
   for (const [key, topology] of Object.entries(topologies)) {
     if (topology.bodyGraph !== graph.id) continue
     const effective = effectiveOccurrenceTopology(document, documentResolver(document, resolve), topology.owner)
-    if (effective === undefined || effective.projectedParentLinks.length > 0) occurrenceSolvingStable = false
+    if (effective === undefined || effective.projectedParentLinks.some((link) => link.to.graphId !== graph.id))
+      occurrenceSolvingStable = false
     if (effective !== undefined) {
       const view = occurrenceDynamicView(document, resolve, [...topology.owner.instancePath, topology.owner.node])
       occurrenceGraphs.push({
@@ -236,6 +240,10 @@ export function replacementSlotMappings(
         nets: {},
       })
       occurrenceOwners.set(occurrenceGraphs[occurrenceGraphs.length - 1]!, topology.owner)
+      occurrenceInputs.set(
+        occurrenceGraphs[occurrenceGraphs.length - 1]!,
+        projectedParentTypes(document, resolve, effective, graph.id).constraints,
+      )
     }
     const relevant = Object.values(topology.links).filter((link) =>
       [link.from, link.to].some((end) => end.kind === 'body' && 'node' in end.endpoint && selection.has(end.endpoint.node)),
@@ -552,7 +560,36 @@ export function replacementSlotMappings(
           },
         }
       }
-      const solved = solveGraphTypes(trial, trialResolve, { promoteGhosts: false })
+      const projectedInputs = (occurrenceInputs.get(source) ?? []).flatMap((constraint) => {
+        if (!affected.has(constraint.to.node)) return []
+        if (!selection.has(constraint.to.node)) return [constraint]
+        const mapping = proposed.find(
+          (item) => item.direction === 'input' && item.node === constraint.to.node && item.port === constraint.to.port,
+        )
+        return mapping === undefined ? [] : [{ ...constraint, to: { node: asNodeId([...selection][0]!), port: asPortId(mapping.target) } }]
+      })
+      const baseConnectivity = buildGraphConnectivity(trial)
+      const solved = solveGraphTypes(trial, trialResolve, {
+        promoteGhosts: false,
+        projectedInputs,
+        connectivityOf: (node) => {
+          const base = baseConnectivity(node)
+          const ports = projectedInputs.filter((constraint) => constraint.to.node === node).map((constraint) => constraint.to.port)
+          return {
+            ...base,
+            isInputConnected: (port) => ports.includes(asPortId(port)) || base.isInputConnected(port),
+            inputPorts: () => [...new Set([...(base.inputPorts?.() ?? []), ...ports])],
+          }
+        },
+      })
+      // Projected deliveries have no stored link verdict to inspect below.
+      if (
+        projectedInputs.length > 0 &&
+        solved.diagnostics.some((item) =>
+          ['solve.linkMismatch', 'solve.varConflict', 'solve.listIntoScalar', 'solve.scalarIntoList'].includes(item.code),
+        )
+      )
+        return false
       // Dropping a trigger can deactivate a surviving remote choice port.
       // An unknown verdict alone does not distinguish that from an unresolved type.
       if (solved.diagnostics.some((diagnostic) => diagnostic.code === 'solve.portMissing')) return undefined

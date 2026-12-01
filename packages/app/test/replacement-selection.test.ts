@@ -674,6 +674,51 @@ describe('replace a node or selection', () => {
     },
   )
 
+  it.each([false, true])('checks projected parent input constraints during replacement, conflict=%s', (conflict) => {
+    const variable = { kind: 'variable', templateId: 'T' } as const
+    const old = schema('old', [{ ...input('in', 'IMAGE'), type: { kind: 'wildcard' } }, output('out', 'IMAGE')])
+    const target = schema('target', [
+      { ...input('in', 'IMAGE'), type: variable },
+      { ...output('out', 'IMAGE'), type: variable },
+    ])
+    const source = schema('source', [output('value', conflict ? 'MASK' : 'IMAGE')])
+    const sink = schema('sink', [input('value', 'IMAGE')])
+    const test = fixture(
+      [old, target, source, sink],
+      { old: 'old', sink: 'sink' },
+      [link('outgoing', 'old', 'out', 'sink', 'value')],
+      { boundary: { body: [{ kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'old', port: 'in' } }] } },
+      {
+        root: 'parent',
+        graphs: {
+          parent: {
+            id: 'parent',
+            name: 'Parent',
+            nextOrdinal: 0,
+            nodes: { instance: { id: 'instance', type: '#g0', values: {} }, source: { id: 'source', type: 'source', values: {} } },
+            links: { incoming: link('incoming', 'source', 'value', 'instance', 'incoming') },
+            nets: {},
+            reroutes: {},
+          },
+        },
+      },
+      { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true },
+    )
+    const plan = test.replace(['old'], target)
+    expect(plan.losses).toHaveLength(conflict ? 1 : 0)
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
+      { kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'n100', port: 'in' } },
+    ])
+    expect(test.store.doc.graphs.g0!.links.outgoing).toEqual(conflict ? undefined : link('outgoing', 'n100', 'out', 'sink', 'value'))
+    const resolve = (type: string) => [old, target, source, sink].find((item) => item.type === type)
+    const solved = solveOccurrenceTypes(test.store.doc, resolve, 'g0', ['instance' as never])!
+    expect([...solved.linkVerdicts.values()]).not.toContain('mismatch')
+    expect(solved.portTypeOf('n100' as never, 'input', 'in')).toEqual({ kind: 'concrete', name: conflict ? 'MASK' : 'IMAGE' })
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    test.undo()
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+  })
+
   it('drops an incompatible secondary input binding without changing the authoritative primary', () => {
     const old = schema('old', [{ ...input('value', 'BOOLEAN'), type: { kind: 'wildcard' } }])
     const keeper = schema('keeper', [input('flag', 'BOOLEAN')])
