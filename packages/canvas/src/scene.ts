@@ -2424,21 +2424,32 @@ export function frameBoundsForMoves(
   paddings: ReadonlyMap<string, { readonly x: number; readonly y: number }> = new Map(),
 ): ReadonlyMap<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
   const bounds = new Map<string, { x: number; y: number; width: number; height: number }>()
+  const items = [
+    ...scene.nodes.map((node) => ({ ...node, kind: 'node', localId: node.source?.nodeId ?? node.id, width: node.layout.width, height: node.layout.height })),
+    ...scene.groups.map((group) => ({ ...group, kind: 'group', localId: group.source?.id ?? group.id })),
+    ...scene.reroutes.map((dot) => ({ ...dot, kind: 'reroute', localId: dot.source?.id ?? dot.id, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 })),
+  ]
+  const sharedMoves = new Map<string, { readonly dx: number; readonly dy: number }>()
+  for (const item of items) {
+    const move = moves.get(item.id)
+    if (move !== undefined) sharedMoves.set(JSON.stringify([item.kind, item.source?.graphId ?? scene.graphId, item.localId]), move)
+  }
+  const projectedMoves = new Map(moves)
+  for (const item of items) {
+    const move = sharedMoves.get(JSON.stringify([item.kind, item.source?.graphId ?? scene.graphId, item.localId]))
+    if (move !== undefined) projectedMoves.set(item.id, move)
+  }
   const frames = scene.nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)
   for (const frame of frames) {
-    if (moves.has(frame.id)) continue
-    const children = [
-      ...scene.nodes.map((node) => ({ ...node, width: node.layout.width, height: node.layout.height })),
-      ...scene.groups,
-      ...scene.reroutes.map((dot) => ({ ...dot, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 })),
-    ].filter((item) => item.source?.frameId === frame.id)
-    if (!paddings.has(frame.id) && !children.some((node) => moves.has(node.id) || bounds.has(node.id))) continue
+    if (projectedMoves.has(frame.id)) continue
+    const children = items.filter((item) => item.source?.frameId === frame.id)
+    if (!paddings.has(frame.id) && !children.some((node) => projectedMoves.has(node.id) || bounds.has(node.id))) continue
     const padding = paddings.get(frame.id) ?? frame.frame!.padding!
     const dx = Math.max(0, padding.x - frame.frame!.padding!.x)
     const dy = Math.max(0, padding.y - frame.frame!.padding!.y)
     const geometry = children.map((node) => {
       const grown = bounds.get(node.id)
-      const move = moves.get(node.id)
+      const move = projectedMoves.get(node.id)
       return grown ?? { x: node.x + (move?.dx ?? 0), y: node.y + (move?.dy ?? 0), width: node.width, height: node.height }
     })
     const x = Math.min(frame.x - dx, ...geometry.map((item) => item.x - padding.x))

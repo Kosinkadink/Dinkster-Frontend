@@ -693,7 +693,6 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
   const before = scene()
   const group = before.groups.filter((item) => item.title === 'Work').sort((a, b) => a.x - b.x)[0]!
   const member = before.nodes.find((item) => item.source?.nodeId === 'member')!
-  const covered = before.nodes.find((item) => item.source?.nodeId === 'covered')!
   expect(nodesInGroup(before, group)).toEqual([member.id])
   const harness = interactionHarness(before, { dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)) })
   const dx = -450, dy = -250
@@ -705,8 +704,10 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
   expect(store.doc.view.graphs.leaf!.nodes.member!.position).toEqual({ x: -390, y: -170 })
   expect(store.doc.view.graphs.leaf!.nodes.covered!.position).toEqual({ x: 300, y: 100 })
   expect(store.doc.view.graphs.leaf!.reroutes!.bend!.position).toEqual({ x: -250, y: -50 })
-  expect(scene().nodes.find((item) => item.id === covered.id)).toMatchObject({ x: covered.x, y: covered.y })
-  expect(scene().groups.find((item) => item.id === group.id)).toMatchObject({ x: group.x + dx, y: group.y + dy })
+  for (const stationary of before.nodes.filter((item) => item.source?.nodeId === 'covered'))
+    expect(scene().nodes.find((item) => item.id === stationary.id)).toMatchObject({ x: stationary.x, y: stationary.y })
+  for (const moved of before.groups.filter((item) => item.title === 'Work'))
+    expect(scene().groups.find((item) => item.id === moved.id)).toMatchObject({ x: moved.x + dx, y: moved.y + dy })
   expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document).toEqual(store.doc)
   expect(store.undo()).toBe(true)
   expect(scene()).toEqual(before)
@@ -716,6 +717,8 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
   harness.fire('pointerup', group.x + group.width + 85, group.y + group.height + 47)
   expect(store.doc.view.graphs.leaf!.groups!.work!.bounds).toEqual({ x: 20, y: 20, width: 735, height: 377 })
   expect(store.doc.view.graphs.leaf!.nodes).toEqual(document.view.graphs.leaf!.nodes)
+  for (const stationary of before.nodes.filter((item) => item.source?.nodeId === 'covered'))
+    expect(scene().nodes.find((item) => item.id === stationary.id)).toMatchObject({ x: stationary.x, y: stationary.y })
   expect(store.undo()).toBe(true)
   expect(scene()).toEqual(before)
   harness.controller.dispose()

@@ -288,7 +288,8 @@ export function commandForScene(
       }
     }
     const resized = typeof bounds.width === 'number' && typeof bounds.height === 'number'
-      ? { ...scene, groups: scene.groups.map((item) => item.id === group.id ? { ...item, width: bounds.width as number, height: bounds.height as number } : item) }
+      ? { ...scene, groups: scene.groups.map((item) => item.source?.graphId === source.graphId && item.source.id === source.id
+        ? { ...item, width: bounds.width as number, height: bounds.height as number } : item) }
       : scene
     const invocations = [routed, ...commandsForFrameBounds(scene, frameBoundsForMoves(resized, moves))]
     return { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
