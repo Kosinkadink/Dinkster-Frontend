@@ -995,7 +995,9 @@ export function CollectionPanel(props: {
             <For each={otherItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id]))}>
               {(key) => {
                 const [, , id] = JSON.parse(key) as [string, string | null, string]
-                const entry = createMemo(() => entriesByKey().get(key)!)
+                const [entry, setEntry] = createSolidSignal(untrack(() => entriesByKey().get(key)!))
+                // Snapshot changes must not mark every unchanged row's descendants pending.
+                createEffect(() => setEntry(() => entriesByKey().get(key)!))
                 return <Show when={pickGroupChildren(entry())} fallback={
                   <>
                     <Entry entry={entry()} />
