@@ -305,6 +305,7 @@ import {
 } from './execution-result-persistence.js'
 import { COLLAB_SCOPE, httpCollabTransport, stableActorId, type CollabTransport } from './collab.js'
 import { BoardWorkspace, boardTakeValues, type BoardEntry } from './board-workspace.js'
+import { boardSectionCards } from './board-section.js'
 import { inspectBoardMediaMetadata } from './board-media.js'
 import { buildParamRows } from './app-view-rows.js'
 import { installBoardPages } from './BoardPage.js'
@@ -3146,6 +3147,11 @@ export class AppState {
   }>>(new Map())
   private readonly uninstallBoardPages: () => void
   readonly boardResultErrors = createSignal<ReadonlyMap<BoardEntry, string>>(new Map())
+  readonly boardSectionRuns = createSignal<ReadonlyMap<string, {
+    readonly entry: BoardEntry; readonly controller: AbortController
+    readonly cards: readonly string[]; readonly index: number
+  }>>(new Map())
+  readonly boardSectionCardStatus = createSignal<ReadonlyMap<string, string>>(new Map())
   private readonly boardResultDeliveries = new Map<string, {
     readonly entry: BoardEntry; readonly execution: ExecutionState; readonly generation: number
     readonly abort: AbortController; pending: boolean
@@ -3951,6 +3957,7 @@ export class AppState {
     this.unsubscribePackLocale()
     this.unsubscribeAppView()
     for (const submission of this.boardCardSubmissions.get().values()) submission.controller.abort()
+    for (const run of this.boardSectionRuns.get().values()) run.controller.abort()
     for (const controller of this.submissionWorlds.keys()) controller.abort()
     this.submissionWorlds.clear()
     for (const worlds of this.extensionWorlds.values()) for (const world of worlds.values()) world.dispose()
@@ -11231,6 +11238,127 @@ export class AppState {
     if (active) await this.cancelExecution(active.ref)
   }
 
+  async stopBoardSection(entry: BoardEntry, sectionId: string): Promise<void> {
+    const run = this.boardSectionRuns.get().get(this.boardCardKey(entry, sectionId))
+    if (!run) return
+    run.controller.abort('stop')
+    for (const id of run.cards.slice(run.index))
+      this.boardSectionCardStatus.update((statuses) => new Map([...statuses, [this.boardCardKey(entry, id), 'Cancelled']]))
+    const card = run.cards[run.index]
+    if (card) await this.stopBoardCard(entry, card)
+  }
+
+  /** Run one dependency at a time so each consumer sees the newly delivered take. */
+  async queueBoardSection(entry: BoardEntry, sectionId: string, all = false): Promise<void> {
+    const key = this.boardCardKey(entry, sectionId)
+    if (this.boardSectionRuns.get().has(key)) return
+    const { cards, dependencies } = boardSectionCards(entry.session.doc, sectionId)
+    if (cards.some((card) => this.boardCardSubmissions.get().has(this.boardCardKey(entry, card.id)) ||
+      this.executionsForBoardCard(entry, card.id).some((run) => run.status === 'queued' || run.status === 'running') ||
+      [...this.boardSectionRuns.get().values()].some((run) => run.entry === entry && run.cards.includes(card.id))))
+      throw new Error('A card in this section is already running.')
+    const backend = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl)
+    const registry = backend?.registry.get()
+    if (!registry) throw new Error('This Board\'s backend is unavailable')
+    const controller = new AbortController()
+    const project = activeProjectId()
+    const current = () => !this.disposed && !controller.signal.aborted && activeProjectId() === project &&
+      this.boards.entries.get().includes(entry) && this.backends.get().includes(backend!) &&
+      backend!.registry.get() === registry && entry.session.doc.items[sectionId]?.kind === 'section'
+    const invalidate = () => { if (!current()) controller.abort() }
+    const cleanups = [this.boards.changed.subscribe(invalidate), this.backendsTick.subscribe(invalidate)]
+    const setRun = (ids: readonly string[], index: number) => this.boardSectionRuns.update((runs) =>
+      new Map([...runs, [key, { entry, controller, cards: ids, index }]]))
+    const status = (id: string, value?: string) => this.boardSectionCardStatus.update((statuses) => {
+      const next = new Map(statuses)
+      if (value === undefined) next.delete(this.boardCardKey(entry, id))
+      else next.set(this.boardCardKey(entry, id), value)
+      return next
+    })
+    setRun(cards.map((card) => card.id), 0)
+    try {
+      const selected = new Set<string>()
+      for (const card of cards) {
+        try {
+          const snapshot = await this.boards.loadCard(entry.id, card.id, registry.resolve, current)
+          if (!current()) return
+          const last = Object.entries(entry.session.doc.runs ?? {}).reverse().find(([, run]) => run.card === card.id)
+          const live = this.executionsForBoardCard(entry, card.id)[0]
+          const recorded = last && live?.jobRef !== last[0]
+            ? await backend!.connection.getHistoryRun(last[0], LIBRARY_SCOPE) : undefined
+          const completed = live && (!recorded || live.queuedAt >= recorded.submittedAt * 1000)
+            ? live.status === 'completed' : recorded?.state === 'completed'
+          if (!current()) return
+          if (all || !completed || this.boardSectionCardStatus.get().has(this.boardCardKey(entry, card.id)) ||
+            last?.[1].values === undefined || !jsonSameValue(last[1].values, boardTakeValues(snapshot, registry.resolve).values) ||
+            dependencies.get(card.id)?.some((id) => selected.has(id))) selected.add(card.id)
+        } catch {
+          if (!current()) return
+          selected.add(card.id)
+        }
+      }
+      const ids = cards.filter((card) => selected.has(card.id)).map((card) => card.id)
+      if (!ids.length) { this.showTransientStatus('Nothing changed since the last run.'); return }
+      setRun(ids, 0)
+      ids.forEach((id) => status(id, 'Queued'))
+      const failed = new Set<string>()
+      for (const [index, id] of ids.entries()) {
+        if (!current()) break
+        setRun(ids, index)
+        if (failed.has(id) || dependencies.get(id)?.some((parent) => failed.has(parent))) { failed.add(id); status(id, 'Not run'); continue }
+        status(id)
+        try {
+          const ref = await this.queueBoardCard(entry, id, controller.signal)
+          if (!ref) { failed.add(id); status(id, 'Not run'); continue }
+          const execution = await new Promise<ExecutionState | undefined>((resolve) => {
+            let unsubscribe = () => {}
+            const finish = (value?: ExecutionState) => { unsubscribe(); controller.signal.removeEventListener('abort', aborted); resolve(value) }
+            const aborted = () => finish()
+            const check = () => {
+              const run = this.store.get(ref)
+              if (run && !['queued', 'running'].includes(run.status) && run.artifactsHydrated) finish(run)
+            }
+            unsubscribe = this.store.executions.subscribe(check)
+            controller.signal.addEventListener('abort', aborted, { once: true })
+            if (controller.signal.aborted) aborted()
+            else check()
+          })
+          if (!execution || !current()) break
+          if (execution.status !== 'completed') { failed.add(id); continue }
+          const places = this.boardResultPlaces(entry, execution)
+          await this.placeBoardCardResults(entry, ref, places[0] ?? { x: 0, y: 0 }, controller.signal)
+          if (!current()) break
+          const delivered = execution.jobRef === undefined ? undefined : entry.session.doc.runs?.[execution.jobRef]
+          for (const child of cards.filter((card) => selected.has(card.id) && dependencies.get(card.id)?.includes(id))) {
+            const latest = entry.session.doc.items[child.id]
+            if (!latest || !('continuedFrom' in latest) || !latest.continuedFrom) continue
+            for (const reference of latest.continuedFrom) {
+              const old = Object.values(entry.session.doc.runs ?? {}).find((run) => run.items.includes(reference.itemId))
+              if (old?.card !== id) continue
+              const itemId = delivered?.items[old.items.indexOf(reference.itemId)]
+              const item = itemId === undefined ? undefined : entry.session.doc.items[itemId]
+              if (!item || !('asset' in item)) { failed.add(child.id); status(child.id, 'Not run'); continue }
+              await this.boards.wireResult(entry.id, item.id, child.id, reference.inputKey, registry.resolve, current)
+              if (!current()) break
+            }
+          }
+        } catch (reason) {
+          if (!current()) break
+          failed.add(id)
+          status(id, 'Not run')
+          this.boardResultErrors.update((errors) => new Map([...errors, [entry, reason instanceof Error ? reason.message : String(reason)]]))
+        }
+      }
+    } finally {
+      for (const unsubscribe of cleanups) unsubscribe()
+      const run = this.boardSectionRuns.get().get(key)
+      for (const id of run?.cards ?? []) {
+        if (this.boardSectionCardStatus.get().get(this.boardCardKey(entry, id)) === 'Queued') status(id, 'Cancelled')
+      }
+      this.boardSectionRuns.update((runs) => { const next = new Map(runs); next.delete(key); return next })
+    }
+  }
+
   /** Recorded geometry belongs to the submitted snapshot, not the card's current position. */
   boardResultPlaces(entry: BoardEntry, execution: ExecutionState): readonly BoardRect[] {
     const origin = execution.artifact?.snapshot.ext?.['dinkster.boardCard']
@@ -11330,10 +11458,13 @@ export class AppState {
   }
 
   /** Submit an independent full workflow; no editing session is opened or written. */
-  async queueBoardCard(entry: BoardEntry, cardId: string): Promise<ExecutionRef | undefined> {
+  async queueBoardCard(entry: BoardEntry, cardId: string, section?: AbortSignal): Promise<ExecutionRef | undefined> {
     const key = this.boardCardKey(entry, cardId)
+    if ([...this.boardSectionRuns.get().values()].some((run) => run.entry === entry &&
+      run.controller.signal !== section && run.cards.includes(cardId))) return undefined
     if (this.boardCardSubmissions.get().has(key) || this.executionsForBoardCard(entry, cardId)
       .some((run) => run.status === 'queued' || run.status === 'running')) return undefined
+    this.boardSectionCardStatus.update((statuses) => { const next = new Map(statuses); next.delete(key); return next })
     const backend = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl)
     const registry = backend?.registry.get()
     const card = entry.session.doc.items[cardId]

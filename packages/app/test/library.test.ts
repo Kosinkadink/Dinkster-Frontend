@@ -108,6 +108,116 @@ async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'd
 }
 
 describe('Board card sources', () => {
+  it('runs changed section branches in dependency order, advances the same batch position and retains takes', async () => {
+    const { backend } = await nativeSetup()
+    const schema: NodeSchema = { type: 'SectionCard', displayName: 'Section card', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'prompt', optional: false, type: { kind: 'concrete', name: 'STRING' },
+          widget: { widgetType: 'STRING', options: {}, default: 'original' } },
+        { kind: 'input', id: 'picture', optional: true, type: { kind: 'wildcard' },
+          widget: { widgetType: 'ASSET', options: {}, default: null } },
+        { kind: 'input', id: 'reference', optional: true, type: { kind: 'wildcard' },
+          widget: { widgetType: 'ASSET', options: {}, default: null } },
+      ] }
+    const registry = backend.registry.get()!
+    backend.registry.set({ ...registry, resolve: (type) => type === schema.type ? schema : registry.resolve(type) })
+    const input = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+    const picture = exposedKey(input('picture'))
+    const reference = exposedKey(input('reference'))
+    const source = { ...CHAIN_DOC, graphs: { g0: { ...CHAIN_DOC.graphs.g0, links: {}, nodes: {
+      n0: { id: 'n0', type: schema.type, values: { prompt: 'original' } },
+    } } }, ext: { 'dinkster.exposed': [input('prompt'), input('picture'), input('reference')] } }
+    vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue(record())
+    vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(source))
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
+    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue({ state: 'completed' } as HistoryRunRecord)
+    vi.spyOn(backend.connection, 'checkAssetAvailability').mockImplementation(async (digests) => digests.map((digest) => ({ digest, status: 'available' })))
+    const asset = (index: number) => ({ digest: `blake3:${String(index).repeat(64)}`, name: `${index}.png`, mediaType: 'image/png', size: 10, virtualPath: `${index}.png` })
+    vi.spyOn(backend.connection, 'listLocalAssets').mockResolvedValue({ assets: [4, 5, 6].map((index) => ({ asset: asset(index) })) } as never)
+    const board = app.boards.open(emptyBoard(), 'Section', backend.baseUrl)
+    const rect = { x: 0, y: 0, width: 340, height: 188 }
+    const card = (id: string) => ({ id, kind: 'workflow' as const, name: id, sectionId: 'section', rect,
+      source: { kind: 'library' as const, recordId: 'r1' }, values: {} })
+    board.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'section', kind: 'section', name: 'Section', rect: { ...rect, width: 2000, height: 2000 } },
+      { ...card('consumer'), values: { [picture]: asset(3), [reference]: asset(1) }, continuedFrom: [
+        { itemId: 'old-third', inputKey: picture }, { itemId: 'old-1', inputKey: reference },
+      ] },
+      card('producer'), card('independent'),
+    ] } })
+    for (const id of ['producer', 'consumer', 'independent']) {
+      const outcome = board.session.dispatch({ command: 'board.run.add', params: { job: `old-${id}`, card: id,
+        values: { [exposedKey(input('prompt'))]: 'original', ...(id === 'consumer' ? { [picture]: asset(3), [reference]: asset(1) } : {}) },
+        items: id === 'producer' ? [1, 2, 3].map((index) => ({ id: index === 3 ? 'old-third' : `old-${index}`,
+          kind: 'picture' as const, rect, asset: { digest: asset(index).digest, name: asset(index).name, mediaType: 'image/png' } })) : [],
+      } })
+      expect(outcome.ok).toBe(true)
+    }
+    const submitted: { id: string; ref: { connection: typeof backend.id; prompt: ReturnType<typeof asPromptId> } }[] = []
+    vi.spyOn(backend.connection, 'submit').mockImplementation(async (artifact) => {
+      const origin = artifact.snapshot.ext!['dinkster.boardCard'] as JsonObject
+      const ref = { connection: backend.id, prompt: asPromptId(`section-${submitted.length}`) }
+      submitted.push({ id: origin['card'] as string, ref })
+      return { ok: true, execution: ref, jobRef: ref.prompt }
+    })
+    await app.queueBoardSection(board, 'section')
+    expect(submitted).toEqual([])
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('Nothing changed')
+    board.session.dispatch({ command: 'board.card.input', params: { id: 'producer', input: input('prompt'), value: 'changed' } })
+    const run = app.queueBoardSection(board, 'section')
+    await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer']))
+    expect(app.boardSectionCardStatus.get().get(app.boardCardKey(board, 'consumer'))).toBe('Queued')
+    expect(await app.queueBoardCard(board, 'consumer')).toBeUndefined()
+    expect(submitted.map((run) => run.id)).toEqual(['producer'])
+    app.store.hydrateArtifacts(submitted[0]!.ref, [4, 5, 6].map((index) => ({ ...asset(index), nodeId: 'n0' })))
+    app.store.apply({ kind: 'completed', execution: submitted[0]!.ref, timestamp: 1 })
+    await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer', 'consumer']))
+    const consumer = board.session.doc.items['consumer']!
+    expect(consumer).toMatchObject({ values: { [picture]: asset(6), [reference]: asset(4) }, continuedFrom: [{
+      itemId: board.session.doc.runs!['section-0']!.items[2], inputKey: picture,
+    }, { itemId: board.session.doc.runs!['section-0']!.items[0], inputKey: reference }] })
+    expect(board.session.doc.items['old-third']).toBeDefined()
+    app.store.hydrateArtifacts(submitted[1]!.ref, [])
+    app.store.apply({ kind: 'completed', execution: submitted[1]!.ref, timestamp: 2 })
+    await run
+    expect(Object.keys(board.session.doc.runs!)).toHaveLength(5)
+    const failedRun = app.queueBoardSection(board, 'section', true)
+    await vi.waitFor(() => expect(submitted).toHaveLength(3))
+    app.store.hydrateArtifacts(submitted[2]!.ref, [])
+    app.store.apply({ kind: 'error', execution: submitted[2]!.ref, timestamp: 3,
+      detail: { exceptionType: 'Error', exceptionMessage: 'Producer failed', traceback: [] } })
+    await vi.waitFor(() => expect(submitted.map((run) => run.id)).toEqual(['producer', 'consumer', 'producer', 'independent']))
+    expect(app.boardSectionCardStatus.get().get(app.boardCardKey(board, 'consumer'))).toBe('Not run')
+    app.store.hydrateArtifacts(submitted[3]!.ref, [])
+    app.store.apply({ kind: 'completed', execution: submitted[3]!.ref, timestamp: 4 })
+    await failedRun
+    const retry = app.queueBoardSection(board, 'section')
+    await vi.waitFor(() => expect(submitted).toHaveLength(5))
+    expect(submitted[4]!.id).toBe('producer')
+    app.store.hydrateArtifacts(submitted[4]!.ref, [])
+    app.store.apply({ kind: 'error', execution: submitted[4]!.ref, timestamp: 5,
+      detail: { exceptionType: 'Error', exceptionMessage: 'Producer failed again', traceback: [] } })
+    await retry
+    expect(submitted).toHaveLength(5)
+    const stopped = app.queueBoardSection(board, 'section', true)
+    await vi.waitFor(() => expect(submitted).toHaveLength(6))
+    const cancel = vi.spyOn(app, 'cancelExecution').mockImplementation(async (ref) => {
+      app.store.hydrateArtifacts(ref, [])
+      app.store.apply({ kind: 'cancelled', execution: ref, timestamp: 6 })
+    })
+    await app.stopBoardSection(board, 'section')
+    await stopped
+    expect(cancel).toHaveBeenCalledWith(submitted[5]!.ref)
+    expect(submitted).toHaveLength(6)
+    expect(app.boardSectionRuns.get().size).toBe(0)
+    const restart = app.queueBoardSection(board, 'section')
+    await vi.waitFor(() => expect(submitted).toHaveLength(7))
+    expect(submitted[6]!.id).toBe('producer')
+    await app.stopBoardSection(board, 'section')
+    await restart
+    expect(board.session.doc.items['old-third']).toBeDefined()
+  })
+
   it('resolves the exact selected file descriptor across catalog pages or authorized mounts without inventing fields', async () => {
     const { backend } = await nativeSetup()
     const { connection } = backend
