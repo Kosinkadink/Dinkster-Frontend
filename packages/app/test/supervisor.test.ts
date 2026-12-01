@@ -140,7 +140,9 @@ describe('pollSupervisor', () => {
     const h = harness([
       status('ready', { progress: { done: 2, total: 5, phase: 'packs' } }),
       status('ready', { progress: { done: 4, total: 5 } }),
-      status('ready'),
+      status('ready', { engine: { pid: 41 } }),
+      status('ready', { engine: { pid: 41 } }),
+      status('ready', { engine: { pid: 42 } }),
     ])
     await flush()
     expect(h.set?.progress).toEqual({ done: 2, total: 5, phase: 'packs' })
@@ -151,15 +153,6 @@ describe('pollSupervisor', () => {
     await h.tick()
     expect(h.set?.progress).toBeUndefined()
     expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
-  })
-
-  it('retains unchanged status while watching for changed engine facts', async () => {
-    const h = harness([
-      status('ready', { engine: { pid: 41 } }),
-      status('ready', { engine: { pid: 41 } }),
-      status('ready', { engine: { pid: 42 } }),
-    ])
-    await flush()
     const first = h.set
     await h.tick()
     expect(h.set).toBe(first)
