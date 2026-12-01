@@ -2,6 +2,81 @@ import { expect, test } from '@playwright/test'
 
 test.use({ hasTouch: true })
 
+test('background crosses keep one device-pixel arms and uniform color after pan and zoom', async ({ browser }) => {
+  for (const density of [1, 1.25, 2]) {
+    const page = await browser.newPage({
+      baseURL: test.info().project.use.baseURL,
+      viewport: { width: 1280, height: 900 },
+      deviceScaleFactor: density,
+    })
+    try {
+      await page.goto('/#board')
+      await page.getByRole('button', { name: 'Undo', exact: true }).click()
+      const surface = page.locator('.dinkster-board')
+      for (const zoom of [100, 67, 121, 10]) {
+        await page.getByTestId('canvas-zoom-level').click()
+        await page.getByTestId('canvas-zoom-row').getByRole('button', { name: /%/ }).click()
+        await page.getByTestId('canvas-zoom-input').fill(String(zoom))
+        await page.getByTestId('canvas-zoom-input').press('Enter')
+        await page.keyboard.press('Escape')
+        const bounds = (await surface.boundingBox())!
+        await page.mouse.move(bounds.x + 150, bounds.y + 100)
+        await page.mouse.down({ button: 'middle' })
+        await page.mouse.move(bounds.x + 215, bounds.y + 145)
+        await page.mouse.up({ button: 'middle' })
+        const image = await page.screenshot({ clip: { x: bounds.x + bounds.width - 220, y: bounds.y + 30, width: 180, height: 180 } })
+        const pixels = await page.evaluate(async (base64) => {
+          const image = new Image()
+          image.src = `data:image/png;base64,${base64}`
+          await image.decode()
+          const canvas = document.createElement('canvas')
+          canvas.width = image.width
+          canvas.height = image.height
+          const context = canvas.getContext('2d')!
+          context.drawImage(image, 0, 0)
+          const { data } = context.getImageData(0, 0, image.width, image.height)
+          const colors = new Set<string>()
+          const marked = new Set<number>()
+          for (let i = 0; i < data.length; i += 4) {
+            const color = `${data[i]},${data[i + 1]},${data[i + 2]}`
+            colors.add(color)
+            if (color !== '14,20,20') marked.add(i / 4)
+          }
+          const components: { width: number; height: number; area: number }[] = []
+          for (const first of marked) {
+            const pending = [first]
+            marked.delete(first)
+            let left = image.width, right = 0, top = image.height, bottom = 0, area = 0
+            while (pending.length) {
+              const i = pending.pop()!
+              const x = i % image.width, y = Math.floor(i / image.width)
+              left = Math.min(left, x); right = Math.max(right, x)
+              top = Math.min(top, y); bottom = Math.max(bottom, y)
+              area++
+              for (const next of [x > 0 ? i - 1 : -1, x + 1 < image.width ? i + 1 : -1, i - image.width, i + image.width]) {
+                if (marked.delete(next)) pending.push(next)
+              }
+            }
+            if (left > 0 && top > 0 && right < image.width - 1 && bottom < image.height - 1)
+              components.push({ width: right - left + 1, height: bottom - top + 1, area })
+          }
+          return { colors: [...colors].sort(), components }
+        }, image.toString('base64'))
+        expect(pixels.colors).toEqual(['14,20,20', '42,56,58'])
+        expect(pixels.components.length).toBeGreaterThan(4)
+        for (const cross of pixels.components) {
+          // A one-pixel plus has width + height - 1 pixels, including its intersection once.
+          expect(cross.area).toBe(cross.width + cross.height - 1)
+          expect(cross.width / density).toBeGreaterThanOrEqual(6 - 1 / density)
+          expect(cross.width / density).toBeLessThanOrEqual(Math.max(6, 8 * zoom / 100) + 1 / density)
+        }
+      }
+    } finally {
+      await page.close()
+    }
+  }
+})
+
 test('empty board actions create editable notes and media and return after undo', async ({
   page,
 }) => {
