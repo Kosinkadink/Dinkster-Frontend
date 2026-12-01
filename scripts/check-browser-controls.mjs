@@ -125,11 +125,27 @@ for (const file of files) {
         }
       }
       if (
-        /(?:^|[\s>+~,(])summary(?![\w-])/.test(rule.selector) &&
+        /(?:^|[\s>+~,(])summary(?![\w-])/i.test(rule.selector) &&
         (declarations.has('all') ||
-          declarations.get('display') === 'list-item' ||
+          (declarations.has('display') &&
+            ![
+              'flex',
+              'grid',
+              'none',
+              'block',
+              'inline',
+              'inline-block',
+              'inline-flex',
+              'inline-grid',
+              'contents',
+              'flow-root',
+            ].includes(declarations.get('display').toLowerCase())) ||
+          (declarations.has('list-style') &&
+            !/^(?:none(?:\s+(?:inside|outside))?|(?:inside|outside)\s+none)$/i.test(
+              declarations.get('list-style'),
+            )) ||
           (declarations.has('list-style-type') &&
-            declarations.get('list-style-type') !== 'none'))
+            declarations.get('list-style-type').toLowerCase() !== 'none'))
       ) {
         console.error(
           `${file}:${rule.source.start.line}: Do not restore browser disclosure markers`,
