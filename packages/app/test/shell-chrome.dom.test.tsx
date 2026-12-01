@@ -1187,14 +1187,14 @@ describe('workflow file commands', () => {
     expect(app.toastNotifications.get().at(-1)?.message).toContain('picker blocked')
   })
 
-  it('consumes unavailable Ctrl+S without a refusal message', async () => {
+  it('consumes unavailable Ctrl+S and reports why the targeted snapshot cannot save', async () => {
     const app = executionSnapshotApp()
     const event = new KeyboardEvent('keydown', { key: 's', ctrlKey: true, cancelable: true })
     dispatchAppCommandKey(app, event, true)
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.toastNotifications.get()).toEqual([])
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
   })
 
   it('consumes unavailable Ctrl+S when it bubbles from an input', async () => {
@@ -1209,7 +1209,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.toastNotifications.get()).toEqual([])
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
   })
 
   it('leaves unavailable Ctrl+S native inside a native text scope', async () => {
@@ -1241,7 +1241,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.toastNotifications.get()).toEqual([])
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
   })
 
   it('dispatches extract and flatten through their registered keyboard shortcuts', () => {

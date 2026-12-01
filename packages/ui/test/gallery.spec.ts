@@ -1269,8 +1269,7 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await unavailable.click()
   await expect(
     page.getByRole('menu', { name: 'Unavailable actions' }),
-  ).toBeFocused()
-  await page.keyboard.press('Escape')
+  ).toHaveCount(0)
   await expect(unavailable).toBeFocused()
   await expect(page.getByRole('menu')).toHaveCount(0)
   await trigger.click()

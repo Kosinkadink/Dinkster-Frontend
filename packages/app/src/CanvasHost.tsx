@@ -3340,7 +3340,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const graphId = tab ? currentGraphId(tab) : ''
       const nodeId = [...controller.getSelection()][0]
       if (!tab || isReadOnlyTab(tab) || !reg || !nodeId || !canFlattenSubgraph()) return false
-      if (flattenRefusalOfSelection(tab) !== undefined) return false
       const occurrenceNode = scene.nodes.find((node) => node.id === nodeId)
       const target = captureLifecycleTarget(tab, graphId)
       try {
