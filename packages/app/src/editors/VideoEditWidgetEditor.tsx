@@ -58,7 +58,7 @@ const VideoEditImplementation: Component<WidgetEditorImplementationProps> = (pro
     data-editor-mode="VIDEO_EDIT"
     data-editor-surface="modal"
   >
-    <props.header type="VIDEO_EDIT" />
+    <props.header />
     <VideoEditEditor
       value={initial}
       spec={ed.spec!}
@@ -75,6 +75,7 @@ export const VideoEditWidgetEditor: Component<WidgetEditorProps> = (props) => (
     implementation={VideoEditImplementation}
     modal={{
       type: 'VIDEO_EDIT',
+      title: props.ed.label,
       help: undefined,
       onRequestClose: (close) => close(),
     }}
