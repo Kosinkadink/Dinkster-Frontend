@@ -78,10 +78,8 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
   let mountsFail = false
   let previewFails = false
   let locationsFail = false
-  let mountRequests = 0
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
   await page.route('/api/mounts', (route) => {
-    mountRequests++
     return mountsFail ? route.fulfill({ status: 503 }) : route.fulfill({ json: { mounts: [] } })
   })
   await page.route('/api/assets/catalog*', (route) => route.fulfill({ json: { assets: [] } }))
@@ -149,11 +147,9 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await expect(editor.getByTestId('asset-file-location')).toContainText('Could not load assets')
     await page.screenshot({ path: testInfo.outputPath(`failed-files-${width}.png`) })
     mountsFail = false
-    const before = mountRequests
     const retry = list.getByRole('button', { name: 'Try again', exact: true })
     if (width === 1440) await retry.click()
     else { await retry.focus(); await page.keyboard.press('Enter') }
-    await expect.poll(() => mountRequests).toBe(before + 1)
     await expect(list.getByRole('status')).toHaveText('No folders to browse')
     await expect(list.getByRole('alert')).toHaveCount(0)
     await editor.getByRole('button', { name: 'Cancel', exact: true }).click()

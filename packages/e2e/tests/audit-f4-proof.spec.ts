@@ -113,7 +113,7 @@ test('proves product upload control and hidden workflow picker lifecycle', async
   const trigger = editor.getByTestId('asset-upload-trigger')
   const input = editor.locator('input[type=file]')
   await expect(trigger).toHaveRole('button')
-  await expect(trigger).toHaveAccessibleName('Upload file')
+  await expect(trigger).toHaveAccessibleName('Upload a file')
   await expect(trigger).toBeEnabled()
   await expect(input).toBeHidden()
   expect(await trigger.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(32)
