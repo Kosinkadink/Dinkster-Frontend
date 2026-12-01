@@ -1,5 +1,6 @@
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { mkdir } from 'node:fs/promises'
+import type { AssetLocation } from '@dinkster/client'
 
 const PROOF = 'test-results/latent-assets'
 
@@ -158,7 +159,7 @@ async function installImageDropBackend(page: Page, uploadDigest: string, deferre
         uploadMediaAsset?: (body: File, options: { name: string; kind: string; scope: string; mount?: string; folder?: string }) => Promise<unknown>
         fetchMountSettings?: () => Promise<unknown>
         fetchMountLocations?: () => Promise<unknown>
-        fetchAssetLocations?: () => Promise<readonly string[]>
+        fetchAssetLocationDetails?: () => Promise<readonly AssetLocation[]>
         onMountsChanged?: () => () => void
       } }
     }).backendForTab(app.activeTab()!)
@@ -167,7 +168,9 @@ async function installImageDropBackend(page: Page, uploadDigest: string, deferre
     const incoming = { id: 'camera-imports', path: '/studio/incoming', mode: 'readwrite', state: 'ready' }
     backend.connection.fetchMountSettings = async () => ({ mounts: [plates, incoming], outputMount: 'plates', mountChangesAllowed: false })
     backend.connection.fetchMountLocations = async () => ({ mounts: [plates, incoming], activeMounts: [plates, incoming], importMount: 'camera-imports' })
-    backend.connection.fetchAssetLocations = async () => ['/studio/plates/canonical-image-2.png']
+    backend.connection.fetchAssetLocationDetails = async () => [{
+      storage: 'mount', path: '/studio/plates/canonical-image-2.png', mount: 'plates', virtualPath: 'mounts/plates/canonical-image-2.png',
+    }]
     backend.connection.onMountsChanged = () => () => {}
     const state = window as unknown as { __imageDropUploads: unknown[] }
     state.__imageDropUploads = []
@@ -344,7 +347,7 @@ test('canvas video admission follows the reported policy, including saved lower 
     await installImageDropBackend(page, `blake3:${'d'.repeat(64)}`, false, 'video/webm')
     await dropBytes(page, [0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, 0x77, 0x65, 0x62, 0x6d], 'video.webm', 'video/webm')
     if (limit === 8) {
-      await expect(page.getByTestId('canvas-file-drop-surface')).toContainText('upload limit. Nothing was imported.')
+      await expect(page.getByTestId('canvas-file-drop-surface')).toContainText('video.webm is 12 B. This engine takes videos up to 8 B.')
       await expect(page.getByTestId('canvas-import-dialog')).toHaveCount(0)
     } else {
       await expect(page.getByTestId('canvas-import-dialog')).toBeVisible()
@@ -518,7 +521,7 @@ test('canvas import confirms each destination and remembers only successful expl
   }
   const drop = () => dropBytes(page, pngBytes(), 'original.png', 'image/png')
   await drop()
-  await expect(dialog).toContainText('Nothing is uploaded until you confirm')
+  await expect(dialog).toContainText('Choose where to import original.png.')
   expect(await uploads()).toEqual([])
   await page.screenshot({ path: testInfo.outputPath('canvas-import-default.png') })
   await page.setViewportSize({ width: 390, height: 844 })
@@ -633,7 +636,7 @@ test('canvas destination wraps long paths and cancels an in-flight import withou
   await page.evaluate(() => (window as unknown as { __resolveFileDropUpload: () => void }).__resolveFileDropUpload())
   await dropBytes(page, pngBytes(), 'after-cancel.png', 'image/png')
   await expect(dialog.getByTestId('upload-destination-remember')).toHaveAttribute('aria-checked', 'false')
-  await expect(dialog.getByTestId('upload-destination-mount')).toContainText('Standard imports folder')
+  await expect(dialog.getByTestId('upload-destination-mount')).toHaveText('Imports folder')
   expect(await page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     return Object.keys(doc.graphs[doc.root]!.nodes).length
@@ -645,7 +648,7 @@ test('canvas destination wraps long paths and cancels an in-flight import withou
     backend.connection.fetchMountLocations = async () => { throw new Error('offline') }
   })
   await dropBytes(page, pngBytes(), 'offline.png', 'image/png')
-  await expect(dialog).toContainText('Operator folder locations are unavailable')
+  await expect(dialog).toContainText('Could not load storage settings')
   await page.screenshot({ path: testInfo.outputPath('canvas-import-offline.png') })
   await page.keyboard.press('Escape')
 })
