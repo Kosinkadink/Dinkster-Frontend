@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  asNodeId, compile, coreCommandRegistry, deriveBoundarySchema, documentResolver, DocumentStore, loadDocument, occurrenceDynamicView,
+  asNodeId, asPortId, compile, coreCommandRegistry, deriveBoundarySchema, documentResolver, DocumentStore, loadDocument, occurrenceDynamicView,
   parseDinksterSchema, type DinksterWireSchema,
   type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument,
   boundaryOf,
@@ -1908,11 +1908,14 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
       root: { id: 'root', name: 'Root', nextOrdinal: 3, nodes: {
         use: { id: 'use', type: '#body', values: {} }, sink: { id: 'sink', type: 'Consumer', values: {} },
       }, links: {}, nets: {}, reroutes: {} },
-      body: { id: 'body', name: 'Body', nextOrdinal: 8, nodes: { source: { id: 'source', type: 'Producer', values: {} } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 8, nodes: {
+        source: { id: 'source', type: 'Producer', values: {} }, target: { id: 'target', type: 'Consumer', values: {} },
+      },
         boundary: { body: [] }, nets: {}, reroutes: { first: { id: 'first' }, last: { id: 'last' }, empty: { id: 'empty' } },
         links: {
           feed: { id: 'feed', from: { node: 'source', port: 'amount' }, to: { reroute: 'first' } },
           bend: { id: 'bend', from: { reroute: 'first' }, to: { reroute: 'last' } },
+          consume: { id: 'consume', from: { reroute: 'last' }, to: { node: 'target', port: 'value' } },
         } },
     }, view: { graphs: { body: { nodes: { source: { position: { x: 20, y: 100 } } },
       reroutes: { first: { position: { x: 300, y: 150 } }, last: { position: { x: 440, y: 240 } }, empty: { position: { x: 440, y: 360 } } },
@@ -1925,6 +1928,11 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   const before = store.doc
   const scene = (document = store.doc) => buildScene({ document, graphId: 'body', resolve: documentResolver(document, resolve),
     tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const directStore = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+    () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+  expect(directStore.dispatch({ command: 'boundary.addItem', params: {
+    graphId: 'body', side: 'outputs', node: 'source', port: 'amount',
+  } }).ok).toBe(true)
   const initial = scene()
   const outputs = initial.boundaryNodes.find((node) => node.side === 'outputs')!
   const slot = outputs.layout.pins.find((pin) => pin.portId === BOUNDARY_ADD_SLOT)!
@@ -1935,6 +1943,12 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   harness.fire('pointerup', outputs.x, outputs.y + slot.y)
   const item = boundaryItems(store.doc.graphs.body!.boundary, 'outputs')[0]
   expect(item?.binds).toEqual({ kind: 'port', node: 'source', port: 'amount', viaReroute: 'last' })
+  const directItem = boundaryItems(directStore.doc.graphs.body!.boundary, 'outputs')[0]!
+  expect({ ...item, binds: { ...item!.binds, viaReroute: undefined } }).toEqual(directItem)
+  const outputPin = (document: WorkflowDocument) => scene(document).boundaryNodes.find((node) => node.side === 'outputs')!
+    .layout.pins.find((pin) => pin.portId === item!.id)!
+  expect(outputPin(store.doc).type).toEqual(number)
+  expect(outputPin(store.doc).label).toEqual(outputPin(directStore.doc).label)
   expect(scene().links.find((link) => link.boundary)?.from).toEqual({ kind: 'reroute', reroute: 'last' })
   expect(store.doc.graphs.body!.links).toEqual(before.graphs.body!.links)
   const reopened = loadDocument(JSON.parse(JSON.stringify(store.doc)))
@@ -1968,6 +1982,36 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   expect(store.doc).toEqual(exposed)
   expect(store.undo()).toBe(true)
   expect(store.doc).toEqual(before)
+  const inputs = initial.boundaryNodes.find((node) => node.side === 'inputs')!
+  const inputSlot = inputs.layout.pins.find((pin) => pin.portId === BOUNDARY_ADD_SLOT)!
+  const reverse = interactionHarness(initial, { dispatch: (invocation) => store.dispatch(invocation) })
+  reverse.fire('pointerdown', inputs.x + inputs.layout.width, inputs.y + inputSlot.y)
+  reverse.fire('pointermove', 300, 150)
+  reverse.fire('pointerup', 300, 150)
+  expect(boundaryItems(store.doc.graphs.body!.boundary, 'inputs')[0]?.binds).toEqual({
+    kind: 'port', node: 'target', port: 'value', viaReroute: 'first',
+  })
+  expect(store.doc.graphs.body!.links.feed).toBeUndefined()
+  expect(store.doc.graphs.body!.links.bend).toEqual(before.graphs.body!.links.bend)
+  expect(store.doc.graphs.body!.links.consume).toEqual(before.graphs.body!.links.consume)
+  expect(scene().links.find((link) => link.boundary)?.to).toEqual({ kind: 'reroute', reroute: 'first' })
+  expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).diagnostics).toEqual([])
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(before)
+  const refusals: string[] = []
+  const unfed = interactionHarness(initial, {
+    dispatch: (invocation) => store.dispatch(invocation),
+    onLinkDropRefused: (code) => refusals.push(code),
+  })
+  unfed.fire('pointermove', 440, 360)
+  unfed.fire('pointerdown', 440 + REROUTE_SOCKET_OFFSET, 360)
+  unfed.fire('pointermove', outputs.x, outputs.y + slot.y)
+  unfed.fire('pointerup', outputs.x, outputs.y + slot.y)
+  expect(refusals).toEqual(['wire.rerouteUnfed'])
+  expect(store.doc).toEqual(before)
+  expect(store.canUndo).toBe(false)
+  unfed.controller.dispose()
+  reverse.controller.dispose()
   disconnect.controller.dispose()
   harness.controller.dispose()
 })
@@ -2012,7 +2056,7 @@ describe('modifier parity across link endpoint kinds', () => {
 
   it.each([
     { kind: 'reroute' as const, id: 'r1', start: { x: 400 + REROUTE_SOCKET_OFFSET, y: 100 }, hover: { x: 400, y: 100 } },
-  ])('refuses a $kind as a direct boundary output producer', ({ kind, id, start, hover }) => {
+  ])('refuses an unfed $kind at the boundary output slot', ({ start, hover }) => {
     const scene: Scene = {
       ...interactionScene(),
       boundaryNodes: [{
@@ -2024,17 +2068,16 @@ describe('modifier parity across link endpoint kinds', () => {
       }],
     }
     const refused = vi.fn()
-    const harness = interactionHarness(scene, { onBoundaryExposureRefused: refused })
+    const harness = interactionHarness(scene, { onLinkDropRefused: refused })
     if (hover) harness.fire('pointermove', hover.x, hover.y)
     harness.fire('pointerdown', start.x, start.y)
-    harness.fire('pointermove', 850, 150)
-    harness.fire('pointerup', 850, 150)
+    harness.fire('pointermove', 800, 145)
+    harness.fire('pointerup', 800, 145)
 
     expect(harness.dispatched).toEqual([])
     expect(refused).toHaveBeenCalledWith(
-      'boundary.structuralProducerUnsupported',
-      { kind, id },
-      'outputs',
+      'wire.rerouteUnfed',
+      { x: 800, y: 145, nodeTop: 100, nodeBottom: 180 },
     )
   })
 

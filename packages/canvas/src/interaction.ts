@@ -416,6 +416,13 @@ function composeBatch(
   return { command: 'batch', params: { invocations } } as CommandInvocation
 }
 
+export interface WireDropPin {
+  readonly x: number
+  readonly y: number
+  readonly nodeTop: number
+  readonly nodeBottom: number
+}
+
 export interface InteractionHost {
   /** Submit a document command; the host owns its final result and diagnostics. */
   dispatch(invocation: CommandInvocation): { readonly ok: boolean } | Promise<{ readonly ok: boolean }>
@@ -472,6 +479,7 @@ export interface InteractionHost {
   onLinkDropOnEmpty?(context: LinkDropContext, worldX: number, worldY: number): void
   /** A fresh wire released on a pin whose type does not fit; no edit is made. */
   onLinkDropTypeMismatch?(from: TypeExpr, to: TypeExpr): void
+  onLinkDropRefused?(code: string, pin: WireDropPin, types?: { readonly from: TypeExpr; readonly to: TypeExpr }): void
   /** Double-click on an ordinary link; the host chooses reroute vs node splice. */
   onLinkDoubleClick?(context: LinkDoubleClickContext, screenX: number, screenY: number): void
   /**
@@ -2470,10 +2478,33 @@ export class InteractionController {
         if (ok) keys.add(dropTargetKey(node.id, pin.portId, pin.direction, pin.widgetTap === true))
       }
     }
-    if (direction === 'out') for (const reroute of scene.reroutes) {
-      if (this.rerouteOutputEndpoint(scene, reroute.id) !== undefined) keys.add(rerouteTargetKey(reroute.id))
+    for (const reroute of scene.reroutes) {
+      const endpoint = direction === 'out'
+        ? this.rerouteOutputEndpoint(scene, reroute.id)
+        : this.rerouteInputEndpoint(scene, reroute.id, keys)
+      if (endpoint !== undefined) keys.add(rerouteTargetKey(reroute.id))
     }
     return keys
+  }
+
+  private rerouteInputEndpoint(scene: Scene, reroute: string, targets?: ReadonlySet<string>): BoundaryEndpointJson | undefined {
+    const visited = new Set<string>()
+    const pending = [reroute]
+    let endpoint: PortEndpointJson | undefined
+    while (pending.length > 0) {
+      const id = pending.pop()!
+      if (visited.has(id)) continue
+      visited.add(id)
+      const links = scene.links.filter((link) => link.from.kind === 'reroute' && link.from.reroute === id)
+      if (links.length === 0) return undefined
+      for (const link of links) {
+        if (link.to.kind === 'reroute') pending.push(link.to.reroute)
+        else if (link.to.kind === 'port' && (targets === undefined || targets.has(dropTargetKey(link.to.node, link.to.port, 'in')))) {
+          endpoint ??= { node: link.to.node, port: link.to.port }
+        } else return undefined
+      }
+    }
+    return endpoint === undefined ? undefined : { ...endpoint, viaReroute: reroute }
   }
 
   private rerouteOutputEndpoint(scene: Scene, reroute: string): BoundaryEndpointJson | undefined {
@@ -4158,6 +4189,13 @@ export class InteractionController {
       hit.kind === 'boundary-pin' && hit.regionIndex !== true && g.dropTargets.has(boundaryTargetKey(hit.bnode.side, hit.item))
     if (requireLegalTarget && dropEnd === undefined && !boundaryLegal) return false
     const graphId = scene.graphId
+    if (g.moved && g.fromReroute !== undefined && hit.kind === 'boundary-pin' && hit.bnode.side === 'outputs' &&
+        this.rerouteOutputEndpoint(scene, g.fromReroute) === undefined) {
+      this.host.onLinkDropRefused?.('wire.rerouteUnfed', {
+        x: hit.x, y: hit.y, nodeTop: hit.bnode.y, nodeBottom: hit.bnode.y + hit.bnode.layout.height,
+      })
+      return
+    }
     const sameEnd = (a: PortEndpointJson, b: PortEndpointJson): boolean =>
       a.node === b.node && a.port === b.port
     const endParams = (end: BoundaryEndpointJson): JsonObject =>
@@ -4358,7 +4396,9 @@ export class InteractionController {
     // Fresh drag FROM a boundary pseudo-node pin: exposure edits on drop.
     if (g.boundarySource !== undefined) {
       const bs = g.boundarySource
-      const rerouteEnd = bs.side === 'outputs' && rerouteLegal ? this.rerouteOutputEndpoint(scene, hit.reroute.id) : undefined
+      const rerouteEnd = !rerouteLegal ? undefined : bs.side === 'outputs'
+        ? this.rerouteOutputEndpoint(scene, hit.reroute.id)
+        : this.rerouteInputEndpoint(scene, hit.reroute.id)
       const end: BoundaryEndpointJson | undefined = rerouteEnd ?? (bs.side === 'outputs' && tapLegal
           ? { node: hit.node.id, tap: hit.input }
           : pinLegal ? pinEndpoint(hit.node.id, hit.pin) : undefined)
@@ -4374,7 +4414,19 @@ export class InteractionController {
                   command: 'boundary.setBinding',
                   params: { graphId, side: 'outputs', itemId: bs.item, ...endParams(end) },
                 } as CommandInvocation)
-        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [op]))
+        const removeDrivers: CommandInvocation[] = []
+        if (bs.side === 'inputs' && end.viaReroute !== undefined) {
+          for (const link of scene.links) {
+            if (link.to.kind !== 'reroute' || link.to.reroute !== end.viaReroute) continue
+            if (link.from.kind === 'boundary') {
+              if (link.from.item === bs.item) return
+              removeDrivers.push({ command: 'boundary.unbind', params: {
+                graphId, side: 'inputs', itemId: link.from.item, ...endParams(end),
+              } } as CommandInvocation)
+            } else removeDrivers.push({ command: 'link.disconnect', params: { graphId, linkId: link.id } } as CommandInvocation)
+          }
+        }
+        this.host.dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, op]))
       } else if (g.moved && bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
         // Dragged an exposed output off into space: un-expose it.
         this.host.dispatch(
