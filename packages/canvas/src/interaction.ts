@@ -66,7 +66,7 @@ import {
   withBoundaryItems,
   type IntegerWidgetValue,
   typesCompatible,
-  traceEndpoint,
+  rerouteOutputSource,
   type CommandInvocation,
   type BoundaryItem,
   type Json,
@@ -295,10 +295,9 @@ export function commandForScene(
           const graph = document.graphs[graphId]!
           if (typeof end.reroute === 'string') {
             const viaReroute = end.reroute
-            const trace = traceEndpoint(graph, { reroute: asRerouteId(viaReroute) })
-            if (trace.kind === 'output') end = { ...trace.ref, viaReroute }
-            else if (trace.kind === 'tapValue') end = { node: trace.node, tap: trace.input, viaReroute }
-            else return undefined
+            const source = rerouteOutputSource(graph, viaReroute)
+            if (source === undefined) return undefined
+            end = { ...source, viaReroute }
           }
           if (typeof end.node !== 'string') return undefined
           const items = [...boundaryItems(graph.boundary, side), ...(pending.get(`${graphId}:${side}`) ?? [])]

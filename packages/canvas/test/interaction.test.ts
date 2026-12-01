@@ -890,6 +890,38 @@ it('connects through nested frame edges atomically and reuses their boundary pin
   expect(routed.doc.graphs.body).toEqual(routedBefore.graphs.body)
   expect(routed.doc.graphs.root!.links).toEqual({})
   routedHarness.controller.dispose()
+  const tapped = new DocumentStore(loadDocument({ ...routedBefore, graphs: { ...routedBefore.graphs,
+    leaf: { ...routedBefore.graphs.leaf!, nodes: { ...routedBefore.graphs.leaf!.nodes,
+      field: { id: 'field', type: 'Amount', values: { amount: 7 } } },
+      boundary: { body: [{ kind: 'output', id: 'retained', binds: { kind: 'widgetTap', node: 'field', tap: 'amount', viaReroute: 'last' } }] },
+      links: { ...routedBefore.graphs.leaf!.links,
+        feed: { id: 'feed', from: { node: 'field', tap: 'amount' }, to: { reroute: 'first' } },
+        driver: { id: 'driver', from: { node: 'inner', port: 'out' }, to: { node: 'field', port: 'amount' } },
+      } },
+  } }).document!, coreCommandRegistry())
+  const tappedBefore = tapped.doc
+  const tappedSchema: NodeSchema = { ...schema, body: schema.body.map((slot) => slot.kind === 'input'
+    ? { ...slot, widget: { widgetType: 'INT', options: {}, default: 7 } } : slot) }
+  const tappedScene = () => buildScene({ document: tapped.doc, graphId: 'root', resolve: documentResolver(tapped.doc, () => tappedSchema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const tappedHarness = interactionHarness(tappedScene(), {
+    dispatch: (invocation) => tapped.dispatch(commandForScene(tappedScene(), invocation, tapped.doc)),
+  })
+  const tappedLast = tappedScene().reroutes.find((dot) => dot.source?.id === 'last')!
+  const tappedSink = tappedScene().nodes.find((node) => node.id === 'sink')!
+  const tappedInput = tappedSink.layout.pins.find((pin) => pin.direction === 'in')!
+  tappedHarness.fire('pointerdown', tappedLast.x, tappedLast.y, { altKey: true })
+  tappedHarness.fire('pointermove', tappedSink.x, tappedSink.y + tappedInput.y)
+  tappedHarness.fire('pointerup', tappedSink.x, tappedSink.y + tappedInput.y)
+  expect(boundaryItems(tapped.doc.graphs.leaf!.boundary, 'outputs')).toEqual(boundaryItems(tappedBefore.graphs.leaf!.boundary, 'outputs'))
+  expect(boundaryItems(tapped.doc.graphs.body!.boundary, 'outputs').map((item) => item.binds)).toEqual([
+    { kind: 'port', node: 'nested', port: 'retained' },
+  ])
+  expect(tapped.doc.graphs.leaf!.links).toEqual(tappedBefore.graphs.leaf!.links)
+  expect(tapped.undo()).toBe(true)
+  expect(tapped.doc.graphs.leaf).toEqual(tappedBefore.graphs.leaf)
+  expect(tapped.doc.graphs.body).toEqual(tappedBefore.graphs.body)
+  tappedHarness.controller.dispose()
   const searches: LinkDropContext[] = []
   const searchScene = scene()
   const searchHarness = interactionHarness(searchScene, { onLinkDropOnEmpty: (drop) => searches.push(drop) })
