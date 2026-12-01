@@ -131,25 +131,38 @@ describe('NodePalette shared search', () => {
     } finally { view.dispose() }
   })
 
-  it('puts the wire unpacking suggestion before recent and alphabetical nodes without overriding a typed search', async () => {
-    const alpha = entry('alpha', 'Alpha')
-    const recent = entry('recent', 'Recent')
-    const unpack = entry('unpack', 'Unpack')
+  it('puts a declared list unpacker before recent and alphabetical nodes without overriding a typed search', async () => {
+    const alpha = entry('alpha', 'Alpha', 'Lists', 'list<IMAGE>')
+    const recent = entry('recent', 'Recent', 'Lists', 'list<IMAGE>')
+    const unpack: PaletteEntry = { ...entry('custom.unpack', 'Take apart'), schema: {
+      type: 'custom.unpack', displayName: 'Take apart', category: 'Lists', source: 'v3', isOutputNode: false,
+      editorRole: 'list-unpack', body: [
+        { kind: 'input', id: 'items', type: { kind: 'list', element: { kind: 'wildcard' } }, optional: false },
+      ],
+    } }
     const commit = vi.fn()
-    const view = mount(() => [alpha, recent, unpack], {
+    const [entries, setEntries] = createSignal([alpha, recent, unpack])
+    const view = mount(entries, {
       recent: ['recent'], onCommit: commit,
       anchor: { x: 10, y: 10, worldX: 0, worldY: 0,
-        linkDrop: { seeking: 'in', anchorType: { kind: 'concrete', name: 'IMAGE' } } as PaletteAnchor['linkDrop'] & {},
-        suggestedNode: { type: 'unpack', values: {} },
+        linkDrop: { seeking: 'in', anchorType: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } } } as PaletteAnchor['linkDrop'] & {},
       },
     })
     try {
       await flush()
-      expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:unpack', 'entry:recent', 'entry:alpha'])
+      expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:custom.unpack', 'entry:recent', 'entry:alpha'])
       key(view.input, 'Enter')
       expect(commit).toHaveBeenCalledExactlyOnceWith(unpack)
       view.search('Alpha')
       expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:alpha'])
+      view.search('')
+      setEntries([alpha, recent, { ...unpack, schema: { ...unpack.schema!, editorRole: undefined } }])
+      await flush()
+      expect(rows(view.root).map(row => row.dataset.key)).toEqual(['entry:recent', 'entry:alpha', 'entry:custom.unpack'])
+      setEntries([alpha, recent, unpack, { ...unpack, type: 'other.unpack', name: 'Other unpacker',
+        schema: { ...unpack.schema!, type: 'other.unpack' } }])
+      await flush()
+      expect(rows(view.root)[0]?.dataset.key).toBe('entry:recent')
     } finally { view.dispose() }
   })
 

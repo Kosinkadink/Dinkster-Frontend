@@ -11,7 +11,7 @@ import {
 import {
   autoConnectTarget, cardinalityOf, containsRecord, hasKnownLinkDropAnchorType, hintsMatchLinkDrop,
   hintsMatchPortFilters, isDeprecated, parseSearchFilters, typeProblemWords,
-  createNodeSearch, schemaInputTypes, schemaMatchesLinkDrop,
+  createNodeSearch, schemaForEditorRole, schemaInputTypes, schemaMatchesLinkDrop,
   schemaMatchesPortFilters, schemaOutputTypes, semanticDesignTokens, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, typeIdOwner, typeListOwners,
   type Json, type NodeSchema, type PackBlueprintDescriptor, type SearchAction, type TypeExpr, type TypeDisplayNames, type WidgetRegistry,
 } from '@dinkster/core'
@@ -234,8 +234,13 @@ export function NodePalette(props: {
     }
   }
   const groups = createMemo((): readonly ProductSearchGroup[] => {
-    const suggested = props.anchor.linkDrop !== undefined && parseSearchFilters(query()).text === ''
-      ? matches().find(entry => entry.type === props.anchor.suggestedNode?.type) : undefined
+    const drop = props.anchor.linkDrop
+    const suggestedType = props.anchor.suggestedNode?.type ??
+      (drop?.seeking === 'in' && cardinalityOf(drop.anchorType) === 'list'
+        ? schemaForEditorRole(entries().flatMap(entry => entry.install === undefined && entry.schema !== undefined
+          ? [entry.schema] : []), 'list-unpack')?.type : undefined)
+    const suggested = drop !== undefined && parseSearchFilters(query()).text === ''
+      ? matches().find(entry => entry.type === suggestedType) : undefined
     if (suggested !== undefined) return [{
       key: 'matches', label: message('palette.kind.nodes'), count: matches().length,
       rows: [suggested, ...recentFirst(matches().filter(entry => entry !== suggested),
