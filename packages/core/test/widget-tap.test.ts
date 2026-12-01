@@ -106,6 +106,14 @@ const { schemas, diagnostics } = parseDinksterNodes({
       { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true, seed: true, widget: { type: 'NUMBER', min: 0, max: 65535 } },
       { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
     ] },
+    GroupSeedSource: { body: [
+      { kind: 'choice', id: 'mode', required: true, options: [
+        { key: 'small', rows: [{ kind: 'input', id: 'seed', type: { kind: 'concrete', types: ['INT'] }, required: true, seed: true, widget: { type: 'NUMBER', min: 0, max: 15 } }] },
+        { key: 'large', rows: [{ kind: 'group', id: 'seeds', keys: { named: ['first'] }, grows: 'button', minMembers: 1,
+          value: { kind: 'input', id: 'seed', type: { kind: 'concrete', types: ['INT'] }, required: true, seed: true, widget: { type: 'NUMBER', min: 0, max: 65535 } } }] },
+      ] },
+      { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
+    ] },
     NarrowSeed: { body: [
       { kind: 'input', id: 'value', type: { kind: 'concrete', types: ['INT'] }, required: true, seed: true, widget: { type: 'NUMBER', min: 0, max: 15 } },
       { kind: 'output', id: 'out0', type: { kind: 'concrete', types: ['INT'] } },
@@ -160,17 +168,20 @@ const typedNode = (id: string, type = 'ValueNode', values: Record<string, Json> 
 const link = (id: string, from: object, to: object) =>
   ({ id: asLinkId(id), from, to }) as GraphDef['links'][string]
 
-it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsupported', 'outside'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsupported', 'outside', 'grouped'] as const)('binds repeating seed taps at their origin: %s', (state) => {
+  const seedInput = state === 'grouped' ? 'mode.seeds.first' : 'value'
   const child: GraphDef = {
     ...compileGraph({
       nodes: {
-        source: { ...typedNode('source', 'SeedSource', { value: 7 }), ...(state === 'muted' || state === 'bypassed' ? { mode: state } : {}) },
+        source: state === 'grouped'
+          ? { ...typedNode('source', 'GroupSeedSource', { [seedInput]: 7 }, 'muted'), dynamic: { mode: { selected: 'large' }, 'mode.seeds': { members: ['first'] } } }
+          : { ...typedNode('source', 'SeedSource', { value: 7 }), ...(state === 'muted' || state === 'bypassed' ? { mode: state } : {}) },
         receiver: typedNode('receiver', 'NarrowSeed', { value: 3 }),
         plain: typedNode('plain', 'ValueNode', { value: 99 }),
         upstream: typedNode('upstream', 'ValueNode'),
       },
       links: {
-        first: link('first', tap('source', 'value'), port('receiver', 'value')),
+        first: link('first', tap('source', seedInput), port('receiver', 'value')),
         chain: link('chain', tap('receiver', 'value'), port('plain', 'value')),
         ...(state === 'wired' ? { incoming: link('incoming', port('upstream', 'out0'), port('source', 'value')) } : {}),
         ...(state === 'index' ? { incoming: link('incoming', port('$region', 'index'), port('source', 'value')) } : {}),
@@ -183,6 +194,7 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsuppor
         { id: asPortId('seed'), binds: { kind: 'port', ...port('receiver', 'out0') } },
         { id: asPortId('plain'), binds: { kind: 'port', ...port('plain', 'out0') } },
         ...(state === 'running' ? [{ id: asPortId('source'), binds: { kind: 'port' as const, ...port('source', 'out0') } }] : []),
+        ...(state !== 'grouped' ? [{ id: asPortId('field'), binds: { kind: 'widgetTap' as const, ...tap('source', seedInput) } }] : []),
       ],
     ),
   }
@@ -216,19 +228,23 @@ it.each(['running', 'muted', 'bypassed', 'wired', 'boundary', 'index', 'unsuppor
     ? { $link: { node: 'upstream', output: 'out0' } }
     : state === 'boundary' || state === 'index'
       ? { $link: { node: '$region', output: state === 'boundary' ? 'item' : 'index' } }
-    : { $link: { node: '$seeds', output: '["frame.source","value"]' } }
+    : { $link: { node: '$seeds', output: JSON.stringify(['frame.source', seedInput]) } }
   for (const id of ['receiver', 'plain']) {
     const receiver = body.nodes[id]!
     expect(receiver).toBeDefined()
     if (!isDinksterRegionEntry(receiver)) expect(receiver.inputs.value).toEqual(expected)
   }
+  if (state !== 'grouped') expect(frame.region.outputs.field!.source).toEqual(expected.$link)
   if (state === 'running') {
     const source = body.nodes.source!
     expect(source).toBeDefined()
     if (!isDinksterRegionEntry(source)) expect(source.inputs.value).toEqual(expected)
   }
   expect(body.seedFields).toEqual(['wired', 'boundary', 'index'].includes(state) ? undefined : {
-    '["frame.source","value"]': { node: 'source', nodeType: 'SeedSource', input: 'value', value: 7 },
+    [JSON.stringify(['frame.source', seedInput])]: state === 'grouped'
+      ? { node: 'source', nodeType: 'GroupSeedSource', input: seedInput, value: 7,
+          context: { source: { nodeType: 'GroupSeedSource', inputs: { [seedInput]: null }, outputMembers: { 'mode.seeds': ['first'] }, slotVariants: { mode: 'large' } } } }
+      : { node: 'source', nodeType: 'SeedSource', input: 'value', value: 7 },
   })
 })
 

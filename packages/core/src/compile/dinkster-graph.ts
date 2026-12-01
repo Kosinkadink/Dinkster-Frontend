@@ -205,6 +205,7 @@ export interface DinksterGraphWire {
     readonly nodeType: string
     readonly input: string
     readonly value: Json
+    readonly context?: Readonly<Record<string, DinksterNodeEntryWire>>
   }>>
 }
 
@@ -637,7 +638,7 @@ function validateRegion(
   const requireBodySource = (source: { node: string; output: string }, what: string, inputId?: string): void => {
     if (source.node === DINKSTER_SEEDS_PSEUDO_NODE && region.body.seedFields?.[source.output] !== undefined) return
     if (source.node === DINKSTER_REGION_PSEUDO_NODE) {
-      if (!ports.has(source.output)) {
+      if (source.output !== 'index' && !ports.has(source.output)) {
         out.push(
           diag('error', 'compile', 'dinksterGraph.danglingOutput', `region '${path}': ${what} references region port '${source.output}', which does not exist`, anchorData(context, path, inputId, 'output')),
         )
@@ -711,6 +712,7 @@ function bodyOutputType(
 ): TypeExpr | undefined {
   if (source.node === DINKSTER_SEEDS_PSEUDO_NODE && region.body.seedFields?.[source.output] !== undefined) return { kind: 'concrete', name: 'INT' }
   if (source.node === DINKSTER_REGION_PSEUDO_NODE) {
+    if (source.output === 'index') return { kind: 'concrete', name: 'INT' }
     const port = region.ports[source.output]
     if (port === undefined) return undefined
     try {

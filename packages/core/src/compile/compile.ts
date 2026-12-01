@@ -2143,13 +2143,29 @@ function compileImpl(
         return value
       }
       const key = JSON.stringify([input.runtimeId, input.inputId])
+      const node = graphOf(defId)!.nodes[nodeId]!
+      const sourceId = occurrenceKey({ instancePath: path.slice(region.childPath.length), node: nodeId })
+      const apiName = input.input.apiName ?? input.inputId
+      const ctx = occCtxByPath.get(pathKey(path))
+      const sourceElab = apiName.includes('.')
+        ? flat.get(input.runtimeId)?.elab ?? (ctx ? elabAt(ctx, node, resolveNode(defId, node)!) : elabOf(defId, node, resolveNode(defId, node)!))
+        : undefined
       seedFields.set(key, {
         region,
         field: {
-          node: occurrenceKey({ instancePath: path.slice(region.childPath.length), node: nodeId }),
-          nodeType: graphOf(defId)!.nodes[nodeId]!.type,
-          input: input.input.apiName ?? input.inputId,
+          node: sourceId,
+          nodeType: node.type,
+          input: apiName,
           value: isCanonicalUnsafeInteger(value) ? decimalIntegerWire(value) : value,
+          ...(sourceElab ? { context: { [sourceId]: {
+            nodeType: node.type,
+            inputs: Object.fromEntries([
+              ...sourceElab.inputs.flatMap((item) => item.apiName === undefined ? [] : [[item.apiName, null] as const]),
+              ...sourceElab.submissionValues.map((item) => [item.apiPath, item.value] as const),
+            ]),
+            ...(sourceElab.outputMembers ? { outputMembers: sourceElab.outputMembers } : {}),
+            ...(sourceElab.choices ? { slotVariants: sourceElab.choices } : {}),
+          } } } : {}),
         },
       })
       return { $link: { node: DINKSTER_SEEDS_PSEUDO_NODE, output: key } }
@@ -3111,7 +3127,7 @@ function compileImpl(
           : [{ kind: 'output' as const, src: source }]
     if (resolved.length === 1 && resolved[0]?.kind === 'value') {
       const link = asDinksterLink(resolved[0].value)
-      if (link?.node === DINKSTER_SEEDS_PSEUDO_NODE) return link
+      if (link?.node === DINKSTER_SEEDS_PSEUDO_NODE || link?.node === DINKSTER_REGION_PSEUDO_NODE) return link
     }
     const outputs = resolved.filter((terminal): terminal is Extract<BypassTrace, { readonly kind: 'output' }> => terminal.kind === 'output')
     if (outputs.length !== 1 || resolved.length !== 1) return fail('does not resolve to exactly one body output')
