@@ -3196,6 +3196,32 @@ export class CanvasRenderer {
       ctx.restore()
     }
 
+    // Frame sockets and names stay under ordinary nodes, like the frame itself.
+    for (const sceneNode of scene.nodes) {
+      if (sceneNode.frame === undefined) continue
+      const node = this.nodeForPaint(sceneNode)
+      const o = off(node.id)
+      ctx.save()
+      ctx.font = `${t.fontSize}px ${t.fontFamily}`
+      ctx.textBaseline = 'middle'
+      for (const pin of node.layout.pins) {
+        const x = node.x + o.dx + (pin.direction === 'in' ? 0 : node.layout.width)
+        const y = node.y + o.dy + pin.y
+        ctx.beginPath()
+        ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
+        ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (sceneNode.frame.depth + 1) / 3))
+        ctx.fill()
+        ctx.strokeStyle = pinColorOf(t, pin.type)
+        ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
+        ctx.stroke()
+        if (!contentDetail || pin.label === undefined) continue
+        ctx.fillStyle = t.colors.label
+        ctx.textAlign = pin.direction === 'in' ? 'left' : 'right'
+        ctx.fillText(fitText(ctx, pin.label, t.nodeMinWidth), x + (pin.direction === 'in' ? t.padX : -t.padX), y - t.fontSize)
+      }
+      ctx.restore()
+    }
+
     for (const sceneNode of scene.nodes) {
       if (sceneNode.frame !== undefined) continue
       const node = this.nodeForPaint(sceneNode)
@@ -3220,32 +3246,6 @@ export class CanvasRenderer {
       ctx.scale(size, size)
       ctx.translate(-node.x - o.dx - node.layout.width / 2, -node.y - o.dy - node.layout.height / 2)
       this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
-      ctx.restore()
-    }
-
-    // Frame sockets pass a wire through, rather than producing its value.
-    for (const sceneNode of scene.nodes) {
-      if (sceneNode.frame === undefined) continue
-      const node = this.nodeForPaint(sceneNode)
-      const o = off(node.id)
-      ctx.save()
-      ctx.font = `${t.fontSize}px ${t.fontFamily}`
-      ctx.textBaseline = 'middle'
-      for (const pin of node.layout.pins) {
-        const x = node.x + o.dx + (pin.direction === 'in' ? 0 : node.layout.width)
-        const y = node.y + o.dy + pin.y
-        ctx.beginPath()
-        ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
-        ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (sceneNode.frame.depth + 1) / 3))
-        ctx.fill()
-        ctx.strokeStyle = pinColorOf(t, pin.type)
-        ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
-        ctx.stroke()
-        if (!contentDetail || pin.label === undefined) continue
-        ctx.fillStyle = t.colors.label
-        ctx.textAlign = pin.direction === 'in' ? 'left' : 'right'
-        ctx.fillText(fitText(ctx, pin.label, t.nodeMinWidth), x + (pin.direction === 'in' ? t.padX : -t.padX), y - t.fontSize)
-      }
       ctx.restore()
     }
 
