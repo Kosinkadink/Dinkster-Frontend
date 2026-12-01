@@ -86,7 +86,7 @@
 .runtime-setting-metadata dt { color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .runtime-setting-metadata dd { min-width: 0; margin: var(--dinkster-space-4) 0 0; color: var(--dinkster-text-primary); overflow-wrap: anywhere; }
 
-.connection-profile-token-editor { display: grid; gap: var(--dinkster-space-8); min-width: 0; justify-items: start; width: 100%; padding-top: var(--dinkster-space-8); border-top: 1px dashed var(--dinkster-border-subtle); }
+.connection-profile-token-editor { display: grid; gap: var(--dinkster-space-8); min-width: 0; width: 100%; padding-top: var(--dinkster-space-8); }
 .connection-profile-token-editor label { display: grid; gap: var(--dinkster-space-4); min-width: 0; font-weight: var(--dinkster-weight-regular); }
 
 .runtime-settings { min-width: 0; border-top: 1px solid var(--dinkster-border-subtle); }
