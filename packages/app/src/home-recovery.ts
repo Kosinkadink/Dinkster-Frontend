@@ -25,8 +25,11 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
     const status = await readHomeStatus(AbortSignal.timeout(2000))
     if (!alive) return false
     // Only a new Home process lost its open selection. An intentional engine stop stays stopped.
-    const resumeInstallation = status?.homeId !== undefined && status.homeId !== homeId && status.state === 'stopped' && status.open === undefined ? installation : undefined
-    const unavailable = status === undefined || ((wasReady || since !== undefined) && status.state === 'starting') || resumeInstallation !== undefined
+    const resumeInstallation = status?.homeId !== undefined && status.homeId !== homeId
+      && (status.state === 'stopped' || status.state === 'failed')
+      && (status.open === undefined || status.open.root === installation?.root) ? installation : undefined
+    const unavailable = status === undefined || ((wasReady || since !== undefined) && status.state === 'starting')
+      || (since !== undefined && status.state === 'failed') || resumeInstallation !== undefined
     if (unavailable) {
       since ??= Date.now()
       setState(Date.now() - since >= RESTART_GRACE_MS ? 'failed' : 'restarting')
