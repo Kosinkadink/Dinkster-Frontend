@@ -1617,9 +1617,7 @@ export const visibleProblems = (
   visibleOwners: ReadonlySet<string>,
 ): readonly OwnedDiagnostic[] =>
   problems.filter(
-    (d) => (typeof d.owner === 'symbol' || visibleOwners.has(d.owner)) &&
-      (d.code !== 'project.workflowNeeds' || Array.isArray(d.data?.['tabIds']) &&
-        d.data['tabIds'].some((id) => typeof id === 'string' && visibleOwners.has(id))),
+    (d) => typeof d.owner === 'symbol' || visibleOwners.has(d.owner),
   )
 
 /** Graph definition a tab currently shows. */
@@ -8279,18 +8277,13 @@ export class AppState {
       const projectKey = project.uid ?? project.id
       const notice = notices.get(projectKey) ?? { shown: new Set<string>(), owner: Symbol('project-needs') }
       notices.set(projectKey, notice)
-      if (enable.length === 0 && changes.length === 0 && errors.size === 0 && needs.unknown.length === 0) {
+      if (enable.length === 0 && changes.length === 0) {
         this.clearProblems(notice.owner)
         if (this.projectNeedsReview.get()?.backend === backend) this.projectNeedsReview.set(undefined)
         return
       }
-      this.replaceProblems(notice.owner, [
-        ...unknownWorkflows.map(({ name, tabIds }) => diag('warning', 'validation', 'project.workflowNeeds',
-          t('projectNeeds.unknown', { name }), { data: { tabIds } })),
-        ...(enable.length > 0 || changes.length > 0 ? [diag('warning', 'validation', 'project.needs',
-          [t('projectNeeds.title'), ...enable, ...changes.map(({ pack }) => pack)].join('\n'))] : []),
-      ])
-      if (automatic && enable.length === 0 && changes.length === 0) return
+      this.replaceProblems(notice.owner, [diag('warning', 'validation', 'project.needs',
+        [t('projectNeeds.title'), ...enable, ...changes.map(({ pack }) => pack)].join('\n'))])
       const cause = canonicalJson({ enable, changes: [...changes].sort((a, b) => a.pack.localeCompare(b.pack)) })
       const storageKey = `${scopedStorageKey('dinkster.projectNeedsShown')}/${encodeURIComponent(backend.baseUrl)}/${projectKey}`
       try {
@@ -9249,7 +9242,6 @@ export class AppState {
       const tab = await this.publishOpenedDocument(prepared, backend, stillWanted, backend)
       if (!this.ownerStillLive(backend) || !tab || !this.tabs.get().includes(tab)) return false
       await this.acknowledgeSavedWorkflow(tab, record, backend.baseUrl, sourceDigest, record.name)
-      void this.checkProjectNeeds(backend, undefined, undefined, true)
       return !this.disposed && this.ownerStillLive(backend) &&
         this.tabs.get().some((candidate) => candidate.id === tab.id && candidate.store === tab.store)
     } catch (e) {

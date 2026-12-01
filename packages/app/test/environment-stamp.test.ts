@@ -226,7 +226,7 @@ describe('workflow-open requirements', () => {
     ]))
   })
 
-  it('keeps unknown workflow needs silent and scoped to that workflow without interrupting empty workflows', async () => {
+  it('shows unknown workflow needs only alongside real pack needs without interrupting empty workflows', async () => {
     app = prepareWorkflowApp(new AppState())
     const configure = () => {
       loadDinksterSchemas()
@@ -247,31 +247,32 @@ describe('workflow-open requirements', () => {
     await app.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeedsReview.get()).toBeUndefined()
     await app.checkProjectNeeds(backend)
-    expect(app.projectNeedsReview.get()?.errors).toEqual(['Mountain study'])
-    const unknown = app.projectNeedsReview.get()!.unknownWorkflows
-    expect(unknown.map(({ name }) => name)).toEqual(['Mountain study'])
-    app.projectNeedsReview.set(undefined)
+    expect(app.projectNeedsReview.get()).toBeUndefined()
     for (let index = 0; index < 5; index++) {
       app.createWorkflow()
       await Promise.resolve()
       expect(app.projectNeedsReview.get()).toBeUndefined()
     }
-    const problems = app.problems.get().filter((entry) => entry.code === 'project.workflowNeeds')
-    expect(problems).toHaveLength(1)
-    expect(problems[0]!.message).toContain('Mountain study')
-    expect(problems[0]!.message).not.toContain('saved-id')
-    expect(problems[0]!.message).not.toContain('unavailable-id')
     const empty = app.activeTab()!
     expect(visibleProblems(app.problems.get(), new Set([empty.id]))).toEqual([])
-    expect(await unknown[0]!.open()).toBe(true)
+    expect(await app.openFromLibrary('saved-id', backend.id)).toBe(true)
     const saved = app.activeTab()!
     await app.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeedsReview.get()).toBeUndefined()
-    expect(visibleProblems(app.problems.get(), new Set([saved.id]))).toEqual([
-      expect.objectContaining({ code: 'project.workflowNeeds', message: 'Dinkster cannot tell what "Mountain study" needs. Open it to check.' }),
-    ])
+    expect(visibleProblems(app.problems.get(), new Set([saved.id]))).toEqual([])
     app.activeTabId.set(empty.id)
     expect(visibleProblems(app.problems.get(), new Set([empty.id]))).toEqual([])
+    const realNeed = { packs: [{ pack: 'new-pack', version: '2.0' }], extra: [], installed: [],
+      unknown: [{ scope: 'local', id: 'saved-id' }, { scope: 'local', id: 'unavailable-id' }] }
+    needs.mockResolvedValue(realNeed)
+    await app.checkProjectNeeds(backend, undefined, undefined, true)
+    expect(app.projectNeedsReview.get()?.errors).toEqual(['Mountain study'])
+    const unknown = app.projectNeedsReview.get()!.unknownWorkflows
+    expect(unknown.map(({ name }) => name)).toEqual(['Mountain study'])
+    expect(await unknown[0]!.open()).toBe(true)
+    expect(app.activeTab()?.title).toBe('Mountain study')
+    expect(app.problems.get().some(({ message }) => message.includes('cannot tell'))).toBe(false)
+    app.projectNeedsReview.set(undefined)
     await app.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeedsReview.get()).toBeUndefined()
     app.dispose()
@@ -280,18 +281,21 @@ describe('workflow-open requirements', () => {
     await app.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeedsReview.get()).toBeUndefined()
     expect(visibleProblems(app.problems.get(), new Set([app.activeTab()!.id]))).toEqual([])
-    needs.mockResolvedValue({ packs: [{ pack: 'new-pack', version: '2.0' }], extra: [], unknown: [], installed: [] })
+    needs.mockResolvedValue(realNeed)
     await app.checkProjectNeeds(backend, undefined, undefined, true)
-    expect(app.projectNeedsReview.get()?.changes).toEqual([{ pack: 'new-pack', version: '2.0' }])
+    expect(app.projectNeedsReview.get()).toBeUndefined()
+    needs.mockResolvedValue({ ...realNeed, packs: [{ pack: 'new-pack', version: '3.0' }] })
+    await app.checkProjectNeeds(backend, undefined, undefined, true)
+    expect(app.projectNeedsReview.get()?.changes).toEqual([{ pack: 'new-pack', version: '3.0' }])
     app.projectNeedsReview.set(undefined)
     await app.checkProjectNeeds(backend, undefined, undefined, true)
     expect(app.projectNeedsReview.get()).toBeUndefined()
     await app.checkProjectNeeds(backend)
-    expect(app.projectNeedsReview.get()?.changes).toEqual([{ pack: 'new-pack', version: '2.0' }])
+    expect(app.projectNeedsReview.get()?.changes).toEqual([{ pack: 'new-pack', version: '3.0' }])
     app.projectNeedsReview.set(undefined)
     needs.mockResolvedValue({ packs: [], extra: [], unknown: [], installed: [] })
     await app.checkProjectNeeds(backend)
-    expect(app.problems.get().filter((entry) => entry.code === 'project.needs' || entry.code === 'project.workflowNeeds')).toEqual([])
+    expect(app.problems.get().filter((entry) => entry.code === 'project.needs')).toEqual([])
   })
 
   it('reviews only workflow-used packs and preserves extras when enabling an installed pack', async () => {
