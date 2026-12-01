@@ -7420,6 +7420,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     })
     refreshPresenceProjection = () => presenceProjector.refresh()
     createEffect(() => {
+      locale()
+      presenceProjector.refresh()
+    })
+    createEffect(() => {
       // `stack` changes only for graph navigation, unlike docTick (which
       // changes for every local or remote document op). A node drop must not
       // tear down another actor's still-live drag projection.
