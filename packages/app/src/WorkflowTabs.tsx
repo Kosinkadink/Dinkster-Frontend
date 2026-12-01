@@ -119,7 +119,8 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
     if (!title.trim() || !canRename(tab)) { setRenaming(undefined); return }
     setRenamePending(true)
     try {
-      const error = await props.onRename?.(tab, title.trim())
+      const result = props.onRename?.(tab, title.trim())
+      const error = result instanceof Promise ? await result : result
       if (renaming() !== tab.id) return
       if (error) { setRenameError(error); return }
       setRenaming(undefined)

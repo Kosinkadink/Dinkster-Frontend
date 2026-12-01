@@ -406,7 +406,7 @@ describe('app page tabs', () => {
       expect(uploaded).toBe(bytes)
       app.pages.close('page:readonly')
       app.pages.open(`board:${entry.id}`)
-      root.querySelector<HTMLButtonElement>('[aria-label="Close Board"]')!.click()
+      root.querySelector<HTMLButtonElement>('[aria-label="Close Untitled board"]')!.click()
       expect(root.querySelector('[data-testid="close-tab-dialog"]')).toBeNull()
       expect(app.boards.entries.get()).toEqual([])
     } finally {

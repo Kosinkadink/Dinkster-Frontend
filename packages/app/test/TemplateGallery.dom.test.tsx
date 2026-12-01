@@ -99,6 +99,7 @@ describe('TemplatesPage', () => {
   it('waits for folder settings before drawing the catalog answer', async () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
+    vi.spyOn(backend.connection, 'listLibrary').mockResolvedValue({ records: [] })
     backend.templatesEnabled.set(true)
     let refresh!: () => void
     vi.spyOn(backend.connection, 'onMountsChanged').mockImplementation((listener) => {
@@ -181,6 +182,7 @@ describe('TemplatesPage', () => {
   it('selects without opening, searches across groups and opens with missing models', async () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
+    vi.spyOn(backend.connection, 'listLibrary').mockResolvedValue({ records: [] })
     backend.templatesEnabled.set(true)
     let refresh!: () => void
     vi.spyOn(backend.connection, 'onMountsChanged').mockImplementation((listener) => {

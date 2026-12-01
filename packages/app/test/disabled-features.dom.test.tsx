@@ -194,6 +194,7 @@ it.each(['Linux x86_64', 'MacIntel'])('creates documents with Alt shortcuts and 
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
   app = new AppState()
   const backend = app.backends.get()[0]!
+  vi.spyOn(backend.connection, 'listLibrary').mockResolvedValue({ records: [] })
   backend.templatesEnabled.set(true)
   const host = document.createElement('div')
   document.body.append(host)
@@ -207,7 +208,7 @@ it.each(['Linux x86_64', 'MacIntel'])('creates documents with Alt shortcuts and 
   const blankKey = new KeyboardEvent('keydown', { key: platform === 'MacIntel' ? 'Dead' : 'n', code: 'KeyN', altKey: true, cancelable: true })
   window.dispatchEvent(blankKey)
   expect(blankKey.defaultPrevented).toBe(true)
-  expect(app.tabs.get()).toHaveLength(count + 1)
+  await vi.waitFor(() => expect(app.tabs.get()).toHaveLength(count + 1))
   const templateKey = new KeyboardEvent('keydown', { key: platform === 'MacIntel' ? '\u2020' : 't', code: 'KeyT', altKey: true, cancelable: true })
   window.dispatchEvent(templateKey)
   expect(templateKey.defaultPrevented).toBe(true)
@@ -222,6 +223,7 @@ it.each(['Linux x86_64', 'MacIntel'])('creates documents with Alt shortcuts and 
 it('does not register disabled template surfaces and withdraws enabled surfaces', async () => {
   app = new AppState()
   const backend = app.backends.get()[0]!
+  vi.spyOn(backend.connection, 'listLibrary').mockResolvedValue({ records: [] })
   const host = document.createElement('div')
   document.body.append(host)
   dispose = render(() => <App app={app} />, host)
@@ -237,7 +239,9 @@ it('does not register disabled template surfaces and withdraws enabled surfaces'
   expectDisabled()
   host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
   await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow']))
+  const initialCount = app.tabs.get().length
   host.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click()
+  await vi.waitFor(() => expect(app.tabs.get()).toHaveLength(initialCount + 1))
   backend.templatesEnabled.set(true)
   expect(app.commands.get('workflow.openTemplateGallery')).toBeDefined()
   expect(app.settings.list().some((setting) => setting.id === 'templates.registryUrl')).toBe(true)
@@ -247,7 +251,7 @@ it('does not register disabled template surfaces and withdraws enabled surfaces'
   expect(app.tabs.get()).toHaveLength(count)
   await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow', 'From a template']))
   ;[...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.querySelector('.dinkster-menu-item-label')?.textContent === 'Blank workflow')!.click()
-  expect(app.tabs.get()).toHaveLength(count + 1)
+  await vi.waitFor(() => expect(app.tabs.get()).toHaveLength(count + 1))
   expect(host.querySelector('[role="menuitem"]')).toBeNull()
   host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
   ;[...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.querySelector('.dinkster-menu-item-label')?.textContent === 'From a template')!.click()
