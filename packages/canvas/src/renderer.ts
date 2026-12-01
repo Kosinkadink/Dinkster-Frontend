@@ -1060,7 +1060,7 @@ export class CanvasRenderer {
   private paintTime = performance.now()
   private readonly placements = new Map<string, { started: number; fromWire: boolean }>()
   private readonly wirePlacements = new Map<string, number>()
-  private readonly placementWires = new Map<string, GhostLink | { readonly linkId: string }>()
+  private readonly placementWires = new Map<string, { wire: GhostLink | { readonly linkId: string }; ghost?: PlacementGhost }>()
   private readonly folds = new Map<string, { from: NodeLayout; to: NodeLayout; started: number; initial?: FoldPaint }>()
   private readonly foldPaint = new Map<string, FoldPaint>()
   private previewChecker: CanvasPattern | null | undefined
@@ -1209,10 +1209,10 @@ export class CanvasRenderer {
 
   private overlay: OverlayState = {}
 
-  /** Keep a preview or existing scene wire complete through node placement. */
-  setPlacementWire(nodeId: string, wire: GhostLink | { readonly linkId: string } | undefined): void {
+  /** Hold the wire and optional outlined preview until the placement's edit reaches the scene. */
+  setPlacementWire(nodeId: string, wire: GhostLink | { readonly linkId: string } | undefined, ghost?: PlacementGhost): void {
     if (wire === undefined) this.placementWires.delete(nodeId)
-    else this.placementWires.set(nodeId, wire)
+    else this.placementWires.set(nodeId, { wire, ...(ghost === undefined ? {} : { ghost }) })
     this.invalidate()
   }
 
@@ -3220,7 +3220,7 @@ export class CanvasRenderer {
       ctx.restore()
     }
 
-    for (const wire of this.placementWires.values()) {
+    for (const { wire } of this.placementWires.values()) {
       if ('linkId' in wire) continue
       ctx.save()
       this.drawLink(ctx, wire.x1, wire.y1, wire.x2, wire.y2, wire.typeName)
@@ -3266,8 +3266,9 @@ export class CanvasRenderer {
       }
     }
 
-    if (this.overlay.placementGhost) {
-      const g = this.overlay.placementGhost
+    const placementGhosts = [...this.placementWires.values()].flatMap(({ ghost }) => ghost === undefined ? [] : [ghost])
+    if (this.overlay.placementGhost) placementGhosts.push(this.overlay.placementGhost)
+    for (const g of placementGhosts) {
       ctx.save()
       ctx.globalAlpha = canvasPaintTokens.overlay.placementOpacity
       ctx.fillStyle = this.tokens.colors.nodeBody
@@ -3618,6 +3619,8 @@ export class CanvasRenderer {
     const t = this.tokens
     const scale = this.viewport.scale
     ctx.save()
+    const selected = this.overlay.selection
+    if (selected?.size) ctx.globalAlpha *= [...selected].map((id) => this.nodePresentationForPaint(id).opacity).reduce((a, b) => Math.max(a, b))
     ctx.beginPath()
     const top = tl.rows[0]?.panel
     const bottom = tl.rows[1]?.panel
@@ -3675,7 +3678,7 @@ export class CanvasRenderer {
       const r = entry
       const active = r.button.active === true
       ctx.save()
-      if (r.button.disabled === true) ctx.globalAlpha = paint.disabledOpacity
+      if (r.button.disabled === true) ctx.globalAlpha *= paint.disabledOpacity
       ctx.beginPath()
       ctx.roundRect(r.x, r.y, r.size, r.size, paint.buttonRadius / scale)
       ctx.fillStyle = active ? t.colors.selection : t.colors.widgetBackground

@@ -38,6 +38,7 @@ import {
   IN_NODE_EDITORS,
   type Hit,
   type GhostLink,
+  type PlacementGhost,
   type LinkDoubleClickContext,
   type LinkDropContext,
   type CompanionDisplay,
@@ -4721,6 +4722,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       owner?: { readonly tab: Tab; readonly graphId: string },
       startValues?: Readonly<Record<string, Json>>,
       wire?: GhostLink,
+      ghost?: PlacementGhost,
     ): Promise<void> => {
       const tab = owner?.tab ?? activeTab()
       if (!tab) return
@@ -4775,7 +4777,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const target = captureLifecycleTarget(tab, graphId)
       const selectionVersion = selVersion()
       if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(expectedId, { linkId: p.splice.linkId })
-      else if (wire !== undefined) renderer.setPlacementWire(expectedId, wire)
+      else if (wire !== undefined) renderer.setPlacementWire(expectedId, wire, ghost)
       try {
         const outcome = await props.app.dispatchEditTo(
           tab,
@@ -7677,6 +7679,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const topLeft = titleCenteredPlacement(pointer, placement.geometry)
       const wire = placement.anchor?.linkDrop === undefined ? undefined : renderer.getOverlay().ghostLink
+      const ghost = wire === undefined ? undefined : armedPlacementGhost(placement.displayName, pointer, placement.geometry)
       clearArmedPlacement()
       void commitPaletteEntry(placement.entry, {
         ...placement.anchor,
@@ -7685,7 +7688,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         worldX: topLeft.x,
         worldY: topLeft.y,
       }, { tab: placement.tab, graphId: placement.graphId },
-      placement.anchor?.suggestedNode?.type === placement.entry.type ? placement.anchor.suggestedNode.values : undefined, wire)
+      placement.anchor?.suggestedNode?.type === placement.entry.type ? placement.anchor.suggestedNode.values : undefined, wire, ghost)
     }
     canvasEl.addEventListener('pointerdown', commitArmedPlacement, true)
 
