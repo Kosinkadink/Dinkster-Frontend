@@ -507,7 +507,36 @@ export function replacementSlotMappings(
           .filter(([path]) => path === binding.port || path.startsWith(`${binding.port}.`))
           .map(([path, state]) => [path.slice(binding.port.length), state]),
       )
-    return canonicalJson(inventory(primary) as unknown as Json) === canonicalJson(inventory(survivor) as unknown as Json)
+    if (canonicalJson(inventory(primary) as unknown as Json) === canonicalJson(inventory(survivor) as unknown as Json)) return true
+    const primaryNode = graph.nodes[primary.node]!
+    const survivorNode = graph.nodes[survivor.node]!
+    if (
+      row?.kind !== 'choice' ||
+      row.leader !== undefined ||
+      selection.has(survivor.node) ||
+      primaryNode.type !== survivorNode.type ||
+      primary.port !== survivor.port
+    )
+      return false
+    const withoutPick = (node: typeof primaryNode) => ({
+      values: node.values,
+      dynamic: Object.fromEntries(
+        Object.entries(node.dynamic ?? {}).map(([path, state]) => {
+          if (path !== primary.port) return [path, state]
+          const { selected: _selected, ...rest } = state
+          return [path, rest]
+        }),
+      ),
+    })
+    if (canonicalJson(withoutPick(primaryNode) as unknown as Json) !== canonicalJson(withoutPick(survivorNode) as unknown as Json))
+      return false
+    // An authored caller pick already drives every fan-out target. An
+    // inherited pick does not, so storing it would change surviving targets.
+    return Object.values(document.graphs).every((caller) =>
+      Object.values(caller.nodes).every(
+        (node) => subgraphDefIdOf(node.type) !== graph.id || row.options.some((option) => option.key === node.dynamic?.[item.id]?.selected),
+      ),
+    )
   })
   const rowLossesFor = (proposed: readonly ReplacementSlotMapping[]) => [
     ...constructLosses,

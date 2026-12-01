@@ -2155,7 +2155,14 @@ describe('replace a node or selection', () => {
     test.undo()
   })
 
-  it.each(['a', 'b'])('preserves an inherited public choice when promoting a survivor with option %s', (survivor) => {
+  it.each([
+    ['a', undefined],
+    ['b', undefined],
+    ['a', 'a'],
+    ['b', 'a'],
+    ['a', 'b'],
+    ['b', 'b'],
+  ])('preserves public and effective choices when promoting option %s with caller pick %s', (survivor, callerPick) => {
     const choice: BodyRow = {
       kind: 'choice',
       id: 'mode',
@@ -2196,7 +2203,30 @@ describe('replace a node or selection', () => {
             id: 'parent',
             name: 'Caller',
             nextOrdinal: 0,
-            nodes: { instance: { id: 'instance', type: '#g0', values: { 'publicMode.gain': 0.75 } } },
+            nodes: {
+              instance: {
+                id: 'instance',
+                type: '#g0',
+                values: { 'publicMode.gain': 0.75 },
+                ...(callerPick === undefined ? {} : { dynamic: { publicMode: { selected: callerPick } } }),
+              },
+              explicit: { id: 'explicit', type: '#g0', values: { 'publicMode.bias': 0.25 }, dynamic: { publicMode: { selected: 'b' } } },
+            },
+            links: {},
+            nets: {},
+            reroutes: {},
+            boundary: {
+              body: [{ kind: 'input', id: 'forwardedMode', binds: { kind: 'construct', node: 'instance', port: 'publicMode' } }],
+            },
+          },
+          outer: {
+            id: 'outer',
+            name: 'Nested callers',
+            nextOrdinal: 0,
+            nodes: {
+              inherited: { id: 'inherited', type: '#parent', values: {} },
+              overridden: { id: 'overridden', type: '#parent', values: {}, dynamic: { forwardedMode: { selected: 'b' } } },
+            },
             links: {},
             nets: {},
             reroutes: {},
@@ -2207,17 +2237,32 @@ describe('replace a node or selection', () => {
     const resolve = (type: string) => [old, target].find((item) => item.type === type)
     const shown = (document: WorkflowDocument) =>
       elaborateInterface(deriveBoundarySchema(document.graphs.g0!, resolve).schema!, document.graphs.parent!.nodes.instance!)
-    expect(shown(test.document).choices).toEqual({ publicMode: 'a' })
-    if (survivor === 'b') {
+    expect(shown(test.document).choices).toEqual({ publicMode: callerPick ?? 'a' })
+    const effectivePick = (document: WorkflowDocument, path = ['instance'], root = document.root) =>
+      occurrenceDynamicView(document, resolve, path, root).dynamic.get('secondary')?.mode?.selected ??
+      document.graphs.g0!.nodes.secondary!.dynamic?.mode?.selected
+    expect(effectivePick(test.document)).toBe(callerPick ?? survivor)
+    expect(effectivePick(test.document, ['inherited', 'instance'], 'outer')).toBe(callerPick ?? survivor)
+    expect(effectivePick(test.document, ['overridden', 'instance'], 'outer')).toBe('b')
+    if (survivor === 'b' && callerPick === undefined) {
       const selection = new Set(['primary'])
       const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
       expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 0, y: 0 }, plan)).toBeUndefined()
-    } else {
-      test.replace(['primary'], target)
-      expect(shown(test.store.doc).choices).toEqual({ publicMode: 'a' })
-      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
-      test.undo()
+      return
     }
+    test.replace(['primary'], target)
+    expect(shown(test.store.doc).choices).toEqual({ publicMode: callerPick ?? 'a' })
+    const activeField = callerPick === 'b' ? 'publicMode.bias' : 'publicMode.gain'
+    expect(shown(test.store.doc).items.some((item) => item.kind === 'input' && item.apiName === activeField)).toBe(true)
+    expect(test.store.doc.graphs.parent!.nodes.instance!.values).toEqual({ 'publicMode.gain': 0.75 })
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    expect(test.store.doc.graphs.g0!.nodes.secondary!.dynamic).toEqual({ mode: { selected: survivor } })
+    expect(effectivePick(test.store.doc)).toBe(callerPick ?? survivor)
+    expect(effectivePick(test.store.doc, ['inherited', 'instance'], 'outer')).toBe(callerPick ?? survivor)
+    expect(effectivePick(test.store.doc, ['overridden', 'instance'], 'outer')).toBe('b')
+    expect(test.store.doc.graphs.outer).toEqual(test.document.graphs.outer)
+    test.undo()
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
   })
 
   it.each([
