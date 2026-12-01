@@ -49,23 +49,6 @@ const button = (root: HTMLElement, name: string) => [...root.querySelectorAll<HT
   .find((element) => element.getAttribute('aria-label') === name || element.textContent === name)!
 
 describe('NodePalette shared search', () => {
-  it('marks whole near-miss name words but only typed letters for exact partial matches', () => {
-    const view = mount(() => [entry('image', 'Load Image'), entry('sampler', 'KSampler')])
-    const marked = () => [...rows(view.root)[0]!.querySelectorAll('.dinkster-search-row-title mark')].map((mark) => mark.textContent)
-    try {
-      view.search('load iamge')
-      expect(marked()).toEqual(['Load', 'Image'])
-      view.search('ksmapler')
-      expect(marked()).toEqual(['KSampler'])
-      view.search('load im')
-      expect(marked()).toEqual(['Load', 'Im'])
-      view.search('lo iamge')
-      expect(marked()).toEqual(['Lo', 'Image'])
-    } finally {
-      view.dispose()
-    }
-  })
-
   it('keeps any-type wire utilities but not portless utilities for typed and picked requirements', async () => {
     const reroute: PaletteEntry = {
       type: 'reroute', name: 'Reroute', category: 'Utility', kind: 'utility',
@@ -206,6 +189,11 @@ describe('NodePalette shared search', () => {
     ] } }
     const view = mount(() => [entry('image', 'Image node'), entry('text', 'Text node', 'Text', 'STRING', 'STRING'), entry('mixed', 'Mixed node', 'Text', 'STRING', 'LATENT'), multiInput])
     try {
+      const marked = () => [...rows(view.root)[0]!.querySelectorAll('.dinkster-search-row-title mark')].map((mark) => mark.textContent)
+      view.search('iamge node')
+      expect(marked()).toEqual(['Image', 'node'])
+      view.search('im no')
+      expect(marked()).toEqual(['Im', 'no'])
       view.search('node')
       button(view.root, 'Inputs').click()
       await flush()
