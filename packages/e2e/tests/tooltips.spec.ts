@@ -70,7 +70,7 @@ test('workflow tab help previews that document without activating it and preserv
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(772)
   expect(await tooltip.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe('none')
   await page.screenshot({ path: info.outputPath('tab-right-edge.png') })
-  await page.evaluate(() => window.__dinksterTest!.app.pages.open('settings'))
+  await page.getByTestId('settings-button').click()
   const settingsTab = page.getByRole('tab', { name: 'Settings', exact: true })
   await settingsTab.hover()
   await expect(tooltip).toBeHidden()
