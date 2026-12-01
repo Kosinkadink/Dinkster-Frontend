@@ -668,7 +668,10 @@ export function ProductSearch(props: {
             class="dinkster-search-list"
             role="listbox"
             aria-label={props.label}
-            onScroll={() => { for (const window of windows) window.update() }}
+            onScroll={() => {
+              for (const window of windows) window.update()
+              queueMicrotask(placeFloating)
+            }}
           >
             <For each={groups.filter((group) => group.rows.length > 0 || group.note !== undefined)}>
               {(group) => {
