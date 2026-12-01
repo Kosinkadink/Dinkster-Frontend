@@ -1,5 +1,7 @@
 import { BoardStore, emptyBoard, type BoardAsset } from '@dinkster/core'
+import type { WheelNavigationMode } from '@dinkster/canvas'
 import { createSignal, onCleanup } from 'solid-js'
+import { ProductSelect } from '../../app/src/ProductSelect.js'
 import {
   CanvasCornerControls,
   type CanvasCornerMenu,
@@ -8,6 +10,7 @@ import { ProductBoard, ProductSection } from '../src/index.js'
 
 export function BoardGallery() {
   const [menu, setMenu] = createSignal<CanvasCornerMenu>()
+  const [wheelNavigationMode, setWheelNavigationMode] = createSignal<WheelNavigationMode>('zoom')
   let corner: HTMLDivElement | undefined
   const dismiss = (event: PointerEvent | KeyboardEvent) => {
     if (
@@ -90,8 +93,18 @@ export function BoardGallery() {
         picture to resize it. Add a note or section, then click the board.
         Delete removes the selection; Undo and Redo restore edits.
       </p>
+      <ProductSelect<WheelNavigationMode>
+        ariaLabel="Canvas scroll behavior"
+        selectedId={wheelNavigationMode()}
+        options={[
+          { id: 'zoom', label: 'Zoom', value: 'zoom' },
+          { id: 'pan', label: 'Pan', value: 'pan' },
+        ]}
+        onSelect={(option) => setWheelNavigationMode(option.value)}
+      />
       <ProductBoard
         store={store}
+        wheelNavigationMode={wheelNavigationMode()}
         assetUrl={url}
         viewControls={(view) => (
           <CanvasCornerControls

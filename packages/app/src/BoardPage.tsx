@@ -21,6 +21,7 @@ import { boardBlueprintsSource, boardContinuationSources, workflowsSource } from
 import { BoardCard, boardCardStatusLabel } from './BoardCard.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { executionProgress } from './ExecutionActivityCard.js'
+import type { WheelNavigationMode } from '@dinkster/canvas'
 
 type Continuation = NonNullable<Parameters<AppState['boards']['placeCard']>[4]>
 
@@ -121,6 +122,8 @@ function BoardResultActions(props: {
 function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string | undefined; clearSaveError: () => void }) {
   const [menu, setMenu] = createSignal<CanvasCornerMenu>()
   const [error, setError] = createSignal<string>()
+  const [wheelNavigationMode, setWheelNavigationMode] = createSignal(props.app.settings.get<WheelNavigationMode>('canvas.scrollBehavior'))
+  onCleanup(props.app.settings.changed.subscribe(() => setWheelNavigationMode(props.app.settings.get<WheelNavigationMode>('canvas.scrollBehavior'))))
   const resultErrors = useSignal(props.app.boardResultErrors)
   const clearError = () => {
     setError(undefined)
@@ -316,6 +319,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     <div class="board-page-canvas"><ProductBoard
     fill
     store={props.entry.session}
+    wheelNavigationMode={wheelNavigationMode()}
     pendingRuns={pendingRuns()}
     result={(item, select, remove, actionsRef) => <BoardResultActions app={props.app} entry={props.entry}
       item={item} select={select} remove={remove} actionsRef={actionsRef} choose={chooseCard} onError={setError} />}

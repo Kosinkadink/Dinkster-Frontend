@@ -2,6 +2,47 @@ import { expect, test } from '@playwright/test'
 
 test.use({ hasTouch: true })
 
+test('wheel zoom anchors the pointer, the shared mode pans, and Ctrl still zooms', async ({ page }) => {
+  await page.goto('/#board')
+  const surface = page.locator('.dinkster-board')
+  const picture = page.locator('[data-board-item="picture-1"]')
+  const bounds = (await surface.boundingBox())!
+  const pointer = { x: bounds.x + bounds.width - 140, y: bounds.y + 230 }
+  const before = (await picture.boundingBox())!
+  await page.mouse.move(pointer.x, pointer.y)
+  await page.mouse.wheel(0, -160)
+  await expect.poll(async () => (await picture.boundingBox())!.width).toBeGreaterThan(before.width)
+  const zoomed = (await picture.boundingBox())!
+  const factor = zoomed.width / before.width
+  expect(zoomed.x).toBeCloseTo(pointer.x + (before.x - pointer.x) * factor, 1)
+  expect(zoomed.y).toBeCloseTo(pointer.y + (before.y - pointer.y) * factor, 1)
+  await page.getByRole('combobox', { name: 'Canvas scroll behavior' }).click()
+  await page.getByRole('option', { name: 'Pan', exact: true }).click()
+  await page.mouse.move(pointer.x, pointer.y)
+  await page.mouse.wheel(35, 90)
+  await expect.poll(async () => (await picture.boundingBox())!.y).toBeCloseTo(zoomed.y - 90, 1)
+  const panned = (await picture.boundingBox())!
+  expect(panned.width).toBeCloseTo(zoomed.width, 1)
+  expect(panned.x).toBeCloseTo(zoomed.x - 35, 1)
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -120)
+  await page.keyboard.up('Control')
+  await expect.poll(async () => (await picture.boundingBox())!.width).toBeGreaterThan(panned.width)
+  await page.getByRole('combobox', { name: 'Canvas scroll behavior' }).click()
+  await page.getByRole('option', { name: 'Zoom', exact: true }).click()
+  await page.mouse.move(pointer.x, pointer.y)
+  const restored = (await picture.boundingBox())!
+  await page.mouse.wheel(0, 120)
+  await expect.poll(async () => (await picture.boundingBox())!.width).toBeLessThan(restored.width)
+  await page.getByRole('button', { name: 'Add note', exact: true }).click()
+  await surface.click({ position: { x: bounds.width - 220, y: 300 } })
+  const note = surface.locator('textarea')
+  await expect(note).toBeVisible()
+  const stationary = (await picture.boundingBox())!
+  await note.dispatchEvent('wheel', { deltaY: -180 })
+  expect(await picture.boundingBox()).toEqual(stationary)
+})
+
 test('reserved results share progress and recorded history follows edits without leaving empty terminal frames', async ({
   page,
 }) => {
