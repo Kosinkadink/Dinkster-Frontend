@@ -200,12 +200,23 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const window = createMemo(() => comboRenderWindow(count(), highlight() ?? 0), undefined, {
     equals: (a, b) => a.start === b.start && a.end === b.end,
   })
-  const label = (option: ComboOption): string => option.label
   const duplicates = createMemo(() => {
     const seen = new Map<string, number>()
     for (const option of options()) seen.set(option.label, (seen.get(option.label) ?? 0) + 1)
     return seen
   })
+  const listOption = (option: ComboOption, index: number, searching: boolean): CanvasListOption => {
+    const parts = [searching ? option.folder : undefined, mount ? undefined : option.info].filter((part): part is string => part !== undefined && part !== '')
+    // Two options with one label and nothing else to tell them apart show their values.
+    if (parts.length === 0 && (duplicates().get(option.label) ?? 0) > 1) parts.push(JSON.stringify(option.value))
+    return {
+      key: `option:${index}`,
+      label: option.label,
+      ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
+      ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
+      ...(isStored(option) ? { saved: true } : {}),
+    }
+  }
   const listed = createMemo<readonly CanvasListOption[]>(() => {
     const all: CanvasListOption[] = []
     if (back()) all.push({ key: 'back', label: message('choiceList.parent'), kind: 'back' })
@@ -215,17 +226,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
         all.push({ key: `folder:${entry.path.join('/')}`, label: entry.label, kind: 'folder' })
         return
       }
-      const option = entry.option
-      const parts = [searching ? option.folder : undefined, mount ? undefined : option.info].filter((part): part is string => part !== undefined && part !== '')
-      // Two options with one label and nothing else to tell them apart show their values.
-      if (parts.length === 0 && (duplicates().get(option.label) ?? 0) > 1) parts.push(JSON.stringify(option.value))
-      all.push({
-        key: `option:${index}`,
-        label: label(option),
-        ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
-        ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
-        ...(isStored(option) ? { saved: true } : {}),
-      })
+      all.push(listOption(entry.option, index, searching))
     })
     return all
   })
@@ -418,7 +419,14 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   })
 
   const [inspection, setInspection] = createSignal<readonly CanvasListOption[]>([])
-  const openingOptions = untrack(listed)
+  const openingOptions = untrack((): readonly CanvasListOption[] => [
+    ...(options().some((option) => option.folder) ? [{ key: 'back', label: message('choiceList.parent'), kind: 'back' as const }] : []),
+    ...options().flatMap((option, index): CanvasListOption[] => [
+      listOption(option, index, false),
+      listOption(option, index, true),
+      ...(option.folder?.split('/').map((label) => ({ key: `folder:${label}`, label, kind: 'folder' as const })) ?? []),
+    ]),
+  ])
   createEffect(() => {
     const candidates = openingOptions
     void bounds()

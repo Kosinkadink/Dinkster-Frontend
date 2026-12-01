@@ -1246,6 +1246,17 @@ test('seed mode controls stay still and accept the first pointer click on either
       await expect(button).toHaveAttribute('aria-pressed', 'true')
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.controllers?.seed)).toBe(mode)
     }
+    const input = page.getByRole('textbox', { name: 'seed', exact: true })
+    await input.fill('not-a-number-with-a-long-unbroken-run-that-must-not-widen-the-part')
+    await expect(side.getByRole('alert')).toBeVisible()
+    await expect.poll(() => group.boundingBox()).toEqual(original)
+    const problemPart = (await side.boundingBox())!
+    expect(problemPart.width).toBe(part!.width)
+    expect(problemPart.y).toBe(part!.y)
+    await input.fill('1234')
+    await expect(side.getByRole('alert')).toHaveCount(0)
+    await expect.poll(() => group.boundingBox()).toEqual(original)
+    expect(await side.boundingBox()).toEqual(part)
     await page.keyboard.press('Escape')
   }
 })
