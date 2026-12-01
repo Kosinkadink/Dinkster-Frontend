@@ -423,8 +423,16 @@ describe('Board workspace collaboration', () => {
     await shared.shared!.session.settle()
     await until(() => joined.session.doc.order.length === 3)
     expect(ids.map((id) => shared.session.doc.items[id]!.kind)).toEqual(['picture', 'video', 'sound'])
-    expect(ids.map((id) => shared.session.doc.items[id]!.rect.x)).toEqual([37, 61, 85])
-    expect(ids.map((id) => shared.session.doc.items[id]!.rect.y)).toEqual([91, 115, 139])
+    const boxes = ids.map((id) => shared.session.doc.items[id]!.rect)
+    expect(boxes.map((rect) => rect.x)).toEqual([37, 341, 645])
+    expect(boxes.map((rect) => rect.y)).toEqual([91, 91, 91])
+    for (let index = 0; index < boxes.length; index += 1) {
+      const box = boxes[index]!
+      for (const other of boxes.slice(index + 1)) {
+        expect(box.x + box.width <= other.x || other.x + other.width <= box.x ||
+          box.y + box.height <= other.y || other.y + other.height <= box.y).toBe(true)
+      }
+    }
     expect(shared.session.doc.items[ids[0]!]!.rect).toMatchObject({ width: 280, height: 560 })
     expect(shared.session.doc.items[ids[1]!]!.rect).toMatchObject({ width: 280, height: 157.5 })
     expect(ids.map((id) => shared.session.doc.items[id])).toMatchObject(files.map((file, index) => ({
