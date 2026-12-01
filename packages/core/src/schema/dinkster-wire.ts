@@ -1713,6 +1713,10 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     diags,
     wireType(entry['type'], `${where}.type`),
   )
+  const seed = wireBoolean(entry['seed'], `${where}.seed`, false)
+  if (seed && (decoded.type.kind !== 'concrete' || decoded.type.name !== 'INT')) {
+    throw new Error(`${where}.seed requires a concrete INT input`)
+  }
   const secret = wireBoolean(entry['secret'], `${where}.secret`, false)
   if (secret) {
     if (decoded.type.kind !== 'concrete' || decoded.type.name !== 'STRING' || pin || !sent || lazy
@@ -1753,7 +1757,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     ...(!sent ? { sent: false as const } : {}),
     ...(hidden ? { hidden: true } : {}),
     ...(lazy ? { lazy: true } : {}),
-    ...(wireBoolean(entry['seed'], `${where}.seed`, false) ? { seed: true as const } : {}),
+    ...(seed ? { seed: true as const } : {}),
     ...(onEdit.length > 0 ? { onEdit } : {}),
     ...(entry['readOnly'] !== undefined ? { readOnly: wireFormulated<boolean>(entry['readOnly'], `${where}.readOnly`, 'boolean') } : {}),
     ...(entry['disabled'] !== undefined ? { disabled: wireFormulated<boolean>(entry['disabled'], `${where}.disabled`, 'boolean') } : {}),
