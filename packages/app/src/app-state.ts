@@ -7,7 +7,7 @@
 
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
 import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
@@ -2518,7 +2518,7 @@ interface BackendBase {
   /** Current schema request state for truthful backend-management feedback. */
   readonly schemaState: Signal<
     | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
-    | { readonly status: 'error'; readonly message: string }
+    | { readonly status: 'error'; readonly message: string; readonly reason?: SchemaFailureReason; readonly diagnostic?: Diagnostic }
   >
   /**
    * The server's advisory replacement-rule diagnostics.
@@ -5108,7 +5108,7 @@ export class AppState {
       templatesEnabled: createSignal(false),
       schemaState: createSignal<
         | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
-        | { readonly status: 'error'; readonly message: string }
+        | { readonly status: 'error'; readonly message: string; readonly reason?: SchemaFailureReason; readonly diagnostic?: Diagnostic }
       >({ status: 'idle' }),
       replacementProblems: createSignal<readonly ReplacementProblem[]>([]),
       compatSkips: createSignal<readonly CompatSkip[]>([]),
@@ -5194,6 +5194,7 @@ export class AppState {
           // Connection transitions retire server-lifetime state before any
           // synchronous observer can act on the new status.
           onStatusChange?.(s)
+          if (s === 'connected') this.clearBackendConnectionProblems(baseUrl)
           this.backendsTick.update((v) => v + 1)
           this.log(s === 'disconnected' ? 'warn' : 'info', label, s)
           reconcileConnected()
@@ -5393,10 +5394,10 @@ export class AppState {
               this.log('info', label, `engine not ready (${e.state}); deferring /api/nodes refresh`)
               return
             }
-            base.schemaState.set({ status: 'error', message: failureMessage(e, 'Node definitions could not be loaded.') })
-            this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-              diag('error', 'schema', 'schema.refreshFailed', failureMessage(e, `Node definitions for ${label} could not be refreshed.`)),
-            ])
+            const failure = schemaLoadFailure(e)
+            const diagnostic = diag('error', 'schema', 'schema.refreshFailed', `[${label}] ${failure.message}`)
+            base.schemaState.set({ status: 'error', ...failure, diagnostic })
+            this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
           },
         )
       }
@@ -5590,6 +5591,16 @@ export class AppState {
     return entry
   }
 
+  private readonly backendConnectionProblemOwners = new Map<string, symbol>()
+
+  clearBackendConnectionProblems(baseUrl: string): void {
+    const url = canonicalBackendUrl(baseUrl)
+    const owner = this.backendConnectionProblemOwners.get(url)
+    if (owner === undefined) return
+    this.clearProblems(owner)
+    this.backendConnectionProblemOwners.delete(url)
+  }
+
   /**
    * URL-only add: identify a native engine or supervisor before adding it.
    * Nothing is added when the URL is unreachable or unrecognized; each
@@ -5605,11 +5616,17 @@ export class AppState {
       /** Connect + fetch schemas after add (default true); unit tests pass false. */
       readonly start?: boolean
       readonly onFailure?: (diagnostic: Diagnostic) => void
+      readonly problemOwner?: ProblemOwner
     },
   ): Promise<Backend | undefined> {
     const trimmed = canonicalBackendUrl(baseUrl)
     const reject = (diagnostic: Diagnostic): undefined => {
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
+      let owner = options?.problemOwner ?? this.backendConnectionProblemOwners.get(trimmed)
+      if (owner === undefined) {
+        owner = Symbol(`backend-connection:${trimmed}`)
+        this.backendConnectionProblemOwners.set(trimmed, owner)
+      }
+      this.replaceProblems(owner, [diagnostic])
       options?.onFailure?.(diagnostic)
       return undefined
     }
@@ -5622,9 +5639,12 @@ export class AppState {
       return reject(diag('error', 'schema', 'backend.discovery-failed', failureMessage(e, 'The backend could not be found.')))
     }
     if (found.kind === 'dinkster') {
-      if (this.backends.get().some((backend) => canonicalBackendUrl(backend.baseUrl) === trimmed)) {
-        return reject(diag('error', 'schema', 'backend.duplicate', `backend '${trimmed}' is already connected`))
+      const duplicate = this.backends.get().find((backend) => canonicalBackendUrl(backend.baseUrl) === trimmed)
+      if (duplicate) {
+        return reject(diag('error', 'schema', 'backend.duplicate', `backend '${trimmed}' is already in the list`, { data: { name: duplicate.label } }))
       }
+      this.clearBackendConnectionProblems(trimmed)
+      if (options?.problemOwner !== undefined) this.clearProblems(options.problemOwner)
       return this.addBackend(
         trimmed,
         options?.label,
@@ -5687,6 +5707,7 @@ export class AppState {
     const list = this.backends.get()
     const entry = list.find((b) => b.id === id)
     if (!entry || entry === list[0]) return // default is not removable
+    this.clearBackendConnectionProblems(entry.baseUrl)
     this.releaseModelDownloads(entry)
     this.supervisorPolls.get(id)?.()
     entry.connection.disconnect()
@@ -9727,16 +9748,10 @@ export class AppState {
         this.log('info', backend.label, `engine not ready (${e.state}); waiting for the supervisor`)
         return
       }
-      const message = failureMessage(e, 'Node definitions could not be loaded.')
-      backend.schemaState.set({ status: 'error', message })
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [
-        {
-          severity: 'error',
-          origin: 'schema',
-          code: 'schema.fetchFailed',
-          message: `[${backend.label}] ${message}`,
-        },
-      ])
+      const failure = schemaLoadFailure(e)
+      const diagnostic = diag('error', 'schema', 'schema.fetchFailed', `[${backend.label}] ${failure.message}`)
+      backend.schemaState.set({ status: 'error', ...failure, diagnostic })
+      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
     } finally {
       this.pruneExtensionWorlds()
     }
