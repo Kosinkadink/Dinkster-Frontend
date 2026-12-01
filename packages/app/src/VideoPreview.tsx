@@ -304,9 +304,11 @@ export function VideoPreview(props: {
           value={position()} disabled={busy() || total() <= 0} onInput={(value) => { void seek(`${value}s`) }} />
         <div class="video-preview-buttons">
           <button type="button" disabled={!canPlay() || busy()} aria-label={playing() ? 'Pause video' : 'Play video'} onClick={() => { if (playing()) video?.pause(); else void play() }}>{playing() ? 'Pause' : 'Play'}</button>
-          {/* Pending requests use aria-disabled to retain keyboard focus. */}
-          <ProductIconButton label="Previous frame" icon={StepBack} data-tooltip-label="Previous frame" data-tooltip-shortcut="," disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(-1)} />
-          <ProductIconButton label="Next frame" icon={StepForward} data-tooltip-label="Next frame" data-tooltip-shortcut="." disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(1)} />
+          <Show when={inspection()?.canSelectFrame === true}>
+            {/* Pending requests use aria-disabled to retain keyboard focus. */}
+            <ProductIconButton label="Previous frame" icon={StepBack} data-tooltip-label="Previous frame" data-tooltip-shortcut="," disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(-1)} />
+            <ProductIconButton label="Next frame" icon={StepForward} data-tooltip-label="Next frame" data-tooltip-shortcut="." disabled={!canSelectFrame()} aria-disabled={!canStep()} onClick={() => step(1)} />
+          </Show>
           <For each={['loop', 'muted', 'autoplay'] as const}>{(key) => <button type="button" aria-label={key === 'muted' ? 'Mute video' : `${key === 'loop' ? 'Loop' : 'Autoplay'} video`} aria-pressed={preferences()[key]} onClick={() => changePreference(key)}>{key === 'muted' ? 'Mute' : key === 'loop' ? 'Loop' : 'Auto'}</button>}</For>
         </div>
         <div class="video-preview-readout" data-testid="video-timing">
