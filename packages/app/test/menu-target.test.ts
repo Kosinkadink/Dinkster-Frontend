@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildScene, defaultTokens, type Hit } from '@dinkster/canvas'
-import { asNodeId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
+import { asNodeId, asPortId, boundaryItems, coreCommandRegistry, coreMenuContributions, createLocalSession, createMenuRegistry, DocumentStore, effectiveOccurrenceTopology, isPortEndpoint, loadDocument, planOccurrenceLinkMutation, resolveWidgetRepresentation, type MenuContext, type MenuItem, type NodeSchema, type ResolvedMenuGroup, type WidgetSpec, type WorkflowDocument } from '@dinkster/core'
 import { intKind } from '@dinkster/widgets'
 import { toolboxMenuRequest } from '../src/CanvasHost.js'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetRepresentationAddress, widgetRepresentationMenuGroup } from '../src/menu-target.js'
@@ -432,7 +432,7 @@ it('offers hidden Repeat fields only when driven and always lets an existing car
       widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) }), graphId: 'root', nodeId: 'loop', side: 'out', port: 'next', resolve, disabled: false })?.items[0]
   expect(menu(document)).toBeUndefined()
   const driven = { ...document, graphs: { ...document.graphs, root: { ...document.graphs.root!, boundary: { body: [
-    { kind: 'input' as const, id: 'start', binds: { kind: 'port' as const, node: asNodeId('loop'), port: 'value' } },
+    { kind: 'input' as const, id: 'start', binds: { kind: 'port' as const, node: asNodeId('loop'), port: asPortId('value') } },
   ] } } } }
   expect(menu(driven)?.label).toBe('Carry to next round')
   const store = new DocumentStore(document, coreCommandRegistry())
