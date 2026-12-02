@@ -1481,7 +1481,7 @@ export function layoutNode(
       ? {
           construct: item.origin.construct,
           variants: item.origin.variants,
-          ...(item.origin.selected !== undefined ? { selected: item.origin.selected } : {}),
+          ...(item.origin.selected !== undefined && !item.origin.defaulted ? { selected: item.origin.selected } : {}),
         }
       : undefined
     return {

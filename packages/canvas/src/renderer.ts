@@ -5242,7 +5242,8 @@ export class CanvasRenderer {
         pin.matchVariable === hoveredMatchVariable
       const radius = hovered || associated ? pinRadius + PIN_HOVER_GROWTH : pinRadius
       // A field's output pin shares its input's annotations but sends one value.
-      const acceptsList = pin.direction === 'in' && pin.acceptsList === true
+      // A type choice draws the displayed variant, not the set of choices.
+      const acceptsList = pin.direction === 'in' && pin.acceptsList === true && pin.dynamicSlot === undefined
       const shape = pinShapeOf(pin.type, pin.direction, acceptsList)
       const ringRadius = statusRingRadius(shape, pinRadius, radius)
       if (pin.widgetTap === true &&
