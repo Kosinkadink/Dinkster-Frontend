@@ -86,10 +86,18 @@ export function registerAppSettings(settings: SettingsRegistry): void {
   settings.register({
     id: 'execution.previews',
     get name() { return t('settings.execution.previews.name') },
-    type: 'boolean',
+    type: 'combo',
     // Previews cost compute/VRAM on every sampling step and are opt-in.
-    defaultValue: false,
+    defaultValue: 'off',
     get description() { return t('settings.execution.previews.description') },
+    get options() {
+      return [
+        { value: 'off', label: t('settings.execution.previews.option.off') },
+        { value: 'cheap', label: t('settings.execution.previews.option.cheap') },
+        { value: 'quality', label: t('settings.execution.previews.option.quality') },
+        { value: 'auto', label: t('settings.execution.previews.option.auto') },
+      ]
+    },
   })
   settings.register({
     id: 'execution.mirrorPreviews',

@@ -214,6 +214,7 @@ import {
   type BackendDiscovery,
   type DinksterSubmitResult,
   type DinksterValuesClient,
+  type PreviewMode,
   type PrepareExecutionHydration,
   type CompatSkip,
   type PackInferenceUnavailable,
@@ -11598,7 +11599,7 @@ export class AppState {
       const identity = { workflowName: card.name, ...(sourceDocument === undefined ? {} : { sourceDocument }) }
       lease.markPosted()
       const submitted = await backend.connection.submit(artifact, { ...identity, previews: resolvePreviewPolicy(
-        artifact.snapshot, artifact.provenance, this.settings.get<boolean>('execution.previews') ? 'auto' : 'off',
+        artifact.snapshot, artifact.provenance, this.settings.get<PreviewMode>('execution.previews'),
       ) })
       const install = (ok: Extract<DinksterSubmitResult, { ok: true }>): ExecutionRef | undefined => {
         if (this.disposed) return undefined
@@ -11787,8 +11788,7 @@ export class AppState {
         previews: resolvePreviewPolicy(
           result.artifact.snapshot,
           result.artifact.provenance,
-          // Live previews on lets the engine pick the preview method.
-          this.settings.get<boolean>('execution.previews') ? 'auto' : 'off',
+          this.settings.get<PreviewMode>('execution.previews'),
         ),
       })
       if (this.disposed) return
