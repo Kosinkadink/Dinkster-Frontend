@@ -1845,6 +1845,7 @@
   "problemBox.secretNotPassed": "{field} 保存的是密钥，密钥绝不会传递给其他节点。",
   "problemBox.listIntoSingle": "{input} 需要一个值，但 {sender} 发送的是一个列表。",
   "problemBox.singleIntoList": "{input} 需要一个列表，但 {sender} 发送的是一个值。",
+  "problemBox.inputs": "Inputs",
   "problemBox.repeatItems": "对每一项重复",
   "problemBox.useOneItem": "使用一项",
   "problemBox.putInList": "放入列表",

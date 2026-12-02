@@ -21,7 +21,7 @@ export interface ProblemBoxLine {
   readonly problem?: NodeProblemLine
   readonly fix?: ProblemFix
   readonly wireCount?: number
-  readonly listNames?: { readonly input: string; readonly sender: string }
+  readonly listNames?: ReturnType<typeof listInputNames>
 }
 
 /** Resolve only this row's current deliveries; drawn names and raw sentences are not identities. */

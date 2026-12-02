@@ -57,7 +57,8 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     ...(line.row === undefined ? {} : { row: line.row }),
     ...(line.rowName === undefined || sentence(line) !== undefined ? {} : { rowName: line.rowName }),
     message: line.listNames !== undefined && sentence(line) !== undefined
-      ? names(sentence(line)!, { input: messageName('input', line.listNames.input), sender: messageName('node', line.listNames.sender) })
+      ? names(sentence(line)!, { input: messageName('input', line.listNames.input),
+        sender: messageName('node', line.listNames.senderIsInputs ? message('problemBox.inputs') : line.listNames.sender) })
       : line.rowName !== undefined && sentence(line) !== undefined ? names(sentence(line)!, { input: line.rowName })
       : line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
       && line.problem.diagnostic.hiddenRequiredField !== undefined

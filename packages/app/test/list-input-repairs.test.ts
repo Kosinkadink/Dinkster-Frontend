@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, compile, documentNodeResolver, documentResolver, loadDocument, parseDinksterSchema, solveGraphTypes, solveOccurrenceTypes, type Diagnostic, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, compile, documentNodeResolver, documentResolver, loadDocument, messagePlainText, parseDinksterSchema, solveGraphTypes, solveOccurrenceTypes, t, tNames, type Diagnostic, type WorkflowDocument } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { listInputActions, type ListInputRepair } from '../src/list-input-repairs.js'
+import { problemBoxLines } from '../src/problem-box.js'
+import { problemBoxViewLines } from '../src/NodeProblemBox.js'
 
 const integer = { kind: 'concrete', types: ['INT'] }
 const list = { kind: 'list', element: integer }
@@ -137,6 +139,15 @@ describe('list input repair actions', () => {
     const diagnostic = { ...refusal()!, ...(nested ? { anchor: { ...refusal()!.anchor,
       occurrence: { instancePath: path, node: 'target' } } } : {}) } as Diagnostic
     expect(diagnostic).toBeDefined()
+    if (boundary) {
+      const lines = problemBoxLines([{ kind: 'error', row: 'value', diagnostic }],
+        [{ key: 'value', name: 'Value', field: false }], (row) => row, undefined,
+        { document: tab.store.doc, resolve })
+      const shown = problemBoxViewLines(lines, t, tNames)[0]!.message
+      expect(messagePlainText(typeof shown === 'string' ? [shown] : shown)).toBe(scalar
+        ? 'Value needs a list, but Inputs sends one value.'
+        : 'Value needs one value, but Inputs sends a list.')
+    }
     expect(listInputActions(tab.store.doc, (type) => type.startsWith('dinkster.utilities.') ? undefined : resolve(type), diagnostic))
       .toEqual(scalar ? [] : ['repeat-items'])
     if (occurrence || boundary) {

@@ -1819,6 +1819,7 @@
   "problemBox.secretNotPassed": "{field} holds a secret, and a secret is never passed on to another node.",
   "problemBox.listIntoSingle": "{input} needs one value, but {sender} sends a list.",
   "problemBox.singleIntoList": "{input} needs a list, but {sender} sends one value.",
+  "problemBox.inputs": "Inputs",
   "problemBox.repeatItems": "Repeat for each item",
   "problemBox.useOneItem": "Use one item",
   "problemBox.putInList": "Put it in a list",

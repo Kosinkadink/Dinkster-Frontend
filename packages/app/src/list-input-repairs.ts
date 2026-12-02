@@ -46,7 +46,7 @@ export function listInputTarget(document: WorkflowDocument, diagnostic: Diagnost
 }
 
 export function listInputNames(document: WorkflowDocument, resolve: SchemaResolver, diagnostic: Diagnostic): {
-  readonly input: string; readonly sender: string
+  readonly input: string; readonly sender: string; readonly senderIsInputs?: boolean
 } | undefined {
   const target = listInputTarget(document, diagnostic, resolve)
   if (target === undefined) return undefined
@@ -65,6 +65,7 @@ export function listInputNames(document: WorkflowDocument, resolve: SchemaResolv
   const source = from !== undefined && (isPortEndpoint(from) || isWidgetTapRef(from)) ? target.graph.nodes[from.node] : undefined
   return {
     input: typeof diagnostic.data?.['inputName'] === 'string' ? diagnostic.data['inputName'] : name.charAt(0).toUpperCase() + name.slice(1),
+    ...(target.boundary === undefined ? {} : { senderIsInputs: true }),
     sender: typeof diagnostic.data?.['senderName'] === 'string' ? diagnostic.data['senderName']
       : source?.title || (source === undefined ? undefined : resolver(target.graph.id, source, target.instancePath)?.displayName) || source?.type || '',
   }
