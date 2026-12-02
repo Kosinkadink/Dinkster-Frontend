@@ -5,9 +5,15 @@
  */
 
 import { ProblemBox, type ProblemBoxViewLine } from '@dinkster/ui'
+import type { LucideIcon } from 'lucide-solid'
 import X from 'lucide-solid/icons/x'
 import Download from 'lucide-solid/icons/download'
+import FileSearch from 'lucide-solid/icons/file-search'
 import FolderOpen from 'lucide-solid/icons/folder-open'
+import KeyRound from 'lucide-solid/icons/key-round'
+import Pencil from 'lucide-solid/icons/pencil'
+import ScrollText from 'lucide-solid/icons/scroll-text'
+import ShieldCheck from 'lucide-solid/icons/shield-check'
 import Unplug from 'lucide-solid/icons/unplug'
 import { useAppMessage } from './locale.js'
 import type { ProblemBoxAction, ProblemBoxLine } from './problem-box.js'
@@ -25,6 +31,14 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     : action === 'show-log' ? message('problemBox.showLog')
     : action === 'dismiss-run' ? message('problemBox.dismiss')
     : message('problems.action.locateAsset')
+  const actionIcon = (action: ProblemBoxAction): LucideIcon => action === 'set-secret' || action === 'replace-secret' ? KeyRound
+    : action === 'trust-machine' ? ShieldCheck
+    : action === 'edit-field' ? Pencil
+    : action === 'review-model' ? Download
+    : action === 'model-management' || action === 'model-storage' ? FolderOpen
+    : action === 'show-log' ? ScrollText
+    : action === 'dismiss-run' ? X
+    : FileSearch
   return lines.map((line) => ({
     key: line.key,
     kind: line.kind,
@@ -42,9 +56,8 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
     actions: line.fix === undefined
       ? line.actions.map((action) => action === 'remove-wires'
-        ? { id: action, label: message(line.wireCount === 1 ? 'problems.action.removeWire' : 'problems.action.removeWires', { count: line.wireCount ?? 1 }), icon: Unplug, intent: 'remove' as const }
-        : { id: action, label: actionLabel(action),
-          icon: action === 'dismiss-run' ? X : action === 'review-model' ? Download : action === 'model-storage' ? FolderOpen : undefined })
+        ? { id: action, label: message(line.wireCount === 1 ? 'problems.action.removeWire' : 'problems.action.removeWires', { count: line.wireCount ?? 1 }), icon: Unplug }
+        : { id: action, label: actionLabel(action), icon: actionIcon(action) })
       : [{
         id: line.fix.state === 'stale' ? 'check-problem-fix' : 'apply-problem-fix',
         label: problemFixLabel(line.fix, message),
