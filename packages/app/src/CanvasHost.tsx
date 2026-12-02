@@ -1261,10 +1261,10 @@ export function NodeOutputPager(props: {
             </Show>
             <Show when={fit().detail}>{(detail) => <span class="node-output-heading-detail">{detail()}</span>}</Show>
             <Show when={props.download}>
-              {(download) => <PreviewDownload class="node-output-heading-download" download={download()} label="Download" icon={Download} />}
+              {(download) => <PreviewDownload class="node-output-heading-download" download={download()} label={message('appView.images.download')} icon={Download} />}
             </Show>
             <Show when={props.onOpen !== undefined}>
-              <ProductButton icon={Images} size="compact" type="button" class="node-output-open" data-tooltip-label="Open image"
+              <ProductButton icon={Images} size="compact" type="button" class="node-output-open" data-tooltip-label={message('appView.images.openImage')}
                 aria-label={props.count > 1 ? `Open image ${props.index + 1} of ${props.count} for ${props.title}` : `Open image for ${props.title}`}
                 onClick={() => props.onOpen?.()} />
             </Show>
