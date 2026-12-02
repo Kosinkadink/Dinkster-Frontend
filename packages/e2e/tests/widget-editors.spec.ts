@@ -2268,7 +2268,7 @@ test('static COMBO list in the row filters, navigates folders, cancels, and hand
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.choice).toBe('dinkster.beta')
   await page.keyboard.press('Control+y')
   await page.mouse.click(point.x, point.y, { button: 'right' })
-  await expect(page.locator('[data-item-id="core.widget.reset"]')).toHaveClass(/disabled/)
+  await expect(page.locator('[data-item-id="core.widget.reset"]')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('context-menu')).not.toBeVisible()
 
