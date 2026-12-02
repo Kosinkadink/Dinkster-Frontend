@@ -3316,6 +3316,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return {
         graphId,
         frameId,
+        scene: localScene,
         instancePath: frame?.instancePath ?? (tab === undefined ? [] : viewInstancePath(tab) ?? []),
         nodeIds: surface?.nodes.map((node) => node.source?.nodeId ?? node.id) ?? [...controller.getSelection()].filter((id) => scene.nodes.some((node) => node.id === id)),
         rerouteIds: surface?.reroutes.map((point) => point.source?.id ?? point.id) ?? [...controller.getRerouteSelection()],
@@ -7669,17 +7670,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const copySelection = async (): Promise<void> => {
       const tab = activeTab()
       if (!tab) return
-      const graphId = currentGraphId(tab)
+      const selection = lifecycleSelection()
+      const graphId = selection.graphId
       const scopeToken = `clipboard-${++clipboardScopeSeq}`
-      const membership = scene.groupMembership ?? initialGroupMembership(groupItemGeometry(scene))
+      const membership = selection.groupMembership ?? initialGroupMembership(groupItemGeometry(selection.scene))
       const envelope = serializeSelection(tab.store.doc, graphId, {
-        nodes: controller.getSelection(),
-        reroutes: controller.getRerouteSelection(),
-        groups: controller.getGroupSelection(),
+        nodes: selection.nodeIds,
+        reroutes: selection.rerouteIds,
+        groups: selection.groupIds,
       }, scopeToken, membership)
       if (!envelope) return
       const graph = tab.store.doc.graphs[graphId]!
-      const endpointTypes = clipboardSceneEndpointTypes(scene)
+      const endpointTypes = clipboardSceneEndpointTypes(selection.scene)
       clipboardScopes.clear()
       clipboardScopes.set(scopeToken, {
         tab,
