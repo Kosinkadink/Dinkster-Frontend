@@ -6,8 +6,9 @@
 
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
-import { ProductMenu, ProductSegmented } from '@dinkster/ui'
+import { ProductMenu, ProductSegmented, type ProductMenuItem } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Cloud from 'lucide-solid/icons/cloud'
 import Folder from 'lucide-solid/icons/folder'
@@ -25,13 +26,17 @@ import { useAppMessage } from '../locale.js'
 export type AssetSort = NonNullable<CollectionPageRequest['sort']>
 export const ASSET_SORTS: readonly AssetSort[] = ['newest', 'name', 'path']
 
-/** The one options button: the sort order and, where a place has folders, "Include subfolders". */
+/**
+ * The one options button: the sort order and, where a place has folders,
+ * "Include subfolders", then any `more` choices after a line.
+ */
 export function AssetOptionsMenu(props: {
   readonly sort: AssetSort
   readonly onSort: (sort: AssetSort) => void
   /** Absent hides the choice, as for "All", which always includes every folder. */
   readonly subfolders?: boolean | undefined
   readonly onSubfolders?: (include: boolean) => void
+  readonly more?: readonly ProductMenuItem[]
 }) {
   const message = useAppMessage()
   return <ProductMenu label={message('assets.options')} icon={SlidersHorizontal} iconOnly align="end" items={[
@@ -39,6 +44,7 @@ export function AssetOptionsMenu(props: {
     ...(props.subfolders === undefined ? [] : ['separator' as const, {
       label: message('assets.subfolders.include'), checked: props.subfolders, onSelect: () => props.onSubfolders?.(!props.subfolders),
     }]),
+    ...(props.more?.length ? ['separator' as const, ...props.more] : []),
   ]} />
 }
 
@@ -59,9 +65,11 @@ export interface AssetPlace {
 }
 
 /**
- * The open place as words, "Outputs > portraits", opening the place menu:
- * "All" first, then every place with the open one checked, then Storage.
- * Choosing the open place again returns to its top folder.
+ * The open place as words, "Outputs > portraits". Each word but the last
+ * opens its folder: the place's word its top, a folder's word that folder.
+ * The arrow after them opens the place menu: "All" first, then every place
+ * with the open one checked, then Storage. Choosing the open place again
+ * returns to its top folder.
  */
 export function AssetPlaceMenu(props: {
   readonly places: readonly AssetPlace[]
@@ -70,17 +78,29 @@ export function AssetPlaceMenu(props: {
   /** The icon of "All"; a grid unless given. */
   readonly allIcon?: LucideIcon
   readonly selectedId: string
+  /** The open folder inside the place, '/' between its names; '' at the top. */
   readonly folder: string
   readonly onSelect: (id: string) => void
+  /** Opens a folder of the open place by its path; '' is the top. */
+  readonly onFolder: (path: string) => void
   readonly onStorage?: (() => void) | undefined
 }) {
   const message = useAppMessage()
   const current = () => props.places.find((place) => place.id === props.selectedId)
-  const folders = () => props.folder.split('/').filter(Boolean)
   const icon = (place: AssetPlace) => place.id === props.allId ? props.allIcon ?? LayoutGrid : place.remote === true ? Cloud : Folder
-  const label = () => [current()?.label ?? '', ...folders().slice(-1)].filter(Boolean).join(' > ')
-  return <div class="asset-place" data-tooltip-label={[current()?.label ?? '', ...folders()].join(' > ')}>
-    <ProductMenu label={message('assets.place.label')} triggerName={label()} fill="quiet" items={[
+  const words = () => {
+    const names = props.folder.split('/').filter(Boolean)
+    return [{ label: current()?.label ?? '', path: '' }, ...names.map((name, index) => ({ label: name, path: names.slice(0, index + 1).join('/') }))]
+  }
+  return <div class="asset-place" data-tooltip-label={words().map((word) => word.label).join(' > ')}>
+    <Show when={current()} keyed>{(place) => <Icon icon={icon(place)} />}</Show>
+    <For each={words()}>{(word, index) => <>
+      <Show when={index() > 0}><Icon icon={ChevronRight} /></Show>
+      <Show when={index() < words().length - 1} fallback={<span class="asset-place-name" data-open="">{word.label}</span>}>
+        <ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-word" onClick={() => props.onFolder(word.path)}>{word.label}</ProductButton>
+      </Show>
+    </>}</For>
+    <ProductMenu label={message('assets.place.label')} icon={ChevronDown} iconOnly fill="quiet" items={[
       ...props.places.map((place) => ({
         label: place.label,
         icon: icon(place),
@@ -89,14 +109,7 @@ export function AssetPlaceMenu(props: {
         onSelect: () => props.onSelect(place.id),
       })),
       ...(props.onStorage === undefined ? [] : ['separator' as const, { label: message('storagePanel.title'), icon: FolderOpen, onSelect: () => props.onStorage?.() }]),
-    ]} labelContent={<span class="asset-place-label">
-      <Show when={current()} keyed>{(place) => <Icon icon={icon(place)} />}</Show>
-      <span class="asset-place-name" data-open={folders().length === 0 ? '' : undefined}>{current()?.label}</span>
-      <For each={folders().slice(-1)}>{(name) => <>
-        <Icon icon={ChevronRight} />
-        <span class="asset-place-name" data-open="">{name}</span>
-      </>}</For>
-    </span>} />
+    ]} />
   </div>
 }
 

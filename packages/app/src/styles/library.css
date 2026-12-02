@@ -838,7 +838,7 @@
 .asset-picture[data-place='card'] { width: 100%; min-height: 0; aspect-ratio: 4 / 3; }
 .asset-picture[data-place='row'] { width: 46px; height: 28px; }
 /* A model is a row of text: its icon and no picture box, so the name gets the width. */
-.asset-picture[data-place='row'][data-family='model'] { width: auto; background: none; color: var(--dinkster-text-secondary); }
+.asset-picture[data-place='row'][data-family='model'] { background: none; color: var(--dinkster-text-secondary); }
 .asset-picture > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .asset-picture[data-place='card'] > .dinkster-icon { width: var(--dinkster-space-24); height: var(--dinkster-space-24); }
 .asset-picture[data-place='row'] > .dinkster-icon { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
@@ -900,12 +900,16 @@
 .assets-panel .collection-items.list .collection-entry { border-bottom: 0; padding: var(--dinkster-space-4); border-radius: var(--dinkster-radius-control); }
 
 .asset-control-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); margin-block: var(--dinkster-space-8); }
-.asset-place { display: flex; min-width: 0; flex: 0 1 auto; }
-.asset-place .dinkster-menu-trigger { min-width: 0; max-width: 100%; padding-inline: var(--dinkster-space-4); }
-.asset-place-label { display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-4); }
-.asset-place-label > .dinkster-icon { flex: none; color: var(--dinkster-text-muted); }
+/* The place: its icon, its words (each but the last opens its folder) and the arrow that opens the place menu. */
+.asset-place { display: flex; min-width: 0; flex: 0 1 auto; align-items: center; gap: var(--dinkster-space-4); padding-inline-start: var(--dinkster-space-4); }
+.asset-place > svg { flex: none; color: var(--dinkster-text-muted); }
 .asset-place-name { min-width: 0; overflow: hidden; color: var(--dinkster-text-secondary); text-overflow: ellipsis; white-space: nowrap; }
-.asset-place-name[data-open] { color: var(--dinkster-text-primary); }
+/* When the words do not fit, the words above the open folder give up their width first. */
+.asset-place-name[data-open] { flex: 0 1 auto; color: var(--dinkster-text-primary); }
+.asset-place-word.product-button[data-size='compact'] { display: block; flex: 0 6 auto; min-width: 2em; min-height: 0; padding: 0; border: 0; border-radius: var(--dinkster-radius-small); background: none; color: var(--dinkster-text-secondary); font: inherit; text-align: left; cursor: pointer; }
+.asset-place-word.product-button:hover { color: var(--dinkster-text-primary); }
+.asset-place-word:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
+.asset-place .dinkster-menu-trigger { flex: none; }
 .asset-place-item { display: flex; min-width: 0; flex: 1; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); }
 .asset-place-item > .dinkster-icon { color: var(--dinkster-accent-foreground); }
 .asset-control-row .asset-view-switch { margin-left: auto; }
@@ -940,5 +944,12 @@
   content-visibility: auto;
   contain-intrinsic-block-size: auto calc(var(--dinkster-type-body-line) + var(--dinkster-type-metadata-line) + var(--dinkster-space-4) * 2);
 }
+/* A model's versions start at the left edge of its name, with no rule between them, and their sizes line up with "2 versions". */
+.asset-models .dinkster-models .dinkster-row-details > .dinkster-list { margin-right: 0; background: none; }
+/* A row without menu items keeps no space for the menu button, so the text at its right ends at the row's edge. */
+.asset-models .dinkster-models .dinkster-row-action:empty { display: none; }
+.asset-models .dinkster-models .dinkster-row-details > .dinkster-list > .dinkster-row { padding: var(--dinkster-space-4) 0; }
+.asset-models .dinkster-models .dinkster-row-details > .dinkster-list > .dinkster-row::before { content: none; }
+.asset-models .dinkster-models .dinkster-row-details > .dinkster-list > .dinkster-row[data-quiet-fold] > .dinkster-row-heading > .dinkster-row-main > .dinkster-icon:first-child { display: none; }
 /* Opened lines start under the name: past the fold arrow, the icon and their gaps. */
 .asset-models .dinkster-models > .dinkster-list > .dinkster-row > .dinkster-row-details { padding-inline-start: calc(var(--dinkster-space-16) * 2 + var(--dinkster-space-8) * 2); }

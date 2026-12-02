@@ -47,7 +47,7 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
 } as unknown as DinksterConnection)
 
 /** The open place, as the place menu's button reads it: "Outputs", or "Outputs" then the open folder. */
-const place = (root: Element) => root.querySelector('.asset-place .asset-place-label')?.textContent
+const place = (root: Element) => root.querySelector('.asset-place') ? [...root.querySelectorAll('.asset-place .asset-place-name')].map((word) => word.textContent).join(' > ') : undefined
 /** Opens a menu by its button and presses the item with this label. */
 const choose = (trigger: Element | null, label: string) => {
   (trigger as HTMLButtonElement).click()
@@ -56,7 +56,7 @@ const choose = (trigger: Element | null, label: string) => {
   if (!item) throw new Error(`no menu item ${label}`)
   item.click()
 }
-const choosePlace = (root: Element, label: string) => choose(root.querySelector('.asset-place button'), label)
+const choosePlace = (root: Element, label: string) => choose(root.querySelector('.asset-place .dinkster-menu-trigger'), label)
 const chooseOption = (root: Element, label: string) => choose(root.querySelector('button[aria-label="Options"]'), label)
 const folderRows = (root: Element) => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="asset-folder"]')]
 const folderRow = (root: Element, name: string) => folderRows(root).find((row) => row.querySelector('.asset-folder-name')?.textContent === name)
@@ -303,10 +303,10 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('middle-0.bin'))
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
       await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('last.bin'))
-      root.querySelector<HTMLButtonElement>('.asset-place button')!.click()
+      root.querySelector<HTMLButtonElement>('.asset-place .dinkster-menu-trigger')!.click()
       const places = [...document.querySelectorAll('.dinkster-menu-item')].map((item) => item.getAttribute('aria-label') ?? item.textContent?.trim())
       expect(places).toEqual(['All', 'Inputs', 'Outputs'])
-      root.querySelector<HTMLButtonElement>('.asset-place button')!.click()
+      root.querySelector<HTMLButtonElement>('.asset-place .dinkster-menu-trigger')!.click()
       choosePlace(root, 'Outputs')
       await vi.waitFor(() => expect(root.textContent).toContain('direct.bin'))
       expect(requests.at(-1)?.pathname).toBe('/api/mounts/output/entries')
@@ -329,7 +329,7 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(folderRow(root, 'photos')).toBeDefined())
       folderRow(root, 'photos')!.click()
       await vi.waitFor(() => expect(requests.at(-1)?.searchParams.get('path')).toBe('photos'))
-      expect(place(root)).toBe('Outputsphotos')
+      expect(place(root)).toBe('Outputs > photos')
       choosePlace(root, 'Outputs')
       await vi.waitFor(() => expect(requests.at(-1)?.searchParams.get('path')).toBe(''))
       expect(place(root)).toBe('Outputs')
@@ -415,7 +415,7 @@ describe('Assets dock body', () => {
     } finally { dispose() }
   })
 
-  it('browses a single mount through its folder rows and returns to its top folder from the place menu', async () => {
+  it('browses a single mount through its folder rows and goes back up by its place words or the place menu', async () => {
     const requests: { mount: string | undefined; path?: string; recursive?: boolean; folders?: boolean }[] = []
     const connection = stubConnection({
       listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
@@ -437,8 +437,17 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(folderRow(root, 'middle')?.textContent).toBe('middle1'))
       folderRow(root, 'middle')!.click()
       await vi.waitFor(() => expect(folderRow(root, 'leaf')).toBeDefined())
-      expect(place(root)).toBe('Inputsmiddle')
-      expect(root.querySelector('.asset-place')?.getAttribute('data-tooltip-label')).toBe('Inputs > nested > middle')
+      expect(place(root)).toBe('Inputs > nested > middle')
+      const word = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="asset-place-word"]')].find((button) => button.textContent === label)
+      expect(word('middle')).toBeUndefined()
+      word('nested')!.click()
+      await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ mount: 'input', path: 'nested' }))
+      expect(place(root)).toBe('Inputs > nested')
+      word('Inputs')!.click()
+      await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ mount: 'input', path: '' }))
+      expect(place(root)).toBe('Inputs')
+      folderRow(root, 'nested')!.click()
+      await vi.waitFor(() => expect(place(root)).toBe('Inputs > nested'))
       choosePlace(root, 'Inputs')
       await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ mount: 'input', path: '' }))
       expect(place(root)).toBe('Inputs')
@@ -481,7 +490,7 @@ describe('Assets dock body', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('Loading assets'))
       expect(root.querySelector('[data-testid="collection-search"]')).not.toBeNull()
       expect(root.querySelector('button[aria-label="Options"]')).not.toBeNull()
-      expect(root.querySelector('.asset-place button')).not.toBeNull()
+      expect(root.querySelector('.asset-place .dinkster-menu-trigger')).not.toBeNull()
       setCurrent(second)
       await vi.waitFor(() => expect(root.textContent).not.toContain('Loading assets'))
       expect(place(root)).toBe('second')
@@ -538,7 +547,8 @@ describe('Models in the Assets panel', () => {
     }
     const listMountEntries = vi.fn(async (mount: string) => ({ entries: (files[mount] ?? []).map(([name, size]) => ({
       virtualPath: `mounts/${mount}/${name}`, name, size, digest: `blake3:${String(size).padStart(64, '0')}`, mediaType: 'application/octet-stream',
-      kind: mount === 'library-lora' ? 'model/lora' : mount === 'library-vae' ? 'model/vae' : 'model/checkpoint', modifiedAt: 1700000000,
+      kind: mount === 'library-lora' ? 'model/lora' : mount === 'library-vae' ? 'model/vae' : 'model/checkpoint',
+      modifiedAt: ({ 'grain.safetensors': 1700000900, 'base.safetensors': 1700000500 } as Record<string, number>)[name] ?? 1700000000,
     })) }))
     const connection = stubConnection({
       listMounts: async () => [
@@ -567,11 +577,20 @@ describe('Models in the Assets panel', () => {
       const loads = listMountEntries.mock.calls.length
       folderRow(root, 'LoRAs')!.click()
       await vi.waitFor(() => expect(names()).toEqual(['detail.safetensors', 'grain.safetensors']))
-      expect(place(root)).toBe('All modelsLoRAs')
+      expect(place(root)).toBe('All models > LoRAs')
       expect(folderRows(root)).toHaveLength(0)
       expect(listMountEntries.mock.calls.length).toBe(loads)
+      root.querySelector<HTMLButtonElement>('[data-testid="asset-place-word"]')!.click()
+      await vi.waitFor(() => expect(names()).toHaveLength(3))
+      expect(place(root)).toBe('All models')
+      folderRow(root, 'LoRAs')!.click()
+      await vi.waitFor(() => expect(names()).toHaveLength(2))
       choosePlace(root, 'All models')
       await vi.waitFor(() => expect(names()).toHaveLength(3))
+      chooseOption(root, 'Newest first')
+      await vi.waitFor(() => expect(names()).toEqual(['grain.safetensors', 'base.safetensors', 'detail.safetensors']))
+      chooseOption(root, 'Name')
+      await vi.waitFor(() => expect(names()).toEqual(['base.safetensors', 'detail.safetensors', 'grain.safetensors']))
       const search = root.querySelector<HTMLInputElement>('[data-testid="asset-models-search"]')!
       search.value = 'grain'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
       await vi.waitFor(() => expect(names()).toEqual(['grain.safetensors']))

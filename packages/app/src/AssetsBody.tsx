@@ -218,7 +218,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
           return <>
             <div class="asset-control-row">
               <AssetPlaceMenu places={sources().map((source) => ({ id: source.id, label: source.label }))} allId="all-mounts"
-                selectedId={selectedId()} folder={folder()} onStorage={props.onOpenStorage}
+                selectedId={selectedId()} folder={folder()} onFolder={navigate} onStorage={props.onOpenStorage}
                 onSelect={(id) => { if (id === selectedId()) navigate(''); else { setRecursive(true); select(id) } }} />
               <AssetViewSwitch mode={mode()} onMode={setMode} />
             </div>

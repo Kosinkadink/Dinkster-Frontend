@@ -8,14 +8,13 @@
 import { createMemo, createSignal, createUniqueId, Show, type JSX } from 'solid-js'
 import type { DinksterConnection } from '@dinkster/client'
 import { formatNumber } from '@dinkster/core'
-import { ProductLoading, ProductMenu, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton } from '@dinkster/ui'
+import { ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton } from '@dinkster/ui'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
-import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import { SearchInput } from '../SearchSurface.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
 import { ASSET_FAMILY_ICONS } from './asset-tiles.js'
-import { AssetFolderRows, AssetPlaceMenu } from './control-bar.js'
+import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, type AssetSort } from './control-bar.js'
 import { createModelInventory } from './model-inventory.js'
 import { assetAgeLabel } from './presentation.js'
 
@@ -32,6 +31,7 @@ export function AssetModels(props: {
   const [query, setQuery] = createSignal('')
   const [type, setType] = createSignal('')
   const [folder, setFolder] = createSignal('')
+  const [sort, setSort] = createSignal<AssetSort>('name')
   const models = createModelInventory({
     connection: () => props.connection,
     folder,
@@ -44,8 +44,15 @@ export function AssetModels(props: {
     return [...counts].map(([kind, count]) => ({ id: kind, label: typeLabel(kind), count: formatNumber(count) }))
       .sort((left, right) => left.label.localeCompare(right.label))
   })
-  const rows = createMemo(() => models.rows(type() === '' ? matching() : matching().filter((model) => model.kind === type()),
-    rowTypeLabel, { age: assetAgeLabel, fileText: true }))
+  // Matching models arrive by name; newest and path reorder them.
+  const sorted = createMemo(() => {
+    const shown = type() === '' ? matching() : matching().filter((model) => model.kind === type())
+    if (sort() === 'name') return shown
+    const keyed = shown.map((model) => ({ model, newest: models.newestAt(model), file: models.firstFile(model) }))
+    keyed.sort(sort() === 'newest' ? (left, right) => right.newest - left.newest : (left, right) => left.file.localeCompare(right.file))
+    return keyed.map((entry) => entry.model)
+  })
+  const rows = createMemo(() => models.rows(sorted(), rowTypeLabel, { age: assetAgeLabel, panel: true }))
   const places = () => [{ id: '', label: message('assets.models.all') },
     ...models.locations().map((location) => ({ id: location.id, label: location.id }))]
   const failure = () => models.loadFailed() ?? models.partialError()
@@ -58,13 +65,13 @@ export function AssetModels(props: {
           controls={resultsId} describedBy="" busy={models.loading()} variant="toolbar" testId="asset-models-search"
           onClear={() => setQuery('')} onInput={(event) => setQuery(event.currentTarget.value)} onKeyDown={() => {}} />
       </span>
-      <ProductMenu label={message('assets.options')} icon={SlidersHorizontal} iconOnly align="end" items={[
+      <AssetOptionsMenu sort={sort()} onSort={setSort} more={[
         { label: message('assets.models.refresh'), icon: RotateCw, disabled: models.loading(), onSelect: () => { void models.load() } },
       ]} />
     </div>
     <div class="asset-control-row">
       <AssetPlaceMenu places={places()} allId="" allIcon={ASSET_FAMILY_ICONS.model} selectedId={folder()}
-        folder={type() === '' ? '' : typeLabel(type())} onStorage={props.onOpenStorage}
+        folder={type() === '' ? '' : typeLabel(type())} onFolder={() => setType('')} onStorage={props.onOpenStorage}
         onSelect={(id) => { setType(''); setFolder(id) }} />
     </div>
     {props.kinds}

@@ -215,11 +215,12 @@ export function createModelInventory(options: ModelInventoryOptions) {
     localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || jobFor(model, variant)?.file || logicalModelVariantName(variant)
   /**
    * One list row per model. `age` names a version's file time when the row
-   * shows it; `fileText` shows a version's file as one line of text cut at
-   * its end, in place of the path that keeps its end.
+   * shows it; `panel` draws the Assets panel's details: the labels in
+   * lower case ("file", "model folder") and a version's file as one line of
+   * text cut at its end, in place of the path that keeps its end.
    */
   const rows = (models: readonly LogicalModel[], kindLabel: (kind: string) => string,
-    options: { readonly age?: (modifiedAt: number) => string; readonly fileText?: boolean } = {}): readonly ProductModel[] => models.map((model) => ({
+    options: { readonly age?: (modifiedAt: number) => string; readonly panel?: boolean } = {}): readonly ProductModel[] => models.map((model) => ({
     id: modelKey(model), name: model.displayName, kind: kindLabel(model.kind),
     versions: model.variants.map((variant) => {
       const job = jobFor(model, variant)
@@ -228,6 +229,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
       const file = versionFile(model, variant)
       const name = modelVersionName(model, variant, (candidate) => providersFor(candidate).map((location) => location.id).join(', '), file)
       const aliases = modelOtherNames(model.aliases, variant, model.displayName, file)
+      const fileLabel = message(options.panel ? 'assets.models.fileLabel' : 'library.models.file')
       return {
         id: versionKey(variant), name,
         ...(variant.size !== undefined ? { size: formatByteSize(variant.size) } : {}),
@@ -240,16 +242,20 @@ export function createModelInventory(options: ModelInventoryOptions) {
           ? message('library.models.downloadProgress', { percent: Math.round(job.received / job.size * 100), ...formatByteProgress(job.received, job.size) })
           : formatByteSize(job.received) } : {}),
         facts: [
-          ...(installed ? [{ label: message('library.models.file'), get value() { return options.fileText
+          ...(installed ? [{ label: fileLabel, get value() { return options.panel
             ? <span class="asset-model-file" data-tooltip-label={file} data-tooltip-visible-label>{file}</span>
             : <FolderPath value={file} /> } }]
-            : [{ label: message('library.models.file'), value: message('assets.logicalModel.notDownloaded') }]),
-          { label: message('library.models.folder'), value: providersFor(variant).map((location) => location.id).join(', ') },
+            : [{ label: fileLabel, value: message('assets.logicalModel.notDownloaded') }]),
+          { label: message(options.panel ? 'assets.models.folderLabel' : 'library.models.folder'), value: providersFor(variant).map((location) => location.id).join(', ') },
           ...(aliases.length ? [{ label: message('library.models.aliases'), get value() { return <For each={aliases}>{(alias) => <FolderPath value={alias} />}</For> } }] : []),
         ],
       }
     }),
   }))
+  /** The newest file time of a model's versions on this machine; 0 when none has one. */
+  const newestAt = (model: LogicalModel) => Math.max(0, ...model.variants.map((variant) => localItem(model, variant)?.modifiedAt ?? 0))
+  /** The first of a model's version files, by path inside its model folder. */
+  const firstFile = (model: LogicalModel) => model.variants.map((variant) => versionFile(model, variant)).sort()[0] ?? ''
   const resolve = (models: readonly LogicalModel[], modelId: string, versionId: string) => {
     const model = models.find((candidate) => modelKey(candidate) === modelId)
     const variant = model?.variants.find((candidate) => versionKey(candidate) === versionId)
@@ -258,7 +264,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
   return {
     settings, mounts, locations, inventory, loading, partialError, loadFailed, reading,
     load: () => load(options.connection()),
-    providersFor, localRef, jobFor, visible, rows, resolve,
+    providersFor, localRef, jobFor, visible, rows, resolve, newestAt, firstFile,
   }
 }
 
