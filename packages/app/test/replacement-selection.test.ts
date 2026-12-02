@@ -2300,6 +2300,8 @@ describe('replace a node or selection', () => {
     ['b', undefined, 'nested-mixed-net'],
     ['b', undefined, 'nested-mixed-boundary'],
     ['b', undefined, 'nested-mixed-boundary-net'],
+    ['b', undefined, 'nested-mixed-boundary-linked'],
+    ['b', undefined, 'nested-mixed-boundary-linked-net'],
     ['b', undefined, 'nested-saved'],
     ['b', undefined, 'nested-local'],
     ['b', undefined, 'nested-trigger'],
@@ -2318,6 +2320,7 @@ describe('replace a node or selection', () => {
     const localOutputs = delivery === 'nested-outputs'
     const closedNested = delivery === 'nested-local' || localTrigger || localOutputs
     const mixedBoundary = delivery?.startsWith('nested-mixed-boundary') === true
+    const linkedBoundary = delivery?.startsWith('nested-mixed-boundary-linked') === true
     const mixed = delivery === 'nested-mixed' || delivery === 'nested-mixed-net' || mixedBoundary
     const forwardedNested = delivery === 'enclosing' || delivery === 'nested-forwarded' || mixed || delivery === 'nested-saved'
     const dependent = delivery?.startsWith('dependent') === true || localTrigger || localOutputs || mixedBoundary
@@ -2340,7 +2343,7 @@ describe('replace a node or selection', () => {
               {
                 ...choice,
                 id: 'aux',
-                leader: mixedBoundary
+                leader: mixedBoundary && !linkedBoundary
                   ? '"a" if mode == "a" else "b"'
                   : localOutputs
                   ? '"a" if linked(mode.gain) or len(outs) > 0 else "b"'
@@ -2416,7 +2419,7 @@ describe('replace a node or selection', () => {
               source: { id: 'source', type: 'source', values: {} },
             },
             links:
-              !viaNet && !mixedBoundary && (delivery === 'direct' || forwardedNested || delivery === 'nested-local' || dependent)
+              linkedBoundary || !viaNet && !mixedBoundary && (delivery === 'direct' || forwardedNested || delivery === 'nested-local' || dependent)
                 ? {
                     caller: link('caller', 'source', 'value', 'instance', callerPort),
                     ...(delivery === 'dependent' || delivery === 'dependent-reactivating' || delivery === 'dependent-oscillating' || localTrigger || localOutputs
@@ -2519,7 +2522,7 @@ describe('replace a node or selection', () => {
     const plan = test.replace(['primary'], target)
     expect(shown(test.store.doc).choices?.publicMode).toBe(callerPick ?? survivor)
     if (dependent)
-      expect(shown(test.store.doc).choices?.publicAux).toBe(reactivating ? 'a' : survivor === 'b' && callerPick === undefined ? 'b' : 'a')
+      expect(shown(test.store.doc).choices?.publicAux).toBe(reactivating || linkedBoundary ? 'a' : survivor === 'b' && callerPick === undefined ? 'b' : 'a')
     if (reactivating) expect(shown(test.store.doc).choices?.publicAux2).toBe('b')
     const activeField = (callerPick ?? survivor) === 'b' ? 'publicMode.bias' : 'publicMode.gain'
     expect(shown(test.store.doc).items.some((item) => item.kind === 'input' && item.apiName === activeField)).toBe(true)
@@ -2528,7 +2531,7 @@ describe('replace a node or selection', () => {
     expect(plan.callerLosses).toHaveLength(
       lost
         ? mixedBoundary
-          ? viaNet ? 2 : 1
+          ? (viaNet ? 2 : 1) * (linkedBoundary ? 2 : 1)
           : dependent
           ? delivery === 'dependent-boundary'
             ? 1
@@ -2541,7 +2544,7 @@ describe('replace a node or selection', () => {
     expect(test.store.doc.graphs.parent!.links).toEqual(
       delivery === 'dependent-reactivating'
         ? { aux: test.document.graphs.parent!.links.aux }
-        : lost && (delivery === 'direct' || delivery === 'nested-local' || delivery === 'nested-forwarded' || dependent)
+        : lost && !linkedBoundary && (delivery === 'direct' || delivery === 'nested-local' || delivery === 'nested-forwarded' || dependent)
           ? {}
           : test.document.graphs.parent!.links,
     )
@@ -2579,6 +2582,11 @@ describe('replace a node or selection', () => {
       expect(deliveries('inherited').diagnostics).toEqual([])
       expect(occurrenceDynamicView(test.store.doc, resolve, ['inherited']).inputPorts.get('instance') ?? []).not.toContain('publicAux.gain')
       expect(occurrenceDynamicView(test.store.doc, resolve, ['overridden']).inputPorts.get('instance')).toContain('publicAux.gain')
+      if (linkedBoundary) {
+        expect(deliveries('inherited').links).toEqual([])
+        if (viaNet) expect(deliveries('inheritedAgain').links).toEqual([])
+        expect(kept.links.map((wire) => wire.to.endpoint)).toEqual([{ node: 'instance', port: 'publicMode.gain' }])
+      }
       expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
     } else if (mixed || delivery === 'nested-saved') {
       const removed = effectiveOccurrenceTopology(test.store.doc, resolve, { instancePath: [], node: asNodeId('inherited') })

@@ -709,11 +709,30 @@ export function replacementSlotMappings(
           values: view.values.get(node.id) ?? current.values,
           dynamic: view.dynamic.get(node.id) ?? current.dynamic ?? {},
         }
-        const inputPorts = view.inputPorts.get(node.id) ?? []
+        const storedInputPorts = view.inputPorts.get(node.id) ?? []
+        let inputPorts = storedInputPorts
         const connectivity = {
           ...buildGraphConnectivity(owner)(node.id),
           isInputConnected: (port: string) => inputPorts.includes(port),
           inputPorts: () => inputPorts,
+        }
+        // A vanished trigger cannot keep a dependent choice connected.
+        // Reconsider the original deliveries so reactivating leaders still
+        // restore ports, and refuse cycles instead of choosing one state.
+        const visitedInputs = new Set<string>()
+        for (let pass = 0; pass < DEFAULT_ELAB_BUDGET.maxItems; pass++) {
+          const key = JSON.stringify(inputPorts)
+          if (visitedInputs.has(key)) {
+            occurrenceCleanupStable = false
+            break
+          }
+          visitedInputs.add(key)
+          const live = new Set(elaborateInterface(item, effectiveNode, connectivity, { promoteGhosts: false }).items
+            .filter((pin) => pin.kind === 'input').map((pin) => pin.address.port))
+          const next = storedInputPorts.filter((port) => live.has(port))
+          if (JSON.stringify(next) === key) break
+          inputPorts = next
+          if (pass === DEFAULT_ELAB_BUDGET.maxItems - 1) occurrenceCleanupStable = false
         }
         return 'tap' in address
           ? resolveWidgetTap(item, effectiveNode, address.tap, connectivity).ok
@@ -819,20 +838,7 @@ export function replacementSlotMappings(
       const disconnected = createTransactionBuilder(document)
       const invalidBindings: { graphId: string; side: 'inputs' | 'outputs'; itemId: string; binding: NodeBoundaryBinding }[] = []
       const mixedBindings: { graphId: string; itemId: string; binding: NodeBoundaryBinding; owner: OccurrenceRef }[] = []
-      const disconnect = (graphId: string, scene: Scene, wire: SceneLink, owner: OccurrenceRef, link: EffectiveLinkIdentity) => {
-        const planned = planOccurrenceLinkCommand(disconnected.current, documentResolver(disconnected.current, resolve), {
-          command: 'occurrence.link.disconnect', owner, bodyGraph: graphId, link,
-        })
-        if (
-          planned === undefined ||
-          executeCommand(registry.get(planned.invocation.command)!, disconnected.current,
-            planned.invocation.params, disconnected, { kind: 'initial' }).some((item) => item.severity === 'error')
-        ) {
-          occurrenceCleanupStable = false
-          return
-        }
-        callerLosses.push({ graphId, scene, wire, incoming: true, disconnect: planned.invocation })
-      }
+      const pendingDisconnects: { graphId: string; scene: Scene; wire: SceneLink; owner: OccurrenceRef; link: EffectiveLinkIdentity }[] = []
       for (const caller of Object.values(document.graphs)) {
         for (const side of ['inputs', 'outputs'] as const) {
           for (const item of boundaryItems(caller.boundary, side)) {
@@ -952,7 +958,7 @@ export function replacementSlotMappings(
               const link = wire.netId === undefined
                 ? { kind: 'definition' as const, graphId: caller.id, linkId: caller.links[wire.id]!.id }
                 : { kind: 'definitionNetSink' as const, graphId: caller.id, netId: caller.nets[wire.netId]!.id, to: delivery.to as PortRef }
-              disconnect(caller.id, callerScene, wire, owner, link)
+              pendingDisconnects.push({ graphId: caller.id, scene: callerScene, wire, owner, link })
             }
           }
         }
@@ -979,7 +985,7 @@ export function replacementSlotMappings(
               occurrenceCleanupStable = false
               continue
             }
-            disconnect(graphId, callerScene, wire, owner, delivery.identity)
+            pendingDisconnects.push({ graphId, scene: callerScene, wire, owner, link: delivery.identity })
           }
         }
         for (const { graphId, side, itemId, binding } of unbinds.values()) {
@@ -996,6 +1002,32 @@ export function replacementSlotMappings(
               if (!callerLosses.some((item) => item.graphId === graphId && item.wire.id === wire.id))
                 callerLosses.push({ graphId, scene: callerScene, wire, incoming: side === 'inputs' })
           }
+        }
+      }
+      // Remove dependent deliveries before their triggers, keeping every
+      // intermediate occurrence topology valid.
+      while (pendingDisconnects.length > 0) {
+        const count = pendingDisconnects.length
+        for (let index = 0; index < pendingDisconnects.length;) {
+          const { graphId, scene, wire, owner, link } = pendingDisconnects[index]!
+          const planned = planOccurrenceLinkCommand(disconnected.current, documentResolver(disconnected.current, resolve), {
+            command: 'occurrence.link.disconnect', owner, bodyGraph: graphId, link,
+          })
+          if (planned === undefined) {
+            index++
+            continue
+          }
+          if (executeCommand(registry.get(planned.invocation.command)!, disconnected.current,
+            planned.invocation.params, disconnected, { kind: 'initial' }).some((item) => item.severity === 'error')) {
+            occurrenceCleanupStable = false
+            break
+          }
+          callerLosses.push({ graphId, scene, wire, incoming: true, disconnect: planned.invocation })
+          pendingDisconnects.splice(index, 1)
+        }
+        if (pendingDisconnects.length === count || !occurrenceCleanupStable) {
+          occurrenceCleanupStable = false
+          break
         }
       }
       if (cleanupKey() === before) {
