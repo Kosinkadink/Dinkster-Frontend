@@ -5,6 +5,7 @@ import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob, Mou
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
 import Check from 'lucide-solid/icons/check'
+import Eraser from 'lucide-solid/icons/eraser'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import Folder from 'lucide-solid/icons/folder'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
@@ -729,10 +730,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   props.setRequestClose((finish) => { assetUploadAbort?.abort(); finish() })
 
   const recordable = (): boolean => classifiedMediaKind === 'media/audio' && ed.spec?.allowUpload === true
-  const canCommit = (): boolean => assetSelection().length > 0 || hasInitialValue
+  /** With nothing picked, a stored value can still be cleared. */
+  const canClear = (): boolean => assetSelection().length === 0 && hasInitialValue
   const useLabel = (): string => {
     const count = assetSelection().length
-    if (count === 0 && hasInitialValue) return message('assets.picker.useNone')
     if (usesLogicalModelSource()) return message('assets.chooser.useModel', { type: typeWord(modelTypeLabel(assetBrowseKind() ?? 'model/other')) })
     return assetMulti && count > 1 ? message(`assets.chooser.useMany.${noun()}`, { count }) : message(`assets.chooser.use.${noun()}`)
   }
@@ -1017,9 +1018,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             event.currentTarget.value = ''
             uploadFiles(files)
           }} />
+        <Show when={!recording() && canClear()}>
+          <ProductButton icon={Eraser} variant="danger" type="button" data-testid="asset-clear" disabled={assetUploading()} onClick={commit}>
+            {message('assets.chooser.clear')}
+          </ProductButton>
+        </Show>
         <ProductButton icon={X} type="button" data-testid="asset-cancel" onClick={() => { if (recording()) { assetUploadAbort?.abort(); setRecording(false) } else abortAssetUploadAndClose() }}>{message('common.cancel')}</ProductButton>
-        <Show when={!recording() && canCommit()}>
-          <ProductButton icon={Check} variant="accent" type="button" data-testid="asset-apply" disabled={assetUploading() || !canCommit()} onClick={commit}>
+        <Show when={!recording() && assetSelection().length > 0}>
+          <ProductButton icon={Check} variant="accent" type="button" data-testid="asset-apply" disabled={assetUploading()} onClick={commit}>
             {useLabel()}
           </ProductButton>
         </Show>

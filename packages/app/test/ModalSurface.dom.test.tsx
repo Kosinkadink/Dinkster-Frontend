@@ -928,29 +928,30 @@ describe('ASSET widget modal integration', () => {
     },
   )
 
-  it.each([false, true])('shows Use none only when clearing a stored value, stored=%s', async (stored) => {
+  it.each([false, true])('offers Clear only for a stored value with nothing picked, stored=%s', async (stored) => {
     const initial = stored ? { digest: `blake3:${'c'.repeat(64)}`, name: 'previous.safetensors', size: 300,
       mediaType: 'application/x-safetensors', virtualPath: '' } : null
     const mounted = catalogAssetEditor('model/checkpoint', undefined, initial)
     const choices = await modelChoices(mounted.root, 2)
 
     expect(mounted.root.querySelector('[data-testid="asset-apply"]') !== null).toBe(stored)
+    expect(mounted.root.querySelector('[data-testid="asset-clear"]')).toBeNull()
     choices[0]!.click()
     await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-apply"]')?.textContent).toContain('Use checkpoint'))
     choices[0]!.click()
     await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toContain('Nothing selected'))
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
-    const apply = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')
+    expect(mounted.root.querySelector('[data-testid="asset-apply"]')).toBeNull()
+    const clear = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-clear"]')
     if (stored) {
-      expect(apply?.textContent?.trim()).toBe('Use none')
-      expect(apply?.disabled).toBe(false)
-      apply!.click()
+      expect(clear?.textContent?.trim()).toBe('Clear')
+      clear!.click()
       expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
         command: 'node.setValue',
         params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: null },
       })
     } else {
-      expect(apply).toBeNull()
+      expect(clear).toBeNull()
       expect(mounted.dispatchTo).not.toHaveBeenCalled()
       expect(mounted.root.textContent).toContain('Cancel')
     }
@@ -998,7 +999,7 @@ describe('ASSET widget modal integration', () => {
     expect(mounted.root.querySelector('[data-testid="asset-picked-model"]')?.textContent).toContain('a/shared.safetensors')
     canonical.click()
     await vi.waitFor(() => expect(canonical.getAttribute('aria-pressed')).toBe('false'))
-    expect(mounted.root.querySelector('[data-testid="asset-apply"]')?.textContent?.trim()).toBe('Use none')
+    expect(mounted.root.querySelector('[data-testid="asset-clear"]')?.textContent?.trim()).toBe('Clear')
     canonical.click()
     await vi.waitFor(() => expect(canonical.getAttribute('aria-pressed')).toBe('true'))
     expect(mounted.root.querySelector('[data-testid="asset-apply"]')?.textContent?.trim()).toBe('Use checkpoint')
