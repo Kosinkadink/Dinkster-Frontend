@@ -556,6 +556,8 @@ export interface PinLayout extends DynamicAnnotations {
   /** The body-facing socket of a port crossing a Repeat wall. */
   readonly innerX?: number
   readonly innerType?: TypeExpr
+  /** The known type of one round's value through the wall, from whichever side knows it. */
+  readonly wallType?: TypeExpr
   readonly repeatChoice?: {
     readonly value: string
     readonly choices: readonly { readonly value: string; readonly label: string }[]

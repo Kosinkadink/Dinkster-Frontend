@@ -444,6 +444,7 @@ function displayRef(
 /** The sentence that says what is wrong for each run check, by code. */
 const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'prompt.bad_dynamic_choice': 'problemBox.savedOptionStale',
+  'doc.region.outputRequired': 'problemBox.frameNothingLeaves',
   'elab.combo.removedOption': 'problemBox.optionRemoved',
   'elab.slot.removedVariant': 'problemBox.typeRemoved',
   'elab.choice.unsettled': 'problemBox.choicesNeverSettle',

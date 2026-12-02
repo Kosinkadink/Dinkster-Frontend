@@ -3669,7 +3669,8 @@ export class InteractionController {
         pin.collapsedSection === undefined && legal(pin),
       )
       g.bodyCandidate = own && hitOf(own)
-      if (g.bodyCandidate || node.layout.lines?.some((line) => line.fields.some((field) => field.portId === row.inputId))) return g.bodyCandidate
+      if (g.bodyCandidate || node.frame !== undefined ||
+          node.layout.lines?.some((line) => line.fields.some((field) => field.portId === row.inputId))) return g.bodyCandidate
     }
     // Widget taps are excluded from the ranking: a body drop away from a
     // field lands on real ports only.
@@ -3791,8 +3792,10 @@ export class InteractionController {
     scene: Scene,
     node: SceneNode,
     w: { x: number; y: number },
+    row?: WidgetRow,
   ): boolean {
-    if (node.frame !== undefined) return false
+    // A frame takes a wire only on its own fields, as a node's field does.
+    if (node.frame !== undefined) return row !== undefined
     if (node.layout.minimized) return true
     const localX = w.x - node.x
     const localY = w.y - node.y
@@ -4293,10 +4296,11 @@ export class InteractionController {
             ? hit
             : undefined
         const rawBodyNode = explicitPin ? undefined : this.nodeOfBodyHit(hit)
-        const bodyNode = rawBodyNode && this.bodyDropEligible(g, scene, rawBodyNode, w) ? rawBodyNode : undefined
+        const hitRow = rawBodyNode !== undefined && hit.kind === 'widget' && hit.row.kept === undefined ? hit.row : undefined
+        const bodyNode = rawBodyNode && this.bodyDropEligible(g, scene, rawBodyNode, w, hitRow) ? rawBodyNode : undefined
         const boundaryBody = explicitPin ? undefined : this.boundaryOfBodyHit(hit)
         const boundaryCandidate = boundaryBody ? this.boundaryBodyDropCandidate(g, scene, boundaryBody) : undefined
-        const fieldRow = bodyNode && hit.kind === 'widget' && hit.row.kept === undefined ? hit.row : undefined
+        const fieldRow = bodyNode === undefined ? undefined : hitRow
         const closedBox = explicitPin ? undefined : this.closedBoxDropCandidate(g, scene, hit)
         const nodeCandidate = explicitPin ?? closedBox ?? (bodyNode ? this.bodyDropCandidate(g, scene, bodyNode, fieldRow) : undefined)
         const candidate = nodeCandidate ?? boundaryCandidate
@@ -4987,14 +4991,15 @@ export class InteractionController {
     // node surface resolve to its cached ranked slot. Boundary pseudo-nodes
     // retain their specialized explicit-pin behavior.
     const rawBodyNode = rawHit.kind === 'pin' ? undefined : this.nodeOfBodyHit(rawHit)
-    const bodyNode = rawBodyNode && this.bodyDropEligible(g, scene, rawBodyNode, w) ? rawBodyNode : undefined
+    const hitRow = rawBodyNode !== undefined && rawHit.kind === 'widget' && rawHit.row.kept === undefined ? rawHit.row : undefined
+    const bodyNode = rawBodyNode && this.bodyDropEligible(g, scene, rawBodyNode, w, hitRow) ? rawBodyNode : undefined
     if (!bodyNode) {
       g.bodyCandidateNode = undefined
       g.bodyCandidateRow = undefined
       g.bodyCandidate = undefined
     }
     const boundaryBody = this.boundaryOfBodyHit(rawHit)
-    const fieldRow = bodyNode && rawHit.kind === 'widget' && rawHit.row.kept === undefined ? rawHit.row : undefined
+    const fieldRow = bodyNode === undefined ? undefined : hitRow
     const hit: Hit = boundaryBody
       ? (this.boundaryBodyDropCandidate(g, scene, boundaryBody) ?? rawHit)
       : this.closedBoxDropCandidate(g, scene, rawHit) ??

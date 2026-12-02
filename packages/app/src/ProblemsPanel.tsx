@@ -307,7 +307,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const context = where.length === 0 ? undefined : messageParts(...where.flatMap((part, index) => index === 0 ? [part] : [' / ', part]))
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
       // A node with no title and no readable definition is named only by its type id, which Problems never shows.
+      const definition = node === undefined ? undefined : subgraphDefIdOf(node.type)
       return { key: group.key, title: node?.title || schema?.displayName || unreadable?.displayName ||
+        (definition === undefined ? undefined : doc.graphs[definition]?.name) ||
         message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node'),
         ...(context === undefined ? {} : { context: tNames('problems.inGroup', { group: context }) }),
         ...(group.places === undefined ? {} : { detail: message('problems.places', { count: group.places }) }), lines: view }

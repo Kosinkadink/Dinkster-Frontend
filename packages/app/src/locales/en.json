@@ -1902,6 +1902,7 @@
   "problemBox.notInRun": "This node is not part of the run.",
   "problemBox.selectionCannotRun": "None of the selected nodes can run.",
   "problemBox.itemNumberOutsideFrame": "The item number is only available inside its own repeating frame.",
+  "problemBox.frameNothingLeaves": "Nothing leaves this repeating frame. Wire a value out of it.",
   "problemBox.frameOutputNoSource": "This output of the repeating frame has no source.",
   "problemBox.rowTypeNotSendable": "This row's type cannot be sent to the engine.",
   "problemBox.wireFromMissingOutput": "This wire comes from an output that does not exist.",

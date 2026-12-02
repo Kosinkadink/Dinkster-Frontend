@@ -1928,6 +1928,7 @@
   "problemBox.notInRun": "此节点不属于本次运行。",
   "problemBox.selectionCannotRun": "所选节点都无法运行。",
   "problemBox.itemNumberOutsideFrame": "项编号只能在其所属的重复框内使用。",
+  "problemBox.frameNothingLeaves": "没有值离开此重复框。请把一个值连到框外。",
   "problemBox.frameOutputNoSource": "重复框的此输出没有来源。",
   "problemBox.rowTypeNotSendable": "此行的类型无法发送给引擎。",
   "problemBox.wireFromMissingOutput": "此连线来自一个不存在的输出。",

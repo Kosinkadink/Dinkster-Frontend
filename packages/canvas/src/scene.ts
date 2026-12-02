@@ -1218,6 +1218,16 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(occurrenceControllers !== undefined ? { controllers: occurrenceControllers } : {}),
         }
     const schema = resolveNode(input.graphId, occurrenceNode, sourcePath)
+    // A subgraph whose own interface cannot be worked out is drawn as an
+    // error, so the reason is this node's problem.
+    for (const diagnostic of schema ? [] : resolveNode.failureOf(input.graphId, occurrenceNode, sourcePath)) {
+      const anchored = { ...diagnostic, origin: 'compile' as const, refs: [{ graphId: input.graphId, nodeId: node.id }] }
+      fieldDiagnostics.set(JSON.stringify(anchored), anchored)
+    }
+    // A subgraph drawn without its interface is still titled by its name.
+    const definitionId = subgraphDefIdOf(node.type)
+    const definitionName = definitionId === undefined ? undefined : input.document.graphs[definitionId]?.name
+    const missingTitle = node.title ?? definitionName ?? input.missingNodeTitles?.get(node.type)
     const elaborated = schema
       ? elaborateShown(schema, occurrenceNode, connectivityOf(node.id), node.id, problemPorts.get(node.id), view?.views,
           enclosingRuns && (node.mode ?? 'active') === 'active')
@@ -1253,8 +1263,8 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(wirelessByNode.has(node.id) ? { wirelessInputs: wirelessByNode.get(node.id)! } : {}),
           ...(elaborated !== undefined ? { elaborated } : {}),
         })
-      : missingLayout(
-          node.title !== undefined || !input.missingNodeTitles?.has(node.type) ? node : { ...node, title: input.missingNodeTitles.get(node.type)! },
+      : { ...missingLayout(
+          missingTitle === undefined ? node : { ...node, title: missingTitle },
           input.tokens,
           measure,
           missingConnections(def, node.id),
@@ -1262,7 +1272,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           view?.collapsed === true,
           input.schemasPending === true,
           input.document.environment?.nodes[node.type]?.inputLabels,
-        )
+        ), ...(node.title === undefined && definitionName !== undefined ? { titleRenamed: false } : {}) }
     // A promoted boundary input owns the value and editable menu of the
     // inner row it binds; edits on that row write to the owning instance.
     const optionsOwnerFor = (row: Extract<typeof baseLayout.rows[number], { kind: 'widget' }>) => {
@@ -2588,6 +2598,24 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       .filter((item) => item.wireHidden === true && !carriedInputs.has(item.id) && !scene.links.some((link) =>
         link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
       .map((item) => item.id as string))
+    const region = node.node.region
+    const wallSockets = (pin: PinLayout): Pick<PinLayout, 'innerX' | 'innerType' | 'wallType'> => {
+      const innerType = body.boundaryNodes.find((panel) => panel.side === (pin.direction === 'in' ? 'inputs' : 'outputs'))
+        ?.layout.pins.find((inner) => inner.portId === pin.portId)?.type ?? pin.type
+      // The wire through the wall shows the type either side knows, as the
+      // entered subgraph's wires do.
+      const crossing = pin.direction === 'in'
+        ? scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
+          link.to.node === node.id && link.to.port === pin.portId)?.fromType
+        : body.links.find((link) => link.to.kind === 'boundary' && link.to.item === pin.portId)?.fromType
+      const round = crossing?.kind === 'list' && pin.direction === 'in' && region?.kind === 'repeat' &&
+        region.elementPorts?.includes(pin.portId) === true ? crossing.element : crossing
+      return {
+        innerX: pin.direction === 'in' ? wallWidth : width - wallWidth,
+        innerType,
+        wallType: [round, innerType, pin.type].find((type) => type !== undefined && canonicalTypeIdOf(type) !== undefined) ?? innerType,
+      }
+    }
     const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
       frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra,
         padding: { x: edgePad, y: verticalPad, bottom: verticalPad + returnRoom } },
@@ -2596,11 +2624,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
           ...(wallWidth === 0 ? {} : {
             x: pin.direction === 'in' ? 0 : width,
-            ...(pin.direction === 'in' && pin.portId === countPort ? {} : {
-              innerX: pin.direction === 'in' ? wallWidth : width - wallWidth,
-              innerType: body.boundaryNodes.find((panel) => panel.side === (pin.direction === 'in' ? 'inputs' : 'outputs'))
-                ?.layout.pins.find((inner) => inner.portId === pin.portId)?.type ?? pin.type,
-            }),
+            ...(pin.direction === 'in' && pin.portId === countPort ? {} : wallSockets(pin)),
           }),
           y: pin.direction === 'in' && pin.portId === countPort ? headerHeight + (stripRow?.height ?? 0) / 2
             : (pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + verticalPad, pin.y)) + stripHeight + headerExtra,

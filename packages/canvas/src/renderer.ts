@@ -3303,6 +3303,15 @@ export class CanvasRenderer {
         const connected = this.connectedInputPins.has(`${node.id}\u0000${pin.portId}`)
         const target = this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, pin.direction, false)) ?? false
         if (count && !connected && !target && this.overlay.hoveredNode !== node.id) continue
+        // The wire through the wall runs under both of its pins.
+        if (pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2)) {
+          ctx.beginPath()
+          ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
+          ctx.lineWidth = canvasPaintTokens.link.stroke
+          ctx.moveTo(x, y)
+          ctx.lineTo(node.x + o.dx + pin.innerX, y)
+          ctx.stroke()
+        }
         if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale,
           pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction)
         else {
@@ -3318,14 +3327,6 @@ export class CanvasRenderer {
           const innerX = node.x + o.dx + pin.innerX
           paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
             pin.direction === 'in' ? 'out' : 'in')
-          if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) {
-            ctx.beginPath()
-            ctx.strokeStyle = pinColorOf(t, pin.innerType ?? pin.type)
-            ctx.lineWidth = canvasPaintTokens.link.stroke
-            ctx.moveTo(x, y)
-            ctx.lineTo(innerX, y)
-            ctx.stroke()
-          }
         }
         if (pin.repeatControl !== undefined && contentDetail) {
           this.drawRepeatControlIcon(ctx, pin.repeatControl,
@@ -5473,7 +5474,7 @@ export class CanvasRenderer {
         : hovered ? t.colors.buttonFillHover : t.colors.buttonFill
       ctx.fillRect(x, rowY, width, row.height)
       ctx.save()
-      ctx.strokeStyle = pinColorOf(t, pin.innerType ?? pin.type)
+      ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
       ctx.lineWidth = paint.glyphStroke
       ctx.lineCap = 'butt'
       const value = pin.repeatChoice!.value
