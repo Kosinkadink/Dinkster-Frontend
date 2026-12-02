@@ -461,7 +461,7 @@ export const WORKFLOW_SCHEMA = {
     boundaryOutput: {
       allOf: [
         { $ref: '#/$defs/boundaryItem' },
-        { required: ['kind'], properties: { kind: { const: 'output' }, ownRow: { const: true } } },
+        { required: ['kind'], properties: { kind: { const: 'output' } } },
         { not: { required: ['alsoBinds'] } },
         { not: { required: ['wireHidden'] } },
         { not: { required: ['limits'] } },
