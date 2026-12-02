@@ -25,6 +25,8 @@ import {
 } from '../../canvas/gallery/in-node-editors.js'
 import {
   CanvasAnglePicture,
+  CanvasCropOverlay,
+  CanvasTrimStrip,
   CanvasCurvePlot,
   CanvasEditorButtons,
   CanvasEditorChoice,
@@ -293,6 +295,27 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
         </>
       )
     }
+    case 'core.crop': {
+      const [box, setBox] = createSignal({ x: 0.12, y: 0.08, width: 0.64, height: 0.76 })
+      return <>
+        {picture(<><Still kind="image-a" /><Show when={state()['known'] !== false}>
+          <CanvasCropOverlay box={box()} label="Crop picture" onMove={setBox} onEnd={() => {}} />
+        </Show></>)}
+        <CanvasEditorNote>{state()['known'] === false ? 'Not known before a run' : '328 x 292 of 512 x 384'}</CanvasEditorNote>
+      </>
+    }
+    case 'core.trim': {
+      const [window, setWindow] = createSignal({ start: 0.5, end: 2.5 })
+      const frames = state()['frames'] === true
+      const format = (value: number) => frames ? `${Math.round(value * 24)} frames` : `${value.toFixed(2)} s`
+      return <>
+        {picture(<Still kind="image-a" />)}
+        <CanvasTrimStrip start={window().start} end={window().end} total={6} label="Trim picture" format={format}
+          onMove={(start, end) => setWindow({ start, end })} onEnd={() => {}} />
+        <CanvasEditorButtons buttons={[{ label: 'Play', icon: canvasEditorIcons.play }]} />
+        <CanvasEditorNote>{format(window().start)} to {format(window().end)} of {format(6)}</CanvasEditorNote>
+      </>
+    }
     case 'core.cameraAngle': {
       const wired = () => str(state(), 'wired')
       const known = () => state()['known'] !== false
@@ -482,6 +505,8 @@ export function InNodeEditorsGallery(props: { theme: 'dark' | 'light' }) {
     ['Curve', (example) => example.card >= 34 && example.card <= 36],
     ['Off the node', (example) => example.card >= 37 && example.card <= 39],
     ['Curve to steps', (example) => example.card === 40],
+    ['Crop', (example) => example.card === 41],
+    ['Trim video', (example) => example.card === 42],
   ]
   return (
     <For each={groups}>

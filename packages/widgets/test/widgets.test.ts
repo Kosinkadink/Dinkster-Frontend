@@ -536,26 +536,6 @@ describe('display/submission default agreement', () => {
   })
 })
 
-describe('VIDEO_EDIT', () => {
-  it('accepts empty, partial, sentinel, and imported values without dropping unknown fields', () => {
-    const kind = registry().kind('VIDEO_EDIT')!
-    const widget = spec('VIDEO_EDIT', { features: ['trim', 'crop'] })
-    for (const value of [
-      {},
-      { trim: {} },
-      { trim: { start_time: 1.25, duration: 0 } },
-      { crop: { x: 100, y: 40, width: 0, height: -1 } },
-      { imported: { future: true }, trim: { vendor_field: 'keep' } },
-    ]) {
-      expect(kind.valueSchema.validate(value), JSON.stringify(value)).toBe(true)
-      expect(kind.validate(value, widget), JSON.stringify(value)).toEqual([])
-    }
-    expect(kind.valueSchema.validate([])).toBe(false)
-    expect(kind.validate({ trim: { duration: Number.NaN } }, widget)[0]!.code).toBe('widget.VIDEO_EDIT.invalidTrim')
-    expect(kind.validate({ crop: { x: 1.5 } }, widget)[0]!.code).toBe('widget.VIDEO_EDIT.invalidCrop')
-  })
-})
-
 describe('compact views', () => {
   it('COMPOSITOR displays stored recipe state without offering an editor', () => {
     const view = registry().viewsFor('COMPOSITOR').find((item) => item.id === 'core.compositor')!

@@ -23,7 +23,7 @@ export const exposedInlineEditor = (kind: string | undefined): boolean =>
   kind === 'AUDIO_RECORD' || kind === 'WEBCAM' || kind === 'IMAGECOMPARE' || kind === 'BUTTON'
 
 export const exposedEditorField = (kind: string | undefined): boolean =>
-  kind === 'SECRET' || kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'VIDEO_EDIT' || kind === 'MOUNT' || exposedEditorSpace(kind) || exposedInlineEditor(kind)
+  kind === 'SECRET' || kind === 'PAINTER' || kind === 'BOUNDING_BOX' || kind === 'MOUNT' || exposedEditorSpace(kind) || exposedInlineEditor(kind)
 
 const exposedEditorSpace = (kind: string | undefined): boolean => kind === 'CURVE' || kind === 'CAMERA_ANGLE_VIEW' || kind === 'LOAD_3D' || kind === 'SAVE_TARGET'
 

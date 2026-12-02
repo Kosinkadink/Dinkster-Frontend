@@ -945,7 +945,6 @@ test.beforeEach(async ({ page, widgetDocument }) => {
         ] }),
         widget('empty', 'COMBO', '', { options: [] }),
         widget('asset', 'ASSET', null, { accept: ['image/png'] }),
-        widget('video_edit', 'VIDEO_EDIT', {}, { features: ['trim', 'crop'] }),
         { ...widget('strict_duration', 'BOOLEAN', false), type: { kind: 'concrete', name: 'BOOLEAN' } },
       ],
     }])
@@ -953,11 +952,6 @@ test.beforeEach(async ({ page, widgetDocument }) => {
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'widget-editors', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: {
         widgets: { id: 'widgets', type: 'WidgetEditorsTest', values: {
-          video_edit: {
-            imported: { future: ['keep', 7] },
-            trim: { start_time: 1.25, duration: 3.5, future_trim: true },
-            crop: { x: 100, y: 40, width: 1280, height: 720, future_crop: 'keep' },
-          },
           strict_duration: false,
         } },
         other: { id: 'other', type: 'WidgetEditorsTest', values: {} },

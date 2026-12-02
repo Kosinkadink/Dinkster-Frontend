@@ -791,6 +791,8 @@ export const IN_NODE_EDITORS: Readonly<Record<string, {
   },
   // Wipe divider, Image A frame, Image B frame.
   'core.imageCompare': { picture: 180, controlRows: 3 },
+  'core.crop': { picture: 180, controlRows: 2 },
+  'core.trim': { picture: 180, controlRows: 4 },
   // The camera position under the orbit and elevation pictures.
   'core.cameraAngle': { picture: 150, controlRows: 1 },
   // Interpolation; Position; Value; Delete point; and, for a curve that declares a histogram,

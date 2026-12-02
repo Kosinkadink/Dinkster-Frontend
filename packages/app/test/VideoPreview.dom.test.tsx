@@ -4,7 +4,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { DinksterValuesClient, type RenditionResult } from '@dinkster/client'
 import { VideoPreview } from '../src/VideoPreview.js'
 import { PreviewDownload } from '../src/PreviewDownload.js'
-import { VideoEditEditor } from '../src/VideoEditEditor.js'
 import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
 import { createPreviewLoader } from '../src/node-previews.js'
 import { videoInspectionFor, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
@@ -305,14 +304,6 @@ it('keeps failures scoped to the unusable video or frame and reports editor play
   expect(appView.querySelector('.dinkster-message')?.textContent).toBe('This video could not be played.')
   expect(appView.querySelector('.video-preview-controls')).toBeNull()
 
-  const editor = document.createElement('div')
-  document.body.append(editor)
-  disposers.push(render(() => <VideoEditEditor value={{}} spec={{ widgetType: 'VIDEO_EDIT', options: {} }}
-    previewUrl="blob:editor-video" facts={{ width: 1920, height: 1080, duration: 1, fps: 24 }}
-    onCommit={() => {}} onCancel={() => {}} />, editor))
-  editor.querySelector('video')!.dispatchEvent(new Event('error'))
-  expect([...editor.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent)).toEqual(['This video could not be played.'])
-  expect(editor.querySelector('.video-preview-controls')).toBeNull()
 })
 
 it('keeps stepping while a step button is held and does nothing before the first frame', async () => {

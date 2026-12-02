@@ -1833,6 +1833,20 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-angle-sight { stroke: var(--dinkster-accent-border); stroke-width: 1; stroke-opacity: 0.6; }
 .dinkster-canvas-angle-dot { fill: var(--dinkster-accent-border); }
 .dinkster-canvas-angle-dot[data-fixed='true'] { fill: var(--dinkster-surface-canvas); stroke: var(--dinkster-accent-border); stroke-width: 2; }
+
+.dinkster-media-picture { position: relative; max-width: 100%; max-height: 100%; margin: auto; }
+.dinkster-media-picture canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.dinkster-crop-overlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
+.dinkster-crop-shade { fill: var(--dinkster-surface-canvas); fill-opacity: 0.6; pointer-events: none; }
+.dinkster-crop-box { fill: transparent; stroke: var(--dinkster-accent-border); stroke-width: 2; vector-effect: non-scaling-stroke; cursor: move; }
+.dinkster-crop-handle { fill: var(--dinkster-accent-border); cursor: crosshair; }
+.dinkster-crop-overlay[data-disabled='true'] { pointer-events: none; }
+.dinkster-trim-strip { width: 100%; padding-block: var(--dinkster-space-1); }
+.dinkster-trim-strip svg { display: block; width: 100%; height: 16px; touch-action: none; user-select: none; }
+.dinkster-trim-track { fill: var(--dinkster-surface-inset); }
+.dinkster-trim-kept { fill: var(--dinkster-accent-border); fill-opacity: 0.4; }
+.dinkster-trim-handle { fill: var(--dinkster-accent-border); cursor: ew-resize; }
+.dinkster-trim-ruler { display: flex; justify-content: space-between; color: var(--dinkster-text-muted); font: var(--dinkster-type-metadata-size) / var(--dinkster-type-metadata-line) var(--dinkster-font-family); white-space: nowrap; }
 .dinkster-canvas-curve { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; -webkit-user-select: none; user-select: none; }
 .dinkster-canvas-curve[tabindex]:focus { outline: none; }
 :root:not([data-control-focus='pointer']) .dinkster-canvas-curve:focus-visible:not([data-pointer-focus='true']) .dinkster-canvas-curve-border { stroke: var(--dinkster-border-keyboard-focus); }
