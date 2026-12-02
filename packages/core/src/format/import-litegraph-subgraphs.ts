@@ -294,7 +294,7 @@ export function importLitegraphSubgraphs(
       if (!def?.schema) continue
       const values: Mutable = {}
       const controllers: Mutable = {}
-      const rawValues = node['widgets_values']
+      const rawValues = node['widgets_values_named'] ?? node['widgets_values']
       const proxies = proxySlots.get(node)
       const widgets = inputsOf(def.schema).filter((item) => item.widget !== undefined)
       const ids = proxies ?? widgets.map((item) => item.id)
@@ -317,6 +317,8 @@ export function importLitegraphSubgraphs(
       preparedControllers.set(node, controllers)
       node['properties'] = { ...node['properties'], 'dinkster.importedSubgraph': def.raw['id'], 'dinkster.rawWidgets': rawValues ?? [] }
       node['widgets_values'] = values
+      // The flat importer must decode boundary IDs, not the foreign widget names.
+      delete node['widgets_values_named']
       for (const side of ['inputs', 'outputs']) {
         // Instance sockets can omit widget-only boundaries; links index this sparse array.
         node[side] = (node[side] ?? def.raw[side]).map((slot: Mutable) => {
