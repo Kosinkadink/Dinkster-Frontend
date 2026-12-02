@@ -29,7 +29,7 @@ export interface NodeBadge {
   readonly pressed?: boolean
   /** The tab's color: its line, icon and words, and a tint of it as its fill. */
   readonly color: string
-  /** Fill and line in the theme's neutral gray; the icon and words keep `color`. */
+  /** A filled tab without a line: its fill is the theme's neutral gray, its icon and words keep `color`. */
   readonly neutralGround?: true
   /** Vector icon before the words. */
   readonly icon?: CanvasIconName
@@ -114,6 +114,7 @@ export const executionBlockedBadge = (message: string): NodeBadge => ({
   placement: 'below',
   interactive: false,
   color: canvasPaintTokens.badge.colors.warning,
+  neutralGround: true,
 })
 /** Runtime work created under a parent node during this execution. */
 export const executionExpandedBadge = (childCount: number): NodeBadge => ({
@@ -188,6 +189,7 @@ export const mediaDiagnosticBadge = (id: string, glyph: string): NodeBadge => ({
   placement: 'below',
   interactive: false,
   color: canvasPaintTokens.badge.colors.warning,
+  neutralGround: true,
 })
 /** Which pass of a repeating region the node's shown result came from. */
 export const regionIterationBadge = (label: string): NodeBadge => ({
@@ -199,7 +201,7 @@ export const regionIterationBadge = (label: string): NodeBadge => ({
   color: canvasPaintTokens.badge.colors.expanded,
 })
 /** Deprecated node type; popover shows the successor + apply-replacement. */
-export const DEPRECATED_BADGE: NodeBadge = { id: 'core.deprecated', glyph: 'Deprecated', icon: 'archive', color: canvasPaintTokens.badge.colors.warning }
+export const DEPRECATED_BADGE: NodeBadge = { id: 'core.deprecated', glyph: 'Deprecated', icon: 'archive', color: canvasPaintTokens.badge.colors.warning, neutralGround: true }
 
 export interface BadgeRect {
   readonly x: number

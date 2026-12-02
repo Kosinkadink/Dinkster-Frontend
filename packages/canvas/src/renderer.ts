@@ -4133,8 +4133,9 @@ export class CanvasRenderer {
 
   /**
    * A tab: a tint of its color as fill, a 1 px line and the icon and words in
-   * that color; a neutral-ground tab takes its fill and line from the neutral
-   * gray. The title mark is the same look over the title bar.
+   * that color; a neutral-ground tab is a neutral gray fill with no line, and
+   * hovering lightens that fill. The title mark is the same look over the
+   * title bar.
    */
   private drawBadgeTabs(ctx: CanvasRenderingContext2D, node: SceneNode, entries: readonly BadgePlacement[]): void {
     const t = this.tokens
@@ -4146,7 +4147,9 @@ export class CanvasRenderer {
       const hover = hovered?.nodeId === node.id && hovered.badgeId === badge.id
       const title = badge.placement === 'title'
       const color = this.badgeColor(badge)
-      const frame = badge.neutralGround ? t.colors.label : color
+      // Muted arrives through the node decoration contract, which carries no neutralGround.
+      const neutral = badge.neutralGround === true || badge.id === MUTED_BADGE.id
+      const frame = neutral ? t.colors.label : color
       const ground = title ? t.colors.nodeHeader : t.colors.canvasBackground
       const neutralWords = tintHex(t.colors.title, color, paint.textMix)
       const words = badge.pressed ? t.colors.pressedIcon : neutralWords
@@ -4156,9 +4159,11 @@ export class CanvasRenderer {
       ctx.roundRect(x + paint.stroke / 2, y + paint.stroke / 2, width - paint.stroke, height - paint.stroke, canvasPaintTokens.badge.radius)
       ctx.fillStyle = tintHex(ground, frame, hover ? paint.hoverFillMix : paint.fillMix)
       ctx.fill()
-      ctx.lineWidth = paint.stroke
-      ctx.strokeStyle = hover ? tintHex(t.colors.title, frame, paint.textMix) : tintHex(ground, frame, paint.lineMix)
-      ctx.stroke()
+      if (!neutral) {
+        ctx.lineWidth = paint.stroke
+        ctx.strokeStyle = hover ? neutralWords : tintHex(ground, color, paint.lineMix)
+        ctx.stroke()
+      }
       ctx.clip()
       ctx.fillStyle = words
       ctx.textBaseline = 'middle'
