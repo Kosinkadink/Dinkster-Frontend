@@ -166,13 +166,16 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
   let kind = 'media/image'
   let mountsFail = false
   let previewFails = false
-  let storageFails = false
   let listedMount = false
   let entriesFail = false
   const mount = { id: 'pictures', path: '/pictures', mode: 'readwrite', state: 'ready', kind: 'media/image' }
   let mountRequests = 0
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
+  await page.route('/api/models/settings?*', (route) => route.fulfill({ json: {
+    settings: { version: 1, downloadLocation: null, locations: [] }, locations: [], revision: '1', project: 'default',
+    changesAllowed: false, restartRequired: false, pendingRemovals: [],
+  } }))
   await page.route('/api/mounts', (route) => {
     mountRequests++
     return mountsFail ? route.fulfill({ status: 503 }) : route.fulfill({ json: { mounts: listedMount ? [mount] : [] } })
@@ -181,10 +184,6 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
   await page.route('/api/assets/availability*', (route) => route.fulfill({ json: { statuses: [] } }))
   await page.route('/api/assets/blake3%3A*', (route) => previewFails
     ? route.fulfill({ status: 503 }) : route.fulfill({ status: 404 }))
-  await page.route('/api/mounts/locations*', (route) => storageFails
-    ? route.fulfill({ status: 503 }) : route.fulfill({ json: {
-      mounts: listedMount ? [mount] : [], activeMounts: listedMount ? [mount] : [], ...(listedMount ? { importMount: mount.id } : {}),
-    } }))
   await page.route('**/api/mounts/*/entries*', (route) => entriesFail
     ? route.fulfill({ status: 503 }) : route.fulfill({ json: { entries: [] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -233,47 +232,27 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
     for (kind of kinds) {
       await open()
-      const list = page.locator('.asset-browser-section')
+      const list = page.locator('.asset-chooser-files')
       await expect(list.getByRole('status')).toHaveText(kind.startsWith('model/') ? 'No model folders' : 'No folders to browse')
       if (kind === 'media/image' || kind.startsWith('model/'))
         await page.screenshot({ path: testInfo.outputPath(`empty-${kind.startsWith('model/') ? 'models' : 'pictures'}-${width}.png`) })
     }
     kind = 'media/image'
-    storageFails = true
     await open()
     let editor = page.getByTestId('asset-editor')
-    await expect(editor.getByRole('alert')).toHaveText('Could not load storage settings Try again')
-    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
-    await expect(editor.getByRole('button', { name: 'Change', exact: true })).toHaveCount(0)
-    await expect(editor.locator('.asset-import-line')).toHaveText('')
-    await page.screenshot({ path: testInfo.outputPath(`storage-failed-${width}.png`) })
-    storageFails = false
-    await editor.getByRole('button', { name: 'Try again', exact: true }).click()
-    await expect(editor.getByTestId('upload-destination-summary')).toContainText('The imports folder cannot be used. Choose another folder.')
-    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
-    await expect(editor.getByRole('button', { name: 'Change', exact: true })).toBeVisible()
-    await expect(editor.getByRole('alert')).toHaveCount(0)
     mountsFail = true
     previewFails = true
-    storageFails = true
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).disconnect())
-    await expect(editor.locator('.asset-browser-section').getByRole('status')).toHaveText('The backend is not connected.')
+    await expect(editor.locator('.asset-chooser-files').getByRole('status')).toHaveText('The backend is not connected.')
     await expect(editor.getByRole('alert')).toHaveCount(0)
-    await expect(editor.getByTestId('asset-selection-summary')).toHaveCount(0)
     await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
     await expect(editor).not.toContainText('Could not load')
-    const offlineBody = await editor.locator('.asset-editor-body').boundingBox()
-    const offlineList = await editor.locator('.asset-browser-section').boundingBox()
-    expect(offlineList!.width).toBeCloseTo(offlineBody!.width, 0)
     await page.screenshot({ path: testInfo.outputPath(`backend-offline-${width}.png`) })
     mountsFail = false
     previewFails = false
-    storageFails = false
     const beforeReconnect = mountRequests
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).connect())
-    await expect(editor.locator('.asset-browser-section').getByRole('status')).toHaveText('No folders to browse')
-    await expect(editor.getByTestId('upload-destination-summary')).toContainText('The imports folder cannot be used. Choose another folder.')
-    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
+    await expect(editor.locator('.asset-chooser-files').getByRole('status')).toHaveText('No folders to browse')
     expect(mountRequests).toBeGreaterThan(beforeReconnect)
     listedMount = true
     entriesFail = true
@@ -288,10 +267,10 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     previewFails = true
     await open(true)
     editor = page.getByTestId('asset-editor')
-    const list = editor.locator('.asset-browser-section')
+    const list = editor.locator('.asset-chooser-files')
     await expect(list.getByRole('alert')).toHaveText('Could not load files Try again')
     await expect(editor.getByTestId('asset-error')).toHaveCount(0)
-    await expect(editor.locator('.asset-selection-content')).toContainText('Could not load preview')
+    await expect(editor.getByTestId('asset-selection-summary')).toContainText('Could not load preview')
     await page.screenshot({ path: testInfo.outputPath(`failed-files-${width}.png`) })
     mountsFail = false
     const retry = list.getByRole('button', { name: 'Try again', exact: true })

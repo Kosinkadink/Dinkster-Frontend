@@ -165,6 +165,8 @@ export interface ReplacementRule {
   readonly fromVersion?: string
   /** Human note surfaced in diagnostics/review ('renamed in v0.4'). */
   readonly note?: string
+  /** Import-only schema-wire rows in the source's original conditional order. */
+  readonly sourceBody?: readonly Json[]
   /**
    * Historical inputs: source inputs that no installed schema declares. On a
    * rule whose cases keep the node type they are retired input or
@@ -533,6 +535,7 @@ export const isReplacementRule = (v: unknown): v is ReplacementRule => {
     if (v[field] !== undefined && (typeof v[field] !== 'string' || v[field].length === 0)) return false
   }
   if (v.note !== undefined && typeof v.note !== 'string') return false
+  if (v.sourceBody !== undefined && (!Array.isArray(v.sourceBody) || !ownJson(v.sourceBody).ok)) return false
   if (v.migration !== undefined) {
     if (!isObj(v.migration) || !hasExactKeys(v.migration, ['historicalInputs'])) return false
     const historicalInputs = v.migration.historicalInputs

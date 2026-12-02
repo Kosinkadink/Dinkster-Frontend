@@ -340,41 +340,6 @@ export function ProductCancelButton(
   )
 }
 
-/** A secondary action drawn as underlined text beside the value it acts on. */
-export function ProductTextButton(
-  props: Omit<ButtonAttributes, 'children'> & {
-    label: string
-    labels?: readonly string[] | undefined
-    icon?: LucideIcon | undefined
-    intent?: ProductRole
-    pending?: boolean | undefined
-  },
-) {
-  useFieldFocus()
-  const [local, button] = splitProps(props, ['label', 'labels', 'icon', 'intent', 'pending', 'onClick'])
-  return (
-    <button
-      {...button}
-      type="button"
-      class="dinkster-text-button"
-      data-role={local.intent ?? 'neutral'}
-      aria-busy={local.pending ? 'true' : undefined}
-      aria-disabled={local.pending ? 'true' : button['aria-disabled']}
-      onClick={(event) => {
-        if (local.pending) { event.preventDefault(); return }
-        const handler = local.onClick
-        if (typeof handler === 'function') handler(event)
-        else if (handler) handler[0](handler[1], event)
-      }}
-    >
-      <Show when={local.pending}><span class="dinkster-spinner" aria-hidden="true" /></Show>
-      <span><ProductActionLabel labels={local.labels} icon={local.icon}>
-        {local.label}
-      </ProductActionLabel></span>
-    </button>
-  )
-}
-
 /** One choice of a few, shown side by side. */
 export function ProductSegmented(props: {
   label: string
@@ -405,7 +370,7 @@ export function ProductSegmented(props: {
     onCleanup(() => observer.disconnect())
   })
   const segments = () => (
-    <div ref={row} class="dinkster-segmented" role="radiogroup" aria-label={props.label}
+    <div ref={row} class="dinkster-segmented" data-icon-only={props.iconOnly === true ? '' : undefined} role="radiogroup" aria-label={props.label}
       aria-hidden={collapsed() || undefined} inert={collapsed()}>
       <For each={props.options}>
         {(option) => {

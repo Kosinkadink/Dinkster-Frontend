@@ -5,12 +5,14 @@ import Check from 'lucide-solid/icons/check'
 import {
   createPageLoad, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner,
   ProductField, ProductList, ProductListRow, ProductMiddleText, ProductNotice, ProductPageLoad, ProductPanel,
-  ProductProjectSection, ProductSwitch, ProductTable, ProductTextButton, ProductTextInput, ProductToast,
+  ProductProjectSection, ProductSwitch, ProductTable, ProductTextInput, ProductToast,
 } from '@dinkster/ui'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { SandboxRemediation, sandboxRemediationCommands } from '../SandboxRemediation.js'
+import Globe from 'lucide-solid/icons/globe'
+import Trash2 from 'lucide-solid/icons/trash-2'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -174,8 +176,8 @@ export function InstallationSandbox(props: {
                       fallback={message('installations.sandbox.unknown')}>
                       <Show when={!changing() && !packs.pending() && !packs.error()}
                         fallback={message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}>
-                        <ProductTextButton label={message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}
-                          ref={(button) => { addressButtons.set(pack.pack, button) }} onClick={() => setOpened(pack.pack)} />
+                        <ProductButton density="panel" icon={Globe}
+                          ref={(button) => { addressButtons.set(pack.pack, button) }} onClick={() => setOpened(pack.pack)}>{message('installations.sandbox.addresses', { count: pack.internetAddresses!.length })}</ProductButton>
                       </Show>
                     </Show> },
                   ]} />
@@ -255,8 +257,8 @@ function InternetAddresses(props: {
       {(rows) => <ProductList variant="plain" label={message('installations.sandbox.internet')}>
         <For each={rows}>{(row) => <ProductListRow title={<span class="dinkster-mono">{row.address}</span>}
           description={message(row.source === 'pack' ? 'installations.sandbox.asked' : 'installations.sandbox.added')}
-          action={<Show when={!changing() && !page.pending() && !page.error()}><ProductTextButton intent="remove" label={message('installations.sandbox.remove')}
-            onClick={() => { void change('DELETE', row.address) }} /></Show>} />}</For>
+          action={<Show when={!changing() && !page.pending() && !page.error()}><ProductButton density="panel" icon={Trash2} intent="remove"
+            onClick={() => { void change('DELETE', row.address) }}>{message('installations.sandbox.remove')}</ProductButton></Show>} />}</For>
       </ProductList>}
     </ProductPageLoad>
     <form class="dinkster-stack" onSubmit={(event) => {

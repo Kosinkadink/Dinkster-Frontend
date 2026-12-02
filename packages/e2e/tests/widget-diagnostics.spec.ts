@@ -77,7 +77,7 @@ async function openFixture(
           { kind: 'input', id: 'required', displayName: 'Required value', type: { kind: 'concrete', name: 'INT' }, optional: false },
           { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: true,
             widget: { widgetType: 'ASSET', options: { accept: ['image/png'] }, default: null } },
-          { kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'STRING' }, optional: true,
+          { kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' }, optional: true,
             widget: { widgetType: 'MOUNT', options: {}, default: null } },
         ],
       },

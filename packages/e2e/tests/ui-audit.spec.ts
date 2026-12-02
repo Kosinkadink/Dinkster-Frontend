@@ -187,7 +187,7 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
         body: [
           { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
             widget: { widgetType: 'ASSET', options: { accept: ['image/png'] }, default: null } },
-          { kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'STRING' }, optional: true,
+          { kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' }, optional: true,
             widget: { widgetType: 'MOUNT', options: {}, default: null } },
         ],
       }])
@@ -207,7 +207,7 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
       body: [
         { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
           widget: { widgetType: 'ASSET', options: { accept: ['image/png'] }, default: null } },
-        { kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'STRING' }, optional: true,
+        { kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' }, optional: true,
           widget: { widgetType: 'MOUNT', options: {}, default: null } },
       ],
     }]))
