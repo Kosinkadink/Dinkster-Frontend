@@ -2645,7 +2645,8 @@ function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]
   }
   const rules: ReplacementRule[] = []
   for (const [i, rule] of wire.entries()) {
-    if (isReplacementRule(rule)) rules.push(rule)
+    if (isReplacementRule(rule) && (rule.sourceBody === undefined ||
+      parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema !== undefined)) rules.push(rule)
     else diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements[${i}] is malformed`))
   }
   return rules.length > 0 ? rules : undefined
