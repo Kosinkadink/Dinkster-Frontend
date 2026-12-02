@@ -39,9 +39,13 @@ export function AssetQuickModels(props: {
       return found !== undefined && models.localRef(found.model, found.variant)?.digest === digest ? [{ modelId: row.id, versionId: version.id }] : []
     }))
   })
-  // A model with one version says only its size, not its precision.
-  const lines = createMemo((): readonly ProductModel[] => rows().map((row) => row.versions.length === 1
-    ? { ...row, versions: row.versions.map(({ precision: _precision, ...version }) => version) } : row))
+  // A model with one version says only its size, not its precision. A model
+  // with several says which version is in use and its size, only when one is.
+  const lines = createMemo((): readonly ProductModel[] => rows().map((row) => {
+    if (row.versions.length === 1) return { ...row, versions: row.versions.map(({ precision: _precision, ...version }) => version) }
+    const inUse = row.versions.find((version) => selected().some((item) => item.modelId === row.id && item.versionId === version.id))
+    return inUse === undefined ? row : { ...row, facts: [inUse.name, inUse.size].filter(Boolean).join(', ') }
+  }))
   const places = () => [{ id: '', label: message('assets.place.all') },
     ...models.locations().map((location) => ({ id: location.id, label: assetPlaceLabel(location.id, message) }))]
   const failure = () => models.loadFailed() ?? models.partialError()
