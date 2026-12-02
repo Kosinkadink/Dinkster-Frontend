@@ -29,6 +29,8 @@ export interface NodeBadge {
   readonly pressed?: boolean
   /** The tab's color: its line, icon and words, and a tint of it as its fill. */
   readonly color: string
+  /** Fill and line in the theme's neutral gray; the icon and words keep `color`. */
+  readonly neutralGround?: true
   /** Vector icon before the words. */
   readonly icon?: CanvasIconName
   /** A number a title mark paints after its icon. */
@@ -83,7 +85,7 @@ export const SUBGRAPH_BADGE: NodeBadge = { id: 'core.subgraph', glyph: 'Subgraph
 export const subgraphBadge = (occurrences: number): NodeBadge => occurrences >= 2
   ? { ...SUBGRAPH_BADGE, count: occurrences }
   : SUBGRAPH_BADGE
-export const ERROR_BADGE: NodeBadge = { id: 'core.error', glyph: 'Error', icon: 'circle-x', placement: 'below', color: canvasPaintTokens.badge.colors.executionError }
+export const ERROR_BADGE: NodeBadge = { id: 'core.error', glyph: 'Error', icon: 'circle-x', placement: 'below', color: canvasPaintTokens.badge.colors.executionError, neutralGround: true }
 /**
  * Runtime error tab on the node's bottom edge - the ONE visual for the job
  * error report (never a log level). Count > 1 surfaces multiple diagnostics
@@ -129,6 +131,7 @@ export const logWarningBadge = (count: number): NodeBadge => ({
   icon: 'triangle-alert',
   placement: 'below',
   color: canvasPaintTokens.badge.colors.warning,
+  neutralGround: true,
 })
 /** Bottom tab marking that the node produced runtime messages this run. */
 export const LOG_INFO_BADGE: NodeBadge = {
@@ -143,7 +146,7 @@ export const MUTED_BADGE: NodeBadge = {
   glyph: 'Muted',
   icon: 'volume-x',
   interactive: false,
-  color: defaultTokens.colors.mutedBadge,
+  color: defaultTokens.colors.label,
 }
 export const BYPASSED_BADGE: NodeBadge = {
   id: 'core.mode.bypassed',
@@ -159,6 +162,7 @@ export const PROBLEM_ERROR_BADGE: NodeBadge = {
   icon: 'circle-x',
   placement: 'below',
   color: canvasPaintTokens.badge.colors.documentError,
+  neutralGround: true,
 }
 /** A document error whose node cannot run here. */
 export const UNAVAILABLE_BADGE: NodeBadge = { ...PROBLEM_ERROR_BADGE, glyph: 'Unavailable', icon: 'unplug' }
@@ -168,6 +172,7 @@ export const PROBLEM_WARNING_BADGE: NodeBadge = {
   icon: 'triangle-alert',
   placement: 'below',
   color: canvasPaintTokens.badge.colors.warning,
+  neutralGround: true,
 }
 /** A problem tab that counts the separate causes behind it. */
 export const problemBadge = (base: NodeBadge, count: number): NodeBadge => ({
