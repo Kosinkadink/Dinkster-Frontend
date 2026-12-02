@@ -15,7 +15,7 @@ import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
-import { copyText, createPageLoad, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductSelect as SharedSelect, ProductSwitch, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { copyText, createPageLoad, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 
 export function ModelSettings(props: {

@@ -12,11 +12,14 @@ import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductFacts } from './account.js'
-import { ProductIcon, ProductTextButton } from './controls.js'
+import { ProductIcon, ProductButton } from './controls.js'
 import { ProductList, ProductListRow } from './layout.js'
 import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductProgress } from './messages.js'
 import { useProductStrings } from './strings.js'
+import Copy from 'lucide-solid/icons/copy'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import EyeOff from 'lucide-solid/icons/eye-off'
 
 export interface ProductModelVersion {
   readonly id: string
@@ -45,6 +48,8 @@ export interface ProductModel {
   readonly id: string
   readonly name: string
   readonly kind: string
+  /** The line under a model with several versions, in place of its type, such as the version in use and its size. */
+  readonly facts?: string
   readonly versions: readonly ProductModelVersion[]
 }
 
@@ -275,15 +280,22 @@ export function ProductModelList(props: ProductModelListProps) {
       activate()
     }
     const factsLine = () => props.factsLine === true && !propsRow.grouped
-    const summary = () =>
-      [
+    const summary = () => {
+      const facts = [
         propsRow.grouped || props.hideKind === true ? undefined : model().kind,
         version().precision !== title() ? version().precision : undefined,
         factsLine() && !progressing() && !downloadable() ? version().size : undefined,
-        progressing() ? undefined : (version().message ?? stateLabel()),
-      ]
-        .filter(Boolean)
-        .join(', ')
+      ].filter(Boolean)
+      // A state after other facts follows a comma: "2 GB, not downloaded".
+      const state = stateLabel()
+      const shown = progressing()
+        ? undefined
+        : (version().message ??
+          (facts.length > 0 && state
+            ? state.charAt(0).toLocaleLowerCase() + state.slice(1)
+            : state))
+      return [...facts, shown].filter(Boolean).join(', ')
+    }
     return (
       <ProductListRow
         ref={(button) => register(key(), button, () => act(props.onSelect))}
@@ -340,15 +352,15 @@ export function ProductModelList(props: ProductModelListProps) {
           !propsRow.grouped && !downloadable() ? (
             <RowMenu modelId={model().id} versionId={version().id} name={title()} />
           ) : downloadable() ? (
-            <div class="dinkster-model-download">
-              <ProductTextButton
-                icon={Download}
-                label={version().size ?? strings.modelDownload}
-                aria-label={`${strings.modelDownload}: ${title()}`}
-                intent="add"
-                onClick={() => act(props.onDownload)}
-              />
-            </div>
+            <ProductButton
+              density="panel"
+              icon={Download}
+              aria-label={`${strings.modelDownload}: ${title()}`}
+              intent="add"
+              onClick={() => act(props.onDownload)}
+            >
+              {version().size ?? strings.modelDownload}
+            </ProductButton>
           ) : undefined
         }
       >
@@ -371,23 +383,32 @@ export function ProductModelList(props: ProductModelListProps) {
             fallback={
               <div class="dinkster-model-actions">
                 <Show when={props.onShowFolder}>
-                  <ProductTextButton
-                    label={strings.modelShowFolder}
+                  <ProductButton
+                    density="panel"
+                    icon={ExternalLink}
                     onClick={() => act(props.onShowFolder)}
-                  />
+                  >
+                    {strings.modelShowFolder}
+                  </ProductButton>
                 </Show>
                 <Show when={props.onCopyName}>
-                  <ProductTextButton
-                    label={strings.modelCopyName}
+                  <ProductButton
+                    density="panel"
+                    icon={Copy}
                     onClick={() => act(props.onCopyName)}
-                  />
+                  >
+                    {strings.modelCopyName}
+                  </ProductButton>
                 </Show>
                 <Show when={props.onHide}>
                   <div class="dinkster-model-hide">
-                    <ProductTextButton
-                      label={strings.modelHide}
+                    <ProductButton
+                      density="panel"
+                      icon={EyeOff}
                       onClick={() => act(props.onHide)}
-                    />
+                    >
+                      {strings.modelHide}
+                    </ProductButton>
                   </div>
                 </Show>
               </div>
@@ -432,7 +453,7 @@ export function ProductModelList(props: ProductModelListProps) {
             </span>
           }
           description={[
-            props.hideKind === true ? '' : model().kind,
+            model().facts ?? (props.hideKind === true ? '' : model().kind),
             installed() < model().versions.length ? strings.modelInstalled
               .replace('{installed}', String(installed()))
               .replace('{total}', String(model().versions.length)) : '',

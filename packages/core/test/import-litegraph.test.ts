@@ -1228,7 +1228,7 @@ describe('versioned node widget upgrades', () => {
         { kind: 'row', rows: [
           { kind: 'input', id: 'filename_prefix', required: true, default: 'video/ComfyUI',
             type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'STRING', multiline: false } },
-          { kind: 'input', id: 'mount', required: false, type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'MOUNT' } },
+          { kind: 'input', id: 'mount', required: false, type: { kind: 'concrete', types: ['MOUNT'] }, widget: { type: 'MOUNT' } },
         ] },
         { kind: 'choice', id: 'format', options: [
           { key: 'auto', rows: [{ kind: 'use', id: 'codec' }] },
@@ -1284,7 +1284,7 @@ describe('versioned node widget upgrades', () => {
     const [video, row, choice] = schema.body
     for (const body of [
       [sdInput('extra', 'STRING', 'STRING'), ...schema.body],
-      [video!, { kind: 'row' as const, rows: [sdInput('filename_prefix', 'INT', 'INT'), { ...sdInput('mount', 'STRING', 'MOUNT'), optional: true }] }, choice!],
+      [video!, { kind: 'row' as const, rows: [sdInput('filename_prefix', 'INT', 'INT'), { ...sdInput('mount', 'MOUNT', 'MOUNT'), optional: true }] }, choice!],
     ]) {
       const drifted = { ...schema, body }
       const resolveDrifted = (type: string) => type === schema.type ? drifted : undefined
@@ -1645,7 +1645,7 @@ describe('positional widget mapping', () => {
     const schema: NodeSchema = { ...sdSchema('SaveImage', 'SaveImage', [], true), body: [
       { kind: 'row', rows: [
         sdInput('filename_prefix', 'STRING', 'STRING'),
-        { ...sdInput('mount', 'STRING', 'MOUNT'), optional: true, widget: { widgetType: 'MOUNT', options: {}, default: null } },
+        { ...sdInput('mount', 'MOUNT', 'MOUNT'), optional: true, widget: { widgetType: 'MOUNT', options: {}, default: null } },
       ] },
       sdInput('format', 'STRING', 'STRING'),
     ] }
