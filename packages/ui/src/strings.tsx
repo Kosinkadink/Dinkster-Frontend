@@ -115,6 +115,7 @@ export const defaultProductStrings = {
   modelShowFolder: 'Show folder',
   modelCopyName: 'Copy name',
   modelHide: 'Hide in this project',
+  modelActions: 'Actions',
   modelVersions: '{count} versions',
   modelInstalled: '{installed} of {total} installed',
 }

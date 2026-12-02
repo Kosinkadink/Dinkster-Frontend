@@ -55,7 +55,7 @@ import { AppView } from './AppView.js'
 import { GlslEditor } from './GlslEditor.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductButton } from './ProductControls.js'
-import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfirmationDialog, ProductErrorBanner, ProductIcon, ProductIconButton, ProductMenu, ProductProjectMenu, ProductSegmented, ProductTextButton, type ProductAttention, type ProductMenuItem, type ProductProject, ProductWindowAction, ProductWindowToolbar, ProductBrandMark, useFieldFocus } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfirmationDialog, ProductErrorBanner, ProductIcon, ProductIconButton, ProductMenu, ProductProjectMenu, ProductSegmented, type ProductAttention, type ProductMenuItem, type ProductProject, ProductWindowAction, ProductWindowToolbar, ProductBrandMark, useFieldFocus } from '@dinkster/ui'
 import PanelTop from 'lucide-solid/icons/panel-top'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { ShellNavigation } from './Shell.js'
@@ -142,7 +142,7 @@ import { WorkflowQueueControl } from './WorkflowQueueControl.js'
 import { EngineRunControl } from './EngineRunControl.js'
 import { ChosenRun, RunDetails, RunActivityControl, RunRow, tookText, type ChosenRunFact, RunSection, placeInLine, runAge, runIsPending, useNow } from './RunControls.js'
 import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
-import { executedFiles, executedImageInventory, executedImageLabel, type ExecutedImage } from './executed-image-inventory.js'
+import { executedFiles, executedImageInventory, executedImageLabel, executedMediaItems, isPlayableMedia, type ExecutedImage } from './executed-image-inventory.js'
 import { ExecutionSquare, RunSquare, fileIcon, runStatusIcon } from './RunThumbnail.js'
 import {
   beginTabDragModel,
@@ -180,6 +180,7 @@ import {
   type SplitDropTarget,
   type SplitRect,
 } from './editor-split-rects.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 /**
  * Apply a reordering of one group's tabs to the global tab list: the
@@ -1534,7 +1535,7 @@ export function App(props: {
     }
     return <Show when={(!homeRecovery || homeRecovery.state() === 'ready') && (disconnected() || error())} fallback={props.children}>
       <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
-        <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
+        <SharedProductButton density="panel" icon={RotateCcw} disabled={retrying()} onClick={() => void retry()}>{message('common.tryAgain')}</SharedProductButton>
       } />
     </Show>
   }
@@ -2387,7 +2388,7 @@ export function App(props: {
       <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
         <div class="template-empty-canvas" data-testid="template-empty-canvas">
           <span>{message('templatesEntry.addNode')}</span>
-          <span>{message('templatesEntry.or')}{' '}<ProductTextButton icon={LayoutTemplate} label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
+          <span>{message('templatesEntry.or')}{' '}<SharedProductButton density="panel" icon={LayoutTemplate} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))}>{message('templateGallery.open')}</SharedProductButton></span>
         </div>
       </Show>
     </div>
@@ -2826,6 +2827,9 @@ export function App(props: {
     const invalidateSnapshot = (event: Event): void => {
       const scroller = event.target
       if (event.type === 'scroll' && scroller instanceof Element && bodyElement.contains(scroller)) {
+        // A dock tab strip scrolling its own tabs moves no drop box; the strip
+        // measures its insertion slots itself and keeps them in step.
+        if (scroller.matches('.dock-zone .product-tablist')) return
         const panelBody = scroller.closest('.dock-zone .product-tabpanel')
         // Scrolling panel content cannot move its enclosing drop box. Anything
         // containing the source or measured geometry still invalidates it.
@@ -3770,7 +3774,7 @@ export function App(props: {
       <Show when={homeRecovery?.state() === 'failed' && !homeRecovery.bannerDismissed()}>
         <div class="dinkster-root">
           <ProductErrorBanner onDismiss={() => homeRecovery?.dismissBanner()}
-            action={<ProductTextButton label={message('common.tryAgain')} pending={homeRecovery?.retrying()} onClick={() => { void homeRecovery?.retry() }} />}>
+            action={<SharedProductButton density="panel" icon={homeRecovery?.retrying() ? undefined : RotateCcw} pending={homeRecovery?.retrying() === true} onClick={() => { void homeRecovery?.retry() }}>{message('common.tryAgain')}</SharedProductButton>}>
             {message('shell.status.notAnsweringSentence')}
           </ProductErrorBanner>
         </div>
@@ -4039,9 +4043,9 @@ function outputIterationGroup(runtimeId: string, workflowLabel: string): { reado
 }
 
 /**
- * Opens a saved file in a new browser tab, where the browser plays audio and
- * video and shows text. The engine serves assets as plain bytes, so the file
- * is read and handed to the tab typed by its recorded media type.
+ * Opens a saved file the viewer does not show, such as text, in a new browser
+ * tab. The engine serves assets as plain bytes, so the file is read and
+ * handed to the tab typed by its recorded media type.
  */
 async function openSavedFile(url: string, mediaType: string): Promise<void> {
   // Opened before the read, while the click still allows a new tab.
@@ -4131,8 +4135,9 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       state: 'empty', title: message('runs.outputs.empty'),
     }
   }
-  // Each saved file that is not a picture opens in a new browser tab.
+  // A saved video or sound opens in the viewer after the pictures; any other saved file opens in a new browser tab.
   const files = createMemo(() => executedFiles(props.execution))
+  const viewerItems = createMemo(() => [...images(), ...executedMediaItems(props.execution, (ref, digest) => props.app.assetUrlForExecution(ref, digest))])
   return (
     <>
       <div class="outputs runs-output-thumbnails" data-chosen="true" aria-label={`${images().length} execution images`}>
@@ -4173,6 +4178,8 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
             aria-label={message('runs.chosen.openFile', { name: file.name || file.virtualPath })} data-tooltip-label={file.name || file.virtualPath}
             onClick={(event) => {
               event.stopPropagation()
+              const index = viewerItems().findIndex((item) => item.kind === 'artifact' && item.digest === file.digest && isPlayableMedia(item.mediaType))
+              if (index >= 0) { setViewerGrid(false); setViewerIndex(index); return }
               void openSavedFile(props.app.assetUrlForExecution(props.execution.ref, file.digest), file.mediaType)
             }}>
             <ProductIcon icon={fileIcon(file.mediaType)} />
@@ -4182,7 +4189,13 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       </div>
       {props.chosen}
       <Show when={viewerIndex() !== undefined}>
-        <ExecutedImageViewer images={images()} initialIndex={viewerIndex()!} initialMode={viewerGrid() ? 'grid' : 'single'} provenance={provenance()} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl} onRequestClose={() => setViewerIndex(undefined)} />
+        <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} initialMode={viewerGrid() ? 'grid' : 'single'} provenance={provenance()} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
+          videoFacts={async (digest) => {
+            const backend = props.app.backendFor(props.execution.ref.connection)
+            await backend?.fileFacts.ensure(digest)
+            return backend?.fileFacts.read(digest)
+          }}
+          onRequestClose={() => setViewerIndex(undefined)} />
       </Show>
     </>
   )

@@ -1043,6 +1043,8 @@ export interface MountDescriptor {
   readonly kind?: string
   /** Server-reported catalog size when the mount index provides it. */
   readonly entryCount?: number
+  /** The kinds of the files a ready mount holds, such as media/image. */
+  readonly kinds?: readonly string[]
   readonly folderSize?:
     | { readonly status: 'available'; readonly bytes: number; readonly folder: string; readonly hardlinks?: Readonly<Record<string, number>> }
     | { readonly status: 'unavailable' }
@@ -1223,7 +1225,7 @@ export interface MountEntry {
 
 export interface MountEntryPage {
   readonly entries: readonly MountEntry[]
-  /** Immediate subfolder names, present only on a non-recursive first page. */
+  /** Folder paths, present only on a first page: see listMountEntries. */
   readonly folders?: readonly string[]
   readonly folderCounts?: Readonly<Record<string, number>>
   readonly cursor?: string
@@ -4236,7 +4238,8 @@ export class DinksterConnection {
         (row['saveError'] === undefined || typeof row['saveError'] === 'string') &&
         (row['kind'] === undefined || typeof row['kind'] === 'string') &&
         (row['source'] === undefined || typeof row['source'] === 'string') &&
-        (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) && validSize && validProgress
+        (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) &&
+        (row['kinds'] === undefined || (Array.isArray(row['kinds']) && row['kinds'].every((kind) => typeof kind === 'string'))) && validSize && validProgress
     })
     if (payload.importMount !== undefined && (typeof payload.importMount !== 'string' || payload.importMount === '')) throw new Error('GET /api/mounts: malformed import mount')
     if (payload.revision !== undefined && typeof payload.revision !== 'string') throw new Error('GET /api/mounts: malformed revision')
@@ -4401,7 +4404,12 @@ export class DinksterConnection {
     if (!res.ok) throw await requestFailure(res)
   }
 
-  async listMountEntries(mountId: string | undefined, req: { readonly mountIds?: readonly string[]; readonly q?: string; readonly path?: string; readonly recursive?: boolean; readonly sort?: 'path' | 'name' | 'newest'; readonly cursor?: string; readonly limit?: number; readonly kind?: string; readonly signal?: AbortSignal } = {}): Promise<MountEntryPage> {
+  /**
+   * `kind` is exact, or `namespace/*` for every kind under it. `folders` asks
+   * a first page for folder rows even when it is recursive: a single mount's
+   * immediate folders, or with `q` the folders whose own name matches.
+   */
+  async listMountEntries(mountId: string | undefined, req: { readonly mountIds?: readonly string[]; readonly q?: string; readonly path?: string; readonly recursive?: boolean; readonly sort?: 'path' | 'name' | 'newest'; readonly cursor?: string; readonly limit?: number; readonly kind?: string; readonly folders?: boolean; readonly signal?: AbortSignal } = {}): Promise<MountEntryPage> {
     if (req.mountIds?.length === 0) return { entries: [], total: 0 }
     const params = new URLSearchParams({ project: this.project ?? 'default' })
     for (const id of req.mountIds ?? []) params.append('mount', id)
@@ -4412,6 +4420,7 @@ export class DinksterConnection {
     if (req.cursor) params.set('cursor', req.cursor)
     if (req.limit !== undefined) params.set('limit', String(req.limit))
     if (req.kind) params.set('kind', req.kind)
+    if (req.folders === true) params.set('folders', 'true')
     const route = mountId === undefined ? '/api/mounts/entries' : `/api/mounts/${encodeURIComponent(mountId)}/entries`
     const res = await this.fetchFn(`${this.baseUrl}${route}?${params}`, req.signal !== undefined ? { signal: req.signal } : undefined)
     if (!res.ok) throw await requestFailure(res)
