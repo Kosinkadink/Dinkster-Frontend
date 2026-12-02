@@ -896,7 +896,7 @@
   "agentPermissions.copy": "复制委托令牌",
   "agentPermissions.created": "委托已创建。请立即复制；之后将不再显示。",
   "agentPermissions.defaultName": "我的代理",
-  "agentPermissions.description": "这些限制仅适用于您的代理，绝不影响您自己的编辑。代理只能执行您在此处允许的操作，且绝不会超出您自己的权限。",
+  "agentPermissions.description": "代理只能执行您在此处允许的操作，且绝不会超出您自己的权限。",
   "agentPermissions.expires": "{scope} - \u60a8\u767b\u5f55\u65f6\u5904\u4e8e\u6d3b\u52a8\u72b6\u6001 - \u5230\u671f\u65f6\u95f4 {time}",
   "agentPermissions.lifetime": "\u60a8\u767b\u5f55\u65f6\u5904\u4e8e\u6d3b\u52a8\u72b6\u6001\u3002\u8fd4\u56de\u65f6\u53ef\u7ee7\u7eed\u4f7f\u7528\u540c\u4e00\u4ee4\u724c\u3002",
   "agentPermissions.mint": "\u521b\u5efa\u59d4\u6258",
