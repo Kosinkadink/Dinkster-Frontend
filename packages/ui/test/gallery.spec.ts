@@ -605,7 +605,7 @@ for (const width of [1280, 390]) {
         await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
       }
       if (section === 'lists') {
-        const heading = page.getByRole('list', { name: 'Storage model folders', exact: true }).locator('.dinkster-row-heading')
+        const heading = page.getByRole('list', { name: 'Places', exact: true }).locator('.dinkster-row-heading').first()
         const name = await heading.locator('strong').boundingBox()
         const actions = await heading.getByRole('button', { name: 'Folder actions' }).boundingBox()
         expect(name!.x + name!.width).toBeLessThan(actions!.x)
