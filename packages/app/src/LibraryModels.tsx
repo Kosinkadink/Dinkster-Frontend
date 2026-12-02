@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, Show } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob } from '@dinkster/client'
 import type { ReadonlySignal } from '@dinkster/core'
-import { ProductErrorBanner, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, ProductToast, type ProductToastNotification } from '@dinkster/ui'
+import { copyText, ProductErrorBanner, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { Folder, RotateCw } from 'lucide-solid'
 import { SearchInput } from './SearchSurface.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -97,7 +97,7 @@ export function LibraryModels(props: {
     if (!selected) return
     const owner = generation
     try {
-      await navigator.clipboard.writeText(localRef(selected.model, selected.variant)?.name ?? selected.model.displayName)
+      await copyText(localRef(selected.model, selected.variant)?.name ?? selected.model.displayName)
     } catch (cause) {
       if (owner === generation) setError(cause instanceof Error ? cause.message : String(cause))
     }

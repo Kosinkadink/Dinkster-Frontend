@@ -18,6 +18,19 @@
   transform-origin: 0 0;
 }
 
+/* The player, under the heading row the overlay also spans. */
+.node-media-body {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.node-output-heading + .node-media-body { top: var(--node-output-caption-height); }
+
 .node-media-overlay video {
   width: 100%;
   height: 100%;
@@ -149,7 +162,8 @@
 .node-output-heading-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .node-output-count { flex: none; padding-inline: 2px; color: var(--dinkster-text-secondary); font-variant-numeric: tabular-nums; }
 .node-output-heading-detail { flex: none; margin-inline: 4px; }
-.node-output-pager[data-heading] .node-output-heading :is(button.product-button, a.dinkster-button) {
+.node-media-overlay .node-output-heading-detail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button) {
   flex: none;
   width: calc(var(--node-output-caption-height) - 4px);
   min-width: 0;
@@ -161,13 +175,13 @@
   color: var(--dinkster-text-primary);
   background: var(--dinkster-action-neutral-bg);
 }
-.node-output-pager[data-heading] .node-output-heading :is(button.product-button, a.dinkster-button):hover { background: var(--dinkster-action-neutral-hover); }
-.node-output-pager[data-heading] .node-output-heading :is(button.product-button, a.dinkster-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
-.node-output-pager[data-heading] .node-output-heading :is(button, a) > .dinkster-icon { width: 12px; height: 12px; }
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button):hover { background: var(--dinkster-action-neutral-hover); }
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button, a) > .dinkster-icon { width: 12px; height: 12px; }
 /* Without room left of the count, the buttons take the size's place at the right. */
 .node-output-heading[data-actions-after] > :is(.node-output-heading-download, .node-output-open) { order: 1; }
 /* At rest Download and Open image are not drawn and take no room, but keep keyboard focus. */
-.node-output-pager[data-heading] .node-output-heading[data-actions-at-rest] > :is(.node-output-heading-download, .node-output-open) {
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-actions-at-rest] > :is(.node-output-heading-download, .node-output-open) {
   position: absolute;
   width: 1px;
   height: 1px;

@@ -15,7 +15,7 @@ import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
-import { createPageLoad, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductSelect as SharedSelect, ProductSwitch, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { copyText, createPageLoad, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductSelect as SharedSelect, ProductSwitch, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 
 export function ModelSettings(props: {
@@ -182,7 +182,7 @@ export function ModelSettings(props: {
   }
   const copy = async (value: string) => {
     const owner = generation
-    try { await navigator.clipboard.writeText(value) }
+    try { await copyText(value) }
     catch (cause) { if (owner === generation) setError(failureMessage(cause)) }
   }
   const disabled = () => busy() || state()?.changesAllowed !== true

@@ -169,12 +169,13 @@ describe('NodeMediaOverlay', () => {
         rect={{ x: 10, y: 20, width: 300, height: 180 }}
         scale={1}
         canvas={canvas}
+        heading={{}}
         onActiveChange={active}
       />
     ), root)
 
     const video = root.querySelector('video')!
-    const download = root.querySelector<HTMLAnchorElement>('.app-preview-download')!
+    const download = root.querySelector<HTMLAnchorElement>('.node-output-heading-download')!
     expect(download.getAttribute('href')).toBe('blob:bounded-preview')
     expect(download.download).toBe('preview.webm')
     expect(root.querySelector('.node-media-count')).toBeNull()

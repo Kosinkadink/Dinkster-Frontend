@@ -139,7 +139,7 @@ describe('shared audio transport lifecycle', () => {
     Object.defineProperty(audio, 'duration', { value: 3 })
     audio.dispatchEvent(new Event('loadedmetadata'))
     expect(root.querySelector('[aria-label="Audio position"]')?.getAttribute('aria-disabled')).toBe('true')
-    expect(root.querySelector('.dinkster-audio-time')?.textContent).toBe('0:00')
+    expect(root.querySelector('.media-player-time')?.textContent).toBe('0:00')
     expect(root.textContent).not.toContain('Not reported')
     expect(root.textContent).not.toMatch(/NaN|Infinity/)
     const requests = load.mock.calls.length
