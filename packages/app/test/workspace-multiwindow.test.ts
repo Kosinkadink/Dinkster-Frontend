@@ -663,7 +663,6 @@ describe('AppState multi-window workspace', () => {
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(backend.connection, 'getProject').mockResolvedValue(project)
     vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({ packs: [], extra: [], unknown: [], installed: [{ pack: 'film-tools', version: '2.1' }] })
-    vi.spyOn(backend.connection, 'planWorkflowRequirements').mockResolvedValue({ packs: [], assets: [], errors: [] })
     await app.openDocument({ ...workflow(), environment: {
       packs: { 'film-tools': { version: '2.1' } }, nodes: { X: { pack: 'film-tools', signature: 'x' } },
     } }, 'Film')

@@ -105,9 +105,9 @@ export function convertLitegraphListConsumers(
       string,
       Mutable,
     ][]) {
-      // The helper feeds the concat node's first list member.
-      const concat = localResolve('std.list.concat')
-      const lists = concat && scopeRowsOf(concat.body).find((row) => row.kind === 'group' && row.id === 'lists')
+      // Create List consumes each execution list; the map joins iterations.
+      const concat = localResolve('CreateList')
+      const lists = concat && scopeRowsOf(concat.body).find((row) => row.kind === 'group' && row.id === 'inputs')
       const firstList = lists?.kind === 'group' && lists.value?.kind === 'input' ? memberKeyAt(lists.keys, 0) : undefined
       if (
         node['type'] === 'EndLoop' &&
@@ -128,9 +128,9 @@ export function convertLitegraphListConsumers(
             nodes: {
               body: {
                 id: 'body',
-                type: 'std.list.concat',
+                type: concat!.type,
                 values: {},
-                dynamic: { lists: { members: [firstList], seq: 1 } },
+                dynamic: { inputs: { members: [firstList], seq: 1 } },
               },
             },
             links: {},
@@ -145,7 +145,7 @@ export function convertLitegraphListConsumers(
                   binds: {
                     kind: 'port',
                     node: 'body',
-                    port: `lists.${firstList}`,
+                    port: `inputs.${firstList}`,
                   },
                 },
                 {
@@ -191,8 +191,9 @@ export function convertLitegraphListConsumers(
             doc['view']['graphs'][defId] = {
               nodes: { body: { position: { x: 0, y: 0 } } },
             }
+            const endPosition = doc['view']['graphs']['g0']['nodes'][id]?.position
             doc['view']['graphs']['g0']['nodes'][helperId] = {
-              position: { x: 0, y: 0 },
+              position: { x: endPosition?.x ?? 0, y: (endPosition?.y ?? 0) + 400 },
             }
             generated.set(derived.schema.type, derived.schema)
             flattened.add(id)

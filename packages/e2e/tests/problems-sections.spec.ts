@@ -5,7 +5,6 @@ test.use({ seedWorkflows: false })
 
 test('removed pack parts open with a notice for the replaced option, anchored rows for the rest, and their stored values kept', async ({ page }) => {
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
@@ -83,7 +82,6 @@ test('removed pack parts open with a notice for the replaced option, anchored ro
 
 test('Problems lists error blocks first and draws whole messages without codes', async ({ page }) => {
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {

@@ -369,8 +369,6 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     } } })
   } else if (path.endsWith('/api/projects/default/needs')) {
     await route.fulfill({ json: { packs: [], installed: [], extra: [], unknown: [] } })
-  } else if (path.endsWith('/api/workflows/plan')) {
-    await route.fulfill({ json: { packs: [], assets: [], errors: [] } })
   } else {
     await route.fulfill({ status: 502, body: 'visual fixture unavailable' })
   }

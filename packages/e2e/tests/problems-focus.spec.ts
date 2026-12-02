@@ -10,7 +10,6 @@ test.beforeEach(async ({ page }, testInfo) => {
   await page.route('/system_stats', (route) =>
     route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }),
   )
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
@@ -421,4 +420,15 @@ test('pointing at a pin with a problem opens nothing; the message is in the node
   await expect(page.getByTestId('app-tooltip')).toContainText('Input: input', { timeout: 1_500 })
   await expect(page.getByTestId('app-tooltip')).not.toContainText('cannot feed')
   await expect(page.getByTestId('problem-box')).toHaveCount(0)
+})
+
+test('a clicked Problems tab shows no focus ring; keyboard focus does', async ({ page }) => {
+  const tab = page.getByTestId('dock-zone-right').locator('[role="tab"][data-tab-id="problems"]')
+  await tab.click()
+  await expect(tab).toBeFocused()
+  await expect(tab).toHaveCSS('outline-style', 'none')
+  await page.keyboard.press('ArrowLeft')
+  await page.keyboard.press('ArrowRight')
+  await expect(tab).toBeFocused()
+  await expect(tab).toHaveCSS('outline-style', 'solid')
 })
