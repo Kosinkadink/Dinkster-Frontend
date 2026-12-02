@@ -80,7 +80,7 @@ try {
         const sample = () => {
           const rows = document.querySelectorAll('.dinkster-model-download-row')
           const provider = document.querySelector('[data-testid="model-provider"]')
-          if (rows[1] && provider) window.downloadPositions.push(rows[1].getBoundingClientRect().top - provider.getBoundingClientRect().top)
+          if (rows[1] && provider?.querySelector('.dinkster-page-load-loading, .dinkster-page-load-answer')) window.downloadPositions.push({ row: rows[1].getBoundingClientRect().top, dialog: document.querySelector('dialog, [role="dialog"]').getBoundingClientRect().top })
           if (!window.stopProviderFrames) requestAnimationFrame(sample)
         }
         requestAnimationFrame(sample)
@@ -96,6 +96,8 @@ try {
       await page.screenshot({ path: `${out}/${name}-settled.png` })
       const positions = await page.evaluate(() => { window.stopProviderFrames = true; return window.downloadPositions })
       expect(errors).toEqual([])
+      expect([...new Set(positions.map(position => position.row))]).toEqual([positions[0]?.row])
+      expect([...new Set(positions.map(position => position.dialog))]).toEqual([positions[0]?.dialog])
       const video = page.video()
       await context.close()
       results.push({ name, video: await video.path(), errors, layoutPositions: positions })
