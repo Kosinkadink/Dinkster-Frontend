@@ -494,7 +494,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
         }}
         entryContent={(entry, _selected, scope) => <AssetRow entry={entry()} assetUrl={(digest) => digest}
           picture={<LibraryRowPicture sourceId={listedUnder.get(entry()) ?? scope.sourceId()} entry={entry()} />}
-          facts={entry().subtitle} name={titleEditor(entry()) ?? <span class="asset-row-name library-row-name"
+          facts={entry().subtitle ?? ''} name={titleEditor(entry()) ?? <span class="asset-row-name library-row-name"
             data-tooltip-label={entry().title} data-tooltip-visible-label>{entry().title}</span>} />}
         {...(props.sourceActions ? { sourceActions: props.sourceActions } : {})}
         {...(props.onSourceAction ? { onSourceAction: props.onSourceAction } : {})}
