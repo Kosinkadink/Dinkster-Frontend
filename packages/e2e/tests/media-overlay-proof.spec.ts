@@ -444,6 +444,9 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
     }
   })
   await page.screenshot({ path: testInfo.outputPath('saved-associated-preview.png'), animations: 'disabled', clip })
+  // Download is drawn while the pointer is over the preview.
+  const preview = (await download.locator('xpath=ancestor::*[@data-testid="node-output-pager"]').boundingBox())!
+  await page.mouse.move(preview.x + preview.width / 2, preview.y + preview.height / 2)
   const downloaded = page.waitForEvent('download')
   await download.click()
   expect((await downloaded).suggestedFilename()).toBe('original.exr')

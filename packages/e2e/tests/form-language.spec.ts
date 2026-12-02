@@ -1,5 +1,5 @@
 import { mkdir } from 'node:fs/promises'
-import { expect, nativeTest as test, setShellRegion, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const PROOF = '/tmp/dinkster-31-form-language'
 
@@ -78,7 +78,6 @@ test('settings validation stays associated and contained at wide and narrow size
   await page.screenshot({ path: `${PROOF}/after-settings-1600x950.png`, fullPage: true })
 
   await page.setViewportSize({ width: 360, height: 640 })
-  for (const region of ['left', 'right', 'bottom'] as const) await setShellRegion(page, region, false)
   await expect(row).toBeVisible()
   await expect(page.getByRole('region', { name: 'Settings', exact: true })).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)

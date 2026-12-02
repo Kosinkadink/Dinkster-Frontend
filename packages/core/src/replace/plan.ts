@@ -234,6 +234,8 @@ const deepEquals = (a: Json | undefined, b: Json): boolean =>
 
 interface SourceState {
   readonly node: NodeData
+  /** Exposed inputs can be driven by an occurrence outside this definition. */
+  readonly boundaryInputs: ReadonlySet<string>
   /** Source input path -> link ids feeding its memberless endpoint. */
   readonly linksIn: ReadonlyMap<string, readonly string[]>
   /** Source input path -> nets with a memberless sink on it. */
@@ -271,6 +273,9 @@ const memberOutputAddress = (key: string): { family: string; suffix: string } =>
 }
 
 const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
+  const boundaryInputs = new Set((boundaryItems(def.boundary, 'inputs') ?? [])
+    .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
+    .flatMap((binding) => binding.kind === 'port' && binding.node === node.id ? [binding.port] : []))
   const linksIn = new Map<string, string[]>()
   const linksOut = new Map<string, string[]>()
   const tapLinksOut = new Map<string, string[]>()
@@ -316,6 +321,7 @@ const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   }
   return {
     node,
+    boundaryInputs,
     linksIn,
     netsIn,
     linksOut,
@@ -330,7 +336,7 @@ const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
 }
 
 const isConnected = (s: SourceState, input: string): boolean =>
-  (s.linksIn.get(input)?.length ?? 0) > 0 || (s.netsIn.get(input)?.length ?? 0) > 0
+  s.boundaryInputs.has(input) || (s.linksIn.get(input)?.length ?? 0) > 0 || (s.netsIn.get(input)?.length ?? 0) > 0
 
 const storedSourceValue = (s: SourceState, input: string): Json | undefined => {
   const value = s.node.values[input]
@@ -1310,6 +1316,18 @@ function planReplacementForCase(
       errors.push(diag('error', 'replace.target.address', `replace: target input address '${targetInput}' is invalid`))
       continue
     }
+    const storedState = scopeRowsOf(address.schema.body).find((row) => row.kind === 'state' && row.id === address.port)
+    if (storedState !== undefined) {
+      // State is persisted without a field or socket, so only its value moves.
+      if (mapping.kind === 'link' || (mapping.kind === 'copy' && isConnected(state, mapping.input))) {
+        errors.push(diag('error', 'replace.target.notConnectable', `replace: target state '${targetInput}' has no socket; cannot move a connection`))
+      } else if (mapping.kind === 'constant') {
+        ;(address.localId === undefined ? values : helperValues.get(address.localId)!)[address.port] = mapping.value
+      } else {
+        copyValueTo(address, mapping, mapping.input, false)
+      }
+      continue
+    }
     if (
       !activeInputs.has(targetKey(address.localId)) &&
       staticTargetInput(address.schema, address.port) === undefined &&
@@ -1325,7 +1343,7 @@ function planReplacementForCase(
     }
     const writesValue = mapping.kind === 'constant' || mapping.kind === 'value' || mapping.kind === 'copy'
     // A selector input stores its pick without a widget.
-    const holdsValue = spec.widget !== undefined || address.schema.selector?.input === address.port
+    const holdsValue = spec.widget !== undefined || spec.ext?.['default'] !== undefined || address.schema.selector?.input === address.port
     if (writesValue && !holdsValue && mapping.kind !== 'copy') {
       errors.push(diag('error', 'replace.target.notWidget', `replace: target input '${targetInput}' has no widget; cannot write a value`))
       continue
@@ -1342,7 +1360,7 @@ function planReplacementForCase(
         moveConnectionTo(address, mapping.input)
         break
       case 'copy':
-        if (spec.widget !== undefined || rule.migration !== undefined)
+        if (holdsValue || rule.migration !== undefined)
           copyValueTo(address, mapping, mapping.input, spec.widget?.controller !== undefined)
         else if (state.node.values[mapping.input] !== undefined)
           warnings.push(
@@ -1816,7 +1834,9 @@ function planReplacementForCase(
       const to = item.binds.kind === 'port'
         ? inputEndpointMoves.find((move) => samePortRef(move.from, item.binds as PortRef))?.target
           ?? connectionMoves.get(item.binds.port) : undefined
-      if (to !== undefined && to.nodeId === nodeId && activeTargetInput(to)?.widget === undefined)
+      // A Switch pick also accepts stored boundary values without a widget.
+      if (to !== undefined && to.nodeId === nodeId && activeTargetInput(to)?.widget === undefined &&
+          to.schema.selector?.input !== to.port)
         errors.push(
           diag('error', 'replace.boundary.promoted', `replace: boundary input '${item.id}' promotes a widget, but target input '${to.port}' has no widget`),
         )

@@ -2085,6 +2085,13 @@ function compileImpl(
     if (input.spec.fileReader !== undefined && value !== null && emitTypedLiterals) {
       return typedLiteralWire(canonicalTypeIdOf(fileRowLiteralType(input.spec))!, value) as Json
     }
+    if (emitTypedLiterals && type.kind === 'union' && input.spec.id === fn.selectorInputKey) {
+      const pickType = typeof value === 'boolean' ? 'BOOLEAN'
+        : typeof value === 'string' ? 'STRING'
+          : typeof value === 'number' && Number.isSafeInteger(value) ? 'INT' : undefined
+      if (pickType !== undefined && type.names.includes(pickType))
+        return typedLiteralWire(pickType, value) as Json
+    }
     if (type.kind === 'union' && type.names.includes('MOUNT') && input.spec.widget?.widgetType === 'MOUNT') {
       if (emitTypedLiterals) return typedLiteralWire('MOUNT', value) as Json
       sink.push(diag('error', 'compile', 'compile.value.mountUnionUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the mount widget type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))

@@ -21,7 +21,7 @@ import { asConnectionId, asNodeId } from '../src/ids.js'
 import { checkDocument } from '../src/invariants.js'
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
 import type { ChoiceSpec, GroupSpec, InputSpec, NodeSchema, NoteSpec, OutputSpec } from '../src/schema/model.js'
-import { parseDinksterSchema, type DinksterWireSchema } from '../src/schema/dinkster-wire.js'
+import { parseDinksterNodes, parseDinksterSchema, type DinksterNodesPayload, type DinksterWireSchema } from '../src/schema/dinkster-wire.js'
 import { historicalSchemas as schemas } from './fixtures/historical-schemas.js'
 import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 import { solveGraphTypes } from '../src/schema/solve.js'
@@ -37,6 +37,40 @@ const resizeImageMaskSchema = parseDinksterSchema(
 
 const errorsOf = (d: readonly Diagnostic[]) => d.filter((x) => x.severity === 'error')
 const codesOf = (d: readonly Diagnostic[]) => d.map((x) => x.code)
+
+it('preserves bounding-box canvas edits, stored upstream state and connections through public import', () => {
+  // Actual first-party declarations captured at dinkster-nodes e5f75aeb7a7bccb5b3bb3a1709bd2565bb189063.
+  const catalog = parseDinksterNodes(readJson('fixtures/dinkster-bounding-boxes-wire2.json') as DinksterNodesPayload)
+  expect(errorsOf(catalog.diagnostics)).toEqual([])
+  const installed = catalog.schemas
+  const resolve = (type: string) => installed.get(type)
+  const translations = [...installed.values()].flatMap((schema) =>
+    (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: [...installed.values()] })))
+  const edited = [{ x: 37, y: 91, width: 203, height: 157, metadata: { type: 'text', text: 'Keep this edit', palette: ['#123456'] } }]
+  const previous = [{ x: 11, y: 29, width: 71, height: 83 }]
+  const authored = { width: 896, height: 1152, editor_state: edited, last_incoming: previous }
+  for (const named of [false, true]) {
+    const foreign: JsonObject = { nodes: [
+      { id: 1, type: 'LoadImage', widgets_values: ['background.png'], outputs: [{ name: 'IMAGE' }, { name: 'MASK' }] },
+      { id: 91, type: 'CreateBoundingBoxes',
+        inputs: [{ name: 'background', link: 1 }, { name: 'bboxes', link: null }],
+        outputs: [{ name: 'preview' }, { name: 'bboxes' }, { name: 'elements' }],
+        ...(named ? { widgets_values: [64, 64, [], []], widgets_values_named: authored } : { widgets_values: authored }) },
+      ...[2, 3, 4].map((id) => ({ id, type: 'PreviewAny', inputs: [{ name: 'source', link: id }], outputs: [{ name: 'STRING' }, { name: 'source' }] })),
+    ], links: [[1, 1, 0, 91, 0, 'IMAGE'], [2, 91, 0, 2, 0, 'IMAGE'], [3, 91, 1, 3, 0, 'BOUNDING_BOX'], [4, 91, 2, 4, 0, 'ARRAY']] }
+    const imported = importLitegraph(foreign, resolve, undefined, translations, installed.values())
+    expect(imported.diagnostics.filter((d) => d.severity === 'error' || d.code.startsWith('replace.') || d.code.startsWith('import.widgets.'))).toEqual([])
+    const document = imported.document!
+    expect(document.graphs.g0!.nodes.n91).toMatchObject({ type: 'dinkster.image.create_bounding_boxes', values: authored })
+    expect(Object.values(document.graphs.g0!.links).map((link) => [link.from, link.to])).toEqual([
+      [{ node: 'n1', port: 'IMAGE' }, { node: 'n91', port: 'background' }],
+      [{ node: 'n91', port: 'preview' }, { node: 'n2', port: 'source' }],
+      [{ node: 'n91', port: 'bboxes' }, { node: 'n3', port: 'source' }],
+      [{ node: 'n91', port: 'elements' }, { node: 'n4', port: 'source' }],
+    ])
+    expect(compile({ document, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('canvas-import'), schemaHash: 'canvas' }).ok).toBe(true)
+  }
+})
 
 it('converts supplied first-party interfaces before resolving installed packs', () => {
   const translations: ComfyTranslation[] = [

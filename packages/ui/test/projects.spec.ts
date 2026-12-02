@@ -91,9 +91,7 @@ test('path fitting keeps whole folders in destination, root, tail, head order', 
     await input.fill(value)
     await page.getByRole('button', { name: 'Workflow', exact: true }).focus()
     await display.evaluate((element, width) => {
-      const measure = element.querySelector('.dinkster-path-measure')!
-      measure.textContent = '0'
-      element.style.width = `${measure.getBoundingClientRect().width * width + 0.1}px`
+      element.style.width = `calc(${width}ch + 0.1px)`
       element.style.maxWidth = 'none'
     }, columns)
     await expect(visible, `${value} at ${columns} columns`).toHaveText(expected)
