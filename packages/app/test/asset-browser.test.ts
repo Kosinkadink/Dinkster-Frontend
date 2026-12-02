@@ -140,6 +140,10 @@ describe('asset browser helpers', () => {
     expect(isCompatible(latent, ['.latent'], 'data/latent')).toBe(true)
     expect(isCompatible({ ...latent, name: 'example.latent.bak' }, ['.latent'], 'data/latent')).toBe(false)
     expect(isCompatible(latent, ['.latent'], 'media/image')).toBe(false)
+    const upscaler = { ...item, name: 'upscaler.safetensors', mediaType: 'application/octet-stream', kind: 'model/upscaler' }
+    expect(isCompatible(upscaler, ['application/octet-stream'], 'model/upscale')).toBe(true)
+    expect(isCompatible({ ...upscaler, kind: 'model/upscale' }, [], 'model/upscaler')).toBe(true)
+    expect(isCompatible(upscaler, [], 'model/latent-upscaler')).toBe(false)
   })
   it('accepts video wildcard browse rows without admitting image or audio MIME types', () => {
     const video = { ...item, name: 'clip.webm', mediaType: 'video/webm', kind: 'media/video' }
@@ -308,7 +312,7 @@ describe('mount source discovery', () => {
     listMountEntries.mockClear()
     const checkpointSources = await mountAssetSources(connection, 'model/checkpoint')
     expect(checkpointSources.map((source) => source.label)).toEqual(['checkpoints'])
-    expect(listMountEntries).toHaveBeenCalledTimes(3)
+    expect(listMountEntries).toHaveBeenCalledTimes(4)
   })
 
   it('keeps matching typed mounts when one generic-mount probe fails', async () => {

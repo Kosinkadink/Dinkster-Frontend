@@ -350,8 +350,6 @@ export function DinksterAppMenu(props: {
           closing={menuPresence.closing()}
           onInvoke={invoke}
           onClose={(reason) => close(reason === 'escape')}
-          // Settings sits last; the window, not the shared 400 px cap, bounds this menu.
-          maxHeight={Number.POSITIVE_INFINITY}
         />
       )}</Show>
     </div>
@@ -1685,6 +1683,10 @@ export function App(props: {
       active={selectedRun}
       nodeTitle={runtimeNodeTitle}
       onFocusNode={focusRuntimeNode}
+      {...(props.shell === undefined ? {} : { onShowProjects: () => {
+        app.flushPersistTabs(true)
+        props.shell?.showProjects()
+      } })}
       canFocusNode={(exec, id) => {
         const tab = liveTabOf(exec)
         const identity = documentIdentityOf(id, exec.artifact?.provenance.toSource)

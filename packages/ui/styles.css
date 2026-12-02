@@ -1905,7 +1905,7 @@ button.dinkster-row-main { cursor: pointer; }
 .floating-surface { box-sizing: border-box; color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); box-shadow: var(--dinkster-elevation-high); font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-body-size); line-height: var(--dinkster-type-body-line); }
 /* Context menu: the canvas and shell right-click menus and their submenus. */
 .context-menu-cascade { position: absolute; inset: 0; z-index: 11; pointer-events: none; outline: none; }
-.context-menu { position: absolute; box-sizing: border-box; min-width: min(180px, calc(100% - var(--dinkster-space-16))); max-height: 400px; overflow: auto; pointer-events: auto; padding: var(--dinkster-space-4) 0; outline: none; }
+.context-menu { position: absolute; box-sizing: border-box; min-width: min(180px, calc(100% - var(--dinkster-space-16))); overflow: auto; pointer-events: auto; padding: var(--dinkster-space-4) 0; outline: none; }
 .context-submenu { z-index: 1; }
 .menu-item { display: flex; align-items: center; gap: var(--dinkster-space-8); padding: var(--dinkster-space-4) var(--dinkster-space-12); color: var(--dinkster-text-primary); cursor: pointer; user-select: none; }
 .menu-item.active { color: var(--dinkster-text-on-selected); background: var(--dinkster-surface-selected); }
@@ -2780,6 +2780,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-model-download-source-check > .dinkster-field { flex: 1; min-width: 0; }
 .dinkster-model-provider > .dinkster-actions { justify-content: flex-start; }
 .dinkster-model-provider > .dinkster-heading { font-size: var(--dinkster-type-body-size); line-height: var(--dinkster-type-body-line); }
+.dinkster-model-provider > .dinkster-page-load { min-height: calc(1lh + var(--dinkster-control-compact-height)); }
+.dinkster-dialog .dinkster-model-provider > .dinkster-page-load { min-height: calc(1lh + var(--dinkster-menu-row-height)); }
+.dinkster-model-provider > .dinkster-page-load > .dinkster-page-load-loading { height: 1lh; }
 .dinkster-model-download-gallery { display: grid; gap: var(--dinkster-space-16); padding: var(--dinkster-space-24); }
 .dinkster-node-search-example { width: min(900px, 100%); }
 .settings-editor { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; color: var(--dinkster-text-primary); }
