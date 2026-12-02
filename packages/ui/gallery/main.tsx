@@ -17,6 +17,7 @@ import components from '@dinkster/branding/components' with { type: 'json' }
 import {
   Bell,
   CircleAlert,
+  Check,
   Download,
   Ellipsis,
   Grid2X2,
@@ -30,7 +31,6 @@ import {
   Play,
   Settings,
   SlidersHorizontal,
-  Star,
   Trash2,
   TriangleAlert,
   User,
@@ -1254,21 +1254,19 @@ function Gallery() {
                     pressed={versionSelected()} onActivate={() => setVersionSelected(!versionSelected())} />
                 </ProductList>
               </Section>
-              <Section title="Storage folders" components="ProductList, ProductListRow, ProductMenu, ProductFacts">
+              <Section title="Storage places" components="ProductList, ProductListRow, ProductMenu, ProductCountStrip, ProductFacts">
                 <div class="storage-folders">
-                  <div class="storage-group-heading"><h3>Model folders</h3><ProductTextButton icon={Plus} onClick={() => complete('Add models folder chosen')} label="Add" /></div>
-                  <ProductList label="Storage model folders" variant="grouped">
-                    <ProductListRow title={<strong>Studio models folder with a long descriptive name</strong>} trailing="60 models" expanded={storageOpen()} onToggle={setStorageOpen}
-                      description={<span class="storage-folder-description"><code class="storage-folder-path">/home/name/Dinkster/Models</code><span class="storage-folder-role storage-folder-mark"><ProductIcon icon={Download} />Downloads land here</span></span>}
+                  <div class="storage-places-heading"><span class="dinkster-metadata">6 TB in 2 places</span><ProductMenu intent="add" icon={Plus} label="Add" align="end" items={[{ label: 'Add a model folder', onSelect: () => complete('Add a model folder chosen') }, { label: 'Add a mount', onSelect: () => complete('Add a mount chosen') }]} /></div>
+                  <ProductCountStrip label="Places" legend={false} segments={[{ label: 'Studio models', count: 60, weight: 6000, value: '6 TB', color: canvasTypePaintForTheme('dark').typeColors.CONTROL_NET! }, { label: 'Renders', count: 24, weight: 400, value: '400 GB', color: canvasTypePaintForTheme('dark').typeColors.IMAGE! }]} />
+                  <ProductList label="Places" variant="plain">
+                    <ProductListRow title={<span class="storage-place-title"><svg class="storage-place-color" aria-hidden="true" width="8" height="8"><rect width="100%" height="100%" rx="2" fill={canvasTypePaintForTheme('dark').typeColors.CONTROL_NET!} /></svg><strong>Studio models folder with a long descriptive name</strong></span>} trailing="6 TB" expanded={storageOpen()} onToggle={setStorageOpen}
+                      description={<span class="storage-folder-description"><span class="storage-place-facts"><code class="storage-folder-path">/home/name/Dinkster/Models</code><span class="storage-place-files">60 files</span></span><span class="storage-folder-role"><ProductIcon icon={Download} />Model downloads land here</span></span>}
                       action={<ProductMenu label="Folder actions" fill="quiet" icon={Ellipsis} iconOnly items={[{ label: 'Edit', onSelect: () => complete('Edit folder chosen') }]} />}>
                       <ProductFacts label="Model kinds" items={[{ label: 'Checkpoints', value: 12 }, { label: 'LoRAs', value: 48 }]} />
                       <ProductTextButton label="Show these models" onClick={() => complete('Models chosen')} />
                     </ProductListRow>
-                  </ProductList>
-                  <div class="storage-group-heading"><h3>Mounts</h3><ProductTextButton icon={Plus} onClick={() => complete('Add mount chosen')} label="Add" /></div>
-                  <ProductList label="Storage mounts" variant="grouped">
-                    <ProductListRow title={<strong>Renders</strong>} trailing="24 files" onActivate={() => complete('Assets chosen')}
-                      description={<span class="storage-folder-description"><code class="storage-folder-path">/home/name/Portraits/renders</code><span class="storage-folder-role storage-folder-mark"><ProductIcon icon={Star} />New saves go here</span></span>} />
+                    <ProductListRow title={<span class="storage-place-title"><svg class="storage-place-color" aria-hidden="true" width="8" height="8"><rect width="100%" height="100%" rx="2" fill={canvasTypePaintForTheme('dark').typeColors.IMAGE!} /></svg><strong>Renders</strong></span>} trailing="400 GB" onActivate={() => complete('Assets chosen')}
+                      description={<span class="storage-folder-description"><span class="storage-place-facts"><code class="storage-folder-path">/home/name/Portraits/renders</code><span class="storage-place-files">24 files</span></span><span class="storage-folder-role"><ProductIcon icon={Check} />New saves go here</span></span>} />
                   </ProductList>
                 </div>
               </Section>

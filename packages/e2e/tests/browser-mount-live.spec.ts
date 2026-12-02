@@ -134,7 +134,8 @@ test("Storage grants a read-only model mount and the asset picker browses it", a
     await page.getByRole("button", { name: "Storage", exact: true }).click();
     const folders = page.getByTestId("storage-folders");
     await expect(folders).toBeVisible({ timeout: 15_000 });
-    await folders.locator(".storage-group-heading").filter({ has: page.getByRole("heading", { name: "Folders", exact: true }) }).getByRole("button", { name: "Add", exact: true }).click();
+    await folders.locator(".storage-places-heading").getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Add a mount", exact: true }).click();
     expect(zeroMountResponseSeen).toBe(true);
 
     await page.locator("#desktop-mount-path").fill(modelsRoot);
