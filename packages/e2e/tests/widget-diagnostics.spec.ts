@@ -160,9 +160,10 @@ test('nested retained wires stay listed and marked through every subgraph view',
   expect(run).toHaveLength(4)
   expect(run).toEqual(expect.arrayContaining([expect.objectContaining({ severity: 'error', code: 'compile.port.unknownInput' })]))
   await openRailPanel(page, 'Problems')
-  await expect(problemEntries(page, 'This node no longer has the input "old_count". A wire is still connected to it.')).toHaveCount(2)
-  await expect(problemEntries(page, 'This node no longer has the input "old_steps". A wire is still connected to it.')).toHaveCount(2)
-  await expect(page.getByTestId('status-problems')).toHaveText('4 problems')
+  await expect(problemEntries(page, 'This node no longer has the input "old_count". A wire is still connected to it.')).toHaveCount(1)
+  await expect(problemEntries(page, 'This node no longer has the input "old_steps". A wire is still connected to it.')).toHaveCount(1)
+  await expect(problems(page).locator('.dinkster-problem-block-heading')).toHaveText('Controlsin Caller2 places')
+  await expect(page.getByTestId('status-problems')).toHaveText('2 problems')
   await expect(page.getByTestId('status-problems')).toHaveAttribute('data-severity', 'error')
   const initial = await problems(page).getByTestId('problem-box-line').allTextContents()
   const badgeKinds = () => page.evaluate(() => {
@@ -182,9 +183,13 @@ test('nested retained wires stay listed and marked through every subgraph view',
   await expect.poll(() => problems(page).getByTestId('problem-box-line').allTextContents()).toEqual(initial)
   await expect.poll(badgeKinds).toMatchObject({ controls: expect.arrayContaining(['core.problem.error']) })
   await page.screenshot({ path: testInfo.outputPath('nested-entered.png'), animations: 'disabled' })
+  await problems(page).getByRole('group', { name: 'Controls', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual(['caller'])
 })
 
-test('an additive nested combo field keeps the node editable and reports its named warning', async ({ page }, testInfo) => {
+test('an additive nested combo field keeps the node editable without a catalog warning in workflow Problems', async ({ page }, testInfo) => {
+  const warnings: string[] = []
+  page.on('console', (entry) => { if (entry.type() === 'warning') warnings.push(entry.text()) })
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'additive-widget-fixture', schemaWire: 2 },
     nodes: { TolerantWidgets: { body: [{ kind: 'input', id: 'choice', required: true,
@@ -205,7 +210,8 @@ test('an additive nested combo field keeps the node editable and reports its nam
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   await openRailPanel(page, 'Problems')
-  await expect(problemEntries(page, 'Some field settings are not recognized by this version.')).toHaveCount(2)
+  await expect.poll(() => warnings.some((text) => text.includes("unknown field 'futureHint'"))).toBe(true)
+  await expect(problems(page)).toContainText('No problems in this workflow')
   await openEditor(page, 'sample', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('cubic'); await search.press('ArrowDown'); await search.press('Enter')
@@ -214,7 +220,7 @@ test('an additive nested combo field keeps the node editable and reports its nam
   )).toBe('cubic')
   await openRailPanel(page, 'Problems')
   await expect(problems(page)).toBeVisible()
-  await expect(problemEntries(page, 'Some field settings are not recognized by this version.')).toHaveCount(2)
+  await expect(problems(page)).toContainText('No problems in this workflow')
   await page.setViewportSize({ width: 1600, height: 900 })
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('shell.layout.right.width', 560))
   await page.screenshot({ path: testInfo.outputPath('additive-widget-warning.png'), animations: 'disabled' })

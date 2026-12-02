@@ -515,6 +515,7 @@
   "problems.emptyWorkflow": "此工作流没有问题",
   "problems.emptySelection": "所选项没有问题",
   "problems.inGroup": "位于 {group}",
+  "problems.places": "{count} 处",
   "problems.action.copyDetails": "复制详情",
   "shell.panel.log.title": "日志",
   "shell.panel.log.description": "运行记录和应用活动",

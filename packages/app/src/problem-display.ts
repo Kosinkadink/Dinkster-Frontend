@@ -269,7 +269,7 @@ export function deriveProblemProjection(args: {
 }): ProblemProjection {
   const lines: Record<string, NodeProblemLine[]> = {}
   const seen = new Set<string>()
-  const groups = args.document === undefined ? [] : groupNodeProblems(args.diagnostics, args.document, args.graphId, args.instancePath)
+  const groups = args.document === undefined ? [] : groupNodeProblems(args.diagnostics, args.document, args.graphId, args.instancePath, false)
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
     const nodeIds = new Set<string>()
@@ -483,12 +483,13 @@ export interface NodeProblemGroup {
   readonly graphId: string
   readonly nodeId?: string
   readonly instancePath?: readonly string[]
+  readonly places?: number
   readonly lines: readonly NodeProblemLine[]
 }
 
-/** One block per node occurrence; diagnostics without a node stay visible together. */
+/** Shared findings count once in Problems; canvas projection retains every occurrence. */
 export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: WorkflowDocument, graphId: string,
-  instancePath: readonly string[] | undefined): readonly NodeProblemGroup[] {
+  instancePath: readonly string[] | undefined, mergeShared = true): readonly NodeProblemGroup[] {
   const groups = new Map<string, NodeProblemGroup & { lines: NodeProblemLine[] }>()
   const paths = new Map<string, readonly string[][]>()
   const visit = (id: string, path: readonly string[], parents: ReadonlySet<string>): void => {
@@ -528,7 +529,29 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
       groups.set(key, group)
     }
   }
-  return [...groups.values()].map((group) => ({ ...group,
+  let result: readonly NodeProblemGroup[] = [...groups.values()]
+  if (mergeShared) {
+    const findings = new Map<string, { group: NodeProblemGroup; line: NodeProblemLine }[]>()
+    for (const group of result) for (const line of group.lines) {
+      const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, line.row, line.kind,
+        line.diagnostic.code, line.diagnostic.data?.['nodeMessage'] ?? line.diagnostic.message])
+      const entries = findings.get(key) ?? []
+      entries.push({ group, line })
+      findings.set(key, entries)
+    }
+    const merged = new Map<string, NodeProblemGroup & { lines: NodeProblemLine[] }>()
+    for (const entries of findings.values()) {
+      entries.sort((a, b) => (a.group.instancePath?.length ?? 0) - (b.group.instancePath?.length ?? 0))
+      const { group, line } = entries[0]!
+      const places = [...new Set(entries.map((entry) => JSON.stringify(entry.group.instancePath)))].sort()
+      const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, places])
+      const block = merged.get(key) ?? { ...group, key, ...(places.length > 1 ? { places: places.length } : {}), lines: [] }
+      block.lines.push(line)
+      merged.set(key, block)
+    }
+    result = [...merged.values()]
+  }
+  return result.map((group) => ({ ...group,
     lines: [...group.lines].sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error')),
   })).sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
 }

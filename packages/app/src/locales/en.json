@@ -494,6 +494,7 @@
   "problems.emptyWorkflow": "No problems in this workflow",
   "problems.emptySelection": "No problems in the selection",
   "problems.inGroup": "in {group}",
+  "problems.places": "{count} places",
   "problems.action.copyDetails": "Copy details",
   "shell.panel.log.title": "Log",
   "shell.panel.log.description": "Run records and app activity",

@@ -580,6 +580,17 @@ describe('deriveNodeProblems', () => {
     expect(deriveNodeProblems({
       document: doc, graphId: 'inner', instancePath: ['other-instance'], diagnostics: [anchored],
     })).toEqual({})
+    doc.graphs.g0!.nodes.second = { id: asNodeId('second'), type: '#inner', values: {} }
+    const second = { ...anchored, anchor: { occurrence: { instancePath: [asNodeId('second')], node: asNodeId('nested') } } }
+    const perUse = { ...second, message: 'Only this use has no value.' }
+    const grouped = groupNodeProblems([anchored, second, perUse], doc, 'g0', [])
+    expect(grouped.map((group) => ({ path: group.instancePath, places: group.places, messages: group.lines.map((line) => line.diagnostic.message) })))
+      .toEqual([
+        { path: ['instance'], places: 2, messages: ['missing'] },
+        { path: ['second'], places: undefined, messages: ['Only this use has no value.'] },
+      ])
+    expect(deriveNodeProblems({ document: doc, graphId: 'g0', instancePath: [], diagnostics: [anchored, second, perUse] }).second)
+      .toHaveLength(2)
   })
 
   it('projects a port anchor to its exact input row and rejects wrong-graph occurrences', () => {

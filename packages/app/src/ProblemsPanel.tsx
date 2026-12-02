@@ -293,12 +293,13 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         parentGraph = child === undefined ? undefined : doc.graphs[child]
       }
       const containingGroup = groupId === undefined ? undefined : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
-      const context = [...parents, ...(containingGroup === undefined ? [] : [containingGroup])].join(' / ') ||
+      const context = (group.places === undefined ? [...parents, ...(containingGroup === undefined ? [] : [containingGroup])].join(' / ') : graph?.name) ||
         (group.graphId === doc.root ? undefined : graph?.name)
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
       return { key: group.key, title: node?.title || schema?.displayName ||
         (unreadable === undefined ? node?.type : unreadable.displayName ?? message('executionLog.field.node')) || message('problems.scope.workflow'),
-        ...(context === undefined ? {} : { context: message('problems.inGroup', { group: context }) }), lines: view }
+        ...(context === undefined ? {} : { context: message('problems.inGroup', { group: context }) }),
+        ...(group.places === undefined ? {} : { detail: message('problems.places', { count: group.places }) }), lines: view }
     })
   })
   const diagnosticFor = (group: NodeProblemGroup, diagnostic = group.lines[0]?.diagnostic): Diagnostic | undefined => {
