@@ -181,8 +181,8 @@ test('Problems shows each declared rule once per occurrence and edits its intend
     for (const block of [first, second]) {
       const lines = block.getByTestId('problem-box-line')
       await expect(lines).toHaveCount(3)
-      await expect(lines.filter({ hasText: 'w: Use a smaller even value' })).toHaveCount(2)
-      await expect(lines.filter({ hasText: 'h: Use a smaller even value' })).toHaveCount(1)
+      await expect(lines.filter({ hasText: 'w Use a smaller even value' })).toHaveCount(2)
+      await expect(lines.filter({ hasText: 'h Use a smaller even value' })).toHaveCount(1)
       await expect(block.getByRole('button', { name: 'Edit field', exact: true })).toHaveCount(3)
     }
     await expect(root.getByTestId('problem-box-line')).toHaveCount(1)
@@ -211,7 +211,7 @@ test('Problems shows each declared rule once per occurrence and edits its intend
             params: { graphId: 'inner', nodeId: 'target', sectionId: 'size', collapsed: true } })
         })
         const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
-        await block.getByTestId('problem-box-line').filter({ hasText: `${field}: Use a smaller even value` })
+        await block.getByTestId('problem-box-line').filter({ hasText: `${field} Use a smaller even value` })
           .first().getByRole('button', { name: 'Edit field', exact: true }).click()
         await expect(input).toBeFocused()
         await expect(input).toHaveValue(value)
@@ -223,7 +223,7 @@ test('Problems shows each declared rule once per occurrence and edits its intend
       }
     }
   }
-  await first.getByTestId('problem-box-line').filter({ hasText: 'w: Use a smaller even value' })
+  await first.getByTestId('problem-box-line').filter({ hasText: 'w Use a smaller even value' })
     .first().getByRole('button', { name: 'Edit field', exact: true }).click()
   await expect(input).toBeFocused()
   await input.fill('4')

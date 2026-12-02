@@ -1,7 +1,7 @@
 import { outputRowKey, type SceneNode } from '@dinkster/canvas'
-import { buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, elaborateInterface, elabInputsOf, elabOutputsOf,
+import { buildGraphConnectivity, canonicalTypeIdOf, documentNodeResolver, isMessageName, messageName, effectiveOccurrenceTopology, elaborateInterface, elabInputsOf, elabOutputsOf,
   isPortEndpoint, isWidgetTapRef, occurrenceDynamicView, planOccurrenceLinkCommand,
-  type CommandInvocation, type Diagnostic, type Json, type LinkEndpoint, type Occurrence, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
+  type CommandInvocation, type Diagnostic, type Json, type LinkEndpoint, type MessageName, type MessageParts, type Occurrence, type SchemaResolver, type TypeExpr, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionLogEntry } from '@dinkster/client'
 import type { ProblemFix } from './problem-fixes.js'
 import { resolveNodeOccurrence, type NodeProblemKind, type NodeProblemLine } from './problem-display.js'
@@ -15,8 +15,8 @@ export interface ProblemBoxLine {
   readonly key: string
   readonly kind: NodeProblemKind | 'info'
   readonly row?: string
-  readonly rowName?: string
-  readonly message: string
+  readonly rowName?: MessageName
+  readonly message: string | MessageParts
   readonly actions: readonly ProblemBoxAction[]
   readonly problem?: NodeProblemLine
   readonly fix?: ProblemFix
@@ -84,6 +84,8 @@ export interface ProblemBoxRow {
   /** The row holds a field the user can put the cursor in. */
   readonly field: boolean
   readonly secret?: boolean
+  /** Canonical type id of the row's pin. */
+  readonly type?: string
 }
 
 /** Runtime details remain in Log; the node shows only the message and its input row. */
@@ -121,17 +123,29 @@ export function runtimeProblemBoxLines(
   })
 }
 
+/** The catalog sentence that words a line whose input is its `rowName`, in place of the problem's own message. */
+export function problemBoxSentence(diagnostic: Diagnostic): 'problemBox.listIntoSingle' | 'problemBox.singleIntoList' | 'problemBox.required' | undefined {
+  return diagnostic.code === 'validation.list-into-scalar' || diagnostic.code === 'solve.listIntoScalar' ? 'problemBox.listIntoSingle'
+    : diagnostic.code === 'validation.scalar-into-list' || diagnostic.code === 'solve.scalarIntoList' ? 'problemBox.singleIntoList'
+    : diagnostic.code === 'compile.input.missing' && diagnostic.hiddenRequiredField === undefined ? 'problemBox.required' : undefined
+}
+
+export const pinType = (type: TypeExpr): { readonly type?: string } => {
+  const id = canonicalTypeIdOf(type)
+  return id === undefined ? {} : { type: id }
+}
+
 /** Visible rows top to bottom, followed by fields hidden by presentation state. */
 export function problemBoxRows(node: SceneNode): readonly ProblemBoxRow[] {
   const rows: ProblemBoxRow[] = []
   for (const row of [...node.layout.rows, ...(node.fieldRows ?? [])]) {
     if (row.kind === 'widget') {
       if (rows.some((candidate) => candidate.key === row.valueKey)) continue
-      rows.push({ key: row.valueKey, name: row.name ?? row.label, field: true, ...(row.secret === true ? { secret: true } : {}) })
-      if (row.inputId !== row.valueKey) rows.push({ key: row.inputId, name: row.name ?? row.label, field: true, ...(row.secret === true ? { secret: true } : {}) })
+      rows.push({ key: row.valueKey, name: row.name ?? row.label, field: true, ...(row.secret === true ? { secret: true } : {}), ...pinType(row.type) })
+      if (row.inputId !== row.valueKey) rows.push({ key: row.inputId, name: row.name ?? row.label, field: true, ...(row.secret === true ? { secret: true } : {}), ...pinType(row.type) })
     } else if (row.kind === 'ports') {
-      if (row.input !== undefined) rows.push({ key: row.input.portId, name: row.input.name ?? row.input.label, field: false })
-      if (row.output !== undefined) rows.push({ key: outputRowKey(row.output.portId), name: row.output.name ?? row.output.label, field: false })
+      if (row.input !== undefined) rows.push({ key: row.input.portId, name: row.input.name ?? row.input.label, field: false, ...pinType(row.input.type) })
+      if (row.output !== undefined) rows.push({ key: outputRowKey(row.output.portId), name: row.output.name ?? row.output.label, field: false, ...pinType(row.output.type) })
     } else if (row.kind === 'fallback') {
       rows.push({ key: row.valueKey, name: row.label, field: false })
     }
@@ -156,7 +170,7 @@ export function problemBoxLines(
   problems: readonly NodeProblemLine[],
   rows: readonly ProblemBoxRow[],
   rowName: (row: string) => string,
-  display: (problem: NodeProblemLine) => string = (problem) => problem.diagnostic.message,
+  display: (problem: NodeProblemLine) => string | MessageParts = (problem) => problem.diagnostic.message,
   wires?: { readonly document: WorkflowDocument; readonly resolve: SchemaResolver; readonly occurrence?: Occurrence; readonly readOnly?: boolean },
 ): readonly (ProblemBoxLine & { readonly kind: NodeProblemKind; readonly problem: NodeProblemLine })[] {
   const order = new Map<string, number>()
@@ -180,6 +194,11 @@ export function problemBoxLines(
         ? typeof diagnostic.data?.['inputName'] === 'string' && typeof diagnostic.data?.['senderName'] === 'string'
           ? { input: diagnostic.data['inputName'], sender: diagnostic.data['senderName'] } : undefined
         : listInputNames(wires.document, wires.resolve, anchored)
+      const nodeMessageParts = diagnostic.data?.['nodeMessageParts']
+      const name = (text: string): MessageName => {
+        const output = problem.row?.startsWith(outputRowKey('')) === true
+        return messageName(output ? 'output' : 'input', text, row?.type)
+      }
       const removal = wires === undefined || wires.readOnly === true ? undefined : problemWireRemoval(wires.document, wires.resolve,
         wires.occurrence === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: wires.occurrence } })
       const actions: readonly ProblemBoxAction[] = listInputDirection(diagnostic) !== undefined
@@ -200,17 +219,37 @@ export function problemBoxLines(
           ]
         : diagnostic.code === 'mount.unavailable' ? []
         : row?.field === true ? ['edit-field'] : []
+      // The list and required sentences are worded by the view and name this input themselves.
+      const shownName = problem.row === undefined ? undefined : row?.name || rowName(problem.row) || undefined
+      // Without the drawn row, the input the solver's own sentence names.
+      const solverName = Array.isArray(nodeMessageParts)
+        ? (nodeMessageParts as MessageParts).find((part): part is MessageName => isMessageName(part) && part.kind === 'input') : undefined
+      const input = shownName === undefined ? solverName : name(shownName)
+      if (problemBoxSentence(diagnostic) !== undefined && input !== undefined) return {
+        key,
+        kind: problem.kind,
+        ...(problem.row === undefined ? {} : { row: problem.row }),
+        rowName: input,
+        message: display(problem),
+        actions: removal === undefined ? actions : ['remove-wires'],
+        ...(removal === undefined ? {} : { wireCount: removal.count }),
+        ...(listNames === undefined ? {} : { listNames }),
+        problem,
+      }
       return {
         key,
         kind: problem.kind,
         ...(problem.row === undefined ? {} : {
           row: problem.row,
           ...(typeof nodeMessage === 'string' && diagnostic.code !== 'node.rule.failed' && diagnostic.code !== 'asset.availability.missing'
-            ? {} : { rowName: row?.name ?? rowName(problem.row) }),
+            ? {} : { rowName: name(row?.name ?? rowName(problem.row)) }),
         }),
         ...(diagnostic.code === 'compile.input.missing' && diagnostic.hiddenRequiredField !== undefined
-          ? { rowName: diagnostic.hiddenRequiredField } : {}),
-        message: typeof nodeMessage === 'string' ? nodeMessage : display(problem),
+          ? { rowName: name(diagnostic.hiddenRequiredField) } : {}),
+        // A name the source could not type takes the drawn row's pin type.
+        message: Array.isArray(nodeMessageParts) ? (nodeMessageParts as MessageParts).map((part) => isMessageName(part)
+          && part.kind === 'input' && part.type === undefined && row?.type !== undefined && part.text === row.name ? { ...part, type: row.type } : part)
+          : typeof nodeMessage === 'string' ? nodeMessage : display(problem),
         actions: removal === undefined ? actions : ['remove-wires'],
         ...(removal === undefined ? {} : { wireCount: removal.count }),
         ...(listNames === undefined ? {} : { listNames }),

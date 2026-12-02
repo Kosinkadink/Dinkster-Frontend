@@ -27,7 +27,7 @@ const mount = (entries: () => PaletteEntry[], options: {
   anchor?: PaletteAnchor; recent?: readonly string[]; onCommit?: (entry: PaletteEntry) => void; onHelp?: (entry: PaletteEntry) => void
   onRemoveLinkDrop?: () => void; bounds?: { width: number; height: number }; catalogRecovery?: () => JSX.Element
   typeDisplayNames?: TypeDisplayNames
-  replacement?: Parameters<typeof NodePalette>[0]['replacement']
+  replacement?: Parameters<typeof NodePalette>[0]['replacement']; onClose?: () => void
 } = {}) => {
   const root = document.createElement('div')
   document.body.append(root)
@@ -41,7 +41,7 @@ const mount = (entries: () => PaletteEntry[], options: {
     typeDisplayNames={options.typeDisplayNames}
     replacement={options.replacement}
     {...(options.onHelp === undefined ? {} : { onHelp: options.onHelp })}
-    onRemoveLinkDrop={options.onRemoveLinkDrop ?? (() => {})} onClose={() => {}} />
+    onRemoveLinkDrop={options.onRemoveLinkDrop ?? (() => {})} onClose={options.onClose ?? (() => {})} />
   }, root)
   const surface = document.body.querySelector<HTMLElement>('[data-testid="node-palette"]')!
   const input = surface.querySelector<HTMLInputElement>('[role="combobox"]')!
@@ -53,6 +53,28 @@ const button = (root: HTMLElement, name: string) => [...root.querySelectorAll<HT
   .find((element) => element.getAttribute('aria-label') === name || element.textContent === name)!
 
 describe('NodePalette shared search', () => {
+  it.each([false, true])('moves with Up and Down, chooses with Enter and closes with Escape (replacement %s)', (replacing) => {
+    const commit = vi.fn()
+    const close = vi.fn()
+    const view = mount(() => [entry('alpha', 'Alpha'), entry('beta', 'Beta'), entry('gamma', 'Gamma')], {
+      onCommit: commit, onClose: close,
+      ...(replacing ? { replacement: { count: 1, losses: () => ({ wires: [], rows: [] }) } } : {}),
+    })
+    try {
+      const selected = () => rows(view.root).find((row) => row.getAttribute('aria-selected') === 'true')?.dataset.key
+      expect(selected()).toBe('entry:alpha')
+      key(view.input, 'ArrowDown')
+      key(view.input, 'ArrowDown')
+      key(view.input, 'ArrowUp')
+      expect(selected()).toBe('entry:beta')
+      key(view.input, 'Enter')
+      expect(commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'beta' }))
+      expect(close).not.toHaveBeenCalled()
+      key(view.input, 'Escape')
+      expect(close).toHaveBeenCalledOnce()
+    } finally { view.dispose() }
+  })
+
   it.each([
     [1, 0, 'loses 1 wire'], [0, 1, 'loses 1 subgraph row'], [2, 1, 'loses 2 wires and 1 subgraph row'],
   ] as const)('lists lossless replacements first and keeps %s wire/%s row losses choosable', (wires, rowCount, summary) => {

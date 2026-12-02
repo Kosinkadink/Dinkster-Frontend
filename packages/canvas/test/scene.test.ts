@@ -2512,7 +2512,7 @@ describe('solver verdicts on scene edges', () => {
     expect(bad.mismatch).toBe(true)
     expect(bad.mismatchKind).toBe('warning')
     expect(bad.diagnostics).toEqual([
-      expect.objectContaining({ code: 'solve.linkMismatch', message: 'Sink: In needs latent data, but IMAGE sends an image.' }),
+      expect.objectContaining({ code: 'solve.linkMismatch', message: 'Sink: in needs latent data, but IMAGE sends an image.' }),
     ])
     const good = scene.links.find((l) => l.id === 'good')!
     expect(good.mismatch).toBeUndefined()
@@ -2545,7 +2545,7 @@ describe('solver verdicts on scene edges', () => {
       expect(link.mismatch).toBe(true)
       expect(link.mismatchKind).toBe('warning')
       expect(link.diagnostics).toEqual([
-        expect.objectContaining({ code: 'solve.varConflict', message: 'Variable switch: In receives an image, but its output feeds the input in of Sink, which needs latent data.' }),
+        expect.objectContaining({ code: 'solve.varConflict', message: 'Variable switch: in receives an image, but its output feeds in of Sink, which needs latent data.' }),
       ])
     }
   })

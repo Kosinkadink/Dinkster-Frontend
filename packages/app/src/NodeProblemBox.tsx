@@ -18,11 +18,13 @@ import Unplug from 'lucide-solid/icons/unplug'
 import Repeat from 'lucide-solid/icons/repeat'
 import List from 'lucide-solid/icons/list'
 import ListFilter from 'lucide-solid/icons/list-filter'
-import { useAppMessage } from './locale.js'
-import type { ProblemBoxAction, ProblemBoxLine } from './problem-box.js'
+import { messageName } from '@dinkster/core'
+import { useAppMessage, useAppNames } from './locale.js'
+import { problemBoxSentence, type ProblemBoxAction, type ProblemBoxLine } from './problem-box.js'
 import { problemFixIcon, problemFixLabel, problemFixLabels } from './problem-fixes.js'
 
-export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>): readonly ProblemBoxViewLine[] {
+export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>,
+  names: ReturnType<typeof useAppNames>): readonly ProblemBoxViewLine[] {
   const actionLabel = (action: ProblemBoxAction): string => action === 'set-secret'
     ? message('problems.action.setSecret')
     : action === 'replace-secret' ? message('problems.action.replaceSecret')
@@ -48,19 +50,18 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     : action === 'show-log' ? ScrollText
     : action === 'dismiss-run' ? X
     : FileSearch
+  const sentence = (line: ProblemBoxLine) => line.problem === undefined ? undefined : problemBoxSentence(line.problem.diagnostic)
   return lines.map((line) => ({
     key: line.key,
     kind: line.kind,
     ...(line.row === undefined ? {} : { row: line.row }),
-    ...(line.rowName === undefined ? {} : { rowName: line.rowName }),
-    message: line.problem?.diagnostic.code === 'validation.list-into-scalar' || line.problem?.diagnostic.code === 'solve.listIntoScalar'
-      ? message('problemBox.listIntoSingle', line.listNames ?? { input: line.rowName ?? '', sender: '' })
-      : line.problem?.diagnostic.code === 'validation.scalar-into-list' || line.problem?.diagnostic.code === 'solve.scalarIntoList'
-      ? message('problemBox.singleIntoList', line.listNames ?? { input: line.rowName ?? '', sender: '' })
+    ...(line.rowName === undefined || sentence(line) !== undefined ? {} : { rowName: line.rowName }),
+    message: line.listNames !== undefined && sentence(line) !== undefined
+      ? names(sentence(line)!, { input: messageName('input', line.listNames.input), sender: messageName('node', line.listNames.sender) })
+      : line.rowName !== undefined && sentence(line) !== undefined ? names(sentence(line)!, { input: line.rowName })
       : line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
-      ? line.problem.diagnostic.hiddenRequiredField !== undefined
-        ? message('problemBox.requiredHidden')
-        : message('problemBox.required', { label: line.rowName.charAt(0).toUpperCase() + line.rowName.slice(1) })
+      && line.problem.diagnostic.hiddenRequiredField !== undefined
+      ? message('problemBox.requiredHidden')
       : line.message,
     ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
     actions: line.fix === undefined
@@ -93,7 +94,8 @@ export function NodeProblemBox(props: {
   readonly ref?: (element: HTMLDivElement) => void
 }) {
   const message = useAppMessage()
-  const viewLines = () => problemBoxViewLines(props.lines, message)
+  const names = useAppNames()
+  const viewLines = () => problemBoxViewLines(props.lines, message, names)
   const lineOf = (view: ProblemBoxViewLine | undefined): ProblemBoxLine | undefined =>
     view === undefined ? undefined : props.lines.find((line) => line.key === view.key)
   return (

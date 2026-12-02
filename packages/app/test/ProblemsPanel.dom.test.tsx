@@ -41,6 +41,7 @@ const workflow: WorkflowDocument = {
       nodes: {
         n1: { id: asNodeId('n1'), type: 'Sampler', title: 'Error sampler', values: {} },
         n2: { id: asNodeId('n2'), type: 'Sampler', title: 'Warning sampler', values: {} },
+        n3: { id: asNodeId('n3'), type: 'dev.missing.node', values: {} },
       },
     },
   },
@@ -107,6 +108,15 @@ afterEach(() => {
 })
 
 describe('ProblemsPanel browser interactions', () => {
+  it('names a node that is not installed without its stored id or type id', () => {
+    const panel = mountPanel(undefined, () => [diag('error', 'compile', 'compile.schema.unknown', "unknown node type 'dev.missing.node'", {
+      refs: [{ graphId: 'g0', nodeId: 'n3' }], anchor: { occurrence: { instancePath: [], node: asNodeId('n3') } },
+    })])
+    expect(panel.root.textContent).toContain('This node is not installed.')
+    expect(panel.root.textContent).not.toMatch(/dev\.missing\.node|\bn3\b/u)
+    panel.unmount()
+  })
+
   it('translates list refusals in Problems and the node box without reading engine prose', () => {
     const problems = ['validation.list-into-scalar', 'validation.scalar-into-list',
       'solve.listIntoScalar', 'solve.scalarIntoList'].map((code) => diag(
@@ -222,7 +232,7 @@ describe('ProblemsPanel browser interactions', () => {
       expect(actions).toHaveLength(1)
       const mediaLine = [...root.querySelectorAll('[data-testid="problem-box-line"]')].find((row) => row.textContent?.includes('portrait.png'))!
       expect(mediaLine.querySelector('.problem-box-message')?.textContent).toBe('portrait.png is missing on Models.')
-      expect(mediaLine.textContent).toContain('image:')
+      expect(mediaLine.querySelector('[data-testid="name-chip"]')?.textContent).toBe('image')
       const mediaProblem = app.problems.get().find((entry) => entry.code === 'asset.availability.missing' && entry.data?.['input'] === 'image')!
       expect(mediaProblem.data).toMatchObject({ graph: 'g0', node: 'n1', input: 'image', index: 0 })
       expect(app.logs.get().some((entry) => entry.message === 'portrait.png is missing on Models: g0/n1/image [1]. (asset.availability.missing)')).toBe(true)

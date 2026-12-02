@@ -53,12 +53,13 @@
  */
 
 import { diag, type Diagnostic } from '../diagnostics.js'
+import { messageName, messageParts, messagePlainText, names, type MessageName, type MessageParts } from '../message-names.js'
 import type { GraphDef, LinkData, NodeData } from '../format/document.js'
 import { asPortId, isPortEndpoint, portRefKey, type LinkId, type NodeId, type PortRef } from '../ids.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
-import { typeProblemWords, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
+import { typeHasProblemWords, typeProblemWords, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
@@ -460,27 +461,53 @@ export function solveGraphTypes(
     portTypes.set(node.id, { inputs, outputs })
   }
 
-  const rowLabel = (ref: PortRef, side: 'input' | 'output'): string => {
+  const rowLabel = (ref: PortRef, side: 'input' | 'output'): string | undefined => {
     const label = (side === 'input' ? inputLabels : outputLabels).get(ref.node)?.get(ref.port)
     if (label !== undefined) return label
     const schema = schemas.get(ref.node)
     const spec = schema === undefined ? undefined : (side === 'input' ? inputsOf(schema) : outputsOf(schema)).find((row) => row.id === ref.port)
-    return spec?.displayName ?? `a connected ${side}`
+    return spec?.displayName
+  }
+  /** A row as its chip, typed by its pin; a row the node no longer draws keeps its stored name. */
+  const rowName = (ref: PortRef, side: 'input' | 'output', label = rowLabel(ref, side)): MessageName | string => {
+    if (label === undefined) return `a connected ${side}`
+    const type = portTypes.get(ref.node)?.[side === 'input' ? 'inputs' : 'outputs'].get(ref.port)
+    return messageName(side, label, type === undefined ? undefined : canonicalTypeIdOf(type))
   }
   const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
-  const sourceName = (ref: PortRef, side: 'input' | 'output' = 'output'): string =>
+  const nodeName = (node: NodeId): MessageName | string => {
+    const title = nodeTitles.get(node)
+    return title === undefined ? 'the connected node' : messageName('node', title)
+  }
+  const sourceName = (ref: PortRef, side: 'input' | 'output' = 'output'): MessageParts =>
     (side === 'output' ? outputLabels : inputLabels).get(ref.node)?.size === 1
-      ? nodeTitles.get(ref.node) ?? 'the connected node'
-      : `the ${side} ${rowLabel(ref, side)} of ${nodeTitles.get(ref.node) ?? 'the connected node'}`
+      ? messageParts(nodeName(ref.node))
+      : names`${rowName(ref, side)} of ${nodeName(ref.node)}`
+  /**
+   * "Input needs X, but producer sends Y", or without the types when either
+   * has no words but its canonical id: the rows' pin colors still differ.
+   */
+  const needsButSends = (
+    to: PortRef, producer: MessageParts, toType: TypeExpr, fromType: TypeExpr,
+    toForm?: 'value' | 'one', fromForm?: 'value' | 'one',
+  ): MessageParts => typeHasProblemWords(toType, resolve.typeDisplayNames) && typeHasProblemWords(fromType, resolve.typeDisplayNames)
+    ? names`${rowName(to, 'input')} needs ${words(toType, toForm)}, but ${producer} sends ${words(fromType, fromForm)}.`
+    : names`${rowName(to, 'input')} cannot take ${producer}.`
   const problem = (
     severity: Diagnostic['severity'], code: string, ref: PortRef, side: 'input' | 'output',
-    nodeMessage: string, rest: Pick<Diagnostic, 'accessibleDescription' | 'anchor' | 'data'> = {},
-  ): Diagnostic => diag(severity, 'schema', code, `${nodeTitles.get(ref.node) ?? 'Node'}: ${nodeMessage}`, {
-    ...rest,
-    anchor: { ...rest.anchor, port: ref },
-    refs: [{ graphId: def.id, nodeId: ref.node, portId: ref.port, direction: side }],
-    data: { ...rest.data, nodeMessage },
-  })
+    nodeMessage: string | MessageParts, rest: Pick<Diagnostic, 'accessibleDescription' | 'anchor' | 'data'> = {},
+  ): Diagnostic => {
+    const parts = messageParts(nodeMessage)
+    const title = nodeTitles.get(ref.node)
+    const full = messageParts(title === undefined ? 'Node' : messageName('node', title), ': ', parts)
+    return diag(severity, 'schema', code, messagePlainText(full), {
+      ...rest,
+      messageParts: full,
+      anchor: { ...rest.anchor, port: ref },
+      refs: [{ graphId: def.id, nodeId: ref.node, portId: ref.port, direction: side }],
+      data: { ...rest.data, nodeMessage: messagePlainText(parts), nodeMessageParts: parts },
+    })
+  }
 
   const typeAt = (ref: PortRef, side: 'input' | 'output'): TypeExpr | undefined => {
     const entry = portTypes.get(ref.node)
@@ -588,7 +615,7 @@ export function solveGraphTypes(
         // The node elaborated but this port does not currently exist
         // (inactive branch, removed member, renamed schema port).
         diagnostics.push(
-          problem(fromType !== undefined && !dormantInputs.get(missing.node)?.(missing.port) ? 'error' : 'warning', 'solve.portMissing', missing, fromType === undefined ? fromSide : 'input', `This node no longer has the ${fromType === undefined ? fromSide : 'input'} "${missing.port}". A wire is still connected to it.`, {
+          problem(fromType !== undefined && !dormantInputs.get(missing.node)?.(missing.port) ? 'error' : 'warning', 'solve.portMissing', missing, fromType === undefined ? fromSide : 'input', names`It no longer has ${rowName(missing, fromType === undefined ? fromSide : 'input', missing.port)}. A wire is still connected to it.`, {
             anchor: source.kind === 'link' ? { link: source.id, port: missing } : { port: missing },
           }),
         )
@@ -604,7 +631,7 @@ export function solveGraphTypes(
     const toKey = to.port
     if (fromSide === 'output' && optionalOutputs.get(from.node)?.has(fromKey) && failInputs.get(to.node)?.has(toKey)) {
       diagnostics.push(
-        problem('warning', 'solve.maybeAbsent', to, 'input', `${capitalized(rowLabel(to, 'input'))} needs a value, but ${sourceName(from, fromSide)} may send nothing.`, {
+        problem('warning', 'solve.maybeAbsent', to, 'input', names`${rowName(to, 'input')} needs a value, but ${sourceName(from, fromSide)} may send nothing.`, {
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
         }),
       )
@@ -650,12 +677,12 @@ export function solveGraphTypes(
   ): void => {
     options.onWork?.('constraint')
     const origin = typeEdges.get(sourceKey(source))?.find((edge) => edge.from.node === from.node && edge.from.port === from.port)
-    const producer = source.kind === 'projectedInput' ? 'the outer input' : sourceName(from, origin?.fromSide)
+    const producer = source.kind === 'projectedInput' ? messageParts('the outer input') : sourceName(from, origin?.fromSide)
     const recordProblem = recordConnectionProblem(fromType, toType)
     const recordMessage = recordProblem === undefined ? undefined
       : recordProblem.fields.length === 0 && (fromType.kind === 'record' || toType.kind === 'record')
         ? `Expected ${words(recordProblem.expected)}; got ${words(recordProblem.actual!)}.`
-      : `${capitalized(rowLabel(to, 'input'))} needs ${words(recordProblem.expected)}${recordProblem.fields.length === 0 ? ''
+      : names`${rowName(to, 'input')} needs ${words(recordProblem.expected)}${recordProblem.fields.length === 0 ? ''
         : ` in its field ${recordProblem.fields.map((field) => field.displayName || capitalized(field.name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' '))).join(' in field ')}`}, but ${producer} sends ${recordProblem.actual === undefined ? 'nothing' : words(recordProblem.actual)}.`
     // Consult the whole runtime type before peeling any constructor. An
     // atom counterpart does not imply list/asset/tuple equivalence.
@@ -668,7 +695,7 @@ export function solveGraphTypes(
       const code = cf === 'list' && ct === 'scalar' ? 'solve.listIntoScalar'
         : cf === 'scalar' && ct === 'list' ? 'solve.scalarIntoList' : 'solve.linkMismatch'
       if (!accepted) diagnostics.push(
-        problem('error', code, to, 'input', (recordProblem?.fields.length ? recordMessage : undefined) ?? sameNameRefusal(origin?.toType ?? toType, fromType) ?? `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(fromType)}.`, {
+        problem('error', code, to, 'input', (recordProblem?.fields.length ? recordMessage : undefined) ?? sameNameRefusal(origin?.toType ?? toType, fromType) ?? needsButSends(to, producer, origin?.toType ?? toType, fromType), {
           accessibleDescription: typeDescription(origin?.toType ?? toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
           data: { sourceNode: from.node, sourcePort: from.port, inputName: capitalized(rowLabel(to, 'input')), senderName: producer },
@@ -709,7 +736,7 @@ export function solveGraphTypes(
     if (fromType.kind === 'tuple' && toType.kind === 'tuple') {
       if (fromType.elements.length !== toType.elements.length) {
         setVerdict(source, 'mismatch')
-        diagnostics.push(problem('warning', 'solve.tupleArity', to, 'input', `${capitalized(rowLabel(to, 'input'))} needs a group of ${toType.elements.length} values, but ${producer} sends a group of ${fromType.elements.length}.`, { anchor: { ...(source.kind === 'link' ? { link: source.id } : {}) } }))
+        diagnostics.push(problem('warning', 'solve.tupleArity', to, 'input', names`${rowName(to, 'input')} needs a group of ${toType.elements.length} values, but ${producer} sends a group of ${fromType.elements.length}.`, { anchor: { ...(source.kind === 'link' ? { link: source.id } : {}) } }))
       } else {
         fromType.elements.forEach((element, index) => unify(element, toType.elements[index]!, from, to, source, allowCoercion, fromVariableKeys))
       }
@@ -748,7 +775,7 @@ export function solveGraphTypes(
       setVerdict(source, 'mismatch')
       const code = cf === 'list' ? 'solve.listIntoScalar' : 'solve.scalarIntoList'
       diagnostics.push(
-        problem('error', code, to, 'input', `${capitalized(rowLabel(to, 'input'))} needs ${words(toType, ct === 'list' ? 'value' : 'one')}, but ${producer} sends ${words(fromType, cf === 'list' ? 'value' : 'one')}.`, {
+        problem('error', code, to, 'input', needsButSends(to, producer, toType, fromType, ct === 'list' ? 'value' : 'one', cf === 'list' ? 'value' : 'one'), {
           accessibleDescription: typeDescription(toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
           data: { sourceNode: from.node, sourcePort: from.port, inputName: capitalized(rowLabel(to, 'input')), senderName: producer },
@@ -854,7 +881,7 @@ export function solveGraphTypes(
           // Mixed-cardinality union with no matching members left: mismatch.
           setVerdict(source, 'mismatch')
           diagnostics.push(
-            problem('warning', 'solve.linkMismatch', to, 'input', `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(origin?.fromType ?? fromType)}.`, {
+            problem('warning', 'solve.linkMismatch', to, 'input', needsButSends(to, producer, origin?.toType ?? toType, origin?.fromType ?? fromType), {
               accessibleDescription: typeDescription(origin?.toType ?? toType, origin?.fromType ?? fromType),
               anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
               data: { sourceNode: from.node, sourcePort: from.port },
@@ -880,7 +907,7 @@ export function solveGraphTypes(
     }
     setVerdict(source, 'mismatch')
     diagnostics.push(
-      problem('warning', 'solve.linkMismatch', to, 'input', sameNameRefusal(origin?.toType ?? toType, origin?.fromType ?? fromType) ?? `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(origin?.fromType ?? fromType)}.`, {
+      problem('warning', 'solve.linkMismatch', to, 'input', sameNameRefusal(origin?.toType ?? toType, origin?.fromType ?? fromType) ?? needsButSends(to, producer, origin?.toType ?? toType, origin?.fromType ?? fromType), {
         accessibleDescription: typeDescription(origin?.toType ?? toType, origin?.fromType ?? fromType),
         anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
         data: { sourceNode: from.node, sourcePort: from.port },
@@ -930,7 +957,7 @@ export function solveGraphTypes(
     if (toType === undefined) {
       if (portTypes.has(projected.to.node)) {
         diagnostics.push(
-          problem(dormantInputs.get(projected.to.node)?.(projected.to.port) ? 'warning' : 'error', 'solve.portMissing', projected.to, 'input', `This node no longer has the input "${projected.to.port}". A wire is still connected to it.`, {
+          problem(dormantInputs.get(projected.to.node)?.(projected.to.port) ? 'warning' : 'error', 'solve.portMissing', projected.to, 'input', names`It no longer has ${rowName(projected.to, 'input', projected.to.port)}. A wire is still connected to it.`, {
             anchor: { port: projected.to },
           }),
         )
@@ -995,7 +1022,7 @@ export function solveGraphTypes(
       const ref = { node, port: asPortId(port) }
       const message = resolved.element.kind === 'tuple' && typeof resolved.index === 'number'
         ? `Position ${resolved.index} was chosen, but the group has ${resolved.element.elements.length} values.`
-        : `${capitalized(rowLabel(ref, 'output'))} needs a group and a fixed position in it.`
+        : names`${rowName(ref, 'output')} needs a group and a fixed position in it.`
       diagnostics.push(problem('error', 'solve.tupleProjection', ref, 'output', message))
     }
   }
@@ -1065,10 +1092,14 @@ export function solveGraphTypes(
       const sameNameMessage = distinct.length === 2
         ? sameNameRefusal(typeExprFromTypeId(distinct[0]!), typeExprFromTypeId(distinct[1]!)) : undefined
       const owners = typeListOwners(distinct, resolve.typeDisplayNames)
-      const named = [...brought]
-        .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
-        .map(([port, types]) => `the input ${labels?.get(port) ?? port} is ${[...types].map((type) => `${words(typeExprFromTypeId(type))}${owners.has(type) ? ` from ${owners.get(type)}` : ''}`).join(' or ')}`)
-      return { key, node, into, accessibleDescription: distinct.join(', '), message: sameNameMessage ?? `The inputs must be the same type, but ${named.join(' and ')}.` }
+      const ports = [...brought].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
+      const rows = ports.map(([port]) => rowName({ node, port: asPortId(port) }, 'input', labels?.get(port) ?? port))
+      const message = sameNameMessage ?? (distinct.every((type) => typeHasProblemWords(typeExprFromTypeId(type), resolve.typeDisplayNames))
+        ? names`The inputs must be the same type, but ${messageParts(...ports.flatMap(([, types], index) => [
+          ...(index === 0 ? [] : [' and ']), rows[index]!,
+          ` is ${[...types].map((type) => `${words(typeExprFromTypeId(type))}${owners.has(type) ? ` from ${owners.get(type)}` : ''}`).join(' or ')}`]))}.`
+        : names`${messageParts(...rows.flatMap((row, index) => index === 0 ? [row] : [index === rows.length - 1 ? ' and ' : ', ', row]))} must be the same type.`)
+      return { key, node, into, accessibleDescription: distinct.join(', '), message }
     })
   }
   const refused = new Set<VarRecord>()
@@ -1114,20 +1145,34 @@ export function solveGraphTypes(
       [...nestedVariablesOf(type)].some((variable) => vars.find(varKeyOf(ownerNode, variable.templateId)) === root))
     const target = ref ?? { node: ownerNode, port: asPortId(declared?.[0] ?? '') }
     const side = incoming !== undefined || firstSlotBinding !== undefined || outgoing === undefined ? 'input' : 'output'
-    let message: string
+    let message: string | MessageParts
+    const hasWords = (...types: readonly TypeExpr[]): boolean => types.every((type) => typeHasProblemWords(type, resolve.typeDisplayNames))
     if (firstSlotBinding !== undefined) {
       const selected = specializedSlots.find((slot) => slot.ref.node === target.node && slot.ref.port === target.port)!.selectedType
-      const origin = incoming === undefined ? undefined : incoming.source.kind === 'projectedInput' ? 'the outer input' : sourceName(incoming.from, incoming.fromSide)
-      message = (incoming === undefined ? declared === undefined ? undefined : sameNameRefusal(declared[1], selected) : sameNameRefusal(selected, incoming.fromType)) ?? `${capitalized(rowLabel(target, 'input'))} is set to ${words(selected, 'name')}, but ${incoming === undefined
-        ? `the input ${declared === undefined ? rowLabel(target, 'input') : rowLabel({ node: ownerNode, port: asPortId(declared[0]) }, 'input')} needs ${words(declared?.[1] ?? { kind: 'wildcard' }, 'name')}`
-        : `${origin} sends ${words(incoming.fromType)}`}.`
+      const origin = incoming === undefined ? undefined : incoming.source.kind === 'projectedInput' ? messageParts('the outer input') : sourceName(incoming.from, incoming.fromSide)
+      const needing = declared === undefined ? rowName(target, 'input') : rowName({ node: ownerNode, port: asPortId(declared[0]) }, 'input')
+      message = (incoming === undefined ? declared === undefined ? undefined : sameNameRefusal(declared[1], selected) : sameNameRefusal(selected, incoming.fromType)) ?? (
+        incoming === undefined
+          ? hasWords(selected, declared?.[1] ?? { kind: 'wildcard' })
+            ? names`${rowName(target, 'input')} is set to ${words(selected, 'name')}, but ${needing} needs ${words(declared?.[1] ?? { kind: 'wildcard' }, 'name')}.`
+            : names`${rowName(target, 'input')} is set to a type ${needing} cannot take.`
+          : hasWords(selected, incoming.fromType)
+            ? names`${rowName(target, 'input')} is set to ${words(selected, 'name')}, but ${origin!} sends ${words(incoming.fromType)}.`
+            : names`${rowName(target, 'input')} is set to a type ${origin!} does not send.`)
     } else if (incoming !== undefined && outgoing !== undefined) {
-      message = sameNameRefusal(outgoing.toType, incoming.fromType) ?? `${capitalized(rowLabel(incoming.to, 'input'))} receives ${words(incoming.fromType)}, but its output feeds the input ${rowLabel(outgoing.to, 'input')} of ${nodeTitles.get(outgoing.to.node)}, which needs ${words(outgoing.toType)}.`
+      message = sameNameRefusal(outgoing.toType, incoming.fromType) ?? (hasWords(incoming.fromType, outgoing.toType)
+        ? names`${rowName(incoming.to, 'input')} receives ${words(incoming.fromType)}, but its output feeds ${rowName(outgoing.to, 'input')} of ${nodeName(outgoing.to.node)}, which needs ${words(outgoing.toType)}.`
+        : names`${rowName(incoming.to, 'input')} receives a type that ${rowName(outgoing.to, 'input')} of ${nodeName(outgoing.to.node)} cannot take.`)
     } else if (incoming !== undefined) {
-      const origin = incoming.source.kind === 'projectedInput' ? 'the outer input' : sourceName(incoming.from, incoming.fromSide)
-      message = sameNameRefusal(incoming.toType, incoming.fromType) ?? `${capitalized(rowLabel(target, 'input'))} needs ${words(incoming.toType)}, but ${origin} sends ${words(incoming.fromType)}.`
+      const origin = incoming.source.kind === 'projectedInput' ? messageParts('the outer input') : sourceName(incoming.from, incoming.fromSide)
+      message = sameNameRefusal(incoming.toType, incoming.fromType) ?? needsButSends(target, origin, incoming.toType, incoming.fromType)
     } else {
-      message = `${capitalized(rowLabel(target, side))} must match the connected inputs, but ${edges.map((edge) => `the input ${rowLabel(edge.to, 'input')} of ${nodeTitles.get(edge.to.node)} needs ${words(edge.toType)}`).join(' and ')}.`
+      const needs = edges.map((edge) => hasWords(edge.toType)
+        ? names`${rowName(edge.to, 'input')} of ${nodeName(edge.to.node)} needs ${words(edge.toType)}`
+        : names`${rowName(edge.to, 'input')} of ${nodeName(edge.to.node)}`)
+      message = hasWords(...edges.map((edge) => edge.toType))
+        ? names`${rowName(target, side)} must match the connected inputs, but ${messageParts(...needs.flatMap((need, index) => index === 0 ? [need] : [' and ', need]))}.`
+        : names`${rowName(target, side)} must match ${messageParts(...needs.flatMap((need, index) => index === 0 ? [need] : [' and ', need]))}.`
     }
     diagnostics.push(
       problem('warning', 'solve.varConflict', target, side, message, {
@@ -1160,7 +1205,9 @@ export function solveGraphTypes(
       if (declared === undefined) continue
       const solved = substitute(declared, trace.ref.node)
       if (!isKnown(solved) || typesCompatible(solved, slot.selectedType)) continue
-      diagnostics.push(problem('warning', 'solve.slot.staleSpecialization', slot.ref, 'input', sameNameRefusal(slot.selectedType, solved) ?? `${capitalized(rowLabel(slot.ref, 'input'))} is set to ${words(slot.selectedType, 'name')}, but ${sourceName(trace.ref)} sends ${words(solved)}.`, {
+      diagnostics.push(problem('warning', 'solve.slot.staleSpecialization', slot.ref, 'input', sameNameRefusal(slot.selectedType, solved) ?? (typeHasProblemWords(slot.selectedType, resolve.typeDisplayNames) && typeHasProblemWords(solved, resolve.typeDisplayNames)
+        ? names`${rowName(slot.ref, 'input')} is set to ${words(slot.selectedType, 'name')}, but ${sourceName(trace.ref)} sends ${words(solved)}.`
+        : names`${rowName(slot.ref, 'input')} is set to a type ${sourceName(trace.ref)} does not send.`), {
         accessibleDescription: typeDescription(slot.selectedType, solved),
         anchor: { port: slot.ref },
         data: { sourceNode: trace.ref.node, sourcePort: trace.ref.port },
