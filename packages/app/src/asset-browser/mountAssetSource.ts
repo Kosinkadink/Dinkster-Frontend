@@ -1,9 +1,6 @@
 import type { DinksterConnection, MountDescriptor, MountEntry } from '@dinkster/client'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
-
-function kindMatches(actual: string, requested: string): boolean {
-  return requested.endsWith('/*') ? actual.startsWith(requested.slice(0, -1)) : actual === requested
-}
+import { assetKindMatches } from './helpers.js'
 
 export function normalizeMountEntry(adapterId: string, label: string, entry: MountEntry): AssetBrowserItem {
   return {
@@ -71,11 +68,17 @@ export async function mountAssetSources(
     .filter((mount) => kind?.startsWith('model/') === true || !mount.kind?.startsWith('model/'))
   if (kind === undefined) return mounts.map((mount) => mountAssetSource(connection, mount.id))
   const scoped = await Promise.all(mounts.map(async (mount) => {
-    if (mount.kind !== undefined) return kindMatches(mount.kind, kind) ? mount : undefined
-    // Model pickers read the engine's model folders, never a plain mount,
-    // even when that mount holds model files in a ComfyUI-named folder.
-    if (kind.startsWith('model/')) return undefined
-    // A generic mount must prove it currently contains the requested kind.
+    if (mount.kind !== undefined) {
+      if (assetKindMatches(mount.kind, kind)) return mount
+      if (!kind.startsWith('model/')) return undefined
+      // A file in this typed model folder can take another typed folder's
+      // canonical kind when it is the same file, so this mount is probed.
+    } else if (kind.startsWith('model/')) {
+      // A plain mount is not a model location: its model files are never a
+      // model picker's choices, even with a kind read from a folder name.
+      return undefined
+    }
+    // Any other mount must prove it currently contains the requested kind.
     // One failed probe hides only that unproven source; it must not suppress
     // independently matching typed mounts.
     const page = await connection.listMountEntries(mount.id, { path: '', recursive: true, limit: 1, kind }).catch(() => undefined)

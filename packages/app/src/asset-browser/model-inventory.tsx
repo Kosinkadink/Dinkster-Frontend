@@ -213,11 +213,21 @@ export function createModelInventory(options: ModelInventoryOptions) {
   const modelKey = (model: LogicalModel) => JSON.stringify([model.kind, model.logicalId])
   const versionFile = (model: LogicalModel, variant: LogicalModelVariant) =>
     localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || jobFor(model, variant)?.file || logicalModelVariantName(variant)
+  /** Every observed copy of a version, as its path inside the model location's folder, one each. */
+  const filePaths = (model: LogicalModel, variant: LogicalModelVariant) => [...new Set((observedByDigest().get(JSON.stringify([model.kind, variant.digest])) ?? []).map((item) => {
+    const mount = mounts().find((candidate) => item.source.id === `mount:${candidate.id}`)
+    const location = locations().find((candidate) => candidate.mounts.includes(mount?.id ?? ''))
+    const root = location?.path.replaceAll('\\', '/').replace(/\/$/, '')
+    const mounted = mount?.path?.replaceAll('\\', '/').replace(/\/$/, '')
+    const folder = root && mounted?.startsWith(`${root}/`) ? mounted.slice(root.length + 1) : ''
+    const relative = item.virtualPath?.replace(/^mounts\/[^/]+\//, '') ?? item.name
+    return folder ? `${folder}/${relative}` : relative
+  }))]
   /**
    * One list row per model. `age` names a version's file time when the row
-   * shows it; `panel` draws the Assets panel's details: the labels in
-   * lower case ("file", "model folder") and a version's file as one line of
-   * text cut at its end, in place of the path that keeps its end.
+   * shows it; `panel` draws the Assets panel's details: the labels in lower
+   * case ("file", "model folder") and each file path with its full text in a
+   * tooltip.
    */
   const rows = (models: readonly LogicalModel[], kindLabel: (kind: string) => string,
     options: { readonly age?: (modifiedAt: number) => string; readonly panel?: boolean } = {}): readonly ProductModel[] => models.map((model) => ({
@@ -242,9 +252,11 @@ export function createModelInventory(options: ModelInventoryOptions) {
           ? message('library.models.downloadProgress', { percent: Math.round(job.received / job.size * 100), ...formatByteProgress(job.received, job.size) })
           : formatByteSize(job.received) } : {}),
         facts: [
-          ...(installed ? [{ label: fileLabel, get value() { return options.panel
-            ? <span class="asset-model-file" data-tooltip-label={file} data-tooltip-visible-label>{file}</span>
-            : <FolderPath value={file} /> } }]
+          ...(installed ? [{ label: fileLabel, get value() {
+            return <For each={filePaths(model, variant)}>{(path) => options.panel
+              ? <span class="asset-model-file" dir="ltr" data-tooltip-label={path} data-tooltip-visible-label>{path}</span>
+              : <span class="library-model-file" dir="ltr">{path}</span>}</For>
+          } }]
             : [{ label: fileLabel, value: message('assets.logicalModel.notDownloaded') }]),
           { label: message(options.panel ? 'assets.models.folderLabel' : 'library.models.folder'), value: providersFor(variant).map((location) => location.id).join(', ') },
           ...(aliases.length ? [{ label: message('library.models.aliases'), get value() { return <For each={aliases}>{(alias) => <FolderPath value={alias} />}</For> } }] : []),

@@ -227,8 +227,7 @@ describe('LibraryPanel', () => {
       jobs.set(jobs.get().map((job) => ({ ...job })))
       expect(document.activeElement).toBe(installed)
       const facts = installed.closest('li')!.querySelector('dl')!
-      expect(facts.querySelector('code .dinkster-visually-hidden')?.textContent).toBe('alpha.safetensors')
-      expect(facts.querySelector('code[title]')).toBeNull()
+      expect([...facts.querySelectorAll('.library-model-file')].map((path) => path.textContent)).toEqual(['alpha.safetensors', 'zeta-alias.safetensors'])
       expect([...facts.querySelectorAll('.dinkster-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Model folder')?.querySelector('dd')?.textContent).toBe('studio')
       const aliases = [...facts.querySelectorAll('.dinkster-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Other names')!
       expect([...aliases.querySelectorAll('code .dinkster-visually-hidden')].map((path) => path.textContent)).toEqual(['zeta-alias.safetensors'])
@@ -341,8 +340,7 @@ describe('LibraryPanel', () => {
       await latePrevious
       expect(root.textContent).not.toContain('previous')
       root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
-      expect(root.querySelector('code .dinkster-visually-hidden')?.textContent).toBe('folder/current.safetensors')
-      expect(root.querySelector('code[title]')).toBeNull()
+      expect([...root.querySelectorAll('.library-model-file')].map((path) => path.textContent)).toEqual(['folder/current.safetensors'])
       expect(root.textContent).toContain('Model foldercurrent')
       jobsUnavailable = false
       await app.modelDownloadsFor(backend).refresh()
@@ -443,8 +441,7 @@ describe('LibraryPanel', () => {
         expect(root.textContent).not.toContain('previous.safetensors')
         expect(root.querySelector('[role="alert"]')).toBeNull()
         root.querySelector<HTMLButtonElement>('.dinkster-row-main')!.click()
-        expect(root.querySelector('code .dinkster-visually-hidden')?.textContent).toBe('current.safetensors')
-        expect(root.querySelector('code[title]')).toBeNull()
+        expect([...root.querySelectorAll('.library-model-file')].map((path) => path.textContent)).toEqual(['current.safetensors'])
         expect(root.textContent).not.toContain('/previous')
       } finally { dispose(); root.remove() }
     }

@@ -42,6 +42,7 @@
 .model-search-row > .search-input-shell { flex: 1; min-width: 0; }
 .library-model-filters > .product-select:last-child { flex: 1 0 100%; }
 .library-model-items { flex: 1; min-height: 0; overflow-y: auto; }
+.library-model-file { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-model-items .dinkster-models > .dinkster-list > .dinkster-row {
   content-visibility: auto;
   contain-intrinsic-block-size: auto calc(var(--dinkster-type-body-line) + var(--dinkster-type-metadata-line) + var(--dinkster-space-4) + var(--dinkster-space-12) * 2);
