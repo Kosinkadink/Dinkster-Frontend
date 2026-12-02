@@ -32,9 +32,9 @@ describe('deriveDataPanels: attribution honesty', () => {
 })
 
 describe('deriveDataPanels: output rows', () => {
-  it('distinguishes unmade outputs from missing observations and mixed occurrences', () => {
+  it.each([false, true])('distinguishes unmade outputs from missing observations and mixed occurrences (subgraph: %s)', (isSubgraph) => {
     const args = {
-      nodes: [node('a')],
+      nodes: [{ id: 'a', isSubgraph }],
       execNodes: { a: { state: 'done', outputs: { fps: { typeId: 'FLOAT', value: 24 } }, unmadeOutputs: ['images'] } satisfies NodeProgress },
       runtimeIdsOf: () => ['a'],
       frozen: true,

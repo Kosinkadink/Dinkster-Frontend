@@ -15,8 +15,8 @@
  *   multi-occurrence disagreement says 'varies' rather than presenting one
  *   arbitrary iteration, and an unknown instance path abstains ('-') rather
  *   than guessing attribution;
- * - subgraph instance nodes get no panel: their runtime values belong to
- *   the inner nodes, which this lens shows after drilling in.
+ * - subgraph instance nodes get a panel only when the run records their
+ *   own region outputs; inner-node values stay inside the subgraph.
  */
 
 import { companionText, typeIdDisplayLabel, type DataPanelMap, type DataPanelRow, type SceneNode } from '@dinkster/canvas'
@@ -153,7 +153,6 @@ const activityText = (activity: NodeActivity): string =>
     : `cache miss (${activity.reason.replaceAll('-', ' ')})`
 
 export function dataPanelForNode(node: SceneNode, context: DataLensContext): readonly DataPanelRow[] | null {
-  if (node.isSubgraph) return null
   return deriveDataPanels({ nodes: [node], ...context })[node.id] ?? null
 }
 
@@ -174,7 +173,7 @@ export function deriveDataPanels(args: {
 }): DataPanelMap {
   const panels: Record<string, readonly DataPanelRow[]> = {}
   for (const n of args.nodes) {
-    if (n.isSubgraph) continue
+    if (n.isSubgraph && !entriesForNode(n.id, args)?.some(([, progress]) => progress.unmadeOutputs !== undefined)) continue
     if (args.runtimeIdsOf === undefined) {
       // Unknown instance path: attribution is unknowable, never guessed.
       panels[n.id] = [{ label: '', text: '-', tone: 'muted' }]

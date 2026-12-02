@@ -9870,6 +9870,9 @@ export class AppState {
     for (const [nodeId, outputIds] of queries) {
       const progress = jobNodes[nodeId]
       if (progress?.state !== 'done' && progress?.state !== 'cached') continue
+      if (progress.unmadeOutputs?.length) nodes[nodeId] = {
+        state: progress.state, unmadeOutputs: progress.unmadeOutputs,
+      }
       for (const outputId of outputIds) {
         if (!stillCurrent() || !this.store.canRestoreCompleted(result.ref)) return null
         const peek = await backend.connection.values().peek({ jobId: result.ref.prompt, nodeId, outputId })
