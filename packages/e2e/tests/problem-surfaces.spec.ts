@@ -218,7 +218,7 @@ test('Selection follows canvas selection without changing the full problem count
 })
 
 test('the problem indicator is discoverable from every right-panel state and clears at zero', async ({ page }) => {
-  // Extra panels make clipping explicit rather than depending on core tab count.
+  // Extra panels make the strip scroll rather than depending on core tab count.
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     for (let index = 0; index < 3; index++) app.panels.register({
@@ -230,9 +230,14 @@ test('the problem indicator is discoverable from every right-panel state and cle
   const problemsTab = railTab(page, 'problems')
   const overflowButton = page.getByTestId('dock-zone-right').getByTestId('dock-zone-overflow-button')
   await expect(problemsTab).toHaveAttribute('aria-selected', 'false')
+  // Scroll the strip to its end so the Problems tab is out of view.
+  const strip = (await page.getByTestId('dock-zone-right').locator('.product-tablist').boundingBox())!
+  await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2)
+  await page.mouse.wheel(0, 4000)
+  await page.mouse.move(0, 0)
   await expect(overflowButton.getByTestId('panel-indicator')).toHaveCount(0)
 
-  // Clipped Problems tab: the attention aggregates onto the all-tabs
+  // Problems tab out of view: the attention aggregates onto the all-tabs
   // trigger, count and severity intact.
   await reportTwoProblems(page)
   const overflowBadge = overflowButton.getByTestId('panel-indicator')

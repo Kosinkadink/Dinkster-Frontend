@@ -2826,6 +2826,9 @@ export function App(props: {
     const invalidateSnapshot = (event: Event): void => {
       const scroller = event.target
       if (event.type === 'scroll' && scroller instanceof Element && bodyElement.contains(scroller)) {
+        // A dock tab strip scrolling its own tabs moves no drop box; the strip
+        // measures its insertion slots itself and keeps them in step.
+        if (scroller.matches('.dock-zone .product-tablist')) return
         const panelBody = scroller.closest('.dock-zone .product-tabpanel')
         // Scrolling panel content cannot move its enclosing drop box. Anything
         // containing the source or measured geometry still invalidates it.
