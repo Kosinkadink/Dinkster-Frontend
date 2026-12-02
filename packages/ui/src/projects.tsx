@@ -645,16 +645,20 @@ export function ProductProjectFacts(props: {
   )
 }
 
-/** A titled part of the project detail, such as its workflows, with a count or action at its end. */
+/**
+ * A titled part of the project detail, such as its workflows, with a count or
+ * action at its end, or right after the title with `asideAfterTitle`.
+ */
 export function ProductProjectSection(props: {
   title: string
   aside?: JSX.Element
+  asideAfterTitle?: boolean
   children?: JSX.Element
 }) {
   const id = createUniqueId()
   return (
     <section class="dinkster-project-section" aria-labelledby={id}>
-      <header class="dinkster-project-section-header">
+      <header class="dinkster-project-section-header" data-aside={props.asideAfterTitle ? 'after-title' : undefined}>
         <h3 id={id} class="dinkster-project-section-title">
           {props.title}
         </h3>

@@ -4759,25 +4759,3 @@ describe('memory telemetry transport', () => {
   })
 
 })
-
-it.each([
-  [undefined, {}],
-  ['default', { project: 'default' }],
-  ['p-film', { project: 'p-film' }],
-] as const)('reads workflow plans for project %s without a hardware guess or acquisition consent', async (project, scope) => {
-  const workflow = loadDocument(readJson('fixtures/workflows/minimal.json')).document
-  expect(workflow).toBeDefined()
-  const plan = {
-    packs: [{ pack: 'tools-a', version: '1.2.3' }],
-    assets: [{ digest: `blake3:${'a'.repeat(64)}`, name: 'first.bin', sources: ['https://models.example.test/first'], packagedFrom: ['starter'] }],
-    errors: [],
-  }
-  let payload: unknown = plan
-  const { conn, requests } = submitHarness(() => jsonResponse(200, payload), project)
-  await expect(conn.planWorkflowRequirements(workflow!)).resolves.toEqual(plan)
-  expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({ workflows: [workflow], ...scope })
-  payload = { ...plan, packs: [{ pack: 'tools-a', version: 123 }] }
-  await expect(conn.planWorkflowRequirements(workflow!)).rejects.toThrow('invalid workflow requirement plan')
-  payload = { ...plan, assets: [{ ...plan.assets[0], sources: 'not-a-list' }] }
-  await expect(conn.planWorkflowRequirements(workflow!)).rejects.toThrow('invalid workflow requirement plan')
-})

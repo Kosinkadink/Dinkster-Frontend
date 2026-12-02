@@ -118,6 +118,102 @@ function fixture(
 }
 
 describe('replace a node or selection', () => {
+  it.each(['direct', 'reroute', 'net'] as const)(
+    'keeps differently resolved generic callers in three-node feedback loops through %s',
+    (transport) => {
+      const variable = { kind: 'variable' as const, templateId: 'T' }
+      const passthrough = [
+        { ...input('in', 'IMAGE'), type: variable },
+        { ...output('out', 'IMAGE'), type: variable },
+      ]
+      const old = schema('old', passthrough)
+      const target = schema('target', passthrough)
+      const remote = schema('remote', passthrough)
+      const image = schema('image', [output('out', 'IMAGE'), input('in', 'IMAGE')])
+      const mask = schema('mask', [output('out', 'MASK'), input('in', 'MASK')])
+      const test = fixture(
+        [old, target, remote, image, mask],
+        { old: 'old' },
+        [],
+        {
+          boundary: {
+            body: [
+              { kind: 'input', id: 'in', binds: { kind: 'port', node: 'old', port: 'in' } },
+              { kind: 'output', id: 'out', binds: { kind: 'port', node: 'old', port: 'out' } },
+            ],
+          },
+        },
+        {
+          root: 'parent',
+          graphs: {
+            parent: {
+              id: 'parent',
+              name: 'Different callers',
+              nextOrdinal: 0,
+              nodes: {
+                image: { id: 'image', type: 'image', values: {} },
+                mask: { id: 'mask', type: 'mask', values: {} },
+                first: { id: 'first', type: '#g0', values: {} },
+                second: { id: 'second', type: '#g0', values: {} },
+                firstRemote: { id: 'firstRemote', type: 'remote', values: {} },
+                secondRemote: { id: 'secondRemote', type: 'remote', values: {} },
+              },
+              links: Object.fromEntries(
+                [
+                  ...(transport === 'direct'
+                    ? [link('image-in', 'image', 'out', 'first', 'in')]
+                    : transport === 'reroute'
+                      ? [
+                          { id: 'image-head', from: { node: 'image', port: 'out' }, to: { reroute: 'return' } },
+                          { id: 'image-tail', from: { reroute: 'return' }, to: { node: 'first', port: 'in' } },
+                        ]
+                      : []),
+                  link('image-through', 'first', 'out', 'firstRemote', 'in'),
+                  link('image-out', 'firstRemote', 'out', 'image', 'in'),
+                  link('mask-in', 'mask', 'out', 'second', 'in'),
+                  link('mask-through', 'second', 'out', 'secondRemote', 'in'),
+                  link('mask-out', 'secondRemote', 'out', 'mask', 'in'),
+                ].map((wire) => [wire.id, wire]),
+              ),
+              nets:
+                transport === 'net'
+                  ? {
+                      feedback: {
+                        id: 'feedback',
+                        name: 'Image feedback',
+                        source: { node: 'image', port: 'out' },
+                        sinks: [{ node: 'first', port: 'in' }],
+                      },
+                    }
+                  : {},
+              reroutes: transport === 'reroute' ? { return: { id: 'return' } } : {},
+            },
+          },
+        },
+        { owner: { instancePath: [], node: 'first' as never }, plannerAvailable: true },
+      )
+      const resolve = (type: string) => [old, target, remote, image, mask].find((item) => item.type === type)
+      const plan = test.replace(['old'], target)
+      expect(plan.losses).toEqual([])
+      expect(plan.rowLosses).toEqual([])
+      expect(plan.callerLosses).toEqual([])
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+      for (const [caller, name] of [
+        ['first', 'IMAGE'],
+        ['second', 'MASK'],
+      ]) {
+        const solved = solveOccurrenceTypes(test.store.doc, resolve, 'g0', [asNodeId(caller!)])!
+        expect(solved.portTypeOf(asNodeId('n100'), 'input', 'in')).toEqual({ kind: 'concrete', name })
+        expect(solved.portTypeOf(asNodeId('n100'), 'output', 'out')).toEqual({ kind: 'concrete', name })
+      }
+      const callerSolve = solveGraphTypes(test.store.doc.graphs.parent!, documentResolver(test.store.doc, resolve))
+      expect([...callerSolve.linkVerdicts.values()]).toEqual(Array.from({ length: transport === 'net' ? 5 : 6 }, () => 'ok'))
+      expect([...callerSolve.netSinkVerdicts.values()]).toEqual(transport === 'net' ? ['ok'] : [])
+      test.undo()
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+    },
+  )
+
   it.each([false, true])('keeps a fan-out row and removes only caller taps it no longer supports, widget=%s', (widget) => {
     const field = { ...input('flag', 'BOOLEAN'), widget: { widgetType: 'BOOLEAN', options: {}, default: false } }
     const old = schema('old', [field])
