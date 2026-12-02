@@ -257,6 +257,7 @@ import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
 import { boundaryItems } from '@dinkster/core'
+import { fetchSavePlaces, placeLabel } from './storage-places.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
@@ -3428,13 +3429,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const read = (): void => {
         const current = ++request
         setMountsKnown(false)
-        void connection.fetchMountSettings().then((settings) => {
+        void fetchSavePlaces(connection).then((settings) => {
           if (!live || current !== request) return
           // A run saves to the project's output mount and never falls back to the machine's.
           const projectMount = settings.activeOutputMount
+          const ready = settings.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError).map((mount) => mount.id)
           setMountFacts({ SAVE_TARGET: {
-            ready: settings.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError).map((mount) => mount.id),
+            ready,
             ...(projectMount === undefined ? {} : { projectMount }),
+            names: Object.fromEntries([...ready, ...(projectMount === undefined ? [] : [projectMount])].map((id) => [id, placeLabel(message, id)])),
           } })
           setMountsKnown(true)
         }).catch(() => { if (live && current === request) setMountFacts({}) })
@@ -9244,7 +9247,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const fetchSaveTargetMounts = createMemo(() => {
           saveTargetMountVersion()
           const connection = saveTargetMounts()
-          return connection === undefined ? undefined : () => connection.fetchMountSettings()
+          return connection === undefined ? undefined : () => fetchSavePlaces(connection)
         })
         const saveTarget = createMemo(() => {
           const at = valueTarget()
