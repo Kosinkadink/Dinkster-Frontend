@@ -31,16 +31,17 @@ describe('deriveDataPanels: attribution honesty', () => {
 })
 
 describe('deriveDataPanels: output rows', () => {
-  it('inline scalars display as value rows; frozen tabs are exact', () => {
+  it('inline scalars display as value rows named as their pins; frozen tabs are exact', () => {
+    const pin = { portId: 'other_text', direction: 'out' as const, label: 'other text', y: 40, type: { kind: 'concrete' as const, name: 'STRING' } }
     const panels = deriveDataPanels({
-      nodes: [node('a')],
-      execNodes: { a: done({ out: int(42), other: { typeId: 'STRING', value: 'hi' } }) },
+      nodes: [{ ...node('a'), layout: { pins: [pin, { ...pin, portId: 'out', label: 'out field', widgetTap: true as const }] } }],
+      execNodes: { a: done({ out: int(42), other_text: { typeId: 'STRING', value: 'hi' } }) },
       runtimeIdsOf: (id) => [id],
       frozen: true,
     })
     expect(panels['a']).toEqual([
-      { label: 'out', text: '42', tone: 'value' },
-      { label: 'other', text: 'hi', tone: 'value' },
+      { label: 'out', port: 'out', text: '42', tone: 'value' },
+      { label: 'other text', port: 'other_text', text: 'hi', tone: 'value' },
     ])
   })
 
@@ -51,12 +52,12 @@ describe('deriveDataPanels: output rows', () => {
       runtimeIdsOf: (id: string) => [id],
       frozen: false,
     }
-    expect(deriveDataPanels(args)['a']).toEqual([{ label: 'out', text: '42', tone: 'stale' }])
+    expect(deriveDataPanels(args)['a']).toEqual([{ label: 'out', port: 'out', text: '42', tone: 'stale' }])
     expect(deriveDataPanels({ ...args, exactProducer: () => true })['a']).toEqual([
-      { label: 'out', text: '42', tone: 'value' },
+      { label: 'out', port: 'out', text: '42', tone: 'value' },
     ])
     expect(deriveDataPanels({ ...args, exactProducer: () => false })['a']).toEqual([
-      { label: 'out', text: '42', tone: 'stale' },
+      { label: 'out', port: 'out', text: '42', tone: 'stale' },
     ])
   })
 
@@ -69,7 +70,7 @@ describe('deriveDataPanels: output rows', () => {
       frozen: true,
     })
     expect(panels['a']).toEqual([{
-      label: 'imgs', text: 'list<SEGS> [4]', tone: 'muted', accessibleDescription: 'list<seg-pack.SEGS>',
+      label: 'imgs', port: 'imgs', text: 'list<SEGS> [4]', tone: 'muted', accessibleDescription: 'list<seg-pack.SEGS>',
     }])
   })
 
@@ -95,7 +96,7 @@ describe('deriveDataPanels: output rows', () => {
       const numeric = { ...context, execNodes: { a: done({ result: { typeId, value: digits } }) } }
       expect(recordedTextOutputForNode(node('a'), numeric)).toBeNull()
       expect(deriveDataPanels({ ...numeric, nodes: [node('a')] })['a']).toEqual([
-        { label: 'result', text: digits, tone: 'value' },
+        { label: 'result', port: 'result', text: digits, tone: 'value' },
       ])
     }
     expect(recordedTextOutputForNode(node('a'), {
@@ -159,7 +160,7 @@ describe('deriveDataPanels: multiple occurrences', () => {
     })
     expect(panels['a']).toEqual([
       { label: 'runs', text: '2', tone: 'muted' },
-      { label: 'out', text: '7', tone: 'value' },
+      { label: 'out', port: 'out', text: '7', tone: 'value' },
     ])
   })
 
@@ -170,7 +171,7 @@ describe('deriveDataPanels: multiple occurrences', () => {
       runtimeIdsOf: two,
       frozen: true,
     })
-    expect(panels['a']).toContainEqual({ label: 'out', text: 'varies', tone: 'muted' })
+    expect(panels['a']).toContainEqual({ label: 'out', port: 'out', text: 'varies', tone: 'muted' })
   })
 
   it('mixed occurrence states surface as "varies"', () => {

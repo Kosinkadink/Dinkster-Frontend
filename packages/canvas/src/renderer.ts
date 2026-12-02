@@ -402,6 +402,8 @@ export interface BoundaryFocusMarks {
  */
 export interface DataPanelRow {
   readonly label: string
+  /** The output this row reports: the row sits on that output pin's line. */
+  readonly port?: string
   readonly text: string
   readonly accessibleDescription?: string
   readonly tone?: 'value' | 'muted' | 'stale'
@@ -5889,10 +5891,11 @@ export class CanvasRenderer {
   }
 
   /**
-   * Data-lens panel over one node's body: near-opaque scrim below the
-   * header, then label/text rows in the companion design language. Rows
-   * that do not fit collapse into a trailing "+N more" (the node keeps its
-   * layout size by contract - the panel adapts, never the node).
+   * Data-lens panel over one node's body: opaque scrim below the header,
+   * then label/text rows in the companion design language. An output's row
+   * sits on its pin's line; the other rows follow below the lowest of
+   * those, and rows that do not fit collapse into a trailing "+N more" (the
+   * node keeps its layout size by contract - the panel adapts, never the node).
    */
   private drawDataPanel(
     ctx: CanvasRenderingContext2D,
@@ -5919,15 +5922,11 @@ export class CanvasRenderer {
     ctx.globalAlpha = baseAlpha
 
     const rowH = paint.rowHeight
-    const maxRows = Math.max(1, Math.floor((ph - paint.verticalPadding * 2) / rowH))
-    const overflow = rows.length > maxRows
-    const shown = overflow ? rows.slice(0, maxRows - 1) : rows
     const font = `${t.fontSize - canvasPaintTokens.type.smallReduction}px ${t.fontFamily}`
     ctx.textBaseline = 'middle'
-    let y = py + paint.verticalPadding + rowH / 2
     const innerX = px + t.padX - paint.horizontalPaddingReduction
     const innerW = pw - (t.padX - paint.horizontalPaddingReduction) * 2
-    for (const row of shown) {
+    const drawRow = (row: DataPanelRow, y: number): void => {
       const tone = row.tone ?? 'value'
       ctx.font = font
       let labelWidth = 0
@@ -5946,13 +5945,44 @@ export class CanvasRenderer {
       ctx.textAlign = 'right'
       ctx.fillText(row.text, innerX + innerW, y, innerW - labelWidth - paint.valueGap)
       ctx.globalAlpha = baseAlpha
-      y += rowH
     }
-    if (overflow) {
+
+    // Each visible output pin takes the row reporting its output; a folded
+    // section's pins share one line, so they report in the following rows.
+    const pinLines = new Map<string, number>()
+    for (const pin of l.pins) {
+      if (pin.direction === 'out' && pin.widgetTap !== true && pin.collapsedSection === undefined && !pinLines.has(pin.portId)) {
+        pinLines.set(pin.portId, ny + pin.y)
+      }
+    }
+    const following: DataPanelRow[] = []
+    let lowestPin: number | undefined
+    for (const row of rows) {
+      const y = row.port === undefined ? undefined : pinLines.get(row.port)
+      if (y === undefined) {
+        following.push(row)
+        continue
+      }
+      drawRow(row, y)
+      lowestPin = Math.max(lowestPin ?? y, y)
+    }
+
+    // Rows below the pins keep the pins' pitch; a panel with no row on a pin
+    // stacks from the top and always shows its first row, clipped if it must be.
+    const pitch = lowestPin === undefined ? rowH : t.rowHeight
+    let y = lowestPin === undefined ? py + paint.verticalPadding + rowH / 2 : lowestPin + pitch
+    const room = Math.max(lowestPin === undefined ? 1 : 0, Math.floor((py + ph - paint.verticalPadding - (y - pitch / 2)) / pitch))
+    const overflow = following.length > room
+    const shown = overflow ? following.slice(0, Math.max(0, room - 1)) : following
+    for (const row of shown) {
+      drawRow(row, y)
+      y += pitch
+    }
+    if (overflow && room > 0) {
       ctx.font = font
       ctx.fillStyle = t.colors.label
       ctx.textAlign = 'right'
-      ctx.fillText(`+${rows.length - shown.length} more`, innerX + innerW, y)
+      ctx.fillText(`+${following.length - shown.length} more`, innerX + innerW, y)
     }
     ctx.textAlign = 'left'
     ctx.restore()

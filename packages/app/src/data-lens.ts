@@ -19,7 +19,7 @@
  *   the inner nodes, which this lens shows after drilling in.
  */
 
-import { companionText, typeIdDisplayLabel, type DataPanelMap, type DataPanelRow, type SceneNode } from '@dinkster/canvas'
+import { companionText, typeIdDisplayLabel, type DataPanelMap, type DataPanelRow, type PinLayout, type SceneNode } from '@dinkster/canvas'
 import type { NodeActivity, NodeProgress, TypeDisplayNames } from '@dinkster/core'
 
 /** Registered canvas lens ids. 'standard' is the default editing view. */
@@ -70,6 +70,7 @@ const projectRecordedOutputs = (
   entries: readonly (readonly [string, NodeProgress])[],
   context: Pick<DataLensContext, 'frozen' | 'exactProducer' | 'typeDisplayNames'>,
   selectedOutputIds?: readonly string[],
+  pins: readonly PinLayout[] = [],
 ): RecordedOutputProjection => {
   const rows: DataPanelRow[] = []
   const inline: RecordedInlineOutput[] = []
@@ -82,6 +83,8 @@ const projectRecordedOutputs = (
     }
   }
   for (const outputId of outputIds) {
+    // A row names its output as the node's pin does; the stored id is the fallback for an output with no pin.
+    const label = pins.find((pin) => pin.direction === 'out' && pin.widgetTap !== true && pin.portId === outputId)?.label ?? outputId
     const recorded = entries.filter(([, progress]) => progress.outputs?.[outputId] !== undefined)
     const summaries = recorded.map(([, progress]) => progress.outputs![outputId]!)
     const values = summaries.map((summary) => summary.value)
@@ -93,10 +96,10 @@ const projectRecordedOutputs = (
           context.frozen ||
           (context.exactProducer !== undefined && recorded.every(([runtimeId]) => context.exactProducer!(runtimeId)))
         const value = values[0]!
-        rows.push({ label: outputId, text: companionText(value), tone: exact ? 'value' : 'stale' })
+        rows.push({ label, port: outputId, text: companionText(value), tone: exact ? 'value' : 'stale' })
         inline.push({ id: outputId, value, isText, stale: !exact })
       } else {
-        rows.push({ label: outputId, text: 'varies', tone: 'muted' })
+        rows.push({ label, port: outputId, text: 'varies', tone: 'muted' })
       }
     } else {
       const first = summaries[0]!
@@ -105,7 +108,7 @@ const projectRecordedOutputs = (
         first.length !== undefined && summaries.every((summary) => summary.length === first.length)
           ? ` [${first.length}]`
           : ''
-      rows.push({ label: outputId, text: `${typeText}${length}`, tone: 'muted',
+      rows.push({ label, port: outputId, text: `${typeText}${length}`, tone: 'muted',
         accessibleDescription: [...new Set(summaries.map((summary) => summary.typeId))].join(', '),
       })
     }
@@ -153,7 +156,7 @@ export function dataPanelForNode(node: SceneNode, context: DataLensContext): rea
 export function deriveDataPanels(args: {
   readonly typeDisplayNames?: TypeDisplayNames | undefined
   /** Scene nodes of the CURRENT graph view. */
-  readonly nodes: readonly { readonly id: string; readonly isSubgraph: boolean }[]
+  readonly nodes: readonly { readonly id: string; readonly isSubgraph: boolean; readonly layout?: { readonly pins: readonly PinLayout[] } }[]
   /** Bound execution's per-node progress (runtime node id keyed). */
   readonly execNodes?: Readonly<Record<string, NodeProgress>> | undefined
   /** Bound execution's non-semantic activity log. */
@@ -203,7 +206,7 @@ export function deriveDataPanels(args: {
       rows.push({ label: 'activity', text: activityText(activity), tone: 'muted' })
     }
 
-    rows.push(...projectRecordedOutputs(entries, args).rows)
+    rows.push(...projectRecordedOutputs(entries, args, undefined, n.layout?.pins).rows)
     if (rows.length === 0) rows.push({ label: '', text: 'no recorded outputs', tone: 'muted' })
     panels[n.id] = rows
   }

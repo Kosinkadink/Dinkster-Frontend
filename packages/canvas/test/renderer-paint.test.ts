@@ -1953,6 +1953,34 @@ describe('lens capability paint', () => {
     expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<seg-pack.SEGS>')).toBe(false)
   })
 
+  it('puts each Data lens output row on its pin line and other rows below them', () => {
+    const outputs = ['images', 'audio', 'fps', 'bit_depth']
+    const schema: NodeSchema = {
+      type: 'Components', displayName: 'Components', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'video', displayName: 'video', type: typed('VIDEO'), optional: false },
+        ...outputs.map((id) => ({ kind: 'output' as const, id, displayName: id.replace('_', ' '), type: typed('INT') })),
+      ],
+    }
+    const loaded = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'data-rows', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Rows', nextOrdinal: 2,
+        nodes: { c: { id: 'c', type: 'Components', values: {} } }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: { c: { position: { x: 0, y: 0 }, size: { width: 300, height: 260 } } } } } },
+    })
+    const scene = buildScene({ document: loaded.document!, graphId: 'g0', resolve: () => schema,
+      tokens: defaultTokens, measure, widgetMeasure })
+    const node = scene.nodes[0]!
+    // Stored order differs from pin order, so a top-down stack cannot line up by accident.
+    const rows = [{ label: 'runs', text: 'two runs', tone: 'muted' as const },
+      ...[...outputs].reverse().map((id) => ({ label: id, port: id, text: `value of ${id}` }))]
+    const calls = paintWith(scene, (renderer) => renderer.setLensCapabilities({ nodeBodyContent: () => rows }))
+    const textY = (text: string) => Number(calls.find((call) => call.method === 'fillText' && call.args[0] === text)?.args[2])
+    const pinYs = outputs.map((id) => node.y + node.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === id)!.y)
+    expect(outputs.map((id) => textY(`value of ${id}`))).toEqual(pinYs)
+    expect(textY('two runs')).toBeGreaterThan(Math.max(...pinYs))
+  })
+
 })
 
 const nodeOf = (scene: Scene, id: string): SceneNode => {

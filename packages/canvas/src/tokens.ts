@@ -559,7 +559,7 @@ export const canvasPaintTokens = {
     borderInset: 1,
     minHeight: 10,
     minWidth: 20,
-    scrimOpacity: 0.92,
+    scrimOpacity: 1,
     rowHeight: 17,
     verticalPadding: 3,
     horizontalPaddingReduction: 2,
