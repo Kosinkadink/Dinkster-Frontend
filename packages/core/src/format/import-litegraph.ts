@@ -822,7 +822,10 @@ export function importLitegraph(
       const rule = freshImportHelpers({ ...record.rule, from: node.type }, document.graphs[graphId]!, node.id)
       const planned = planReplacement(document, graphId, node.id, rule, resolveForImport)
       // A failed translation is advisory: retain the editable imported node.
-      diagnostics.push(...planned.diagnostics.map((entry) => ({ ...entry, severity: entry.severity === 'error' ? 'warning' as const : entry.severity })))
+      diagnostics.push(...planned.diagnostics.map((entry) => ({ ...entry,
+        ...(entry.code === 'replace.case.warning' ? { origin: 'import' as const } : {}),
+        severity: entry.severity === 'error' ? 'warning' as const : entry.severity,
+      })))
       if (planned.plan === undefined) continue
       const tx = createTransactionBuilder(document)
       const applied = REPLACE_COMMANDS.find((command) => command.id === 'node.replace')!.run(
