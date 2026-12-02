@@ -180,7 +180,7 @@ describe('asset -> collection adapter', () => {
   it('maps folder rows to navigation entries without a ref (AP10)', () => {
     const folder: AssetBrowserItem = { id: 'mount:m:sub', name: 'sub', folder: true, childCount: 3, virtualPath: 'sub', source: { id: 'mount:m', label: 'm' } }
     const entry = assetEntryOf(folder)
-    expect(entry.folder).toEqual({ path: 'sub' })
+    expect(entry.folder).toEqual({ path: 'sub', count: 3 })
     expect(entry.ref).toBeUndefined()
     expect(entry.badges).toEqual(['folder', '3 items'])
     // and therefore the pick predicate can never accept it
@@ -312,7 +312,7 @@ describe('mount source discovery', () => {
     listMountEntries.mockClear()
     const checkpointSources = await mountAssetSources(connection, 'model/checkpoint')
     expect(checkpointSources.map((source) => source.label)).toEqual(['checkpoints'])
-    expect(listMountEntries).toHaveBeenCalledTimes(4)
+    expect(listMountEntries).toHaveBeenCalledTimes(1)
   })
 
   it('keeps matching typed mounts when one generic-mount probe fails', async () => {

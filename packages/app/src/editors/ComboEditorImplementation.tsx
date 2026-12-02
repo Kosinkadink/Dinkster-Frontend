@@ -1,5 +1,7 @@
 import type { Json, WidgetSpec } from '@dinkster/core'
 import { isComboValue } from '@dinkster/core'
+import { defaultTokens, presentedType } from '@dinkster/canvas'
+import { ProductSearchTypeLabel } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import { CircleX, Pencil, RotateCw } from 'lucide-solid'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
@@ -151,6 +153,12 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
   const multi = props.multi
   const spec = ed.spec!
   const repeat = ed.target.kind === 'input' && ed.target.repeatPin !== undefined
+  // A leaving value's choice shows the pin it gives: a list for collecting, one value for the last.
+  const leavingPin = (value: string | number | boolean): { readonly color: string; readonly shape: 'circle' | 'diamond' } | undefined => {
+    const pin = ed.target.kind === 'input' ? ed.target.repeatPin : undefined
+    if (pin?.side !== 'out' || pin.type === undefined) return undefined
+    return { color: presentedType(defaultTokens, pin.type).color, shape: value === 'last' ? 'circle' : 'diamond' }
+  }
   const message = useAppMessage()
   const [query, setQuery] = createSignal('')
   const [index, setIndex] = createSignal(0)
@@ -253,7 +261,8 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
         {(entry, row) => <button type="button" classList={{ 'combo-menu-entry': true, 'combo-folder': entry.kind === 'folder', 'combo-option': entry.kind === 'option', active: window().start + row() === index() }} data-testid={multi ? entry.kind === 'folder' ? 'multi-combo-folder' : 'multi-combo-option' : entry.kind === 'folder' ? 'combo-folder' : 'combo-option'} role="option" aria-selected={entry.kind === 'option' && window().start + row() === index()} aria-label={entry.kind === 'folder' ? message('choiceList.openFolder', { label: entry.label }) : undefined} onMouseEnter={() => { highlightSource = 'pointer'; setIndex(window().start + row()) }} onMouseDown={(event) => event.preventDefault()} onClick={() => entry.kind === 'folder' ? openFolder(entry.path) : choose(entry.option)}>
           {entry.kind === 'folder'
             ? <><Icon icon={Folder} /><span>{entry.label}</span><Icon icon={ChevronRight} /></>
-            : <span class="combo-option-copy"><strong>{entry.option.label}</strong><Show when={entry.option.info !== undefined || (query().trim() !== '' && entry.option.folder !== undefined)}><span class="combo-option-info">{[query().trim() !== '' ? entry.option.folder : undefined, entry.option.info].filter(Boolean).join(' - ')}</span></Show></span>}
+            : <span class="combo-option-copy"><Show when={leavingPin(entry.option.value)} fallback={<strong>{entry.option.label}</strong>}>{(pin) =>
+                <ProductSearchTypeLabel label={<strong>{entry.option.label}</strong>} direction="takes" color={pin().color} shape={pin().shape} />}</Show><Show when={entry.option.info !== undefined || (query().trim() !== '' && entry.option.folder !== undefined)}><span class="combo-option-info">{[query().trim() !== '' ? entry.option.folder : undefined, entry.option.info].filter(Boolean).join(' - ')}</span></Show></span>}
           <Show when={repeat && entry.kind === 'option' && entry.option.value === ed.initial}><Icon icon={Check} /></Show>
         </button>}
       </For>

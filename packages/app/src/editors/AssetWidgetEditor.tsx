@@ -24,7 +24,7 @@ import { isModel3dMime, model3dMimeFor } from '../model3d-mime.js'
 import { Model3dPosterImage } from '../Model3dPosterImage.js'
 import { PreviewDownload } from '../PreviewDownload.js'
 import { VideoPreview } from '../VideoPreview.js'
-import type { VideoNodePreview } from '../video-preview.js'
+import { fileVideoInspection, type VideoNodePreview } from '../video-preview.js'
 import { AudioRecorder } from '../AudioRecorder.js'
 import { AudioTransport } from '../AudioTransport.js'
 import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
@@ -75,19 +75,10 @@ function AssetVideoPreview(props: {
 }) {
   const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
   const media = (): VideoNodePreview => {
-    const facts = props.preview.facts
-    const fps = facts?.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
+    const videoInspection = fileVideoInspection(props.preview.facts)
     return {
       kind: 'video', src: props.preview.src, ...(props.preview.mime ? { mime: props.preview.mime } : {}),
-      ...(fps === undefined ? {} : { videoInspection: {
-        fps,
-        ...(facts?.duration === undefined ? {} : { duration: facts.duration }),
-        ...(facts?.width === undefined || facts.height === undefined ? {} : { width: facts.width, height: facts.height }),
-        ...(facts?.frames === undefined ? {} : { frameCount: facts.frames, frameCountKind: 'exact' }),
-        index: 0, count: 1, canSelectFrame: false,
-        request: async () => ({ available: false, status: 406, reason: 'unadvertised-rendition', error: 'A picked file has no frame pictures' }),
-        select: async () => { throw new Error('A picked file is one video') },
-      } }),
+      ...(videoInspection === undefined ? {} : { videoInspection }),
     }
   }
   return <div class="asset-video-preview" data-testid="asset-video-preview">

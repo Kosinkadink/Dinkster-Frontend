@@ -242,7 +242,7 @@ export function buildCanvasSemanticItems(source: CanvasSemanticSource): readonly
       ...(status === '' ? [] : [status]),
       ...(outputStatus === undefined ? [] : [outputStatus]),
       ...(source.dataPanels?.[node.id] ?? []).map((row) =>
-        `${row.label}: ${row.text}${row.accessibleDescription === undefined ? '' : ` (${row.accessibleDescription})`}`),
+        `${row.label === '' ? '' : `${row.label}: `}${row.text}${row.accessibleDescription === undefined ? '' : ` (${row.accessibleDescription})`}`),
     ]
     items.push({
       key: `node:${node.id}`,

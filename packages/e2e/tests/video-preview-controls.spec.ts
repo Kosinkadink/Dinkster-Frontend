@@ -211,6 +211,9 @@ test('VIDEO heading Download stays keyboard reachable in a narrow half-zoom node
   const overlay = page.locator('.node-media-overlay')
   const download = overlay.locator('.node-output-heading-download')
   await controls.focus()
+  // Open follows Download in the heading.
+  await page.keyboard.press('Shift+Tab')
+  await expect(overlay.getByRole('button', { name: 'Open video' })).toBeFocused()
   await page.keyboard.press('Shift+Tab')
   await expect(download).toBeFocused()
   const panel = (await overlay.boundingBox())!

@@ -341,7 +341,7 @@
 .assets-panel .collection-search-field { align-self: center; }
 .assets-panel .collection-panel .collection-toolbar { flex-wrap: nowrap; align-items: center; }
 .assets-panel .collection-panel .collection-search-field { flex-basis: 0; }
-.assets-panel .collection-items { background: var(--dinkster-surface-inset); border-radius: var(--dinkster-radius-card); padding: 0 var(--dinkster-space-8); }
+.assets-panel .collection-items { padding: 0; }
 .assets-panel .collection-items.list { display: block; gap: 0; }
 .assets-panel .collection-items.list > .collection-item-page { display: block; contain: layout paint style; }
 .assets-panel .collection-items.list .collection-entry { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--dinkster-space-8); min-height: 38px; box-sizing: border-box; padding: var(--dinkster-space-4) 0; border-bottom: 1px solid var(--dinkster-border-subtle); border-radius: 0; }
@@ -670,8 +670,9 @@
 }
 
 .assets-panel .collection-items.grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(144px, 100%), 1fr));
-  padding: var(--dinkster-space-8);
+  grid-template-columns: repeat(auto-fill, minmax(min(96px, 100%), 1fr));
+  gap: var(--dinkster-space-12) var(--dinkster-space-8);
+  padding: var(--dinkster-space-4) 0;
 }
 .assets-panel .collection-items.grid .collection-entry { gap: var(--dinkster-space-4); padding: var(--dinkster-space-4); border: 1px solid transparent; background: none; text-align: left; }
 .assets-panel .collection-items.grid .collection-entry:hover { background: var(--dinkster-interaction-hover); }
@@ -823,3 +824,139 @@
   color: var(--dinkster-text-secondary);
   font: var(--dinkster-type-metadata-size)/1.4 var(--dinkster-font-family);
 }
+
+/* The shared asset card, row and control bar (asset-browser/asset-tiles.tsx, control-bar.tsx). */
+.asset-picture {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: var(--dinkster-radius-small);
+  background: var(--dinkster-surface-field);
+  color: var(--dinkster-text-muted);
+}
+.asset-picture[data-place='card'] { width: 100%; min-height: 0; aspect-ratio: 4 / 3; }
+.asset-picture[data-place='row'] { width: 46px; height: 28px; }
+/* A model, or an item a caller draws on the row, is a row of text: its icon and no picture box, so the name gets the width. */
+.asset-picture[data-place='row']:is([data-family='model'], [data-family='item']) { background: none; color: var(--dinkster-text-secondary); }
+/* An item's own picture, such as a pack's icon, sits at icon size like the icons beside it. */
+.asset-picture[data-family='item'] > img { position: static; width: var(--dinkster-space-16); height: var(--dinkster-space-16); object-fit: contain; }
+.asset-picture > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.asset-picture[data-place='card'] > .dinkster-icon { width: var(--dinkster-space-24); height: var(--dinkster-space-24); }
+.asset-picture[data-place='row'] > .dinkster-icon { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
+.asset-waveform { width: 100%; height: 70%; fill: var(--dinkster-text-muted); }
+.asset-picture[data-place='row'] .asset-waveform { height: 100%; }
+.asset-picture-lines {
+  align-self: stretch;
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--dinkster-space-4);
+  overflow: hidden;
+  color: var(--dinkster-text-muted);
+  font: var(--dinkster-type-metadata-size) / 1.2 var(--dinkster-font-mono);
+  white-space: pre;
+}
+.asset-picture[data-place='row'] .asset-picture-lines { position: absolute; inset-block-start: 0; inset-inline-start: 0; width: 200%; height: 200%; padding: var(--dinkster-space-4); scale: 0.5; transform-origin: top left; }
+.asset-picture-length {
+  position: absolute;
+  inset-inline-end: var(--dinkster-space-4);
+  inset-block-end: var(--dinkster-space-4);
+  padding: 0 var(--dinkster-space-4);
+  border-radius: var(--dinkster-radius-small);
+  background: var(--dinkster-surface-canvas);
+  color: var(--dinkster-text-primary);
+  font-size: var(--dinkster-type-metadata-size);
+}
+
+.asset-card { display: flex; width: 100%; min-width: 0; flex-direction: column; gap: 2px; text-align: start; }
+.asset-card-picture { position: relative; display: block; }
+.asset-card-name,
+.asset-card-fact { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-card-name { margin-top: 2px; color: var(--dinkster-text-primary); line-height: var(--dinkster-type-body-line); }
+.asset-card-fact { min-height: var(--dinkster-type-metadata-line); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
+.asset-picked-mark {
+  position: absolute;
+  inset-inline-start: var(--dinkster-space-4);
+  inset-block-start: var(--dinkster-space-4);
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--dinkster-radius-capsule);
+  background: var(--dinkster-accent-background);
+  color: var(--dinkster-accent-foreground);
+  font-size: var(--dinkster-type-metadata-size);
+  font-weight: var(--dinkster-weight-bold);
+}
+.asset-picked-mark > .dinkster-icon { width: 12px; height: 12px; }
+
+.asset-row { display: flex; min-width: 0; flex: 1; align-items: center; gap: var(--dinkster-space-8); }
+.asset-row-text { display: flex; min-width: 0; flex: 1; flex-direction: column; }
+.asset-row-name { min-width: 0; color: var(--dinkster-text-primary); line-height: var(--dinkster-type-metadata-line); }
+.asset-row-facts { overflow: hidden; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); text-overflow: ellipsis; white-space: nowrap; }
+.asset-row > .asset-modified-time { flex: none; align-self: flex-start; margin-top: 2px; }
+
+.assets-panel .collection-items.grid .collection-entry { padding: var(--dinkster-space-4); border: 0; border-radius: var(--dinkster-radius-control); }
+.assets-panel .collection-items.grid .collection-entry.selected { border: 0; background: var(--dinkster-accent-fill); box-shadow: none; }
+.assets-panel .collection-items.list .collection-entry { border-bottom: 0; padding: var(--dinkster-space-4); border-radius: var(--dinkster-radius-control); }
+
+.asset-control-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); margin-block: var(--dinkster-space-8); }
+/* The place: its icon, its words (each but the last opens its folder) and the arrow that opens the place menu. */
+.asset-place { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: var(--dinkster-space-4); padding-inline-start: var(--dinkster-space-4); }
+.asset-place > svg { flex: none; color: var(--dinkster-text-muted); }
+/* Words keep their width; only the open folder is ever cut. */
+.asset-place-name { flex: none; min-width: 0; overflow: hidden; color: var(--dinkster-text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.asset-place-name[data-open] { flex: 0 1 auto; color: var(--dinkster-text-primary); }
+.asset-place-word.product-button[data-size='compact'] { display: block; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: var(--dinkster-radius-small); background: none; color: var(--dinkster-text-secondary); font: inherit; text-align: left; cursor: pointer; }
+.asset-place-word.product-button:hover { color: var(--dinkster-text-primary); }
+.asset-place-word:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
+.asset-place .dinkster-menu-trigger { flex: none; }
+.asset-place-item { display: flex; min-width: 0; flex: 1; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); }
+.asset-place-item > .dinkster-icon { color: var(--dinkster-accent-foreground); }
+.asset-control-row .asset-view-switch { margin-left: auto; }
+
+.asset-kinds { display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-4); margin-bottom: var(--dinkster-space-8); }
+.asset-kinds .asset-kind[aria-checked='true'] { background: var(--dinkster-surface-selected); color: var(--dinkster-text-primary); }
+.asset-kinds .asset-kind[aria-checked='false'] { color: var(--dinkster-text-secondary); }
+
+.asset-notice { display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-8); padding-block: var(--dinkster-space-4) var(--dinkster-space-8); margin-bottom: var(--dinkster-space-8); border-bottom: 1px solid var(--dinkster-border-subtle); color: var(--dinkster-text-secondary); }
+.asset-notice > .dinkster-icon { flex: none; color: var(--dinkster-text-muted); }
+.asset-notice-text { flex: 1; min-width: 0; }
+
+.asset-folders { display: flex; flex-direction: column; margin-bottom: var(--dinkster-space-8); }
+.asset-folders .asset-folder-row { display: flex; width: 100%; min-height: 26px; align-items: center; justify-content: flex-start; gap: var(--dinkster-space-8); padding-inline: var(--dinkster-space-4); font-weight: var(--dinkster-weight-regular); }
+.asset-folder-row > .dinkster-icon { flex: none; color: var(--dinkster-text-muted); }
+.asset-folder-name { flex: 1; min-width: 0; overflow: hidden; color: var(--dinkster-text-primary); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.asset-folder-more .asset-folder-name { color: var(--dinkster-text-secondary); }
+.asset-folder-count { flex: none; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
+
+/* Models in the Assets panel: rows of text spaced like the file rows, no lines between them. */
+.asset-models .dinkster-models > .dinkster-list > .dinkster-row { gap: var(--dinkster-space-4); padding: var(--dinkster-space-4) var(--dinkster-space-8); border-top: 0; border-radius: var(--dinkster-radius-control); }
+.asset-models .dinkster-models > .dinkster-list > .dinkster-row:hover { background: var(--dinkster-interaction-hover); }
+.asset-models .dinkster-models .dinkster-row-copy { gap: 0; }
+.asset-models .dinkster-models .dinkster-model-name { font-weight: var(--dinkster-weight-regular); }
+/* A model's name, its facts and its file are one line each, cut at the end. */
+.asset-models .dinkster-models .dinkster-row-copy > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+.asset-models .dinkster-models .dinkster-model-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-model-file { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-models .dinkster-models .dinkster-row-main > .dinkster-icon + .dinkster-icon { color: var(--dinkster-text-secondary); }
+/* As in the Library, rows out of view skip layout, so about 2,000 models scroll without a pause. */
+.asset-models .dinkster-models > .dinkster-list > .dinkster-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--dinkster-type-body-line) + var(--dinkster-type-metadata-line) + var(--dinkster-space-4) * 2);
+}
+/* A model's versions start at the left edge of its name, with no rule between them, and their sizes line up with "2 versions". */
+.asset-models .dinkster-models .dinkster-row-details > .dinkster-list { margin-right: 0; background: none; }
+/* A picked model is filled, with its check at the right, and no bar at its edge. */
+.asset-models .dinkster-models .dinkster-row-main[aria-pressed='true']::before { content: none; }
+.asset-models .dinkster-models .dinkster-row:has(> .dinkster-row-heading > .dinkster-row-main[aria-pressed='true']) { background: var(--dinkster-surface-selected); border-radius: var(--dinkster-radius-control); }
+/* A row without menu items keeps no space for the menu button, so the text at its right ends at the row's edge. */
+.asset-models .dinkster-models .dinkster-row-action:empty { display: none; }
+.asset-models .dinkster-models .dinkster-row-details > .dinkster-list > .dinkster-row { padding: var(--dinkster-space-4) 0; }
+.asset-models .dinkster-models .dinkster-row-details > .dinkster-list > .dinkster-row::before { content: none; }
+.asset-models .dinkster-models .dinkster-row-details > .dinkster-list > .dinkster-row[data-quiet-fold] > .dinkster-row-heading > .dinkster-row-main > .dinkster-icon:first-child { display: none; }
+/* Opened lines start under the name: past the fold arrow, the icon and their gaps. */
+.asset-models .dinkster-models > .dinkster-list > .dinkster-row > .dinkster-row-details { padding-inline-start: calc(var(--dinkster-space-16) * 2 + var(--dinkster-space-8) * 2); }
