@@ -84,12 +84,15 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
   const blockedNodes = new Set(diagnostics.filter((d) => d.severity === 'error' || diagnosticBlocksExecution(d))
     .filter((d) => !engineCheck(d))
     .flatMap((d) => diagnosticNodeTargets(d, document).map(occurrenceKey).filter((key) => key !== undefined)))
+  const boundTwice = diagnostics.some((d) => d.code === 'boundary.duplicateBind')
   const notInstalled = new Set(diagnostics.filter((d) => d.code === 'compile.schema.unknown').map((d) => d.data?.['nodeType']))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
     if (engineCheck(diagnostic) && diagnosticNodeTargets(diagnostic, document)
       .some((target) => blockedNodes.has(occurrenceKey(target) ?? ''))) return false
     if (diagnostic.code === 'schema.unresolvedType' && notInstalled.has(diagnostic.data?.['nodeType'])) return false
+    // Only a subgraph row bound twice to the same place makes a route ambiguous; that row says so.
+    if (diagnostic.code === 'occurrence.topology.routeAmbiguous' && boundTwice) return false
     const boundary = boundaryCause(diagnostic)
     if (diagnostic.severity === 'warning' && boundary !== undefined && blockingBoundaries.has(boundary)) return false
     if (diagnostic.code === 'solve.portMissing' && diagnostic.refs?.some((ref) =>
@@ -492,6 +495,7 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'occurrence.topology.routeMissing': 'problemBox.wireThroughSubgraph',
   'occurrence.topology.ownerMissing': 'problemBox.wireThroughSubgraph',
   'occurrence.topology.bodyMismatch': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.routeAmbiguous': 'problemBox.wireThroughSubgraph',
   'occurrence.topology.endpointMissing': 'problemBox.wireEndUnavailable',
   'occurrence.topology.endpointDirection': 'problemBox.wireEndUnavailable',
   'occurrence.topology.multipleDrivers': 'problemBox.inputManyWires',
@@ -592,6 +596,21 @@ const ENGINE_SENTENCES: Readonly<Record<string, string>> = {
   'validation.scalar-into-list': 'problemBox.singleIntoList',
 }
 
+/** The app's own run refusals and file checks that were written for developers, by code. */
+const APP_CHECK_SENTENCES: Readonly<Record<string, string>> = {
+  'submit.transportFailed': 'problemBox.runNotSent',
+  'submit.assetsMissing': 'problemBox.runFilesMissing',
+  'submit.assetsStillMissing': 'problemBox.runFilesStillMissing',
+  'asset.availability.unchecked': 'problemBox.filesUnchecked',
+  'asset.facts.failed': 'problemBox.fileUnreadable',
+  'workflow.exportFailed': 'problemBox.exportFailed',
+  'workflow.importFailed': 'problemBox.importFailed',
+  'library.ownerGone': 'problemBox.ownerGone',
+  'blueprint.saveFailed': 'problemBox.blueprintNotSaved',
+  'template.openFailed': 'problemBox.templateNotOpened',
+  'history.unstamped': 'problemBox.runWorkflowNotRecorded',
+}
+
 function ownSentence(diagnostic: Diagnostic): string | undefined {
   const data = diagnostic.data
   if (diagnostic.code === 'prompt.missing_dynamic_choice') {
@@ -617,7 +636,8 @@ export function compilerProblemMessage(
   registry: ProblemSchemaRegistry | undefined,
 ): string | undefined {
   if (diagnostic.origin === 'validation') {
-    const key = ENGINE_SENTENCES[diagnostic.code]
+    if (typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
+    const key = ENGINE_SENTENCES[diagnostic.code] ?? APP_CHECK_SENTENCES[diagnostic.code]
     return key === undefined ? undefined : t(key)
   }
   if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined

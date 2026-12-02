@@ -7,6 +7,8 @@ import {
   asNetId,
   asNodeId,
   asPortId,
+  boundaryOf,
+  occurrenceKey,
   asPromptId,
   compile,
   coreCommandRegistry,
@@ -196,6 +198,31 @@ describe('problemDisplay', () => {
     const wiredResult = compile({ document: wired, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
     if (wiredResult.ok) throw new Error('A wired type choice without a pick must refuse Run')
     expect(wiredResult.diagnostics.map((entry) => problemDisplay(entry, wired, { resolve }))).toContain('No type is chosen.')
+  })
+
+  it('shows a subgraph row bound twice once, in words, when a wire through it cannot be followed', () => {
+    const image = { kind: 'concrete', name: 'IMAGE' } as const
+    const schemas: NodeSchema[] = [
+      { type: 'Src', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false, body: [{ kind: 'output', id: 'out', type: image }] },
+      { type: 'Sink', displayName: 'Sink', category: 'test', source: 'v3', isOutputNode: true, body: [{ kind: 'input', id: 'in', type: image, optional: false }] },
+    ]
+    const resolve = (key: string) => schemas.find((entry) => entry.type === key)
+    const owner = { instancePath: [], node: asNodeId('a') }
+    const binding = { kind: 'port', node: asNodeId('sink'), port: asPortId('in') } as const
+    const doc = { ...document(), root: asGraphDefId('root'), graphs: {
+      root: { id: asGraphDefId('root'), name: 'Root', nextOrdinal: 2, nets: {}, reroutes: {}, links: {}, nodes: { a: { id: asNodeId('a'), type: '#body', values: {} } } },
+      body: { id: asGraphDefId('body'), name: 'Body', nextOrdinal: 3, nets: {}, reroutes: {}, links: {},
+        nodes: { p2: { id: asNodeId('p2'), type: 'Src', values: {} }, sink: { id: asNodeId('sink'), type: 'Sink', values: {} } },
+        boundary: boundaryOf([{ id: 'in', binds: binding, alsoBinds: [binding] }], []) },
+    }, occurrenceTopologies: { [occurrenceKey(owner)]: { owner, bodyGraph: asGraphDefId('body'), nextOrdinal: 1, links: {
+      bad: { id: 'bad', from: { kind: 'body', endpoint: { node: asNodeId('p2'), port: asPortId('out') } },
+        to: { kind: 'boundary', occurrence: owner, address: { port: asPortId('in') }, route: [{ graph: asGraphDefId('body'), boundaryId: 'in', binding }] } },
+    } } } } as unknown as WorkflowDocument
+    const result = compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+    if (result.ok) throw new Error('A route through a row bound twice must refuse Run')
+    const shown = groupNodeProblems(result.diagnostics, doc, 'root', []).flatMap((group) =>
+      group.lines.map((line) => problemDisplay(line.diagnostic, doc, { resolve })))
+    expect(shown).toEqual(['This row goes to the same place twice.'])
   })
 
   it('explains retained wires, unused saved fields and values that cannot be passed on without exposing stored node names', () => {
