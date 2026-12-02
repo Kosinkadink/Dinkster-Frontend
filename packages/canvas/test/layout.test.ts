@@ -823,7 +823,7 @@ describe('sizing', () => {
     expect(absurd.width).toBe(defaultTokens.nodeMaxAutoWidth)
 
     const combo = (options: string[], fitOptions?: true) => schemaOf([widget('ratio', {
-      widget: { widgetType: 'COMBO', options: { options }, fitOptions },
+      widget: { widgetType: 'COMBO', options: { options }, ...(fitOptions ? { fitOptions } : {}) },
     })])
     const narrow = layoutNode(combo(['1:1']), nodeData, defaultTokens, measure, widgetMeasure)
     const choices = ['1:1', '2:3 (Portrait Photo)', '9:16 (Portrait Widescreen)']
