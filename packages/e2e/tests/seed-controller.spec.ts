@@ -389,10 +389,11 @@ documentTest(`remote COMBO keeps choice stepping labels for ${trigger}`, async (
   await expect(page.getByTestId('seed-controller-menu')).not.toBeVisible()
   const row = await widgetPoint(page, 'choice')
   await page.mouse.click(row.x, row.y)
-  await expect(page.getByTestId('combo-dropdown')).toHaveAttribute('data-remote', 'ready')
+  const choices = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(choices).toHaveAttribute('data-lookup', 'ready')
   await expect(page.getByTestId('widget-editor-controller')).toHaveCount(0)
   expect(remoteRequests).toBe(1)
-  await page.getByTestId('remote-refresh').click()
+  await choices.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect.poll(() => remoteRequests).toBe(2)
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n0!.values.choice)).toBe(trigger === 'after_refresh' ? 'beta' : 'alpha')

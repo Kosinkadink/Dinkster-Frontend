@@ -39,6 +39,8 @@ export const canvasPaintTokens = {
     },
   },
   grid: { spacing: 32, minScreenSpacing: 12, dotRadius: 1.5 },
+  frameGrid: { spacing: 10, minScreenSpacing: 5, dotRadius: 0.94 },
+  frameResizeGrip: { inset: 4, length: 8, shortLength: 3 },
   hit: {
     pinRadius: 9,
     resizeSize: 10,
@@ -307,6 +309,11 @@ export const canvasPaintTokens = {
   },
   region: {
     inset: 3,
+    wallWidth: 40,
+    footHeight: canvasSemanticTokens.space[8],
+    markHeight: 18,
+    markInset: 4,
+    markLineGap: 4.5,
     stroke: 1,
     glyphInset: 6,
     glyphRadius: 5,
@@ -318,6 +325,16 @@ export const canvasPaintTokens = {
     fontReduction: 2,
     labelInset: canvasSemanticTokens.space[16],
     titleGap: canvasSemanticTokens.space[8],
+    returnLine: {
+      trackGap: canvasSemanticTokens.space[8],
+      inset: canvasSemanticTokens.space[8],
+      radius: canvasSemanticTokens.space[8],
+      stroke: 1.5,
+      dot: 1,
+      gap: 5,
+      speed: 0.025,
+      arrowSize: 4,
+    },
   },
   pin: {
     dividerScreen: 1,
@@ -460,6 +477,7 @@ export const canvasPaintTokens = {
     multilineLeadingNumerator: 4,
     multilineLeadingDenominator: 3,
     semiboldWeight: 600,
+    titleEditorLeading: 1.4,
     /** Noto Sans capital height in ems; a pin's name centers its capitals on the pin. */
     capHeight: 0.714,
     smallMinSize: 9,
@@ -589,21 +607,13 @@ export const canvasPaintTokens = {
     valueSwatch: { size: 10, radius: 2, gap: 6, checkerCell: 3, edge: 1 },
     /** A folded editor's small picture before its value, such as the stored frame. */
     valueThumbnail: { size: 16, radius: 2, gap: 6, fileNameGap: 4, entryGap: 8 },
-    minLabelWidth: 44,
-    minValueWidth: 56,
     labelValueGap: 5,
-    labelWidthBias: 1.5,
     textPadding: 2,
     verticalInset: 2,
     radius: canvasSemanticTokens.space[4],
     labelWidthPadding: canvasSemanticTokens.space[12],
     labelClipPadding: canvasSemanticTokens.space[8],
     labelInset: 6,
-    colorValueReserve: 32,
-    structuredValueRatio: 0.55,
-    valueWidthPadding: canvasSemanticTokens.space[16],
-    swatchReserve: canvasSemanticTokens.space[16],
-    toggleReserve: canvasSemanticTokens.space[12],
     /** An automatic value's dot, drawn before "auto" when the default is used. */
     automaticDot: { radius: 3, gap: canvasSemanticTokens.space[4] },
     /** Room between a word about a value ("auto", "inactive") and the value: the open field's room between auto and its hint. */
@@ -916,6 +926,8 @@ export interface DesignTokens {
     readonly groupDefault: string
     readonly title: string
     readonly label: string
+    /** The accent mark on a pressed canvas icon toggle. */
+    readonly pressedIcon: string
     readonly valueMark: string
     /** The two squares of the pattern under a color square with opacity. */
     readonly swatchChecker: string
@@ -1167,6 +1179,7 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     groupDefault: tokens.border.strong,
     title: tokens.text.primary,
     label: tokens.text.secondary,
+    pressedIcon: tokens.meaning.accent.foreground,
     // A word or icon before a value that describes it, such as a seed's mode.
     valueMark: tokens.text.muted,
     swatchChecker: tokens.checker.dark,

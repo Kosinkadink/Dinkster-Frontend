@@ -466,7 +466,7 @@ test('selected image assets preview immediately inside the node and follow impor
     return 'status' in store && (store.status as { get(): string }).get() === 'live'
   })).toBe(true)
   await openAsset(page, true, 'imported')
-  await page.getByTestId('asset-editor').getByTestId('asset-selection-remove').click()
+  for (let remaining = await page.getByTestId('asset-chip').count(); remaining > 0; remaining--) await page.getByTestId('asset-chip').first().getByRole('button').click()
   await expect(page.getByTestId('asset-apply')).toHaveText('Use 0 assets')
   await page.getByTestId('asset-apply').click()
   await expect.poll(() => page.evaluate(() =>
@@ -531,7 +531,7 @@ test('selected image assets preview immediately inside the node and follow impor
   await expect(accessiblePreview).toHaveAccessibleName('Asset Browser, selected input sunset.png: 320 by 180 pixels')
 
   await openAsset(page)
-  await page.getByTestId('asset-editor').getByTestId('asset-selection-remove').click()
+  await page.getByTestId('asset-editor').getByRole('option', { name: /sunset\.png/ }).click()
   await page.getByTestId('asset-apply').click()
   await expect.poll(async () => (await previewState()).region).toBeUndefined()
   await expect(accessiblePreview).toHaveCount(0)

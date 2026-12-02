@@ -1355,7 +1355,7 @@ test('uint64 INT values edit, step, reload, and compile without precision loss',
   const editor = page.getByTestId('widget-editor')
   await expect(editor.locator('input')).toHaveValue('18446744073709551615')
   // The type's own maximum counts as no limit, so the range has one side.
-  await expect(editor.locator('.dinkster-canvas-side-facts')).toContainText('range0 or more')
+  await expect(editor.locator('.dinkster-canvas-side-facts')).toContainText('Range0 or more')
   const screenshotPath = testInfo.outputPath('uint64-exact-integer-editor.png')
   await page.screenshot({ path: screenshotPath, animations: 'disabled' })
   await testInfo.attach('uint64-exact-integer-editor', { path: screenshotPath, contentType: 'image/png' })
@@ -1505,9 +1505,9 @@ test('numeric compact stepping stays primary while the in-row field supports exa
   await expect(editor.getByRole('button', { name: 'Decrease' })).toBeVisible()
   await expect(editor.getByRole('button', { name: 'Increase' })).toBeVisible()
   const facts = editor.locator('.dinkster-canvas-side-facts')
-  await expect(facts).toContainText('range0 to 100')
-  await expect(facts).toContainText('step5')
-  await expect(facts).toContainText('default5')
+  await expect(facts).toContainText('Range0 to 100')
+  await expect(facts).toContainText('Step5')
+  await expect(facts).toContainText('Default5')
 
   await editor.locator('input').fill('44')
   await editor.locator('input').press('Escape')
@@ -1908,8 +1908,8 @@ test('numeric edge controls step an intrinsic default while body activation rema
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await openEditor(page, 'value')
   await expect(page.getByTestId('widget-editor').locator('input')).toBeVisible()
-  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('range2 to 4')
-  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('step0.5')
+  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('Range2.0 to 4.0')
+  await expect(page.getByTestId('widget-editor').locator('.dinkster-canvas-side-facts')).toContainText('Step0.5')
 })
 
 test('tap companions keep INT and STRING defaults, edits, and dormant sink values in the same neutral presentation', async ({ page }) => {
@@ -1960,15 +1960,15 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
   } })
   await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
   const proxy = page.getByTestId('canvas-widget-a11y')
-    .filter({ has: page.getByText('Pass Through, configuration_strength_after_generation', { exact: true }) })
+    .filter({ has: page.getByText('Pass Through, configuration strength after generation', { exact: true }) })
     .last()
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Arriving: 1.30')
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 1.30')
+  await expect(page.getByTestId('app-tooltip').getByText('Arriving: 1.3', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 1.3. Used again when the wire is removed.')
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.mirrorPreviews', false))
   await expect(proxy).toBeFocused()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Arriving: 1.30')
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 1.30')
+  await expect(page.getByTestId('app-tooltip').getByText('Arriving: 1.3', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 1.3. Used again when the wire is removed.')
   await page.screenshot({ path: test.info().outputPath('focused-after-overlay-refresh.png') })
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.mirrorPreviews', true))
   await expect(proxy).toBeFocused()
@@ -2012,8 +2012,8 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
     number: { value: 7 }, text: { value: 'changed' }, configuration_strength_after_generation: { value: 1.3 },
   } })
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Arriving: 1.30')
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8.00')
+  await expect(page.getByTestId('app-tooltip').getByText('Arriving: 1.3', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8. Used again when the wire is removed.')
   const clip = await page.evaluate(() => {
     const nodes = window.__dinksterTest!.renderer!.getScene().nodes.filter((node) => node.id === 'source' || node.id === 'sink')
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
@@ -2037,7 +2037,7 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
   await expect(proxy).not.toBeFocused()
   await expect(page.getByTestId('app-tooltip')).toHaveCount(0)
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8.00')
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8. Used again when the wire is removed.')
   expect(pageErrors).toEqual([])
 })
 
@@ -2127,7 +2127,7 @@ test('a changed producer exposes stale/unproven companion wording while styling 
   const proxy = page.getByTestId('canvas-widget-a11y')
     .filter({ has: page.getByText('Unproven Sink, width', { exact: true }) })
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stale/unproven value: 512')
+  await expect(page.getByTestId('app-tooltip')).toContainText('From an earlier run, may have changed: 512')
   await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 640')
   expect(await proxy.evaluate((element) => getComputedStyle(element.parentElement!).pointerEvents)).toBe('none')
 
@@ -2145,7 +2145,7 @@ test('a changed producer exposes stale/unproven companion wording while styling 
   await page.mouse.move(1, 1)
   await expect(page.getByTestId('app-tooltip')).toBeHidden()
   await page.mouse.move(point.x, point.y)
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stale/unproven value: 512')
+  await expect(page.getByTestId('app-tooltip')).toContainText('From an earlier run, may have changed: 512')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revisionAfterEdit)
   expect(revisionAfterEdit).toBe(revisionBefore + 1)
 
@@ -2158,7 +2158,7 @@ test('a changed producer exposes stale/unproven companion wording while styling 
   })
   await page.mouse.move(1, 1)
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stale/unproven value: 512')
+  await expect(page.getByTestId('app-tooltip')).toContainText('From an earlier run, may have changed: 512')
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const compiled = app.compileTab(app.activeTab()!)
@@ -2179,7 +2179,7 @@ test('a changed producer exposes stale/unproven companion wording while styling 
   await page.screenshot({ path: testInfo.outputPath('updated-companion-tooltip.png') })
   await expect(proxy).toBeFocused()
   await expect(page.getByTestId('app-tooltip')).toContainText('Arriving: 1024')
-  await expect(page.getByTestId('app-tooltip')).not.toContainText('Stale/unproven value: 512')
+  await expect(page.getByTestId('app-tooltip')).not.toContainText('From an earlier run, may have changed: 512')
   await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 640')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('app-tooltip')).toHaveCount(0)
@@ -2268,7 +2268,7 @@ test('static COMBO list in the row filters, navigates folders, cancels, and hand
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.choice).toBe('dinkster.beta')
   await page.keyboard.press('Control+y')
   await page.mouse.click(point.x, point.y, { button: 'right' })
-  await expect(page.locator('[data-item-id="core.widget.reset"]')).toHaveClass(/disabled/)
+  await expect(page.locator('[data-item-id="core.widget.reset"]')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('context-menu')).not.toBeVisible()
 

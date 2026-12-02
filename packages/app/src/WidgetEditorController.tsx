@@ -59,6 +59,8 @@ export type EditorTarget =
       readonly nodeId: string
       /** node.values key (layout row's valueKey), NOT the elab view key. */
       readonly valueKey: string
+      readonly repeatPin?: { readonly side: 'in' | 'out'; readonly port: string }
+      readonly repeatBinding?: true
       /** Ghost/min-fill widget: batch dynamic.materialize with the write. */
       readonly materialize?: readonly MaterializeFrame[]
       /** Derived occurrence values persist on this owner. */
@@ -167,6 +169,8 @@ export interface WidgetEditorState {
     readonly help?: string
     /** Deeper record choices edit the root selection and have no default of their own. */
     readonly recordSelectionDepth?: number
+    /** The mark shown before a promoted field's name on its node row. */
+    readonly subgraphMark?: boolean
     /** The raw stored value when the field opened (null when none was stored). */
     readonly storedAtOpen: Json
     readonly optional?: true

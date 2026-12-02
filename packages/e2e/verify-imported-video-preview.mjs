@@ -553,18 +553,18 @@ try {
         assert.equal(restored.toolbar.top, start.toolbar.top)
         state.scrolling = { start, scrolled, restored }
         if (width === 390 && height === 844) {
-          await editor.getByText('Names', { exact: true }).click()
+          await editor.getByText('List', { exact: true }).click()
           await expect(
-            editor.getByRole('radio', { name: 'Names', exact: true }),
+            editor.getByRole('radio', { name: 'List', exact: true }),
           ).toBeChecked()
           await expect(editor.locator('.collection-items.list')).toBeVisible()
           state.names = await capture()
           await page.screenshot({
             path: join(artifacts, 'presentation-names-390.png'),
           })
-          await editor.getByText('Pictures', { exact: true }).click()
+          await editor.getByText('Grid', { exact: true }).click()
           await expect(
-            editor.getByRole('radio', { name: 'Pictures', exact: true }),
+            editor.getByRole('radio', { name: 'Grid', exact: true }),
           ).toBeChecked()
         }
       }

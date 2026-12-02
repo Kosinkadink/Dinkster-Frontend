@@ -28,11 +28,11 @@ test('status readings follow workflow state and open their explanatory panels', 
   } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.backends.get()[0]!.connection.status.get()
-    const tab = app.createWorkflow()
-    app.renameTab(tab.id, 'Portrait')
+    const tab = await app.createWorkflow()
+    await app.renameTab(tab.id, 'Portrait')
   })
   const capture = async (name: string) => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
@@ -50,7 +50,7 @@ test('status readings follow workflow state and open their explanatory panels', 
   await page.getByTestId('status-memory').click()
   await expect(page.getByTestId('resources-panel')).toBeVisible()
   await page.getByTestId('left-panel-toggle').click()
-  const workflowId = await page.evaluate(() => {
+  const workflowId = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
     const ref = { connection: app.backends.get()[0]!.id, prompt: 'status-running' }
@@ -61,8 +61,8 @@ test('status readings follow workflow state and open their explanatory panels', 
     app.store.apply({ kind: 'started', execution: ref, timestamp: 101 } as never)
     app.store.apply({ kind: 'nodeStates', execution: ref, timestamp: 102, snapshot: true,
       nodes: { first: { state: 'done' }, second: { state: 'running', value: 0.5 } } } as never)
-    const foreignTab = app.createWorkflow()
-    app.renameTab(foreignTab.id, 'Landscape')
+    const foreignTab = await app.createWorkflow()
+    await app.renameTab(foreignTab.id, 'Landscape')
     const foreign = { ...artifact, snapshot: foreignTab.store.doc }
     app.store.register({ connection: ref.connection, prompt: 'foreign-queued' }, foreign as never, 104)
     const other = app.addBackend('/status-other', 'Other backend', false, 'dinkster')!

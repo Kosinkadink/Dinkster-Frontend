@@ -1,4 +1,4 @@
-import { diag, documentResolver, exposedKey, isAssetWidgetInput, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardCardItem, type CommandOutcome, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
+import { diag, documentResolver, exposedKey, isAssetWidgetInput, isComboWidgetInput, jsonSameValue, semanticDesignTokens, t, type BoardMediaItem, type BoardCardItem, type CommandOutcome, type ControllerMode, type ExecutionRef, type Json, type WorkflowDocument } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { CanvasSeedModeIcon, ProductBoardCard, ProductBoardPresence, ProductButton } from '@dinkster/ui'
 import { For, Show, batch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from 'solid-js'
@@ -12,7 +12,7 @@ import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionStatusLabel } from './ExecutionActivityCard.js'
 import { appViewWidgetPresentation, buildParamRows, comboOptions, fetchRemoteComboOptions, parameterValueEditable, type ParamRow } from './app-view-rows.js'
-import { applyCardInputs, cardEditorWrites, type BoardEntry } from './board-workspace.js'
+import { applyCardInputs, boardTakeValues, cardEditorWrites, cardInputAcceptsMedia, type BoardEntry } from './board-workspace.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useSignal } from './solid-adapter.js'
@@ -160,6 +160,7 @@ export function BoardCard(props: {
   readonly app: AppState
   readonly entry: BoardEntry
   readonly card: BoardCardItem
+  readonly draggedResult?: BoardMediaItem | undefined
   readonly onOpen?: (() => void) | undefined
   readonly onChooseInputs?: (() => void) | undefined
   readonly onInputPosition?: ((key: string, offset: number | undefined, value: () => unknown) => void) | undefined
@@ -191,6 +192,7 @@ export function BoardCard(props: {
   const [error, setError] = createSignal<string>()
   const executions = useSignal(props.app.store.executions)
   const submissions = useSignal(props.app.boardCardSubmissions)
+  const sectionStatuses = useSignal(props.app.boardSectionCardStatus)
   const runs = createMemo(() => { executions(); return props.app.executionsForBoardCard(props.entry, props.card.id) })
   const latest = () => runs()[0]
   const board = useSignal(props.entry.session.document)
@@ -230,8 +232,17 @@ export function BoardCard(props: {
   const pending = () => submissions().has(props.app.boardCardKey(props.entry, props.card.id))
   const running = () => pending() || runs().some((run) => run.status === 'queued' || run.status === 'running')
   const status = () => {
+    const sectionStatus = sectionStatuses().get(props.app.boardCardKey(props.entry, props.card.id))
+    if (sectionStatus) return sectionStatus
     if (pending() || latest()?.status === 'queued' || latest()?.status === 'running')
       return boardCardStatusLabel(pending(), latest())
+    const last = Object.values(board().runs ?? {}).reverse().find((run) => run.card === props.card.id)
+    const document = source()
+    const schemas = registry()
+    if (last?.values && document && schemas) {
+      const values = boardTakeValues(applyCardInputs(document, props.card.values, schemas.resolve, props.card.controllers), schemas.resolve).values
+      if (!jsonSameValue(last.values, values)) return 'Changed since run'
+    }
     if (recordedJobs() === '[]') return boardCardStatusLabel(false, latest())
     const run = recorded()
     return run === undefined ? '' : executionStatusLabel(run.state === 'failed' ? 'error' : run.state)
@@ -405,7 +416,9 @@ export function BoardCard(props: {
           </>}><ExposedWidgetEditorField app={props.app} backend={backend()!} row={row() as LiveRow} labelId="" disabled
             open={() => openEditor(row() as LiveRow)} /></Show>
         </ExposedParameterRow>}>
-          <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} openEditor={openEditor} onMode={chooseMode} />
+          <div class="dinkster-board-input-target" data-board-result-target={props.draggedResult && cardInputAcceptsMedia(row(), props.draggedResult.asset) ? key : undefined}>
+            <BoardCardInput app={props.app} backend={backend()!} row={row() as LiveRow} commit={commit} openEditor={openEditor} onMode={chooseMode} />
+          </div>
         </Show>
       </Show>
     }}</For>

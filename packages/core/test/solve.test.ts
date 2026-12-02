@@ -245,9 +245,9 @@ describe('solver problems in the reader\'s words', () => {
     expect(problem?.message).toBe('Decode: Samples needs a value, but Load image may send nothing.')
   })
 
-  it('does not expose an unknown connected port id', () => {
+  it('identifies the missing connected input', () => {
     const problem = pair(source(image), named('Decode', [])).diagnostics.find((diagnostic) => diagnostic.code === 'solve.portMissing')
-    expect(problem?.message).toBe('Decode: A connected input no longer exists on this node, but a wire is still connected to it.')
+    expect(problem?.message).toBe('Decode: This node no longer has the input "target_internal". A wire is still connected to it.')
   })
 
   it('names an outer input rather than claiming the receiving node sends its own value', () => {
@@ -1046,15 +1046,15 @@ describe('unknown endpoints', () => {
     expect(s.diagnostics.filter((d) => d.code === 'solve.linkMismatch')).toEqual([])
   })
 
-  it('a link to a not-currently-elaborated port is unknown plus an info diagnostic', () => {
+  it('a link to a missing input is unknown plus an error diagnostic', () => {
     const def = defOf({
       nodes: { img: { type: 'ImageSrc' }, sw: { type: 'Switch' } },
       links: { l0: { from: ['img', 'out'], to: ['sw', 'nope'] } },
     })
     const s = solveGraphTypes(def, resolve)
     expect(s.linkVerdicts.get('l0' as never)).toBe('unknown')
-    const info = s.diagnostics.find((d) => d.code === 'solve.portMissing')
-    expect(info?.severity).toBe('info')
+    const problem = s.diagnostics.find((d) => d.code === 'solve.portMissing')
+    expect(problem?.severity).toBe('error')
   })
 })
 
@@ -1066,6 +1066,50 @@ describe('type choice MatchType binding', () => {
   const matched = (selected: 'image' | 'mask') => ({
     type: 'MatchedSlot',
     dynamic: { source: { selected } },
+  })
+
+  it('preserves scalar or list outputs and defaults an unplugged image choice to one image', () => {
+    const parsed = parseDinksterSchema('ShapePass', {
+      schemaVersion: 2,
+      nodeType: 'ShapePass',
+      body: [
+        {
+          kind: 'typeChoice', id: 'source', required: true, typeVariable: 'T', default: 'one',
+          variants: [
+            { key: 'one', type: { kind: 'concrete', types: ['IMAGE'] } },
+            { key: 'many', type: { kind: 'list', element: { kind: 'concrete', types: ['IMAGE'] } } },
+          ],
+        },
+        { kind: 'output', id: 'out', type: { kind: 'variable', templateId: 'T' } },
+      ],
+    })
+    expect(parsed.diagnostics).toEqual([])
+    const listSink = schemaOf('ListSink', [input('in', { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } })])
+    const localResolve: SchemaResolver = (type) => type === 'ShapePass' ? parsed.schema : type === 'ListSink' ? listSink : resolve(type)
+    for (const selected of ['one', 'many'] as const) {
+      const source = selected === 'one' ? 'ImageSrc' : 'ListImageSrc'
+      const def = defOf({
+        nodes: { src: { type: source }, pass: { type: 'ShapePass', dynamic: { source: { selected } } },
+          scalar: { type: 'ImageSink' }, list: { type: 'ListSink' } },
+        links: {
+          incoming: { from: ['src', 'out'], to: ['pass', 'source'] },
+          scalar: { from: ['pass', 'out'], to: ['scalar', 'in'] },
+          list: { from: ['pass', 'out'], to: ['list', 'in'] },
+        },
+      })
+      const solved = solveGraphTypes(def, localResolve)
+      expect(solved.portTypeOf(n('pass'), 'output', 'out')).toEqual(selected === 'one'
+        ? { kind: 'concrete', name: 'IMAGE' }
+        : { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } })
+      expect(solved.linkVerdicts.get('incoming' as never)).toBe('ok')
+      expect(solved.linkVerdicts.get('scalar' as never)).toBe(selected === 'one' ? 'ok' : 'mismatch')
+      expect(solved.linkVerdicts.get('list' as never)).toBe(selected === 'many' ? 'ok' : 'mismatch')
+    }
+    for (const dynamic of [undefined, { source: { selected: 'many' } }]) {
+      const unplugged = solveGraphTypes(defOf({ nodes: { pass: { type: 'ShapePass', ...(dynamic === undefined ? {} : { dynamic }) } } }), localResolve)
+      expect(unplugged.portTypeOf(n('pass'), 'input', 'source')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+      expect(unplugged.portTypeOf(n('pass'), 'output', 'out')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+    }
   })
 
   it.each([

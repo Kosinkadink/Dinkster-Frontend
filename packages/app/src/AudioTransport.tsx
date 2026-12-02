@@ -6,7 +6,7 @@ import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import Repeat from 'lucide-solid/icons/repeat'
 import Volume2 from 'lucide-solid/icons/volume-2'
-import { ProductAudioWaveform, ProductIcon, ProductIconButton, ProductPanelMessage } from '@dinkster/ui'
+import { ProductAudioWaveform, ProductIconButton, ProductPanelMessage } from '@dinkster/ui'
 import { ProductSlider } from './ProductSlider.js'
 import { audioNumber } from './audio-preview.js'
 import { useAppMessage } from './locale.js'
@@ -39,6 +39,7 @@ export function AudioTransport(props: {
   const [batch, setBatch] = createSignal(0)
   const [loop, setLoop] = createSignal(false)
   const [gain, setGain] = createSignal(1)
+  const [volumeOpen, setVolumeOpen] = createSignal(false)
   const meta = () => props.media.audio?.meta ?? {}
   const duration = () => props.media.audio ? audioNumber(meta(), 'duration') ?? 0 : nativeDuration()
   const batches = () => Math.max(1, Math.trunc(audioNumber(meta(), 'batch') ?? 1))
@@ -59,6 +60,7 @@ export function AudioTransport(props: {
     const audio = props.media.audio
     if (!audio) {
       if (element) element.currentTime = position
+      setTime(position)
       return
     }
     abort?.abort()
@@ -188,33 +190,35 @@ export function AudioTransport(props: {
   return <div class="audio-transport" classList={{ interactive: props.interactive !== false }}
     onFocusIn={() => { focused = true; active() }}
     onFocusOut={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { focused = false; active() } }}>
-    <Show when={!failure()} fallback={<ProductPanelMessage tone="error" message={failure()} />}>
-      <div class="audio-waveform">
-        <ProductAudioWaveform image={waveform()} {...(waveformPath() ? { path: waveformPath()! } : {})} value={time()} duration={duration()} ariaLabel={message('audioPreview.waveform')}
-          showTime={false} interactive={false} onImageError={() => setWaveform(undefined)} onSeek={seek} />
-      </div>
-    </Show>
     <audio ref={element} src={src()} preload="metadata" onError={() => {
       if (src()) setFailure(message('audioPreview.cannotPlay'))
     }}
       onLoadedMetadata={() => { setNativeDuration(Number.isFinite(element?.duration) ? element!.duration : 0); if (element) element.volume = gain(); if (resume) { resume = false; void play() } }}
       onTimeUpdate={() => { if (!busy()) setTime(start + (element?.currentTime ?? 0)) }}
       onPlay={() => { setPlaying(true); active() }} onPause={() => { setPlaying(false); active() }} onEnded={ended} />
-    <Show when={props.interactive !== false && !failure()}>
-      <div class="audio-transport-row">
+    <Show when={!failure()} fallback={<ProductPanelMessage tone="error" message={failure()} />}>
+      <div class="audio-transport-row audio-playback-row">
+        <Show when={props.interactive !== false}>
         <ProductIconButton label={message(playing() ? 'audioPreview.pause' : 'audioPreview.play')} icon={playing() ? Pause : Play}
           pending={busy()} disabled={!src() || !!failure()} onClick={() => {
           if (playing()) element?.pause()
           else if (element?.ended && props.media.audio) void load(0, batch(), true)
           else void play()
         }} />
-        <ProductSlider ariaLabel={message('audioPreview.position')} min={0} max={duration()} step={0.01} value={time()} disabled={!canSeek()} onInput={seek} />
+        </Show>
+        <div class="audio-waveform">
+          <ProductAudioWaveform image={waveform()} {...(waveformPath() ? { path: waveformPath()! } : {})} value={time()} duration={duration()} ariaLabel={message('audioPreview.position')}
+            showTime={false} interactive={props.interactive !== false} disabled={!canSeek()} onImageError={() => setWaveform(undefined)} onSeek={seek} />
+        </div>
         <span class="dinkster-audio-time">{clock(time())}<Show when={duration() > 0}> / {clock(duration())}</Show></span>
       </div>
+      <Show when={props.interactive !== false}>
       <div class="audio-transport-row">
         <ProductIconButton label={message('audioPreview.loop')} icon={Repeat} aria-pressed={loop()} onClick={() => setLoop(!loop())} />
-        <span class="audio-volume-icon" data-tooltip-label={message('audioPreview.volume')}><ProductIcon icon={Volume2} /></span>
+        <ProductIconButton label={message('audioPreview.volume')} icon={Volume2} aria-expanded={volumeOpen()} onClick={() => setVolumeOpen(!volumeOpen())} />
+        <Show when={volumeOpen()}>
         <ProductSlider ariaLabel={message('audioPreview.volume')} min={0} max={1} step={0.01} value={gain()} onInput={(value) => { setGain(value); if (element) element.volume = value }} />
+        </Show>
         <Show when={batches() > 1}>
           <div class="audio-batch-stepper">
             <ProductIconButton label={message('audioPreview.previous')} icon={ChevronLeft} disabled={batch() === 0 || props.media.audio?.canSelectBatch !== true} onClick={() => { setBatch(batch() - 1); void load(0, batch(), false) }} />
@@ -223,6 +227,7 @@ export function AudioTransport(props: {
           </div>
         </Show>
       </div>
+      </Show>
     </Show>
   </div>
 }

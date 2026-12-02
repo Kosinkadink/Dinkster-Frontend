@@ -7,6 +7,8 @@ interface DinksterBridgeSceneNode {
   id: string
   x: number
   y: number
+  node: { mode?: 'active' | 'muted' | 'bypassed' }
+  source?: { graphId: string; nodeId: string; instancePath: readonly string[] }
   color?: string
   virtual?: { text: string; format: 'plain' | 'markdown' }
   unrecognized?: true
@@ -196,6 +198,7 @@ interface DinksterBridgeTab {
             }
           >
           nextOrdinal: number
+          actorCursors?: Readonly<Record<string, number>>
           boundary?: {
             body: ReadonlyArray<
               | { kind: 'input' | 'output'; id: string; binds: { kind: string; node: string; port?: string; tap?: string } }
@@ -240,12 +243,14 @@ interface DinksterBridgeTab {
                 position?: { x: number; y: number }
                 size?: { width: number; height: number }
                 collapsed?: boolean
+                frame?: { readonly open: boolean }
                 video?: { loop: boolean; muted: boolean; autoplay: boolean }
                 sections?: Record<string, { collapsed: boolean }>
                 views?: Record<string, string>
               }
             >
             reroutes?: Record<string, { position: { x: number; y: number } }>
+            groupMembership?: import('@dinkster/core').GroupMembership
             groups?: Record<
               string,
               {
@@ -354,8 +359,8 @@ interface DinksterTestBridge {
     enableWorkspaceAuthority(): Promise<void>
     disableWorkspaceAuthority(keepLocalTabs: boolean): void
     activeTab(): DinksterBridgeTab | undefined
-    createWorkflow(): DinksterBridgeTab
-    renameTab(id: string, title: string): void
+    createWorkflow(): Promise<DinksterBridgeTab>
+    renameTab(id: string, title: string): Promise<string | undefined>
     executionForTab(tab: DinksterBridgeTab): import('@dinkster/client').ExecutionState | undefined
     executionsForTab(tab: DinksterBridgeTab): readonly import('@dinkster/client').ExecutionState[]
     createRegion(tab: DinksterBridgeTab, graphId: string, position: { x: number; y: number }, kind: 'map' | 'fold' | 'while'):

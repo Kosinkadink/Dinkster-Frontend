@@ -10,8 +10,8 @@ import { outputRowKey } from '@dinkster/canvas'
 import { problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
 import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPreparationProgress } from '@dinkster/client'
-import { currentGraphId, diagnosticFocusTarget, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
-import { groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
+import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
+import { compilerProblemMessage, groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { ProductButton } from './ProductControls.js'
@@ -20,7 +20,7 @@ import { contextProblems } from './problem-context.js'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
-import { isNativeProjectBackend } from './desktop-bridge.js'
+import { isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { ProductCommandBlock, ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
 import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
@@ -137,7 +137,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         if (versions.size !== 1 || !version) throw new Error(message('problems.importedPacks.versionConflict'))
         return { pack, version }
       })
-      if (isNativeProjectBackend(backend.baseUrl, activeProjectId())) {
+      if (isProjectBackend(backend.baseUrl, activeProjectId())) {
         await props.app.checkProjectNeeds(backend, packs, () => install() === request && current())
         if (install() === request && current()) {
           const needs = props.app.projectNeedsReview.get()
@@ -264,10 +264,14 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         }
       }
       const lines = problemBoxLines(group.lines, rows, () => '', (line) => {
+        const compilerMessage = compilerProblemMessage(line.diagnostic, doc, registry)
+        if (compilerMessage !== undefined) return compilerMessage
         const prefix = group.nodeId === undefined || line.row === undefined ? undefined : `${group.nodeId}.${line.row}: `
         return prefix !== undefined && line.diagnostic.message.startsWith(prefix)
           ? line.diagnostic.message.slice(prefix.length) : line.diagnostic.message
-      }).map((line) => {
+      }, isReadOnlyTab(tab) ? undefined : { document: doc, resolve, ...(group.nodeId === undefined ? {} : {
+        occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) },
+      }) }).map((line) => {
         const key = line.problem.diagnostic.data?.['problemFixKey']
         return typeof key === 'string' ? { ...line, key } : line
       }).sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error'))
@@ -291,12 +295,13 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         parentGraph = child === undefined ? undefined : doc.graphs[child]
       }
       const containingGroup = groupId === undefined ? undefined : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
-      const context = [...parents, ...(containingGroup === undefined ? [] : [containingGroup])].join(' / ') ||
+      const context = (group.places === undefined ? [...parents, ...(containingGroup === undefined ? [] : [containingGroup])].join(' / ') : graph?.name) ||
         (group.graphId === doc.root ? undefined : graph?.name)
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
       return { key: group.key, title: node?.title || schema?.displayName ||
         (unreadable === undefined ? node?.type : unreadable.displayName ?? message('executionLog.field.node')) || message('problems.scope.workflow'),
-        ...(context === undefined ? {} : { context: message('problems.inGroup', { group: context }) }), lines: view }
+        ...(context === undefined ? {} : { context: message('problems.inGroup', { group: context }) }),
+        ...(group.places === undefined ? {} : { detail: message('problems.places', { count: group.places }) }), lines: view }
     })
   })
   const diagnosticFor = (group: NodeProblemGroup, diagnostic = group.lines[0]?.diagnostic): Diagnostic | undefined => {
@@ -354,7 +359,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           const diagnostic = diagnosticFor(group, problem.diagnostic)!
           const tab = diagnosticFocusTarget(props.app.tabs.get(), props.app.activeTabId.get(), diagnostic)?.tab
           if (tab === undefined) return
-          if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
+          if (action === 'remove-wires') props.app.removeProblemWires(tab, diagnostic)
+          else if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
           else if (action === 'model-management' || action === 'model-storage') props.app.openModelStorage(tab, diagnostic)
           else if (action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') {
             activateProblem(props.app, diagnostic, line.row === undefined ? {} : { openField: line.row })

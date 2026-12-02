@@ -308,12 +308,10 @@ test('a subgraph node does not offer to clear a variant its definition picks ins
       return { x: rect.left + node.x, y: rect.top + node.y + pin.y }
     }, nodeId)
     await page.mouse.click(point.x, point.y, { button: 'right' })
-    const item = page.locator('[data-item-id="core.slot.specialize.clear"]')
-    await expect(item).toBeVisible()
-    return item
+    return page.locator('[data-item-id="core.slot.specialize.clear"]')
   }
   // Cleared, this node would run the definition's variant, so clearing is not offered.
-  await expect(await clearOn('p')).toHaveAttribute('aria-disabled', 'true')
+  await expect(await clearOn('p')).toHaveCount(0)
   if (proofDir) await page.screenshot({ path: join(proofDir, 'clear-variant.png') })
   await page.keyboard.press('Escape')
   // Where the definition picks nothing, clearing gives none, as on a plain node.

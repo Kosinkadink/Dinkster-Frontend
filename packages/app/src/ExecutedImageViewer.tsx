@@ -139,7 +139,7 @@ export function ExecutedImageViewer(props: {
   readonly images: readonly ExecutedImage[]
   readonly batch?: ExecutedImageBatch | undefined
   readonly initialIndex: number
-  readonly initialMode?: 'single' | 'grid'
+  readonly initialMode?: 'single' | 'grid' | 'side-by-side'
   readonly provenance: ExecutionOutputProvenance
   readonly backendUrl?: string | undefined
   readonly onRequestClose: () => void

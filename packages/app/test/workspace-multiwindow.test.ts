@@ -401,7 +401,34 @@ describe('AppState multi-window workspace', () => {
     expect(first.activeTabId.get()).toBe(page.id)
     expect(second.pages.tabs().every((tab) => tab.editorKind !== 'page')).toBe(true)
 
-    const created = first.createWorkflow()
+    const concurrent = await Promise.all([first.createWorkflow(), second.createWorkflow()])
+    await drainTasks()
+    expect(concurrent.map((tab) => tab.title)).toEqual(['Untitled 2', 'Untitled 3'])
+    const renames = await Promise.all([
+      first.renameTab(concurrent[0]!.id, 'Contested title'),
+      second.renameTab(concurrent[1]!.id, 'Contested title'),
+    ])
+    await drainTasks()
+    expect(renames.filter((problem) => problem !== undefined)).toEqual(['A workflow with this name already exists.'])
+    expect(first.tabs.get().filter((tab) => tab.title === 'Contested title')).toHaveLength(1)
+    expect(second.tabs.get().map((tab) => tab.title)).toEqual(first.tabs.get().map((tab) => tab.title))
+
+    const firstBoard = await first.boards.create(first.backends.get()[0]!.baseUrl)
+    const secondBoard = await second.boards.create(second.backends.get()[0]!.baseUrl)
+    expect([firstBoard.title, secondBoard.title]).toEqual(['Untitled board', 'Untitled board 2'])
+    await expect(second.boards.rename(secondBoard.id, firstBoard.title)).rejects.toThrow('A board with this name already exists.')
+    const boardRenames = await Promise.allSettled([
+      first.boards.rename(firstBoard.id, 'Board title'), second.boards.rename(secondBoard.id, 'Board title'),
+    ])
+    expect(boardRenames.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const moreBoards = await Promise.all([
+      first.boards.create(first.backends.get()[0]!.baseUrl), second.boards.create(second.backends.get()[0]!.baseUrl),
+    ])
+    expect(moreBoards.map((entry) => entry.title)).toEqual(['Untitled board', 'Untitled board 3'])
+    first.boards.close(moreBoards[0]!.id)
+    expect((await second.boards.create(second.backends.get()[0]!.baseUrl)).title).toBe('Untitled board')
+
+    const created = await first.createWorkflow()
     await new Promise<void>((resolve) => setTimeout(resolve, 0))
     expect(second.tabs.get().map((tab) => tab.id)).toContain(created.id)
     first.pages.open('example')
@@ -445,7 +472,7 @@ describe('AppState multi-window workspace', () => {
     first.glslEditorTarget.set(target)
     first.setTabEditorKind(tab.id, GLSL_EDITOR_KIND)
 
-    second.createWorkflow()
+    await second.createWorkflow()
     await drainTasks()
 
     expect(first.tabs.get().find((candidate) => candidate.id === tab.id)?.editorKind).toBe(GLSL_EDITOR_KIND)
@@ -585,7 +612,7 @@ describe('AppState multi-window workspace', () => {
     }
     const author = createEditableApp()
     author.registry.set(registry)
-    const tab = author.createWorkflow()
+    const tab = await author.createWorkflow()
     expect((await author.createRegion(tab, tab.store.doc.root, { x: 0, y: 0 }, 'map')).ok).toBe(true)
     const result = author.compileTab(tab)
     if (!result?.ok) throw new Error(JSON.stringify(result?.diagnostics))
@@ -1019,7 +1046,7 @@ describe('AppState multi-window workspace', () => {
       const first = prepareWorkflowApp(new AppState())
       first.flushPersistTabs()
       await first.enableWorkspaceAuthority(firstFactory.document, firstFactory.workspace)
-      const created = first.createWorkflow()
+      const created = await first.createWorkflow()
       first.dispose()
       await drainTasks()
 
@@ -1053,7 +1080,7 @@ describe('AppState multi-window workspace', () => {
       const first = prepareWorkflowApp(new AppState())
       first.flushPersistTabs()
       await first.enableWorkspaceAuthority(firstFactory.document, firstFactory.workspace)
-      const created = first.createWorkflow()
+      const created = await first.createWorkflow()
       first.closeTab(created.id)
       first.dispose()
       await drainTasks()

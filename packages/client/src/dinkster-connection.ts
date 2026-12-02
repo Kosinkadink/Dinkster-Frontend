@@ -5000,7 +5000,7 @@ export class DinksterConnection {
       // A new record belongs to this window's project; without it the engine files it in Default.
       body: JSON.stringify({ ...args, ...(this.project !== undefined ? { project: this.project } : {}) }),
     })
-    if (!res.ok) throw await requestFailure(res)
+    if (!res.ok) throw await requestFailure(res, 'error')
     const payload: unknown = await res.json()
     if (!isLibraryRecord(payload)) throw new Error('POST /api/library: malformed response')
     return payload
@@ -5029,7 +5029,7 @@ export class DinksterConnection {
       body: JSON.stringify(patch),
     })
     if (res.status === 409) return { ok: false, conflict: true }
-    if (!res.ok) throw await requestFailure(res)
+    if (!res.ok) throw await requestFailure(res, 'error')
     const payload: unknown = await res.json()
     if (!isLibraryRecord(payload)) throw new Error('PATCH /api/library: malformed response')
     return { ok: true, record: payload }

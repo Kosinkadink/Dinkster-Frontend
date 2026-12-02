@@ -508,17 +508,16 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       bounds(),
       sideSize(),
     )
-    const local = row.scale / Math.max(1, row.scale)
-    const grow = inRow.look === 'flat-title' ? 1 : 0
+    const viewport = host.viewport()
     const screen = canvasListBox(row.screen, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
-    const raised = (row.screen.y - screen.y) / Math.max(1, row.scale)
     return {
       ...row,
       screen,
       rowWidth: screen.width / Math.max(1, row.scale),
+      panelWidth: canvasListBox({ ...row.screen, width: row.panelWidth }, bounds(), opening()?.heading ?? headingSize(), 1).width,
       ...canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale,
-        (inRow.nodeBottom - ed.rect.y) * local + grow + raised,
-        (ed.rect.y - inRow.nodeTop) * local - grow - raised, row.sideEdges, opening()?.layout),
+        inRow.nodeBottom * viewport.scale + viewport.y - screen.y,
+        screen.y - (inRow.nodeTop * viewport.scale + viewport.y), row.sideEdges, opening()?.layout),
     }
   })
   createEffect(on(() => [host.viewport(), bounds()], () => {
@@ -558,6 +557,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
         <CanvasRowList
           look={inRow.look}
           rowWidth={placement().rowWidth}
+          rowScale={placement().rowScale}
+          panelWidth={placement().panelWidth}
           onHeadingSize={setHeadingSize}
           label={ed.label}
           query={query()}
@@ -586,7 +587,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           actions={actions()}
           {...(zone().kind === 'action' ? { focusedAction: (zone() as { id: string }).id } : {})}
           frozen={props.commitPending()}
-          zoomed={placement().scale > 1}
+          zoomed={placement().rowScale > 1}
           place={placement().place}
           sideTop={placement().sideTop}
           {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}

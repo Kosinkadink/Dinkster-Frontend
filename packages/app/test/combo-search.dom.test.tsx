@@ -92,6 +92,38 @@ const editorState = (spec: WidgetEditorState['spec'], initial: WidgetEditorState
 })
 
 describe('combo search', () => {
+  it('opens Repeat choices without a field or header and stores a keyboard pick as one undo', async () => {
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-menu', root: 'g0',
+      graphs: {
+        g0: { id: 'g0', name: 'Root', nodes: { n0: { id: 'n0', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } } },
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
+        body: { id: 'body', name: 'Body', nodes: { source: { id: 'source', type: 'Source', values: {} } },
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+          boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'source', port: 'result' } }] } },
+      }, view: { graphs: {} },
+    })
+    const store = new DocumentStore(loaded.document!, coreCommandRegistry())
+    const before = store.doc
+    const mounted = mountEditor({ ...editorState({ widgetType: 'COMBO', options: { options: [
+      { value: 'gather', label: 'collect into a list' }, { value: 'last', label: 'last value' },
+    ] } }, 'gather'), tab: { store } as unknown as Tab,
+      target: { kind: 'input', nodeId: 'n0', valueKey: 'choice', repeatPin: { side: 'out', port: 'result' } },
+    }, { dispatchEditTo: (_tab, command) => store.dispatch(command) })
+    await flushMicrotasks()
+    expect(mounted.root.querySelector('input')).toBeNull()
+    expect(mounted.root.querySelector('header')).toBeNull()
+    expect(optionLabels(mounted.root)).toEqual(['collect into a list', 'last value'])
+    expect(mounted.root.querySelector('.combo-option svg')).not.toBeNull()
+    const picker = mounted.root.querySelector<HTMLElement>('[data-testid="combo-dropdown"]')!
+    picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await flushMicrotasks()
+    expect(store.doc.graphs.g0!.nodes.n0!.region?.outputRoles).toEqual({ result: { kind: 'last' } })
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+    mounted.unmount()
+  })
+
   it('edits ordered text choices as one undo without changing the saved value, and discards cancelled drafts', async () => {
     const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'authored-menu', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Menu', nodes: { n0: { id: 'n0', type: 'Menu', values: { choice: 'outside', index: 7 },

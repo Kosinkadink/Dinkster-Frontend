@@ -7,8 +7,9 @@
 
 import { BlueprintIcon } from '@dinkster/ui'
 import { desktopSaveBridge } from './desktop-bridge.js'
+import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import type { HomeRecovery } from './home-recovery.js'
-import { failureMessage, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
+import { failureMessage, failureReason, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
 import { createAppPageTabs } from './app-page-tabs.js'
 import type { ProductToastItem, ProductToastNotification } from '@dinkster/ui'
@@ -278,6 +279,7 @@ import { EditorSplitStore } from './editor-split-store.js'
 import { setPanelOpen } from './panel-location.js'
 import { PanelRegistry, type PanelDescriptor } from './panels.js'
 import { resolveNodeOccurrence } from './problem-display.js'
+import { problemWireRemoval } from './problem-box.js'
 import { ShellLayout } from './shell-layout.js'
 import { pollSupervisor } from './supervisor-poll.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from './settings.js'
@@ -303,7 +305,8 @@ import {
   type PersistedExecutionResult,
 } from './execution-result-persistence.js'
 import { COLLAB_SCOPE, httpCollabTransport, stableActorId, type CollabTransport } from './collab.js'
-import { BoardWorkspace, type BoardEntry } from './board-workspace.js'
+import { BoardWorkspace, boardTakeValues, type BoardEntry } from './board-workspace.js'
+import { boardSectionCards } from './board-section.js'
 import { inspectBoardMediaMetadata } from './board-media.js'
 import { buildParamRows } from './app-view-rows.js'
 import { installBoardPages } from './BoardPage.js'
@@ -2608,6 +2611,7 @@ export interface ProjectNeedsReview {
   readonly changes: ProjectNeeds['packs']
   readonly requested?: ProjectNeeds['packs']
   readonly errors: readonly string[]
+  readonly unknownWorkflows: readonly { readonly name: string; readonly open: () => Promise<boolean> }[]
   readonly current: () => boolean
   /** Document and project ownership survives an expected registry replacement. */
   readonly owned: () => boolean
@@ -2764,6 +2768,7 @@ export class AppState {
   readonly projectPackNotification = createSignal<{ readonly message: string } | undefined>(undefined)
   readonly blueprintLibraryRequest = createSignal<object | undefined>(undefined)
   private readonly projectNeedsChecks = new WeakMap<Backend, object>()
+  private readonly projectNeedsNotices = new WeakMap<Backend, Map<string, { readonly shown: Set<string>; readonly owner: symbol }>>()
   private readonly projectPackReviews = new WeakMap<ProjectPackInstallationReview, {
     readonly review: ProjectNeedsReview
     readonly environment: { readonly id: string; readonly snapshot: string }
@@ -3143,6 +3148,11 @@ export class AppState {
   }>>(new Map())
   private readonly uninstallBoardPages: () => void
   readonly boardResultErrors = createSignal<ReadonlyMap<BoardEntry, string>>(new Map())
+  readonly boardSectionRuns = createSignal<ReadonlyMap<string, {
+    readonly entry: BoardEntry; readonly controller: AbortController
+    readonly cards: readonly string[]; readonly index: number
+  }>>(new Map())
+  readonly boardSectionCardStatus = createSignal<ReadonlyMap<string, string>>(new Map())
   private readonly boardResultDeliveries = new Map<string, {
     readonly entry: BoardEntry; readonly execution: ExecutionState; readonly generation: number
     readonly abort: AbortController; pending: boolean
@@ -3264,7 +3274,7 @@ export class AppState {
   private modelReview: AbortController | undefined
   readonly importAssetResolution: Signal<ImportAssetResolutionRequest | undefined> = createSignal<ImportAssetResolutionRequest | undefined>(undefined)
   /**
-   * Live solver diagnostics for the graph currently on the canvas (type
+   * Live solver diagnostics for the current workflow (type
    * mismatches, stale DynamicSlot specializations, ...). Unlike the owned
    * reports and snapshots in `problems`, this is DERIVED state: CanvasHost
    * replaces it wholesale on every scene rebuild, so entries appear while
@@ -3380,6 +3390,8 @@ export class AppState {
   private unsubscribeWorkspaceDisconnect: (() => void) | undefined
   private readonly workspaceAcknowledgedOperations = new Map<string, number>()
   private workspaceOperationSubmission: Promise<unknown> = Promise.resolve()
+  private readonly workflowTitleAllocations = new Map<string, { readonly base: string; readonly unavailable: readonly string[] }>()
+  private initialWorkflowId: string | undefined
   private readonly documentPersistenceRevisions = new Map<string, number>()
   private readonly documentPersistenceDirty = new Set<string>()
   private readonly workspaceActorId = randomWorkspaceId('window')
@@ -3811,7 +3823,11 @@ export class AppState {
     if (tabs.length === 0) {
       if (local.protocol === 'dinkster') {
         const loaded = loadDocument(emptyWorkflowJson())
-        if (loaded.document) tabs.push(this.makeTab(loaded.document, 'Untitled'))
+        if (loaded.document) {
+          const tab = this.makeTab(loaded.document, 'Untitled')
+          this.initialWorkflowId = tab.id
+          tabs.push(tab)
+        }
       } else {
         for (const [title, json] of [
           ['Basic', seedBasic],
@@ -3942,6 +3958,7 @@ export class AppState {
     this.unsubscribePackLocale()
     this.unsubscribeAppView()
     for (const submission of this.boardCardSubmissions.get().values()) submission.controller.abort()
+    for (const run of this.boardSectionRuns.get().values()) run.controller.abort()
     for (const controller of this.submissionWorlds.keys()) controller.abort()
     this.submissionWorlds.clear()
     for (const worlds of this.extensionWorlds.values()) for (const world of worlds.values()) world.dispose()
@@ -4016,6 +4033,7 @@ export class AppState {
       this.unsubscribeWorkspaceDisconnect = opened.connection.onDisconnect((error) => {
         if (this.workspaceTabConnection === opened.connection) void this.reconnectWorkspaceAuthority(error)
       })
+      await this.boards.connectNameAuthority(opened.connection)
       this.syncWorkspaceTabs()
       for (const operation of loadWorkspaceOperations()) {
         if ((opened.snapshot.operationWatermarks[operation.actorId] ?? -1) < operation.sequence) {
@@ -4085,6 +4103,10 @@ export class AppState {
       sequence: this.workspaceMutationSequence++,
       baseRevision: this.workspaceCausalRevision,
       additions,
+      allocateTitles: additions.flatMap((tab) => {
+        const allocation = this.workflowTitleAllocations.get(tab.id)
+        return allocation ? [{ id: tab.id, ...allocation }] : []
+      }),
       removals,
       updates,
       ...(order.length !== oldOrder.length || order.some((id, index) => oldOrder[index] !== id) ? { order } : {}),
@@ -4255,6 +4277,7 @@ export class AppState {
   private disableWorkspaceAuthority(keepLocalTabs: boolean): void {
     if (!this.workspaceAuthorityEnabled) return
     this.workspaceAuthorityEnabled = false
+    void this.boards.connectNameAuthority(undefined)
     this.workspaceAuthorityGeneration += 1
     this.unsubscribeWorkspaceTabs?.()
     this.unsubscribeWorkspaceTabs = undefined
@@ -4851,6 +4874,7 @@ export class AppState {
         this.markTabDirty(id)
         this.schedulePersistTabs()
         this.refreshWorkflowAssets(tab)
+        if (this.problemWireChecks.has(tab.store)) this.refreshProblemWires(tab)
         if (this.registryForTab(tab)?.unreadableNodes?.size) this.reportUnresolvedTypes(tab)
       })
       this.persistWatchers.set(id, { tab, unsubscribe: () => { stopDocument(); stopNoticeEdits() } })
@@ -5397,7 +5421,7 @@ export class AppState {
             // Older backend without epochs: one refetch is the best we can do.
             if (fresh.epoch === undefined || fresh.epoch >= targetEpoch || targetEpoch === goal) {
               base.schemaState.set({ status: 'ready' })
-              void this.checkProjectNeeds(nativeBackend)
+              void this.checkProjectNeeds(nativeBackend, undefined, undefined, true)
               return targetEpoch
             }
           }
@@ -6852,24 +6876,31 @@ export class AppState {
     this.schedulePersistTabs()
   }
 
-  renameTab(tabId: string, title: string): void {
+  async renameTab(tabId: string, title: string): Promise<string | undefined> {
     const board = this.boards.entries.get().find((entry) => `page:board:${entry.id}` === tabId)
     if (board) {
       title = title.trim()
       if (!title || title === board.name) return
-      void this.boards.rename(board.id, title).catch((error: unknown) => {
-        this.reportProblems(board.id, [diag('error', 'collab', 'board.rename.refused', failureMessage(error, 'The board could not be renamed.'))])
-      })
+      try { await this.boards.rename(board.id, title) }
+      catch (error) { return failureReason(error) === DUPLICATE_BOARD_NAME || error instanceof Error && error.message === DUPLICATE_BOARD_NAME
+        ? DUPLICATE_BOARD_NAME : failureMessage(error, 'The board could not be renamed.') }
       return
     }
     const tab = this.tabs.get().find((candidate) => candidate.id === tabId)
     title = title.trim()
     if (!tab || isReadOnlyTab(tab) || !title || title === tab.title ||
       ![GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(tab.editorKind)) return
+    const problem = await this.workflowNameProblem(tab, title)
+    if (problem !== undefined) return problem
+    if (!this.tabs.get().includes(tab)) return
+    if (this.tabs.get().some((other) => other.id !== tab.id && !isReadOnlyTab(other) && other.title === title))
+      return DUPLICATE_WORKFLOW_NAME
     const latest = this.lastEndedExecutionForTab(tab)
     if (latest !== undefined) this.clearedTabResults.update((results) => new Map(results).set(tab.id, latest.key))
     this.markTabDirty(tab.id)
     this.tabs.update((list) => list.map((candidate) => candidate === tab ? { ...tab, title } : candidate))
+    await this.workspaceOperationSubmission
+    if (this.tabs.get().find((candidate) => candidate.id === tab.id)?.title !== title) return DUPLICATE_WORKFLOW_NAME
   }
 
   async duplicateTab(tabId: string, replaceFrozen = false): Promise<Tab | undefined> {
@@ -7187,6 +7218,9 @@ export class AppState {
   replaceProblems(owner: ProblemOwner, diags: readonly Diagnostic[]): void {
     const tab = this.tabs.get().find((tab) => tab.id === owner)
     const unreadable = tab === undefined ? undefined : this.registryForTab(tab)?.unreadableNodes
+    for (const diagnostic of diags) {
+      if (diagnostic.origin === 'compile') this.log(diagnostic.severity === 'error' ? 'error' : diagnostic.severity === 'warning' ? 'warn' : 'info', 'Compiler', diagnostic.message)
+    }
     this.problems.update((p) => [
       ...p.filter((d) => d.owner !== owner),
       ...diags.filter((d) => d.code !== 'compile.schema.unknown' || !unreadable?.has(String(d.data?.['nodeType'])))
@@ -7224,6 +7258,28 @@ export class AppState {
       'view.setNodeVideo', 'view.setNodeColor', 'view.setGroupColor', 'view.setWidgetRepresentation',
       'view.setBookmark', 'view.clearBookmark',
     ].includes(invocation.command)
+  }
+
+  private readonly problemWireChecks = new WeakSet<DocumentSession>()
+
+  private refreshProblemWires(tab: Tab): void {
+    const result = this.compileTabCached(tab)
+    if (result === undefined) return
+    const wireProblem = (diagnostic: Diagnostic): boolean => ['compile.port.unknownInput', 'compile.port.unknownOutput', 'compile.tap.secret'].includes(diagnostic.code)
+    const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
+    this.problems.update((problems) => [
+      ...problems.filter((problem) => problem.owner !== tab.id || !wireProblem(problem)),
+      ...diagnostics.filter(wireProblem).map((diagnostic) => ({ ...diagnostic, owner: tab.id })),
+    ])
+  }
+
+  removeProblemWires(tab: Tab, diagnostic: Diagnostic): void {
+    if (isReadOnlyTab(tab)) { this.refuseFrozenEdit(tab); return }
+    const resolve = this.registryForTab(tab)?.resolve
+    const removal = resolve === undefined ? undefined : problemWireRemoval(tab.store.doc, resolve, diagnostic)
+    if (removal === undefined) return
+    this.problemWireChecks.add(tab.store)
+    void this.dispatchTo(tab, removal.invocation)
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
@@ -7534,11 +7590,26 @@ export class AppState {
   }
 
   /** Create and activate a structurally valid empty workflow. */
-  createWorkflow(): Tab {
+  async createWorkflow(): Promise<Tab> {
+    const project = activeProjectId()
+    const backend = this.libraryBackend()
+    const records = backend !== undefined
+      ? await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE) : []
+    if (this.disposed || activeProjectId() !== project) throw new Error('The project is closed')
     this.workflowOpenIntent += 1
-    const prepared = this.prepareDocumentOpen(emptyWorkflowJson(), 'Untitled')
+    const title = lowestFreeName('Untitled', [...records.map((record) => record.name),
+      ...this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).map((tab) => tab.title)])
+    if (backend !== undefined && !this.backends.get().includes(backend)) throw new Error('The backend is no longer connected')
+    const prepared = this.prepareDocumentOpen(emptyWorkflowJson(), title, backend)
     if (!prepared.ok) throw new Error('internal empty workflow did not validate')
-    return prepared.publish()
+    this.workflowTitleAllocations.set(prepared.document.lineage, { base: 'Untitled', unavailable: records.map((record) => record.name) })
+    try {
+      const tab = prepared.publish(backend)
+      await this.workspaceOperationSubmission
+      const current = this.tabs.get().find((candidate) => candidate.id === tab.id)
+      if (!current) throw new Error('The workflow was closed while creating it')
+      return current
+    } finally { this.workflowTitleAllocations.delete(prepared.document.lineage) }
   }
 
   // -- Collaboration (shared sessions; docs/collaboration.md) ---------------
@@ -8206,7 +8277,7 @@ export class AppState {
     } }
   }
 
-  async checkProjectNeeds(backend: Backend, requestedPacks?: ProjectNeeds['packs'], stillWanted: () => boolean = () => true): Promise<void> {
+  async checkProjectNeeds(backend: Backend, requestedPacks?: ProjectNeeds['packs'], stillWanted: () => boolean = () => true, automatic = false): Promise<void> {
     if (backend.connection.status.get() !== 'connected' || this.projectPackInstallations.get(backend) === 'applying') return
     const previous = this.projectNeedsReview.get()
     const requested = requestedPacks ?? (previous?.backend === backend && previous.owned() ? previous.requested : undefined)
@@ -8217,7 +8288,7 @@ export class AppState {
     const request = {}
     this.projectNeedsChecks.set(backend, request)
     const documents = this.tabs.get().filter((tab) => this.backendForTab(tab) === backend)
-      .map((tab) => ({ store: tab.store, revision: tab.store.revision, document: tab.store.doc }))
+      .map((tab) => ({ tab, store: tab.store, revision: tab.store.revision, document: tab.store.doc, title: tab.title }))
     const owned = (): boolean => !this.disposed && activeProjectId() === projectId &&
       (selectedStore === undefined || this.activeTab() === this.liveTabContinuing(selectedStore)) &&
       this.backends.get().includes(backend) &&
@@ -8229,7 +8300,7 @@ export class AppState {
     const current = (): boolean => owned() && backend.connection.status.get() === 'connected' &&
       this.projectPackInstallations.get(backend) !== 'applying' && this.assetConnectionGenerations.get(backend.connection) === generation && backend.registry.get() === registry &&
       this.projectNeedsChecks.get(backend) === request
-    if (this.projectNeedsReview.get()?.backend === backend) this.projectNeedsReview.set(undefined)
+    if (!automatic && this.projectNeedsReview.get()?.backend === backend) this.projectNeedsReview.set(undefined)
     try {
       const project = await backend.connection.getProject(projectId)
       const needs = await backend.connection.projectNeeds(projectId)
@@ -8240,15 +8311,40 @@ export class AppState {
       for (const pack of needs.packs) add(pack.pack, pack.version)
       for (const pack of needs.extra) add(pack, null)
       for (const pack of requested ?? []) add(pack.pack, pack.version)
-      const errors = new Set(needs.unknown.map(({ scope, id }) => `${scope}/${id}`))
-      for (const { document } of documents) {
+      const errors = new Set<string>()
+      const unknownWorkflows: { name: string; tabIds: string[]; open: () => Promise<boolean> }[] = []
+      const unknown = await Promise.all(needs.unknown.map(async ({ scope, id }) => {
+        try { return await backend.connection.getLibraryRecord(id, scope) }
+        catch { return undefined }
+      }))
+      if (!current() || !stillWanted()) return
+      for (const record of unknown) if (record?.name.trim()) {
+        errors.add(record.name)
+        unknownWorkflows.push({ name: record.name,
+          tabIds: documents.filter(({ tab }) => this.libraryLinks.get(tab.id)?.recordId === record.id).map(({ tab }) => tab.id),
+          open: () => this.openFromLibrary(record.id, backend.id, owned) })
+      }
+      for (const { tab, document, title } of documents) {
         for (const imported of resolveImportedNodePacks(document, registry?.resolve ?? (() => undefined))) {
           const node = document.graphs[imported.graphId]!.nodes[imported.nodeId]!
           if (node.virtual === true || node.type.startsWith('#')) continue
           const saved = document.environment?.nodes[node.type]
           const schema = registry?.resolve(node.type)
           const pack = saved?.pack ?? schema?.pack ?? (schema === undefined ? imported.pack : 'core')
-          if (pack === undefined) { errors.add(node.type); continue }
+          if (pack === undefined) {
+            if (title.trim()) {
+              errors.add(title)
+              if (!unknownWorkflows.some(({ tabIds }) => tabIds.includes(tab.id))) {
+                unknownWorkflows.push({ name: title, tabIds: [tab.id], open: async () => {
+                  const live = this.liveTabContinuing(tab.store)
+                  if (!live || !owned()) return false
+                  this.activeTabId.set(live.id)
+                  return true
+                } })
+              }
+            }
+            continue
+          }
           const version = saved?.pack !== undefined ? document.environment?.packs[pack]?.version
             : schema === undefined ? imported.version : registry?.packs?.get(pack)?.version
           if (pack !== 'core') add(pack, version ?? null)
@@ -8261,8 +8357,29 @@ export class AppState {
       const changing = new Set(changes.map(({ pack }) => pack))
       const enable = [...new Set([...required.values()].map(({ pack }) => pack))]
         .filter((pack) => !enabled.has(pack) && !changing.has(pack)).sort()
-      if (enable.length === 0 && changes.length === 0 && errors.size === 0) return
-      this.projectNeedsReview.set({ backend, project, needs: { ...needs, installed: needs.installed }, enable, changes, errors: [...errors].sort(), current, owned,
+      const notices = this.projectNeedsNotices.get(backend) ?? new Map()
+      this.projectNeedsNotices.set(backend, notices)
+      const projectKey = project.uid ?? project.id
+      const notice = notices.get(projectKey) ?? { shown: new Set<string>(), owner: Symbol('project-needs') }
+      notices.set(projectKey, notice)
+      if (enable.length === 0 && changes.length === 0) {
+        this.clearProblems(notice.owner)
+        if (this.projectNeedsReview.get()?.backend === backend) this.projectNeedsReview.set(undefined)
+        return
+      }
+      this.replaceProblems(notice.owner, [diag('warning', 'validation', 'project.needs',
+        [t('projectNeeds.title'), ...enable, ...changes.map(({ pack }) => pack)].join('\n'))])
+      const cause = canonicalJson({ enable, changes: [...changes].sort((a, b) => a.pack.localeCompare(b.pack)) })
+      const storageKey = `${scopedStorageKey('dinkster.projectNeedsShown')}/${encodeURIComponent(backend.baseUrl)}/${projectKey}`
+      try {
+        const saved: unknown = JSON.parse(globalThis.localStorage?.getItem(storageKey) ?? '[]')
+        if (Array.isArray(saved)) for (const item of saved) if (typeof item === 'string') notice.shown.add(item)
+      } catch { /* Storage refusal leaves this editor's in-memory suppression intact. */ }
+      if (automatic && notice.shown.has(cause) && this.projectNeedsReview.get()?.backend !== backend) return
+      notice.shown.add(cause)
+      try { globalThis.localStorage?.setItem(storageKey, JSON.stringify([...notice.shown])) }
+      catch { /* Storage refusal leaves this editor's in-memory suppression intact. */ }
+      this.projectNeedsReview.set({ backend, project, needs: { ...needs, installed: needs.installed }, enable, changes, errors: [...errors].sort(), unknownWorkflows, current, owned,
         ...(requested === undefined ? {} : { requested }) })
     } catch (error) {
       if (!current()) return
@@ -8311,7 +8428,7 @@ export class AppState {
       }
     }
     current()
-    if (review.errors.length > 0 || review.changes.length === 0 ||
+    if (review.errors.length > 0 || review.needs.unknown.length > 0 || review.changes.length === 0 ||
       review.changes.some(({ version }) => version === null) ||
       new Set(review.changes.map(({ pack }) => pack)).size !== review.changes.length) {
       throw new Error(t('projectNeeds.exactVersionsRequired'))
@@ -8452,8 +8569,9 @@ export class AppState {
   }
 
   private async planOpenedWorkflow(tab: Tab, backend: Extract<Backend, { protocol: 'dinkster' }>): Promise<void> {
-    void this.checkProjectNeeds(backend)
     const document = tab.store.doc
+    if (Object.values(document.graphs).every((graph) => Object.keys(graph.nodes).length === 0)) return
+    void this.checkProjectNeeds(backend, undefined, undefined, true)
     const revision = tab.store.revision
     const bytes = JSON.stringify(document)
     const stillOwned = () => {
@@ -8796,6 +8914,10 @@ export class AppState {
 
   /** Reopen the active workflow without discarding unsaved work in other tabs. */
   async openLastProjectWorkflow(): Promise<void> {
+    const initial = this.tabs.get().find((tab) => tab.id === this.initialWorkflowId)
+    this.initialWorkflowId = undefined
+    // Only the constructor's new blank needs allocation; recovered documents keep their names.
+    if (initial && !this.isTabDirty(initial.id) && !this.libraryLinks.has(initial.id)) this.closeTab(initial.id)
     const selected = this.activeTab()
     let selectedId = selected?.id
     for (const cached of this.tabs.get()) {
@@ -8855,7 +8977,7 @@ export class AppState {
     }
     if (this.disposed) return
     if (selectedId === undefined || !this.tabs.get().some((tab) => tab.id === selectedId)) {
-      const tab = this.createWorkflow()
+      const tab = await this.createWorkflow()
       this.setSavedWorkflow(tab.id, {
         token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
       })
@@ -8968,6 +9090,20 @@ export class AppState {
   /** In-flight save per tab id; saveWorkflow() chains onto it. */
   private readonly saveChains = new Map<string, Promise<boolean>>()
 
+  readonly documentNameProblems = createSignal<ReadonlyMap<string, string>>(new Map())
+
+  private async workflowNameProblem(tab: Tab, title: string): Promise<string | undefined> {
+    const backend = this.backendForTab(tab)
+    const link = this.libraryLinks.get(tab.id)
+    const records = backend.protocol === 'dinkster'
+      ? await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE) : []
+    if (records.some((record) => record.name === title &&
+      !(link?.connectionId === backend.id && record.id === link.recordId)) ||
+      this.tabs.get().some((other) => other.id !== tab.id && !isReadOnlyTab(other) && other.title === title))
+      return DUPLICATE_WORKFLOW_NAME
+    return undefined
+  }
+
   private saveUnavailableReason(tab: Tab): string | undefined {
     if (tab.execution) return 'Save is unavailable for an execution snapshot'
     if (tab.readOnlyDocument) return 'Save is unavailable for a read-only Blueprint'
@@ -8996,6 +9132,13 @@ export class AppState {
     const savedOwnership = this.savedWorkflows.get(tab.id)
     const sourceDigest = persistedWorkflowDigest(tab.store.doc)
     try {
+      if (link?.connectionId !== backend.id || link.title !== tab.title) {
+        const problem = await this.workflowNameProblem(tab, tab.title)
+        if (problem !== undefined) {
+          this.documentNameProblems.update((problems) => new Map(problems).set(tab.id, problem))
+          return false
+        }
+      }
       const payload = JSON.stringify(await this.documentWithAssetLocations(tab))
       const digest = await backend.connection.uploadAsset(payload)
       let record: LibraryRecord | undefined
@@ -9060,6 +9203,10 @@ export class AppState {
       // replacement session (which reuses this tab id) or resurrect a
       // closed owner's entries.
       if (!this.tabs.get().includes(tab)) return false
+      if (failureReason(e) === DUPLICATE_WORKFLOW_NAME) {
+        this.documentNameProblems.update((problems) => new Map(problems).set(tab.id, DUPLICATE_WORKFLOW_NAME))
+        return false
+      }
       this.reportProblems(tab.id, [
         diag('error', 'validation', 'library.saveFailed', failureMessage(e, 'The workflow could not be saved.')),
       ])
@@ -9513,7 +9660,7 @@ export class AppState {
       if (reg) {
         backend.registry.set(this.layerExtraSchemas(reg))
         backend.invalidateRemoteChoices()
-        if (backend.protocol === 'dinkster') void this.checkProjectNeeds(backend)
+        if (backend.protocol === 'dinkster') void this.checkProjectNeeds(backend, undefined, undefined, true)
       }
     }
   }
@@ -9924,7 +10071,7 @@ export class AppState {
       if (backend.protocol === 'dinkster') {
         void this.refreshPackLocaleOverlay(backend, registry)
         await this.restoreExecutionResults(backend, layered, current)
-        if (current()) void this.checkProjectNeeds(backend)
+        if (current()) void this.checkProjectNeeds(backend, undefined, undefined, true)
       }
     } catch (e) {
       if (!current()) return
@@ -11118,6 +11265,127 @@ export class AppState {
     if (active) await this.cancelExecution(active.ref)
   }
 
+  async stopBoardSection(entry: BoardEntry, sectionId: string): Promise<void> {
+    const run = this.boardSectionRuns.get().get(this.boardCardKey(entry, sectionId))
+    if (!run) return
+    run.controller.abort('stop')
+    for (const id of run.cards.slice(run.index))
+      this.boardSectionCardStatus.update((statuses) => new Map([...statuses, [this.boardCardKey(entry, id), 'Cancelled']]))
+    const card = run.cards[run.index]
+    if (card) await this.stopBoardCard(entry, card)
+  }
+
+  /** Run one dependency at a time so each consumer sees the newly delivered take. */
+  async queueBoardSection(entry: BoardEntry, sectionId: string, all = false): Promise<void> {
+    const key = this.boardCardKey(entry, sectionId)
+    if (this.boardSectionRuns.get().has(key)) return
+    const { cards, dependencies } = boardSectionCards(entry.session.doc, sectionId)
+    if (cards.some((card) => this.boardCardSubmissions.get().has(this.boardCardKey(entry, card.id)) ||
+      this.executionsForBoardCard(entry, card.id).some((run) => run.status === 'queued' || run.status === 'running') ||
+      [...this.boardSectionRuns.get().values()].some((run) => run.entry === entry && run.cards.includes(card.id))))
+      throw new Error('A card in this section is already running.')
+    const backend = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl)
+    const registry = backend?.registry.get()
+    if (!registry) throw new Error('This Board\'s backend is unavailable')
+    const controller = new AbortController()
+    const project = activeProjectId()
+    const current = () => !this.disposed && !controller.signal.aborted && activeProjectId() === project &&
+      this.boards.entries.get().includes(entry) && this.backends.get().includes(backend!) &&
+      backend!.registry.get() === registry && entry.session.doc.items[sectionId]?.kind === 'section'
+    const invalidate = () => { if (!current()) controller.abort() }
+    const cleanups = [this.boards.changed.subscribe(invalidate), this.backendsTick.subscribe(invalidate)]
+    const setRun = (ids: readonly string[], index: number) => this.boardSectionRuns.update((runs) =>
+      new Map([...runs, [key, { entry, controller, cards: ids, index }]]))
+    const status = (id: string, value?: string) => this.boardSectionCardStatus.update((statuses) => {
+      const next = new Map(statuses)
+      if (value === undefined) next.delete(this.boardCardKey(entry, id))
+      else next.set(this.boardCardKey(entry, id), value)
+      return next
+    })
+    setRun(cards.map((card) => card.id), 0)
+    try {
+      const selected = new Set<string>()
+      for (const card of cards) {
+        try {
+          const snapshot = await this.boards.loadCard(entry.id, card.id, registry.resolve, current)
+          if (!current()) return
+          const last = Object.entries(entry.session.doc.runs ?? {}).reverse().find(([, run]) => run.card === card.id)
+          const live = this.executionsForBoardCard(entry, card.id)[0]
+          const recorded = last && live?.jobRef !== last[0]
+            ? await backend!.connection.getHistoryRun(last[0], LIBRARY_SCOPE) : undefined
+          const completed = live && (!recorded || live.queuedAt >= recorded.submittedAt * 1000)
+            ? live.status === 'completed' : recorded?.state === 'completed'
+          if (!current()) return
+          if (all || !completed || this.boardSectionCardStatus.get().has(this.boardCardKey(entry, card.id)) ||
+            last?.[1].values === undefined || !jsonSameValue(last[1].values, boardTakeValues(snapshot, registry.resolve).values) ||
+            dependencies.get(card.id)?.some((id) => selected.has(id))) selected.add(card.id)
+        } catch {
+          if (!current()) return
+          selected.add(card.id)
+        }
+      }
+      const ids = cards.filter((card) => selected.has(card.id)).map((card) => card.id)
+      if (!ids.length) { this.showTransientStatus('Nothing changed since the last run.'); return }
+      setRun(ids, 0)
+      ids.forEach((id) => status(id, 'Queued'))
+      const failed = new Set<string>()
+      for (const [index, id] of ids.entries()) {
+        if (!current()) break
+        setRun(ids, index)
+        if (failed.has(id) || dependencies.get(id)?.some((parent) => failed.has(parent))) { failed.add(id); status(id, 'Not run'); continue }
+        status(id)
+        try {
+          const ref = await this.queueBoardCard(entry, id, controller.signal)
+          if (!ref) { failed.add(id); status(id, 'Not run'); continue }
+          const execution = await new Promise<ExecutionState | undefined>((resolve) => {
+            let unsubscribe = () => {}
+            const finish = (value?: ExecutionState) => { unsubscribe(); controller.signal.removeEventListener('abort', aborted); resolve(value) }
+            const aborted = () => finish()
+            const check = () => {
+              const run = this.store.get(ref)
+              if (run && !['queued', 'running'].includes(run.status) && run.artifactsHydrated) finish(run)
+            }
+            unsubscribe = this.store.executions.subscribe(check)
+            controller.signal.addEventListener('abort', aborted, { once: true })
+            if (controller.signal.aborted) aborted()
+            else check()
+          })
+          if (!execution || !current()) break
+          if (execution.status !== 'completed') { failed.add(id); continue }
+          const places = this.boardResultPlaces(entry, execution)
+          await this.placeBoardCardResults(entry, ref, places[0] ?? { x: 0, y: 0 }, controller.signal)
+          if (!current()) break
+          const delivered = execution.jobRef === undefined ? undefined : entry.session.doc.runs?.[execution.jobRef]
+          for (const child of cards.filter((card) => selected.has(card.id) && dependencies.get(card.id)?.includes(id))) {
+            const latest = entry.session.doc.items[child.id]
+            if (!latest || !('continuedFrom' in latest) || !latest.continuedFrom) continue
+            for (const reference of latest.continuedFrom) {
+              const old = Object.values(entry.session.doc.runs ?? {}).find((run) => run.items.includes(reference.itemId))
+              if (old?.card !== id) continue
+              const itemId = delivered?.items[old.items.indexOf(reference.itemId)]
+              const item = itemId === undefined ? undefined : entry.session.doc.items[itemId]
+              if (!item || !('asset' in item)) { failed.add(child.id); status(child.id, 'Not run'); continue }
+              await this.boards.wireResult(entry.id, item.id, child.id, reference.inputKey, registry.resolve, current)
+              if (!current()) break
+            }
+          }
+        } catch (reason) {
+          if (!current()) break
+          failed.add(id)
+          status(id, 'Not run')
+          this.boardResultErrors.update((errors) => new Map([...errors, [entry, reason instanceof Error ? reason.message : String(reason)]]))
+        }
+      }
+    } finally {
+      for (const unsubscribe of cleanups) unsubscribe()
+      const run = this.boardSectionRuns.get().get(key)
+      for (const id of run?.cards ?? []) {
+        if (this.boardSectionCardStatus.get().get(this.boardCardKey(entry, id)) === 'Queued') status(id, 'Cancelled')
+      }
+      this.boardSectionRuns.update((runs) => { const next = new Map(runs); next.delete(key); return next })
+    }
+  }
+
   /** Recorded geometry belongs to the submitted snapshot, not the card's current position. */
   boardResultPlaces(entry: BoardEntry, execution: ExecutionState): readonly BoardRect[] {
     const origin = execution.artifact?.snapshot.ext?.['dinkster.boardCard']
@@ -11207,16 +11475,23 @@ export class AppState {
       throw new Error('Run does not belong to this Board and backend')
     return this.boards.placeMedia(entry.id, {
       project: activeProjectId(), baseUrl: backend.baseUrl,
-      run: { job, card: origin['card'], places: this.boardResultPlaces(entry, execution) },
+      run: { job, card: origin['card'], places: this.boardResultPlaces(entry, execution),
+        ...(workspaceRecord(origin['values']) ? { values: origin['values'] as Record<string, Json> } : {}),
+        ...(workspaceRecord(origin['names']) && Object.values(origin['names']).every((name) => typeof name === 'string')
+          ? { names: origin['names'] as Record<string, string> } : {}),
+      },
       assets,
     }, point)
   }
 
   /** Submit an independent full workflow; no editing session is opened or written. */
-  async queueBoardCard(entry: BoardEntry, cardId: string): Promise<ExecutionRef | undefined> {
+  async queueBoardCard(entry: BoardEntry, cardId: string, section?: AbortSignal): Promise<ExecutionRef | undefined> {
     const key = this.boardCardKey(entry, cardId)
+    if ([...this.boardSectionRuns.get().values()].some((run) => run.entry === entry &&
+      run.controller.signal !== section && run.cards.includes(cardId))) return undefined
     if (this.boardCardSubmissions.get().has(key) || this.executionsForBoardCard(entry, cardId)
       .some((run) => run.status === 'queued' || run.status === 'running')) return undefined
+    this.boardSectionCardStatus.update((statuses) => { const next = new Map(statuses); next.delete(key); return next })
     const backend = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl)
     const registry = backend?.registry.get()
     const card = entry.session.doc.items[cardId]
@@ -11283,6 +11558,7 @@ export class AppState {
       this.boardCardSubmissions.set(new Map([...this.boardCardSubmissions.get(), [key, { controller, entry, places }]]))
       document = { ...document, ext: { ...document.ext, 'dinkster.boardCard': {
         board: entry.id, card: cardId, source: card.source, places: places.map((place) => ({ ...place })),
+        ...boardTakeValues(document, resolve),
       } } }
       const choices = new Map((result.artifact.choices ?? []).map((choice) => [JSON.stringify([choice.graph, choice.selector]), choice.candidate]))
       const recompile = () => compile({ ...input, document, candidateOverride: ({ graph, selector, candidates }) => {
@@ -11307,7 +11583,10 @@ export class AppState {
         const captured = await capture
         if (!current()) return undefined
         if (captured !== document) {
-          document = captured
+          document = { ...captured, ext: { ...captured.ext, 'dinkster.boardCard': {
+            board: entry.id, card: cardId, source: card.source, places: places.map((place) => ({ ...place })),
+            ...boardTakeValues(captured, resolve),
+          } } }
           result = recompile()
           if (!result.ok) throw new Error(result.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
         }

@@ -12,6 +12,28 @@ export function BoardLinesGallery() {
   const store = createMemo(() => {
     const board = new BoardStore(emptyBoard())
     const count = large() ? 100 : 2
+    if (!large()) {
+      board.dispatch({
+        command: 'board.item.add',
+        params: {
+          items: [
+            {
+              id: 'section',
+              kind: 'section',
+              name: 'Diner sequence',
+              rect: { x: 0, y: -80, width: 970, height: 550 },
+            },
+            {
+              id: 'nested-section',
+              kind: 'section',
+              name: 'Enhance',
+              sectionId: 'section',
+              rect: { x: 480, y: -30, width: 470, height: 480 },
+            },
+          ],
+        },
+      })
+    }
     for (let index = 0; index < count; index++) {
       const inputKey = 'picture'
       const asset = {
@@ -28,11 +50,12 @@ export function BoardLinesGallery() {
             {
               id: `card-${index}`,
               kind: 'workflow',
+              ...(!large() ? { sectionId: index === 0 ? 'section' : 'nested-section' } : {}),
               name: index === 0 ? 'Diner at night' : 'Enhance details',
               source: { kind: 'library', recordId: 'diner' },
               values: index === 1 ? { [inputKey]: asset } : {},
               ...(index === 1
-                ? { continuedFrom: { itemId: 'result-0-0', inputKey } }
+                ? { continuedFrom: [{ itemId: 'result-0-0', inputKey }] }
                 : {}),
               rect: { x, y, width: large() ? 260 : 230, height: 188 },
             },
@@ -94,7 +117,7 @@ export function BoardLinesGallery() {
           >
             <p
               class="dinkster-metadata"
-              data-board-input-key={card().continuedFrom?.inputKey}
+              data-board-input-key={card().continuedFrom?.[0]?.inputKey}
             >
               {card().continuedFrom
                 ? 'Picture: Diner.jpg'

@@ -19,6 +19,7 @@ import {
   CircleAlert,
   Download,
   Ellipsis,
+  Grid2X2,
   LayoutList,
   PanelLeft,
   PanelBottom,
@@ -75,6 +76,7 @@ import {
   ProductLoading,
   ProductMenu,
   ProductNotice,
+  ProductRefusal,
   ProductPanelMessage,
   ProductProgress,
   ProductProjectFacts,
@@ -126,6 +128,7 @@ import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
 import { BoardContinuationGallery } from './board-continuation.js'
+import { BoardTakesGallery } from './board-takes.js'
 import { BoardPresenceGallery } from './board-presence.js'
 import { BoardLinesGallery } from './board-lines.js'
 import { ResultPicturesGallery } from './result-pictures.js'
@@ -181,7 +184,9 @@ function Section(props: {
 function SegmentedStates() {
   const [scope, setScope] = createSignal('all')
   const [range, setRange] = createSignal('day')
+  const [view, setView] = createSignal('list')
   return (
+    <>
     <Section title="Unavailable choices" components="ProductSegmented">
       <div><ProductSegmented label="Runs scope" value={scope()} onChange={setScope} options={[
         { value: 'workflow', label: 'This workflow', disabled: 'A page is in front, not a workflow.' },
@@ -197,6 +202,13 @@ function SegmentedStates() {
         { value: 'all', label: 'All workflows' },
       ]} /></div>
     </Section>
+    <Section title="File views" components="ProductSegmented">
+      <ProductSegmented label="File view" value={view()} onChange={setView} options={[
+        { value: 'list', label: 'List', icon: LayoutList },
+        { value: 'grid', label: 'Grid', icon: Grid2X2 },
+      ]} />
+    </Section>
+    </>
   )
 }
 
@@ -205,6 +217,7 @@ function Gallery() {
   const [brushColor, setBrushColor] = createSignal(canvasPaintTokens.editor.painter.initialColor)
   const [toast, setToast] = createSignal<{ readonly message: string }>()
   const [error, setError] = createSignal(true)
+  const [refusal, setRefusal] = createSignal<{ x: number; y: number }>()
   const [dialog, setDialog] = createSignal(false)
   const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'working' | 'failed'>('one')
   const [wideDialog, setWideDialog] = createSignal(false)
@@ -295,6 +308,8 @@ function Gallery() {
             ? 'Resize surfaces'
             : route() === '#search-field'
             ? 'Search field'
+            : route() === '#refusals'
+            ? 'Pointer refusals'
             : route() === '#toasts'
             ? 'Toast stack'
             : route() === '#signed-out'
@@ -691,6 +706,7 @@ function Gallery() {
             </Match>
             <Match when={route() === '#board-continuation'}>
               <BoardContinuationGallery />
+              <BoardTakesGallery />
             </Match>
             <Match when={route() === '#board-presence'}>
               <BoardPresenceGallery />
@@ -1386,6 +1402,18 @@ function Gallery() {
                 <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductTextButton label="Try again" onClick={() => complete('Connection retry chosen')} />} />
                 <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductTextButton label="Try again" onClick={() => complete('Read retry chosen')} />} />
                 <ProductPanelMessage message="No packs installed" />
+              </Section>
+            </Match>
+            <Match when={route() === '#refusals'}>
+              <Section title="Pointer refusals" components="ProductRefusal">
+                <ProductButton onClick={(event) => setRefusal({ x: event.clientX, y: event.clientY })}>Show pointer refusal</ProductButton>
+                <Show when={refusal()} keyed>{(point) => <ProductRefusal balanced ref={(element) => queueMicrotask(() => {
+                  const box = element.getBoundingClientRect()
+                  element.style.left = `${Math.max(12, Math.min(point.x, window.innerWidth - box.width - 12))}px`
+                  element.style.top = `${Math.max(12, Math.min(point.y, window.innerHeight - box.height - 12))}px`
+                })} onDismiss={() => setRefusal(undefined)}>
+                  Desktop is still working. Try again when it is done.
+                </ProductRefusal>}</Show>
               </Section>
             </Match>
             <Match when={route() === '#toasts'}>

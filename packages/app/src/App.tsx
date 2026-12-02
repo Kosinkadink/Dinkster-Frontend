@@ -42,6 +42,7 @@ import { CanvasHost, coreOccurrencePlanner } from './CanvasHost.js'
 import { tabPicture } from './tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
 import { ContextMenu } from './ContextMenu.js'
+import { menuFlat } from './menu-target.js'
 import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runAttributionLabel } from './run-attribution.js'
@@ -287,6 +288,7 @@ export function DinksterAppMenu(props: {
     }]
   }
   const show = (): void => {
+    if (menuFlat(groups()).length === 0) return
     const rect = button.getBoundingClientRect()
     setAnchor({ x: rect.left, y: rect.bottom + 2 })
     setOpen(true)
@@ -397,7 +399,7 @@ export function App(props: {
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
-  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'recovery'>
+  shell?: Pick<ShellNavigation, 'openProject' | 'showProjects' | 'setEditorProjectName' | 'recovery'>
 }) {
   useFieldFocus()
   const app = props.app
@@ -531,6 +533,7 @@ export function App(props: {
   const settingsRequest = useSignal(app.settingsOpenRequest)
   const activeTabId = useSignal(app.activeTabId)
   const dirtyTabs = useSignal(app.dirtyTabs)
+  const documentNameProblems = useSignal(app.documentNameProblems)
   const tabResultClears = useSignal(app.clearedTabResults)
   const collabTabs = useSignal(app.collabTabs)
   const boards = useSignal(app.boards.entries)
@@ -2175,7 +2178,7 @@ export function App(props: {
   }
   onCleanup(app.frontendDoors.command('workflow.new', {
     get label() { return message('templatesEntry.blank') },
-    run: () => { app.createWorkflow() },
+    run: async () => { await app.createWorkflow() },
   }))
   onCleanup(app.keybindings.register({ command: 'workflow.new', combo: 'Alt+N' }))
   const documentKeys = (command: string): readonly string[] | undefined => {
@@ -2204,8 +2207,8 @@ export function App(props: {
             ? app.openRemoteTemplate(ref.template, entry.title, backend.id, context.tab)
             : app.openTemplate(ref.pack, ref.id, entry.title, backend.id, context.tab)
         }}
-        onBlank={() => {
-          const workflow = app.createWorkflow()
+        onBlank={async () => {
+          const workflow = await app.createWorkflow()
           app.setTabTarget(workflow.id, backend.id)
           context.replaceWithWorkflow(workflow)
         }}
@@ -2932,6 +2935,7 @@ export function App(props: {
     observer.observe(trigger, { attributes: true, attributeFilter: ['aria-expanded'] })
   }), { defer: true }))
   const [projectName, setProjectName] = createSolidSignal(props.initialProjectName)
+  createEffect(() => props.shell?.setEditorProjectName(projectName()))
   // The name is read again when a modal closes, since the Projects dialog renames projects.
   createEffect(() => {
     const backend = backends()[0]
@@ -3237,6 +3241,12 @@ export function App(props: {
             onActivate={(event, tab) => activateTab(event, tab.id, p.groupId)}
             onClose={managedContext().kind === 'workflow' ? redockCurrentWindow : closeTab}
             onRename={(tab, title) => app.renameTab(tab.id, title)}
+            renameProblem={(tab) => documentNameProblems().get(tab.id)}
+            clearRenameProblem={(tab) => app.documentNameProblems.update((problems) => {
+              const next = new Map(problems)
+              next.delete(tab.id)
+              return next
+            })}
             canRename={(tab) => {
               const board = boardForTab(tab.id)
               return board ? app.boards.canRename(board.id) : !isPageTab(tab) && ['graph', 'app'].includes(tab.editorKind)

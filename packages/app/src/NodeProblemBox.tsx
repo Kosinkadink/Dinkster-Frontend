@@ -8,6 +8,7 @@ import { ProblemBox, type ProblemBoxViewLine } from '@dinkster/ui'
 import X from 'lucide-solid/icons/x'
 import Download from 'lucide-solid/icons/download'
 import FolderOpen from 'lucide-solid/icons/folder-open'
+import Unplug from 'lucide-solid/icons/unplug'
 import { useAppMessage } from './locale.js'
 import type { ProblemBoxAction, ProblemBoxLine } from './problem-box.js'
 import { problemFixIcon, problemFixLabel, problemFixLabels } from './problem-fixes.js'
@@ -40,8 +41,10 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
       : line.message,
     ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
     actions: line.fix === undefined
-      ? line.actions.map((action) => ({ id: action, label: actionLabel(action),
-        icon: action === 'dismiss-run' ? X : action === 'review-model' ? Download : action === 'model-storage' ? FolderOpen : undefined }))
+      ? line.actions.map((action) => action === 'remove-wires'
+        ? { id: action, label: message(line.wireCount === 1 ? 'problems.action.removeWire' : 'problems.action.removeWires', { count: line.wireCount ?? 1 }), icon: Unplug, intent: 'remove' as const }
+        : { id: action, label: actionLabel(action),
+          icon: action === 'dismiss-run' ? X : action === 'review-model' ? Download : action === 'model-storage' ? FolderOpen : undefined })
       : [{
         id: line.fix.state === 'stale' ? 'check-problem-fix' : 'apply-problem-fix',
         label: problemFixLabel(line.fix, message),

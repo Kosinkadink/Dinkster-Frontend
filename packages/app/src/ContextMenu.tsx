@@ -6,7 +6,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
-import { ArrowLeftRight, Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
+import { ArrowLeftRight, Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
 import { SUBGRAPH_ICON } from '@dinkster/canvas'
 import { BlueprintIcon, createProductMenuPresence } from '@dinkster/ui'
 import { placeFloatingSurface, type FloatingSurfacePlacement } from '@dinkster/core/floating-surface'
@@ -55,6 +55,7 @@ const MENU_ICONS: Readonly<Record<string, LucideIcon>> = {
   'minimize-2': Minimize2,
   palette: Palette,
   pencil: Pencil,
+  repeat: Repeat,
   'sliders-horizontal': SlidersHorizontal,
   'square-dashed': SquareDashed,
   subgraph: Subgraph,
@@ -313,7 +314,7 @@ export function ContextMenu(props: {
     schedulePosition()
     const reposition = (): void => schedulePosition()
     window.addEventListener('resize', reposition)
-    queueMicrotask(() => { if (!props.closing) focusRoot.focus() })
+    queueMicrotask(() => { if (!props.closing) focusRoot?.focus() })
     onCleanup(() => window.removeEventListener('resize', reposition))
   })
 
@@ -356,6 +357,7 @@ export function ContextMenu(props: {
   }
 
   return (
+    <Show when={rootEntries().length > 0}>
     <div
       class="context-menu-cascade"
       data-closing={props.closing ? '' : undefined}
@@ -490,5 +492,6 @@ export function ContextMenu(props: {
         }}
       </For>
     </div>
+    </Show>
   )
 }

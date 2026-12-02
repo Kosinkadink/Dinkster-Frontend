@@ -29,6 +29,7 @@ import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPi
 import {
   boundaryFieldNode,
   boundarySceneId,
+  frameBoundsForMoves,
   GROUP_HEADER_HEIGHT,
   previewFoldedOf,
   REROUTE_RADIUS,
@@ -56,7 +57,7 @@ import {
 import { paintSeedControllerIcon, paintToolboxIcon } from './icons.js'
 import { isButtonIcon, paintButtonIcon } from './button-icons.js'
 import { canvasDetailLevel, canvasPaintTokens, defaultTokens, IN_NODE_EDITORS, presentedType, typeColor, type CanvasDetailLevel, type DesignTokens } from './tokens.js'
-import { fitFileName, fitText, measureWidth, paintCenteredText, shareRowWidth, wrapText } from './text-fit.js'
+import { fitFileName, fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth, wrapText } from './text-fit.js'
 import { foldChanged, foldForPaint, type FoldPaint } from './motion.js'
 
 const productMotion = canvasPaintTokens.motion
@@ -613,6 +614,8 @@ export interface WidgetPaintArgs {
   readonly hovered?: boolean
   /** The row is being dragged; `value` is the value under the pointer, not yet stored. */
   readonly dragging?: boolean
+  /** The narrowest name space used during this value change. */
+  readonly labelFit?: { width?: number }
   readonly tokens: DesignTokens
   /** What the host knows about this machine, keyed by widget kind; see `setWidgetFacts`. */
   readonly facts?: Readonly<Record<string, Json>>
@@ -626,6 +629,13 @@ export interface RowDrag {
 }
 
 export type WidgetPainter = (args: WidgetPaintArgs) => void
+
+/** A changing value can shorten its name, but cannot lengthen it until release. */
+export function fitWidgetLabel(args: WidgetPaintArgs, width: number): string {
+  const available = Math.max(0, Math.min(width, args.labelFit?.width ?? width))
+  if (args.labelFit !== undefined) args.labelFit.width = available
+  return fitText(args.ctx, args.row.label, available)
+}
 
 /** In-flight link drag, drawn on top of the scene. */
 export interface GhostLink {
@@ -979,7 +989,7 @@ export function sceneVisualBounds(
 }
 
 /** Core's sparse world-anchored grid uses the same layer door as packs. */
-export function canvasGridLayer(tokens: DesignTokens): CanvasLayerContribution {
+export function canvasGridLayer(tokens: DesignTokens, paint: Readonly<{ spacing: number; minScreenSpacing: number; dotRadius: number }> = canvasPaintTokens.grid): CanvasLayerContribution {
   let pattern: CanvasPattern | null | undefined
   let patternSpacing = 0
   let patternPixels = 0
@@ -990,7 +1000,6 @@ export function canvasGridLayer(tokens: DesignTokens): CanvasLayerContribution {
     order: -1000,
     draw: ({ context, viewport, colors }) => {
       const gridDot = colors?.gridDot ?? tokens.colors.gridDot
-      const paint = canvasPaintTokens.grid
       let spacing: number = paint.spacing
       while (spacing * viewport.scale < paint.minScreenSpacing) spacing *= 2
       const pixels = Math.max(1, Math.ceil(spacing * viewport.scale * (globalThis.devicePixelRatio ?? 1)))
@@ -1070,6 +1079,7 @@ export class CanvasRenderer {
   private graphTileTransform = ''
   private graphTileSurface: OffscreenCanvas | undefined
   private canvasLayers: readonly CanvasLayerContribution[] = []
+  private readonly frameGrid: CanvasLayerContribution
   private canvasLayerNodes: readonly CanvasLayerNode[] = []
   private canvasLayerError: (id: string, error: unknown) => void = () => {}
   private readonly failedCanvasLayers = new Set<string>()
@@ -1080,6 +1090,7 @@ export class CanvasRenderer {
     private readonly paintWidget: WidgetPainter = defaultWidgetPainter,
   ) {
     this.fixedDetailMinScale = tokens.detailMinScale
+    this.frameGrid = canvasGridLayer(tokens, canvasPaintTokens.frameGrid)
     this.loop = this.loop.bind(this)
     this.scheduleFrame()
   }
@@ -1210,6 +1221,7 @@ export class CanvasRenderer {
   }
 
   private overlay: OverlayState = {}
+  private frameDragBounds: ReturnType<typeof frameBoundsForMoves> = new Map()
 
   /** Hold the wire and optional outlined preview until the placement's edit reaches the scene. */
   setPlacementWire(nodeId: string, wire: GhostLink | { readonly linkId: string } | undefined, ghost?: PlacementGhost): void {
@@ -1306,6 +1318,13 @@ export class CanvasRenderer {
 
   setOverlay(overlay: OverlayState): void {
     const previous = this.overlay
+    const previousFrameBounds = this.frameDragBounds
+    this.frameDragBounds = frameBoundsForMoves(this.scene, overlay.dragOffsets ?? new Map())
+    if (previousFrameBounds.size > 0 || this.frameDragBounds.size > 0) {
+      this.overlay = overlay
+      this.invalidate()
+      return
+    }
     if (this.getDetailLevel() === 'overview' &&
         (((this.scene.links.length >= 256 || this.scene.reroutes.length >= 256) &&
           (previous.dragOffsets === undefined) !== (overlay.dragOffsets === undefined)) ||
@@ -1647,8 +1666,11 @@ export class CanvasRenderer {
   }
 
   private rowDrags: Readonly<Record<string, RowDrag>> = {}
+  private dragLabelFit: { width?: number } = {}
 
   setRowDrag(drag: RowDrag | undefined): void {
+    const previous = drag === undefined ? undefined : this.rowDrags[drag.nodeId]
+    if (previous === undefined || previous.valueKey !== drag?.valueKey) this.dragLabelFit = {}
     const next = drag === undefined ? {} : { [drag.nodeId]: drag }
     this.updateNodePaint(this.rowDrags, next, () => { this.rowDrags = next })
   }
@@ -1657,7 +1679,7 @@ export class CanvasRenderer {
 
   /**
    * The row whose field is open over the canvas. The canvas leaves that row
-   * unpainted, so nothing of it shows around the field.
+   * unpainted, except a Repeat mark that keeps its pressed face beside its list.
    */
   setOpenRow(row: { readonly nodeId: string; readonly valueKey: string } | undefined): void {
     const next = row === undefined ? {} : { [row.nodeId]: row.valueKey }
@@ -1810,6 +1832,25 @@ export class CanvasRenderer {
 
   getNodeBadgeLayout(node: SceneNode): readonly BadgePlacement[] {
     return layoutNodeBadges(node, this.badges[node.id] ?? [], this.badgeLayoutOptions(node))
+  }
+
+  /** World title box shared by painting and the name editor. */
+  getNodeTitleRect(node: SceneNode, badges = this.getNodeBadgeLayout(node)) {
+    const t = this.tokens
+    let x = node.x + TITLE_START
+    if (node.regionKind !== undefined && node.regionKind !== 'repeat' && this.getDetailLevel() !== 'overview') {
+      const paint = canvasPaintTokens.region
+      const ctx = this.canvas.getContext('2d')!
+      ctx.save()
+      ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${Math.max(paint.fontMinSize, t.titleFontSize - paint.fontReduction)}px ${t.fontFamily}`
+      x += paint.labelInset + ctx.measureText(node.regionKind).width + paint.titleGap
+      ctx.restore()
+    }
+    const marks = badges.filter((entry) => entry.badge.placement === 'title')
+    const right = marks.length > 0 ? Math.min(...marks.map((entry) => entry.x)) : node.x + node.layout.width - t.padX
+    const height = t.titleFontSize * canvasPaintTokens.type.titleEditorLeading
+    return { x, y: node.y + (node.layout.headerHeight - height) / 2,
+      width: Math.max(0, right - x - canvasPaintTokens.node.titleBadgeGap), height }
   }
 
   /** The words actually painted, so help can distinguish a full label from a cut or hidden one. */
@@ -2045,7 +2086,8 @@ export class CanvasRenderer {
   sceneWithBodyRegions(scene: Scene, previews: PreviewMap = this.previews, outputTexts: OutputTextMap = this.outputTexts): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true)) return scene
-    const nodes = scene.nodes.map((node) => {
+    let nodes = scene.nodes.map((node) => {
+      if (node.frame !== undefined) return node
       if (node.previewSection === false) return node
       if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
@@ -2104,25 +2146,45 @@ export class CanvasRenderer {
       }
       return baseLayout === node.layout ? node : { ...node, layout: baseLayout }
     })
+    for (const frame of nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)) {
+      const children = nodes.filter((node) => node.source?.frameId === frame.id)
+      const padding = frame.frame!.padding!
+      const minWidth = Math.max(frame.layout.minWidth, ...children.map((child) => child.x + child.layout.width + padding.x - frame.x))
+      const minHeight = Math.max(frame.layout.minHeight, ...children.map((child) => child.y + child.layout.height + (padding.bottom ?? padding.y) - frame.y))
+      const width = Math.max(frame.layout.width, minWidth)
+      const height = Math.max(frame.layout.height, minHeight)
+      const dx = width - frame.layout.width
+      nodes = nodes.map((node) => node.id !== frame.id ? node : { ...node, layout: { ...node.layout, width, height, minWidth, minHeight,
+        pins: node.layout.pins.map((pin) => pin.repeatControl === 'round' || pin.direction !== 'out' && pin.repeatControl !== 'until' ? pin : { ...pin,
+          ...(pin.x === undefined ? {} : { x: pin.x + dx }),
+          ...(pin.innerX === undefined ? {} : { innerX: pin.innerX + dx }),
+        }),
+        rows: node.layout.rows.map((row) => row.kind === 'widget' && row.repeatPin?.side === 'out' ? { ...row, inset: row.inset + dx } : row),
+      } })
+    }
     const byId = new Map(nodes.map((node) => [node.id, node]))
     const anchor = (
       end: SceneLinkEnd,
       direction: 'in' | 'out',
       fallback: { x: number; y: number },
+      frameId?: string,
     ): { x: number; y: number } => {
       if (end.kind !== 'port' && end.kind !== 'widgetTap') return fallback
       const node = byId.get(end.node)
+      const pinDirection = node?.frame !== undefined && node.id === frameId ? direction === 'out' ? 'in' : 'out' : direction
       const pin = end.kind === 'widgetTap'
         ? node?.layout.pins.find((candidate) => candidate.widgetTap === true && candidate.address.port === end.input)
         : node?.layout.pins.find((candidate) =>
-            candidate.direction === direction && candidate.portId === end.port && candidate.widgetTap !== true,
+            (candidate.direction === pinDirection || candidate.repeatControl !== undefined && candidate.direction === direction) &&
+            candidate.portId === end.port && candidate.widgetTap !== true,
           )
       if (node === undefined || pin === undefined) return fallback
-      return { x: direction === 'out' ? node.x + node.layout.width : node.x, y: node.y + pin.y }
+      const x = node.id === frameId ? pin.innerX ?? pin.x : pin.x
+      return { x: node.x + (x ?? (pin.direction === 'out' ? node.layout.width : 0)), y: node.y + pin.y }
     }
     const links = scene.links.map((link) => {
-      const from = anchor(link.from, 'out', { x: link.x1, y: link.y1 })
-      const to = anchor(link.to, 'in', { x: link.x2, y: link.y2 })
+      const from = anchor(link.from, 'out', { x: link.x1, y: link.y1 }, link.source?.frameId)
+      const to = anchor(link.to, 'in', { x: link.x2, y: link.y2 }, link.source?.frameId)
       return { ...link, x1: from.x, y1: from.y, x2: to.x, y2: to.y }
     })
     const netStubs = scene.netStubs.map((stub) => {
@@ -2344,8 +2406,8 @@ export class CanvasRenderer {
   }
 
   private linkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
-    const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1)
-    const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2)
+    const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
+    const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
     const a = this.overlay.dragOffsets?.get(sceneEndId(link.from)) ?? ZERO_OFFSET
     const b = this.overlay.dragOffsets?.get(sceneEndId(link.to)) ?? ZERO_OFFSET
     const bounds = linkBounds(from.x + a.dx, from.y + a.dy, to.x + b.dx, to.y + b.dy)
@@ -2459,7 +2521,7 @@ export class CanvasRenderer {
         scale: animation.from.scale + (animation.to.scale - animation.from.scale) * eased,
       })
     }
-    const animateExecution = (this.hasRunningNodes || this.hasBusyButtons) && !this.reducedMotion
+    const animateExecution = (this.hasRunningNodes || this.hasBusyButtons || this.hasAnimatedCarryLines()) && !this.reducedMotion
     if (animateExecution) {
       this.animationTimeMs = timestamp
       this.dirty = true
@@ -2483,7 +2545,7 @@ export class CanvasRenderer {
     this.connectedInputPins = new Set(
       [
         ...this.scene.links
-          .filter((link) => link.to.kind === 'port')
+          .filter((link) => link.drivesValue !== false && link.to.kind === 'port')
           .map((link) => {
           const to = link.to as Extract<SceneLinkEnd, { kind: 'port' }>
           return `${to.node}\u0000${to.port}`
@@ -2527,7 +2589,7 @@ export class CanvasRenderer {
     // binding IS a connection.
     this.valueDrivenInputPins = new Set(
       this.scene.links
-        .filter((link) => link.boundary !== true && link.to.kind === 'port')
+        .filter((link) => link.drivesValue !== false && link.boundary !== true && link.to.kind === 'port')
         .map((link) => {
           const to = link.to as Extract<SceneLinkEnd, { kind: 'port' }>
           return `${to.node}\u0000${to.port}`
@@ -2550,7 +2612,7 @@ export class CanvasRenderer {
     }
     // Inner inputs each sent value reaches, directly or through reroutes.
     const viaReroute = new Set<string>()
-    let pending = this.scene.links.flatMap((link) => link.from.kind === 'boundary' && link.from.side === 'inputs'
+    let pending = this.scene.links.flatMap((link) => link.drivesValue !== false && link.from.kind === 'boundary' && link.from.side === 'inputs'
       ? [{ from: link.from, to: link.to, fields: link.boundaryFields }] : [])
     while (pending.length > 0) {
       const next: typeof pending = []
@@ -2632,16 +2694,17 @@ export class CanvasRenderer {
       this.clearGraphTiles()
       this.graphTileSurface = undefined
     }
+    const animateCarry = this.hasAnimatedCarryLines()
     if (
       typeof OffscreenCanvas !== 'undefined' &&
       typeof OffscreenCanvas.prototype.transferToImageBitmap === 'function' &&
-      !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size
+      !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size
     ) {
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       this.drawGraphTiles(ctx, pixelWidth, pixelHeight, pixelWidth / w, pixelHeight / h)
       ctx.restore()
-    } else if (typeof OffscreenCanvas !== 'undefined' && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
+    } else if (typeof OffscreenCanvas !== 'undefined' && !animateCarry && !this.hasRunningNodes && !this.hasBusyButtons && !this.placements.size && !this.wirePlacements.size && !this.folds.size) {
       ctx.save()
       ctx.setTransform(1, 0, 0, 1, 0, 0)
       this.drawGraphUncached(ctx, pixelWidth, pixelHeight, pixelWidth / w, pixelHeight / h)
@@ -2812,6 +2875,15 @@ export class CanvasRenderer {
     const offsets = this.overlay.dragOffsets
     const off = (nodeId: string) => offsets?.get(nodeId) ?? ZERO_OFFSET
 
+    // Open bodies sit below their wires and children, like their parent canvas.
+    for (const sceneNode of scene.nodes) {
+      if (sceneNode.frame === undefined) continue
+      const node = this.nodeForPaint(sceneNode)
+      const o = off(node.id)
+      this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
+      this.drawCarryLines(ctx, node, o.dx, o.dy)
+    }
+
     // Groups draw first: rectangles UNDER links and nodes.
     for (const group of this.scene.groups) {
       const gOff = this.overlay.groupDragOffset
@@ -2881,8 +2953,8 @@ export class CanvasRenderer {
       if (wireProgress === 0) continue
       const o1 = off(sceneEndId(link.from))
       const o2 = off(sceneEndId(link.to))
-      const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1)
-      const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2)
+      const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
+      const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
       const x1 = from.x + o1.dx
       const y1 = from.y + o1.dy
       const x2 = to.x + o2.dx
@@ -3180,7 +3252,70 @@ export class CanvasRenderer {
       ctx.restore()
     }
 
+    // Frame sockets and names stay under ordinary nodes, like the frame itself.
     for (const sceneNode of scene.nodes) {
+      if (sceneNode.frame === undefined) continue
+      const node = this.nodeForPaint(sceneNode)
+      const o = off(node.id)
+      ctx.save()
+      ctx.font = `${t.fontSize}px ${t.fontFamily}`
+      ctx.textBaseline = 'middle'
+      for (const pin of node.layout.pins) {
+        const x = node.x + o.dx + (pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width))
+        const y = node.y + o.dy + pin.y
+        const count = pin.direction === 'in' && pin.portId === node.node.region?.countPort
+        const connected = this.connectedInputPins.has(`${node.id}\u0000${pin.portId}`)
+        const target = this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, pin.direction, false)) ?? false
+        if (count && !connected && !target && !this.overlay.selection?.has(node.id) && this.overlay.hoveredNode !== node.id) continue
+        if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale,
+          pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction)
+        else {
+          ctx.beginPath()
+          ctx.arc(x, y, t.pinRadius, 0, Math.PI * 2)
+          ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (sceneNode.frame.depth + 1) / 3))
+          ctx.fill()
+          ctx.strokeStyle = pinColorOf(t, pin.type)
+          ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
+          ctx.stroke()
+        }
+        if (pin.innerX !== undefined) {
+          const innerX = node.x + o.dx + pin.innerX
+          paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
+            pin.direction === 'in' ? 'out' : 'in')
+          if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) {
+            ctx.beginPath()
+            ctx.strokeStyle = pinColorOf(t, pin.innerType ?? pin.type)
+            ctx.lineWidth = canvasPaintTokens.link.stroke
+            ctx.moveTo(x, y)
+            ctx.lineTo(innerX, y)
+            ctx.stroke()
+          }
+        }
+        if (pin.repeatControl !== undefined && contentDetail) {
+          this.drawRepeatControlIcon(ctx, pin.repeatControl,
+            node.x + o.dx + (pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth / 2
+              : node.layout.width - canvasPaintTokens.region.wallWidth / 2), y)
+        }
+        if (!contentDetail || pin.label === undefined || count) continue
+        ctx.fillStyle = this.rowProblemColor(node.id, pin.direction === 'out' ? outputRowKey(pin.portId) : pin.portId)
+          ?? t.colors.label
+        const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
+        ctx.textAlign = left ? 'left' : 'right'
+        ctx.fillText(fitText(ctx, pin.label, t.nodeMinWidth),
+          node.x + o.dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX),
+          y - t.fontSize)
+      }
+      if (contentDetail) {
+        const drawn = { ...node, x: node.x + o.dx, y: node.y + o.dy }
+        for (const row of node.layout.rows) {
+          if (row.kind === 'widget') this.drawFieldRow(ctx, node, drawn, row)
+        }
+      }
+      ctx.restore()
+    }
+
+    for (const sceneNode of scene.nodes) {
+      if (sceneNode.frame !== undefined) continue
       const node = this.nodeForPaint(sceneNode)
       const o = off(node.id)
       const badges = contentDetail ? this.badgedNodeBounds(node) : undefined
@@ -3812,29 +3947,80 @@ export class CanvasRenderer {
     direction: 'in' | 'out',
     fallbackX: number,
     fallbackY: number,
+    frameId?: string,
   ): { readonly x: number; readonly y: number } {
     if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
         (end.node !== this.overlay.resizePreview?.nodeId && end.node !== this.overlay.textBoxLines?.nodeId &&
-          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node))) {
+          end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node) &&
+          !this.frameDragBounds.has(end.node))) {
       return { x: fallbackX, y: fallbackY }
     }
     const sceneNode = this.scene.nodes.find((candidate) => candidate.id === end.node)
     const node = sceneNode === undefined ? undefined : this.nodeForPaint(sceneNode)
+    // Inside a frame an input supplies the body, and an output receives it.
+    const pinDirection = node?.frame !== undefined && node.id === frameId ? direction === 'out' ? 'in' : 'out' : direction
     const pin = end.kind === 'widgetTap'
       ? node?.layout.pins.find((candidate) => candidate.widgetTap === true && candidate.address.port === end.input)
       : node?.layout.pins.find((candidate) =>
-          candidate.direction === direction && candidate.portId === end.port && candidate.widgetTap !== true,
+          (candidate.direction === pinDirection || candidate.repeatControl !== undefined && candidate.direction === direction) &&
+          candidate.portId === end.port && candidate.widgetTap !== true,
         )
     if (node === undefined || pin === undefined) return { x: fallbackX, y: fallbackY }
     const scale = this.nodePresentationForPaint(node.id).scale
     return {
-      x: node.x + node.layout.width / 2 + (direction === 'out' ? node.layout.width / 2 : -node.layout.width / 2) * scale,
+      x: node.x + node.layout.width / 2 + (((node.id === frameId ? pin.innerX ?? pin.x : pin.x) ??
+        (pin.direction === 'out' ? node.layout.width : 0)) - node.layout.width / 2) * scale,
       y: node.y + node.layout.height / 2 + (pin.y - node.layout.height / 2) * scale,
     }
   }
 
   /** Live geometry shared by canvas paint and host overlays; scene and hit geometry stay committed. */
   nodeForPaint(node: SceneNode): SceneNode {
+    const frameBounds = this.frameDragBounds.get(node.id)
+    if (frameBounds !== undefined) {
+      const dx = node.x - frameBounds.x
+      const dy = node.y - frameBounds.y
+      const pins = node.layout.pins.map((pin) => {
+        const control = pin.repeatControl !== undefined || pin.direction === 'in' && pin.portId === node.node.region?.countPort
+        let y = control ? pin.y : pin.y + dy
+        if (!control) {
+          // Shared inputs anchor to their uppermost visible binding, as in scene projection.
+          let bindingY: number | undefined
+          for (const link of this.scene.links) {
+            if (link.hidden || link.source?.frameId !== node.id) continue
+            const entering = pin.direction === 'in'
+            const edge = entering ? link.from : link.to
+            if (edge.kind !== 'port' || edge.node !== node.id || edge.port !== pin.portId) continue
+            const end = entering ? link.to : link.from
+            const point = this.linkEndForPaint(end, entering ? 'in' : 'out',
+              entering ? link.x2 : link.x1, entering ? link.y2 : link.y1, link.source.frameId)
+            const next = point.y + (this.overlay.dragOffsets?.get(sceneEndId(end))?.dy ?? 0) - frameBounds.y
+            bindingY = entering ? Math.min(bindingY ?? Infinity, next) : next
+          }
+          y = bindingY ?? y
+        }
+        return { ...pin, y,
+          ...(pin.x === undefined ? {} : { x: node.regionKind === 'repeat'
+            ? pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth
+              : pin.repeatControl === 'until' ? frameBounds.width - canvasPaintTokens.region.wallWidth
+                : pin.direction === 'in' ? 0 : frameBounds.width
+            : pin.x + dx }),
+          ...(pin.innerX === undefined ? {} : { innerX: pin.direction === 'in' ? canvasPaintTokens.region.wallWidth
+            : frameBounds.width - canvasPaintTokens.region.wallWidth }),
+        }
+      })
+      node = { ...node, x: frameBounds.x, y: frameBounds.y,
+        layout: { ...node.layout, width: frameBounds.width, height: frameBounds.height,
+          pins,
+          rows: node.layout.rows.map((row) => {
+            if (row.kind !== 'widget' || row.repeatPin === undefined) return row
+            const index = pins.findIndex((pin) => pin.direction === row.repeatPin!.side && pin.portId === row.repeatPin!.port)
+            return index < 0 ? row : { ...row, y: row.y + pins[index]!.y - node.layout.pins[index]!.y,
+              inset: row.inset + (row.repeatPin.side === 'out' ? frameBounds.width - node.layout.width : 0) }
+          }),
+        },
+      }
+    }
     const fold = this.foldPaint.get(node.id)
     if (fold !== undefined) node = { ...node, layout: fold.layout }
     const lines = this.overlay.textBoxLines
@@ -3846,11 +4032,15 @@ export class CanvasRenderer {
     const preview = this.overlay.resizePreview
     if (preview?.nodeId !== node.id) return node
     const layout = projectNodeLayoutHeight(node.layout, preview.height, this.tokens)
+    const resized = projectNodeLayoutWidth(layout, preview.width)
     return {
       ...node,
       x: preview.x,
       y: preview.y,
-      layout: projectNodeLayoutWidth(layout, preview.width),
+      layout: node.frame === undefined || node.regionKind !== 'repeat' ? resized : { ...resized,
+        pins: resized.pins.map((pin) => pin.direction === 'out' && pin.repeatControl === undefined
+          ? { ...pin, x: preview.width - canvasPaintTokens.region.inset / 2 } : pin),
+      },
     }
   }
 
@@ -3921,7 +4111,8 @@ export class CanvasRenderer {
       const title = badge.placement === 'title'
       const color = this.badgeColor(badge)
       const ground = title ? t.colors.nodeHeader : t.colors.canvasBackground
-      const words = tintHex(t.colors.title, color, paint.textMix)
+      const neutralWords = tintHex(t.colors.title, color, paint.textMix)
+      const words = badge.pressed ? t.colors.pressedIcon : neutralWords
       ctx.save()
       ctx.globalAlpha = 1
       ctx.beginPath()
@@ -3929,7 +4120,7 @@ export class CanvasRenderer {
       ctx.fillStyle = tintHex(ground, color, hover ? paint.hoverFillMix : paint.fillMix)
       ctx.fill()
       ctx.lineWidth = paint.stroke
-      ctx.strokeStyle = hover ? words : tintHex(ground, color, paint.lineMix)
+      ctx.strokeStyle = hover ? neutralWords : tintHex(ground, color, paint.lineMix)
       ctx.stroke()
       ctx.clip()
       ctx.fillStyle = words
@@ -3990,6 +4181,61 @@ export class CanvasRenderer {
       ctx.textAlign = 'left'
       paintCenteredText(ctx, text, x, y, t.titleFontSize)
     }
+    ctx.restore()
+  }
+
+  private hasAnimatedCarryLines(): boolean {
+    return !this.reducedMotion && this.scene.nodes.some((node) => node.frame !== undefined && node.regionKind === 'repeat' &&
+      Object.values(node.node.region?.outputRoles ?? {}).some((role) => role.kind === 'state') && this.carryLineActive(node))
+  }
+
+  private carryLineActive(node: SceneNode): boolean {
+    return this.overlay.selection?.has(node.id) === true || this.overlay.hoveredNode === node.id ||
+      this.nodeStates[node.id]?.state === 'running'
+  }
+
+  private drawCarryLines(ctx: CanvasRenderingContext2D, node: SceneNode, dx: number, dy: number): void {
+    if (node.regionKind !== 'repeat') return
+    const paint = canvasPaintTokens.region.returnLine
+    const roles = Object.entries(node.node.region?.outputRoles ?? {}).filter(([, role]) => role.kind === 'state')
+    ctx.save()
+    ctx.translate(node.x + dx, node.y + dy)
+    ctx.lineWidth = paint.stroke
+    ctx.lineCap = 'round'
+    roles.forEach(([outputId, role], index) => {
+      if (role.kind !== 'state') return
+      const input = node.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === role.statePort)
+      const output = node.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === outputId)
+      if (input?.innerX === undefined || output?.innerX === undefined) return
+      const inset = paint.inset + index * paint.trackGap
+      const sideInset = Math.min(paint.trackGap, (canvasPaintTokens.region.wallWidth - paint.inset) / roles.length) * (index + 1)
+      const left = input.innerX - sideInset
+      const right = output.innerX + sideInset
+      const bottom = node.layout.height - canvasPaintTokens.region.footHeight - inset
+      const radius = Math.min(paint.radius, sideInset, (bottom - Math.max(input.y, output.y)) / 2)
+      if (radius <= 0) return
+      ctx.strokeStyle = presentedType(this.tokens, output.innerType ?? output.type).color
+      ctx.setLineDash([paint.dot, paint.gap])
+      ctx.lineDashOffset = this.reducedMotion || !this.carryLineActive(node) ? 0 : -this.animationTimeMs * paint.speed
+      ctx.beginPath()
+      ctx.moveTo(output.innerX, output.y)
+      ctx.arcTo(right, output.y, right, bottom, radius)
+      ctx.arcTo(right, bottom, left, bottom, radius)
+      ctx.arcTo(left, bottom, left, input.y, radius)
+      ctx.arcTo(left, input.y, input.innerX, input.y, radius)
+      ctx.lineTo(input.innerX, input.y)
+      ctx.stroke()
+      ctx.setLineDash([])
+      ctx.lineDashOffset = 0
+      for (const fraction of [0.3, 0.7]) {
+        const x = right - (right - left) * fraction
+        ctx.beginPath()
+        ctx.moveTo(x + paint.arrowSize, bottom - paint.arrowSize)
+        ctx.lineTo(x, bottom)
+        ctx.lineTo(x + paint.arrowSize, bottom + paint.arrowSize)
+        ctx.stroke()
+      }
+    })
     ctx.restore()
   }
 
@@ -4054,21 +4300,52 @@ export class CanvasRenderer {
 
     // Body/header colors are pre-mixed into one opaque color so mode alpha is
     // applied exactly once. Unrecognized paint outranks identity color.
+    const headerColor = selected ? t.colors.nodeSelectedHeader : t.colors.nodeHeader
+    const repeatFrame = node.frame !== undefined && node.regionKind === 'repeat'
     ctx.beginPath()
     ctx.roundRect(node.x, node.y, l.width, l.height, t.cornerRadius)
     ctx.fillStyle = unrecognized
       ? tintHex(t.colors.nodeBody, t.colors.error, canvasPaintTokens.node.errorBodyTint)
-      : nodeColor === undefined ? t.colors.nodeBody : tintHex(t.colors.nodeBody, nodeColor, canvasPaintTokens.node.identityBodyTint)
+      : repeatFrame
+        ? nodeColor === undefined ? headerColor : tintHex(headerColor, nodeColor, canvasPaintTokens.node.identityHeaderTint)
+      : node.frame !== undefined
+        ? tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
+        : nodeColor === undefined ? t.colors.nodeBody : tintHex(t.colors.nodeBody, nodeColor, canvasPaintTokens.node.identityBodyTint)
     ctx.fill()
+    if (node.frame !== undefined) {
+      const stripHeight = node.frame.stripHeight
+      ctx.save()
+      ctx.clip()
+      if (repeatFrame) {
+        const wall = canvasPaintTokens.region.wallWidth
+        const top = node.y + l.headerHeight + stripHeight
+        ctx.beginPath()
+        ctx.rect(node.x + wall, top, l.width - wall * 2,
+          l.height - l.headerHeight - stripHeight - canvasPaintTokens.region.footHeight)
+        ctx.fillStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame.depth + 1) / 3))
+        ctx.fill()
+        ctx.strokeStyle = t.colors.nodeIdleOutline
+        ctx.lineWidth = canvasPaintTokens.region.stroke
+        ctx.stroke()
+        ctx.clip()
+      } else if (stripHeight > 0) {
+        ctx.fillStyle = t.colors.nodeBody
+        ctx.fillRect(node.x, node.y + l.headerHeight, l.width, stripHeight)
+      }
+      ctx.translate(node.x, node.y + l.headerHeight + stripHeight)
+      this.frameGrid.draw({ context: ctx, colors: t.colors, nodes: [], viewport: {
+        x: 0, y: 0, width: l.width, height: l.height - l.headerHeight - stripHeight, scale,
+      } })
+      ctx.restore()
+    }
     // Header.
     ctx.beginPath()
     ctx.roundRect(node.x, node.y, l.width, l.headerHeight, [t.cornerRadius, t.cornerRadius, 0, 0])
-    const headerColor = selected ? t.colors.nodeSelectedHeader : t.colors.nodeHeader
     ctx.fillStyle = unrecognized
       ? tintHex(headerColor, t.colors.error, canvasPaintTokens.node.errorHeaderTint)
       : nodeColor === undefined ? headerColor : tintHex(headerColor, nodeColor, canvasPaintTokens.node.identityHeaderTint)
     ctx.fill()
-    paintHeaderRule(ctx, t, node.x, node.y, l.width, l.headerHeight, l.height)
+    if (!repeatFrame) paintHeaderRule(ctx, t, node.x, node.y, l.width, l.headerHeight, l.height)
     // Bypass wash: over body+header, under text, so content stays legible.
     if (mode === 'bypassed') {
       ctx.beginPath()
@@ -4132,8 +4409,20 @@ export class CanvasRenderer {
     ctx.stroke()
     ctx.globalAlpha = restingAlpha
     if (dash !== undefined) ctx.setLineDash([])
+    if (node.frame !== undefined && selected && contentDetail) {
+      const grip = canvasPaintTokens.frameResizeGrip
+      const right = node.x + l.width - grip.inset
+      const bottom = node.y + l.height - grip.inset
+      ctx.beginPath()
+      for (const length of [grip.length, grip.shortLength]) {
+        ctx.moveTo(right - length, bottom)
+        ctx.lineTo(right, bottom - length)
+      }
+      ctx.strokeStyle = t.colors.nodeSelectedEdge
+      ctx.stroke()
+    }
     if (running && !this.reducedMotion) this.drawRunningAccent(ctx, node.x, node.y, l.width, l.height)
-    if (node.regionKind !== undefined) {
+    if (node.regionKind !== undefined && (node.frame === undefined || node.regionKind !== 'repeat')) {
       const paint = canvasPaintTokens.region
       ctx.beginPath()
       ctx.roundRect(node.x + paint.inset, node.y + paint.inset, l.width - paint.inset * 2, l.height - paint.inset * 2, Math.max(0, t.cornerRadius - paint.inset))
@@ -4163,10 +4452,8 @@ export class CanvasRenderer {
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'left'
       const badgeLayout = this.getNodeBadgeLayout(node)
-      const markLefts = badgeLayout.filter((entry) => entry.badge.placement === 'title').map((entry) => entry.x)
-      const badgeLeft = markLefts.length > 0 ? Math.min(...markLefts) : node.x + l.width - t.padX
       let titleX = node.x + TITLE_START
-      if (node.regionKind !== undefined) {
+      if (node.regionKind !== undefined && node.regionKind !== 'repeat') {
         const paint = canvasPaintTokens.region
         const glyphX = titleX + paint.glyphInset
         const glyphY = node.y + l.headerHeight / 2
@@ -4183,10 +4470,11 @@ export class CanvasRenderer {
         ctx.fill()
         ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${Math.max(paint.fontMinSize, t.titleFontSize - paint.fontReduction)}px ${t.fontFamily}`
         paintCenteredText(ctx, node.regionKind, titleX + paint.labelInset, glyphY, Math.max(paint.fontMinSize, t.titleFontSize - paint.fontReduction))
-        titleX += paint.labelInset + ctx.measureText(node.regionKind).width + paint.titleGap
         ctx.font = `${l.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
       }
-      const titleRoom = Math.max(0, badgeLeft - titleX - canvasPaintTokens.node.titleBadgeGap)
+      const titleRect = this.getNodeTitleRect(node, badgeLayout)
+      titleX = titleRect.x
+      const titleRoom = titleRect.width
       const titleWidth = measureWidth(ctx, title)
       if (t.titleOverflow === 'ellipsis') {
         paintCenteredText(ctx, fitText(ctx, title, titleRoom), titleX, node.y + l.headerHeight / 2, t.titleFontSize)
@@ -4217,6 +4505,7 @@ export class CanvasRenderer {
       )
     }
 
+    if (node.frame !== undefined) return
     this.drawNodeContent(ctx, sceneNode, node, detailLevel, undefined, view)
     // Whole constructs have no data socket, but a drawn binding still
     // ends visibly at the node edge, like an ordinary promoted field.
@@ -4585,17 +4874,18 @@ export class CanvasRenderer {
           ctx.fillRect(node.x + t.padX, rowY + t.rowGeometry.fieldInsetY, l.width - t.padX * 2, row.height - t.rowGeometry.fieldInsetY * 2)
           ctx.globalAlpha = rowAlpha * paint.fallback.opacity
           const usable = Math.max(0, l.width - t.padX * 2 - paint.fallback.textInset * 2)
-          const lines = row.text.split('\n')
-          const labelZone = shareRowWidth(usable, measureWidth(ctx, row.label) + paint.labelWidthPadding,
-            Math.max(...lines.map((line) => measureWidth(ctx, line))) + paint.fallbackValueWidthPadding, true)
+          const valueWidth = rowValueWidth(ctx, row.label, row.text.split('\n').reduce((longest, line) =>
+            measureWidth(ctx, line) > measureWidth(ctx, longest) ? line : longest, ''), usable - paint.labelValueGap)
+          const lines = row.text.split('\n').map((line) => fitText(ctx, line, valueWidth))
+          const labelWidth = Math.max(0, usable - Math.max(...lines.map((line) => measureWidth(ctx, line))) - paint.labelValueGap)
           ctx.fillStyle = t.colors.label
           ctx.textAlign = 'left'
-          ctx.fillText(fitText(ctx, row.label, Math.max(0, labelZone - paint.labelClipPadding)),
+          ctx.fillText(fitText(ctx, row.label, labelWidth),
             node.x + t.padX + paint.fallback.textInset, rowY + row.height / 2)
           ctx.fillStyle = t.colors.value
           ctx.textAlign = 'right'
           for (const [index, line] of lines.entries()) {
-            ctx.fillText(fitText(ctx, line, Math.max(0, usable - labelZone)),
+            ctx.fillText(line,
               node.x + l.width - t.padX - paint.fallback.textInset, rowY + t.rowHeight * (index + 0.5))
           }
           ctx.textAlign = 'left'
@@ -4618,13 +4908,14 @@ export class CanvasRenderer {
             this.paintRowProblem(ctx, sceneNode.id, key, widgetChromeRect(node.x + t.padX + (right && halves ? width : 0), rowY, width,
               row.height, t.rowGeometry.fieldInsetY))
           }
-          if (row.input !== undefined) outlineSide(row.input.portId, false)
-          if (row.output !== undefined) outlineSide(outputRowKey(row.output.portId), true)
+          // Boundary rows face inward; problem keys keep the containing node's direction.
+          if (row.input !== undefined) outlineSide(panel?.side === 'outputs' ? outputRowKey(row.input.portId) : row.input.portId, false)
+          if (row.output !== undefined) outlineSide(panel?.side === 'inputs' ? row.output.portId : outputRowKey(row.output.portId), true)
           if (row.input) {
             if (row.input.ghost) ctx.globalAlpha = rowAlpha * GHOST_ALPHA
             if (row.input.inactive) ctx.globalAlpha = rowAlpha * canvasPaintTokens.widget.inactiveOpacity
             ctx.fillStyle = t.colors.label
-            paintPinLabel(ctx, t, row.input.label, node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0), rowY + row.height / 2, 'left')
+            paintPinLabel(ctx, t, panel === undefined ? row.input.label : fitText(ctx, row.input.label, t.nodeMinWidth), node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0), rowY + row.height / 2, 'left')
             ctx.globalAlpha = rowAlpha
           }
           if (row.output) {
@@ -4634,7 +4925,7 @@ export class CanvasRenderer {
             const right = row.crossInset === undefined
               ? node.x + l.width - t.rowGeometry.portLabelInset - (row.nameInset ?? 0)
               : node.x + l.width - row.crossInset - boxPaint.cross.size - boxPaint.cross.fieldGap
-            paintPinLabel(ctx, t, row.output.label, right, rowY + row.height / 2, 'right')
+            paintPinLabel(ctx, t, panel === undefined ? row.output.label : fitText(ctx, row.output.label, t.nodeMinWidth), right, rowY + row.height / 2, 'right')
             ctx.globalAlpha = rowAlpha
           }
         } else if (row.kind === 'widget') {
@@ -4954,7 +5245,8 @@ export class CanvasRenderer {
         pin.matchVariable === hoveredMatchVariable
       const radius = hovered || associated ? pinRadius + PIN_HOVER_GROWTH : pinRadius
       // A field's output pin shares its input's annotations but sends one value.
-      const acceptsList = pin.direction === 'in' && pin.acceptsList === true
+      // A type choice draws the displayed variant, not the set of choices.
+      const acceptsList = pin.direction === 'in' && pin.acceptsList === true && pin.dynamicSlot === undefined
       const shape = pinShapeOf(pin.type, pin.direction, acceptsList)
       const ringRadius = statusRingRadius(shape, pinRadius, radius)
       if (pin.widgetTap === true &&
@@ -5125,6 +5417,57 @@ export class CanvasRenderer {
     const t = this.tokens
     const l = node.layout
     const rowY = node.y + row.y
+    if (row.repeatPin !== undefined && node.frame !== undefined) {
+      const pin = node.layout.pins.find((pin) => pin.portId === row.repeatPin!.port && pin.direction === row.repeatPin!.side)!
+      const paint = canvasPaintTokens.region
+      const x = node.x + row.inset
+      const width = row.width!
+      const y = rowY + row.height / 2
+      const hovered = this.overlay.hoveredWidget?.nodeId === sceneNode.id && this.overlay.hoveredWidget.valueKey === row.valueKey
+      ctx.fillStyle = this.openRows[sceneNode.id] === row.valueKey ? t.colors.buttonFillPressed
+        : hovered ? t.colors.buttonFillHover : t.colors.buttonFill
+      ctx.fillRect(x, rowY, width, row.height)
+      ctx.save()
+      ctx.strokeStyle = pinColorOf(t, pin.innerType ?? pin.type)
+      ctx.lineWidth = paint.glyphStroke
+      ctx.lineCap = 'butt'
+      const value = pin.repeatChoice!.value
+      const leftMany = value === 'element' || value === 'flatten' || value === 'last'
+      const rightMany = value === 'gather' || value === 'compact' || value === 'flatten'
+      const middle = x + width / 2
+      const line = (x1: number, y1: number, x2: number, y2: number): void => {
+        ctx.beginPath()
+        ctx.moveTo(x1, y1)
+        ctx.lineTo(x2, y2)
+        ctx.stroke()
+      }
+      if (value === 'broadcast') line(x + paint.markInset, y, x + width - paint.markInset, y)
+      else {
+        const gap = paint.markLineGap
+        line(middle, y - gap, middle, y + gap)
+        for (const side of ['left', 'right'] as const) {
+          const many = side === 'left' ? leftMany : rightMany
+          for (const level of many ? [-1, 0, 1] : [0]) {
+            ctx.save()
+            if (value === 'last' && side === 'left' && level < 1) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
+            if (value === 'compact' && side === 'right' && level === 0) ctx.setLineDash([paint.glyphStroke, paint.glyphStroke])
+            const edge = side === 'left' ? x + paint.markInset : x + width - paint.markInset
+            if (value === 'last' && side === 'left' && level === 1) {
+              ctx.beginPath()
+              ctx.moveTo(edge, y + gap)
+              ctx.lineTo(middle - paint.markInset, y + gap)
+              ctx.lineTo(middle - paint.markInset, y)
+              ctx.lineTo(middle, y)
+              ctx.stroke()
+            } else line(edge, y + level * gap, side === 'left' && value === 'last'
+              ? middle - paint.markInset : middle, y + level * gap)
+            ctx.restore()
+          }
+        }
+      }
+      ctx.restore()
+      return
+    }
     if (this.openRows[sceneNode.id] === row.valueKey) {
       this.drawWidgetRowAffordance(ctx, sceneNode, node, row)
       return
@@ -5154,7 +5497,7 @@ export class CanvasRenderer {
       // Selector rows (DynamicCombo) carry their value on the row itself;
       // everything else persists under the row's value key.
       value: display.value,
-      ...(drag !== undefined ? { dragging: true } : {}),
+      ...(drag !== undefined ? { dragging: true, labelFit: this.dragLabelFit } : {}),
       ...(companion !== undefined ? { companion } : {}),
       ...(companion !== undefined ? { companionAlpha } : {}),
       ...(this.editorSummaries[sceneNode.id]?.[row.valueKey] !== undefined
@@ -5619,6 +5962,21 @@ export class CanvasRenderer {
     }
   }
 
+  private drawRepeatControlIcon(ctx: CanvasRenderingContext2D, control: 'round' | 'until', x: number, y: number): void {
+    const t = this.tokens
+    ctx.save()
+    ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
+    if (control === 'round') {
+      paintToolboxIcon(ctx, 'repeat', x - t.fontSize / 2, y - t.fontSize / 2, t.fontSize, t.colors.label)
+    } else {
+      ctx.strokeStyle = t.colors.label
+      ctx.lineWidth = canvasPaintTokens.pin.outlineStroke
+      const size = t.fontSize / 2
+      ctx.strokeRect(x - size / 2, y - size / 2, size, size)
+    }
+    ctx.restore()
+  }
+
   private drawBoundaryNode(
     ctx: CanvasRenderingContext2D,
     bnode: SceneBoundaryNode,
@@ -5710,16 +6068,25 @@ export class CanvasRenderer {
           ctx.lineWidth = screenAwareStroke(paint.focusStroke, scale, paint.focusStroke)
           ctx.stroke()
         }
+        if (slot?.regionUntil || slot?.regionIndex && this.scene.boundaryNodes.some((node) =>
+          node.layout.pins.some((pin) => pin.regionUntil))) {
+          this.drawRepeatControlIcon(ctx, slot.regionIndex ? 'round' : 'until',
+            bnode.side === 'inputs' ? x + t.padX + t.fontSize / 2 : x + l.width - t.padX - t.fontSize / 2,
+            rowY + row.height / 2)
+        }
         if (face !== undefined) continue
+        if (slot !== undefined) this.paintRowProblem(ctx, boundarySceneId(bnode.side),
+          bnode.side === 'inputs' ? slot.portId : outputRowKey(slot.portId),
+          widgetChromeRect(x + t.padX, rowY, l.width - t.padX * 2, row.height, t.rowGeometry.fieldInsetY))
         const dim = slot?.ghost === true
         if (dim) ctx.globalAlpha = GHOST_ALPHA
         if (row.input) {
           ctx.fillStyle = t.colors.label
-          paintPinLabel(ctx, t, row.input.label, x + t.rowGeometry.portLabelInset, rowY + row.height / 2, 'left')
+          paintPinLabel(ctx, t, fitText(ctx, row.input.label, t.nodeMinWidth), x + t.rowGeometry.portLabelInset, rowY + row.height / 2, 'left')
         }
         if (row.output) {
           ctx.fillStyle = t.colors.label
-          paintPinLabel(ctx, t, row.output.label, x + l.width - t.rowGeometry.portLabelInset, rowY + row.height / 2, 'right')
+          paintPinLabel(ctx, t, fitText(ctx, row.output.label, t.nodeMinWidth), x + l.width - t.rowGeometry.portLabelInset, rowY + row.height / 2, 'right')
         }
         if (dim) ctx.globalAlpha = 1
       }
@@ -5805,9 +6172,7 @@ function paintHeaderRule(
 /** Alpha applied to nodes/links outside a partial-execution scope preview. */
 const SCOPE_DIM = canvasPaintTokens.opacity.scopeDim
 
-/** Fallback painter: label left, formatted value right. Label and value
- * share the row deficit-proportionally (text-fit.ts) so neither overlaps
- * nor starves the other. */
+/** Fallback painter: the value takes priority over the name beyond three letters. */
 export const defaultWidgetPainter: WidgetPainter = (args) => {
   const { ctx, row, value, x, y, width, rowHeight, tokens } = args
   const paint = canvasPaintTokens.widget
@@ -5816,23 +6181,23 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
   ctx.roundRect(x, y + tokens.rowGeometry.fieldInsetY, width, row.height - tokens.rowGeometry.fieldInsetY * 2, paint.radius)
   ctx.fill()
   const lockReserve = row.readOnly ? paint.readOnlyMark.size + paint.readOnlyMark.gap : 0
-  const lock = (left: number): void => {
+  const markReserve = lockReserve + (row.subgraphMark === undefined ? 0 : paint.subgraphMark.size + paint.subgraphMark.gap)
+  const marks = (left: number): void => {
     if (row.readOnly) paintToolboxIcon(ctx, 'lock', left, y + (rowHeight - paint.readOnlyMark.size) / 2,
       paint.readOnlyMark.size, tokens.colors.label)
+    if (row.subgraphMark !== undefined) paintToolboxIcon(ctx, 'subgraph', left + lockReserve, y + (rowHeight - paint.subgraphMark.size) / 2,
+      paint.subgraphMark.size, tokens.colors.subgraphMark)
   }
   if (args.companion !== undefined) {
     const words = companionWords(args.companion)
     const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
-    const formatted = words ?? (numeric ? formatWidgetValue(args.companion.value, row.spec)
-      : formatReadOnlyWidgetValue(args.companion.value, row.spec).split('\n')[0] ?? '')
     const field = widgetFieldBounds(width, rowHeight, numeric, words === undefined && row.controllerMode !== undefined, tokens.rowGeometry)
-    const companionZone = shareRowWidth(field.right - field.left, lockReserve + measureWidth(ctx, row.label) + paint.labelWidthPadding, measureWidth(ctx, formatted) + paint.labelWidthPadding)
+    const valueLeft = paintCompanionValue(args) ?? x + field.right
     ctx.fillStyle = tokens.colors.label
     ctx.textAlign = 'left'
     const labelLeft = x + field.left + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
-    paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, companionZone - lockReserve - paint.labelClipPadding)), labelLeft + lockReserve, y + rowHeight / 2, tokens.fontSize)
-    lock(labelLeft)
-    paintCompanionValue(args)
+    paintCenteredText(ctx, fitWidgetLabel(args, valueLeft - paint.labelValueGap - labelLeft - markReserve), labelLeft + markReserve, y + rowHeight / 2, tokens.fontSize)
+    marks(labelLeft)
     return
   }
   const text = formatWidgetValue(value, row.spec).split('\n')[0] ?? ''
@@ -5841,20 +6206,14 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
     : undefined
   const valueRight = controller === undefined ? width - paint.labelInset : controllerChipTextRight(width, rowHeight, tokens.rowGeometry)
   const usable = Math.max(0, valueRight - paint.labelInset)
-  const labelZone = shareRowWidth(
-    usable,
-    lockReserve + measureWidth(ctx, row.label) + paint.labelWidthPadding,
-    measureWidth(ctx, text) + paint.fallbackValueWidthPadding,
-    true,
-  )
-  const valueWidth = Math.max(0, usable - labelZone)
+  const displayText = fitText(ctx, text, rowValueWidth(ctx, row.label, text, usable - markReserve - paint.labelValueGap))
+  const labelWidth = Math.max(0, usable - markReserve - measureWidth(ctx, displayText) - paint.labelValueGap)
   ctx.fillStyle = tokens.colors.label
   ctx.textAlign = 'left'
-  paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, labelZone - lockReserve - paint.labelClipPadding)), x + paint.labelInset + lockReserve, y + rowHeight / 2, tokens.fontSize)
-  lock(x + paint.labelInset)
+  paintCenteredText(ctx, fitWidgetLabel(args, labelWidth), x + paint.labelInset + markReserve, y + rowHeight / 2, tokens.fontSize)
+  marks(x + paint.labelInset)
   ctx.fillStyle = tokens.colors.value
   ctx.textAlign = 'right'
-  const displayText = fitText(ctx, text, valueWidth)
   const textRight = x + valueRight
   const textY = y + rowHeight / 2
   paintCenteredText(ctx, displayText, textRight, textY, tokens.fontSize)
@@ -5976,6 +6335,29 @@ export interface SummaryFit {
   readonly count?: string
   /** Shorter forms of `text`, tried in order; the last is cut if none fits. */
   readonly shorter?: readonly string[]
+}
+
+/** Choose a longer readout only when it fits beside the whole field name. */
+export function rowSummary(ctx: CanvasRenderingContext2D, summary: SummaryFit, besideName: number): SummaryFit {
+  if (measureWidth(ctx, summary.text) + summaryThumbnailReserve(ctx, summary.thumbnails) <= Math.floor(besideName)) return summary
+  if (summary.shorter !== undefined) {
+    return { text: summary.shorter.find((form) => measureWidth(ctx, form) <= Math.floor(besideName)) ?? summary.shorter.at(-1) ?? summary.text }
+  }
+  if (summary.count !== undefined) {
+    const parts = fitSummaryParts(ctx, summary, besideName)
+    if (parts.every((part) => !part.text.includes('...')) && summaryPartsWidth(ctx, parts) <= besideName) {
+      // Whole list items followed by a remaining count are already a short form.
+      const text = parts.map((part) => (part.separator ?? '') + part.text).join('')
+      if (parts.every((part) => part.thumbnail === undefined)) return { text }
+      const items = parts.slice(0, -1)
+      return { text,
+        items: items.map((part, index) => part.text + (index === items.length - 1 ? parts.at(-1)!.text : '')),
+        thumbnails: items.map((part) => part.thumbnail),
+      }
+    }
+    return { text: summary.count }
+  }
+  return summary
 }
 
 /** The text of `summary` that fits in `maxWidth`. */
@@ -6105,7 +6487,7 @@ export interface CompanionSummary extends SummaryFit {
  * the state distinguishable without color. `summary`, when given, is the
  * text the row's own view shows for the value, used instead of its code.
  */
-export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y, width, rowHeight, tokens }: WidgetPaintArgs, summary?: CompanionSummary, bounds?: { readonly left: number; readonly right: number }): void {
+export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y, width, rowHeight, tokens }: WidgetPaintArgs, summary?: CompanionSummary, bounds?: { readonly left: number; readonly right: number }): number | undefined {
   if (companion === undefined) return
   const prevFont = ctx.font
   const prevAlpha = ctx.globalAlpha
@@ -6119,13 +6501,13 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   // The subgraph mark before the name widens the name's share, as the painter lays it out.
   const mark = (row.subgraphMark === undefined ? 0 : canvasPaintTokens.widget.subgraphMark.size + canvasPaintTokens.widget.subgraphMark.gap)
     + (row.readOnly ? canvasPaintTokens.widget.readOnlyMark.size + canvasPaintTokens.widget.readOnlyMark.gap : 0)
-  const labelWidth = measureWidth(ctx, row.label)
+  const nameWidth = Math.ceil(measureWidth(ctx, row.label))
+  const labelFloor = rowLabelFloor(ctx, row.label)
   const valueFont = words === undefined && summary !== undefined && (row.viewId === 'core.color' || swatch !== undefined)
     ? `${tokens.fontSize}px ${tokens.fontMono}` : prevFont
   ctx.font = valueFont
-  const picturesWidth = summaryThumbnailReserve(ctx, summary?.thumbnails)
-  const labelZone = shareRowWidth(field.right - field.left, mark + labelWidth + canvasPaintTokens.widget.labelWidthPadding, measureWidth(ctx, text) + picturesWidth + canvasPaintTokens.widget.labelWidthPadding)
-  const availableWidth = Math.max(0, field.right - field.left - labelZone - swatchReserve)
+  const nameInset = numeric ? tokens.rowGeometry.stepperLabelInset : canvasPaintTokens.widget.labelInset
+  const available = field.right - field.left - mark - nameInset - canvasPaintTokens.widget.labelValueGap - swatchReserve
   const unproven = companion.state === 'stale' || (companion.state === undefined && companion.stale === true)
   // No value arrives: quiet upright words, never the italic of a value.
   const color = words !== undefined
@@ -6134,11 +6516,13 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
       ? tokens.colors.companionUnproven
       : tokens.colors.companionValue
   if (words === undefined) ctx.font = `italic ${valueFont}`
+  const selected = summary === undefined ? undefined : rowSummary(ctx, summary, Math.max(0, available - nameWidth))
+  const availableWidth = rowValueWidth(ctx, row.label, selected?.text ?? text, available, nameWidth, labelFloor)
   ctx.globalAlpha = companionAlpha ?? prevAlpha
   const textY = y + rowHeight / 2
   const textRight = x + field.right
-  const parts = summary === undefined ? [{ text: fitText(ctx, text, availableWidth) }]
-    : fitSummaryParts(ctx, summary, availableWidth)
+  const parts = selected === undefined ? [{ text: fitText(ctx, text, availableWidth) }]
+    : fitSummaryParts(ctx, selected, availableWidth)
   const displayWidth = summaryPartsWidth(ctx, parts)
   ctx.fillStyle = color
   paintSummaryParts(ctx, parts, textRight, textY, tokens)
@@ -6160,4 +6544,5 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   ctx.textAlign = 'left'
   ctx.font = prevFont
   ctx.globalAlpha = prevAlpha
+  return textRight - displayWidth - swatchReserve
 }

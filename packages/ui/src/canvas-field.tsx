@@ -11,6 +11,8 @@ import {
   type JSX,
 } from 'solid-js'
 import { Dynamic, Portal } from 'solid-js/web'
+import { canvasPaintTokens, fitText, measureWidth, rowLabelFloor, rowValueWidth, SUBGRAPH_ICON } from '@dinkster/canvas'
+import { Icon as LucideBaseIcon, type IconNode } from 'lucide-solid'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
@@ -276,8 +278,12 @@ export interface CanvasSideFact {
 export type CanvasPanelPlace = 'below' | 'above'
 
 interface CanvasRowFrameProps {
-  /** Width of the row at normal size. */
+  /** Width of the row in screen pixels. */
   rowWidth: number
+  /** Only the editable row magnifies; panels and side parts do not. */
+  rowScale?: number
+  /** Screen-sized panel width, independent of a magnified or clipped row. */
+  panelWidth?: number
   /** Height of a painted row whose focus frame has no content of its own. */
   rowHeight?: number
   /** List headings grow vertically instead of hiding their final words. */
@@ -335,6 +341,7 @@ export function CanvasRowFrame(
   let openingFrame: number | undefined
   const [rowHeight, setRowHeight] = createSignal(0)
   const [panelHeight, setPanelHeight] = createSignal(0)
+  const separatePanel = () => (props.rowScale ?? 1) > 1 && props.panel !== undefined
   const [sideSize, setSideSize] = createSignal<{
     width: number
     height: number
@@ -344,13 +351,18 @@ export function CanvasRowFrame(
   let reported: CanvasSideSize | undefined
   const measure = () => {
     root.style.width = `${props.rowWidth}px`
+    row.style.scale = String(props.rowScale ?? 1)
+    row.style.width = `${props.rowWidth / (props.rowScale ?? 1)}px`
     row.style.height = props.rowHeight === undefined ? '' : `${props.rowHeight}px`
-    setRowHeight(row.offsetHeight)
+    setRowHeight(row.offsetHeight * (props.rowScale ?? 1))
     if (panel) {
+      panel.style.width = `${props.panelWidth ?? props.rowWidth / (props.rowScale ?? 1)}px`
       panel.style.maxHeight =
         props.panelMaxHeight === undefined ? '' : `${props.panelMaxHeight}px`
       setPanelHeight(panel.offsetHeight)
     } else setPanelHeight(0)
+    root.style.height = `${rowHeight() + (props.panelPlace === 'above' ? 0 : panelHeight())}px`
+    if (panel) panel.style.top = props.panelPlace === 'above' ? '' : `${rowHeight()}px`
     if (!side || !props.side) {
       opening = undefined
       setSideSize(undefined)
@@ -378,7 +390,7 @@ export function CanvasRowFrame(
     // A side part beside a panel that reaches past the panel's bottom meets
     // it at an inside corner, which stays square.
     root.dataset.sidePast = String(
-      sideTop + size.height > row.offsetHeight + panelHeight(),
+      sideTop + size.height > rowHeight() + panelHeight(),
     )
     // A side part held to a height reports the height its lines need, so
     // its place is chosen from its whole size.
@@ -398,6 +410,7 @@ export function CanvasRowFrame(
   createEffect(() => {
     void [
       props.rowWidth,
+      props.rowScale,
       props.rowHeight,
       props.place,
       props.sideTop,
@@ -407,6 +420,7 @@ export function CanvasRowFrame(
       props.sideFullWidth,
       props.side,
       props.panel,
+      props.panelWidth,
       props.panelPlace,
       props.panelMaxHeight,
     ]
@@ -415,16 +429,17 @@ export function CanvasRowFrame(
   onMount(() => {
     const observer = new ResizeObserver(measure)
     observer.observe(root)
+    observer.observe(row)
     if (panel) observer.observe(panel)
     onCleanup(() => observer.disconnect())
   })
   onCleanup(() => { if (openingFrame !== undefined) cancelAnimationFrame(openingFrame) })
   const outline = () =>
     canvasFieldOutline(
-      { width: props.rowWidth, height: rowHeight() + panelHeight() },
-      sideSize(),
+      { width: props.rowWidth, height: rowHeight() + (separatePanel() ? 0 : panelHeight()) },
+      separatePanel() ? undefined : sideSize(),
       props.place,
-      props.sideTop ?? 0,
+      (props.sideTop ?? 0) + (separatePanel() ? columnTop() : 0),
       4,
       1,
     )
@@ -474,7 +489,8 @@ export function CanvasRowFrame(
             // Let loaded alternatives measure before fixing the opening width.
             openingFrame = requestAnimationFrame(() => {
               opening = {
-                width: element.offsetWidth,
+                // Keep fractional CSS pixels so locking the width cannot wrap another line.
+                width: element.getBoundingClientRect().width,
                 height: element.scrollHeight + element.offsetHeight - element.clientHeight,
               }
               measure()
@@ -487,7 +503,13 @@ export function CanvasRowFrame(
         </div>
       </Show>
       <svg class="dinkster-canvas-field-outline" aria-hidden="true">
-        <path d={outline()} transform={`translate(0 ${columnTop()})`} />
+        <path d={outline()} transform={`translate(0 ${separatePanel() ? 0 : columnTop()})`} />
+        <Show when={separatePanel()}>
+          <path d={canvasFieldOutline({ width: props.panelWidth ?? props.rowWidth / (props.rowScale ?? 1), height: panelHeight() }, undefined, 'right', 0, 4, 1)}
+            transform={`translate(0 ${props.panelPlace === 'above' ? -panelHeight() : rowHeight()})`} />
+          <Show when={sideSize()}>{(size) => <path d={canvasFieldOutline(size(), undefined, 'right', 0, 4, 1)}
+            transform={`translate(${props.place === 'right' ? props.rowWidth : props.place === 'left' ? -size().width : (props.sideLeft ?? 0)} ${(props.sideTop ?? 0) + columnTop()})`} />}</Show>
+        </Show>
       </svg>
     </div>
   )
@@ -495,13 +517,15 @@ export function CanvasRowFrame(
 
 /**
  * A number, text or seed row edited in place on the canvas, drawn at the
- * row's own size with its side part. The caller positions the element at
- * the row's top left and scales it with the canvas when zoomed in.
+ * row's own size with its screen-sized side part. The caller positions the
+ * element at the row's top left and supplies only the row's magnification.
  */
 export function CanvasRowField(
   props: CanvasRowFrameProps & {
     label: string
     value: string
+    /** The formatted readout before opening, when the input holds different raw text. */
+    initialValue?: string
     onInput: (text: string) => void
     onKeyDown?: (event: KeyboardEvent) => void
     inputRef?: (element: HTMLInputElement) => void
@@ -517,13 +541,18 @@ export function CanvasRowField(
     fill?: number
     /** A mark about the value, such as a seed's mode icon, shown before it. */
     mark?: JSX.Element
+    /** Keep the canvas row's subgraph mark before its name while editing. */
+    subgraphMark?: boolean
   },
 ) {
   let fill: HTMLDivElement | undefined
+  let label!: HTMLSpanElement
+  let input!: HTMLInputElement | HTMLTextAreaElement
+  const [name, setName] = createSignal(props.label)
   const flat = () => props.look === 'flat-title'
   const control = untrack(() => props.textareaRef === undefined ? (
     <input
-      ref={props.inputRef}
+      ref={(element) => { input = element; props.inputRef?.(element) }}
       class="dinkster-canvas-field-input"
       type="text"
       value={props.value}
@@ -538,7 +567,7 @@ export function CanvasRowField(
     />
   ) : (
     <ProductTextArea
-      ref={(element) => props.textareaRef?.(element)}
+      ref={(element) => { input = element; props.textareaRef?.(element) }}
       density="canvas"
       rows={1}
       wrap="off"
@@ -550,17 +579,63 @@ export function CanvasRowField(
       onKeyDown={(event) => props.onKeyDown?.(event)}
     />
   ))
+  onMount(() => {
+    const ctx = document.createElement('canvas').getContext('2d')
+    if (ctx === null) return
+    let narrowest = Infinity
+    let opening = true
+    let live = true
+    const fit = (): void => {
+      if (!live || props.wrapLabel) return
+      const row = label.parentElement!
+      row.dataset.fittedName = 'true'
+      const font = getComputedStyle(label)
+      ctx.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`
+      const namePadding = parseFloat(font.paddingLeft) + parseFloat(font.paddingRight)
+      const controlStyle = getComputedStyle(input)
+      const controlPadding = parseFloat(controlStyle.paddingLeft) + parseFloat(controlStyle.paddingRight)
+      const rowStyle = getComputedStyle(row)
+      const reserve = Array.from(row.children).reduce((width, child) => child === label || child === input
+        || getComputedStyle(child).position === 'absolute' ? width : width + (child as HTMLElement).offsetWidth, 0)
+        + parseFloat(rowStyle.paddingLeft) + parseFloat(rowStyle.paddingRight)
+      const gap = canvasPaintTokens.widget.labelValueGap
+      const separation = Math.max(0, gap - parseFloat(font.paddingRight) - parseFloat(controlStyle.paddingLeft))
+      const available = Math.max(0, row.clientWidth - reserve - namePadding - controlPadding - separation)
+      const floor = rowLabelFloor(ctx, props.label)
+      const nameWidth = Math.ceil(measureWidth(ctx, props.label))
+      ctx.font = `${controlStyle.fontWeight} ${controlStyle.fontSize} ${controlStyle.fontFamily}`
+      const value = (props.value || props.placeholder || '').split('\n')[0]!
+      const valueWidth = Math.min(measureWidth(ctx, value), rowValueWidth(ctx, props.label, value, available, nameWidth, floor))
+      const initial = props.initialValue ?? props.value
+      const openingWidth = opening ? Math.min(measureWidth(ctx, initial),
+        rowValueWidth(ctx, props.label, initial, available, nameWidth, floor)) : 0
+      opening = false
+      narrowest = Math.min(narrowest, Math.max(0, available - Math.max(valueWidth, openingWidth)))
+      ctx.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`
+      const shown = fitText(ctx, props.label, narrowest)
+      setName(shown)
+      label.style.width = `${measureWidth(ctx, shown) + namePadding}px`
+      input.style.width = `${valueWidth + controlPadding}px`
+    }
+    createEffect(() => { void [props.value, props.placeholder, props.label, props.rowWidth, props.mark]; fit() })
+    const observer = new ResizeObserver(fit)
+    observer.observe(label.parentElement!)
+    void document.fonts?.ready.then(fit)
+    onCleanup(() => { live = false; observer.disconnect() })
+  })
   // In the flat-title look the open field is its row's field grown by one
   // pixel on every side, so the fill spans the row's field inside that.
   createEffect(() => {
     if (fill)
       fill.style.width = flat()
-        ? `${Math.max(0, Math.min(1, props.fill ?? 0)) * (props.rowWidth - 2)}px`
+        ? `${Math.max(0, Math.min(1, props.fill ?? 0)) * (props.rowWidth / (props.rowScale ?? 1) - 2)}px`
         : `${Math.max(0, Math.min(1, props.fill ?? 0)) * 100}%`
   })
   return (
     <CanvasRowFrame
       rowWidth={props.rowWidth}
+      {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
+      {...(props.panelWidth === undefined ? {} : { panelWidth: props.panelWidth })}
       {...(props.wrapLabel === undefined ? {} : { wrapLabel: props.wrapLabel })}
       place={props.place}
       {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
@@ -612,7 +687,12 @@ export function CanvasRowField(
           </button>
         )}
       </Show>
-      <span class="dinkster-canvas-field-label">{props.label}</span>
+      <Show when={props.subgraphMark}>
+        <span class="dinkster-canvas-field-name-mark" aria-hidden="true">
+          <LucideBaseIcon iconNode={SUBGRAPH_ICON as IconNode} />
+        </span>
+      </Show>
+      <span ref={label} class="dinkster-canvas-field-label">{props.wrapLabel ? props.label : name()}</span>
       <Show when={props.mark}>
         <span class="dinkster-canvas-field-mark">{props.mark}</span>
       </Show>

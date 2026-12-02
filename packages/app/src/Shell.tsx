@@ -60,9 +60,12 @@ export interface ShellNavigation {
   readonly opening: Accessor<ProjectOpening | undefined>
   /** The project the page shows selected: the open or opening one. */
   readonly selectedProjectId: Accessor<string | undefined>
-  /** Without an installation, read the project's saved installation from Home. */
+  readonly editorProjectName: Accessor<string | undefined>
+  setEditorProjectName(name: string | undefined): void
+  /** Reuse the current editor; otherwise read its saved installation from Home when absent. */
   openProject(projectId: string, installation?: ShellInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
+  returnToEditor(): void
   cancelOpening(): void
 }
 
@@ -108,11 +111,13 @@ export function Shell(props: {
   const [covered, setCovered] = createSignal(false)
   const [opening, setOpening] = createSignal<ProjectOpening>()
   const [editorProject, setEditorProject] = createSignal<string>()
+  const [editorProjectName, setEditorProjectName] = createSignal<string>()
   let editorHost!: HTMLDivElement
   let heldHost!: HTMLDivElement
   let coverElement!: HTMLDivElement
   let disposeEditor: (() => void) | undefined
   let openInstallation: ProjectInstallation | undefined = props.home.open
+  let editorInstallation: ProjectInstallation | undefined
   let facts: Promise<ReadonlyMap<string, InstallationFrontend>> | undefined
   let attempt = 0
   let pageFade = 0
@@ -224,6 +229,7 @@ export function Shell(props: {
       disposeEditor?.()
       disposeEditor = undefined
       setEditorProject(undefined)
+      setEditorProjectName(undefined)
       try {
         const dispose = await props.mountEditor(projectId, editorHost, navigation, initialProjectName)
         if (run !== attempt) dispose()
@@ -326,6 +332,7 @@ export function Shell(props: {
     }
     try {
       await recovery.read(() => mount(projectId, run, initialProjectName))
+      if (run === attempt) editorInstallation = openInstallation
       await projectNamed(run)
     } catch (error) {
       if (run !== attempt) return
@@ -356,6 +363,17 @@ export function Shell(props: {
 
   const open = async (projectId: string, installation?: ShellInstallation, projectName?: string): Promise<void> => {
     const run = ++attempt
+    if (projectId === editorProject() && openInstallation !== undefined &&
+        sameInstallation(editorInstallation, openInstallation) &&
+        (installation === undefined || sameInstallation(editorInstallation, installation))) {
+      setOpening(undefined)
+      push({ kind: 'editor', projectId })
+      delete editorHost.dataset['stage']
+      delete editorHost.dataset['stageScope']
+      void fadePage(false)
+      if (covered()) void cover(false)
+      return
+    }
     setOpening({ projectId, line: message('shell.opening.here') })
     if (installation === undefined) {
       try {
@@ -386,7 +404,13 @@ export function Shell(props: {
     view,
     opening,
     selectedProjectId: () => opening()?.projectId ?? editorProject() ?? (view().kind === 'editor' ? activeProjectId() : undefined),
+    editorProjectName: () => editorProject() === undefined ? undefined : editorProjectName(),
+    setEditorProjectName,
     openProject: (projectId, installation, projectName) => void open(projectId, installation, projectName),
+    returnToEditor: () => {
+      const projectId = editorProject()
+      if (projectId !== undefined) void open(projectId)
+    },
     showProjects: (options) => {
       attempt += 1
       setOpening(undefined)
@@ -403,8 +427,11 @@ export function Shell(props: {
 
   const follow = (): void => {
     const next = viewFromUrl(new URL(location.href))
-    if (next.kind === 'editor') void open(next.projectId)
-    else {
+    if (next.kind === 'editor') {
+      const current = view()
+      if (current.kind === 'editor' && current.projectId === next.projectId && !pageShown()) void resumeEditor()
+      else void open(next.projectId)
+    } else {
       attempt += 1
       setOpening(undefined)
       setView(next)

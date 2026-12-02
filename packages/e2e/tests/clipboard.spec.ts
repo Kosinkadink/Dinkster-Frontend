@@ -81,6 +81,180 @@ test('keyboard copy/paste preserves topology and selection and undoes atomically
   await expect.poll(() => graphCounts(page)).toEqual({ nodes: 3, links: 2, reroutes: 1 })
 })
 
+test('copying inside an open frame preserves its local topology on the parent canvas', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
+    type: 'FrameSource', displayName: 'Image', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }],
+  }, {
+    type: 'FrameSink', displayName: 'Preview', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }],
+  }]))
+  expect(await page.evaluate(() => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-clipboard', root: 'g0',
+    graphs: {
+      g0: { id: 'g0', name: 'Root', nodes: {
+        frame: { id: 'frame', type: '#body', values: {} },
+        n0: { id: 'n0', type: 'ClipboardText', values: { text: 'outside' } },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 10 },
+      body: { id: 'body', name: 'Images', nodes: {
+        n0: { id: 'n0', type: 'FrameSource', values: {} },
+        n1: { id: 'n1', type: 'FrameSink', values: {} },
+      }, links: {
+        l0: { id: 'l0', from: { node: 'n0', port: 'image' }, to: { reroute: 'r0' } },
+        l1: { id: 'l1', from: { reroute: 'r0' }, to: { node: 'n1', port: 'image' } },
+      }, nets: {}, reroutes: { r0: { id: 'r0' } }, boundary: { body: [] }, nextOrdinal: 10 },
+    },
+    view: { graphs: {
+      g0: { nodes: { frame: { position: { x: 60, y: 120 }, frame: { open: true } },
+        n0: { position: { x: 850, y: 620 } } } },
+      body: { nodes: { n0: { position: { x: 40, y: 100 } }, n1: { position: { x: 400, y: 100 } } },
+        reroutes: { r0: { position: { x: 350, y: 480 } } } },
+    } },
+  }, 'Frame clipboard'))).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.graphId === 'body').length)).toBe(2)
+  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
+  const targets = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    renderer.setViewport({ x: 0, y: 0, scale: 0.85 })
+    const scene = renderer.getScene()
+    return scene.nodes.filter((node) => node.source?.graphId === 'body').map((node) => node.id)
+  })
+  expect(targets).toHaveLength(2)
+  await page.evaluate(() => navigator.clipboard.writeText('not copied'))
+  for (const [index, target] of targets.entries()) {
+    const point = await page.evaluate((target) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const scene = renderer.getScene()
+      const viewport = renderer.getViewport()
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      const node = scene.nodes.find((node) => node.id === target)!
+      const point = { x: node.x + node.layout.width / 2, y: node.y + node.layout.headerHeight / 2 }
+      return { x: rect.left + point.x * viewport.scale + viewport.x, y: rect.top + point.y * viewport.scale + viewport.y }
+    }, target)
+    if (index > 0) await page.keyboard.down('Shift')
+    await page.mouse.click(point.x, point.y)
+    if (index > 0) await page.keyboard.up('Shift')
+  }
+  await page.screenshot({ path: testInfo.outputPath('frame-clipboard-selection.png') })
+  expect(await page.evaluate(() => ({
+    nodes: window.__dinksterTest!.controller!.getSelection().size,
+    reroutes: (window.__dinksterTest!.controller! as unknown as SelectionController).getRerouteSelection().size,
+  }))).toEqual({ nodes: 2, reroutes: 1 })
+  await page.keyboard.press('Control+c')
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('not copied')
+  const copied = await page.evaluate(async () => JSON.parse(await navigator.clipboard.readText()))
+  expect(copied.scope.graph).toBe('body')
+  expect(copied.nodes.map((node: { data: { id: string } }) => node.data.id).sort()).toEqual(['n0', 'n1'])
+  expect(copied.nodes.find((node: { data: { id: string } }) => node.data.id === 'n0').view.position).toEqual({ x: 40, y: 100 })
+  expect(copied.links).toHaveLength(2)
+  expect(copied.reroutes[0].data.id).toBe('r0')
+  await page.mouse.move(1000, 400)
+  await page.keyboard.press('Control+v')
+  await expect.poll(() => graphCounts(page)).toEqual({ nodes: 4, links: 2, reroutes: 1 })
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body)).toEqual(before.body)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n0)).toEqual(before.g0!.nodes.n0)
+  const pasted = await page.evaluate(() => {
+    const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
+    const nodes = [...window.__dinksterTest!.controller!.getSelection()]
+    return { types: nodes.map((id) => graph.nodes[id]!.type).sort(),
+      from: Object.values(graph.links).map((link) => link.from), to: Object.values(graph.links).map((link) => link.to) }
+  })
+  expect(pasted.types).toEqual(['FrameSink', 'FrameSource'])
+  expect(pasted.from.filter((endpoint) => 'reroute' in endpoint)).toHaveLength(1)
+  expect(pasted.to.filter((endpoint) => 'reroute' in endpoint)).toHaveLength(1)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.55 }))
+  await page.screenshot({ path: testInfo.outputPath('frame-clipboard-paste.png') })
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => graphCounts(page)).toEqual({ nodes: 2, links: 0, reroutes: 0 })
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes)).toEqual(before.g0!.nodes)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body)).toEqual(before.body)
+})
+
+test('copying and extracting an expanded frame keep its containing group on root and nested surfaces', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await page.evaluate(() => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-group-clipboard', root: 'g0',
+    graphs: {
+      g0: { id: 'g0', name: 'Root', nodes: { outer: { id: 'outer', type: '#body', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
+      body: { id: 'body', name: 'Body', nodes: { inner: { id: 'inner', type: '#atom', values: {} } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nextOrdinal: 1 },
+      atom: { id: 'atom', name: 'Inner', nodes: { text: { id: 'text', type: 'ClipboardText', values: { text: 'inside' } } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nextOrdinal: 1 },
+    },
+    view: { graphs: {
+      g0: { nodes: { outer: { position: { x: 80, y: 140 }, frame: { open: true } } },
+        groups: { outerGroup: { id: 'outerGroup', title: 'Outer group', bounds: { x: 60, y: 100, width: 320, height: 180 } } } },
+      body: { nodes: { inner: { position: { x: 40, y: 140 }, frame: { open: true } } },
+        groups: { innerGroup: { id: 'innerGroup', title: 'Inner group', bounds: { x: 20, y: 100, width: 320, height: 180 } } } },
+      atom: { nodes: { text: { position: { x: 600, y: 100 } } } },
+    } },
+  }, 'Frame group clipboard'))).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.length)).toBe(2)
+  for (const [nodeId, title, graphId, groupId] of [
+    ['outer', 'Outer group', 'g0', 'outerGroup'], ['inner', 'Inner group', 'body', 'innerGroup'],
+  ]) {
+    await page.evaluate(({ nodeId, title }) => {
+      const bridge = window.__dinksterTest!
+      const scene = bridge.renderer!.getScene()
+      const node = scene.nodes.find((node) => node.id === nodeId || node.source?.nodeId === nodeId)!
+      const group = scene.groups.find((group) => group.title === title)!
+      if (node.x + node.layout.width <= group.x + group.width) throw new Error('The expanded frame must exceed its group')
+      bridge.controller!.setSelection([node.id], [], [], [group.id])
+      bridge.renderer!.setViewport({ x: 0, y: 0, scale: 0.5 })
+    }, { nodeId, title })
+    await page.keyboard.press('Control+c')
+    const copied = await page.evaluate(async () => JSON.parse(await navigator.clipboard.readText()))
+    expect(copied.scope.graph).toBe(graphId)
+    expect(copied.groupMembership.nodes[nodeId!]).toBe(groupId)
+    await page.mouse.move(850, 500)
+    await page.keyboard.press('Control+v')
+    await expect.poll(() => graphCounts(page)).toMatchObject({ nodes: 2 })
+    const pasted = await page.evaluate(() => {
+      const bridge = window.__dinksterTest!
+      const tab = bridge.app.activeTab()!
+      const id = [...bridge.controller!.getSelection()][0]!
+      const groupId = tab.store.doc.view.graphs.g0!.groupMembership!.nodes[id]!
+      const group = bridge.renderer!.getScene().groups.find((group) => group.id === groupId)!
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { id, position: tab.store.doc.view.graphs.g0!.nodes[id]!.position!,
+        x: rect.left + (group.x + group.width / 2) * 0.5, y: rect.top + (group.y + 10) * 0.5 }
+    })
+    await page.mouse.move(pasted.x, pasted.y)
+    await page.mouse.down()
+    await page.mouse.move(pasted.x + 50, pasted.y + 30, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes[id]!.position, pasted.id))
+      .toEqual({ x: pasted.position.x + 100, y: pasted.position.y + 60 })
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => graphCounts(page)).toMatchObject({ nodes: 1 })
+    await page.evaluate((title) => {
+      const bridge = window.__dinksterTest!
+      const group = bridge.renderer!.getScene().groups.find((group) => group.title === title)!
+      bridge.controller!.setSelection([], [], [], [group.id])
+    }, title)
+    await page.keyboard.press('Control+Shift+E')
+    await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)).toBe(4)
+    const extracted = await page.evaluate(({ graphId, nodeId }) => {
+      const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+      const parent = doc.graphs[graphId!]!
+      const replacement = Object.values(parent.nodes)[0]!
+      const bodyId = replacement.type.slice(1)
+      const body = doc.graphs[bodyId]!
+      const view = doc.view.graphs[bodyId]!
+      const child = Object.values(body.nodes)[0]!
+      return { originalRemains: nodeId! in parent.nodes, type: child.type,
+        member: view.groupMembership?.nodes[child.id], group: Object.keys(view.groups ?? {})[0] }
+    }, { graphId, nodeId })
+    expect(extracted).toEqual({ originalRemains: false, type: nodeId === 'outer' ? '#body' : '#atom', member: 'grp0', group: 'grp0' })
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)).toBe(3)
+  }
+})
+
 test('pasting a dynamic node removes unused members without recycling identity', async ({ page }) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app

@@ -1,6 +1,7 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { ProductShortcut } from './shortcut.js'
 import type { TooltipContent, VisibleTooltip } from './tooltip-controller.js'
+import { visibleAnchor } from './anchor-visibility.js'
 
 export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly label: string }) {
   let element!: HTMLElement
@@ -11,12 +12,19 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
   const position = (): void => {
     if (!element.isConnected) return
     const tip = props.tip
+    const anchor = tip.element === undefined ? undefined : visibleAnchor(tip.element)
+    if (tip.element !== undefined && anchor === undefined) {
+      element.hidePopover()
+      return
+    }
+    element.showPopover()
     const rect = tip.paintedRect?.() ?? tip.element?.getBoundingClientRect()
     const boundary = tip.boundary?.getBoundingClientRect()
+    const rowAnchor = tip.element?.closest('[role="option"], [role="listitem"]') === null ? undefined : anchor
     const leftEdge = Math.max(0, boundary?.left ?? 0)
-    const topEdge = Math.max(0, boundary?.top ?? 0)
+    const topEdge = Math.max(rowAnchor?.top ?? 0, boundary?.top ?? 0)
     const rightEdge = Math.min(window.innerWidth, boundary?.right ?? window.innerWidth)
-    const bottomEdge = Math.min(window.innerHeight, boundary?.bottom ?? window.innerHeight)
+    const bottomEdge = Math.min(rowAnchor?.bottom ?? window.innerHeight, boundary?.bottom ?? window.innerHeight)
     // An icon action's help sits beside its row rather than over the next row.
     const beside = rect !== undefined && (tip.paintedRect !== undefined || Boolean(tip.element?.closest('.left-sidebar, .context-menu, .dinkster-menu-row-action')))
     const before = (tip.paintedRect !== undefined || Boolean(tip.element?.closest('.dinkster-menu-row-action'))) && rect !== undefined && rect.left - leftEdge > rightEdge - rect.right
@@ -28,8 +36,8 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
     let available = bottomEdge - topEdge - 16
     let above = false
     if (rect !== undefined && !beside) {
-      const belowSpace = window.innerHeight - rect.bottom - 16
-      const aboveSpace = rect.top - 16
+      const belowSpace = bottomEdge - rect.bottom - 16
+      const aboveSpace = rect.top - topEdge - 16
       above = tip.element?.dataset['tooltipPlace'] === 'above' || (readoutHeight ?? naturalHeight) > belowSpace && aboveSpace > belowSpace
       available = above ? aboveSpace : belowSpace
     }
@@ -92,7 +100,6 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
     if (element.isConnected) {
       // A dialog may have entered the top layer since the previous target.
       element.hidePopover()
-      element.showPopover()
     }
     queueMicrotask(position)
   }
@@ -107,7 +114,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
     onCleanup(() => observer.unobserve(container))
   })
   onMount(() => {
-    element.showPopover()
+    position()
     observer.observe(element)
     window.addEventListener('resize', resetFit)
     window.addEventListener('scroll', position, true)

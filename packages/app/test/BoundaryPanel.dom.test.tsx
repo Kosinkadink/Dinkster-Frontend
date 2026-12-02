@@ -528,7 +528,7 @@ describe('BoundaryPanel rows and settings', () => {
     expect(root.querySelector('[data-testid="boundary-prompt"]')).toBeNull()
     expect(root.querySelector('[data-entry-id]')).not.toBeNull()
 
-    app.createWorkflow()
+    await app.createWorkflow()
     expect(root.querySelector('[data-testid="boundary-prompt"]')?.textContent).toContain('Open a subgraph on the canvas')
     expect(root.querySelector('[data-testid="boundary-prompt"] button')).toBeNull()
     unmount()
@@ -735,6 +735,13 @@ const mountRegionPanel = async (occurrence = 'fold') => {
               continueOutput: 'continue', maxIterations: 10,
             },
           },
+          repeat: {
+            id: 'repeat', type: '#body', values: { $times: 3, state: 0 },
+            region: {
+              kind: 'repeat', countPort: '$times', statePorts: ['state'],
+              outputRoles: { stateResult: { kind: 'state', statePort: 'state' } },
+            },
+          },
         },
       },
       body: {
@@ -769,6 +776,27 @@ const mountRegionPanel = async (occurrence = 'fold') => {
 }
 
 describe('BoundaryPanel region occurrence context', () => {
+  it('keeps Repeat controls on the canvas while retaining older region panel controls', async () => {
+    const { tab, root, unmount } = await mountRegionPanel('repeat')
+    expect(root.querySelector('[data-testid="region-panel"]')).toBeNull()
+    for (const row of ['item', 'state', 'capture', 'gathered', 'stateResult', 'flattened', 'continue']) {
+      select(root, row)
+      expect(root.querySelector('.region-role-controls')).toBeNull()
+    }
+    truncateGraphStack(tab, 1)
+    pushGraph(tab, 'body', 'while')
+    expect(root.querySelector('[data-testid="region-max-iterations"]')).not.toBeNull()
+    select(root, 'continue')
+    expect(root.querySelector('[data-role-choice="continue"]')).not.toBeNull()
+    select(root, 'capture')
+    expect(root.querySelector<HTMLButtonElement>('[data-role-choice="state"]')!.disabled).toBe(false)
+    select(root, 'gathered')
+    root.querySelector<HTMLButtonElement>('[data-state-port="state"]')!.click()
+    await vi.waitFor(() => expect(tab.store.doc.graphs.root!.nodes.while!.region?.outputRoles?.gathered)
+      .toEqual({ kind: 'state', statePort: 'state' }))
+    unmount()
+  })
+
   it('awaits occurrence edits and keeps stale refusal out of another occurrence', async () => {
     const { app, tab, root, unmount } = (await mountRegionPanel())
     const releases = delayDispatch(app)

@@ -207,7 +207,7 @@ test('a run\'s row is named after the workflow it was queued under, through a re
   await expect.poll(async () => (await durableRecords()).some((record) => record.jobId === jobId)).toBe(true)
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
+    return app.renameTab(app.activeTabId.get(), 'Renamed afterwards')
   })
 
   await openRailPanel(page, 'Runs')

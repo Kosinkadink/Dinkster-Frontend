@@ -61,6 +61,8 @@ import { resolveWidgetTap } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity } from '../schema/elaborate.js'
 import { graphAllocator } from './alloc.js'
 import type { CommandDefinition, CommandExecutionContext, TransactionBuilder } from './contract.js'
+import { createTransactionBuilder } from './contract.js'
+import { newBoundaryDisplayName } from './command-support.js'
 import { groupAllocationFloor } from '../group-alloc.js'
 import { belongsToGroup, initialGroupMembership, remapGroupMembership } from '../group-membership.js'
 import { decodeModePanelConfig, MODE_PANEL_TYPE } from '../surfaces/mode-panel.js'
@@ -221,7 +223,12 @@ function remapEndpoint(endpoint: LinkEndpoint, ids: ExtractIdMaps): LinkEndpoint
 }
 
 function remapBinding(binding: BoundaryBinding, nodeIds: ReadonlyMap<string, string>, rerouteIds?: ReadonlyMap<string, string>): BoundaryBinding {
-  if (!isNodeBoundaryBinding(binding)) return binding
+  if (!isNodeBoundaryBinding(binding)) {
+    if (binding.viaReroute === undefined) return binding
+    const reroute = rerouteIds?.get(binding.viaReroute)
+    if (reroute === undefined) throw new Error(`subgraph.extract: no reroute map for '${binding.viaReroute}'`)
+    return { ...binding, viaReroute: asRerouteId(reroute) }
+  }
   const node = nodeIds.get(binding.node)
   if (node === undefined) throw new Error(`subgraph.extract: no node map for '${binding.node}'`)
   if (binding.viaReroute !== undefined) {
@@ -486,12 +493,31 @@ const subgraphImport: CommandDefinition = {
 
 const subgraphExtract: CommandDefinition = {
   id: 'subgraph.extract',
+  prepareForSharedReplay(doc, params, context, actor) {
+    const tx = createTransactionBuilder(doc, actor)
+    const diagnostics = subgraphExtract.run(doc, params, tx, context)
+    if (diagnostics.some((item) => item.severity === 'error')) return { ok: false, diagnostics }
+    const graph = Object.values(tx.current.graphs).find((graph) => doc.graphs[graph.id] === undefined)!
+    const boundaryDisplayNames = Object.fromEntries(['inputs', 'outputs'].flatMap((side) =>
+      boundaryItems(graph.boundary, side as 'inputs' | 'outputs').flatMap((item) =>
+        item.displayName === undefined ? [] : [[item.id, item.displayName]])))
+    return { ok: true, params: { ...(params as JsonObject), boundaryDisplayNames } }
+  },
   run(doc, params, tx, context) {
     if (!isObj(params) || typeof params.graphId !== 'string' || !Array.isArray(params.instancePath) ||
         !params.instancePath.every((id) => typeof id === 'string') || !isObj(params.selection) ||
         typeof params.selectionFingerprint !== 'string') {
       return [err('params.invalid', 'subgraph.extract: params must include graphId, instancePath, selection, and selectionFingerprint')]
     }
+    if (params.repeat !== undefined && typeof params.repeat !== 'boolean')
+      return [err('params.invalid', 'subgraph.extract: repeat must be a boolean')]
+    if (params.repeatFrameOrigin !== undefined && (!isObj(params.repeatFrameOrigin) ||
+        typeof params.repeatFrameOrigin.x !== 'number' || !Number.isFinite(params.repeatFrameOrigin.x) ||
+        typeof params.repeatFrameOrigin.y !== 'number' || !Number.isFinite(params.repeatFrameOrigin.y)))
+      return [err('params.invalid', 'subgraph.extract: repeatFrameOrigin must be a finite {x,y}')]
+    if (params.repeatListInputs !== undefined && (!Array.isArray(params.repeatListInputs) ||
+        params.repeatListInputs.some((value) => portRefFromJson(value) === undefined)))
+      return [err('params.invalid', 'subgraph.extract: repeatListInputs must contain input port references')]
     const graphId = params.graphId
     const instancePath = params.instancePath as string[]
     if (!contextResolves(doc, graphId, instancePath)) {
@@ -566,6 +592,9 @@ const subgraphExtract: CommandDefinition = {
         instancePath,
         selection.nodeIds[0],
       )]
+    }
+    if (params.groupMembership !== undefined && validateGraphViewShape({ nodes: {}, groupMembership: params.groupMembership }).length > 0) {
+      return [err('params.invalid', 'subgraph.extract: groupMembership must be a valid membership snapshot')]
     }
     if (hasSelectedModePanelBinding(doc, graphId, selection)) {
       return [lifecycleError(
@@ -676,8 +705,16 @@ const subgraphExtract: CommandDefinition = {
     const inputIdByBoundary = new Map(enclosingInputs.map((cut, index) => [cut.itemId, enclosingInputNames[index]!.id]))
     const outputIdBySource = new Map(audit.outputs.map((cut, index) => [endpointKey(cut.source), outputNames[index]!.id]))
 
+    const nameOf = (id: string, binding: Parameters<typeof newBoundaryDisplayName>[2], side: 'inputs' | 'outputs'): { displayName?: string } => {
+      const label = context.kind === 'initial'
+        ? newBoundaryDisplayName(doc, graphId, binding, side, context)
+        : isObj(params.boundaryDisplayNames) && typeof params.boundaryDisplayNames[id] === 'string'
+          ? params.boundaryDisplayNames[id] as string : undefined
+      return label === undefined || label === id ? {} : { displayName: label }
+    }
     const innerBoundaryInputs: BoundaryItem[] = audit.inputs.map((cut, index) => ({
       id: inputNames[index]!.id,
+      ...nameOf(inputNames[index]!.id, { kind: 'port', ...cut.targets[0]! }, 'inputs'),
       binds: { kind: 'port', ...remapPort(cut.targets[0]!, nodeIds) },
       ...(cut.targets.length > 1 ? {
         alsoBinds: cut.targets.slice(1).map((target) => ({ kind: 'port' as const, ...remapPort(target, nodeIds) })),
@@ -693,6 +730,9 @@ const subgraphExtract: CommandDefinition = {
     for (const [index, cut] of audit.outputs.entries()) {
       innerBoundaryOutputs.push({
         id: outputNames[index]!.id,
+        ...nameOf(outputNames[index]!.id, isWidgetTapRef(cut.source)
+          ? { kind: 'widgetTap', node: cut.source.node, tap: cut.source.tap }
+          : { kind: wholeOutput(cut) ? 'construct' : 'port', ...cut.source }, 'outputs'),
         binds: isWidgetTapRef(cut.source)
           ? { kind: 'widgetTap', node: asNodeId(nodeIds.get(cut.source.node)!), tap: cut.source.tap }
           : { kind: wholeOutput(cut) ? 'construct' : 'port', ...remapPort(cut.source, nodeIds) },
@@ -808,7 +848,22 @@ const subgraphExtract: CommandDefinition = {
 
     const parentNodes: Record<string, NodeData> = { ...parent.nodes }
     for (const id of selection.nodeIds) delete parentNodes[id]
-    parentNodes[occurrenceId] = { id: asNodeId(occurrenceId), type: `#${freshGraphId}`, values: {} }
+    const repeatListInputs = (params.repeatListInputs ?? []) as unknown as readonly PortRef[]
+    const elementPorts = audit.inputs.flatMap((cut, index) =>
+      cut.targets.some((target) => repeatListInputs.some((input) => portRefKey(input) === portRefKey(target)))
+        ? [inputNames[index]!.id] : [])
+    for (const cut of enclosingInputs) {
+      if (cut.movedBindings.some((binding) => binding.kind === 'port' &&
+          repeatListInputs.some((input) => input.node === binding.node && input.port === binding.port)))
+        elementPorts.push(inputIdByBoundary.get(cut.itemId)!)
+    }
+    parentNodes[occurrenceId] = {
+      id: asNodeId(occurrenceId), type: `#${freshGraphId}`,
+      values: params.repeat === true ? { $times: 2 } : {},
+      ...(params.repeat === true ? { region: { kind: 'repeat' as const,
+        ...(elementPorts.length > 0 ? { elementPorts } : { countPort: '$times' }),
+      } } : {}),
+    }
     const parentReroutes = { ...parent.reroutes }
     for (const id of selection.rerouteIds) delete parentReroutes[id]
     const innerCursor = innerAllocator.cursor()
@@ -824,11 +879,11 @@ const subgraphExtract: CommandDefinition = {
       ...(innerCursor.actorCursors !== undefined ? { actorCursors: innerCursor.actorCursors } : {}),
     }
     const parentViewState = doc.view.graphs[graphId] ?? { nodes: {} }
-    const parentMembership = parentViewState.groupMembership ?? initialGroupMembership([
+    const parentMembership = parentViewState.groupMembership ?? (params.groupMembership as GraphViewState['groupMembership']) ?? initialGroupMembership([
       ...Object.values(parentViewState.groups ?? {}).map((group) => ({ kind: 'groups' as const, id: group.id, ...group.bounds })),
       ...resolvedGeometry.filter((item) => item.kind !== 'group').map((item) => ({ ...item, kind: item.kind === 'node' ? 'nodes' as const : 'reroutes' as const })),
     ])
-    const emptiedGroups = emptiedParentGroups(parentViewState, selection, resolvedGeometry)
+    const emptiedGroups = emptiedParentGroups({ ...parentViewState, groupMembership: parentMembership }, selection, resolvedGeometry)
     const parentViewNodes = { ...parentViewState.nodes }
     for (const id of selection.nodeIds) delete parentViewNodes[id]
 
@@ -882,7 +937,13 @@ const subgraphExtract: CommandDefinition = {
       ...(innerCollapsedNets.length > 0 ? { collapsedNets: innerCollapsedNets } : {}),
       ...(innerGuideNets.length > 0 ? { guideNets: innerGuideNets } : {}),
     }
-    const occurrenceView = { position: { ...geometryPlan.center } }
+    const frameOrigin = params.repeat === true ? params.repeatFrameOrigin as { x: number; y: number } | undefined : undefined
+    const occurrenceView = { position: {
+      x: geometryPlan.center.x - (frameOrigin?.x ?? 0),
+      y: geometryPlan.center.y - (frameOrigin?.y ?? 0),
+    },
+      ...(params.repeat === true ? { frame: { open: true, ...(frameOrigin === undefined ? {} : { origin: frameOrigin }) } } : {}),
+    }
     parentViewNodes[occurrenceId] = occurrenceView
 
     // Tag placements for nets that moved wholly into the extracted definition
@@ -944,7 +1005,7 @@ const subgraphExtract: CommandDefinition = {
         tx.set(['view', 'graphs', graphId, 'guideNets'], parentGuideNets as unknown as Json)
       }
     }
-    if (parentViewState.groupMembership !== undefined) tx.set(['view', 'graphs', graphId, 'groupMembership'], remapGroupMembership(parentMembership, {
+    if (parentViewState.groupMembership !== undefined || params.groupMembership !== undefined) tx.set(['view', 'graphs', graphId, 'groupMembership'], remapGroupMembership(parentMembership, {
       nodes: new Map(Object.keys(parentViewNodes).map((id) => [id, id])),
       reroutes: new Map(Object.keys(parentViewReroutes).map((id) => [id, id])),
       groups: new Map(Object.keys(parentGroups).map((id) => [id, id])),
@@ -1496,8 +1557,13 @@ const subgraphFlatten: CommandDefinition = {
     }
     const placementMatchesOccurrence = occurrenceCenter !== undefined &&
       occurrenceCenter.x === params.placementCenter.x && occurrenceCenter.y === params.placementCenter.y
-    const geometryPlan = geometryCoverage?.complete === true && placementMatchesOccurrence
-      ? planFlattenedGeometry(bodyItems!, occurrenceCenter)
+    const bodyOrigin = params.resolvedGeometry.bodyOrigin
+    const validBodyOrigin = bodyOrigin === undefined ||
+      doc.view.graphs[graphId]?.nodes[nodeId]?.frame?.open === true &&
+      isObj(bodyOrigin) && typeof bodyOrigin.x === 'number' && Number.isFinite(bodyOrigin.x) &&
+      typeof bodyOrigin.y === 'number' && Number.isFinite(bodyOrigin.y)
+    const geometryPlan = geometryCoverage?.complete === true && placementMatchesOccurrence && validBodyOrigin
+      ? planFlattenedGeometry(bodyItems!, occurrenceCenter, bodyOrigin as { x: number; y: number } | undefined)
       : undefined
     if (geometryPlan === undefined) {
       return [lifecycleError('subgraph.lifecycle.boundaryUnresolved', 'subgraph.flatten: resolved geometry must be finite, complete, unique, and body-exact', graphId, instancePath, nodeId)]

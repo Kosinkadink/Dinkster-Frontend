@@ -50,8 +50,8 @@ describe('AppView document-owned previews', () => {
     const dispose = render(() => <AppView app={app} />, root)
     try {
       const button = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent === label)
-      await vi.waitFor(() => expect(button('Open image viewer')).toBeDefined())
-      button('Open image viewer')!.click()
+      await vi.waitFor(() => expect(button('Open image')).toBeDefined())
+      button('Open image')!.click()
       await vi.waitFor(() => expect(button('Show in folder')).toBeDefined())
       button('Show in folder')!.click()
       await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://owner.test:3639/', {

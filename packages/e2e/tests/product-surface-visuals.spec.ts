@@ -359,6 +359,8 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     await route.fulfill({ json: { templates: [] } })
   } else if (path.endsWith('/api/sessions')) {
     await route.fulfill({ json: { sessions: [] } })
+  } else if (path.endsWith('/api/library')) {
+    await route.fulfill({ json: { records: [] } })
   } else if (path.endsWith('/api/history') || path.endsWith('/api/history/runs')) {
     await route.fulfill({ json: { records: [] } })
   } else if (path.endsWith('/api/projects/default')) {
@@ -1086,10 +1088,9 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await page.getByTestId('queue-button').hover()
   await expect(tooltip).toHaveText('The engine is still starting')
   await page.mouse.click(title.x, title.y, { button: 'right' })
+  await expect(page.getByRole('menuitem', { name: /^Rename/ })).toBeVisible()
   const upTo = page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' })
-  await expect(upTo).toHaveAttribute('aria-disabled', 'true')
-  await upTo.hover()
-  await expect(tooltip).toHaveText('The engine is still starting')
+  await expect(upTo).toHaveCount(0)
   await page.keyboard.press('Escape')
   // Search lists the copy's types, and placing one adds it with the copy's defaults.
   await page.getByTestId('topbar-search').click()
@@ -1845,6 +1846,16 @@ test('Backend destinations stay reachable when the connection notice and actions
       const box = (await action.boundingBox())!
       expect(box.x).toBeGreaterThanOrEqual(bounds.x)
       expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width)
+      await expect(action.locator('svg')).toBeVisible()
+      if (name === 'Settings') expect(await action.locator('svg').innerHTML()).toBe(await page.getByTestId('settings-button').locator('svg').innerHTML())
+      const spacing = await action.evaluate((button) => ({
+        iconGap: parseFloat(getComputedStyle(button).gap),
+        actionGap: parseFloat(getComputedStyle(button.closest('.backend-row-destinations')!).gap),
+        color: getComputedStyle(button).color,
+        iconColor: getComputedStyle(button.querySelector('svg')!).color,
+      }))
+      expect(spacing.actionGap).toBeGreaterThan(spacing.iconGap)
+      expect(spacing.iconColor).toBe(spacing.color)
       await action.click()
       await expect(fixture).toHaveAttribute('data-opened', name)
     }

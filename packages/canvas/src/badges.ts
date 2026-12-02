@@ -8,7 +8,7 @@
  */
 
 import { t, type NodeProgress, type NodeRunState } from '@dinkster/core'
-import type { Scene, SceneNode } from './scene.js'
+import { frameOccludedAt, type Scene, type SceneNode } from './scene.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasPaintTokens, defaultTokens, type DesignTokens } from './tokens.js'
 import type { CanvasIconName } from './toolbox.js'
 
@@ -25,6 +25,8 @@ export interface NodeBadge {
   readonly placement?: 'above' | 'below' | 'title'
   /** False for presentation-only tabs that must not intercept node gestures. */
   readonly interactive?: false
+  /** A pressed title control marks its icon without changing its chrome. */
+  readonly pressed?: boolean
   /** The tab's color: its line, icon and words, and a tint of it as its fill. */
   readonly color: string
   /** Vector icon before the words. */
@@ -346,6 +348,7 @@ export function hitTestBadge(scene: Scene, badges: BadgeMap, wx: number, wy: num
 ): BadgeHit | undefined {
   for (let i = scene.nodes.length - 1; i >= 0; i--) {
     const node = scene.nodes[i]!
+    if (frameOccludedAt(scene, node, wx, wy)) continue
     const list = badges[node.id]
     if (list) {
       const entries = layout(node, list)
