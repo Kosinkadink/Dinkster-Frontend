@@ -244,7 +244,10 @@ export function StatusBar(props: {
           <span class="status-background-count" aria-hidden="true">{allTasks().length}</span>
         </ProductButton></Show>
         <Show when={props.setupStatus?.() === undefined && !['no-engine', 'starting', 'failed'].includes(connection()) && props.backend().connection.status.get() === 'connected' && props.backend().schemaState.get().status !== 'ready'}>
-          <span class="status-catalog">{props.backend().schemaState.get().status === 'error' ? message('shell.status.nodeTypesUnavailable') : message('shell.status.loadingSchemas')}</span>
+          <Show when={props.backend().schemaState.get().status === 'error'} fallback={<span class="status-catalog">{message('shell.status.loadingSchemas')}</span>}>
+            <ProductButton variant="ghost" size="compact" class="status-item status-catalog" data-testid="status-catalog"
+              onClick={() => props.openPanel('backends')}>{message('shell.status.nodesNotLoaded')}</ProductButton>
+          </Show>
         </Show>
         <span class="status-extensions" data-testid="status-trailing">{props.extensions}</span>
         <span class="status-context">
