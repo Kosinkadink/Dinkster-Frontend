@@ -279,11 +279,16 @@ describe('Assets dock body', () => {
       expect(first.searchParams.get('sort')).toBe('newest')
       expect(first.searchParams.get('limit')).toBe('60')
       expect(root.querySelector('[data-testid="asset-source-select"]')?.textContent).toBe('All mounts')
+      const boundary = root.querySelectorAll<HTMLElement>('[data-entry]')[59]!
+      boundary.focus()
       const viewport = root.querySelector<HTMLElement>('[data-testid="collection-items"]')!
       Object.defineProperties(viewport, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 } })
       viewport.scrollTop = 800; viewport.dispatchEvent(new Event('scroll'))
       await vi.waitFor(() => expect(root.textContent).toContain('last.bin'))
       expect(root.querySelectorAll('[data-entry]')).toHaveLength(61)
+      expect(document.activeElement).toBe(boundary)
+      boundary.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('last.bin'))
       expect(root.querySelector('.collection-footer')).toBeNull()
       root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
       expect(document.querySelector('[data-option-id="mount:input"]')?.textContent).toBe('input 2')

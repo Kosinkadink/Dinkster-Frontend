@@ -276,6 +276,9 @@ export function CollectionPanel(props: {
   const [packsExpanded, setPacksExpanded] = createSolidSignal<boolean>()
   const firstPartyPacks = () => props.groupPacks ? visibleItems().filter((entry) => isDinksterPack(entry.id)) : []
   const otherItems = () => props.groupPacks ? visibleItems().filter((entry) => !isDinksterPack(entry.id)) : visibleItems()
+  const entryKeys = createMemo(() => otherItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id])))
+  const entryPageSize = () => props.pagination === 'scroll' ? props.pageSize ?? PAGE_SIZE : Math.max(entryKeys().length, 1)
+  const entryPages = createMemo(() => Array.from({ length: Math.ceil(entryKeys().length / entryPageSize()) }, (_, index) => index))
   const packsOpen = () => query().trim() !== '' || (packsExpanded() ?? otherItems().length === 0)
 
   // A non-pickable parent with visible pickable/informational children is a
@@ -992,7 +995,8 @@ export function CollectionPanel(props: {
                 <Show when={packsOpen()}><For each={firstPartyPacks()}>{(entry) => <Entry entry={entry} child />}</For></Show>
               </DinksterPackGroup>
             </Show>
-            <For each={otherItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id]))}>
+            <For each={entryPages()}>{(page) => <div class="collection-item-page" role="presentation">
+            <For each={entryKeys().slice(page * entryPageSize(), (page + 1) * entryPageSize())}>
               {(key) => {
                 const [, , id] = JSON.parse(key) as [string, string | null, string]
                 const [entry, setEntry] = createSolidSignal(untrack(() => entriesByKey().get(key)!))
@@ -1015,6 +1019,7 @@ export function CollectionPanel(props: {
                 </Show>
               }}
             </For>
+            </div>}</For>
           </div>
         </Show>
         <Show when={(props.detailPlacement !== 'inline' || mode() === 'grid') && (!loading() && !firstLoadFailed() || visibleItems().length > 0)}>

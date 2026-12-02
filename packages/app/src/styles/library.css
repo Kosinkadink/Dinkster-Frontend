@@ -338,10 +338,11 @@
 .assets-panel .collection-panel .collection-search-field { flex-basis: 0; }
 .assets-panel .collection-items { background: var(--dinkster-surface-inset); border-radius: var(--dinkster-radius-card); padding: 0 var(--dinkster-space-8); }
 .assets-panel .collection-items.list { display: block; gap: 0; }
-.assets-panel .collection-items.list > .collection-entry { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--dinkster-space-8); min-height: 38px; box-sizing: border-box; padding: var(--dinkster-space-4) 0; border-bottom: 1px solid var(--dinkster-border-subtle); border-radius: 0; }
-.assets-panel .collection-items.list > .collection-entry:last-child { border-bottom: 0; }
-.assets-panel .collection-items.list > .collection-entry::before { content: none; }
-.assets-panel .collection-items.list > .collection-entry-open { padding: var(--dinkster-space-8) 0; }
+.assets-panel .collection-items.list > .collection-item-page { display: block; contain: layout paint style; }
+.assets-panel .collection-items.list .collection-entry { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--dinkster-space-8); min-height: 38px; box-sizing: border-box; padding: var(--dinkster-space-4) 0; border-bottom: 1px solid var(--dinkster-border-subtle); border-radius: 0; }
+.assets-panel .collection-items.list > .collection-item-page:last-child > .collection-entry:last-child { border-bottom: 0; }
+.assets-panel .collection-items.list .collection-entry::before { content: none; }
+.assets-panel .collection-items.list .collection-entry-open { padding: var(--dinkster-space-8) 0; }
 .assets-panel .collection-title { font-weight: var(--dinkster-weight-regular); }
 .assets-panel .collection-items.list .collection-text { gap: 0; }
 .asset-entry-heading, .asset-entry-metadata { display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-8); }
@@ -558,6 +559,8 @@
   display: flex;
   flex-direction: column;
 }
+
+.collection-item-page { display: contents; }
 
 .collection-items.grid {
   display: grid;
