@@ -346,6 +346,11 @@
 .asset-editor .collection-toolbar .search-input { width: auto; flex: 1 1 160px; min-width: 100px; }
 .asset-editor .collection-panel[data-search-priority='primary'] .collection-toolbar { flex-wrap: nowrap; align-items: center; }
 .asset-editor .collection-panel[data-search-priority='primary'] .collection-search-field { flex-basis: 0; }
+.asset-editor .asset-browser-navigation { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--dinkster-space-8); }
+.asset-editor .asset-source-select.product-select { flex: 1; min-width: 0; box-sizing: border-box; height: var(--dinkster-input-primary-height); }
+.asset-editor .asset-browser-navigation .asset-view-controls { display: contents; margin: 0; }
+.asset-editor .asset-browser-navigation .asset-view-switch { grid-column: 2; grid-row: 1; }
+.asset-editor .asset-browser-navigation .asset-path { min-width: 0; }
 .asset-editor .asset-view-switch .dinkster-segmented { box-sizing: border-box; height: var(--dinkster-input-primary-height); flex-wrap: nowrap; }
 .asset-editor .asset-view-switch .dinkster-segment { min-height: 0; }
 .asset-editor .collection-toolbar .search-input-shell,

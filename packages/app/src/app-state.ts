@@ -8626,7 +8626,7 @@ export class AppState {
       const schema = resolve(node.type)
       if (!schema) continue
       for (const item of inputsOf(schema)) {
-        if (item.widget?.widgetType !== 'ASSET' || item.widget.selection === true) continue
+        if (item.widget?.widgetType !== 'ASSET' || item.widget.selection === true || item.widget.place === true) continue
         if (!includeModels && item.widget.kind?.startsWith('model/')) continue
         const value = node.values[item.id]
         if (typeof value === 'string') refs.push({ graphId, nodeId: node.id, inputId: item.id, name: value })

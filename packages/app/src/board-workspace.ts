@@ -40,7 +40,7 @@ export interface BoardEntry {
 
 /** Compatibility follows the exposed face, not node names or hidden inputs. */
 export function cardInputAcceptsMedia(row: ParamRow, asset: BoardAsset): boolean {
-  if (row.kind !== 'live' || !parameterValueEditable(row) || row.derived || row.spec === undefined || !isAssetWidgetInput(row.item.spec) || row.spec.selection === true) return false
+  if (row.kind !== 'live' || !parameterValueEditable(row) || row.derived || row.spec === undefined || !isAssetWidgetInput(row.item.spec) || row.spec.selection === true || row.spec.place === true) return false
   const accept = row.spec.options['accept']
   return isCompatible({ ...asset, id: asset.digest, source: { id: 'board', label: 'Board' } },
     Array.isArray(accept) ? accept.filter((value): value is string => typeof value === 'string') : [], row.spec.kind)
