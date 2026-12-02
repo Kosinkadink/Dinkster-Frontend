@@ -15,12 +15,12 @@
  *   multi-occurrence disagreement says 'varies' rather than presenting one
  *   arbitrary iteration, and an unknown instance path abstains ('-') rather
  *   than guessing attribution;
- * - subgraph instance nodes get no panel: their runtime values belong to
- *   the inner nodes, which this lens shows after drilling in.
+ * - subgraph instance nodes get a panel only when the run records their
+ *   own region outputs; inner-node values stay inside the subgraph.
  */
 
 import { companionText, typeIdDisplayLabel, type DataPanelMap, type DataPanelRow, type PinLayout, type SceneNode } from '@dinkster/canvas'
-import type { NodeActivity, NodeProgress, TypeDisplayNames } from '@dinkster/core'
+import { t, type NodeActivity, type NodeProgress, type TypeDisplayNames } from '@dinkster/core'
 
 /** Registered canvas lens ids. 'standard' is the default editing view. */
 export type CanvasLens = 'standard' | 'types' | 'data' | 'exposure'
@@ -79,7 +79,7 @@ const projectRecordedOutputs = (
   let stringOutputCount = 0
   const outputIds: string[] = []
   for (const [, progress] of entries) {
-    for (const outputId of Object.keys(progress.outputs ?? {})) {
+    for (const outputId of [...Object.keys(progress.outputs ?? {}), ...(progress.unmadeOutputs ?? [])]) {
       if (selectedOutputIds !== undefined && !selectedOutputIds.includes(outputId)) continue
       if (!outputIds.includes(outputId)) outputIds.push(outputId)
     }
@@ -87,6 +87,13 @@ const projectRecordedOutputs = (
   for (const outputId of outputIds) {
     // A row names its output as the node's pin does; the stored id is the fallback for an output with no pin.
     const label = pins.find((pin) => pin.direction === 'out' && pin.widgetTap !== true && pin.portId === outputId)?.label ?? outputId
+    const unmade = entries.filter(([, progress]) => progress.unmadeOutputs?.includes(outputId))
+    if (unmade.length > 0) {
+      rows.push(unmade.length === entries.length
+        ? { label, port: outputId, text: t('canvas.output.notNeeded'), tone: 'unmade' }
+        : { label, port: outputId, text: 'varies', tone: 'muted' })
+      continue
+    }
     const recorded = entries.filter(([, progress]) => progress.outputs?.[outputId] !== undefined)
     const summaries = recorded.map(([, progress]) => progress.outputs![outputId]!)
     const values = summaries.map((summary) => summary.value)
@@ -151,7 +158,6 @@ const activityText = (activity: NodeActivity): string =>
     : `cache miss (${activity.reason.replaceAll('-', ' ')})`
 
 export function dataPanelForNode(node: SceneNode, context: DataLensContext): readonly DataPanelRow[] | null {
-  if (node.isSubgraph) return null
   return deriveDataPanels({ nodes: [node], ...context })[node.id] ?? null
 }
 
@@ -172,7 +178,7 @@ export function deriveDataPanels(args: {
 }): DataPanelMap {
   const panels: Record<string, readonly DataPanelRow[]> = {}
   for (const n of args.nodes) {
-    if (n.isSubgraph) continue
+    if (n.isSubgraph && !entriesForNode(n.id, args)?.some(([, progress]) => progress.unmadeOutputs !== undefined)) continue
     if (args.runtimeIdsOf === undefined) {
       // Unknown instance path: attribution is unknowable, never guessed.
       panels[n.id] = [{ label: '', text: '-', tone: 'muted' }]

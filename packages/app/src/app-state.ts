@@ -536,6 +536,8 @@ const decodeWorkspaceNodeProgress = (value: unknown): NodeProgress | undefined =
   const skipReason = value['skipReason']
   if (skipOrigin !== undefined && !workspaceString(skipOrigin)) return undefined
   if (skipReason !== undefined && typeof skipReason !== 'string') return undefined
+  const unmadeOutputs = value['unmadeOutputs'] === undefined ? undefined : workspaceStrings(value['unmadeOutputs'])
+  if (value['unmadeOutputs'] !== undefined && unmadeOutputs === undefined) return undefined
   const rawOutputs = value['outputs']
   let outputs: Readonly<Record<string, NodeOutputSummary>> | undefined
   if (rawOutputs !== undefined) {
@@ -560,6 +562,7 @@ const decodeWorkspaceNodeProgress = (value: unknown): NodeProgress | undefined =
     ...(skipOrigin === undefined ? {} : { skipOrigin }),
     ...(skipReason === undefined ? {} : { skipReason }),
     ...(outputs === undefined ? {} : { outputs }),
+    ...(unmadeOutputs === undefined ? {} : { unmadeOutputs }),
   }
 }
 
@@ -9869,6 +9872,9 @@ export class AppState {
     for (const [nodeId, outputIds] of queries) {
       const progress = jobNodes[nodeId]
       if (progress?.state !== 'done' && progress?.state !== 'cached') continue
+      if (progress.unmadeOutputs?.length) nodes[nodeId] = {
+        state: progress.state, unmadeOutputs: progress.unmadeOutputs,
+      }
       for (const outputId of outputIds) {
         if (!stillCurrent() || !this.store.canRestoreCompleted(result.ref)) return null
         const peek = await backend.connection.values().peek({ jobId: result.ref.prompt, nodeId, outputId })

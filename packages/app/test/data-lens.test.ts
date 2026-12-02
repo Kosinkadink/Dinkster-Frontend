@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import type { NodeProgress } from '@dinkster/core'
 import { deriveDataPanels, recordedTextOutputForNode } from '../src/data-lens.js'
+import '../src/locale.js'
 
 const node = (id: string) => ({ id, isSubgraph: false })
 const done = (outputs?: NodeProgress['outputs']): NodeProgress => ({
@@ -31,6 +32,23 @@ describe('deriveDataPanels: attribution honesty', () => {
 })
 
 describe('deriveDataPanels: output rows', () => {
+  it.each([false, true])('distinguishes unmade outputs from missing observations and mixed occurrences (subgraph: %s)', (isSubgraph) => {
+    const args = {
+      nodes: [{ id: 'a', isSubgraph, layout: { pins: [{ portId: 'images', direction: 'out' as const, label: 'video frames' }] } }],
+      execNodes: { a: { state: 'done', outputs: { fps: { typeId: 'FLOAT', value: 24 } }, unmadeOutputs: ['images'] } satisfies NodeProgress },
+      runtimeIdsOf: () => ['a'],
+      frozen: true,
+    }
+    expect(deriveDataPanels(args)['a']).toEqual([
+      { label: 'fps', port: 'fps', text: '24', tone: 'value' },
+      { label: 'video frames', port: 'images', text: 'not needed', tone: 'unmade' },
+    ])
+    const mixed = { ...args, runtimeIdsOf: () => ['a', 'b'], execNodes: {
+      ...args.execNodes, b: done({ images: { typeId: 'IMAGE' }, fps: { typeId: 'FLOAT', value: 24 } }),
+    } }
+    expect(deriveDataPanels(mixed)['a']).toContainEqual({ label: 'video frames', port: 'images', text: 'varies', tone: 'muted' })
+  })
+
   it('inline scalars display as value rows named as their pins; frozen tabs are exact', () => {
     const pin = { portId: 'other_text', direction: 'out' as const, label: 'other text' }
     const panels = deriveDataPanels({
