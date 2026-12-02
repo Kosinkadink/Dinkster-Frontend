@@ -88,15 +88,6 @@ const NOUNS: Record<Kind, string> = {
   tabs: 'tabs',
 }
 
-const ENTER: Record<Kind, string> = {
-  nodes: 'place this node',
-  blueprints: 'place this blueprint',
-  commands: 'run',
-  settings: 'change',
-  workflows: 'open',
-  tabs: 'open',
-}
-
 const type = (name: string): TypeExpr => typeExprFromTypeId(name)
 export const node = (
   title: string,
@@ -352,12 +343,6 @@ function CtrlKExample(props: {
       />
     )
   }
-  const enterLabel = () => {
-    const key = currentKey()
-    if (key?.startsWith('more:')) return 'show all'
-    const item = currentItem()
-    return item === undefined ? 'open' : item.notInstalled ? 'install' : ENTER[item.kind]
-  }
   return (
     <div class="dinkster-search-stage">
       <div class="dinkster-window-toolbar-search">
@@ -380,12 +365,6 @@ function CtrlKExample(props: {
         onActivate={activate}
         onClose={() => setQuery('')}
         empty={{ title: 'No matches', detail: `Nothing is called "${query()}".` }}
-        hints={[
-          { keys: ['Up', 'Down'], label: 'move' },
-          { keys: ['Enter'], label: enterLabel() },
-          { keys: ['Tab'], label: 'next kind' },
-          { keys: ['Esc'], label: 'close' },
-        ]}
         preview={preview()}
         previewPlace="floating"
         testId={props.testId}

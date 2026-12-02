@@ -38,6 +38,7 @@
  */
 
 import { diag, type Diagnostic, type DiagnosticAnchor } from '../diagnostics.js'
+import { messageName, messageParts, messagePlainText } from '../message-names.js'
 import type { Json } from '../format/document.js'
 import type { PortRef } from '../ids.js'
 import { canonicalTypeIdOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, type NodeSchema, type TypeExpr } from '../schema/model.js'
@@ -307,6 +308,8 @@ const OUTPUT_MODES: ReadonlySet<string> = new Set(['gather', 'compact', 'state',
 
 export interface DinksterGraphValidationNode {
   readonly anchor: DiagnosticAnchor
+  /** The node's title as the workflow shows it. */
+  readonly title?: string
   readonly inputTypes: Readonly<Record<string, TypeExpr>>
   readonly inputPorts: Readonly<Record<string, PortRef>>
   readonly outputTypes: Readonly<Record<string, TypeExpr>>
@@ -817,8 +820,11 @@ function detectCycle(
       if (s === 'visiting') {
         const from = stack.findIndex((f) => f.id === producer)
         const members = stack.slice(from).map((f) => joinPath(prefix, f.id))
+        const titles = members.map((member) => context?.get(member)?.title ?? member)
+        const parts = messageParts('link cycle: ', ...[...titles, titles[0]!].flatMap((title, index) => [...(index === 0 ? [] : [' -> ']), messageName('node', title)]))
+        const anchored = anchorData(context, joinPath(prefix, producer))
         out.push(
-          diag('error', 'compile', 'dinksterGraph.cycle', `link cycle: ${members.join(' -> ')} -> ${joinPath(prefix, producer)}`, anchorData(context, joinPath(prefix, producer))),
+          diag('error', 'compile', 'dinksterGraph.cycle', messagePlainText(parts), { ...anchored, messageParts: parts, data: { ...anchored.data, cycle: titles } }),
         )
         continue
       }

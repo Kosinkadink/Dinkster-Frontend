@@ -134,6 +134,8 @@ export const insertBlueprintIntoTab = async (p: {
   readonly loadBody: () => Promise<WorkflowDocument | undefined>
   /** Graph the gesture happened in, captured BEFORE the fetch. */
   readonly graphId: string
+  /** Visible graph owning navigation when the destination is an inline body. */
+  readonly navigationGraphId?: string
   /** Insertion position in that graph's world coordinates (pre-rounded). */
   readonly position: { readonly x: number; readonly y: number }
   /** Whether the EXACT invoking Tab object is still open. */
@@ -172,7 +174,7 @@ export const insertBlueprintIntoTab = async (p: {
   const body = await p.loadBody()
   // Ownership BEFORE payload checks (the AP6 discipline).
   if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId) return 'stale-graph'
+  if (!p.graphStillOwned() || p.currentGraphId() !== (p.navigationGraphId ?? p.graphId)) return 'stale-graph'
   if (!p.ownerStillCurrent()) return 'stale-owner'
   if (!body) return 'no-body'
   const doc = p.doc()

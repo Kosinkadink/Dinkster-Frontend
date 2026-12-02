@@ -1,4 +1,4 @@
-import { activeLocale, registerCatalog, setLocale, t, type MessageCatalog, type MessageParams } from '@dinkster/core'
+import { activeLocale, registerCatalog, setLocale, t, tNames, type MessageCatalog, type MessageParts, type MessageParams, type NameParams } from '@dinkster/core'
 import english from './locales/en.json'
 import chinese from './locales/zh.json'
 import { SettingsRegistry } from './settings.js'
@@ -17,6 +17,15 @@ export function useAppMessage(): (key: string, params?: MessageParams) => string
   return (key, params) => {
     locale()
     return t(key, params)
+  }
+}
+
+/** Like `useAppMessage`, for sentences that name nodes, inputs and outputs. */
+export function useAppNames(): (key: string, params?: NameParams) => MessageParts {
+  const locale = useSignal(activeLocale)
+  return (key, params) => {
+    locale()
+    return tNames(key, params)
   }
 }
 
