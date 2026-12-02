@@ -20,6 +20,10 @@ import { ComboOptionsEditor } from './ComboOptionsEditor.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 import { fetchSavePlaces, placeLabel } from '../storage-places.js'
+import X from 'lucide-solid/icons/x'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Pencil from 'lucide-solid/icons/pencil'
 
 /**
  * What a declared lookup has for the open row, owned by the host. The list
@@ -267,24 +271,24 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const actions = createMemo<CanvasListAction[]>(() => {
     const list: CanvasListAction[] = []
     if (query().trim() !== '' && entries().length === 0 && options().length > 0)
-      list.push({ id: 'clear', label: message('choiceList.clearFilter'), onClick: () => { setQuery(''); setHighlight(savedIndex() ?? 0) } })
+      list.push({ id: 'clear', label: message('choiceList.clearFilter'), icon: X, onClick: () => { setQuery(''); setHighlight(savedIndex() ?? 0) } })
     const state = lookupState()
     // After a failure, Try again stands where Refresh stood.
     const tryAgain = (state?.kind === 'stale' || state?.kind === 'unavailable') && !state.refreshing
     if (lookup !== undefined && state?.kind !== 'waiting' && state?.kind !== 'off' && !tryAgain &&
       (remote === undefined || spec.remote?.refreshButton === true && !refreshing()))
-      list.push({ id: 'refresh', label: message('choiceList.refresh'), disabled: refreshing(), onClick: () => lookup.refresh() })
-    if (editable) list.push({ id: 'edit', label: message('choiceList.edit'), onClick: () => { inRow.handOff?.(); setAuthoring(true) } })
+      list.push({ id: 'refresh', label: message('choiceList.refresh'), icon: RotateCw, disabled: refreshing(), onClick: () => lookup.refresh() })
+    if (editable) list.push({ id: 'edit', label: message('choiceList.edit'), icon: Pencil, onClick: () => { inRow.handOff?.(); setAuthoring(true) } })
     return list
   })
   const status = createMemo<CanvasListStatus | undefined>(() => {
     if (props.commitPending() && picked() !== undefined) return { tone: 'busy', text: message('choiceList.storing', { value: picked()! }) }
     if (mount) return mountFailed()
-      ? { tone: 'error', text: message('mountWidget.loadFailed'), action: { id: 'retry', label: message('common.tryAgain'), onClick: loadMounts } }
+      ? { tone: 'error', text: message('mountWidget.loadFailed'), action: { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, onClick: loadMounts } }
       : mountSettings() === undefined ? { tone: 'busy', text: message('mountWidget.loading') } : undefined
     const state = lookupState()
     if (state === undefined || lookup === undefined) return undefined
-    const tryAgain = { id: 'retry', label: message('common.tryAgain'), disabled: refreshing(), onClick: () => lookup.refresh() }
+    const tryAgain = { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, disabled: refreshing(), onClick: () => lookup.refresh() }
     switch (state.kind) {
       case 'waiting': return { tone: 'notice', text: message(state.check === true ? 'choiceList.checking' : 'choiceList.waiting', { input: state.input }) }
       case 'loading': return { tone: 'busy', text: message('choiceList.loading') }

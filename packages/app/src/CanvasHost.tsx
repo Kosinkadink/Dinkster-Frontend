@@ -216,7 +216,7 @@ import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap
 import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from './replacement-selection.js'
-import { cardinalityOf } from '@dinkster/core'
+import { cardinalityOf, fileRowLiteralType } from '@dinkster/core'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
@@ -258,6 +258,7 @@ import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainAct
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
 import { boundaryItems } from '@dinkster/core'
 import { fetchSavePlaces, placeLabel } from './storage-places.js'
+import Undo2 from 'lucide-solid/icons/undo-2'
 
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
 
@@ -5615,7 +5616,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           plan.rowLosses.length === 0 ? 'palette.replace.removed' : wireCount === 0 ? 'palette.replace.rowsRemoved' : 'palette.replace.mixedRemoved', {
           count: wireCount, rows: plan.rowLosses.length,
         }), {
-          tone: 'info', action: { label: message('command.edit.undo'), onSelect: () => {
+          tone: 'info', action: { label: message('command.edit.undo'), icon: Undo2, onSelect: () => {
             if (tab.execution === undefined && tab.store === store && store.revision === revision && activeTab() === tab && currentGraphId(tab) === graphId &&
               (viewInstancePath(tab) ?? []).join('/') === owner.pathKey && store.undo()) controller.setSelection([...nodeIds])
           } },
@@ -7232,7 +7233,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         spec: widgetKind === undefined ? undefined : spec,
         viewId: hit.row.viewId,
         ...(widgetKind === undefined ? { anchorSpec: spec } : {}),
-        declaredType: hit.row.type,
+        // A file row is drawn as its content but stores a file reference.
+        declaredType: fileRowLiteralType(hit.row),
         ...(hit.row.sourceFilename !== undefined ? { sourceFilename: hit.row.sourceFilename } : {}),
         // Captured at open time like declaredType: the merge arm gates on
         // the OWNER backend's advertised batch-merge providers.
@@ -7296,7 +7298,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (renderer.getDesignTokens().widgetEditing !== 'in-row') return false
       // The select view belongs to COMBO alone.
       const choice = row.viewId === 'core.select'
-      const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, row.type, registry()?.mergeableTypes)
+      const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, fileRowLiteralType(row), registry()?.mergeableTypes)
       if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice && !file) return false
       if (widgetRegistry().kind(row.spec.widgetType) === undefined) return false
       if (widgetRegistry().viewsFor(row.spec.widgetType).find((view) => view.id === row.viewId)?.editorUi !== undefined) return false

@@ -5,7 +5,7 @@ import { formatByteSize } from '@dinkster/core'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import {
   ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductPanel,
-  ProductPath, ProductPathInput, ProductProjectSection, ProductTextButton,
+  ProductPath, ProductPathInput, ProductProjectSection,
 } from '@dinkster/ui'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
@@ -108,7 +108,7 @@ export function InstallationMove(props: {
           aside={free() === null ? undefined : message('installations.move.free', { size: formatByteSize(free()!) })}>
           <ProductField label="" error={invalid() ?? ''}>{(attributes) => <ProductPathInput {...attributes} aria-label={message('installations.move.to')}
             ref={input} value={destination()} autofocus required readOnly={busy()} onInput={(event) => edit(event.currentTarget.value)} />}</ProductField>
-          <Show when={folderChooser.available()}><ProductTextButton icon={Folder} label={message('installations.move.chooseFolder')} disabled={busy()} onClick={() => { void choose() }} /></Show>
+          <Show when={folderChooser.available()}><ProductButton density="panel" icon={Folder} disabled={busy()} onClick={() => { void choose() }}>{message('installations.move.chooseFolder')}</ProductButton></Show>
         </ProductProjectSection></ProductPanel>
       </form>
     </ProductDialog><folderChooser.Dialog /></>

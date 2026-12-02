@@ -13,6 +13,7 @@ import {
   logicalModelEntrySelectable,
   logicalModelEntryVisible,
   logicalModelPickDetailOf,
+  modelVersionName,
 } from '../src/asset-browser/logical-model-collection-source.js'
 import { LogicalModelVariantFacts } from '../src/asset-browser/rail.js'
 import type { LogicalModel, LogicalModelVariant } from '../src/asset-browser/logical-model.js'
@@ -87,6 +88,14 @@ async function mount(models: readonly LogicalModel[], multi = false) {
 }
 
 describe('logical model CollectionPanel adapter', () => {
+  it('names versions by the subfolder that tells them apart, and by the whole path only when none does', () => {
+    const at = (digest: string, path: string) => variant({ variantId: digest, digest, localRef: { digest, name: 'dreamshaperXL_v21.safetensors', size: 2048, mediaType: 'application/x-safetensors', virtualPath: `mounts/checkpoints/${path}` } })
+    const split = model([at(A, 'sdxl/dreamshaperXL_v21.safetensors'), at(B, 'sd15/dreamshaperXL_v21.safetensors')])
+    expect(split.variants.map((version) => modelVersionName(split, version))).toEqual(['sdxl', 'sd15'])
+    const shared = model([at(A, 'sdxl/dreamshaperXL_v21.safetensors'), at(B, 'sdxl/dreamshaperXL_v21_copy.safetensors')])
+    expect(shared.variants.map((version) => modelVersionName(shared, version))).toEqual(['sdxl/dreamshaperXL_v21.safetensors', 'sdxl/dreamshaperXL_v21_copy.safetensors'])
+  })
+
 
   it('keeps same-id variants with different digests as distinct collection rows', () => {
     const entries = logicalModelEntries([model([

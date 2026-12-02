@@ -5,7 +5,7 @@ import Cpu from 'lucide-solid/icons/cpu'
 import X from 'lucide-solid/icons/x'
 import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
-import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { desktopBridge, type WslStatus } from './desktop-bridge.js'
@@ -13,6 +13,7 @@ import { windowBarPlatform } from './ShellChrome.js'
 import { createWslJob, WslJobProgress } from './wsl-job.js'
 import { useAppMessage } from './locale.js'
 import { createSetupController, setupJobActive, type SetupJob, type SetupQuery, type UnusableGraphicsCard } from './setup-job.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import './styles/setup.css'
 
 export type SetupStatus = 'not-set-up' | 'setting-up'
@@ -252,17 +253,17 @@ export function SetupForm(props: {
             <WslJobProgress control={preparation} />
             <Show when={hostError() || preparation.failedRead() && preparation.job()}>
               <ProductPanelMessage tone="error" message={message(hostError() ? 'wsl.statusReadFailed' : 'wsl.operationReadFailed')} action={
-                <ProductTextButton label={message('common.tryAgain')} disabled={hostChanging()} onClick={() => {
+                <ProductButton density="panel" icon={RotateCcw} disabled={hostChanging()} onClick={() => {
                   if (!hostError() && preparation.failedRead() && preparation.job()) preparation.retry()
                   else void checkWsl()
-                }} />
+                }}>{message('common.tryAgain')}</ProductButton>
               } />
             </Show>
           </Show>
           <Show when={hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive"
             description={isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && folderChooser.available()
-              ? <ProductTextButton icon={Folder} label={message('setup.chooseFolder')} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
+              ? <ProductButton density="panel" icon={Folder} onClick={() => { void chooseFolder() }}>{message('setup.chooseFolder')}</ProductButton> : undefined}>{(attributes) =>
             <Show when={isWsl() || busy() || !canChange()} fallback={
             <ProductPathInput {...attributes} aria-label={message('setup.folder')} value={typedRoot() ?? plan().root}
               readOnly={folderChooser.available()}

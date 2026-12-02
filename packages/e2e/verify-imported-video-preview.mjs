@@ -417,8 +417,8 @@ try {
               copy: copy.getBoundingClientRect().toJSON(),
               clear: clear.getBoundingClientRect().toJSON(),
               shared:
-                copy.classList.contains('dinkster-text-button') &&
-                clear.classList.contains('dinkster-text-button'),
+                copy.dataset.density === 'panel' &&
+                clear.dataset.density === 'panel',
             }
           })
         assert.equal(state.actions.shared, true)

@@ -7,15 +7,19 @@ import {
   onCleanup,
   onMount,
 } from 'solid-js'
+import Check from 'lucide-solid/icons/check'
 import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductFacts } from './account.js'
-import { ProductIcon, ProductTextButton } from './controls.js'
+import { ProductIcon, ProductButton } from './controls.js'
 import { ProductList, ProductListRow } from './layout.js'
 import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductProgress } from './messages.js'
 import { useProductStrings } from './strings.js'
+import Copy from 'lucide-solid/icons/copy'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import EyeOff from 'lucide-solid/icons/eye-off'
 
 export interface ProductModelVersion {
   readonly id: string
@@ -44,6 +48,8 @@ export interface ProductModel {
   readonly id: string
   readonly name: string
   readonly kind: string
+  /** The line under a model with several versions, in place of its type, such as the version in use and its size. */
+  readonly facts?: string
   readonly versions: readonly ProductModelVersion[]
 }
 
@@ -75,6 +81,14 @@ export interface ProductModelListProps {
    * details draws no fold arrow.
    */
   readonly factsLine?: boolean
+  /**
+   * A model in `selected` shows a check at the right in place of its age,
+   * size or version count, unless it is downloading or waiting to be; a
+   * model with several versions shows it when one of them is selected.
+   */
+  readonly checkSelected?: boolean
+  /** Leaves the type out of the line under each name, for a list of one type. */
+  readonly hideKind?: boolean
   /** The menu on the row under the pointer; versionId is absent on a model with several versions. No items, no button. */
   readonly menu?: (modelId: string, versionId: string | undefined) => readonly ProductMenuItem[]
 }
@@ -170,6 +184,11 @@ export function ProductModelList(props: ProductModelListProps) {
     event.preventDefault()
     controls.get(key)?.button.focus()
   }
+  const CheckMark = () => (
+    <span class="dinkster-model-check">
+      <ProductIcon icon={Check} />
+    </span>
+  )
   const RowIcon = () => (
     <Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
   )
@@ -261,15 +280,22 @@ export function ProductModelList(props: ProductModelListProps) {
       activate()
     }
     const factsLine = () => props.factsLine === true && !propsRow.grouped
-    const summary = () =>
-      [
-        propsRow.grouped ? undefined : model().kind,
+    const summary = () => {
+      const facts = [
+        propsRow.grouped || props.hideKind === true ? undefined : model().kind,
         version().precision !== title() ? version().precision : undefined,
         factsLine() && !progressing() && !downloadable() ? version().size : undefined,
-        progressing() ? undefined : (version().message ?? stateLabel()),
-      ]
-        .filter(Boolean)
-        .join(', ')
+      ].filter(Boolean)
+      // A state after other facts follows a comma: "2 GB, not downloaded".
+      const state = stateLabel()
+      const shown = progressing()
+        ? undefined
+        : (version().message ??
+          (facts.length > 0 && state
+            ? state.charAt(0).toLocaleLowerCase() + state.slice(1)
+            : state))
+      return [...facts, shown].filter(Boolean).join(', ')
+    }
     return (
       <ProductListRow
         ref={(button) => register(key(), button, () => act(props.onSelect))}
@@ -312,7 +338,9 @@ export function ProductModelList(props: ProductModelListProps) {
           ) : undefined
         }
         trailing={
-          !downloadable() ? (
+          props.checkSelected === true && selected() && !progressing() && !downloadable() ? (
+            <CheckMark />
+          ) : !downloadable() ? (
             <span class="dinkster-model-size">
               {progressing()
                 ? (version().message ?? stateLabel())
@@ -324,15 +352,15 @@ export function ProductModelList(props: ProductModelListProps) {
           !propsRow.grouped && !downloadable() ? (
             <RowMenu modelId={model().id} versionId={version().id} name={title()} />
           ) : downloadable() ? (
-            <div class="dinkster-model-download">
-              <ProductTextButton
-                icon={Download}
-                label={version().size ?? strings.modelDownload}
-                aria-label={`${strings.modelDownload}: ${title()}`}
-                intent="add"
-                onClick={() => act(props.onDownload)}
-              />
-            </div>
+            <ProductButton
+              density="panel"
+              icon={Download}
+              aria-label={`${strings.modelDownload}: ${title()}`}
+              intent="add"
+              onClick={() => act(props.onDownload)}
+            >
+              {version().size ?? strings.modelDownload}
+            </ProductButton>
           ) : undefined
         }
       >
@@ -355,23 +383,32 @@ export function ProductModelList(props: ProductModelListProps) {
             fallback={
               <div class="dinkster-model-actions">
                 <Show when={props.onShowFolder}>
-                  <ProductTextButton
-                    label={strings.modelShowFolder}
+                  <ProductButton
+                    density="panel"
+                    icon={ExternalLink}
                     onClick={() => act(props.onShowFolder)}
-                  />
+                  >
+                    {strings.modelShowFolder}
+                  </ProductButton>
                 </Show>
                 <Show when={props.onCopyName}>
-                  <ProductTextButton
-                    label={strings.modelCopyName}
+                  <ProductButton
+                    density="panel"
+                    icon={Copy}
                     onClick={() => act(props.onCopyName)}
-                  />
+                  >
+                    {strings.modelCopyName}
+                  </ProductButton>
                 </Show>
                 <Show when={props.onHide}>
                   <div class="dinkster-model-hide">
-                    <ProductTextButton
-                      label={strings.modelHide}
+                    <ProductButton
+                      density="panel"
+                      icon={EyeOff}
                       onClick={() => act(props.onHide)}
-                    />
+                    >
+                      {strings.modelHide}
+                    </ProductButton>
                   </div>
                 </Show>
               </div>
@@ -388,6 +425,8 @@ export function ProductModelList(props: ProductModelListProps) {
     const open = () => expandedModels().has(model().id)
     const installed = () =>
       model().versions.filter((version) => version.state === 'installed').length
+    const anySelected = () =>
+      props.selected?.some((item) => item.modelId === model().id) ?? false
     return (
       <Show
         when={model().versions.length > 1}
@@ -414,7 +453,7 @@ export function ProductModelList(props: ProductModelListProps) {
             </span>
           }
           description={[
-            model().kind,
+            model().facts ?? (props.hideKind === true ? '' : model().kind),
             installed() < model().versions.length ? strings.modelInstalled
               .replace('{installed}', String(installed()))
               .replace('{total}', String(model().versions.length)) : '',
@@ -422,12 +461,16 @@ export function ProductModelList(props: ProductModelListProps) {
             .filter(Boolean)
             .join(props.factsLine === true ? ', ' : ' - ')}
           trailing={
-            <span class="dinkster-model-size">
-              {strings.modelVersions.replace(
-                '{count}',
-                String(model().versions.length),
-              )}
-            </span>
+            props.checkSelected === true && anySelected() ? (
+              <CheckMark />
+            ) : (
+              <span class="dinkster-model-size">
+                {strings.modelVersions.replace(
+                  '{count}',
+                  String(model().versions.length),
+                )}
+              </span>
+            )
           }
           expanded={open()}
           onToggle={(expanded) =>
