@@ -144,7 +144,63 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
 
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(page.getByTestId('palette-search')).toBeFocused()
-  await expect.poll(() => auditLayout(page, '[data-testid="node-palette"]')).toEqual([])
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  const tabs = palette.getByRole('tablist')
+  await expect(tabs).toHaveCSS('overflow-x', 'auto')
+  expect(await tabs.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
+  await expect.poll(() => palette.evaluate((root) => {
+    const elements = [root, ...Array.from(root.querySelectorAll<HTMLElement>('button, input, select, textarea'))]
+    return elements.filter((element) => {
+      if (element.closest('[role="tablist"]') !== null) return false
+      const style = getComputedStyle(element)
+      const box = element.getBoundingClientRect()
+      return style.visibility !== 'hidden' && box.width > 0 && box.height > 0
+        && (box.left < 0 || box.right > window.innerWidth || box.top < 0 || box.bottom > window.innerHeight)
+    }).map((element) => element.outerHTML)
+  })).toEqual([])
+  const preview = page.getByTestId('search-preview')
+  await expect(preview).toBeHidden()
+  expect(await preview.evaluate((element) => {
+    const active = document.activeElement
+    return active !== null && element.contains(active)
+  })).toBe(false)
+  expect(await palette.evaluate((root) => [root, ...Array.from(root.querySelectorAll<HTMLElement>('*'))]
+    .filter((element) => {
+      if (element.matches('[role="tablist"]')) return false
+      const style = getComputedStyle(element)
+      if (style.display === 'none' || style.visibility === 'hidden') return false
+      if (style.clipPath !== 'none' && element.clientWidth <= 1 && element.clientHeight <= 1) return false
+      const before = element.scrollLeft
+      element.scrollLeft = element.scrollWidth
+      const moved = element.scrollLeft !== before
+      element.scrollLeft = before
+      return moved
+    }).map((element) => element.className))).toEqual([])
+  expect(await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth)).toBe(true)
+  for (const tab of await tabs.getByRole('tab').all()) {
+    await tab.scrollIntoViewIfNeeded()
+    expect(await tab.evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      const row = element.parentElement!.getBoundingClientRect()
+      return Math.round(box.left) >= Math.round(row.left) && Math.round(box.right) <= Math.round(row.right)
+    })).toBe(true)
+  }
+  await page.getByTestId('palette-search').press('Tab')
+  await expect(tabs.getByRole('tab').first()).toBeFocused()
+  for (let index = 1; index < await tabs.getByRole('tab').count(); index += 1) {
+    await page.keyboard.press('ArrowRight')
+    await expect(tabs.getByRole('tab').nth(index)).toBeFocused()
+    await expect(tabs.getByRole('tab').nth(index)).toBeInViewport()
+  }
+  await page.screenshot({ path: evidencePath('issue-457', 'full-pseudo-locale-keyboard.png'), fullPage: true })
+  await page.keyboard.press('ArrowRight')
+  await expect(tabs.getByRole('tab').first()).toBeFocused()
+  await page.keyboard.press('ArrowLeft')
+  await expect(tabs.getByRole('tab').last()).toBeFocused()
+  await page.keyboard.press('Home')
+  await expect(tabs.getByRole('tab').first()).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(tabs.getByRole('tab').last()).toBeFocused()
+  await page.getByTestId('palette-search').focus()
+  await expect(page.getByTestId('palette-search')).toBeFocused()
   await page.screenshot({ path: evidencePath('issue-457', 'full-pseudo-locale-constrained.png'), fullPage: true })
 })
