@@ -3275,7 +3275,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const e = end as JsonObject
       if (typeof e['node'] !== 'string' || typeof e['port'] !== 'string') return undefined
       return renderer.getScene().nodes.find((node) => node.id === e['node'])?.layout.pins.find((pin) =>
-        pin.direction === direction && pin.address.port === e['port'],
+        pin.direction === direction && pin.address.port === e['port'] && pin.widgetTap !== true,
       )
     }
     const specializeFreshConnect = (invocation: CommandInvocation): CommandInvocation => {
