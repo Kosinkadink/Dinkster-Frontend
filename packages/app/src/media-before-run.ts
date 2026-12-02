@@ -199,25 +199,58 @@ export function cropBox(edit: Extract<MediaEdit, { kind: 'crop' }>, width: numbe
   return { x, y, width: keptWidth, height: keptHeight }
 }
 
-/** The positions a window of `length` frames keeps, in order, as a run picks them. */
+/** Rounds halves to the even neighbour, as Python's `round` does. */
+const roundHalfEven = (value: number): number => {
+  const floor = Math.floor(value)
+  const fraction = value - floor
+  return fraction > 0.5 || (fraction === 0.5 && floor % 2 !== 0) ? floor + 1 : floor
+}
+
+/**
+ * The positions a window of `length` frames keeps, in order, as a run picks
+ * them, with ComfyUI's Sample Video Frame arithmetic: evenly spaced positions
+ * round halves to even and one frame keeps the middle; a random pick is
+ * NumPy's `RandomState(seed % (2**32 - 1)).choice(length, count, replace=False)`, sorted.
+ */
 export function pickFrames(length: number, pick: FramePick): number[] {
   const all = Array.from({ length }, (_, index) => index)
   if (pick.kind === 'every-nth') return all.filter((index) => index % Math.max(1, Math.floor(pick.nth)) === 0)
   const count = Math.min(length, Math.max(0, Math.floor(pick.count)))
   if (pick.kind === 'evenly-spaced') {
-    return count === 1 ? [0] : Array.from({ length: count }, (_, index) => Math.floor(index * (length - 1) / (count - 1)))
+    return count === 1 ? [Math.floor(length / 2)] : Array.from({ length: count }, (_, index) => roundHalfEven(index * (length - 1) / (count - 1)))
   }
-  // A partial Fisher-Yates shuffle driven by a 32-bit linear congruential generator.
-  let state = Number(BigInt.asUintN(32, BigInt(Math.trunc(pick.seed))))
-  const swaps = new Map<number, number>()
-  const chosen: number[] = []
-  for (let index = 0; index < count; index++) {
-    state = Number((1664525n * BigInt(state) + 1013904223n) % 4294967296n)
-    const other = index + Math.floor(state * (length - index) / 4294967296)
-    chosen.push(swaps.get(other) ?? other)
-    swaps.set(other, swaps.get(index) ?? index)
+  // MT19937 seeded with one 32-bit word, then the first `count` of a
+  // permutation by NumPy's legacy shuffle with masked rejection sampling.
+  const modulus = 4294967295n
+  const state = new Uint32Array(624)
+  state[0] = Number(((BigInt(Math.trunc(pick.seed)) % modulus) + modulus) % modulus)
+  for (let index = 1; index < 624; index++) {
+    const previous = state[index - 1]!
+    state[index] = Math.imul(1812433253, previous ^ (previous >>> 30)) + index
   }
-  return chosen.sort((a, b) => a - b)
+  let position = 624
+  const next = (): number => {
+    if (position === 624) {
+      for (let index = 0; index < 624; index++) {
+        const mixed = (state[index]! & 0x80000000) | (state[(index + 1) % 624]! & 0x7fffffff)
+        state[index] = state[(index + 397) % 624]! ^ (mixed >>> 1) ^ (mixed & 1 ? 0x9908b0df : 0)
+      }
+      position = 0
+    }
+    let value = state[position++]!
+    value ^= value >>> 11
+    value ^= (value << 7) & 0x9d2c5680
+    value ^= (value << 15) & 0xefc60000
+    return (value ^ (value >>> 18)) >>> 0
+  }
+  for (let index = length - 1; index > 0; index--) {
+    let mask = index
+    for (const shift of [1, 2, 4, 8, 16]) mask |= mask >>> shift
+    let other: number
+    do other = (next() & mask) >>> 0; while (other > index)
+    ;[all[index], all[other]] = [all[other]!, all[index]!]
+  }
+  return all.slice(0, count).sort((a, b) => a - b)
 }
 
 /**
