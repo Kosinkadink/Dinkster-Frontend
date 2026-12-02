@@ -1,11 +1,13 @@
 import { outputRowKey, type SceneNode } from '@dinkster/canvas'
-import type { Diagnostic } from '@dinkster/core'
+import { buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, elaborateInterface, elabInputsOf, elabOutputsOf,
+  isPortEndpoint, isWidgetTapRef, occurrenceDynamicView, planOccurrenceLinkCommand,
+  type CommandInvocation, type Diagnostic, type Json, type LinkEndpoint, type Occurrence, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionLogEntry } from '@dinkster/client'
 import type { ProblemFix } from './problem-fixes.js'
-import type { NodeProblemKind, NodeProblemLine } from './problem-display.js'
+import { resolveNodeOccurrence, type NodeProblemKind, type NodeProblemLine } from './problem-display.js'
 
 /** What a line in the node's box offers; none of them fetches anything by itself. */
-export type ProblemBoxAction = 'set-secret' | 'replace-secret' | 'trust-machine' | 'edit-field' | 'locate-asset' | 'review-model' | 'model-management' | 'model-storage' | 'apply-problem-fix' | 'check-problem-fix' | 'show-log' | 'dismiss-run'
+export type ProblemBoxAction = 'set-secret' | 'replace-secret' | 'trust-machine' | 'edit-field' | 'locate-asset' | 'review-model' | 'model-management' | 'model-storage' | 'apply-problem-fix' | 'check-problem-fix' | 'show-log' | 'dismiss-run' | 'remove-wires'
 
 /** One line in a node's problem box: one cause, with its row's name and its actions. */
 export interface ProblemBoxLine {
@@ -17,6 +19,60 @@ export interface ProblemBoxLine {
   readonly actions: readonly ProblemBoxAction[]
   readonly problem?: NodeProblemLine
   readonly fix?: ProblemFix
+  readonly wireCount?: number
+}
+
+/** Resolve only this row's current deliveries; drawn names and raw sentences are not identities. */
+export function problemWireRemoval(document: WorkflowDocument, resolve: SchemaResolver, diagnostic: Diagnostic): {
+  readonly count: number
+  readonly invocation: CommandInvocation
+} | undefined {
+  const occurrence = diagnostic.anchor?.occurrence
+  if (occurrence === undefined) return undefined
+  const location = resolveNodeOccurrence(document, occurrence)
+  const graph = location === undefined ? undefined : document.graphs[location.graphId]
+  if (graph === undefined) return undefined
+  const ref = diagnostic.code === 'solve.portMissing' ? diagnostic.refs?.find((ref) => ref.nodeId === occurrence.node) : undefined
+  const input = diagnostic.code === 'compile.port.unknownInput' ? diagnostic.data?.['input']
+    : ref?.direction === 'input' ? ref.portId : undefined
+  const output = diagnostic.code === 'compile.port.unknownOutput' ? diagnostic.data?.['output']
+    : ref?.direction === 'output' ? ref.portId : undefined
+  const tap = diagnostic.code === 'compile.tap.secret' ? diagnostic.data?.['input'] : undefined
+  if (typeof input !== 'string' && typeof output !== 'string' && typeof tap !== 'string') return undefined
+  const node = graph.nodes[occurrence.node]!
+  const schema = documentNodeResolver(document, resolve)(graph.id, node, occurrence.instancePath)
+  if (schema === undefined) return undefined
+  const view = occurrenceDynamicView(document, resolve, occurrence.instancePath)
+  const dynamic = view.dynamic.get(node.id) ?? node.dynamic
+  const elaborated = elaborateInterface(schema, { ...node, values: view.values.get(node.id) ?? node.values,
+    ...(dynamic === undefined ? {} : { dynamic }) }, buildGraphConnectivity(graph)(node.id), { nodeId: node.id })
+  if (typeof input === 'string' && elabInputsOf(elaborated).some((row) => row.address.port === input)) return undefined
+  if (typeof output === 'string' && elabOutputsOf(elaborated).some((row) => row.address.port === output)) return undefined
+  if (typeof tap === 'string' && !elabInputsOf(elaborated).some((row) => row.address.port === tap && row.spec.secret === true)) return undefined
+  const matches = (from: LinkEndpoint, to: LinkEndpoint): boolean =>
+    typeof input === 'string' ? isPortEndpoint(to) && to.node === occurrence.node && to.port === input
+    : typeof output === 'string' ? isPortEndpoint(from) && from.node === occurrence.node && from.port === output
+    : isWidgetTapRef(from) && from.node === occurrence.node && from.tap === tap
+  const path = occurrence.instancePath
+  if (path.length > 0) {
+    const owner: Occurrence = { instancePath: path.slice(0, -1), node: path.at(-1)! }
+    const topology = effectiveOccurrenceTopology(document, resolve, owner)
+    const links = topology.links.filter((link) => matches(link.from.endpoint, link.to.endpoint))
+    if (links.length === 0) return undefined
+    const plan = planOccurrenceLinkCommand(document, resolve, {
+      command: 'occurrence.link.disconnect', owner, bodyGraph: graph.id, links: links.map((link) => link.identity),
+    })
+    return plan === undefined ? undefined : { count: links.length, invocation: plan.invocation }
+  }
+  const links = Object.values(graph.links).filter((link) => matches(link.from, link.to))
+  const sinks = Object.values(graph.nets).flatMap((net) => net.sinks.filter((to) => matches(net.source, to))
+    .map((to) => ({ netId: net.id, to })))
+  const count = links.length + sinks.length
+  if (count === 0) return undefined
+  return { count, invocation: { command: 'batch', params: { invocations: [
+    ...links.map((link) => ({ command: 'link.disconnect', params: { graphId: graph.id, linkId: link.id } })),
+    ...sinks.map(({ netId, to }) => ({ command: 'net.disconnectInput', params: { graphId: graph.id, netId, to: to as unknown as Json } })),
+  ] } } }
 }
 
 /** A row a problem can belong to, in the order the node draws its rows. */
@@ -99,6 +155,7 @@ export function problemBoxLines(
   rows: readonly ProblemBoxRow[],
   rowName: (row: string) => string,
   display: (problem: NodeProblemLine) => string = (problem) => problem.diagnostic.message,
+  wires?: { readonly document: WorkflowDocument; readonly resolve: SchemaResolver; readonly occurrence?: Occurrence },
 ): readonly (ProblemBoxLine & { readonly kind: NodeProblemKind; readonly problem: NodeProblemLine })[] {
   const order = new Map<string, number>()
   rows.forEach((row, index) => { if (!order.has(row.key)) order.set(row.key, index) })
@@ -116,6 +173,8 @@ export function problemBoxLines(
       const row = problem.row === undefined ? undefined : rows.find((candidate) => candidate.key === problem.row)
       const diagnostic = problem.diagnostic
       const nodeMessage = diagnostic.data?.['nodeMessage']
+      const removal = wires === undefined ? undefined : problemWireRemoval(wires.document, wires.resolve,
+        wires.occurrence === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: wires.occurrence } })
       const actions: ProblemBoxAction[] = diagnostic.code === 'secret.required.missing'
         ? ['set-secret']
         : rejected !== undefined ? ['replace-secret']
@@ -143,7 +202,8 @@ export function problemBoxLines(
         ...(diagnostic.code === 'compile.input.missing' && diagnostic.hiddenRequiredField !== undefined
           ? { rowName: diagnostic.hiddenRequiredField } : {}),
         message: typeof nodeMessage === 'string' ? nodeMessage : display(problem),
-        actions,
+        actions: removal === undefined ? actions : ['remove-wires'],
+        ...(removal === undefined ? {} : { wireCount: removal.count }),
         problem,
       }
     })

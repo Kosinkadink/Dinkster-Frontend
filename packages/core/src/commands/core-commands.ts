@@ -1313,6 +1313,7 @@ const netDisconnectInput: CommandDefinition = {
     const graphId = params.graphId as string
     let touched = false
     for (const [netId, net] of Object.entries(def.nets)) {
+      if (params.netId !== undefined && params.netId !== netId) continue
       const kept = net.sinks.filter((s) => !samePortRef(s, target))
       if (kept.length !== net.sinks.length) {
         removeNetDeliverySuppressions(graphId, netId, [target], tx)
