@@ -246,7 +246,12 @@ for (const fixture of [
     expect(response.status(), await response.text()).toBe(201)
     const { asset } = await response.json() as { asset: { digest: string; name: string; virtualPath: string } }
     expect(asset.virtualPath).toMatch(/^mounts\/imports\//)
-    await expect(editor).toContainText(asset.virtualPath)
+    const locationsResponse = await request.get(`${process.env['DINKSTER_NATIVE_BACKEND']}/api/mounts/locations?scope=local&digest=${encodeURIComponent(asset.digest)}`)
+    expect(locationsResponse.ok()).toBe(true)
+    const { locations } = await locationsResponse.json() as { locations: { virtualPath: string; path: string }[] }
+    const imported = locations.find((location) => location.virtualPath === asset.virtualPath)!
+    await editor.getByText('Details', { exact: true }).click()
+    await expect(editor).toContainText(imported.path)
     await editor.getByTestId('asset-apply').click()
     await expect(editor).toHaveCount(0)
     const saved = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['asset']!.values['file'])

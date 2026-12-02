@@ -432,11 +432,14 @@ test.describe('native asset uploads', () => {
       // Never fulfilled: the abort on the page side settles the fetch.
       await new Promise(() => undefined)
     })
+    const started = page.waitForRequest((request) =>
+      new URL(request.url()).pathname === '/api/assets/media' && request.method() === 'POST')
     await editor.locator('input[type=file]').setInputFiles({
       name: 'stalled.png',
       mimeType: 'image/png',
       buffer: validPng(),
     })
+    await started
     await expect(editor).toContainText('Uploading')
     // Cancel is the lock's escape hatch: enabled mid-batch, aborts, closes.
     // Prove the fetch is genuinely ABORTED (not merely ignored): the held
