@@ -366,6 +366,40 @@ describe('boundary item lifecycle commands', () => {
     const missing = unbind('inputs', 'fan', 'missing')
     expect(missing.ok).toBe(false)
     expect(!missing.ok && missing.diagnostics[0]!.code).toBe('boundary.bindMissing')
+
+    const scalar = { kind: 'concrete', name: 'FLOAT' } as const
+    const list = { kind: 'list', element: scalar } as const
+    const schema: NodeSchema = { type: 'PassList', displayName: 'Pass list', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: list, optional: false },
+        { kind: 'output', id: 'result', displayName: 'Updated values', type: scalar, isList: true }] }
+    const resolve = (type: string) => type === schema.type ? schema : undefined
+    const carried = doc({
+      g0: graph({ id: 'g0', nodes: {
+        repeat: node('repeat', { type: '#body', values: { start: [2, 3] }, region: { kind: 'repeat', countPort: '$times',
+          statePorts: ['start'], outputRoles: { next: { kind: 'state', statePort: 'start' } } } }),
+        plain: node('plain', { type: '#body', values: { start: [7, 9] } }),
+      } }),
+      body: graph({ id: 'body', nodes: { work: node('work', { type: schema.type }) }, boundary: boundaryOf([
+        { id: 'start', binds: { kind: 'port', node: asNodeId('work'), port: asPortId('value') } },
+      ], [{ id: 'next', binds: { kind: 'port', node: asNodeId('work'), port: asPortId('result') } }]) }),
+    })
+    const params = { graphId: 'body', side: 'outputs', itemId: 'next', node: 'work', port: 'result' }
+    const context = { kind: 'initial' as const, schemaResolverFor: () => resolve }
+    const prepared = coreCommandRegistry().get('boundary.unbind')!.prepareForSharedReplay!(carried, params, context, undefined)!
+    expect(prepared.ok).toBe(true)
+    const initial = new DocumentStore(carried, coreCommandRegistry(), 200, undefined, () => context)
+    const replay = new DocumentStore(carried, coreCommandRegistry(), 200, undefined, () => ({ kind: 'shared-replay' }))
+    expect(initial.dispatch({ command: 'boundary.unbind', params }).ok).toBe(true)
+    expect(replay.dispatch({ command: 'boundary.unbind', params: prepared.ok ? prepared.params : null }).ok).toBe(true)
+    expect(replay.doc.graphs).toEqual(initial.doc.graphs)
+    expect(boundaryItems(initial.doc.graphs.body!.boundary, 'outputs')).toEqual([
+      { kind: 'output', id: 'next', displayName: 'Updated values', binds: { kind: 'unbound', type: list } },
+    ])
+    expect(initial.doc.graphs.g0).toEqual(carried.graphs.g0)
+    const output = deriveBoundarySchema(initial.doc.graphs.body!, resolve).schema!.body.find((item) => item.kind === 'output')!
+    expect(output.kind === 'output' && (output.isList === true ? { kind: 'list', element: output.type } : output.type)).toEqual(list)
+    expect(initial.undo()).toBe(true)
+    expect(initial.doc).toEqual(carried)
   })
 })
 

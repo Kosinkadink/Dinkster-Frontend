@@ -24,6 +24,8 @@ import {
   defaultTokens,
   hitTest,
   InteractionController,
+  commandForScene,
+  linkDropDestination,
   boundaryFieldNode,
   nodesInGroup,
   partialExecutionButtons,
@@ -89,6 +91,7 @@ import {
   formatByteSize,
   hasKnownLinkDropAnchorType,
   initialGroupMembership,
+  remapGroupMembership,
   buildRerouteIndex,
   companionSourcesOf,
   portRefKey,
@@ -204,7 +207,7 @@ import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCor
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -212,7 +215,7 @@ import { deprecationBadgeInfo, subgraphBadgeInfo } from './badge-info.js'
 import { isInNodeTextEditor, unresolvedAssetBasename, WidgetEditor, withMaterializeFrames, type EditorTarget, type WidgetEditorState } from './WidgetEditor.js'
 import { assetQuickListAllowed } from './editors/AssetQuickList.js'
 import { GLSL_EDITOR_KIND, type EditorHostContext } from './editors.js'
-import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
+import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatRoomInvocation, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
 import { classifyDroppedFile, insertDroppedMedia, insertDroppedLatent, singleUseFileDropChoice, startCanvasFileDrop, watchFileDropGraphOwner } from './file-drop.js'
 import type { LatentMetadata } from './latent-metadata.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -585,6 +588,11 @@ export function rerouteDropInvocations(
   ]
 }
 
+function placedSceneNodeId(frame: SceneNode | undefined, nodeId: string): string {
+  return frame?.frame === undefined ? nodeId : frame.frame.instancePath.slice(-frame.frame.depth - 1)
+    .reduceRight((id, parent) => JSON.stringify(['frame', parent, 'node', id]), nodeId)
+}
+
 /**
  * Finish a link-drop insertion against the fresh node's elaborated surface.
  * Materialization and connect stay in the caller's node.add batch so the
@@ -595,11 +603,16 @@ export function linkDropInvocations(
   graphId: string,
   nodeId: string,
   schema: NodeSchema | undefined,
+  scene?: Scene,
+  document?: WorkflowDocument,
 ): CommandInvocation[] {
   const target = schema ? autoConnectTarget(schema, drop.anchorType, drop.seeking) : undefined
   if (target === undefined) return []
+  const destination = drop.destination
+  const frame = destination?.frameId === undefined ? undefined : scene?.nodes.find((node) => node.id === destination.frameId)
+  const sceneNodeId = placedSceneNodeId(frame, nodeId)
   const newEnd = {
-    node: nodeId,
+    node: sceneNodeId,
     port: target.port,
   }
   const from = drop.seeking === 'in' ? drop.fixedFrom : newEnd
@@ -615,13 +628,22 @@ export function linkDropInvocations(
     },
   })
   if (drop.fixedMaterialize !== undefined) {
-    out.push(materializeOf(drop.fixedMaterialize.nodeId, drop.fixedMaterialize.frames))
+    const invocation = materializeOf(drop.fixedMaterialize.nodeId, drop.fixedMaterialize.frames)
+    out.push(scene === undefined ? invocation : { ...invocation, params: { ...(invocation.params as JsonObject), graphId: scene.graphId } })
   }
   if (target.materialize !== undefined) {
     out.push(materializeOf(nodeId, target.materialize))
   }
-  out.push({ command: 'link.connect', params: { graphId, from, to } })
-  return out
+  out.push({ command: 'link.connect', params: { graphId: scene?.graphId ?? graphId, from, to } })
+  if (scene === undefined || document === undefined) return out
+  const addedSources = frame?.frame === undefined ? new Map() : new Map([[sceneNodeId, {
+    graphId, nodeId, frameId: frame.id, instancePath: frame.frame.instancePath,
+    offsetX: frame.frame.offsetX, offsetY: frame.frame.offsetY,
+  }]])
+  return out.flatMap((invocation) => {
+    const routed = commandForScene(scene, invocation, document, addedSources)
+    return routed.command === 'batch' ? (routed.params as unknown as { invocations: CommandInvocation[] }).invocations : [routed]
+  })
 }
 
 /** Presentation-only dangling noodle shown while a link-drop palette is open. */
@@ -710,6 +732,7 @@ export async function flattenSubgraphThroughBridge(args: {
   readonly instancePath: readonly string[]
   readonly nodeId: string
   readonly occurrence: ResolvedGeometryItem | undefined
+  readonly bodyOrigin?: { readonly x: number; readonly y: number }
   readonly resolveSchema: (type: string) => NodeSchema | undefined
   readonly seedControllerEnabled: boolean
   readonly measure: TextMeasurer
@@ -755,6 +778,7 @@ export async function flattenSubgraphThroughBridge(args: {
       args.occurrence,
       geometryOfLifecycleScene(bodyScene),
       args.resolveSchema,
+      args.bodyOrigin,
     )
   } catch (error) {
     return report(`occurrence planning failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -781,10 +805,10 @@ export async function flattenSubgraphThroughBridge(args: {
   return true
 }
 
-const geometryOfLifecycleScene = (source: Scene): readonly ResolvedGeometryItem[] => [
-  ...source.nodes.map((node): ResolvedGeometryItem => ({ id: node.id, kind: 'node', x: node.x, y: node.y, width: node.layout.width, height: node.layout.height })),
-  ...source.reroutes.map((item): ResolvedGeometryItem => ({ id: item.id, kind: 'reroute', x: item.x, y: item.y, width: 0, height: 0 })),
-  ...source.groups.map((item): ResolvedGeometryItem => ({ id: item.id, kind: 'group', x: item.x, y: item.y, width: item.width, height: item.height })),
+const geometryOfLifecycleScene = (source: Scene, frameId?: string): readonly ResolvedGeometryItem[] => [
+  ...source.nodes.filter((node) => node.source?.frameId === frameId).map((node): ResolvedGeometryItem => ({ id: node.id, kind: 'node', x: node.x, y: node.y, width: node.layout.width, height: node.layout.height })),
+  ...source.reroutes.filter((item) => item.source?.frameId === frameId).map((item): ResolvedGeometryItem => ({ id: item.id, kind: 'reroute', x: item.x, y: item.y, width: 0, height: 0 })),
+  ...source.groups.filter((item) => item.source?.frameId === frameId).map((item): ResolvedGeometryItem => ({ id: item.id, kind: 'group', x: item.x, y: item.y, width: item.width, height: item.height })),
 ]
 
 /**
@@ -1464,7 +1488,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const showGestureRefusal = (diagnostics: readonly Diagnostic[], input?: WireDropPin): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
-    if (diagnostic.code !== 'Frozen' && input === undefined) {
+    if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' && input === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
@@ -2438,6 +2462,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   interface GroupPromptState {
     readonly x: number
     readonly y: number
+    readonly tab: Tab
+    readonly graphId: string
     readonly title: { readonly width: number; readonly height: number; readonly fontSize: number }
     readonly groupId: string
     readonly initial: string
@@ -2447,12 +2473,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const groupPromptCommit = (title: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = groupPrompt()
     const tab = activeTab()
-    if (!p || !tab || isReadOnlyTab(tab)) return
+    if (!p || !tab || tab !== p.tab || isReadOnlyTab(tab)) return
     const trimmed = title.trim()
     if (trimmed.length === 0) return
     return props.app.dispatchTo(tab, {
       command: 'view.setGroupTitle',
-      params: { graphId: currentGraphId(tab), groupId: p.groupId, title: trimmed },
+      params: { graphId: p.graphId, groupId: p.groupId, title: trimmed },
     })
   }
 
@@ -2467,12 +2493,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly originalTitle: string
     readonly tab: Tab
     readonly graphId: string
+    readonly viewGraphId: string
   }
   const [nodePrompt, setNodePrompt] = createSolidSignal<NodePromptState | undefined>(undefined)
 
   const nodePromptCommit = (title: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = nodePrompt()
-    if (!p || activeTab() !== p.tab || isReadOnlyTab(p.tab) || currentGraphId(p.tab) !== p.graphId) return
+    if (!p || activeTab() !== p.tab || isReadOnlyTab(p.tab) || currentGraphId(p.tab) !== p.viewGraphId) return
     const invocation = nodeTitleInvocation(p.graphId, p.nodeId, title, p.originalTitle)
     if (invocation) return props.app.dispatchTo(p.tab, invocation)
   }
@@ -2675,6 +2702,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   let armPaletteEntry: (entry: PaletteEntry, anchor?: PaletteAnchor) => boolean = () => false
   let commitArmedPlacement: (event: PointerEvent) => void = () => {}
   let openSplicePalette: (context: LinkDoubleClickContext) => void = () => {}
+  let insertRerouteAt: (context: LinkDoubleClickContext) => Promise<CommandOutcome | undefined> = async () => undefined
   /** Set in onMount; closing the palette clears its pending noodle ghost. */
   let clearPaletteGhost: () => void = () => {}
 
@@ -2686,6 +2714,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   type OwnedMenuAnchor = MenuAnchor & {
     tab: Tab
     readonly graphId: string
+    readonly editGraphId: string
+    readonly nodeSceneId?: string
+    readonly groupSceneId?: string
     /** Drilled-occurrence identity: items resolved for one occurrence must not outlive a switch to another. */
     readonly pathKey: string
     documentRevision: number
@@ -2871,6 +2902,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return
       }
       if (editorOpen) {
+        const active = editor()!
+        if (active.target.kind === 'input' && active.target.repeatPin !== undefined && !dismissBlocked()) {
+          const viewport = editorViewport()
+          const canvas = canvasEl.getBoundingClientRect()
+          const x = (event.clientX - canvas.left - viewport.x) / viewport.scale
+          const y = (event.clientY - canvas.top - viewport.y) / viewport.scale
+          if (x >= active.rect.x && x <= active.rect.x + active.rect.width &&
+              y >= active.rect.y && y <= active.rect.y + active.rect.height) {
+            dismiss(event, () => setEditor(undefined))
+            return
+          }
+        }
         const insideEditor = isInside(event, EDITOR_SURFACES)
         // A dismiss-blocked editor is modal: an outside press must neither
         // dismiss it NOR activate anything underneath (a second widget
@@ -3258,23 +3301,64 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     let controller!: InteractionController
-    const lifecycleSelection = (): LifecycleSelectionSnapshot => ({
-      nodeIds: [...controller.getSelection()].filter((id) => scene.nodes.some((node) => node.id === id)),
-      rerouteIds: [...controller.getRerouteSelection()],
-      groupIds: [...controller.getGroupSelection()],
-      geometry: geometryOfLifecycleScene(scene),
-      ...(scene.groupMembership !== undefined ? { groupMembership: scene.groupMembership } : {}),
+    const selectedSurface = () => selectionOnSurface(scene, {
+      nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
     })
-    const canExtractSubgraph = (): boolean => hasExtractSelection(lifecycleSelection())
+    const lifecycleSelection = () => {
+      const surface = selectedSurface()
+      const tab = activeTab()
+      const frameId = surface?.nodes[0]?.source?.frameId ?? surface?.reroutes[0]?.source?.frameId ?? surface?.groups[0]?.source?.frameId
+      const frame = scene.nodes.find((node) => node.id === frameId)?.frame
+      const graphId = frame?.graphId ?? scene.graphId
+      const groupMembership = tab?.store.doc.view.graphs[graphId]?.groupMembership ??
+        (scene.groupMembership === undefined ? undefined : frameId === undefined ? scene.groupMembership :
+          remapGroupMembership(scene.groupMembership, {
+            nodes: new Map(scene.nodes.filter((node) => node.source?.frameId === frameId).map((node) => [node.id, node.source!.nodeId])),
+            reroutes: new Map(scene.reroutes.filter((point) => point.source?.frameId === frameId).map((point) => [point.id, point.source!.id])),
+            groups: new Map(scene.groups.filter((group) => group.source?.frameId === frameId).map((group) => [group.id, group.source!.id])),
+            boundary: new Map(),
+          }))
+      const localScene = {
+        ...scene,
+        nodes: scene.nodes.filter((node) => node.source?.frameId === frameId).map((node) => ({ ...node,
+          id: node.source?.nodeId ?? node.id, x: node.x - (node.source?.offsetX ?? 0), y: node.y - (node.source?.offsetY ?? 0),
+        })),
+        reroutes: scene.reroutes.filter((point) => point.source?.frameId === frameId).map((point) => ({ ...point,
+          id: point.source?.id ?? point.id, x: point.x - (point.source?.offsetX ?? 0), y: point.y - (point.source?.offsetY ?? 0),
+        })),
+        groups: scene.groups.filter((group) => group.source?.frameId === frameId).map((group) => ({ ...group,
+          id: group.source?.id ?? group.id, x: group.x - (group.source?.offsetX ?? 0), y: group.y - (group.source?.offsetY ?? 0),
+        })),
+      }
+      return {
+        graphId,
+        frameId,
+        scene: localScene,
+        instancePath: frame?.instancePath ?? (tab === undefined ? [] : viewInstancePath(tab) ?? []),
+        nodeIds: surface?.nodes.map((node) => node.source?.nodeId ?? node.id) ?? [...controller.getSelection()].filter((id) => scene.nodes.some((node) => node.id === id)),
+        rerouteIds: surface?.reroutes.map((point) => point.source?.id ?? point.id) ?? [...controller.getRerouteSelection()],
+        groupIds: surface?.groups.map((group) => group.source?.id ?? group.id) ?? [...controller.getGroupSelection()],
+        geometry: geometryOfLifecycleScene(localScene, frameId),
+        ...(groupMembership !== undefined ? { groupMembership } : {}),
+      }
+    }
+    const canExtractSubgraph = (): boolean => {
+      const selection = lifecycleSelection()
+      return selectedSurface() === undefined
+        ? selection.nodeIds.length + selection.rerouteIds.length + selection.groupIds.length > 0
+        : hasExtractSelection(selection)
+    }
     const canFlattenSubgraph = (): boolean => {
       const tab = activeTab()
-      return tab !== undefined && isFlattenSelection(tab.store.doc, currentGraphId(tab), [...controller.getSelection()], lifecycleOtherSelectionCount(controller))
+      const selection = lifecycleSelection()
+      return tab !== undefined && controller.getSelection().size === 1 &&
+        isFlattenSelection(tab.store.doc, selection.graphId, selection.nodeIds, lifecycleOtherSelectionCount(controller))
     }
     /** Why the one selected subgraph node cannot be flattened, when canFlattenSubgraph holds. */
     const flattenRefusalOfSelection = (tab: Tab) => {
-      const graphId = currentGraphId(tab)
-      const nodeId = [...controller.getSelection()][0]!
-      return flattenShellRefusalDiagnostic(tab.store.doc.graphs[graphId]!.nodes[nodeId]!, graphId, viewInstancePath(tab) ?? [], nodeId)
+      const { graphId, nodeIds, instancePath } = lifecycleSelection()
+      const nodeId = nodeIds[0]!
+      return flattenShellRefusalDiagnostic(tab.store.doc.graphs[graphId]!.nodes[nodeId]!, graphId, instancePath, nodeId)
     }
     const captureLifecycleTarget = (tab: Tab, graphId: string) => {
       const store = tab.store
@@ -3294,28 +3378,91 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const dispatchGesture = async (tab: Tab, invocation: CommandInvocation): Promise<CommandOutcome> => {
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
-        const outcome = await props.app.dispatchEditTo(tab, invocation, logGestureRefusal)
+        const outcome = await props.app.dispatchEditTo(tab, commandForScene(renderer.getScene(), invocation, tab.store.doc), logGestureRefusal)
         if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
         return outcome
       } finally {
         target.dispose()
       }
     }
-    const beginExtractSubgraph = async (): Promise<boolean> => {
+    insertRerouteAt = async (context): Promise<CommandOutcome | undefined> => {
+      const tab = activeTab()
+      if (tab) return dispatchGesture(tab, { command: 'reroute.insert', params: {
+        graphId: currentGraphId(tab), linkId: context.linkId, position: context.position,
+      } })
+    }
+    const enterSubgraph = (tab: Tab, node: SceneNode): void => {
+      const defId = subgraphDefIdOf(node.node.type)
+      if (defId === undefined || tab.store.doc.graphs[defId] === undefined) return
+      if (node.source !== undefined) {
+        const plan = diagnosticFocusPlan(tab.store.doc, { occurrence: {
+          instancePath: node.source.instancePath.map(asNodeId), node: asNodeId(node.source.nodeId),
+        } })
+        if (plan === undefined) return
+        restoreNavigation(tab, plan.graphStack, plan.instancePath)
+      }
+      pushGraph(tab, defId, node.source?.nodeId ?? node.node.id)
+    }
+    const repeatInvocation = (node: SceneNode): CommandInvocation => ({
+      command: 'region.setRepeat', params: {
+        graphId: node.source?.graphId ?? renderer.getScene().graphId,
+        nodeId: node.source?.nodeId ?? node.id,
+        enabled: node.node.region?.kind !== 'repeat',
+        elementPorts: [...new Set(renderer.getScene().links.flatMap((link) =>
+          link.drivesValue !== false && link.fromType?.kind === 'list' && link.to.kind === 'port' && link.to.node === node.id
+            ? [link.to.port] : []))],
+      },
+    })
+    const beginExtractSubgraph = async (repeat = false): Promise<boolean> => {
       const tab = activeTab()
       const reg = tab ? props.app.registryForTab(tab) : undefined
       if (!tab || isReadOnlyTab(tab) || !reg || !canExtractSubgraph()) return false
-      const graphId = currentGraphId(tab)
-      const invocation = extractSubgraphInvocationThroughBridge({
+      if (selectedSurface() === undefined) {
+        showGestureRefusal([diag('info', 'command', 'subgraph.extract.mixedSurfaces', message('canvas.subgraph.selectOneSurface'))])
+        return false
+      }
+      const selection = lifecycleSelection()
+      const graphId = selection.graphId
+      let invocation = extractSubgraphInvocationThroughBridge({
         document: tab.store.doc,
         graphId,
-        instancePath: viewInstancePath(tab) ?? [],
-        selection: lifecycleSelection(),
+        instancePath: selection.instancePath,
+        selection,
         resolveSchema: reg.resolve,
         report: (diagnostic) => reportGestureRefusal([diagnostic]),
       })
       if (invocation === undefined) return false
-      const target = captureLifecycleTarget(tab, graphId)
+      if (repeat) {
+        const scene = renderer.getScene()
+        const repeatListInputs = scene.links.flatMap((link) => {
+          if (link.fromType?.kind !== 'list' || link.to.kind !== 'port') return []
+          const to = link.to
+          const target = scene.nodes.find((node) => node.id === to.node)
+          if ((target?.source?.graphId ?? scene.graphId) !== graphId) return []
+          return [{ node: target?.source?.nodeId ?? to.node, port: to.port }]
+        })
+        invocation = { ...invocation, params: { ...invocation.params as JsonObject, repeat: true, repeatListInputs } }
+        const before = tab.store.doc
+        const tx = createTransactionBuilder(before)
+        const diagnostics = executeCommand(coreCommandRegistry().get('subgraph.extract')!, before, invocation.params!, tx,
+          { kind: 'initial', schemaResolverFor: () => reg.resolve })
+        if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) { showGestureRefusal(diagnostics); return false }
+        const nodeId = Object.keys(tx.current.graphs[graphId]!.nodes).find((id) => before.graphs[graphId]!.nodes[id] === undefined)!
+        const projected = buildScene({ document: tx.current, graphId, resolve: documentResolver(tx.current, reg.resolve),
+          tokens: defaultTokens, measure, widgetMeasure,
+          seedControllerEnabled: props.app.settings.get<boolean>('features.seedController.enabled'),
+        })
+        const frame = projected.nodes.find((node) => node.id === nodeId)!
+        const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
+        const origin = { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y }
+        invocation = { ...invocation, params: { ...invocation.params as JsonObject,
+          repeatFrameOrigin: origin,
+        } }
+        const room = repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
+          (invocation.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2)
+        if (room !== undefined) invocation = { command: 'batch', params: { invocations: [invocation, room] as unknown as Json[] } }
+      }
+      const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
         const result = await commitExtract({
           invocation,
@@ -3327,7 +3474,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return outcome
           },
         })
-        if (result.status === 'committed') target.selectNodes(result.selectedNodeIds)
+        if (result.status === 'committed') target.selectNodes(selection.frameId === undefined ? result.selectedNodeIds
+          : renderer.getScene().nodes.filter((node) => node.source !== undefined && node.source.frameId === selection.frameId &&
+            result.selectedNodeIds.includes(node.source.nodeId)).map((node) => node.id))
         return result.status === 'committed'
       } finally {
         target.dispose()
@@ -3336,27 +3485,34 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const flattenSelectedSubgraph = async (): Promise<boolean> => {
       const tab = activeTab()
       const reg = tab ? props.app.registryForTab(tab) : undefined
-      const graphId = tab ? currentGraphId(tab) : ''
-      const nodeId = [...controller.getSelection()][0]
+      const selection = lifecycleSelection()
+      const graphId = selection.graphId
+      const nodeId = selection.nodeIds[0]
       if (!tab || isReadOnlyTab(tab) || !reg || !nodeId || !canFlattenSubgraph()) return false
-      const occurrenceNode = scene.nodes.find((node) => node.id === nodeId)
-      const target = captureLifecycleTarget(tab, graphId)
+      const occurrence = selection.geometry.find((item) => item.kind === 'node' && item.id === nodeId)
+      const drawn = scene.nodes.find((node) => controller.getSelection().has(node.id))
+      const bodyOrigin = drawn?.frame === undefined ? undefined : {
+        x: drawn.frame.offsetX - (drawn.source?.offsetX ?? 0),
+        y: drawn.frame.offsetY - (drawn.source?.offsetY ?? 0),
+      }
+      const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
         return await flattenSubgraphThroughBridge({
           document: tab.store.doc,
           graphId,
-          instancePath: viewInstancePath(tab) ?? [],
+          instancePath: selection.instancePath,
           nodeId,
-          occurrence: occurrenceNode === undefined
-            ? undefined
-            : { id: nodeId, kind: 'node', x: occurrenceNode.x, y: occurrenceNode.y, width: occurrenceNode.layout.width, height: occurrenceNode.layout.height },
+          occurrence,
+          ...(bodyOrigin === undefined ? {} : { bodyOrigin }),
           resolveSchema: reg.resolve,
           seedControllerEnabled: props.app.settings.get<boolean>('features.seedController.enabled'),
           measure,
           widgetMeasure,
           report: (diagnostic) => { if (target.isCurrent()) reportGestureRefusal([diagnostic]) },
           dispatch: (invocation) => props.app.dispatchTo(tab, invocation, logGestureRefusal),
-          selectNodes: target.selectNodes,
+          selectNodes: (ids) => target.selectNodes(selection.frameId === undefined ? ids
+            : renderer.getScene().nodes.filter((node) => node.source !== undefined && node.source.frameId === selection.frameId &&
+              ids.includes(node.source.nodeId)).map((node) => node.id)),
         })
       } finally {
         target.dispose()
@@ -3443,10 +3599,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       closePalette()
       setEditor(undefined)
+      const menuScene = renderer.getScene()
+      const targetSceneNode = 'nodeId' in target ? menuScene.nodes.find((node) => node.id === target.nodeId) : undefined
+      const source = targetSceneNode?.source
+      const groupSource = target.kind === 'group' ? menuScene.groups.find((group) => group.id === target.groupId)?.source : undefined
+      const editGraphId = source?.graphId ?? groupSource?.graphId ?? currentGraphId(tab)
+      const editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId }
+        : groupSource !== undefined && target.kind === 'group' ? { ...target, groupId: groupSource.id } : target
       // Schema display name of a node target: menu items (Reset Name) need it
       // to distinguish a real rename from an equal-to-original title.
-      const targetNode = target.kind === 'node'
-        ? tab.store.doc.graphs[currentGraphId(tab)]?.nodes[target.nodeId]
+      const targetNode = editTarget.kind === 'node'
+        ? tab.store.doc.graphs[editGraphId]?.nodes[editTarget.nodeId]
         : undefined
       const menuRegistry = registry()
       const menuResolve = menuRegistry ? documentResolver(tab.store.doc, menuRegistry.resolve) : undefined
@@ -3469,25 +3632,32 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const combo = props.app.keybindings.combo(command)
           return combo === undefined ? [] : [[command, combo]]
         })),
-        graphId: currentGraphId(tab),
-        target,
+        graphId: editGraphId,
+        target: editTarget,
         selection: {
-          nodes: [...controller.getSelection()],
-          links: [...controller.getLinkSelection()],
-          reroutes: [...controller.getRerouteSelection()],
+          nodes: [...new Set([...controller.getSelection()].flatMap((id) => {
+            const node = menuScene.nodes.find((node) => node.id === id)
+            return (node?.source?.graphId ?? currentGraphId(tab)) === editGraphId ? [node?.source?.nodeId ?? id] : []
+          }))],
+          links: source === undefined ? [...controller.getLinkSelection()] : [],
+          reroutes: source === undefined ? [...controller.getRerouteSelection()] : [],
         },
-        worldX,
-        worldY,
+        worldX: worldX - (source?.offsetX ?? 0),
+        worldY: worldY - (source?.offsetY ?? 0),
       })
-      const menuNodeIds = target.kind === 'node'
-        ? (ctx.selection.nodes.includes(target.nodeId) ? ctx.selection.nodes : [target.nodeId])
+      const menuNodeIds = editTarget.kind === 'node'
+        ? (ctx.selection.nodes.includes(editTarget.nodeId) ? ctx.selection.nodes : [editTarget.nodeId])
         : []
-      const scopes = menuNodeIds.length > 0
+      const scopes = source === undefined && menuNodeIds.length > 0
         ? props.app.previewSelectionExecutionScopes(tab, menuNodeIds)
         : undefined
+      const modeNodes = targetSceneNode !== undefined && controller.getSelection().has(targetSceneNode.id)
+        ? menuScene.nodes.filter((node) => controller.getSelection().has(node.id))
+        : targetSceneNode === undefined ? [] : [targetSceneNode]
       const flattenRefusal = canFlattenSubgraph() ? flattenRefusalOfSelection(tab) : undefined
       const resolvedGroups = [
-        // The node's own buttons come first: the menu scrolls past its height.
+        ...additionalGroups.filter((group) => group.group === '40-repeat-choice'),
+        // Keep the node's own buttons above its standard actions.
         ...nodeMenuButtonGroups(tab, target, targetSchema),
         ...resolveNodeMenuGroups(
           props.app.menuRegistry,
@@ -3495,18 +3665,44 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           scopes?.upTo !== undefined,
           !isReadOnlyTab(tab),
           props.app.engineOffReason(tab, message),
-        ),
+          selectionGroupInvocation(menuScene, currentGraphId(tab), {
+            nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
+          }) !== undefined,
+        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id !== 'core.node.mode' || item.children === undefined ? item : {
+          ...item,
+          children: item.children.map((child) => {
+            if (child.children !== undefined || child.action.kind !== 'command') return child
+            const params = child.action.invocation.params as JsonObject
+            return { ...child,
+              checked: modeNodes.every((node) => (node.node.mode ?? 'active') === params.mode),
+              action: { kind: 'command' as const, invocation: commandForScene(menuScene, { ...child.action.invocation, params: {
+                ...params, graphId: currentGraphId(tab), nodeIds: modeNodes.map((node) => node.id),
+              } }) },
+            }
+          }),
+        }) })),
         ...selectionLifecycleMenuGroups(target, {
           group: '15-subgraph-lifecycle',
           items: [
-            {
+            ...(selectedSurface() !== undefined ? [{
               id: 'core.subgraph.extract',
               label: 'Create subgraph',
               icon: 'subgraph',
               ...(props.app.keybindings.combo('subgraph.extract') ? { shortcut: props.app.keybindings.combo('subgraph.extract')! } : {}),
-              action: { kind: 'host' as const, action: 'extractSubgraph' },
+              action: { kind: 'host' as const, action: 'extractSubgraph' as const },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
-            },
+            }] : []),
+            ...(ctx.selection.nodes.length === 1 && targetSceneNode?.isSubgraph ? [{
+              id: 'core.repeat', label: 'Repeat', icon: 'repeat',
+              checked: targetSceneNode.node.region?.kind === 'repeat',
+              action: { kind: 'command' as const, invocation: repeatInvocation(targetSceneNode) },
+              disabled: isReadOnlyTab(tab),
+            }] : [{
+              id: 'core.repeatSelection', label: 'Repeat', icon: 'repeat',
+              action: { kind: 'host' as const, action: 'repeatSelection' },
+              disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
+            }]),
+            // Repeating subgraphs keep the action pressable so its refusal is shown.
             ...(canFlattenSubgraph() ? [{
               id: 'core.subgraph.flatten',
               label: 'Flatten subgraph',
@@ -3525,7 +3721,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }] : []),
           ],
         }),
-        ...additionalGroups,
+        ...additionalGroups.filter((group) => group.group !== '40-repeat-choice'),
       ]
       const ancestorGroup = ancestorPromotionMenuGroup(resolvedGroups, tab.store.doc,
         tab.graphStack.get(), viewInstancePath(tab), tab.execution !== undefined, target)
@@ -3549,7 +3745,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const vp = renderer.getViewport()
       setMenu({
         x: worldX * vp.scale + vp.x, y: worldY * vp.scale + vp.y, worldX, worldY, groups,
-        tab, graphId: currentGraphId(tab), pathKey: (viewInstancePath(tab) ?? []).join('/'),
+        tab, graphId: currentGraphId(tab), editGraphId,
+        ...(targetSceneNode === undefined ? {} : { nodeSceneId: targetSceneNode.id }),
+        ...(target.kind === 'group' ? { groupSceneId: target.groupId } : {}),
+        pathKey: (viewInstancePath(tab) ?? []).join('/'),
         documentRevision: tab.store.revision, schemaRegistry: menuRegistry,
         extensionsGeneration: props.app.extensions.changed.get(),
       })
@@ -3844,6 +4043,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       onBadgeClick: (node, badge, rect) => {
         const tab = activeTab()
         if (!tab) return
+        if (badge.id === 'core.repeat') {
+          if (!isReadOnlyTab(tab)) void dispatchGesture(tab, repeatInvocation(node))
+          return
+        }
+        if (badge.id === 'core.closeSubgraphFrame') {
+          tab.store.dispatch({ command: 'view.setSubgraphFrame', params: {
+            graphId: node.source?.graphId ?? currentGraphId(tab), nodeId: node.source?.nodeId ?? node.id, open: false,
+          } })
+          return
+        }
         closePalette()
         setEditor(undefined)
         setMenu(undefined)
@@ -3873,11 +4082,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       onOpenSubgraph: (node) => {
         const tab = activeTab()
-        const defId = subgraphDefIdOf(node.node.type)
         setBadgePopover(undefined)
-        if (tab && defId && tab.store.doc.graphs[defId]) {
-          pushGraph(tab, defId, node.node.id)
-        }
+        if (tab) enterSubgraph(tab, node)
       },
       onToolboxAction: (hit) => {
         const tab = activeTab()
@@ -3889,19 +4095,29 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         if (b.id === 'core.delete') return deleteSelection()
         if (b.id === 'core.extractSubgraph') return void beginExtractSubgraph()
+        if (b.id === 'core.repeatSelection') return void beginExtractSubgraph(true)
         if (b.id === 'core.flattenSubgraph') return void flattenSelectedSubgraph()
-        const graphId = currentGraphId(tab)
+        const selected = renderer.getScene().nodes.filter((node) => controller.getSelection().has(node.id))
+        const graphId = selected[0]?.source?.graphId ?? currentGraphId(tab)
         const def = tab.store.doc.graphs[graphId]
-        const nodeIds = [...controller.getSelection()].filter((id) => def?.nodes[id])
+        const nodeIds = selected.filter((node) => (node.source?.graphId ?? currentGraphId(tab)) === graphId)
+          .map((node) => node.source?.nodeId ?? node.id).filter((id) => def?.nodes[id])
         if (nodeIds.length === 0) return
-        const menuRequest = toolboxMenuRequest(hit, nodeIds)
+        const menuRequest = toolboxMenuRequest(hit, selected.map((node) => node.id))
         if (menuRequest) {
           openCanvasMenu(menuRequest.target, menuRequest.worldX, menuRequest.worldY, [], menuRequest.submenuId)
           return
         }
         if (b.id === 'core.openSubgraph') {
-          const defId = subgraphDefIdOf(def!.nodes[nodeIds[0]!]!.type)
-          if (defId && tab.store.doc.graphs[defId]) pushGraph(tab, defId, nodeIds[0]!)
+          enterSubgraph(tab, selected[0]!)
+          return
+        }
+        if (b.id === 'core.toggleSubgraphFrame') {
+          const nodeId = nodeIds[0]!
+          tab.store.dispatch({ command: 'view.setSubgraphFrame', params: {
+            graphId, nodeId,
+            open: tab.store.doc.view.graphs[graphId]?.nodes[nodeId]?.frame?.open !== true,
+          } })
           return
         }
         if (b.id === 'core.queueUpToHere') {
@@ -3954,7 +4170,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ? renderer.fieldCompanion(target.hit.node.id, target.hit.row.valueKey)
               : companionDisplays[target.hit.node.id]?.[target.hit.row.valueKey]
             const linked = companionInputs.get(target.hit.node.id)?.has(target.hit.row.inputId) || scene.links.some((link) =>
-              link.to.kind === 'port' && link.to.node === target.hit.node.id &&
+              link.drivesValue !== false && link.to.kind === 'port' && link.to.node === target.hit.node.id &&
               link.to.port === target.hit.row.inputId &&
               (target.hit.row.selector === undefined || link.boundary !== true))
             const summary = editorSummaries()[target.hit.node.id]?.[target.hit.row.valueKey]
@@ -4086,6 +4302,45 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const tab = activeTab()
         if (!tab) return
         const additionalGroups: ResolvedMenuGroup[] = []
+        if (hit.kind === 'boundary-pin' && (hit.regionIndex || hit.regionUntil)) {
+          const reg = props.app.registryForTab(tab)
+          if (reg !== undefined) {
+            const group = regionControlMenuGroup({ document: tab.store.doc, scene: renderer.getScene(), hit,
+              resolve: documentResolver(tab.store.doc, reg.resolve), planner: occurrencePlanner(), disabled: isReadOnlyTab(tab) })
+            if (group !== undefined) additionalGroups.push(group)
+          }
+        }
+        const repeatPin = hit.kind === 'pin' ? hit.pin
+          : hit.kind === 'widget' && hit.row.repeatPin !== undefined
+            ? hit.node.layout.pins.find((pin) => pin.direction === hit.row.repeatPin!.side && pin.portId === hit.row.repeatPin!.port)
+            : undefined
+        const scene = renderer.getScene()
+        const carryTarget = repeatPin !== undefined && 'node' in hit
+          ? { graphId: hit.node.source?.graphId ?? currentGraphId(tab), nodeId: hit.node.source?.nodeId ?? hit.node.id,
+              instancePath: hit.node.source?.instancePath ?? tab.instancePath.get(),
+              side: repeatPin.direction, port: repeatPin.portId }
+          : hit.kind === 'boundary-pin' && scene.occurrence !== undefined && !hit.regionIndex && !hit.regionUntil
+            ? { graphId: tab.graphStack.get().at(-2)!, nodeId: scene.occurrence.owner.node,
+                instancePath: scene.occurrence.owner.instancePath,
+                side: hit.bnode.side === 'inputs' ? 'in' as const : 'out' as const, port: hit.item }
+            : undefined
+        const carryRegistry = props.app.registryForTab(tab)
+        if (carryTarget !== undefined && carryRegistry !== undefined) {
+          const group = carriedPairMenuGroup({ ...carryTarget, document: tab.store.doc, scene,
+            resolve: documentResolver(tab.store.doc, carryRegistry.resolve), disabled: isReadOnlyTab(tab) })
+          if (group !== undefined) additionalGroups.push(group)
+        }
+        if (repeatPin?.repeatChoice !== undefined && 'node' in hit && repeatPin.repeatChoice.choices.length > 1) {
+          const node = hit.node
+          additionalGroups.push({ group: '40-repeat-choice', items: repeatPin.repeatChoice.choices.map((choice) => ({
+            id: `core.repeat.${choice.value}`, label: choice.label, checked: choice.value === repeatPin.repeatChoice!.value,
+            action: { kind: 'command' as const, invocation: {
+              command: repeatPin.direction === 'in' ? 'region.setPortRole' : 'region.setOutputRole',
+              params: { graphId: node.source?.graphId ?? currentGraphId(tab), nodeId: node.source?.nodeId ?? node.id,
+                ...(repeatPin.direction === 'in' ? { side: 'input', portId: repeatPin.portId } : { outputId: repeatPin.portId }), role: choice.value },
+            } },
+          })) })
+        }
         if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined) {
           const slot = hit.pin.dynamicSlot
           // A subgraph node that clears its variant runs the one its
@@ -4149,7 +4404,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         // A field on a subgraph's Inputs panel opens the canvas menu: its view
         // and editors are chosen on the subgraph node itself.
-        if (hit.kind === 'widget' && hit.bnode === undefined) {
+        if (hit.kind === 'widget' && hit.bnode === undefined && hit.row.repeatPin === undefined) {
           const address = widgetRepresentationAddress(hit, currentGraphId(tab))
           const representationGroup = widgetRepresentationMenuGroup({
             ...address,
@@ -4234,10 +4489,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
     const unsubscribePresentation = renderer.onPresentationChange(refreshPresentationNodes)
     const unsubscribeDetailScale = renderer.onDetailMinScaleChange(setDetailMinScale)
-    // A row edited in place is drawn by its field, so the canvas leaves it out.
+    // Fields draw open rows themselves; a Repeat mark keeps its pressed face.
     createEffect(() => {
       const ed = editor()
-      renderer.setOpenRow(ed?.inRow !== undefined && ed !== rowHandedOff() && ed.target.kind === 'input'
+      renderer.setOpenRow(ed?.target.kind === 'input' &&
+        (ed.target.repeatPin !== undefined || ed.inRow !== undefined && ed !== rowHandedOff())
         ? { nodeId: ed.target.nodeId, valueKey: ed.target.valueKey }
         : undefined)
     })
@@ -4596,25 +4852,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           destination: definitions.at(-1)!.name, valid, cancel,
           confirm: () => props.app.dispatchTo(m.tab, { command: 'boundary.showOnAncestor', params }) })
       },
-      openSubgraph: (params) => {
-        const tab = activeTab()
+      openSubgraph: (params, m) => {
+        const tab = m.tab
         const nodeId =
           params && typeof params === 'object' && !Array.isArray(params)
             ? (params as JsonObject)['nodeId']
             : undefined
-        if (!tab || typeof nodeId !== 'string') return
-        const node = tab.store.doc.graphs[currentGraphId(tab)]?.nodes[nodeId]
-        const defId = node ? subgraphDefIdOf(node.type) : undefined
-        if (defId && tab.store.doc.graphs[defId]) {
-          pushGraph(tab, defId, nodeId)
-        }
+        if (typeof nodeId !== 'string') return
+        const node = renderer.getScene().nodes.find((node) => node.id === (m.nodeSceneId ?? nodeId))
+        if (node !== undefined) enterSubgraph(tab, node)
       },
       openNodeHelp: (params, m) => {
         const nodeId = params && typeof params === 'object' && !Array.isArray(params)
           ? (params as JsonObject)['nodeId']
           : undefined
         if (typeof nodeId !== 'string') return
-        const node = m.tab.store.doc.graphs[m.graphId]?.nodes[nodeId]
+        const node = m.tab.store.doc.graphs[m.editGraphId]?.nodes[nodeId]
         if (node) props.app.openNodeHelp(m.tab, node.type)
       },
       createSubgraph: (_params, m) => {
@@ -4625,10 +4878,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
       },
       extractSubgraph: () => { beginExtractSubgraph() },
+      repeatSelection: () => { beginExtractSubgraph(true) },
       removeMember: (params, m) => {
         if (!params || typeof params !== 'object' || Array.isArray(params)) return
         const { nodeId, construct, member } = params as JsonObject
-        if (typeof nodeId === 'string' && typeof construct === 'string' && typeof member === 'string') removeMember(m.tab, m.graphId, nodeId, construct, member)
+        if (typeof nodeId === 'string' && typeof construct === 'string' && typeof member === 'string') removeMember(m.tab, m.editGraphId, nodeId, construct, member)
       },
       pressNodeMenuButton: (params, m) => {
         if (refuseFrozenEdit()) return
@@ -4640,8 +4894,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       flattenSubgraph: () => { flattenSelectedSubgraph() },
       saveBlueprint: (_params, m) => {
-        const nodeId = [...controller.getSelection()][0]
-        if (nodeId !== undefined) void props.app.saveSubgraphAsBlueprint(m.tab.id, m.graphId, nodeId)
+        const { graphId, nodeIds } = lifecycleSelection()
+        const nodeId = nodeIds[0]
+        if (nodeId !== undefined) void props.app.saveSubgraphAsBlueprint(m.tab.id, graphId, nodeId)
       },
       openPalette: (_params, m) => openPaletteAt(m.worldX, m.worldY),
       deleteSelection: () => deleteSelection(),
@@ -4685,37 +4940,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setNetPrompt({ x: m.x, y: m.y, mode: 'rename', netId, initial: net.name })
       },
       groupSelection: () => {
-        // Create a group around the selected nodes' bounding box. Needs the
-        // scene (layout sizes), so it lives here rather than in a command.
         if (refuseFrozenEdit()) return
         const tab = activeTab()
         if (!tab) return
-        const selected = scene.nodes.filter((n) => controller.getSelection().has(n.id))
-        if (selected.length === 0) return
-        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
-        for (const n of selected) {
-          minX = Math.min(minX, n.x)
-          minY = Math.min(minY, n.y)
-          maxX = Math.max(maxX, n.x + n.layout.width)
-          maxY = Math.max(maxY, n.y + n.layout.height)
-        }
-        const pad = 20
-        const headroom = 30 // title band clearance above the topmost node
-        props.app.dispatchTo(tab, {
-          command: 'view.createGroup',
-          params: {
-            graphId: currentGraphId(tab),
-            title: 'Group',
-            bounds: {
-              x: Math.round(minX - pad),
-              y: Math.round(minY - pad - headroom),
-              width: Math.round(maxX - minX + pad * 2),
-              height: Math.round(maxY - minY + pad * 2 + headroom),
-            },
-          },
+        const invocation = selectionGroupInvocation(renderer.getScene(), currentGraphId(tab), {
+          nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
         })
+        if (invocation !== undefined) props.app.dispatchTo(tab, invocation)
       },
-      renameGroup: (params) => {
+      renameGroup: (params, m) => {
         if (refuseFrozenEdit()) return
         const tab = activeTab()
         const groupId =
@@ -4723,16 +4956,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? (params as JsonObject)['groupId']
             : undefined
         if (!tab || typeof groupId !== 'string') return
-        const group = tab.store.doc.view.graphs[currentGraphId(tab)]?.groups?.[groupId]
+        const group = tab.store.doc.view.graphs[m.editGraphId]?.groups?.[groupId]
         if (!group) return
-        const shown = renderer.getScene().groups.find((candidate) => candidate.id === groupId)
+        const shown = renderer.getScene().groups.find((candidate) => candidate.id === m.groupSceneId)
         if (!shown) return
         const tokens = renderer.getDesignTokens()
         const height = tokens.titleFontSize * canvasPaintTokens.type.titleEditorLeading
         setGroupPrompt({
           x: shown.x + tokens.padX, y: shown.y + (GROUP_HEADER_HEIGHT - height) / 2,
           title: { width: shown.width - tokens.padX * 2, height, fontSize: tokens.titleFontSize },
-          groupId, initial: group.title,
+          tab, graphId: m.editGraphId, groupId, initial: group.title,
         })
       },
       renameNode: (params, m) => {
@@ -4742,19 +4975,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? (params as JsonObject)['nodeId']
             : undefined
         if (typeof nodeId !== 'string') return
-        const node = m.tab.store.doc.graphs[m.graphId]?.nodes[nodeId]
+        const node = m.tab.store.doc.graphs[m.editGraphId]?.nodes[nodeId]
         if (!node) return
         const renameRegistry = props.app.registryForTab(m.tab) ?? props.app.keptRegistryForTab(m.tab)
         const renameResolve = renameRegistry ? documentResolver(m.tab.store.doc, renameRegistry.resolve) : undefined
         const originalTitle = renameResolve?.(node.type)?.displayName ?? node.type
-        const shown = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
+        const shown = renderer.getScene().nodes.find((candidate) => candidate.id === (m.nodeSceneId ?? nodeId))
         if (!shown) return
         const rect = renderer.getNodeTitleRect(shown)
         setNodePrompt({
           x: rect.x, y: rect.y,
           title: { width: rect.width, height: rect.height, fontSize: renderer.getDesignTokens().titleFontSize },
           nodeId, initial: node.title ?? originalTitle, originalTitle,
-          tab: m.tab, graphId: m.graphId,
+          tab: m.tab, graphId: m.editGraphId, viewGraphId: m.graphId,
         })
       },
       copySelection: () => { void copySelection() },
@@ -4767,7 +5000,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!m || item.disabled) return
       if (activeTab() !== m.tab || currentGraphId(m.tab) !== m.graphId) return
       canvasEl.focus()
-      if ((item.id.startsWith('core.member.') || item.id.startsWith('core.widget.representation.') || item.id === 'core.widget.histogramVisibility') && refuseFrozenEdit()) return
+      if ((item.id.startsWith('core.member.') || item.id.startsWith('core.widget.representation.') || item.id.startsWith('core.repeat.carry') || item.id === 'core.widget.histogramVisibility' || item.id === 'core.region.until.disconnect') && refuseFrozenEdit()) return
       if (item.action.kind === 'command') {
         props.app.dispatchTo(m.tab, item.action.invocation)
       } else {
@@ -4880,11 +5113,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     ): Promise<void> => {
       const tab = owner?.tab ?? activeTab()
       if (!tab) return
-      const graphId = owner?.graphId ?? currentGraphId(tab)
+      const visibleGraphId = owner?.graphId ?? currentGraphId(tab)
+      const destination = p.linkDrop?.destination
+      const frame = destination?.frameId === undefined ? undefined
+        : renderer.getScene().nodes.find((node) => node.id === destination.frameId)
+      if (destination?.frameId !== undefined && frame?.frame?.graphId !== destination.graphId) return
+      const graphId = destination?.graphId ?? visibleGraphId
+      const position = { x: Math.round(p.worldX - (frame?.frame?.offsetX ?? 0)),
+        y: Math.round(p.worldY - (frame?.frame?.offsetY ?? 0)) }
       if (entry.type === '__dinkster.reroute') {
         let outcome
         if (p.splice) {
-          outcome = await props.app.dispatchEditTo(tab, { command: 'reroute.insert', params: { graphId, linkId: p.splice.linkId, position: p.splice.position } })
+          outcome = await insertRerouteAt(p.splice)
         } else if (p.linkDrop) {
           const expectedId = tab.store.predictedRerouteId(graphId)
           if (!expectedId) return
@@ -4919,7 +5159,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphId,
           type: entry.type,
           ...(virtualKind !== undefined ? { virtual: true } : {}),
-          position: { x: Math.round(p.worldX), y: Math.round(p.worldY) },
+          position,
           values,
           ...(Object.keys(dynamic).length > 0 ? { dynamic } : {}),
         },
@@ -4928,12 +5168,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // rejected connect rolls back the insert, never leaving half).
       const connect = p.splice !== undefined && schema !== undefined
         ? linkSpliceInvocations(graphId, expectedId, schema, p.splice)
-        : p.linkDrop !== undefined ? linkDropInvocations(p.linkDrop, graphId, expectedId, schema) : []
+        : p.linkDrop !== undefined ? linkDropInvocations(p.linkDrop, graphId, expectedId, schema, renderer.getScene(), tab.store.doc) : []
       if (p.linkDrop !== undefined && connect.length === 0) return
-      const target = captureLifecycleTarget(tab, graphId)
+      const target = captureLifecycleTarget(tab, visibleGraphId)
       const selectionVersion = selVersion()
-      if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(expectedId, { linkId: p.splice.linkId })
-      else if (wire !== undefined) renderer.setPlacementWire(expectedId, wire, ghost)
+      const placedId = placedSceneNodeId(frame, expectedId)
+      if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(placedId, { linkId: p.splice.linkId })
+      else if (wire !== undefined) renderer.setPlacementWire(placedId, wire, ghost)
       try {
         const outcome = await props.app.dispatchEditTo(
           tab,
@@ -4944,13 +5185,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         )
         if (outcome.ok) setRecentNodeTypes((items) => [entry.type, ...items.filter((item) => item !== entry.type)].slice(0, 8))
         if (outcome.ok && selVersion() === selectionVersion && tab.store.doc.graphs[graphId]?.nodes[expectedId] !== undefined) {
-          target.selectNodes([expectedId])
+          target.selectNodes([placedId])
         } else if (!outcome.ok && target.isCurrent()) {
           showGestureRefusal(outcome.diagnostics)
         }
-        if (!outcome.ok) renderer.setPlacementWire(expectedId, undefined)
+        if (!outcome.ok) renderer.setPlacementWire(placedId, undefined)
       } catch (error) {
-        renderer.setPlacementWire(expectedId, undefined)
+        renderer.setPlacementWire(placedId, undefined)
         throw error
       } finally {
         target.dispose()
@@ -5864,6 +6105,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         document: tab.store.doc,
         graphId: gid,
         instancePath: viewInstancePath(tab),
+        visibleNodes: scene.nodes,
         portSideOf: (nodeId, port) => {
           const pins = scene.nodes.find((node) => node.id === nodeId)?.layout.pins ?? []
           if (pins.some((pin) => pin.direction === 'in' && pin.address.port === port)) return 'input'
@@ -5934,7 +6176,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       renderer.setCompanions(companionDisplays)
       const linkedWidgetInputs = new Map<string, Map<string, boolean>>()
       for (const link of scene.links) {
-        if (link.to.kind !== 'port') continue
+        if (link.drivesValue === false || link.to.kind !== 'port') continue
         let ports = linkedWidgetInputs.get(link.to.node)
         if (!ports) linkedWidgetInputs.set(link.to.node, (ports = new Map()))
         ports.set(link.to.port, ports.get(link.to.port) === true || link.boundary !== true)
@@ -6065,7 +6307,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         badges: model.badges,
         onResult: (id, error) => props.app.reportNodeDecorationResult(id, error),
       })
-      renderer.setBadges(decorations.badges)
+      renderer.setBadges({ ...decorations.badges, ...Object.fromEntries(scene.nodes.filter((node) => node.isSubgraph &&
+        (node.frame !== undefined || node.regionKind === 'repeat')).map((node) => [node.id, [
+        ...(decorations.badges[node.id] ?? []),
+        ...(node.frame !== undefined ? [{ id: 'core.closeSubgraphFrame', glyph: 'Close', icon: 'panel-top-close' as const,
+          placement: 'title' as const, color: defaultTokens.colors.label }] : []),
+        { id: 'core.repeat', glyph: 'Repeat', icon: 'repeat' as const, placement: 'title' as const,
+          color: defaultTokens.colors.label,
+          ...(node.frame !== undefined ? { pressed: node.regionKind === 'repeat' } : { interactive: false as const }),
+        },
+      ]])) })
       renderer.setNodeDecorations(decorations.presentation)
       renderer.setRowMarks(model.rowProblems)
       const nodeOutputTexts = lens.id === 'standard' ? model.outputTexts : {}
@@ -6115,7 +6366,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const editorWires: EditorWires = {
         wired: (nodeId, inputId) => nodeId === panelFace?.id ? Object.hasOwn(panel!.fields!.wired, inputId)
           : companionInputs.get(nodeId)?.has(inputId) === true || scene.links.some((link) =>
-            link.to.kind === 'port' && link.to.node === nodeId && link.to.port === inputId),
+            link.drivesValue !== false && link.to.kind === 'port' && link.to.node === nodeId && link.to.port === inputId),
         carried: (nodeId, valueKey) => nodeId === panelFace?.id ? panel!.fields!.wired[valueKey]?.value : companionDisplays[nodeId]?.[valueKey]?.value,
       }
       refreshPresentationNodes()
@@ -6263,13 +6514,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       docTick()
       selectionScopesChanged()
       const tab = activeTab()
-      const def = tab ? tab.store.doc.graphs[currentGraphId(tab)] : undefined
-      const sel = def ? [...controller.getSelection()].filter((id) => def.nodes[id]) : []
+      const selected = renderer.getScene().nodes.filter((node) => controller.getSelection().has(node.id))
+      const graphId = selected[0]?.source?.graphId ?? (tab ? currentGraphId(tab) : undefined)
+      const def = tab && graphId !== undefined ? tab.store.doc.graphs[graphId] : undefined
+      const sel = def ? selected.filter((node) => (node.source?.graphId ?? currentGraphId(tab!)) === graphId)
+        .map((node) => node.source?.nodeId ?? node.id).filter((id) => def.nodes[id]) : []
       if (!tab || isReadOnlyTab(tab) || !def || sel.length === 0) {
         renderer.setToolbox([])
         return
       }
-      const selectedColors = sel.map((id) => tab.store.doc.view.graphs[currentGraphId(tab)]?.nodes[id]?.color ?? null)
+      const selectedColors = sel.map((id) => tab.store.doc.view.graphs[graphId!]?.nodes[id]?.color ?? null)
       const sharedColor = selectedColors.every((color) => color === selectedColors[0]) ? selectedColors[0] : undefined
       const modifications = [
         toolboxButton({
@@ -6279,7 +6533,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }),
       ]
       const rows: ToolboxRow[] = []
-      if (currentGraphId(tab) === tab.store.doc.root) {
+      if (graphId === tab.store.doc.root) {
         backendsTick()
         const blockedReason = props.app.engineOffReason(tab, message)
         const scopes = blockedReason === undefined ? props.app.previewSelectionExecutionScopes(tab, sel) : undefined
@@ -6301,17 +6555,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const defId = subgraphDefIdOf(def.nodes[sel[0]!]!.type)
         if (defId !== undefined && tab.store.doc.graphs[defId]) {
           modifications.push(toolboxButton({ id: 'core.openSubgraph', icon: 'group', label: message('canvas.hover.toolbox.open') }))
+          const open = tab.store.doc.view.graphs[graphId!]?.nodes[sel[0]!]?.frame?.open === true
+          modifications.push(toolboxButton({ id: 'core.toggleSubgraphFrame', icon: open ? 'panel-top-close' : 'group', label: open ? 'Close' : 'Open in place' }))
         }
       }
       // One selected node gets no create button, so a subgraph node's
       // toolbox never shows the subgraph icon as both its mark and an
       // action; the menu and the shortcut still create from one node.
-      if (sel.length > 1) {
+      if (sel.length > 1 && selectedSurface() !== undefined) {
         modifications.push(toolboxButton({
           id: 'core.extractSubgraph',
           icon: 'subgraph',
           label: message('canvas.hover.toolbox.create'),
           disabled: !canExtractSubgraph(),
+        }))
+      }
+      if (!canFlattenSubgraph()) {
+        modifications.push(toolboxButton({
+          id: 'core.repeatSelection', icon: 'repeat', label: 'Repeat', disabled: !canExtractSubgraph(),
         }))
       }
       if (canFlattenSubgraph()) {
@@ -6365,9 +6626,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // own folds apart from the subgraph node outside. Such an editor has
       // no other place to open.
       if (IN_NODE_EDITORS[hit.row.viewId] !== undefined) {
-        const graphId = currentGraphId(tab)
+        const graphId = hit.node.source?.graphId ?? currentGraphId(tab)
+        const nodeId = hit.node.source?.nodeId ?? hit.node.id
         const owner = hit.bnode !== undefined ? { inputsPanel: true }
-          : tab.store.doc.graphs[graphId]?.nodes[hit.node.id] !== undefined ? { nodeId: hit.node.id } : undefined
+          : tab.store.doc.graphs[graphId]?.nodes[nodeId] !== undefined ? { nodeId } : undefined
         if (owner !== undefined) {
           void props.app.dispatchTo(tab, {
             command: 'view.setEditorUnfolded',
@@ -6481,7 +6743,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
 
       const tokens = renderer.getDesignTokens()
-      const inRow = editsInRow(tab, hit.node, hit.row)
+      const inRow = hit.row.repeatPin === undefined && editsInRow(tab, hit.node, hit.row)
       const rowLookups = inRow ? rowLookupsOf(tab, hit.node.id, hit.row.inputId) : undefined
       const fieldInsetY = tokens.rowGeometry.fieldInsetY
       const inputItem = schema?.body.find((item) => item.kind === 'input' && item.id === hit.row.inputId)
@@ -6514,6 +6776,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? Object.values(hit.row.parts.writes)[0]!
             : hit.row.valueKey,
           ...(hit.row.parts !== undefined ? { parts: hit.row.parts } : {}),
+          ...(hit.row.repeatPin !== undefined ? { repeatPin: hit.row.repeatPin } : {}),
+          ...(hit.row.repeatBinding === true ? { repeatBinding: true as const } : {}),
           ...(hit.row.familyOwner !== undefined ? { familyOwner: hit.row.familyOwner } : {}),
           ...(hit.row.optionsTarget !== undefined ? { optionsTarget: hit.row.optionsTarget } : {}),
           ...(hit.row.materialize !== undefined ? { materialize: hit.row.materialize } : {}),
@@ -7580,17 +7844,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const copySelection = async (): Promise<void> => {
       const tab = activeTab()
       if (!tab) return
-      const graphId = currentGraphId(tab)
+      const selection = lifecycleSelection()
+      const graphId = selection.graphId
       const scopeToken = `clipboard-${++clipboardScopeSeq}`
-      const membership = scene.groupMembership ?? initialGroupMembership(groupItemGeometry(scene))
+      const membership = selection.groupMembership ?? initialGroupMembership(groupItemGeometry(selection.scene))
       const envelope = serializeSelection(tab.store.doc, graphId, {
-        nodes: controller.getSelection(),
-        reroutes: controller.getRerouteSelection(),
-        groups: controller.getGroupSelection(),
+        nodes: selection.nodeIds,
+        reroutes: selection.rerouteIds,
+        groups: selection.groupIds,
       }, scopeToken, membership)
       if (!envelope) return
       const graph = tab.store.doc.graphs[graphId]!
-      const endpointTypes = clipboardSceneEndpointTypes(scene)
+      const endpointTypes = clipboardSceneEndpointTypes(selection.scene)
       clipboardScopes.clear()
       clipboardScopes.set(scopeToken, {
         tab,
@@ -7827,13 +8092,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       selectAll: () => controller.selectAll(),
       setSelectedMode: (mode) => {
         const tab = activeTab()
-        const nodeIds = [...controller.getSelection()]
-        if (!tab || nodeIds.length === 0) return
-        const def = tab.store.doc.graphs[currentGraphId(tab)]
+        const selected = scene.nodes.filter((node) => controller.getSelection().has(node.id))
+        if (!tab || selected.length === 0) return
         const nextMode = mode === 'active'
           ? 'active'
-          : toggledSelectionMode(nodeIds.map((id) => def?.nodes[id]?.mode ?? 'active'), mode)
-        props.app.dispatchTo(tab, { command: 'node.setMode', params: { graphId: currentGraphId(tab), nodeIds, mode: nextMode } })
+          : toggledSelectionMode(selected.map((node) => node.node.mode ?? 'active'), mode)
+        props.app.dispatchTo(tab, commandForScene(scene, { command: 'node.setMode', params: {
+          graphId: currentGraphId(tab), nodeIds: selected.map((node) => node.id), mode: nextMode,
+        } }))
       },
       toggleSelectedCollapsed: () => {
         const tab = activeTab()
@@ -7932,9 +8198,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const topLeft = titleCenteredPlacement(pointer, placement.geometry)
       const wire = placement.anchor?.linkDrop === undefined ? undefined : renderer.getOverlay().ghostLink
       const ghost = wire === undefined ? undefined : armedPlacementGhost(placement.displayName, pointer, placement.geometry)
+      const drop = placement.anchor?.linkDrop
       clearArmedPlacement()
       void commitPaletteEntry(placement.entry, {
         ...placement.anchor,
+        ...(drop === undefined ? {} : { linkDrop: { ...drop, destination: linkDropDestination(renderer.getScene(), pointer,
+          drop.seeking === 'in' ? drop.fixedFrom : drop.fixedInto) } }),
         x: event.clientX - rect.left,
         y: event.clientY - rect.top,
         worldX: topLeft.x,
@@ -9060,9 +9329,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <div class="link-menu-layer" data-testid="link-double-click-backdrop" tabIndex={-1} onPointerDown={(event) => { if (event.target === event.currentTarget && performance.now() - linkMenuOpenedAt > LINK_MENU_DISMISS_GRACE_MS) setLinkDoubleClickMenu(undefined) }} onKeyDown={(event) => { if (event.key === 'Escape') setLinkDoubleClickMenu(undefined) }} ref={(element) => queueMicrotask(() => element.focus())}>
             <div class="link-double-click-menu" data-testid="link-double-click-menu" style={{ left: `${linkMenu.x}px`, top: `${linkMenu.y}px` }}>
               <ProductButton icon={Plus} variant="ghost" size="compact" type="button" onClick={() => {
-                const tab = activeTab()
                 setLinkDoubleClickMenu(undefined)
-                if (tab) props.app.dispatchTo(tab, { command: 'reroute.insert', params: { graphId: currentGraphId(tab), linkId: linkMenu.context.linkId, position: linkMenu.context.position } })
+                void insertRerouteAt(linkMenu.context)
               }}>Add reroute</ProductButton>
               <ProductButton icon={Plus} variant="ghost" size="compact" type="button" onClick={() => {
                 setLinkDoubleClickMenu(undefined)

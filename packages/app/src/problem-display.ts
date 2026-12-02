@@ -1,4 +1,5 @@
 import {
+  asNodeId,
   boundaryItems,
   documentResolver,
   diag,
@@ -14,7 +15,7 @@ import {
   type Occurrence,
   type WorkflowDocument,
 } from '@dinkster/core'
-import { outputRowKey, type ProblemKind, type RowProblemMap } from '@dinkster/canvas'
+import { boundarySceneId, outputRowKey, type ProblemKind, type RowProblemMap } from '@dinkster/canvas'
 import type { ExecutionState } from '@dinkster/client'
 
 export interface ProblemSchemaRegistry {
@@ -224,16 +225,16 @@ function diagnosticRow(diagnostic: Diagnostic, nodeId: string, portSideOf: PortS
     // A field can have a companion output but no input pin. Its declared
     // input identity takes precedence over the visible pin's direction.
     if (diagnostic.data?.['input'] === port.port) return port.port
-    return portSideOf?.(nodeId, port.port) === 'output' ? outputRowKey(port.port) : port.port
+    const direction = diagnostic.refs?.find((ref) => ref.nodeId === nodeId && ref.portId === port.port)?.direction
+      ?? portSideOf?.(nodeId, port.port)
+    return direction === 'output' ? outputRowKey(port.port) : port.port
   }
   for (const ref of diagnostic.refs ?? []) {
     if (ref.nodeId !== nodeId) continue
-    if (ref.direction === 'output') {
-      if (ref.portId !== undefined) return outputRowKey(ref.portId)
-      continue
-    }
-    const row = ref.valueKey ?? ref.portId
-    if (row !== undefined) return row
+    if (ref.portId === undefined) continue
+    const direction = ref.direction ?? (diagnostic.data?.['input'] === ref.portId
+      ? 'input' : portSideOf?.(nodeId, ref.portId))
+    return direction === 'output' ? outputRowKey(ref.portId) : ref.portId
   }
   return undefined
 }
@@ -255,7 +256,7 @@ function withoutSupersededTypeProblems(diagnostics: readonly Diagnostic[]): read
 }
 
 /**
- * Project current document diagnostics onto nodes in one visible graph: one
+ * Project diagnostics onto a visible graph and its inline body nodes: one
  * line per cause, so a cause reported by several sources counts once. Info is
  * omitted. Refs are preferred; occurrence anchors cover compiler diagnostics.
  */
@@ -264,33 +265,52 @@ export function deriveProblemProjection(args: {
   readonly document?: WorkflowDocument
   readonly graphId: string
   readonly instancePath: readonly string[] | undefined
+  readonly visibleNodes?: readonly {
+    readonly id: string
+    readonly source?: { readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[] }
+  }[]
   /** Tells an anchored output port from an input; anchors default to inputs. */
   readonly portSideOf?: PortSideOf
 }): ProblemProjection {
   const lines: Record<string, NodeProblemLine[]> = {}
+  const rows: Record<string, Record<string, NodeProblemKind>> = {}
+  const ownerId = args.instancePath?.at(-1)
+  const ownerPath = args.instancePath?.slice(0, -1) ?? []
+  const owner = args.document === undefined || ownerId === undefined ? undefined
+    : resolveNodeOccurrence(args.document, { node: asNodeId(ownerId), instancePath: ownerPath.map(asNodeId) })
+  const boundary = args.document?.graphs[args.graphId]?.boundary
   const seen = new Set<string>()
   const groups = args.document === undefined ? [] : groupNodeProblems(args.diagnostics, args.document, args.graphId, args.instancePath, false)
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
-    const nodeIds = new Set<string>()
+    const nodeIds = new Map<string, string>()
     const ancestors = new Set<string>()
-    for (const target of diagnosticNodeTargets(diagnostic, args.document)) {
+    const targets = diagnosticNodeTargets(diagnostic, args.document)
+    for (const target of targets) {
       if (target.source === 'ref') {
         // Node ids are graph-local. A graph-less ref remains useful to
         // problemDisplay, but cannot soundly select a node in this view.
         if (target.graphId === args.graphId && (target.instancePath === undefined ||
           (args.instancePath !== undefined && target.instancePath.length === args.instancePath.length &&
-            target.instancePath.every((id, index) => id === args.instancePath![index])))) nodeIds.add(target.nodeId)
+            target.instancePath.every((id, index) => id === args.instancePath![index])))) nodeIds.set(target.nodeId, target.nodeId)
       } else if (target.source === 'occurrence' && args.instancePath !== undefined &&
         (args.document === undefined || target.graphId === args.graphId) &&
         target.instancePath?.length === args.instancePath.length &&
         target.instancePath.every((id, index) => id === args.instancePath![index])) {
-        nodeIds.add(target.nodeId)
+        nodeIds.set(target.nodeId, target.nodeId)
       } else if (target.source === 'port' && args.instancePath !== undefined &&
         args.document?.graphs[args.graphId]?.nodes[target.nodeId] !== undefined) {
         // A port-only anchor has no graph identity. Qualify it only against
         // the active graph instead of scanning graph-local node ids.
-        nodeIds.add(target.nodeId)
+        nodeIds.set(target.nodeId, target.nodeId)
+      }
+      for (const node of args.visibleNodes ?? []) {
+        const source = node.source
+        if (source === undefined || target.graphId !== source.graphId || target.nodeId !== source.nodeId) continue
+        if (target.instancePath === undefined ? target.source !== 'ref'
+          : target.instancePath.length !== source.instancePath.length ||
+            !target.instancePath.every((id, index) => id === source.instancePath[index])) continue
+        nodeIds.set(node.id, source.nodeId)
       }
     }
     if (args.document !== undefined && args.instancePath !== undefined) {
@@ -301,26 +321,42 @@ export function deriveProblemProjection(args: {
           !args.instancePath.every((id, index) => id === path[index])) continue
         const nodeId = path[args.instancePath.length]!
         if (args.document.graphs[args.graphId]?.nodes[nodeId] === undefined) continue
-        nodeIds.add(nodeId)
+        nodeIds.set(nodeId, nodeId)
         ancestors.add(nodeId)
       }
     }
     const kind = problemKindOf(diagnostic)
-    for (const nodeId of nodeIds) {
-      const row = ancestors.has(nodeId) ? undefined : diagnosticRow(diagnostic, nodeId, args.portSideOf)
+    if (owner !== undefined && ownerId !== undefined &&
+      subgraphDefIdOf(args.document!.graphs[owner.graphId]!.nodes[ownerId]!.type) === args.graphId &&
+      targets.some((target) => target.nodeId === ownerId && target.graphId === owner.graphId &&
+        (target.instancePath === undefined || target.instancePath.length === ownerPath.length &&
+          target.instancePath.every((id, index) => id === ownerPath[index])))) {
+      const row = diagnosticRow(diagnostic, ownerId, (_node, port) =>
+        boundaryItems(boundary, 'inputs').some((item) => item.id === port) ? 'input'
+          : boundaryItems(boundary, 'outputs').some((item) => item.id === port) ? 'output' : undefined)
+      for (const side of ['inputs', 'outputs'] as const) {
+        for (const item of boundaryItems(boundary, side)) {
+          const key = side === 'inputs' ? item.id : outputRowKey(item.id)
+          if (row !== key) continue
+          const marks = (rows[boundarySceneId(side)] ??= {})
+          if (marks[key] !== 'error') marks[key] = kind
+        }
+      }
+    }
+    for (const [sceneId, nodeId] of nodeIds) {
+      const row = ancestors.has(sceneId) ? undefined : diagnosticRow(diagnostic, nodeId, (_node, port) => args.portSideOf?.(sceneId, port))
       // A failed node rule reaches the view from the editor and from compile,
       // whose copy prefixes the node's name; the rule's index names the cause.
       const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
       const key = JSON.stringify(rule === undefined
-        ? [nodeId, row ?? null, diagnostic.code, diagnostic.message, diagnostic.anchor?.occurrence]
-        : [nodeId, diagnostic.code, rule, diagnostic.anchor?.occurrence])
+        ? [sceneId, row ?? null, diagnostic.code, diagnostic.message, diagnostic.anchor?.occurrence]
+        : [sceneId, diagnostic.code, rule, diagnostic.anchor?.occurrence])
       if (seen.has(key)) continue
       seen.add(key)
-      ;(lines[nodeId] ??= []).push({ kind, diagnostic, ...(row === undefined ? {} : { row }) })
+      ;(lines[sceneId] ??= []).push({ kind, diagnostic, ...(row === undefined ? {} : { row }) })
     }
   }
   const nodes: Record<string, readonly NodeProblemLine[]> = {}
-  const rows: Record<string, Record<string, NodeProblemKind>> = {}
   for (const [nodeId, nodeLines] of Object.entries(lines)) {
     nodes[nodeId] = [...nodeLines.filter((line) => line.kind === 'error'), ...nodeLines.filter((line) => line.kind === 'warning')]
     for (const line of nodeLines) {
@@ -388,6 +424,10 @@ export function compilerProblemMessage(
   registry: ProblemSchemaRegistry | undefined,
 ): string | undefined {
   if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
+  if (diagnostic.code === 'dinksterGraph.gatherNonConcrete' || diagnostic.code === 'dinksterGraph.flattenNonConcrete') {
+    return t('problemBox.collectedTypeUnknown')
+  }
+  if (diagnostic.code === 'compile.region.bypassUnsupported') return t('problemBox.repeatCannotBypass')
   const input = diagnostic.data?.['input']
   const output = diagnostic.data?.['output']
   if (diagnostic.code === 'compile.port.unknownInput' && typeof input === 'string') return t('problemBox.inputGone', { input })

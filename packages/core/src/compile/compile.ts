@@ -134,7 +134,7 @@ import type {
   SelectorChoice,
 } from './artifact.js'
 import { semanticHashOf } from './hash.js'
-import { effectiveOccurrenceTopology, type EffectiveLinkIdentity } from './effective-topology.js'
+import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
 import { occurrenceTypeSolver } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
 
@@ -305,6 +305,7 @@ export function documentNodeResolver(
       definitionResolve,
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
+      node.region?.kind === 'repeat' && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
     )
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
     const effective = shape && resolvePrimitive(graphId, node, instancePath)
@@ -601,6 +602,7 @@ function compileImpl(
   const regionInputs = new Map<string, Map<string, Json>>()
   /** runtimeId -> inputId -> promoted-value override (first write wins: outer beats inner). */
   const overrides = new Map<string, Map<string, Json>>()
+  const wiredLiterals = new Set<string>()
   interface ControllerSource {
     readonly source: ControllerNodeInputSource
     readonly widget: WidgetSpec
@@ -1288,12 +1290,12 @@ function compileImpl(
         }))
         return undefined
       }
-      if (item.binds.kind === 'unbound') return undefined
       if (item.binds.viaReroute !== undefined) {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
         if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
         return { structuralSource: { path: [...path, node.id], defId: childId, endpoint: { reroute: item.binds.viaReroute } } }
       }
+      if (item.binds.kind === 'unbound') return undefined
       if (item.binds.kind === 'widgetTap') {
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: item.binds }]
         if (routeIsSuppressed([...path, node.id], delivery, route)) return undefined
@@ -1776,6 +1778,7 @@ function compileImpl(
           const occ: Occurrence = { instancePath: path, node: node.id }
           const runtimeId = occurrenceKey(occ)
           const elab = elabAt(ctx, node, schema)
+          const count = elab.inputs.find((input) => input.spec.id === node.region?.countPort)
           flat.set(runtimeId, {
             runtimeId,
             occ,
@@ -1783,7 +1786,7 @@ function compileImpl(
             node,
             elab,
             linkedInputs: new Set(),
-            inputs: {},
+            inputs: count === undefined ? {} : { [count.spec.id]: count.spec.widget!.default as Json },
           })
           regions.set(runtimeId, {
             runtimeId,
@@ -2085,6 +2088,8 @@ function compileImpl(
     for (const [key, value] of Object.entries(fn.node.values)) {
       const input = fn.elab.inputsByValueKey.get(key)
       if (!input) {
+        // Lists determine the rounds while Repeat keeps the typed count for switching back.
+        if (fn.node.region?.kind === 'repeat' && key === '$times') continue
         // Dormant dynamic-scoped values (inactive combo branches, hidden
         // dependents, removed members) are preserved-by-design state, not
         // junk - never warn, never compile.
@@ -2382,6 +2387,7 @@ function compileImpl(
       // Would-run recording happens before exact lowering and uses the same
       // route engine. Hypothetical branches write no diagnostics.
       if (!isPortEndpoint(link.to)) continue
+      if (link.to.node === DINKSTER_REGION_PSEUDO_NODE && link.to.port === 'until') continue
       recordWouldRunConnection(link.from, link.to, link.delivery)
       if (queryingSources) continue
       connections.push({ from: link.from, to: link.to, what: link.what, ...(link.delivery ? { delivery: link.delivery } : {}) })
@@ -2537,6 +2543,7 @@ function compileImpl(
             recordSuccessfulDelivery(dst)
             continue
           }
+          wiredLiterals.add(JSON.stringify([dst.runtimeId, dst.inputId]))
           // Passthrough traced to a known value or tap value: bake, same
           // precedence as a connection through one delivery path with no
           // write-through). Same typed-literal lowering as the direct
@@ -2958,8 +2965,17 @@ function compileImpl(
       { anchor: { occurrence: fn.occ } }))
   }
 
+  const missingCarriedOutputs = includedRegions.flatMap((region) =>
+    boundaryItems(graphOf(region.childId)?.boundary, 'outputs').flatMap((item) =>
+      item.binds.kind === 'unbound' && region.node.region?.outputRoles?.[item.id]?.kind === 'state'
+        ? [diag('warning', 'compile', 'compile.input.missing', `Carried output '${item.displayName ?? item.id}' has no value or connection`, {
+          blocksExecution: true,
+          anchor: { occurrence: region.occ, port: { node: region.node.id, port: asPortId(item.id) } },
+          refs: [{ graphId: region.parentDefId, nodeId: region.node.id, portId: item.id, direction: 'output' }],
+        })] : []))
+  diags.push(...missingCarriedOutputs)
   const errors = diags.filter((d) => d.severity === 'error')
-  if (errors.length > 0) return { result: { ok: false, diagnostics: diags } }
+  if (errors.length > 0 || missingCarriedOutputs.length > 0) return { result: { ok: false, diagnostics: diags } }
 
   // -- Assemble artifact -------------------------------------------------------
 
@@ -3147,19 +3163,22 @@ function compileImpl(
   const nativeInputs = (compiled: PromptNode, scopeRegion?: RegionLowering) =>
     Object.fromEntries(Object.entries(compiled.inputs)
       .map(([inputId, value]) => [inputId, wireInput(value, scopeRegion)]))
-  const sourceForBoundaryOutput = (
+  const sourceForRegionOutput = (
     region: RegionLowering,
     outputId: string,
+    endpoint?: LinkEndpoint,
   ): { readonly node: string; readonly output: string } | undefined => {
-    const source = resolveOutputPort(
-      region.occ.instancePath,
-      region.parentDefId,
-      { node: region.node.id, port: outputId as PortRef['port'] },
-      diags,
-      undefined,
-      [],
-      region.runtimeId,
-    )
+    const source = endpoint !== undefined
+      ? { structuralSource: { path: region.childPath, defId: region.childId, endpoint } }
+      : resolveOutputPort(
+          region.occ.instancePath,
+          region.parentDefId,
+          { node: region.node.id, port: outputId as PortRef['port'] },
+          diags,
+          undefined,
+          [],
+          region.runtimeId,
+        )
     const fail = (reason: string): undefined => {
       diags.push(diag('error', 'compile', 'compile.region.outputUnresolved', `region output '${outputId}' ${reason}`, { anchor: { occurrence: region.occ } }))
       return undefined
@@ -3224,7 +3243,7 @@ function compileImpl(
     let type: TypeExpr | undefined
     const region = regions.get(runtimeId)
     if (region) {
-      const source = sourceForBoundaryOutput(region, output.address.port)
+      const source = sourceForRegionOutput(region, output.address.port)
       const producer = source && [...flat.values()].find((candidate) => ownerRegionOf(candidate)?.runtimeId === runtimeId && localRuntimeId(candidate.runtimeId, region) === source.node)
       const producerIndex = producer?.elab.outputs.filter((item) => item.wireable !== false).findIndex((item) => nativeOutputId(producer.runtimeId, item) === source?.output)
       const inner = producer && producerIndex !== undefined && producerIndex >= 0 ? nativeOutputType(producer.runtimeId, producerIndex) : undefined
@@ -3311,11 +3330,16 @@ function compileImpl(
       const region = regions.get(fn.runtimeId)
       const compiled = prompt[fn.runtimeId]
       if (!compiled) continue
+      toSource[path] = occurrenceKey(fn.occ)
       validationContext.set(path, validationNode(fn))
       if (!region) {
+        const fixedSeedInputs = fn.elab.inputs.filter((input) => input.spec.seed === true && input.apiName !== undefined &&
+          !fn.linkedInputs.has(input.spec.id) && wiredLiterals.has(JSON.stringify([fn.runtimeId, input.spec.id])))
+          .map((input) => input.apiName!)
         nodes[nodeId] = {
           nodeType: compiled.class_type,
           inputs: nativeInputs(compiled, scopeRegion),
+          ...(fixedSeedInputs.length > 0 ? { fixedSeedInputs } : {}),
           ...(compiled.outputMembers ? { outputMembers: compiled.outputMembers } : {}),
           ...(compiled.slotVariants ? { slotVariants: compiled.slotVariants } : {}),
         }
@@ -3325,6 +3349,7 @@ function compileImpl(
       const child = graphOf(region.childId)!
       const boundarySchema = deriveBoundarySchema(child, resolve, undefined, (inner) => resolveNode(child.id, inner)).schema
       const ports: Record<string, Json> = {}
+      if (contract.countPort !== undefined) ports[contract.countPort] = { kind: 'concrete', types: ['INT'] }
       for (const item of boundarySchema?.body ?? []) {
         if (item.kind !== 'input') continue
         const incoming = nativeInputType(fn, item.id)
@@ -3338,8 +3363,8 @@ function compileImpl(
       }
       const outputs: Record<string, DinksterRegionOutputWire> = {}
       for (const item of boundaryItems(child.boundary, 'outputs')) {
-        if (item.id === contract.continueOutput) continue
-        const source = sourceForBoundaryOutput(region, item.id)
+        if (item.id === contract.continueOutput || item.id === contract.untilOutput) continue
+        const source = sourceForRegionOutput(region, item.id)
         if (!source) continue
         const role = contract.outputRoles?.[item.id]
         const outputId = region.stateOutputAliases.get(item.id) ?? item.id
@@ -3352,11 +3377,18 @@ function compileImpl(
       }
       const continueSource = contract.continueOutput === undefined
         ? undefined
-        : sourceForBoundaryOutput(region, contract.continueOutput)
+        : sourceForRegionOutput(region, contract.continueOutput)
+      const untilEndpoint = contract.kind === 'repeat' ? regionUntilSource(doc, region.occ) : undefined
+      const untilSource = untilEndpoint !== undefined
+        ? sourceForRegionOutput(region, 'until', untilEndpoint)
+        : contract.untilOutput === undefined ? undefined
+        : sourceForRegionOutput(region, contract.untilOutput)
       nodes[nodeId] = {
         region: {
           kind: contract.kind,
           ports,
+          ...(contract.countPort !== undefined ? { countPort: contract.countPort } : {}),
+          ...(untilSource !== undefined ? { untilSource } : {}),
           ...(contract.elementPorts !== undefined ? { elementPorts: contract.elementPorts } : {}),
           ...(contract.statePorts !== undefined ? { statePorts: contract.statePorts } : {}),
           ...(contract.binding !== undefined ? { binding: contract.binding } : {}),

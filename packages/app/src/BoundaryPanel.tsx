@@ -1050,22 +1050,24 @@ export function BoundaryPanel(props: { app: AppState }) {
                 </ProductButton>
               )}
             </For>
-            <ProductButton size="compact"
-              type="button"
-              class="boundary-button"
-              data-region-output={item().id}
-              data-role-choice="continue"
-              data-tooltip-label={message('boundary.region.output.continuation')}
-              data-tooltip-detail={message('boundary.region.output.occurrenceOnly')}
-              aria-label={`Use output ${item().displayName ?? item().id} as continuation`}
-              aria-pressed={region().continueOutput === item().id}
-              disabled={editingDisabled()}
-              onClick={() => regionDispatch('region.setContinueOutput', {
-                ...(region().continueOutput === item().id ? {} : { outputId: item().id }),
-              })}
-            >
-              continuation
-            </ProductButton>
+            <Show when={region().kind !== 'repeat'}>
+              <ProductButton size="compact"
+                type="button"
+                class="boundary-button"
+                data-region-output={item().id}
+                data-role-choice="continue"
+                data-tooltip-label={message('boundary.region.output.continuation')}
+                data-tooltip-detail={message('boundary.region.output.occurrenceOnly')}
+                aria-label={`Use output ${item().displayName ?? item().id} as continuation`}
+                aria-pressed={region().continueOutput === item().id}
+                disabled={editingDisabled()}
+                onClick={() => regionDispatch('region.setContinueOutput', {
+                  ...(region().continueOutput === item().id ? {} : { outputId: item().id }),
+                })}
+              >
+                continuation
+              </ProductButton>
+            </Show>
           </div>
         }
       >
@@ -1311,7 +1313,7 @@ export function BoundaryPanel(props: { app: AppState }) {
               : message('boundaryPanel.empty.required')}</span>
           </Setting>
         </Show>
-        <Show when={regionCtx()}>
+        <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
           {(ctx) => (
             <Setting label={message('boundaryPanel.role')}>
               <RegionRoles row={row()} region={ctx().region} />
@@ -1492,7 +1494,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           <Show when={frozen()}>
             <p class="boundary-frozen" data-testid="boundary-frozen" role="status">{message('boundaryPanel.frozen')}</p>
           </Show>
-          <Show when={regionCtx()}>
+          <Show when={regionCtx()?.region.kind !== 'repeat' ? regionCtx() : undefined}>
             {(region) => (
               <div
                 class="region-panel"
@@ -1525,25 +1527,27 @@ export function BoundaryPanel(props: { app: AppState }) {
                     )}
                   </For>
                 </div>
-                <div class="region-control" role="group" aria-label="Maximum iterations">
-                  <label class="region-control-label" for="region-max-iterations">Maximum iterations</label>
-                  <ProductNumberInput
-                    id="region-max-iterations"
-                    testId="region-max-iterations"
-                    inputMode="numeric"
-                    min={1}
-                    step={1}
-                    ariaLabel="Maximum iterations"
-                    disabled={editingDisabled()}
-                    value={region().region.maxIterations ?? ''}
-                    onCommit={(raw) => {
-                      const value = raw.trim()
-                      regionDispatch('region.setMaxIterations', {
-                        maxIterations: value === '' ? null : Number(value),
-                      })
-                    }}
-                  />
-                </div>
+                <Show when={region().region.kind !== 'repeat'}>
+                  <div class="region-control" role="group" aria-label="Maximum iterations">
+                    <label class="region-control-label" for="region-max-iterations">Maximum iterations</label>
+                    <ProductNumberInput
+                      id="region-max-iterations"
+                      testId="region-max-iterations"
+                      inputMode="numeric"
+                      min={1}
+                      step={1}
+                      ariaLabel="Maximum iterations"
+                      disabled={editingDisabled()}
+                      value={region().region.maxIterations ?? ''}
+                      onCommit={(raw) => {
+                        const value = raw.trim()
+                        regionDispatch('region.setMaxIterations', {
+                          maxIterations: value === '' ? null : Number(value),
+                        })
+                      }}
+                    />
+                  </div>
+                </Show>
                 <Show when={notice()?.key === 'region'}>
                   <p class="boundary-message" data-tone="notice" data-testid="region-notice" role="status">{notice()!.text}</p>
                 </Show>

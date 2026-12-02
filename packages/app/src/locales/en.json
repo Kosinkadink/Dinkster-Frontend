@@ -1792,6 +1792,8 @@
   "problemBox.outputSourceGone": "the output that fed it no longer exists.",
   "problemBox.namedOutputSourceGone": "\"{node}\" no longer has the output that fed it.",
   "problemBox.cannotRunWiring": "This cannot run as it is.",
+  "problemBox.collectedTypeUnknown": "Its type is not known yet, so it cannot be collected.",
+  "problemBox.repeatCannotBypass": "A repeating frame cannot be bypassed. Mute it instead.",
   "problemBox.wiringWarning": "Something here may not work as it is.",
   "problemBox.inputGone": "This node no longer has the input \"{input}\". A wire is still connected to it.",
   "problemBox.outputGone": "This node no longer has the output \"{output}\". A wire is still connected to it.",
@@ -3056,6 +3058,7 @@
   "canvas.record.fieldOf": "Field of {record}",
   "canvas.members.cannotReorder": "Cannot reorder: this list has a fixed order.",
   "canvas.editRefused": "Cannot make that change: it is not supported here.",
+  "canvas.subgraph.selectOneSurface": "Select things inside one frame to make a subgraph.",
   "canvas.wire.rerouteUnfed": "Nothing feeds this point yet.",
   "videoPreview.frame": "Frame {frame}",
   "videoPreview.frames": "{count, plural, one {# frame} other {# frames}}",
@@ -3093,5 +3096,11 @@
   "videoPreview.download": "Download preview",
   "typeProblem.group.value": "a group of {count, plural, one {# value} other {# values}}",
   "typeProblem.group.name": "group of {count, plural, one {# value} other {# values}}",
-  "typeProblem.group.plural": "groups of {count, plural, one {# value} other {# values}}"
+  "typeProblem.group.plural": "groups of {count, plural, one {# value} other {# values}}",
+  "canvas.repeat.markHelp.element": "One item of the list goes in per round.",
+  "canvas.repeat.markHelp.broadcast": "The whole value goes in every round.",
+  "canvas.repeat.markHelp.gather": "Every round's value, in order, as one list.",
+  "canvas.repeat.markHelp.compact": "The same, without rounds that gave nothing.",
+  "canvas.repeat.markHelp.flatten": "Each round gives a list; they leave as one list.",
+  "canvas.repeat.markHelp.last": "Only the final round's value."
 }
