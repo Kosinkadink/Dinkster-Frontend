@@ -2421,7 +2421,7 @@ describe('Boundary sample acceptance compilation', () => {
       const nativeField = nativeText.options.find((option) => option.key === 'text')!.rows[0]!
       const { outer: _scope, ...field } = fields.find((row) => row.spec.id === caption)!.spec
       expect(field).toEqual({
-        ...nativeField, id: caption, displayName: 'mode.text', optional: true,
+        ...nativeField, id: caption, displayName: 'text', optional: true,
         widget: { widgetType: 'STRING', options: {}, default: fallback },
       })
       expect(fields.some((row) => row.spec.id === picture)).toBe(false)
