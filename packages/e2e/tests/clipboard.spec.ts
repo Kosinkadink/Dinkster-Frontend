@@ -190,14 +190,14 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
           frame: { id: 'frame', type: '#body', values: {} },
           nested: { id: 'nested', type: '#wrapper', values: {} },
           n0: { id: 'n0', type: 'CopyValue', values: { label: 'outside' } },
-          n1: { id: 'n1', type: 'CopyPreview', values: {} },
+          n1: { id: 'n1', type: 'CopyPreview', values: { label: 'outside preview' } },
         }, links: {
           l0: { id: 'l0', from: { node: 'n0', port: 'value' }, to: { node: 'n1', port: 'value' } },
           wall: { id: 'wall', from: { node: 'n0', port: 'value' }, to: { node: 'frame', port: 'wall' } },
         }, nets: {}, reroutes: {} },
         body: { id: 'body', name: 'Body', nextOrdinal: 10, nodes: {
           n0: { id: 'n0', type: 'CopyValue', values: { label: 'inside' } },
-          n1: { id: 'n1', type: 'CopyPreview', values: {} },
+          n1: { id: 'n1', type: 'CopyPreview', values: { label: 'inside preview' } },
           wall: { id: 'wall', type: 'CopyPreview', values: { label: 'wall' } },
         }, links: {
           l0: { id: 'l0', from: { node: 'n0', port: 'value' }, to: { reroute: 'r0' } },
@@ -241,6 +241,7 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
     { nodes: ['n0', 'frame', ...addresses.first], bends: [addresses.bends[0]!], groups: [addresses.groups[0]!], count: 2, links: 1, frames: 1 },
     { nodes: ['n0', ...addresses.first, ...addresses.shared], bends: addresses.bends, groups: addresses.groups, count: 4, links: 2, frames: 0 },
     { nodes: ['n0', addresses.first[0]!, addresses.shared[1]!], bends: [], groups: [], count: 3, links: 0, frames: 0 },
+    { nodes: ['n0', 'frame', ...addresses.shared], bends: [addresses.bends[1]!], groups: [addresses.groups[1]!], count: 5, links: 3, frames: 1 },
   ]
   for (const [index, selected] of cases.entries()) {
     const positions = await page.evaluate(({ nodes, bends, groups }) => {
@@ -267,13 +268,26 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
         links: Object.entries(doc.graphs.g0!.links).filter(([id]) => id !== 'l0' && id !== 'wall').map(([, link]) => link),
         bends: Object.values(doc.view.graphs.g0!.reroutes ?? {}),
         groups: Object.values(doc.view.graphs.g0!.groups ?? {}),
+        selectedGroups: [...window.__dinksterTest!.controller!.getGroupSelection()],
+        selectedBends: [...window.__dinksterTest!.controller!.getRerouteSelection()],
       }
     })
     expect(pasted.nodes).toHaveLength(selected.count)
     expect(pasted.links).toHaveLength(selected.links)
     expect(pasted.nodes.filter((item) => item.data.type.startsWith('#'))).toHaveLength(selected.frames)
-    expect(pasted.bends).toHaveLength(index === 0 || index === 2 ? 1 : 0)
-    expect(pasted.groups).toHaveLength(index === 0 || index === 2 ? 1 : 0)
+    expect(pasted.bends).toHaveLength(index === 1 || index === 3 ? 0 : 1)
+    expect(pasted.groups).toHaveLength(index === 1 || index === 3 ? 0 : 1)
+    expect(pasted.selectedGroups).toEqual(pasted.groups.map((group) => group.id))
+    const nodeRef = (label: string) => ({ node: pasted.nodes.find((item) => item.data.values.label === label)!.data.id, port: 'value' })
+    const expectedLinks = []
+    if (index === 0) expectedLinks.push({ from: nodeRef('outside'), to: nodeRef('outside preview') })
+    if (selected.frames > 0) expectedLinks.push({ from: nodeRef('outside'),
+      to: { node: pasted.nodes.find((item) => item.data.type === '#body')!.data.id, port: 'wall' } })
+    if (pasted.bends.length > 0) {
+      const bend = { reroute: pasted.selectedBends[0]! }
+      expectedLinks.push({ from: nodeRef('inside'), to: bend }, { from: bend, to: nodeRef('inside preview') })
+    }
+    expect(pasted.links.map(({ from, to }) => JSON.stringify({ from, to })).sort()).toEqual(expectedLinks.map((link) => JSON.stringify(link)).sort())
     const outside = pasted.nodes.find((item) => item.data.values.label === 'outside')!
     expect(outside.view.position!.x).toBeGreaterThan(1000)
     const inside = pasted.nodes.find((item) => item.data.values.label === 'inside')
@@ -292,6 +306,36 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
           y: 120 - Math.min(...nodes.map((node) => node.y)) * 0.85, scale: 0.85 })
       })
       await page.screenshot({ path: testInfo.outputPath('mixed-copy-paste.png') })
+      const drag = await page.evaluate(() => {
+        const renderer = window.__dinksterTest!.renderer!
+        const controller = window.__dinksterTest!.controller!
+        const group = renderer.getScene().groups.find((item) => controller.getGroupSelection().has(item.id))!
+        const viewport = renderer.getViewport()
+        const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+        return { x: rect.left + (group.x + group.width - 40) * viewport.scale + viewport.x,
+          y: rect.top + (group.y + 10) * viewport.scale + viewport.y }
+      })
+      await page.mouse.move(drag.x, drag.y)
+      await page.mouse.down()
+      await page.mouse.move(drag.x + 34, drag.y + 51, { steps: 5 })
+      await page.mouse.up()
+      const moved = await page.evaluate(() => {
+        const view = window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!
+        return {
+          nodes: [...window.__dinksterTest!.controller!.getSelection()].map((id) => view.nodes[id]!.position!),
+          bend: Object.values(view.reroutes ?? {})[0]!.position!,
+          group: Object.values(view.groups ?? {})[0]!.bounds,
+        }
+      })
+      for (const [index, position] of moved.nodes.entries()) {
+        expect(position.x - pasted.nodes[index]!.view.position!.x).toBeCloseTo(40, 1)
+        expect(position.y - pasted.nodes[index]!.view.position!.y).toBeCloseTo(60, 1)
+      }
+      expect(moved.bend.x - pasted.bends[0]!.position!.x).toBeCloseTo(40, 1)
+      expect(moved.bend.y - pasted.bends[0]!.position!.y).toBeCloseTo(60, 1)
+      expect(moved.group.x - pasted.groups[0]!.bounds.x).toBeCloseTo(40, 1)
+      expect(moved.group.y - pasted.groups[0]!.bounds.y).toBeCloseTo(60, 1)
+      await page.keyboard.press('Control+z')
     }
     await page.keyboard.press('Control+z')
     await expect.poll(() => page.evaluate(() => {

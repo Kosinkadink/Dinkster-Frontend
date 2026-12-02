@@ -872,6 +872,7 @@ export interface ClipboardPastePlan {
   readonly invocation: CommandInvocation
   readonly nodeIds: readonly string[]
   readonly rerouteIds: readonly string[]
+  readonly groupIds: readonly string[]
 }
 
 /**
@@ -977,6 +978,7 @@ export function planClipboardPaste(
   // (group-alloc.ts), same exhaustion boundary as materialize.
   const groupFloor = groupAllocationFloor(doc, graphId)
   if (normalized.groups.length > Number.MAX_SAFE_INTEGER - groupFloor) return undefined
+  const groupIds = normalized.groups.map((_, index) => `grp${groupFloor + index}`)
   const nodeIds = normalized.nodes.map(() => formatAllocatedId('n', ordinal++, actor))
   const rerouteIds = normalized.reroutes.map(() => formatAllocatedId('r', ordinal++, actor))
   const pasteEnvelope = connectInputs && normalized.version >= 2
@@ -1005,6 +1007,7 @@ export function planClipboardPaste(
     invocation,
     nodeIds,
     rerouteIds,
+    groupIds,
   }
 }
 

@@ -8232,8 +8232,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphStillOwned: () => !graphRetired,
           doc: () => tab.store.doc,
           dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
-          onPasted: (nodeIds, rerouteIds) => {
-            if (activeTab() === tab) controller.setSelection([...nodeIds], [], [...rerouteIds])
+          onPasted: (nodeIds, rerouteIds, groupIds) => {
+            if (activeTab() === tab) controller.setSelection(nodeIds, [], rerouteIds, groupIds)
           },
         })
       } finally {
