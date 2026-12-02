@@ -778,7 +778,7 @@ const previewPanelDefaultHeight = (tokens: DesignTokens): number =>
 /** A text box the user sizes stays within its line limits. */
 export const clampTextBoxLines = (lines: number): number => Math.min(
   canvasPaintTokens.widget.textBoxEdge.maxLines,
-  Math.max(canvasPaintTokens.widget.textBoxEdge.minLines, Math.round(lines)),
+  Math.max(canvasPaintTokens.widget.textBoxEdge.minLines, lines),
 )
 
 const isTextBoxRow = (row: LayoutRow): row is Extract<LayoutRow, { kind: 'widget' }> =>
@@ -1043,7 +1043,7 @@ export function withPreviewRegion(layout: NodeLayout, tokens: DesignTokens): Nod
 /**
  * Activate the Standard-view string result region. Image previews use their
  * separate region and take precedence before this helper is called. Open, the
- * region takes the node's resize surplus in whole rows, at least
+ * region takes the node's resize surplus, at least
  * `textOutputMinRows`; without a size request it fits the result up to
  * `textOutputMaxRows`. Folded, it is only its caption row. Text boxes keep
  * their own heights.
@@ -1071,17 +1071,17 @@ export function withTextOutputRegion(
   }
   const { preview: _preview, resizeHeightOffset: _resizeHeightOffset, ...open } = layout
   const captionBottom = boxedMinHeight(open, tokens) + tokens.previewGap + tokens.previewCaptionHeight
-  const rowCount = folded
+  const bodyHeight = folded
     ? 0
     : open.height > open.minHeight
-      ? Math.max(minRows, Math.floor((open.height - captionBottom) / tokens.rowHeight))
-      : Math.max(minRows, Math.min(maxRows, Math.trunc(lineCount)))
-  const regionHeight = tokens.previewCaptionHeight + tokens.rowHeight * rowCount
+      ? Math.max(minRows * tokens.rowHeight, open.height - captionBottom)
+      : tokens.rowHeight * Math.max(minRows, Math.min(maxRows, Math.trunc(lineCount)))
+  const regionHeight = tokens.previewCaptionHeight + bodyHeight
   const rows = ownHeightRows(open, tokens)
   const y = rows.reduce((bottom, row) => Math.max(bottom, row.y + row.height), open.headerHeight) + (open.trailingButtonNoticeHeight ?? 0)
   return {
     ...open,
-    height: captionBottom + tokens.rowHeight * rowCount,
+    height: captionBottom + bodyHeight,
     minHeight: captionBottom + (folded ? 0 : tokens.rowHeight * minRows),
     rows,
     pins: remappedPins(open, rows),
@@ -1154,14 +1154,12 @@ export function projectNodeLayoutHeight(
     }
   }
   if (layout.textOutput !== undefined && layout.textOutput.folded !== true) {
-    // An open text result takes the height in whole rows.
-    const rowsTall = Math.floor(extra / tokens.rowHeight)
     return {
       ...layout,
-      height: layout.minHeight + rowsTall * tokens.rowHeight,
+      height,
       textOutput: {
         ...layout.textOutput,
-        height: tokens.previewCaptionHeight + (canvasPaintTokens.node.textOutputMinRows + rowsTall) * tokens.rowHeight,
+        height: tokens.previewCaptionHeight + canvasPaintTokens.node.textOutputMinRows * tokens.rowHeight + extra,
       },
     }
   }

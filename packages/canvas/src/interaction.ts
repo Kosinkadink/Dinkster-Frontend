@@ -728,9 +728,9 @@ function commandsForFrameBounds(scene: Scene, bounds: ReturnType<typeof frameBou
   })
 }
 
-/** Whole lines a text box shows now, counting any resize surplus it was given. */
+/** Lines a text box shows now, counting any resize surplus it was given. */
 const visibleTextBoxLines = (row: Extract<LayoutRow, { kind: 'widget' }>, tokens: DesignTokens): number =>
-  Math.max(row.rows, Math.floor((row.height - multilineWidgetHeight(0, tokens)) / tokens.multilineText.lineHeight))
+  Math.max(row.rows, (row.height - multilineWidgetHeight(0, tokens)) / tokens.multilineText.lineHeight)
 
 export interface ResizeBounds {
   readonly x: number
@@ -1448,7 +1448,7 @@ type Gesture =
   /** A member dragged by its grip; `index` is where a release puts it in the stored order. */
   | { readonly kind: 'grip'; readonly hit: Extract<Hit, { kind: 'grip' }>; moved: boolean; index?: number | undefined }
   | {
-      /** Dragging a text box's bottom edge: its height follows in whole lines. */
+      /** Dragging a text box's bottom edge: its height follows the pointer by the pixel. */
       readonly kind: 'text-box-lines'
       readonly nodeId: string
       readonly valueKey: string
@@ -4386,7 +4386,8 @@ export class InteractionController {
         g.moved = true
         const w = this.renderer.toWorld(sx, sy)
         const step = this.renderer.getDesignTokens().multilineText.lineHeight
-        g.lines = clampTextBoxLines(g.startLines + Math.round((w.y - g.startWY) / step))
+        // Whole pixels keep the stored lines short and the node height whole.
+        g.lines = clampTextBoxLines(Math.round(g.startLines * step + w.y - g.startWY) / step)
         this.pushOverlay({ textBoxLines: { nodeId: g.nodeId, valueKey: g.valueKey, lines: g.lines } })
         return
       }
@@ -6257,7 +6258,7 @@ export class InteractionController {
    * Store one text box's height in lines. Every other row, the preview, and
    * the text output keep their heights: a node with a manual size moves its
    * stored height by the same amount in the same undo step, and the node's
-   * resize surplus on this box gives way to the whole lines it now has.
+   * resize surplus on this box gives way to the lines it now has.
    */
   private commitTextBoxLines(scene: Scene, nodeId: string, valueKey: string, lines: number): void {
     const node = scene.nodes.find((candidate) => candidate.id === nodeId)
