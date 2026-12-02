@@ -151,6 +151,14 @@ export function NodePalette(props: {
   widgetRegistry: WidgetRegistry
   typeDisplayNames?: TypeDisplayNames | undefined
   catalogRecovery?: JSX.Element
+  replacement?: {
+    readonly count: number
+    readonly losses: (entry: PaletteEntry) => { readonly wires: readonly {
+      readonly label: string
+      readonly color?: string
+      readonly shape?: 'circle' | 'diamond'
+    }[]; readonly rows: readonly string[] }
+  } | undefined
   bounds: () => { left: number; top: number; width: number; height: number }
   onCommit: (entry: PaletteEntry) => void
   onHelp?: (entry: PaletteEntry) => void
@@ -183,6 +191,7 @@ export function NodePalette(props: {
   const matches = createMemo(() => {
     const filters = parseSearchFilters(query())
     const pool = entries().filter((entry) => {
+      if (props.replacement !== undefined && (entry.schema === undefined || entry.install !== undefined || entry.kind === 'utility' || entry.kind === 'blueprint')) return false
       const drop = props.anchor.linkDrop
       if (drop !== undefined && !paletteEntryMatchesLinkDrop(entry, drop)) return false
       const splice = props.anchor.splice
@@ -218,22 +227,32 @@ export function NodePalette(props: {
       const eligible = new Set(pool)
       return search()(filters.text, { limit: 200, filter: (entry) => eligible.has(entry) })
     }
-    return pool.sort((a, b) => a.name.localeCompare(b.name) || a.type.localeCompare(b.type))
+    const sorted = pool.sort((a, b) => a.name.localeCompare(b.name) || a.type.localeCompare(b.type))
+    if (props.replacement !== undefined) {
+      const lossy = (entry: PaletteEntry) => { const loss = props.replacement!.losses(entry); return loss.wires.length + loss.rows.length > 0 }
+      return sorted.sort((a, b) => Number(lossy(a)) - Number(lossy(b)))
+    }
+    return sorted
   })
   const row = (entry: PaletteEntry): ProductSearchRow => {
     const drop = props.anchor.linkDrop
+    const losses = props.replacement?.losses(entry)
     const target = drop !== undefined && entry.schema !== undefined ? autoConnectTarget(entry.schema, drop.anchorType, drop.seeking) : undefined
     const detail = entry.install !== undefined ? message('search.notInstalled') :
       target !== undefined ? message(drop!.seeking === 'in' ? 'palette.connection.into' : 'palette.connection.from', { port: target.label }) :
         paletteEntryIdentity(entry, duplicates()).visible ?? searchPlace(entry.category)
     return {
       key: `entry:${entry.type}`, title: entry.name, fuzzyTitle: true, detail,
+      ...(losses === undefined || losses.wires.length + losses.rows.length === 0 ? {} : {
+        status: message(losses.rows.length === 0 ? 'palette.replace.lossCount' : losses.wires.length === 0 ? 'palette.replace.rowLossCount' : 'palette.replace.mixedLossCount',
+          { count: losses.wires.length, rows: losses.rows.length }),
+      }),
       icon: entry.kind === 'blueprint' ? BlueprintIcon : entry.kind === 'utility' ? Wrench : PanelTop,
       ...(entry.install === undefined ? {} : { detailIcon: Download }),
     }
   }
   const groups = createMemo((): readonly ProductSearchGroup[] => {
-    const recent = parseSearchFilters(query()).text === ''
+    const recent = props.replacement === undefined && parseSearchFilters(query()).text === ''
       ? recentFirst(matches().filter((entry) => props.recentTypes().includes(entry.type)), (entry) => entry.type, props.recentTypes(), 8)
       : []
     const recentTypes = new Set(recent.map((entry) => entry.type))
@@ -261,7 +280,7 @@ export function NodePalette(props: {
     const entry = matches().find((item) => `entry:${item.type}` === key)
     if (entry !== undefined) props.onCommit(entry)
   }
-  const kinds = () => [
+  const kinds = () => props.replacement !== undefined ? [] : [
     { id: 'all', label: message('search.kind.all') },
     ...(['node', 'blueprint', 'utility', 'subgraph'] as const).filter((id) => id !== 'subgraph' || entries().some((entry) => entry.kind === id))
       .map((id) => ({ id, label: message(`palette.kind.${id === 'node' ? 'nodes' : id === 'blueprint' ? 'blueprints' : id === 'utility' ? 'utilities' : 'subgraphs'}`) })),
@@ -390,7 +409,7 @@ export function NodePalette(props: {
   createEffect(() => { props.bounds(); queueMicrotask(place) })
   return <Portal><div class="dinkster-root palette-layer node-palette-layer" data-testid="palette-backdrop">
     <div class="node-palette search-dialog" data-testid="node-palette" role="dialog" aria-modal="true"
-      aria-label={message(props.anchor.linkDrop === undefined ? 'palette.action.addNode' : 'palette.dialog.addCompatibleNode')}
+      aria-label={message(props.replacement !== undefined ? 'palette.replace.action' : props.anchor.linkDrop === undefined ? 'palette.action.addNode' : 'palette.dialog.addCompatibleNode')}
       data-link-drop={props.anchor.linkDrop?.seeking}
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.key !== 'Tab') return
@@ -401,7 +420,9 @@ export function NodePalette(props: {
         else if (!event.shiftKey && index === controls.length - 1) { event.preventDefault(); controls[0]?.focus() }
       }}
       ref={panel}>
-      <ProductSearch label={message('palette.action.addNode')} placeholder={message('palette.search.addNodePlaceholder')}
+      <ProductSearch label={message(props.replacement !== undefined ? 'palette.replace.action' : 'palette.action.addNode')}
+        placeholder={props.replacement === undefined ? message('palette.search.addNodePlaceholder') : props.replacement.count > 1
+          ? message('palette.replace.selectionPlaceholder', { count: props.replacement.count }) : message('palette.replace.placeholder')}
         query={query()} onQuery={changeQuery}
         kinds={kinds()} kind={kind()} onKind={(value) => { setKind(value); setCurrent(undefined) }}
         chips={[
@@ -437,12 +458,17 @@ export function NodePalette(props: {
         empty={{ title: message('palette.empty.title'), detail: message(query().trim() === '' ? 'palette.empty.filters' : 'palette.empty.query') }}
         hints={[
           { keys: ['Up', 'Down'], label: message('search.hint.move') },
-          { keys: ['Enter'], label: message(selected()?.install !== undefined ? 'search.hint.install' : 'search.hint.placeNode') },
-          ...(props.catalogRecovery === undefined ? [{ keys: ['Tab'], label: message('search.hint.nextKind') }] : []),
+          { keys: ['Enter'], label: message(props.replacement !== undefined ? 'palette.replace.hint' : selected()?.install !== undefined ? 'search.hint.install' : 'search.hint.placeNode') },
+          ...(props.catalogRecovery === undefined && props.replacement === undefined ? [{ keys: ['Tab'], label: message('search.hint.nextKind') }] : []),
           { keys: ['Esc'], label: message('search.hint.close') },
         ]}
         preview={selected() === undefined ? undefined : <Show when={selected()}>{(entry) => <>
           <ProductSearchNodePreview title={entry().name}
+            {...(props.replacement === undefined ? {} : { losses: {
+              label: message('palette.replace.loses'), ...props.replacement.losses(entry()),
+              moreLabel: (count: number) => message('palette.replace.more', { count }),
+              wireCountLabel: (count: number) => message('palette.replace.wireCount', { count }),
+            } })}
             {...(entry().description === undefined ? {} : { description: entry().description! })}
             place={[searchPlace(entry().category), entry().pack].filter(Boolean).join(' - ')}
             flags={[
