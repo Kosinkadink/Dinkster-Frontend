@@ -67,19 +67,19 @@ test('catalog recovery replaces empty-search announcements until nodes return', 
   await expect(search.getByRole('status')).toHaveText('No matches')
 })
 
-test('a recovery notice in a short search scrolls with the results and never paints over the key hints', async ({ page }) => {
+test('a recovery notice in a short search scrolls with the results and keeps the current row inside the panel', async ({ page }) => {
   await page.goto('/#node-search')
   const search = page.getByTestId('node-search-disabled')
   await search.evaluate((root) => { root.style.maxHeight = '200px' })
   await search.getByRole('combobox').fill('reroute')
   const results = search.locator('.dinkster-search-results')
-  const hints = (await search.locator('.dinkster-search-hints').boundingBox())!
+  const panel = (await search.locator('.dinkster-search-panel').boundingBox())!
   const row = search.getByRole('option', { name: /Reroute/ })
   await expect(row).toHaveAttribute('aria-selected', 'true')
   const inside = async (target: typeof row) => {
     const box = (await results.boundingBox())!
     const item = (await target.boundingBox())!
-    return item.y >= box.y && item.y + item.height <= box.y + box.height && box.y + box.height <= hints.y
+    return item.y >= box.y && item.y + item.height <= box.y + box.height && box.y + box.height <= panel.y + panel.height
   }
   await expect.poll(() => inside(row)).toBe(true)
   await results.evaluate((element) => { element.scrollTop = 0 })

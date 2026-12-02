@@ -80,12 +80,6 @@ export interface ProductSearchGroup {
   readonly note?: string
 }
 
-/** Alternative shortcuts for one action along the bottom. */
-export interface ProductSearchHint {
-  readonly keys: readonly string[]
-  readonly label: string
-}
-
 /** A requirement before the query, such as the type a dropped wire carries. */
 export interface ProductSearchChip {
   readonly label: string
@@ -254,7 +248,7 @@ const FLOATING_EDGE_GAP = 8
 
 /**
  * The one search surface: the field, kinds as named tabs, groups of
- * one-line rows, the key hints, and a preview of the current row beside
+ * one-line rows, and a preview of the current row beside
  * the list or floating to its right. It owns keyboard movement only: the
  * caller owns the rows, their order, what the current row is and what
  * choosing a row does, so every search in the product reads the same.
@@ -289,7 +283,6 @@ export function ProductSearch(props: {
   notice?: JSX.Element
   /** Shown in the list's place while it has no rows. */
   empty?: { title: string; detail?: string }
-  hints?: readonly ProductSearchHint[]
   /** The current row's preview; nothing is drawn without it. */
   preview?: JSX.Element
   /** Beside the list inside the surface, or floating to its right. */
@@ -744,20 +737,6 @@ export function ProductSearch(props: {
             </aside>
           </Show>
         </div>
-        <Show when={(props.hints?.length ?? 0) > 0}>
-          <div class="dinkster-search-hints" aria-hidden="true">
-            <For each={props.hints}>
-              {(hint) => (
-                <span class="dinkster-search-hint">
-                  <For each={hint.keys}>
-                    {(keys) => <ProductShortcut keys={keys} />}
-                  </For>
-                  <span>{hint.label}</span>
-                </span>
-              )}
-            </For>
-          </div>
-        </Show>
         </Show>
       </div>
       <Show when={props.resultsVisible !== false && props.preview !== undefined && props.previewPlace === 'floating'}>
