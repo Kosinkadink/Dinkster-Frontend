@@ -13,7 +13,7 @@ import { createRegistryPainter } from '../src/registry-painter.js'
 import { createInNodeEditorScene, inNodeEditorExamples } from '../gallery/in-node-editors.js'
 import { createSaveTargetScene } from '../gallery/save-target-box.js'
 import { canvasGridLayer, CanvasRenderer, dropTargetKey, PIN_DIAMOND_SCALE, PIN_SLICE_DIVIDER_SCREEN_PX, sceneVisualBounds, type CompanionDisplay, type PresenceActor } from '../src/renderer.js'
-import { BYPASSED_BADGE, ERROR_BADGE, hitTestBadge, MUTED_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, outputRowKey, SUBGRAPH_BADGE, subgraphBadge } from '../src/badges.js'
+import { BYPASSED_BADGE, ERROR_BADGE, type BadgePlacement, hitTestBadge, MUTED_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, outputRowKey, SUBGRAPH_BADGE, subgraphBadge } from '../src/badges.js'
 import { hitTest, hitTestPin, hoveredNodeAt } from '../src/hit.js'
 import { commandForScene } from '../src/interaction.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasColorsForTheme, canvasPaintTokens, canvasTypePaintForTheme, defaultTokens, typeColor, type DesignTokens } from '../src/tokens.js'
@@ -2921,6 +2921,26 @@ describe('node chrome paint on the live renderer', () => {
     expect(single.some((c) => c.method === 'roundRect' && c.args[0] === node.x - 3 && c.args[1] === node.y - 3)).toBe(false)
   })
 
+  it('draws the dashed union outline around the selected nodes\' tabs, not through them', () => {
+    const scene = fixtureScene('clean')
+    let tabs: BadgePlacement[] = []
+    const calls = paintWith(scene, (r) => {
+      r.setBadges({ c1: [MUTED_BADGE], c2: [PROBLEM_WARNING_BADGE] })
+      r.setOverlay({ selection: new Set(['c1', 'c2']) })
+      tabs = ['c1', 'c2'].flatMap((id) => [...r.getNodeBadgeLayout(nodeOf(scene, id))])
+    })
+    expect(tabs.map((tab) => tab.badge.placement ?? 'above')).toEqual(['above', 'below'])
+    const dash = calls.findIndex((c) => c.method === 'setLineDash' && JSON.stringify(c.args[0]) === '[5,4]')
+    const outline = calls.slice(dash).find((c) => c.method === 'strokeRect')!
+    const [x, y, width, height] = outline.args as number[]
+    for (const tab of tabs) {
+      expect(tab.x).toBeGreaterThan(x!)
+      expect(tab.y).toBeGreaterThan(y!)
+      expect(tab.x + tab.width).toBeLessThan(x! + width!)
+      expect(tab.y + tab.height).toBeLessThan(y! + height!)
+    }
+  })
+
   it('keeps an unknown wired value in its own widget look with the stored value struck through', () => {
     const scene = constructsScene((json) => {
       json.graphs.g0.nodes.fs.values = { f: 3.5 }
@@ -4030,7 +4050,7 @@ describe('badge and toolbox paint on the live renderer', () => {
       ...defaultTokens,
       colors: {
         ...defaultTokens.colors,
-        mutedBadge: '#123456',
+        label: '#123456',
         bypassedBadge: '#654321',
       },
     }

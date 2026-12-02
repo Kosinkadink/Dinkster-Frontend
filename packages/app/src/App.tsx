@@ -12,7 +12,7 @@ import { failureMessage } from './request-failure.js'
 import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
-import type { DinksterValuesClient, ExecutionState, LibraryProject } from '@dinkster/client'
+import type { DinksterValuesClient, ExecutionState, ExecutionStatus, LibraryProject } from '@dinkster/client'
 import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
@@ -29,11 +29,6 @@ import Server from 'lucide-solid/icons/server'
 import Users from 'lucide-solid/icons/users'
 import Workflow from 'lucide-solid/icons/workflow'
 import LayoutTemplate from 'lucide-solid/icons/layout-template'
-import AudioLines from 'lucide-solid/icons/audio-lines'
-import Box from 'lucide-solid/icons/box'
-import FileIcon from 'lucide-solid/icons/file'
-import FileText from 'lucide-solid/icons/file-text'
-import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
 import { defaultProductStrings, ProductImageUnavailable, ProductSpellcheckProvider, ProductStringsProvider } from '@dinkster/ui'
 import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
@@ -147,8 +142,8 @@ import { WorkflowQueueControl } from './WorkflowQueueControl.js'
 import { EngineRunControl } from './EngineRunControl.js'
 import { ChosenRun, RunDetails, RunActivityControl, RunRow, tookText, type ChosenRunFact, RunSection, placeInLine, runAge, runIsPending, useNow } from './RunControls.js'
 import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
-import { executedImageInventory, executedImageLabel, executionThumbnail, type ExecutedImage } from './executed-image-inventory.js'
-import { RunThumbnail } from './RunThumbnail.js'
+import { executedFiles, executedImageInventory, executedImageLabel, type ExecutedImage } from './executed-image-inventory.js'
+import { ExecutionSquare, RunSquare, fileIcon, runStatusIcon } from './RunThumbnail.js'
 import {
   beginTabDragModel,
   moveTabDragModel,
@@ -1465,7 +1460,6 @@ export function App(props: {
     // queued one only once its name is pressed, so the list stays one line each.
     const selected = () => selectedRunKey() === p.exec.key ||
       (selectedRunKey() === undefined && !runIsPending(p.exec) && selectedRun()?.key === p.exec.key)
-    const thumbnail = () => runIsPending(p.exec) ? undefined : executionThumbnail(p.exec)
     const [detailsOpen, setDetailsOpen] = createSolidSignal(false)
     // No button goes beside a finished run's menu here, so the menu sits at the end of the title line.
     const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>()
@@ -1483,8 +1477,9 @@ export function App(props: {
       cancelling={cancelling().has(executionKey(p.exec.ref))}
       onCancel={() => { void app.cancelExecution(p.exec.ref) }}
       onOpen={() => { void app.openExecutionView(p.exec.ref) }}
-      thumbnail={<Show when={thumbnail()}>{(asset) => <RunThumbnail
-        url={app.assetUrlForExecution(p.exec.ref, asset().digest)} mediaType={asset().mediaType} />}</Show>}
+      thumbnail={<Show when={!pending()}><ExecutionSquare execution={p.exec}
+        assetUrl={(digest) => app.assetUrlForExecution(p.exec.ref, digest)}
+        values={(backendsTick(), app.valuesForExecution(p.exec.ref))} /></Show>}
       selected={selected()}
       lineEnd={<Show when={selected() && !runIsPending(p.exec)}><span class="run-row-menu" ref={setMenuMount} /></Show>}
       onSelect={() => setSelectedRunKey(selected() && selectedRunKey() === p.exec.key ? undefined : p.exec.key)}>
@@ -1729,6 +1724,7 @@ export function App(props: {
     const [loaded, setLoaded] = createSolidSignal<{ execution: ExecutionState; values: DinksterValuesClient }>()
     const [loadError, setLoadError] = createSolidSignal<string>()
     const [loading, setLoading] = createSolidSignal(false)
+    const [settled, setSettled] = createSolidSignal(false)
     let requested = false
     let alive = true
     let unsubscribe: (() => void) | undefined
@@ -1780,7 +1776,7 @@ export function App(props: {
       } catch (error) {
         if (alive) setLoadError(failureMessage(error, message('runs.loadError')))
       } finally {
-        if (alive) setLoading(false)
+        if (alive) { setLoading(false); setSettled(true) }
       }
     }
     createEffect(() => {
@@ -1800,6 +1796,22 @@ export function App(props: {
     }
     const known = () => storedExecution(p.entry)
     const record = () => historyRunOfEntry(p.entry)
+    const storedStatus = (): ExecutionStatus => {
+      const state = record()?.state
+      return state === undefined ? known()?.status ?? 'completed' : state === 'failed' ? 'error' : state
+    }
+    // The square counts and shows what the run made, so a stored run loads its job once it scrolls into view.
+    let square!: HTMLSpanElement
+    onMount(() => {
+      if (typeof IntersectionObserver === 'undefined') return
+      const observer = new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        observer.disconnect()
+        if (storedExecution(p.entry) === undefined && !requested) { requested = true; void load() }
+      })
+      observer.observe(square)
+      onCleanup(() => observer.disconnect())
+    })
     const now = useNow()
     const note = () => {
       const execution = known()
@@ -1857,8 +1869,12 @@ export function App(props: {
       onDelete={act('delete')} />
     return <div class="runs-stored-row" data-job={record()?.jobId ?? p.entry.id}>
       <div class="run-row-line">
-        <span class="run-row-thumbnail">
-          <Show when={thumbnail()}>{(asset) => <RunThumbnail url={asset().url} mediaType={asset().mediaType} />}</Show>
+        <span class="run-row-thumbnail" ref={square}>
+          <Show when={known() ?? loaded()?.execution} fallback={<Show when={thumbnail() !== undefined || settled()}>
+            <RunSquare picture={thumbnail()} icon={runStatusIcon(storedStatus())} status={storedStatus()} />
+          </Show>}>{(execution) => <ExecutionSquare execution={execution()}
+            assetUrl={(digest) => app.assetUrlForExecution(execution().ref, digest)}
+            values={known() === undefined ? loaded()?.values : (backendsTick(), app.valuesForExecution(execution().ref))} />}</Show>
         </span>
         <span class="run-row-text">
           <span class="run-row-name">{known() ? runName(known()!) : p.entry.title}</span>
@@ -1966,13 +1982,21 @@ export function App(props: {
   )
   const problemFixesChanged = useSignal(app.problemFixes.changed)
   const extensionsChanged = useSignal(app.extensionRevision)
+  const [problemLookupTick, setProblemLookupTick] = createSolidSignal(0)
+  createEffect(() => {
+    backendsTick()
+    const tab = activeTab()
+    if (tab !== undefined) onCleanup(app.backendForTab(tab).lookupGeneration.subscribe(() => setProblemLookupTick((tick) => tick + 1)))
+  })
   // The indicator always counts the full list, regardless of the selection filter.
-  const problemDiagnostics = (): readonly Diagnostic[] => {
+  const problemDiagnostics = createMemo((): readonly Diagnostic[] => {
     boundaryStateTick()
     backendsTick()
     settingsTick()
     problemFixesChanged()
+    problemLookupTick()
     extensionsChanged()
+    locale()
     const tab = activeTab()
     const execution = activeExecution()
     const owned = visibleProblems(problems(), new Set([activeTabId()]))
@@ -1997,7 +2021,7 @@ export function App(props: {
             JSON.stringify(problem.anchor?.occurrence) === JSON.stringify(diagnostic.anchor.occurrence))))),
       ...managed,
     ]
-  }
+  })
   const problemFixActions: ProblemFixActions = {
     forProblem: (diagnostic) => {
       problemFixesChanged()
@@ -3482,8 +3506,9 @@ export function App(props: {
                       onCancel={(ref) => { void app.cancelExecution(ref) }}
                       cancelling={cancelling()}
                       nodeTitle={runtimeNodeTitle}
-                      thumbnail={(entry) => <Show when={runIsPending(entry) ? undefined : executionThumbnail(entry)}>{(asset) => <RunThumbnail
-                        url={app.assetUrlForExecution(entry.ref, asset().digest)} mediaType={asset().mediaType} />}</Show>}
+                      thumbnail={(entry) => <Show when={!runIsPending(entry)}><ExecutionSquare execution={entry}
+                        assetUrl={(digest) => app.assetUrlForExecution(entry.ref, digest)}
+                        values={(backendsTick(), app.valuesForExecution(entry.ref))} /></Show>}
                       owner={{ id: tab().id, title: tab().title, lineage: tab().store.doc.lineage }}
                       executions={paneWorkflowExecutions()}
                       canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined || (app.backendForTab(tab()).id === 'local' && homeRecovery !== undefined && homeRecovery.state() !== 'ready'))}
@@ -4036,15 +4061,6 @@ async function openSavedFile(url: string, mediaType: string): Promise<void> {
   }
 }
 
-/** The kind of a saved file, as its tile's icon. */
-const fileIcon = (mediaType: string): LucideIcon => {
-  const [kind, subtype = ''] = mediaType.split('/')
-  if (kind === 'audio') return AudioLines
-  if (kind === 'video') return Film
-  if (kind === 'model' || /gltf|glb|obj|stl|ply|fbx|usd/.test(subtype)) return Box
-  if (kind === 'text' || subtype === 'json') return FileText
-  return FileIcon
-}
 /** A saved file's short kind, as its tile's label: "WAV", "MP4". */
 const fileExtension = (file: { readonly name: string; readonly virtualPath: string; readonly mediaType: string }): string => {
   const name = file.name || file.virtualPath
@@ -4111,15 +4127,8 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       state: 'empty', title: message('runs.outputs.empty'),
     }
   }
-  // A finished run's saved files that are not pictures, each opened in a new browser tab.
-  const files = createMemo(() => {
-    const seen = new Set<string>()
-    return props.execution.artifacts.filter((artifact) => {
-      if (artifact.mediaType.startsWith('image/') || seen.has(artifact.digest)) return false
-      seen.add(artifact.digest)
-      return true
-    })
-  })
+  // Each saved file that is not a picture opens in a new browser tab.
+  const files = createMemo(() => executedFiles(props.execution))
   return (
     <>
       <div class="outputs runs-output-thumbnails" data-chosen="true" aria-label={`${images().length} execution images`}>

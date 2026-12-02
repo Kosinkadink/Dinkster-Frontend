@@ -2022,3 +2022,20 @@ test('product resize handles retain content, axes and CSS limits with pointer an
   await expect(panel).toHaveCSS('height', '226px')
   await expect(page.getByRole('button', { name: 'Resize unavailable panel' })).toHaveCount(0)
 })
+
+test('names in messages show what they name by look: a bold node, an input dot before, an output dot after, an icon', async ({ page }) => {
+  await page.goto('/?theme=dark#message-names')
+  const names = page.getByTestId('message-names')
+  const chips = names.locator('p').first().getByTestId('name-chip')
+  await expect(names.locator('p').first().getByTestId('node-name')).toHaveCSS('font-weight', '700')
+  const order = await chips.evaluateAll((nodes) => nodes.map((node) =>
+    [...node.children].map((child) => child.classList.contains('dinkster-name-chip-text') ? 'name'
+      : child.getAttribute('data-shape') ?? (child.classList.contains('dinkster-name-chip-icon') ? 'icon' : '?')).join(' ')))
+  expect(order).toEqual(['circle name', 'name circle', 'diamond name', 'circle name', 'icon name', 'icon name'])
+  const dots = chips.locator('.dinkster-name-chip-dot :is(circle, path)')
+  // A typed pin keeps its type's colour; an untyped one stays neutral.
+  await expect(dots.nth(0)).not.toHaveAttribute('fill', 'currentColor')
+  await expect(dots.nth(3)).toHaveAttribute('fill', 'currentColor')
+  await expect(names).toHaveScreenshot('message-names-dark.png')
+  await expectNoAxeViolations(page)
+})

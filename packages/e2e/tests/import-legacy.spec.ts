@@ -311,9 +311,9 @@ test('translates a legacy litegraph workflow into the native format', async ({ p
   expect(netNames).toContain('use_everywhere_0')
 
   // Translation notes surface for review.
-  await expect(page.getByTestId('problems-panel')).toContainText('import.reroute.converted')
-  await expect(page.getByTestId('problems-panel')).toContainText('import.net.converted')
-  await expect(page.getByTestId('problems-panel')).toContainText('import.ue.converted')
+  await expect(page.getByTestId('problems-panel')).toContainText('1 Reroute node(s) imported as first-class reroutes')
+  await expect(page.getByTestId('problems-panel')).toContainText('1 Set/Get pair(s) converted to named nets')
+  await expect(page.getByTestId('problems-panel')).toContainText('1 Use Everywhere connection(s) converted to 1 named net(s)')
 
   if (process.env['DINKSTER_CAPTURE_ISSUE_381_IMPORT'] === '1') {
     await page.setViewportSize({ width: 1600, height: 900 })

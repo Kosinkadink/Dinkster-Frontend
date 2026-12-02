@@ -7,6 +7,8 @@ import {
   asNetId,
   asNodeId,
   asPortId,
+  boundaryOf,
+  occurrenceKey,
   asPromptId,
   compile,
   coreCommandRegistry,
@@ -170,6 +172,57 @@ describe('problemDisplay', () => {
     expect(compilerProblemMessage({ ...other, message: 'The selected output receives nothing.' }, doc, { resolve })).toBeUndefined()
     expect(uniqueProblemDiagnostics([...result.diagnostics, other], doc)).toHaveLength(2)
     expect(unique[0]!.message).toContain("no port 'removed_output' on 'StoredWork'")
+  })
+
+  it('says that no type is chosen when Run finds a required type choice empty', () => {
+    const schemas: NodeSchema[] = [{ type: 'dev.features.slot', displayName: 'Feature: Dynamic Slot', category: 'test', source: 'v3', isOutputNode: true, body: [{
+      kind: 'typeChoice', id: 'source', required: true, rows: [], variants: [
+        { key: 'text', type: { kind: 'concrete', name: 'STRING' }, rows: [] },
+        { key: 'integer', type: { kind: 'concrete', name: 'INT' }, rows: [] },
+      ],
+    }] }]
+    const resolve = (key: string) => schemas.find((entry) => entry.type === key)
+    const doc: WorkflowDocument = { ...document(), graphs: { g0: { id: asGraphDefId('g0'), name: 'Root', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+      nodes: { slot: { id: asNodeId('slot'), type: 'dev.features.slot', values: {}, dynamic: { source: {} } } } } } }
+    const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+    if (result.ok) throw new Error('An empty required type choice must refuse Run')
+    const missing = result.diagnostics.find((entry) => entry.code === 'prompt.missing_dynamic_choice')!
+    expect(problemDisplay(missing, doc, { resolve })).toBe('No type is chosen.')
+    // An optional type choice with a wire into it and no stored pick is the same problem.
+    schemas.push({ type: 'Source', displayName: 'Read value', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'STRING' } }] })
+    ;(schemas[0]!.body[0] as { required: boolean }).required = false
+    const wired: WorkflowDocument = { ...doc, graphs: { g0: { ...doc.graphs.g0!,
+      nodes: { ...doc.graphs.g0!.nodes, source: { id: asNodeId('source'), type: 'Source', values: {} } },
+      links: { l0: { id: asLinkId('l0'), from: { node: asNodeId('source'), port: asPortId('out') }, to: { node: asNodeId('slot'), port: asPortId('source') } } } } } }
+    const wiredResult = compile({ document: wired, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+    if (wiredResult.ok) throw new Error('A wired type choice without a pick must refuse Run')
+    expect(wiredResult.diagnostics.map((entry) => problemDisplay(entry, wired, { resolve }))).toContain('No type is chosen.')
+  })
+
+  it('shows a subgraph row bound twice once, in words, when a wire through it cannot be followed', () => {
+    const image = { kind: 'concrete', name: 'IMAGE' } as const
+    const schemas: NodeSchema[] = [
+      { type: 'Src', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false, body: [{ kind: 'output', id: 'out', type: image }] },
+      { type: 'Sink', displayName: 'Sink', category: 'test', source: 'v3', isOutputNode: true, body: [{ kind: 'input', id: 'in', type: image, optional: false }] },
+    ]
+    const resolve = (key: string) => schemas.find((entry) => entry.type === key)
+    const owner = { instancePath: [], node: asNodeId('a') }
+    const binding = { kind: 'port', node: asNodeId('sink'), port: asPortId('in') } as const
+    const doc = { ...document(), root: asGraphDefId('root'), graphs: {
+      root: { id: asGraphDefId('root'), name: 'Root', nextOrdinal: 2, nets: {}, reroutes: {}, links: {}, nodes: { a: { id: asNodeId('a'), type: '#body', values: {} } } },
+      body: { id: asGraphDefId('body'), name: 'Body', nextOrdinal: 3, nets: {}, reroutes: {}, links: {},
+        nodes: { p2: { id: asNodeId('p2'), type: 'Src', values: {} }, sink: { id: asNodeId('sink'), type: 'Sink', values: {} } },
+        boundary: boundaryOf([{ id: 'in', binds: binding, alsoBinds: [binding] }], []) },
+    }, occurrenceTopologies: { [occurrenceKey(owner)]: { owner, bodyGraph: asGraphDefId('body'), nextOrdinal: 1, links: {
+      bad: { id: 'bad', from: { kind: 'body', endpoint: { node: asNodeId('p2'), port: asPortId('out') } },
+        to: { kind: 'boundary', occurrence: owner, address: { port: asPortId('in') }, route: [{ graph: asGraphDefId('body'), boundaryId: 'in', binding }] } },
+    } } } } as unknown as WorkflowDocument
+    const result = compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+    if (result.ok) throw new Error('A route through a row bound twice must refuse Run')
+    const shown = groupNodeProblems(result.diagnostics, doc, 'root', []).flatMap((group) =>
+      group.lines.map((line) => problemDisplay(line.diagnostic, doc, { resolve })))
+    expect(shown).toEqual(['This row goes to the same place twice.'])
   })
 
   it('explains retained wires, unused saved fields and values that cannot be passed on without exposing stored node names', () => {
@@ -542,6 +595,56 @@ describe('deriveNodeProblems', () => {
     expect(uniqueProblemDiagnostics([first, repeatedInstance], workflow)).toHaveLength(2)
   })
 
+  it('shows a refused wire once across editing and Run without hiding other wires or single-source findings', () => {
+    const schemas: Record<string, NodeSchema> = {
+      Source: { ...schema, type: 'Source', displayName: 'Gallery: Source', body: [
+        { kind: 'output', id: 'mask', displayName: 'mask', type: { kind: 'concrete', name: 'MASK' } },
+      ] },
+      Sockets: { ...schema, type: 'Sockets', displayName: 'Gallery: Sockets', isOutputNode: true, body: [
+        { kind: 'input', id: 'req_image', displayName: 'req image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+        { kind: 'input', id: 'other', displayName: 'other', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+      ] },
+    }
+    const resolve = Object.assign((type: string) => schemas[type], {
+      typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }),
+    })
+    const base = document()
+    const graph = base.graphs.g0!
+    const workflow: WorkflowDocument = { ...base, graphs: { g0: { ...graph,
+      nodes: {
+        source: { id: asNodeId('source'), type: 'Source', values: {} },
+        sockets: { id: asNodeId('sockets'), type: 'Sockets', values: {} },
+      },
+      links: Object.fromEntries(['req_image', 'other'].map((port) => [port, {
+        id: asLinkId(port), from: { node: asNodeId('source'), port: asPortId('mask') },
+        to: { node: asNodeId('sockets'), port: asPortId(port) },
+      }])),
+    } } }
+    const editing = solveGraphTypes(workflow.graphs.g0!, resolve).diagnostics
+    const result = compile({ document: workflow, revision: 1, resolve,
+      scope: { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('sockets') }] },
+      connection: asConnectionId('local'), schemaHash: 'test',
+      graphFeatures: ['regions', 'typedLiteral'] })
+    if (result.ok) throw new Error('Run should refuse these wires')
+    const run = result.diagnostics.filter((entry) => entry.code === 'compile.inputTypeMismatch')
+    expect(run).toHaveLength(2)
+    for (const diagnostics of [editing, run, [...editing, ...run], [...run, ...editing], [editing[0]!, run[1]!]]) {
+      const groups = groupNodeProblems(diagnostics, workflow, 'g0', [])
+      expect(groups).toHaveLength(1)
+      expect(groups[0]!.lines.map((line) => line.row).sort()).toEqual(['other', 'req_image'])
+      const projection = deriveProblemProjection({ diagnostics, document: workflow, graphId: 'g0', instancePath: [] })
+      expect(projection.nodes['sockets']).toHaveLength(2)
+      for (const row of ['req_image', 'other']) {
+        const panel = groups[0]!.lines.find((line) => line.row === row)!
+        const canvas = projection.nodes['sockets']!.find((line) => line.row === row)!
+        expect(problemDisplay(canvas.diagnostic, workflow, { resolve })).toBe(problemDisplay(panel.diagnostic, workflow, { resolve }))
+      }
+    }
+    const repeatedInstance = { ...run[0]!, anchor: { ...run[0]!.anchor,
+      occurrence: { instancePath: [asNodeId('instance')], node: asNodeId('sockets') } } }
+    expect(uniqueProblemDiagnostics([run[0]!, repeatedInstance], workflow)).toHaveLength(2)
+  })
+
   it('counts a failed node rule once when the editor and compile both report it', () => {
     const fromEditor = diag('error', 'compile', 'node.rule.failed', 'Width must be positive.', {
       refs: [{ graphId: 'g0', nodeId: 'n5-a1b2', portId: 'width', valueKey: 'width', direction: 'input' }],
@@ -760,7 +863,7 @@ describe('deriveNodeProblems', () => {
     }).rows).toEqual({})
   })
 
-  it('keeps a compile warning and runtime validation error on the same node in grouping and projection', () => {
+  it('shows a node the app already stops once, without the engine repeating it in its own words', () => {
     const warning = diag('warning', 'compile', 'compile.input.missing', 'missing model', {
       blocksExecution: true,
       anchor: {
@@ -768,7 +871,7 @@ describe('deriveNodeProblems', () => {
         port: { node: asNodeId('n5-a1b2'), port: asPortId('model') },
       },
     })
-    const runtime = diag('error', 'validation', 'validation.bad-input', 'bad model', {
+    const runtime = diag('error', 'validation', 'validation.missing-input', "Sampler requires input 'model'", {
       anchor: {
         occurrence: { instancePath: [], node: asNodeId('n5-a1b2') },
         port: { node: asNodeId('n5-a1b2'), port: asPortId('model') },
@@ -781,11 +884,12 @@ describe('deriveNodeProblems', () => {
     })
 
     expect(groups).toHaveLength(1)
-    expect(groups[0]?.lines.map((line) => [line.kind, line.diagnostic])).toEqual([
-      ['error', warning], ['error', runtime],
-    ])
-    expect(projection.nodes['n5-a1b2']?.map((line) => line.diagnostic)).toEqual([warning, runtime])
+    expect(groups[0]?.lines.map((line) => [line.kind, line.diagnostic])).toEqual([['error', warning]])
+    expect(projection.nodes['n5-a1b2']?.map((line) => line.diagnostic)).toEqual([warning])
     expect(projection.rows['n5-a1b2']?.['model']).toBe('error')
+    const other = { ...runtime, anchor: { occurrence: { instancePath: [], node: asNodeId('n6-c3d4') } } }
+    expect(groupNodeProblems([warning, other], document(), 'g0', []).flatMap((group) => group.lines.map((line) => line.diagnostic))).toContain(other)
+    expect(problemDisplay(other, document(), { resolve: () => schema })).toBe('This input needs a value or a wire.')
   })
 
 })

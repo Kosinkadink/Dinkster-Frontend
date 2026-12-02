@@ -42,6 +42,10 @@
 .model-search-row > .search-input-shell { flex: 1; min-width: 0; }
 .library-model-filters > .product-select:last-child { flex: 1 0 100%; }
 .library-model-items { flex: 1; min-height: 0; overflow-y: auto; }
+.library-model-items .dinkster-models > .dinkster-list > .dinkster-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto calc(var(--dinkster-type-body-line) + var(--dinkster-type-metadata-line) + var(--dinkster-space-4) + var(--dinkster-space-12) * 2);
+}
 .library-model-footer { padding-top: var(--dinkster-space-8); border-top: 1px solid var(--dinkster-border-subtle); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
 .library-panel .collection-toolbar { align-items: center; gap: var(--dinkster-space-8); margin-bottom: var(--dinkster-space-8); }
 .library-source-tabs {

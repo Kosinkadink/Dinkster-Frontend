@@ -1857,6 +1857,13 @@ button.dinkster-row-main { cursor: pointer; }
 .problem-box-line[data-measuring-action='true'] .problem-box-actions { width: max-content; max-width: none; }
 .problem-box-line[data-measuring-action='true'] .dinkster-button { white-space: nowrap; max-width: none; }
 .problem-box-row { color: var(--dinkster-text-primary); }
+/* Names inside messages: a node's name bold; an input, output or other named thing a small neutral chip. */
+.dinkster-node-name { color: var(--dinkster-text-primary); font-weight: var(--dinkster-weight-bold); }
+.dinkster-name-chip { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); max-width: 100%; padding: 0 var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-primary); background: var(--dinkster-surface-selected); vertical-align: bottom; white-space: nowrap; }
+.dinkster-name-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dinkster-name-chip-dot { flex: none; width: var(--dinkster-search-pin-size); height: var(--dinkster-search-pin-size); color: var(--dinkster-text-muted); }
+.dinkster-name-chip-dot[data-shape='diamond'] { width: var(--dinkster-search-list-pin-size); height: var(--dinkster-search-list-pin-size); }
+.dinkster-name-chip-icon { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); color: var(--dinkster-text-secondary); }
 .problem-box-quoted { display: inline-block; max-width: 100%; }
 .problem-box-line[data-kind='error'] .problem-box-message { color: var(--dinkster-danger-foreground); }
 .problem-box-line[data-kind='warning'] .problem-box-message { color: var(--dinkster-warning-foreground); }
@@ -2106,7 +2113,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-run-controls-topbar { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; min-height: 44px; padding: 0 var(--dinkster-space-12); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-frame); }
 .dinkster-run-controls-list { top: 8px; right: 8px; left: 8px; width: auto; }
 .dinkster-run-controls-picture { display: block; width: 100%; height: 100%; background: var(--dinkster-border-subtle); }
-.dinkster-run-controls-picture[data-tone='1'] { background: var(--dinkster-surface-selected); }
 .dinkster-run-controls-panel { position: absolute; inset: 8px; overflow: auto; padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-panel); }
 
 /* Run rows: one line each (ring or clock, or a finished run's thumbnail; name; percent or place in line; snowflake; X), grouped under quiet section titles. */
@@ -2124,8 +2130,13 @@ button.dinkster-row-main { cursor: pointer; }
 .run-row-mark[data-status='running'] > svg { animation: dinkster-spin calc(var(--dinkster-motion-standard) * 4) linear infinite; }
 @media (prefers-reduced-motion: reduce) { .run-row-mark[data-status='running'] > svg { animation: none !important; } }
 .run-row-mark > svg { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
-.run-row-thumbnail { display: block; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-inset); }
-.run-row-thumbnail > .run-thumbnail { width: 100%; height: 100%; border-radius: 0; object-fit: cover; }
+/* A finished run's square: its first picture with "+N" for the outputs after it, or an icon for what it made. */
+.run-row-thumbnail { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-inset); }
+.run-row-thumbnail > .run-thumbnail, .run-row-thumbnail > img { width: 100%; height: 100%; border-radius: 0; object-fit: cover; }
+.run-row-thumbnail > [role='status'], .run-row-thumbnail > .output-preview-color { display: none; }
+.run-row-thumbnail-icon { display: inline-flex; color: var(--dinkster-text-secondary); }
+.run-row-thumbnail-icon[data-status='error'] { color: var(--dinkster-danger-foreground); }
+.run-row-thumbnail-count { position: absolute; right: 2px; bottom: 2px; padding: 0 var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); font-size: var(--dinkster-type-metadata-size); line-height: 16px; font-variant-numeric: tabular-nums; }
 .run-row-text { display: grid; flex: 1; min-width: 0; }
 .run-row-name { min-width: 0; overflow: hidden; color: var(--dinkster-text-primary); text-overflow: ellipsis; white-space: nowrap; }
 .run-row-line button.run-row-name { display: block; min-height: 0; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
@@ -2519,6 +2530,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-search-body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; }
 .dinkster-search[data-preview='beside'] .dinkster-search-body { grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr); }
 .dinkster-search-results { display: grid; grid-area: 1 / 1; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
+/* When a notice leaves too little height, the notice and at least one list row scroll together inside the results instead of spilling out of them. */
+.dinkster-search-results:has(> .dinkster-search-notice) { grid-template-rows: auto minmax(calc(var(--dinkster-navigation-row-height) + 2 * var(--dinkster-space-8)), 1fr); overflow-y: auto; }
 .dinkster-search-notice { grid-area: 1 / 1; padding: var(--dinkster-space-12); }
 .dinkster-search-list { display: grid; grid-area: 2 / 1; align-content: start; gap: var(--dinkster-space-4); min-height: 0; overflow: auto; padding: var(--dinkster-space-8); }
 .dinkster-search-group { display: grid; gap: 2px; }
@@ -2552,8 +2565,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-search-empty { display: grid; grid-area: 2 / 1; align-self: start; gap: var(--dinkster-space-4); padding: var(--dinkster-space-24) var(--dinkster-space-12); text-align: center; }
 .dinkster-search-empty-title { margin: 0; color: var(--dinkster-text-primary); }
 .dinkster-search-empty .dinkster-search-note { padding: 0; }
-.dinkster-search-hints { display: flex; flex-wrap: wrap; gap: var(--dinkster-space-16); padding: var(--dinkster-space-8) var(--dinkster-space-16); border-top: var(--dinkster-border-width) solid var(--dinkster-border-divider); color: var(--dinkster-text-muted); background: var(--dinkster-surface-quiet); }
-.dinkster-search-hint { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); white-space: nowrap; }
 .dinkster-search-preview { min-width: 0; overflow: auto; padding: var(--dinkster-space-12); }
 .dinkster-search[data-preview='beside'] .dinkster-search-preview { grid-area: 1 / 2; margin: var(--dinkster-space-8) var(--dinkster-space-8) var(--dinkster-space-8) 0; border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
 .dinkster-search-preview[data-place='floating'] { position: absolute; top: 0; left: calc(100% + var(--dinkster-space-12)); width: 320px; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-high); pointer-events: none; }

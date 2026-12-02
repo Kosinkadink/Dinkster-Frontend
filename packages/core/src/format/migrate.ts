@@ -165,6 +165,27 @@ export function canonicalizeJson(raw: JsonObject): CanonicalizeResult {
     }
   }
 
+  // Boundary outputs carry no line-of-their-own flag; a stored `ownRow` is dropped.
+  const hasOwnRow = (entries: unknown): boolean => Array.isArray(entries) && entries.some((entry) =>
+    isJsonObj(entry) && (Object.hasOwn(entry, 'ownRow') || hasOwnRow(entry['rows'])))
+  const dropOwnRow = (entries: unknown): void => {
+    if (!Array.isArray(entries)) return
+    for (const entry of entries) {
+      if (!isJsonObj(entry)) continue
+      delete (entry as Record<string, Json>)['ownRow']
+      dropOwnRow(entry['rows'])
+    }
+  }
+  const currentGraphs = doc['graphs']
+  if (isJsonObj(currentGraphs)) {
+    for (const graphId of Object.keys(currentGraphs)) {
+      const boundary = isJsonObj(currentGraphs[graphId]) ? (currentGraphs[graphId] as JsonObject)['boundary'] : undefined
+      if (!isJsonObj(boundary) || !hasOwnRow(boundary['body'])) continue
+      if (doc === raw) doc = structuredClone(raw)
+      dropOwnRow((((doc['graphs'] as JsonObject)[graphId] as JsonObject)['boundary'] as JsonObject)['body'])
+    }
+  }
+
   // Occurrence topology is a prerelease v1-in-place addition. Its negative
   // overlay is set-like: suppressions sort/deduplicate by structural identity
   // and disappear when empty, while route hops remain ordered. An empty

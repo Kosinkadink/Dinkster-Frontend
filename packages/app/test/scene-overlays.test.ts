@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
-import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
@@ -1444,6 +1444,18 @@ describe('deriveSceneOverlays', () => {
       ])
       expect(overlays.runLogsByNode.get('n1')).toEqual(state.logs)
     }
+  })
+
+  it('draws one tab for a problem the engine repeats on a node the app already stops', () => {
+    const occurrence = { instancePath: [], node: asNodeId('n1') }
+    const required = diag('warning', 'compile', 'compile.input.missing', 'missing source', { blocksExecution: true,
+      anchor: { occurrence, port: { node: asNodeId('n1'), port: asPortId('source') } } })
+    const refused = diag('error', 'validation', 'validation.missing-input', "Slot requires input 'source'", {
+      anchor: { occurrence, port: { node: asNodeId('n1'), port: asPortId('source') } } })
+    const state = exec({ nodes: { n1: { state: 'error' } }, errors: [refused] })
+    const nodeProblems = deriveProblemProjection({ diagnostics: [required, ...executionProblemDiagnostics(state)], graphId: 'root', instancePath: [] }).nodes
+    const overlays = deriveSceneOverlays({ ...base, scene: scene([{ id: 'n1' }]), exec: state, nodeProblems })
+    expect(overlays.badges.n1).toEqual([problemBadge(PROBLEM_ERROR_BADGE, 1)])
   })
 
   it('projects blocked and expanded runtime facts onto their canvas nodes', () => {

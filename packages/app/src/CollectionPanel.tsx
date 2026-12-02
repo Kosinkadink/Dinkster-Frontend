@@ -434,6 +434,12 @@ export function CollectionPanel(props: {
     }
     const scope = JSON.stringify([src.id, req.query, req.filters, req.folder, req.recursive, req.sort])
     const refreshCount = !append && scope === loadedScope ? untrack(items).length : 0
+    if (!append && scope !== loadedScope) {
+      if (itemsEl) itemsEl.scrollTop = 0
+      if (rootEl) rootEl.scrollTop = 0
+      setViewportTop(0)
+      setFocusedPage(undefined)
+    }
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)

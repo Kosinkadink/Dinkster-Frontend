@@ -101,6 +101,7 @@ interface WireEntry {
   readonly acceptsList?: unknown
   /** Source-filename execution binding. */
   readonly sourceFilename?: unknown
+  readonly fileReader?: unknown
   /** Presentation/discovery marker. */
   readonly preview?: unknown
   /** Selected-asset output estimate declaration. */
@@ -1313,7 +1314,27 @@ function decodeInput(nodeType: string, entry: WireEntry, diags: Diagnostic[], no
       )
     }
   }
-  const widget = widgetFor(nodeType, id, type, entry.default, entry.widget, diags, true)
+  let fileReader: InputSpec['fileReader']
+  if (entry.fileReader !== undefined) {
+    const reader = wireObject(entry.fileReader, `${nodeType}.${id}.fileReader`)
+    checkWidgetFields(reader, ['nodeType', 'input', 'output'], `${nodeType}.${id}.fileReader`, diags)
+    const nodeTypeValue = reader['nodeType']
+    const input = reader['input']
+    const output = reader['output']
+    if (typeof nodeTypeValue !== 'string' || !nodeTypeValue || typeof input !== 'string' || !input || typeof output !== 'string' || !output) {
+      throw new Error(`${nodeType}.${id}.fileReader needs nodeType, input and output`)
+    }
+    const descriptor = wireObject(entry.widget, `${nodeType}.${id}.widget`)
+    const mediaType = ({ 'media/image': 'IMAGE', 'media/audio': 'AUDIO', 'media/video': 'VIDEO' } as Record<string, string>)[String(descriptor['kind'])]
+    const content = type.kind === 'list' ? type.element : type
+    if (descriptor['type'] !== 'ASSET' || mediaType === undefined || content.kind !== 'union' || content.names.length !== 2 || !content.names.includes('ASSET') || !content.names.includes(mediaType)) {
+      throw new Error(`${nodeType}.${id}.fileReader requires a matching media file/content union`)
+    }
+    fileReader = { nodeType: nodeTypeValue, input, output }
+  }
+  const literalType: TypeExpr = fileReader === undefined ? type : type.kind === 'list'
+    ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } } : { kind: 'concrete', name: 'ASSET' }
+  const widget = widgetFor(nodeType, id, literalType, entry.default, entry.widget, diags, true)
   const representedUpload = widget?.representations?.representations.some((representation) => representation.widget.allowUpload === true) === true
   let sourceFilename: SourceFilenameSpec | undefined
   if (entry.sourceFilename !== undefined) {
@@ -1335,8 +1356,8 @@ function decodeInput(nodeType: string, entry: WireEntry, diags: Diagnostic[], no
       throw new Error(`${nodeType}.${id}.sourceFilename.category is invalid`)
     }
     const isAssetExpr = (t: TypeExpr): boolean => (t.kind === 'concrete' && t.name === 'ASSET') || t.kind === 'asset'
-    const scalarAsset = isAssetExpr(type)
-    const listedAsset = type.kind === 'list' && isAssetExpr(type.element)
+    const scalarAsset = isAssetExpr(literalType)
+    const listedAsset = literalType.kind === 'list' && isAssetExpr(literalType.element)
     if (!scalarAsset && !listedAsset) {
       throw new Error(`${nodeType}.${id}.sourceFilename requires an asset-typed input (ASSET, asset<T>, or a list of either)`)
     }
@@ -1363,6 +1384,7 @@ function decodeInput(nodeType: string, entry: WireEntry, diags: Diagnostic[], no
     ...(onAbsent !== undefined ? { onAbsent } : {}),
     ...(widget !== undefined ? { widget } : {}),
     ...(sourceFilename !== undefined ? { sourceFilename } : {}),
+    ...(fileReader !== undefined ? { fileReader } : {}),
     ...(typeof entry.doc === 'string' && entry.doc !== '' ? { tooltip: entry.doc } : {}),
     // Preserve literal defaults on non-widget inputs even though they have
     // no editing surface, so translation remains lossless.
@@ -1658,7 +1680,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
-  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'seed',
+  'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'fileReader', 'seed',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret',
 ]
 
@@ -1708,6 +1730,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
       onAbsent: entry['onAbsent'],
       widget: entry['widget'],
       sourceFilename: entry['sourceFilename'],
+      fileReader: entry['fileReader'],
       ...(tooltip !== undefined ? { doc: tooltip } : {}),
     },
     diags,

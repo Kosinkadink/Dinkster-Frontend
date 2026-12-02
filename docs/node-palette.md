@@ -12,7 +12,7 @@ canvas-bounds changes recalculate containment.
 ## Search and browsing
 
 The palette uses `ProductSearch` for the field, kind tabs, one-line results,
-type menus, key hints and beside-list preview. The input owns an option-only
+type menus and beside-list preview, with no key-hint footer. The input owns an option-only
 listbox through `aria-controls` and `aria-activedescendant`. Up/Down changes
 the active result, Enter chooses it, and Escape closes the palette. The active
 row stays visible while the result region scrolls. Pointer movement can

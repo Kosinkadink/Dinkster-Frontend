@@ -1025,12 +1025,12 @@ export const assetView: WidgetView<Json> = {
     : [assetText(value, spec)],
 }
 
-/** One asset's name, a model selection as written, or what an empty row asks for. */
+/** One asset's name or a model selection as written; empty rows show only their label. */
 function assetText(value: Json, spec: WidgetSpec): string {
   return spec.selection === true && typeof value === 'string' ? value
     : isAssetRef(value) ? value.name
     : isAssetRefList(value) && value.length > 0 ? value[0]!.name
-    : emptyAssetText(spec)
+    : ''
 }
 export const audioRecordView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.audioRecord', 'AUDIO_RECORD'),
