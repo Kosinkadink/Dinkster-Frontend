@@ -184,6 +184,8 @@ describe('CollectionPanel folder navigation', () => {
       await vi.waitFor(() => expect([...root.querySelectorAll('.collection-title')].map((row) => row.textContent)).toEqual(['newer.bin', 'older.bin']))
       expect(requests.at(-1)!.searchParams.getAll('mount')).toEqual(['input', 'output'])
       root.querySelector<HTMLButtonElement>('[data-source="mount:output"]')!.click()
+      await settle()
+      expect(viewport.scrollTop).toBe(0)
       const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
       search.value = 'newer'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
       await vi.waitFor(() => expect(requests.at(-1)!.searchParams.get('q')).toBe('newer'))

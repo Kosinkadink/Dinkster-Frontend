@@ -215,15 +215,11 @@ describe('compact display through the real registered views', () => {
     ['core.list', 'LIST', [1, 'two', { three: 3 }], {}, '1, two, {"three":3}'],
     ['core.list', 'LIST', [], {}, 'Empty'],
     ['core.asset', 'ASSET', asset, {}, 'cat.png'],
-    // An empty asset asks for what its accepted media are; mixed or undeclared media ask for a file.
-    ['core.asset', 'ASSET', null, {}, 'Choose file'],
-    ['core.asset', 'ASSET', null, { accept: ['image/png', 'image/jpeg'] }, 'Choose image'],
-    ['core.asset', 'ASSET', null, { accept: ['audio/wav'] }, 'Choose audio'],
-    ['core.asset', 'ASSET', null, { accept: ['image/png', 'video/mp4'] }, 'Choose file'],
+    ['core.asset', 'ASSET', null, {}, ''],
     // Multi-select values keep every name; the painter fits them in the row.
     ['core.asset', 'ASSET', [asset], {}, 'cat.png'],
     ['core.asset', 'ASSET', [asset, { ...asset, name: 'dog.png' }], {}, 'cat.png, dog.png'],
-    ['core.asset', 'ASSET', [], { accept: ['video/mp4'] }, 'Choose video'],
+    ['core.asset', 'ASSET', [], { accept: ['video/mp4'] }, ''],
   ] as const)('%s (%s) displays %j as %j', (viewId, widgetType, value, options, expected) => {
     const rec = draw(viewId, widgetType, value as Json, options as Record<string, unknown>)
     expect(displayed(rec.texts)).toEqual(Array.isArray(expected) ? expected : [expected])
@@ -243,18 +239,18 @@ describe('compact display through the real registered views', () => {
 
   it('marks only the empty ASSET compact value as a placeholder', () => {
     const empty = draw('core.asset', 'ASSET', null)
-    expect(empty.texts.find((text) => text.run === 'Choose file')?.style['placeholder']).toBe(true)
+    expect(empty.texts.find((text) => text.run === '')?.style['placeholder']).toBe(true)
     const populated = draw('core.asset', 'ASSET', asset)
     expect(populated.texts.find((text) => text.run === 'cat.png')?.style['placeholder']).toBeUndefined()
     const sameName = draw('core.asset', 'ASSET', { ...asset, name: 'Choose file' })
     expect(sameName.texts.find((text) => text.run === 'Choose file')?.style['placeholder']).toBeUndefined()
   })
 
-  it('an empty model asset asks for a model, whatever it accepts', () => {
+  it('leaves an empty model asset blank, whatever it accepts', () => {
     const view = registry.viewsFor('ASSET').find((candidate) => candidate.id === 'core.asset')!
     const rec = recordingBuilder()
     view.drawCompact(rec.builder, null, { widgetType: 'ASSET', kind: 'model/checkpoint', options: { accept: ['image/png'] } }, editable)
-    expect(displayed(rec.texts)).toEqual(['Choose model'])
+    expect(displayed(rec.texts)).toEqual([''])
   })
 
   it('leaves an empty multiline STRING blank without changing populated lines', () => {

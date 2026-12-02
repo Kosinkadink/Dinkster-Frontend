@@ -105,30 +105,41 @@ export function executedImageInventory(
     if (allowed !== undefined && !allowed.has(runtimeId)) continue
     const outputs = execution.outputs[runtimeId]!
     for (const outputId of Object.keys(outputs).sort()) {
-      const descriptor = outputs[outputId] as ValueDescriptor | undefined
-      const count = descriptor?.typeId === 'IMAGE' ? imageBatchCount(descriptor) : undefined
-      const values = options.values
-      if (count !== undefined && values !== undefined) {
-        const query = { jobId: execution.ref.prompt, nodeId: runtimeId, outputId }
-        for (let batchIndex = 0; batchIndex < count; batchIndex++) images.push({
-          key: `${execution.key}:rendition:${runtimeId}:${outputId}:${batchIndex}`,
-          runtimeId, outputId, descriptorIndex: 0, batchIndex,
-          url: '', kind: 'rendition', mediaType: 'image/png',
-          load: async (signal) => {
-            const peek = await values.peek(query, { signal })
-            if (!peek.available) return peek
-            const rendition = defaultRenditionOf(peek.renditions.filter((item) =>
-              item.mime === 'image/png' && (count === 1 || item.parameters?.includes('batch') === true)))
-            if (rendition === undefined) return {
-              available: false, status: 406, reason: 'no-rendition', error: 'No PNG rendition supports this image batch.',
-            }
-            return values.rendition(query, rendition.kind, {
-              signal, descriptor: peek.descriptor,
-              ...(rendition.parameters?.includes('batch') === true ? { batch: batchIndex } : {}),
-              ...(rendition.version === undefined ? {} : { rendererVersion: rendition.version }),
-            })
-          },
-        })
+      const pending: { descriptor: ValueDescriptor; listPath: readonly number[] }[] = []
+      const root = outputs[outputId] as ValueDescriptor | undefined
+      if (root !== undefined) pending.push({ descriptor: root, listPath: [] })
+      while (pending.length > 0) {
+        const { descriptor, listPath } = pending.pop()!
+        for (let index = (descriptor.elements?.length ?? 0) - 1; index >= 0; index--) {
+          pending.push({ descriptor: descriptor.elements![index]!, listPath: [...listPath, index] })
+        }
+        const count = descriptor.typeId === 'IMAGE' ? imageBatchCount(descriptor) : undefined
+        const values = options.values
+        if (count !== undefined && values !== undefined) {
+          const query = { jobId: execution.ref.prompt, nodeId: runtimeId, outputId,
+            ...(listPath.length === 0 ? {} : { element: listPath }),
+          }
+          for (let batchIndex = 0; batchIndex < count; batchIndex++) images.push({
+            key: `${execution.key}:rendition:${runtimeId}:${outputId}:${listPath.join('.')}:${batchIndex}`,
+            runtimeId, outputId, descriptorIndex: 0, batchIndex,
+            ...(listPath.length === 0 ? {} : { listPath }),
+            url: '', kind: 'rendition', mediaType: 'image/png',
+            load: async (signal) => {
+              const peek = await values.peek(query, { signal })
+              if (!peek.available) return peek
+              const rendition = defaultRenditionOf(peek.renditions.filter((item) =>
+                item.mime === 'image/png' && (count === 1 || item.parameters?.includes('batch') === true)))
+              if (rendition === undefined) return {
+                available: false, status: 406, reason: 'no-rendition', error: 'No PNG rendition supports this image batch.',
+              }
+              return values.rendition(query, rendition.kind, {
+                signal, descriptor: peek.descriptor,
+                ...(rendition.parameters?.includes('batch') === true ? { batch: batchIndex } : {}),
+                ...(rendition.version === undefined ? {} : { rendererVersion: rendition.version }),
+              })
+            },
+          })
+        }
       }
       for (const [descriptorIndex, ref] of mediaAssetRefsInOrder(outputs[outputId]).filter((ref) => ref.mediaType.startsWith('image/')).entries()) {
         images.push({
