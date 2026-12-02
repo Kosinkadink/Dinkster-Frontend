@@ -26,6 +26,7 @@ import {
   coreCommandRegistry,
   createTransactionBuilder,
   executeCommand,
+  asPortId,
   type JsonObject,
   type PortRef,
   type SchemaResolver,
@@ -44,17 +45,25 @@ export function repeatExtractInvocation(document: WorkflowDocument, graphId: str
   readonly diagnostics: readonly import('@dinkster/core').Diagnostic[]
 } {
   const params = invocation.params as JsonObject
-  const graph = document.graphs[graphId]!
-  const connectivity = buildGraphConnectivity(graph)
   const nodeResolver = documentNodeResolver(document, resolve)
   const selected = (params.selection as JsonObject).nodeIds as string[]
-  const repeatOutputs = selected.flatMap((id) => {
+  const terminalOutputs = (graphId: string, id: string): (PortRef & { readonly innerPath?: readonly string[] })[] => {
+    const graph = document.graphs[graphId]!
     const node = graph.nodes[id]!
+    if (node.mode === 'muted' || node.mode === 'bypassed') return []
     const schema = nodeResolver(graphId, node)
-    return schema === undefined ? [] : elabOutputsOf(elaborateInterface(schema, node, connectivity(node.id)))
+    if (schema === undefined) return []
+    const connectivity = buildGraphConnectivity(graph)
+    const rows = elabOutputsOf(elaborateInterface(schema, node, connectivity(node.id)))
+    const outputs = rows
       .filter((output) => !connectivity(node.id).isOutputConnected(output.address.port))
-      .map((output) => ({ node: node.id, port: output.address.port }))
-  })
+      .map((output) => ({ node: node.id, port: asPortId(output.address.port) }))
+    const childId = subgraphDefIdOf(node.type)
+    if (rows.length > 0 || childId === undefined || schema.isOutputNode) return outputs
+    return Object.keys(document.graphs[childId]!.nodes).flatMap((inner) => terminalOutputs(childId, inner)
+      .map((output) => ({ node: node.id, port: output.port, innerPath: [output.node, ...(output.innerPath ?? [])] })))
+  }
+  const repeatOutputs = selected.flatMap((id) => terminalOutputs(graphId, id))
   let planned: CommandInvocation = { ...invocation, params: { ...params, repeat: true,
     repeatListInputs: inputs as unknown as Json, repeatOutputs: repeatOutputs as unknown as Json } }
   const tx = createTransactionBuilder(document, actor)

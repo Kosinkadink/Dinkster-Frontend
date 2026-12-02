@@ -68,7 +68,7 @@ import { belongsToGroup, initialGroupMembership, remapGroupMembership } from '..
 import { decodeModePanelConfig, MODE_PANEL_TYPE } from '../surfaces/mode-panel.js'
 import { planSubgraphDefinitionCleanup } from '../lifecycle/definition-cleanup.js'
 import { NET_VIEWS_EXT_KEY, netViewToJson, parseNetViewPosition, type NetViewGeometry } from '../format/net-views.js'
-import { boundaryButtons, boundaryItems, boundaryOf, mapBoundaryItems, type BoundaryButtonEntry } from '../format/document.js'
+import { boundaryButtons, boundaryItems, boundaryOf, mapBoundaryItems, withBoundaryItems, type BoundaryButtonEntry } from '../format/document.js'
 
 const err = (code: string, message: string): Diagnostic => diag('error', 'command', code, message)
 const warn = (code: string, message: string): Diagnostic => diag('warning', 'command', code, message)
@@ -519,7 +519,9 @@ const subgraphExtract: CommandDefinition = {
         params.repeatListInputs.some((value) => portRefFromJson(value) === undefined)))
       return [err('params.invalid', 'subgraph.extract: repeatListInputs must contain input port references')]
     if (params.repeatOutputs !== undefined && (!Array.isArray(params.repeatOutputs) ||
-        params.repeatOutputs.some((value) => portRefFromJson(value) === undefined)))
+        params.repeatOutputs.some((value) => portRefFromJson(value) === undefined || isObj(value) && value.innerPath !== undefined &&
+          (!Array.isArray(value.innerPath) || value.innerPath.length === 0 ||
+            !value.innerPath.every((id) => typeof id === 'string' && id.length > 0)))))
       return [err('params.invalid', 'subgraph.extract: repeatOutputs must contain output port references')]
     const graphId = params.graphId
     const instancePath = params.instancePath as string[]
@@ -744,8 +746,9 @@ const subgraphExtract: CommandDefinition = {
     if (params.repeat === true && innerBoundaryOutputs.length === 0) {
       // Keep terminal results executable, using the extraction's actual actor ids.
       const ids = new Set(innerBoundaryInputs.map((item) => item.id))
-      for (const output of (params.repeatOutputs ?? []) as unknown as readonly PortRef[]) {
+      for (const output of (params.repeatOutputs ?? []) as unknown as readonly (PortRef & { readonly innerPath?: readonly string[] })[]) {
         if (!nodeIds.has(output.node)) return [err('params.invalid', 'subgraph.extract: repeat output must belong to the selection')]
+        if (output.innerPath !== undefined) continue
         let id: string = output.port
         for (let suffix = 2; ids.has(id); suffix++) id = `${output.port}_${suffix}`
         ids.add(id)
@@ -1027,6 +1030,48 @@ const subgraphExtract: CommandDefinition = {
       boundary: new Map(['inputs', 'outputs'].map((side) => [side, side])),
     }) as unknown as Json)
     parentAllocator.commit()
+    if (params.repeat === true && innerBoundaryOutputs.length === 0) {
+      // Export hidden terminal results only through this extracted occurrence.
+      for (const output of (params.repeatOutputs ?? []) as unknown as readonly (PortRef & { readonly innerPath?: readonly string[] })[]) {
+        if (output.innerPath === undefined) continue
+        let graphId = freshGraphId
+        let nodeId = nodeIds.get(output.node)!
+        const parents: { graphId: string; node: string }[] = []
+        for (const hop of output.innerPath) {
+          const node = tx.current.graphs[graphId]!.nodes[nodeId]
+          let childId = node === undefined ? undefined : subgraphDefIdOf(node.type)
+          if (childId === undefined || tx.current.graphs[childId]?.nodes[hop] === undefined)
+            return [err('params.invalid', 'subgraph.extract: repeat output path must resolve through selected subgraphs')]
+          const uses = Object.values(tx.current.graphs).flatMap((graph) => Object.values(graph.nodes))
+            .filter((node) => subgraphDefIdOf(node.type) === childId).length
+          if (uses > 1) {
+            const diagnostics = occurrenceLocalize.run(tx.current, { graphId, nodeId }, tx, context)
+            if (diagnostics.some((item) => item.severity === 'error')) return diagnostics
+            childId = subgraphDefIdOf(tx.current.graphs[graphId]!.nodes[nodeId]!.type)!
+          }
+          parents.push({ graphId, node: nodeId })
+          graphId = childId
+          nodeId = hop
+        }
+        let binding: BoundaryBinding = { kind: 'port', node: asNodeId(nodeId), port: output.port }
+        for (const parent of [...parents.reverse(), undefined]) {
+          const graph = tx.current.graphs[graphId]!
+          const outputs = boundaryItems(graph.boundary, 'outputs')
+          let id = outputs.find((item) => item.binds.kind === 'port' && binding.kind === 'port' &&
+            item.binds.node === binding.node && item.binds.port === binding.port)?.id
+          if (id === undefined) {
+            const ids = new Set([...boundaryItems(graph.boundary, 'inputs'), ...outputs, ...boundaryButtons(graph.boundary)].map((item) => item.id))
+            id = binding.port
+            for (let suffix = 2; ids.has(id); suffix++) id = `${binding.port}_${suffix}`
+            tx.set(['graphs', graphId, 'boundary'], withBoundaryItems(graph.boundary, 'outputs',
+              [...outputs, { id, binds: binding }]) as unknown as Json)
+          }
+          if (parent === undefined) break
+          binding = { kind: 'port', node: asNodeId(parent.node), port: asPortId(id) }
+          graphId = parent.graphId
+        }
+      }
+    }
     return [
       ...(geometryPlan.usedPlacementFallback
         ? [warn('subgraph.extract.placementFallback', 'subgraph.extract: no moved geometry was available; used the planned placement center')]

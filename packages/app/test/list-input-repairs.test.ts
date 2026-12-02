@@ -30,6 +30,51 @@ const schemas = [
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('list input repair actions', () => {
+  it.each([1, 2])('repeats an outer shared subgraph with hidden terminal results at depth %s and undoes once', async (depth) => {
+    vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
+    const graph = { links: {}, nets: {}, reroutes: {}, nextOrdinal: 4 }
+    const initial = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'outer-repeat', root: 'root',
+      graphs: {
+        root: { ...graph, id: 'root', name: 'Root', nodes: {
+          source: { id: 'source', type: 'Source', values: {} },
+          frame: { id: 'frame', type: depth === 1 ? '#body' : '#middle', values: {} },
+          sibling: { id: 'sibling', type: depth === 1 ? '#body' : '#middle', values: { incoming: 7 } },
+        }, links: { wire: { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'frame', port: 'incoming' } } } },
+        ...(depth === 1 ? {} : { middle: { ...graph, id: 'middle', name: 'Middle',
+          nodes: { inner: { id: 'inner', type: '#body', values: {} } },
+          boundary: { body: [{ kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'inner', port: 'incoming' } }] } } }),
+        body: { ...graph, id: 'body', name: 'Body', nodes: {
+          target: { id: 'target', type: 'Single', values: {} },
+          other: { id: 'other', type: 'Single', values: { value: 9 } },
+        }, boundary: { body: [{ kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'target', port: 'value' } }] } },
+      }, view: { graphs: {} },
+    }).document!
+    const app = createWorkflowApp(schemas)
+    await app.openDocument(initial, 'Outer repeat')
+    const tab = app.activeTab()!
+    const resolve = app.registryForTab(tab)!.resolve
+    const refusal = () => solveOccurrenceTypes(tab.store.doc, resolve, 'root', [])!.diagnostics
+      .find((diagnostic) => diagnostic.code === 'solve.listIntoScalar')
+    expect(refusal()).toBeDefined()
+    const before = tab.store.doc
+    app.repairListInput(tab, refusal()!, 'repeat-items')
+    await Promise.resolve()
+    expect(refusal()).toBeUndefined()
+    expect(tab.store.doc.graphs.body).toEqual(before.graphs.body)
+    expect(tab.store.doc.graphs.middle).toEqual(before.graphs.middle)
+    expect(tab.store.doc.graphs.root!.nodes.sibling).toEqual(before.graphs.root!.nodes.sibling)
+    const compiled = compile({ document: tab.store.doc, revision: 1, resolve: documentResolver(tab.store.doc, resolve),
+      scope: { kind: 'full' }, connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
+    tab.store.undo()
+    expect(tab.store.doc.graphs).toEqual({ ...before.graphs,
+      root: { ...before.graphs.root!, nextOrdinal: tab.store.doc.graphs.root!.nextOrdinal },
+    })
+    expect(tab.store.doc.view).toEqual(before.view)
+    expect(refusal()).toBeDefined()
+  })
+
   it.each((['repeat-items', 'use-one-item', 'put-in-list'] as const).flatMap((action) =>
     ['link', 'net', 'nested-link', 'nested-net', 'occurrence', 'shared-occurrence', 'ancestor-occurrence', 'suppressed-occurrence', 'exposed-occurrence', 'boundary', 'boundary-net', 'boundary-shared', 'boundary-primary', 'boundary-secondary', 'boundary-ancestor'].map((delivery) => ({ action, delivery }))))('$action repairs only the refused $delivery delivery and undoes in one step', async ({ action, delivery }: { action: ListInputRepair; delivery: string }) => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
