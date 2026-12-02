@@ -492,7 +492,11 @@ function buildEffectiveOccurrenceTopology(
     : [...links, ...projectedParentLinks.filter((link) => link.to.graphId === at.bodyGraph.id)]
   for (const link of drivenLinks) {
     const key = isPortEndpoint(link.to.endpoint) ? portRefKey(link.to.endpoint) : JSON.stringify(link.to.endpoint)
-    if (drivers.has(key)) diagnostics.push(diag('error', 'compile', 'occurrence.topology.multipleDrivers', `effective endpoint ${JSON.stringify(link.to.endpoint)} has multiple drivers`))
+    if (drivers.has(key)) diagnostics.push(diag('error', 'compile', 'occurrence.topology.multipleDrivers', `effective endpoint ${JSON.stringify(link.to.endpoint)} has multiple drivers`,
+      isPortEndpoint(link.to.endpoint) ? {
+        anchor: { occurrence: { instancePath: link.to.instancePath, node: link.to.endpoint.node }, port: link.to.endpoint },
+        refs: [{ graphId: link.to.graphId, nodeId: link.to.endpoint.node, portId: link.to.endpoint.port, direction: 'input' }],
+      } : { anchor: { occurrence: owner } }))
     else drivers.set(key, link)
   }
   if (topology) {
