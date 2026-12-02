@@ -219,7 +219,7 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   await page.reload()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size), { timeout: 15_000 }).toBe(2)
   await expect.poll(() => page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()]
-    .find((run) => run.ref.prompt === 'job-a')?.nodes['producer']?.unmadeOutputs)).toEqual(['unused'])
+    .find((run) => run.ref.prompt === 'job-a')?.nodes['producer'])).toMatchObject({ unmadeOutputs: ['unused'] })
   await expect.poll(() => page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()]
     .find((run) => run.ref.prompt === 'job-a')?.warnings?.map((warning) => warning.message))).toEqual(['Expected 3 items; received 1'])
   await page.getByTestId('canvas-widget-a11y').filter({ hasText: 'Math Expression, x' }).focus()
