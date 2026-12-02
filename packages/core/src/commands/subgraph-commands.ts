@@ -572,6 +572,9 @@ const subgraphExtract: CommandDefinition = {
         selection.nodeIds[0],
       )]
     }
+    if (params.groupMembership !== undefined && validateGraphViewShape({ nodes: {}, groupMembership: params.groupMembership }).length > 0) {
+      return [err('params.invalid', 'subgraph.extract: groupMembership must be a valid membership snapshot')]
+    }
     if (hasSelectedModePanelBinding(doc, graphId, selection)) {
       return [lifecycleError(
         'subgraph.lifecycle.boundaryUnresolved',
@@ -829,11 +832,11 @@ const subgraphExtract: CommandDefinition = {
       ...(innerCursor.actorCursors !== undefined ? { actorCursors: innerCursor.actorCursors } : {}),
     }
     const parentViewState = doc.view.graphs[graphId] ?? { nodes: {} }
-    const parentMembership = parentViewState.groupMembership ?? initialGroupMembership([
+    const parentMembership = parentViewState.groupMembership ?? (params.groupMembership as GraphViewState['groupMembership']) ?? initialGroupMembership([
       ...Object.values(parentViewState.groups ?? {}).map((group) => ({ kind: 'groups' as const, id: group.id, ...group.bounds })),
       ...resolvedGeometry.filter((item) => item.kind !== 'group').map((item) => ({ ...item, kind: item.kind === 'node' ? 'nodes' as const : 'reroutes' as const })),
     ])
-    const emptiedGroups = emptiedParentGroups(parentViewState, selection, resolvedGeometry)
+    const emptiedGroups = emptiedParentGroups({ ...parentViewState, groupMembership: parentMembership }, selection, resolvedGeometry)
     const parentViewNodes = { ...parentViewState.nodes }
     for (const id of selection.nodeIds) delete parentViewNodes[id]
 
@@ -949,7 +952,7 @@ const subgraphExtract: CommandDefinition = {
         tx.set(['view', 'graphs', graphId, 'guideNets'], parentGuideNets as unknown as Json)
       }
     }
-    if (parentViewState.groupMembership !== undefined) tx.set(['view', 'graphs', graphId, 'groupMembership'], remapGroupMembership(parentMembership, {
+    if (parentViewState.groupMembership !== undefined || params.groupMembership !== undefined) tx.set(['view', 'graphs', graphId, 'groupMembership'], remapGroupMembership(parentMembership, {
       nodes: new Map(Object.keys(parentViewNodes).map((id) => [id, id])),
       reroutes: new Map(Object.keys(parentViewReroutes).map((id) => [id, id])),
       groups: new Map(Object.keys(parentGroups).map((id) => [id, id])),

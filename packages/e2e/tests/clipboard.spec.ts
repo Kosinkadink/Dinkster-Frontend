@@ -172,7 +172,7 @@ test('copying inside an open frame preserves its local topology on the parent ca
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body)).toEqual(before.body)
 })
 
-test('copying an expanded frame keeps its containing group on root and nested surfaces', async ({ page }) => {
+test('copying and extracting an expanded frame keep its containing group on root and nested surfaces', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   expect(await page.evaluate(() => window.__dinksterTest!.app.openDocument({
     format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-group-clipboard', root: 'g0',
@@ -231,6 +231,27 @@ test('copying an expanded frame keeps its containing group on root and nested su
     await page.keyboard.press('Control+z')
     await page.keyboard.press('Control+z')
     await expect.poll(() => graphCounts(page)).toMatchObject({ nodes: 1 })
+    await page.evaluate((title) => {
+      const bridge = window.__dinksterTest!
+      const group = bridge.renderer!.getScene().groups.find((group) => group.title === title)!
+      bridge.controller!.setSelection([], [], [], [group.id])
+    }, title)
+    await page.keyboard.press('Control+Shift+E')
+    await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)).toBe(4)
+    const extracted = await page.evaluate(({ graphId, nodeId }) => {
+      const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+      const parent = doc.graphs[graphId!]!
+      const replacement = Object.values(parent.nodes)[0]!
+      const bodyId = replacement.type.slice(1)
+      const body = doc.graphs[bodyId]!
+      const view = doc.view.graphs[bodyId]!
+      const child = Object.values(body.nodes)[0]!
+      return { originalRemains: nodeId! in parent.nodes, type: child.type,
+        member: view.groupMembership?.nodes[child.id], group: Object.keys(view.groups ?? {})[0] }
+    }, { graphId, nodeId })
+    expect(extracted).toEqual({ originalRemains: false, type: nodeId === 'outer' ? '#body' : '#atom', member: 'grp0', group: 'grp0' })
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)).toBe(3)
   }
 })
 

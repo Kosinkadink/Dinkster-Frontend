@@ -56,7 +56,8 @@ export function extractInvocation(
   name: string | undefined,
   resolveSchema: (type: string) => NodeSchema | undefined,
 ): CommandInvocation | undefined {
-  const expanded = expandLifecycleSelectionFromGroups(snapshot, snapshot.geometry, doc.view.graphs[graphId]?.groupMembership)
+  const groupMembership = doc.view.graphs[graphId]?.groupMembership ?? snapshot.groupMembership
+  const expanded = expandLifecycleSelectionFromGroups(snapshot, snapshot.geometry, groupMembership)
   if (expanded === undefined) return undefined
   const selected = new Set([
     ...expanded.selection.nodeIds.map((id) => `node:${id}`),
@@ -104,6 +105,7 @@ export function extractInvocation(
       specializedSlotRoots,
       widgetTapSources,
       groupMemberships: expanded.groups,
+      ...(groupMembership !== undefined ? { groupMembership } : {}),
       placementCenter,
       resolvedGeometry,
       ...(name !== undefined && name.trim() !== '' ? { name: name.trim() } : {}),
