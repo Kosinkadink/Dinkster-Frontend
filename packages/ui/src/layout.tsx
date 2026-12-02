@@ -204,6 +204,8 @@ export function ProductWindowToolbar(props: {
   platform: 'darwin' | 'win32' | 'linux'
   brand: JSX.Element
   search: JSX.Element
+  /** Controls drawn just left of the search action, which stays centred. */
+  navigation?: JSX.Element
   actions: JSX.Element | ((narrow: Accessor<boolean>) => JSX.Element)
   service?: string | undefined
   serviceKind?: 'qa' | 'custom' | undefined
@@ -213,21 +215,31 @@ export function ProductWindowToolbar(props: {
 }) {
   let host!: HTMLElement
   let search!: HTMLDivElement
+  let navigation: HTMLDivElement | undefined
   const [narrow, setNarrow] = createSignal(false)
   onMount(() => {
     const observer = new ResizeObserver(() => {
       const frame = host.getBoundingClientRect()
       const slot = search.getBoundingClientRect()
-      const action = search.firstElementChild as HTMLElement | null
+      const action = search.querySelector<HTMLElement>(
+        ':scope > .dinkster-window-action',
+      )
       const width = action?.getBoundingClientRect().width ?? 0
+      // Navigation precedes the action in the row and moves with it, so the action never centres
+      // closer to the slot's start than the navigation's width.
+      const reserved = navigation?.isConnected
+        ? navigation.getBoundingClientRect().width +
+          parseFloat(getComputedStyle(navigation).marginRight)
+        : 0
       const left = Math.max(
-        0,
+        reserved,
         Math.min(
           slot.width - width,
           frame.left + (frame.width - width) / 2 - slot.left,
         ),
       )
-      if (action) action.style.left = `${left}px`
+      if (action) action.style.left = `${left - reserved}px`
+      if (navigation) navigation.style.left = `${left - reserved}px`
       setNarrow(
         frame.width -
           parseFloat(getComputedStyle(host).paddingLeft) -
@@ -237,6 +249,7 @@ export function ProductWindowToolbar(props: {
     })
     observer.observe(host)
     observer.observe(search)
+    if (navigation) observer.observe(navigation)
     onCleanup(() => observer.disconnect())
   })
   return (
@@ -250,6 +263,14 @@ export function ProductWindowToolbar(props: {
       <div class="dinkster-window-toolbar">
         <div class="dinkster-window-toolbar-brand">{props.brand}</div>
         <div ref={search} class="dinkster-window-toolbar-search">
+          <Show when={props.navigation}>
+            <div
+              ref={navigation}
+              class="dinkster-window-toolbar-navigation"
+            >
+              {props.navigation}
+            </div>
+          </Show>
           {props.search}
         </div>
         <div class="dinkster-window-toolbar-actions">

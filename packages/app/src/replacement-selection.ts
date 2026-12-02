@@ -174,10 +174,16 @@ function replacementConstructMappings(
             return false
           const after = resolveBoundaryRoute(schema, { ...binding, port: port as typeof binding.port }, direction)
           const afterRow = after.ok ? constructRowOf(after.route) : undefined
+          // Count formulas and bounds belong to the fresh node. Keep the
+          // shared member shape; caller cleanup removes only vanished pins.
+          const countedShape = (row: NonNullable<typeof beforeRow>) =>
+            row.kind === 'group' && typeof row.grows === 'object'
+              ? constructShapeKey({ ...row, grows: { count: '' }, minMembers: 0, maxMembers: 0 })
+              : constructShapeKey(row)
           return (
             after.ok &&
             afterRow !== undefined &&
-            constructShapeKey(beforeRow) === constructShapeKey(afterRow) &&
+            countedShape(beforeRow) === countedShape(afterRow) &&
             canonicalJson(before.route.hops as unknown as Json) === canonicalJson(after.route.hops as unknown as Json)
           )
         })
@@ -1357,11 +1363,30 @@ export function replacementSlotMappings(
     for (const { source, baselineGraph, baseline, boundaryTypes } of baselines) {
       let trial = trialGraph(proposed, trialDynamic, source)
       const owner = occurrenceOwners.get(source)
+      let projectedInputs = (occurrenceInputs.get(source) ?? []).flatMap((constraint) => {
+        if (!affected.has(constraint.to.node)) return []
+        const to = mappedEndpoint(constraint.to, 'input', proposed)
+        return to === undefined ? [] : [{ ...constraint, to }]
+      })
       if (prospective !== undefined && owner !== undefined) {
         const view = occurrenceDynamicView(prospective, trialResolve, [...owner.instancePath, owner.node])
         const replacementId = asNodeId([...selection][0]!)
+        const topology = effectiveOccurrenceTopology(prospective, trialResolve, owner)
+        if (topology === undefined) return undefined
+        // Caller cleanup has already removed deliveries to vanished members.
+        // Solve the retained projections, not the old construct's full list.
+        projectedInputs = projectedParentTypes(prospective, trialResolve, topology, graph.id).constraints.flatMap((constraint) => {
+          const to = constraint.to.node === addedNode ? { ...constraint.to, node: replacementId } : constraint.to
+          return affected.has(to.node) ? [{ ...constraint, to }] : []
+        })
+        const projectedOutputIds = new Set((occurrenceOutputs.get(source) ?? []).map(({ id }) => id))
+        const retainedOutputs = new Set(topology.projectedParentLinks.flatMap((link) =>
+          link.from.graphId === graph.id && 'node' in link.from.endpoint && link.from.endpoint.node === addedNode
+            ? ['port' in link.from.endpoint ? link.from.endpoint.port : link.from.endpoint.tap] : []))
         trial = {
           ...trial,
+          links: Object.fromEntries(Object.entries(trial.links).filter(([id, wire]) =>
+            !projectedOutputIds.has(id) || !isPortEndpoint(wire.from) || wire.from.node !== replacementId || retainedOutputs.has(wire.from.port))),
           nodes: Object.fromEntries(
             Object.entries(trial.nodes).map(([id, node]) => {
               if (consumerSchemas.has(node.type) || callerContexts.get(source)?.nodes[id] !== undefined) return [id, node]
@@ -1386,11 +1411,6 @@ export function replacementSlotMappings(
           },
         }
       }
-      const projectedInputs = (occurrenceInputs.get(source) ?? []).flatMap((constraint) => {
-        if (!affected.has(constraint.to.node)) return []
-        const to = mappedEndpoint(constraint.to, 'input', proposed)
-        return to === undefined ? [] : [{ ...constraint, to }]
-      })
       const baseConnectivity = buildGraphConnectivity(trial)
       if (
         Object.values(callerContexts.get(source)?.nodes ?? {}).some((node) => {

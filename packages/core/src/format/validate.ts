@@ -261,8 +261,6 @@ function checkBoundaryEntries(c: ShapeChecker, entries: readonly unknown[], path
     const kind = entry['kind']
     if (kind === 'input' || kind === 'output') {
       checkBoundaryItem(c, entry, p, kind === 'input' ? 'inputs' : 'outputs')
-      if (entry['ownRow'] !== undefined && (kind !== 'output' || entry['ownRow'] !== true))
-        c.fail(`${p}.ownRow`, 'must be true when present, and only on an output')
     } else if (kind === 'button') {
       c.str(entry['id'], `${p}.id`, { nonEmpty: true })
       c.str(entry['node'], `${p}.node`, { nonEmpty: true })

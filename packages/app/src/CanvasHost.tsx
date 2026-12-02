@@ -137,6 +137,7 @@ import {
   planOccurrenceLinkMutation,
   samePortRef,
   serializeSelection,
+  serializeSurfaceSelections,
   type AskRequest,
   type AssetRef,
   type CommandInvocation,
@@ -213,7 +214,7 @@ import { replacementSearchRequirements, replacementSelectionInvocation, replacem
 import { cardinalityOf } from '@dinkster/core'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -8131,7 +8132,30 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const graphId = selection.graphId
       const scopeToken = `clipboard-${++clipboardScopeSeq}`
       const membership = selection.groupMembership ?? initialGroupMembership(groupItemGeometry(selection.scene))
-      const envelope = serializeSelection(tab.store.doc, graphId, {
+      const surfaces = selectionSurfaces(scene, {
+        nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
+      })
+      const envelope = surfaces.length > 1 ? serializeSurfaceSelections(tab.store.doc, surfaces.map((surface) => {
+        const source = surface.nodes[0]?.source ?? surface.reroutes[0]?.source ?? surface.groups[0]?.source
+        const surfaceGraphId = source?.graphId ?? scene.graphId
+        const nodes = scene.nodes.filter((node) => node.source?.frameId === source?.frameId)
+        const reroutes = scene.reroutes.filter((point) => point.source?.frameId === source?.frameId)
+        const groups = scene.groups.filter((group) => group.source?.frameId === source?.frameId)
+        return {
+          graphId: surfaceGraphId,
+          nodes: surface.nodes.map((node) => node.source?.nodeId ?? node.id),
+          reroutes: surface.reroutes.map((point) => point.source?.id ?? point.id),
+          groups: surface.groups.map((group) => group.source?.id ?? group.id),
+          offset: { x: source?.offsetX ?? 0, y: source?.offsetY ?? 0 },
+          membership: tab.store.doc.view.graphs[surfaceGraphId]?.groupMembership ?? remapGroupMembership(
+            initialGroupMembership(groupItemGeometry({ ...scene, nodes, reroutes, groups })), {
+              nodes: new Map(nodes.map((node) => [node.id, node.source?.nodeId ?? node.id])),
+              reroutes: new Map(reroutes.map((point) => [point.id, point.source?.id ?? point.id])),
+              groups: new Map(groups.map((group) => [group.id, group.source?.id ?? group.id])),
+              boundary: new Map(),
+            }),
+        }
+      })) : serializeSelection(tab.store.doc, graphId, {
         nodes: selection.nodeIds,
         reroutes: selection.rerouteIds,
         groups: selection.groupIds,
@@ -8208,8 +8232,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphStillOwned: () => !graphRetired,
           doc: () => tab.store.doc,
           dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
-          onPasted: (nodeIds, rerouteIds) => {
-            if (activeTab() === tab) controller.setSelection([...nodeIds], [], [...rerouteIds])
+          onPasted: (nodeIds, rerouteIds, groupIds) => {
+            if (activeTab() === tab) controller.setSelection(nodeIds, [], rerouteIds, groupIds)
           },
         })
       } finally {
