@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import { render } from 'solid-js/web'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import {
@@ -141,6 +142,7 @@ function Environments() {
         persistent: true,
         action: {
           label: 'Try again',
+          icon: RotateCcw,
           get pending() { return page.pending() },
           retain: true,
           onSelect: () => {

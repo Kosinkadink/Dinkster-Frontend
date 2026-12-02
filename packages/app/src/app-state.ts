@@ -329,6 +329,7 @@ import {
   type WorkspaceTabSnapshot,
 } from './workspace-worker-authority.js'
 import { boundaryItems, boundaryOf } from '@dinkster/core'
+import Library from 'lucide-solid/icons/library'
 
 export type RegionKind = 'map' | 'fold' | 'while'
 
@@ -9272,6 +9273,7 @@ export class AppState {
         subject: { icon: BlueprintIcon, name },
         action: {
           label: t('blueprint.showInLibrary'),
+          icon: Library,
           onSelect: () => {
             if (!this.tabs.get().includes(tab) || !this.backends.get().includes(backend) || this.backendForTab(tab) !== backend || activeProjectId() !== project) return
             this.activeTabId.set(tab.id)
@@ -9652,7 +9654,7 @@ export class AppState {
       ...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)),
       // A rule that renames inputs must name the source's inputs, so the saved
       // node is not read through the target's interface.
-      ...installed.filter(({ rule }) => rule.migration !== undefined || rule.cases.every((branch) =>
+      ...installed.filter(({ rule }) => rule.sourceBody !== undefined || rule.migration !== undefined || rule.cases.every((branch) =>
         Object.entries(branch.inputs ?? {}).every(([target, mapping]) =>
           mapping.kind === 'constant' || mapping.input === target))),
     ], registry.schemas.values())

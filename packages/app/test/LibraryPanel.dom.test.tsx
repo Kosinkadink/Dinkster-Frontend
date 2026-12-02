@@ -208,7 +208,8 @@ describe('LibraryPanel', () => {
       expect(root.textContent).not.toContain('%')
       jobs.set([downloading, stopped, checking])
       expect(row('gamma.safetensors').textContent).toContain('Checking')
-      expect(root.textContent).toContain('Not downloaded')
+      // A state after the type reads lower case: "Checkpoint, not downloaded".
+      expect(root.textContent).toContain(', not downloaded')
       root.querySelector<HTMLButtonElement>('[aria-label="Model kind"]')!.click()
       const checkpoints = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'Checkpoints')
       expect(checkpoints).toBeDefined()
@@ -231,7 +232,7 @@ describe('LibraryPanel', () => {
       expect([...facts.querySelectorAll('.dinkster-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Model folder')?.querySelector('dd')?.textContent).toBe('studio')
       const aliases = [...facts.querySelectorAll('.dinkster-fact')].find((fact) => fact.querySelector('dt')?.textContent === 'Other names')!
       expect([...aliases.querySelectorAll('code .dinkster-visually-hidden')].map((path) => path.textContent)).toEqual(['zeta-alias.safetensors'])
-      expect(row('beta.safetensors').textContent).toContain('Not downloaded')
+      expect(row('beta.safetensors').textContent).toContain(', not downloaded')
       root.querySelector<HTMLButtonElement>('[aria-label="Model kind"]')!.click()
       ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'All kinds')!.click()
       expect(root.textContent).toContain('3 models in 2 folders')
@@ -249,7 +250,7 @@ describe('LibraryPanel', () => {
       jobs.set([{ ...downloading, status: 'completed', indexingPending: true }, checking])
       expect(root.textContent).toContain('No matching models')
       expect(root.textContent).not.toContain('beta.safetensors')
-      expect(root.textContent).not.toContain('Not downloaded')
+      expect(root.textContent).not.toMatch(/not downloaded/iu)
       await vi.advanceTimersByTimeAsync(0)
       expect(root.textContent).toContain('No matching models')
       published = true
@@ -257,7 +258,7 @@ describe('LibraryPanel', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(root.textContent).toContain('1 model in 1 folder')
       expect(row('alpha.safetensors').textContent).toContain('1 KB')
-      expect(root.textContent).not.toContain('Not downloaded')
+      expect(root.textContent).not.toMatch(/not downloaded/iu)
       jobs.set([checking])
       expect(root.textContent).toContain('1 model in 1 folder')
       root.querySelector<HTMLButtonElement>('[aria-label="Model folder"]')!.click()

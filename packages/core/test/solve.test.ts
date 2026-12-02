@@ -202,6 +202,7 @@ describe('solver problems in the reader\'s words', () => {
 
   it.each([
     ['solve.linkMismatch', image, latent, 'samples needs latent data, but Load image sends an image.'],
+    ['solve.linkMismatch', { kind: 'concrete', name: 'STRING' }, { kind: 'concrete', name: 'MOUNT' }, 'samples needs a place, but Load image sends text.'],
     ['solve.listIntoScalar', { kind: 'list', element: image }, image, 'samples needs one image, but Load image sends a list of images.'],
     ['solve.scalarIntoList', image, { kind: 'list', element: image }, 'samples needs a list of images, but Load image sends one image.'],
     ['solve.tupleArity', { kind: 'tuple', elements: [image, latent] }, { kind: 'tuple', elements: [image, latent, image] }, 'samples needs a group of 3 values, but Load image sends a group of 2.'],

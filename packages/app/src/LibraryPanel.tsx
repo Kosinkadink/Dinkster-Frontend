@@ -13,7 +13,7 @@ import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Workflow from 'lucide-solid/icons/workflow'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { ProductIconButton, ProductTextButton } from '@dinkster/ui'
+import { ProductIconButton } from '@dinkster/ui'
 import { activeProjectId } from './projects.js'
 import { LIBRARY_CARD_DRAG_TYPE, type LibraryCardDrag } from './library-card-drag.js'
 import { isDinksterPack } from './pack-display.js'
@@ -242,7 +242,7 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
   }
   if (props.state.sourceLabel === 'Blueprints') {
     return <ProductEmptyState title={props.message('library.state.noBlueprints.title')} action={props.onImportBlueprints
-      ? <ProductTextButton icon={BlueprintIcon} label={props.message('projectImport.open')} onClick={props.onImportBlueprints} /> : undefined} />
+      ? <ProductButton density="panel" icon={BlueprintIcon} onClick={props.onImportBlueprints}>{props.message('projectImport.open')}</ProductButton> : undefined} />
   }
   if (props.state.sourceLabel === 'Boards') {
     return props.backend.protocol === 'v1'
@@ -253,7 +253,7 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
     return <ProductEmptyState title={props.message('library.state.savedWorkflowsUnavailable.title')} />
   }
   return <ProductEmptyState title={props.message('library.state.noSavedWorkflows.title')} action={props.onImportWorkflows
-    ? <ProductTextButton icon={Workflow} label={props.message('projectImport.open')} onClick={props.onImportWorkflows} /> : undefined} />
+    ? <ProductButton density="panel" icon={Workflow} onClick={props.onImportWorkflows}>{props.message('projectImport.open')}</ProductButton> : undefined} />
 }
 
 function ActivityState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage }) {

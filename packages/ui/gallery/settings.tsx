@@ -8,10 +8,15 @@ import { useAppMessage } from '../../app/src/locale.js'
 import { useSignal } from '../../app/src/solid-adapter.js'
 import { ProductNumberInput } from '../../app/src/ProductNumberInput.js'
 import {
-  ProductButton, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductIcon, ProductPage, ProductSelect, ProductSettingRow, ProductTextButton,
+  ProductButton, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductIcon, ProductPage, ProductSelect, ProductSettingRow,
   ProductSettingsPage, ProductSettingsSection, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch,
   ProductTextArea, ProductTextInput, ProductToast, ProductErrorBanner, ProductSearchText, type ProductSearchGroup,
 } from '../src/index.js'
+import Check from 'lucide-solid/icons/check'
+import Eraser from 'lucide-solid/icons/eraser'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import Pencil from 'lucide-solid/icons/pencil'
+import X from 'lucide-solid/icons/x'
 
 interface Setting {
   id: string
@@ -142,10 +147,10 @@ export function SettingsGallery() {
       <Show when={typeof setting.value === 'string' && !setting.options && !setting.multiline}><ProductTextInput {...attributes()} value={String(value(setting))} onInput={(event) => update(setting.id, event.currentTarget.value)} /></Show>
       <Show when={setting.multiline}><ProductTextArea {...attributes()} value={String(value(setting))} onInput={(event) => update(setting.id, event.currentTarget.value)} /></Show>
       </>}>
-        <Show when={editingList() === setting.id} fallback={<><span class="dinkster-setting-none">{String(value(setting)).trim() === '' ? 'None' : `${String(value(setting)).split('\n').filter((line) => line.trim()).length} items`}</span><ProductTextButton id={setting.id} label="Edit" aria-label={`Edit ${setting.label.toLowerCase()}`} onClick={() => { setListDraft(String(value(setting))); setEditingList(setting.id) }} /></>}>
+        <Show when={editingList() === setting.id} fallback={<><span class="dinkster-setting-none">{String(value(setting)).trim() === '' ? 'None' : `${String(value(setting)).split('\n').filter((line) => line.trim()).length} items`}</span><ProductButton density="panel" icon={Pencil} id={setting.id} aria-label={`Edit ${setting.label.toLowerCase()}`} onClick={() => { setListDraft(String(value(setting))); setEditingList(setting.id) }}>Edit</ProductButton></>}>
           <ProductTextArea {...attributes()} value={listDraft()} onInput={(event) => setListDraft(event.currentTarget.value)} />
-          <ProductTextButton label="Done" onClick={() => { update(setting.id, listDraft()); setEditingList(undefined) }} />
-          <ProductTextButton label="Cancel" onClick={() => setEditingList(undefined)} />
+          <ProductButton density="panel" icon={Check} onClick={() => { update(setting.id, listDraft()); setEditingList(undefined) }}>Done</ProductButton>
+          <ProductButton density="panel" icon={X} onClick={() => setEditingList(undefined)}>Cancel</ProductButton>
         </Show>
       </Show>
     </Show>
@@ -265,12 +270,12 @@ export function SettingsGallery() {
           <For each={section.kinds}>{(id) => <AutomaticFixField kind={automaticFixKinds.find((kind) => kind.id === id)!} settings={preferences} changed={changed} onCopyId={(id) => { void copyId(id) }} />}</For>
         </ProductSettingsSection>}</For></Show>
         <Show when={group() === 'storage'}>
-          <p class="dinkster-settings-note">Mounts and model folders are in the Storage panel. <ProductTextButton label="Open Storage" onClick={() => setToast({ message: 'The Storage panel opens in the application.' })} /></p>
+          <p class="dinkster-settings-note">Mounts and model folders are in the Storage panel. <ProductButton density="panel" icon={FolderOpen} onClick={() => setToast({ message: 'The Storage panel opens in the application.' })}>Open Storage</ProductButton></p>
           <ProductSettingsSection title="Run files kept by this engine, all projects">
             <dl class="dinkster-settings-facts">
               <div><dt>Total</dt><dd>{cleared() ? '9.3 GB' : '12.4 GB'}</dd></div>
               <div><dt>Outputs</dt><dd>8.2 GB</dd></div>
-              <div><dt>Can be cleared</dt><dd>{cleared() ? '0 B' : '3.1 GB'} <ProductTextButton label="Clear" disabled={cleared()} onClick={() => setConfirmClear(true)} /></dd></div>
+              <div><dt>Can be cleared</dt><dd>{cleared() ? '0 B' : '3.1 GB'} <ProductButton density="panel" icon={Eraser} disabled={cleared()} onClick={() => setConfirmClear(true)}>Clear</ProductButton></dd></div>
             </dl>
           </ProductSettingsSection>
           <ProductSettingsSection title="Studio server - run files">

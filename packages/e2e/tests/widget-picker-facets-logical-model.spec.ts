@@ -1,4 +1,4 @@
-import { expect, selectProductOption, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const LOCAL = `blake3:${'a'.repeat(64)}`
 
@@ -13,6 +13,11 @@ async function installRoutes(page: Page): Promise<void> {
     { id: 'custom-library', mode: 'read', state: 'ready' },
     { id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
   ]
+  await page.route('**/api/models/settings?*', (route) => route.fulfill({ json: {
+    locations: [{ id: 'models', path: '/models', mode: 'read', visibility: 'always-on', enabled: true, active: true, mounts: ['models'] }],
+    settings: { version: 1, downloadLocation: null, locations: [{ id: 'models', path: '/models', mode: 'read', visibility: 'always-on' }] }, revision: '1', project: 'default',
+    changesAllowed: false, restartRequired: false, pendingRemovals: [],
+  } }))
   await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts, importMount: 'comfy-input' } }))
   await page.route('**/api/mounts/locations', (route) => {
     const locations = mounts.map((mount) => ({ ...mount, path: `/fixture/${mount.id}` }))
@@ -66,7 +71,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1366, height: 76
     const modelEditor = page.getByTestId('asset-editor')
     const models = modelEditor.getByRole('list', { name: 'Models', exact: true })
     await expect(models).toBeVisible()
-    await expect(modelEditor.getByRole('combobox', { name: 'Search models', exact: true })).toBeVisible()
+    await expect(modelEditor.getByTestId('asset-models-search')).toBeVisible()
     await expect(models.getByRole('button')).toHaveCount(1)
     await expect(modelEditor.getByText('downloadable')).toHaveCount(0)
     await expect(modelEditor.getByTestId('asset-upload-trigger')).toHaveCount(0)
@@ -75,7 +80,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1366, height: 76
     const localModel = models.getByRole('button', { name: /^local\.safetensors\b/ })
     await localModel.click()
     await expect(localModel).toHaveAttribute('aria-pressed', 'true')
-    await modelEditor.getByTestId('logical-model-variant-details').locator('summary').click()
+    await modelEditor.getByTestId('asset-picked-model').getByText('Details', { exact: true }).click()
     await page.screenshot({ path: test.info().outputPath(`logical-${viewport.width}x${viewport.height}.png`), fullPage: true })
     await page.reload()
     await waitForWorkspaceReady(page)
@@ -89,17 +94,17 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1366, height: 76
     await openWidget(page, 'media', 'image')
     await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
     const mediaEditor = page.getByTestId('asset-editor')
-    await selectProductOption(page, mediaEditor.getByTestId('asset-source-select'), 'all-mounts')
+    await mediaEditor.getByTestId('asset-chooser-place').filter({ hasText: /^All$/ }).click()
     await expect(mediaEditor.getByTestId('collection-items')).toHaveAttribute('data-mode', 'grid')
     await expect(mediaEditor.getByTestId('asset-upload-trigger')).toBeEnabled()
     await expect(mediaEditor.getByTestId('collection-entry')).toHaveCount(3)
     await expect(mediaEditor.getByText('custom.png', { exact: true })).toBeVisible()
-    await selectProductOption(page, mediaEditor.getByTestId('asset-source-select'), 'mount:comfy-input')
+    await mediaEditor.getByTestId('asset-chooser-place').filter({ hasText: /^comfy-input$/ }).click()
     await expect(mediaEditor.getByTestId('collection-entry')).toHaveCount(1)
     await expect(mediaEditor.getByText('imported.png', { exact: true })).toBeVisible()
     await expect(mediaEditor.getByText('custom.png', { exact: true })).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath(`media-imported-${viewport.width}x${viewport.height}.png`), fullPage: true })
-    await selectProductOption(page, mediaEditor.getByTestId('asset-source-select'), 'mount:comfy-output')
+    await mediaEditor.getByTestId('asset-chooser-place').filter({ hasText: /^comfy-output$/ }).click()
     await expect(mediaEditor.getByTestId('collection-entry')).toHaveCount(1)
     await expect(mediaEditor.getByText('generated.png', { exact: true })).toBeVisible()
     await expect(mediaEditor.getByText('imported.png', { exact: true })).toHaveCount(0)

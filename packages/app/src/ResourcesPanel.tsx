@@ -4,7 +4,7 @@ import MemoryStick from 'lucide-solid/icons/memory-stick'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPanelMessage, ProductResourceUsage, ProductTextButton, type ProductResourceSample, type ProductResourceSegment } from '@dinkster/ui'
+import { ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPanelMessage, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment } from '@dinkster/ui'
 import { MemoryStatusController } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { useSignal } from './solid-adapter.js'
@@ -126,12 +126,12 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
       <span class="dinkster-metadata">{connectionState() === 'connected' ? props.multiple ? aggregate() : message('resources.thisComputer') : message('resources.disconnected')}</span>
     </ProductButton></div>
     <Show when={connectionState() !== 'connected'}><ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
-      action={<ProductTextButton label={message('common.tryAgain')} onClick={() => connection().connect()} />} /></Show>
+      action={<ProductButton density="panel" icon={RotateCcw} onClick={() => connection().connect()}>{message('common.tryAgain')}</ProductButton>} /></Show>
     <Show when={connectionState() === 'connected' && open()}>
       <div class="dinkster-stack">
         <Show when={error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
         <Show when={telemetryError()}><ProductPanelMessage tone="error" message={message('request.resourcesLoadFailed')}
-          action={<ProductTextButton label={message('common.tryAgain')} onClick={() => controller?.refresh()} />} /></Show>
+          action={<ProductButton density="panel" icon={RotateCcw} onClick={() => controller?.refresh()}>{message('common.tryAgain')}</ProductButton>} /></Show>
         <Show when={initialPending()}><span class="dinkster-metadata" role="status">{message('resources.loading')}</span></Show>
         <Show when={status() && stale()}><ProductPanelMessage tone="warning" message={message('resources.stale')} /></Show>
         <For each={cards()}>{(device, index) => {

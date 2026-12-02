@@ -512,7 +512,10 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'COMBO': {
-      checkWidgetFields(descriptor, ['type', 'options', 'remote', 'editableOptions', 'optionsInput'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'options', 'remote', 'editableOptions', 'optionsInput', 'fitOptions'], where, diags)
+      if (descriptor['fitOptions'] !== undefined && typeof descriptor['fitOptions'] !== 'boolean') {
+        throw new Error(`${where}.fitOptions must be a boolean`)
+      }
       if (descriptor['editableOptions'] !== undefined && typeof descriptor['editableOptions'] !== 'boolean') {
         throw new Error(`${where}.editableOptions must be a boolean`)
       }
@@ -754,10 +757,7 @@ function validateStrictWidgetBinding(descriptor: Record<string, unknown>, type: 
       if (socket !== 'STRING') throw new Error(`${where} requires a concrete STRING input`)
       return
     case 'MOUNT':
-      if (socket !== 'STRING' && socket !== 'MOUNT' && !(type.kind === 'union' &&
-        type.names.length === 2 && type.names.includes('MOUNT') && type.names.includes('STRING'))) {
-        throw new Error(`${where} requires MOUNT, STRING or their union`)
-      }
+      if (socket !== 'MOUNT') throw new Error(`${where} requires a concrete MOUNT input`)
       return
     case 'COLOR':
       if (socket !== 'STRING' && socket !== 'COLOR') throw new Error(`${where} requires a concrete COLOR or STRING input`)
@@ -867,6 +867,7 @@ function widgetFor(
       labelOn?: unknown
       labelOff?: unknown
       editableOptions?: unknown
+      fitOptions?: unknown
       optionsInput?: unknown
       min?: unknown
       max?: unknown
@@ -1039,6 +1040,7 @@ function widgetFor(
         options: options !== undefined ? { options } : {},
         ...(lookedOptions !== undefined ? { looked: { options: lookedOptions } } : {}),
         ...(descriptor.editableOptions === true ? { editableOptions: true as const } : {}),
+        ...(descriptor.fitOptions === true ? { fitOptions: true as const } : {}),
         ...(typeof descriptor.optionsInput === 'string' ? { optionsInput: descriptor.optionsInput } : {}),
         ...(remote !== undefined ? { remote } : {}),
         ...(dflt !== undefined ? { default: dflt } : {}),
@@ -2643,7 +2645,8 @@ function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]
   }
   const rules: ReplacementRule[] = []
   for (const [i, rule] of wire.entries()) {
-    if (isReplacementRule(rule)) rules.push(rule)
+    if (isReplacementRule(rule) && (rule.sourceBody === undefined ||
+      parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema !== undefined)) rules.push(rule)
     else diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements[${i}] is malformed`))
   }
   return rules.length > 0 ? rules : undefined

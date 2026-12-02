@@ -20,14 +20,13 @@ import {
   ProductCheckbox,
   ProductIcon,
   ProductIconButton,
-  ProductTextButton,
 } from './controls.js'
 import { ProductProgress } from './messages.js'
 import { ProductMenu } from './menu.js'
 
 interface RowAction {
   readonly label: string
-  readonly icon?: LucideIcon | undefined
+  readonly icon: LucideIcon
   readonly onClick: () => void
   readonly disabled?: boolean
 }
@@ -180,12 +179,14 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
         </Show>
         <Show when={needs()}>
           {(entry) => (
-            <ProductTextButton
+            <ProductButton
+              density="panel"
               icon={entry().action.icon}
-              label={entry().action.label}
               disabled={entry().action.disabled === true}
               onClick={() => entry().action.onClick()}
-            />
+            >
+              {entry().action.label}
+            </ProductButton>
           )}
         </Show>
         <Show when={ready()}>
@@ -203,12 +204,14 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
             <ProductFacts label={props.row.name} items={entry().facts} />
             <Show when={entry().factsAction}>
               {(action) => (
-                <ProductTextButton
+                <ProductButton
+                  density="panel"
                   icon={action().icon}
-                  label={action().label}
                   disabled={action().disabled === true}
                   onClick={action().onClick}
-                />
+                >
+                  {action().label}
+                </ProductButton>
               )}
             </Show>
           </div>
@@ -228,12 +231,14 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
               <span>{entry().progressLabel}</span>
               <Show when={entry().stop}>
                 {(stop) => (
-                  <ProductTextButton
+                  <ProductButton
+                    density="panel"
                     icon={stop().icon}
-                    label={stop().label}
                     disabled={stop().disabled === true}
                     onClick={() => stop().onClick()}
-                  />
+                  >
+                    {stop().label}
+                  </ProductButton>
                 )}
               </Show>
             </div>
@@ -244,12 +249,14 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
         {(entry) => (
           <div class="dinkster-model-download-failure" role="alert">
             <span>{entry().reason}</span>
-            <ProductTextButton
+            <ProductButton
+              density="panel"
               icon={entry().action.icon}
-              label={entry().action.label}
               disabled={entry().action.disabled === true}
               onClick={() => entry().action.onClick()}
-            />
+            >
+              {entry().action.label}
+            </ProductButton>
           </div>
         )}
       </Show>
@@ -409,10 +416,13 @@ export function ProductModelDownloads(props: {
           <p class="dinkster-description">{props.summary}</p>
           <Show when={props.selection}>
             {(selection) => (
-              <ProductTextButton
-                label={selection().label}
+              <ProductButton
+                density="panel"
+                icon={selection().icon}
                 onClick={selection().onClick}
-              />
+              >
+                {selection().label}
+              </ProductButton>
             )}
           </Show>
         </div>

@@ -38,6 +38,40 @@ const resizeImageMaskSchema = parseDinksterSchema(
 const errorsOf = (d: readonly Diagnostic[]) => d.filter((x) => x.severity === 'error')
 const codesOf = (d: readonly Diagnostic[]) => d.map((x) => x.code)
 
+it('imports selected historical choice rows from replacement source bodies', () => {
+  const number = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, widget: { type: 'FLOAT' } })
+  const method = { kind: 'input', id: 'method', type: { kind: 'concrete', types: ['COMBO'] },
+    widget: { type: 'COMBO', options: ['area', 'nearest-exact'] } }
+  const parsed = parseDinksterSchema('native.resize', { body: [number('width'), number('height'), number('factor'), method],
+    replacements: [{ from: 'HistoricalResize', sourceBody: [
+      { kind: 'choice', id: 'resize_type', options: [
+        { key: 'dimensions', rows: [number('width'), number('height')] },
+        { key: 'multiplier', rows: [number('scale')] },
+      ] }, method,
+    ], cases: [
+      { to: 'native.resize', when: { kind: 'valueEquals', input: 'resize_type', value: 'multiplier' },
+        inputs: { factor: { kind: 'copy', input: 'resize_type.scale' }, method: { kind: 'copy', input: 'method' } } },
+      { to: 'native.resize', inputs: { width: { kind: 'copy', input: 'resize_type.width' },
+        height: { kind: 'copy', input: 'resize_type.height' }, method: { kind: 'copy', input: 'method' } } },
+    ] }],
+  })
+  expect(parsed.diagnostics).toEqual([])
+  const schema = parsed.schema!
+  const rule = schema.replacements![0]!
+  for (const installed of [false, true]) {
+    for (const [widgets_values, expected] of [
+      [['dimensions', 320, 192, 'nearest-exact'], { width: 320, height: 192, method: 'nearest-exact' }],
+      [['multiplier', 1.75, 'area'], { factor: 1.75, method: 'area' }],
+    ] as const) {
+      const imported = importLitegraph({ nodes: [{ id: 1, type: rule.from, widgets_values: [...widgets_values] }], links: [] },
+        (type) => installed && type === schema.type ? schema : undefined, undefined,
+        [{ rule, schema, ...(installed ? {} : { interfaces: [schema] }) }])
+      expect(imported.diagnostics).toEqual([])
+      expect(imported.document!.graphs.g0!.nodes.n1).toMatchObject({ type: schema.type, values: expected })
+    }
+  }
+})
+
 it('preserves bounding-box canvas edits, stored upstream state and connections through public import', () => {
   // Actual first-party declarations captured at dinkster-nodes e5f75aeb7a7bccb5b3bb3a1709bd2565bb189063.
   const catalog = parseDinksterNodes(readJson('fixtures/dinkster-bounding-boxes-wire2.json') as DinksterNodesPayload)
@@ -1153,7 +1187,7 @@ describe('versioned node widget upgrades', () => {
         { kind: 'row', rows: [
           { kind: 'input', id: 'filename_prefix', required: true, default: 'video/ComfyUI',
             type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'STRING', multiline: false } },
-          { kind: 'input', id: 'mount', required: false, type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'MOUNT' } },
+          { kind: 'input', id: 'mount', required: false, type: { kind: 'concrete', types: ['MOUNT'] }, widget: { type: 'MOUNT' } },
         ] },
         { kind: 'choice', id: 'format', options: [
           { key: 'auto', rows: [{ kind: 'use', id: 'codec' }] },
@@ -1209,7 +1243,7 @@ describe('versioned node widget upgrades', () => {
     const [video, row, choice] = schema.body
     for (const body of [
       [sdInput('extra', 'STRING', 'STRING'), ...schema.body],
-      [video!, { kind: 'row' as const, rows: [sdInput('filename_prefix', 'INT', 'INT'), { ...sdInput('mount', 'STRING', 'MOUNT'), optional: true }] }, choice!],
+      [video!, { kind: 'row' as const, rows: [sdInput('filename_prefix', 'INT', 'INT'), { ...sdInput('mount', 'MOUNT', 'MOUNT'), optional: true }] }, choice!],
     ]) {
       const drifted = { ...schema, body }
       const resolveDrifted = (type: string) => type === schema.type ? drifted : undefined
@@ -1570,7 +1604,7 @@ describe('positional widget mapping', () => {
     const schema: NodeSchema = { ...sdSchema('SaveImage', 'SaveImage', [], true), body: [
       { kind: 'row', rows: [
         sdInput('filename_prefix', 'STRING', 'STRING'),
-        { ...sdInput('mount', 'STRING', 'MOUNT'), optional: true, widget: { widgetType: 'MOUNT', options: {}, default: null } },
+        { ...sdInput('mount', 'MOUNT', 'MOUNT'), optional: true, widget: { widgetType: 'MOUNT', options: {}, default: null } },
       ] },
       sdInput('format', 'STRING', 'STRING'),
     ] }
