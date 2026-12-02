@@ -684,12 +684,12 @@ export function replacementSlotMappings(
     }
     const unbindCommands = (): CommandInvocation[] => [
       // Gather is represented by no override. Clear removed output roles
-      // before unbinding their rows, without changing surviving region roles.
+      // even in unused callers, since document invariants check every graph.
       ...rows.filter((row) => row.side === 'outputs').flatMap((row) =>
-        reachableDefinitions.flatMap((caller) => Object.values(caller.nodes).flatMap((node): CommandInvocation[] => {
+        Object.values(document.graphs).flatMap((caller) => Object.values(caller.nodes).flatMap((node): CommandInvocation[] => {
           if (subgraphDefIdOf(node.type) !== (row.graphId ?? graph.id)) return []
           const role = node.region?.outputRoles?.[row.itemId]
-          if (role === undefined || role.kind === 'state') return []
+          if (role === undefined) return []
           return [{
             command: 'region.setOutputRole',
             params: { graphId: caller.id, nodeId: node.id, outputId: row.itemId, role: 'gather' },
@@ -1055,6 +1055,12 @@ export function replacementSlotMappings(
         break
       }
     }
+    // A state input must retain its feedback output; metadata cleanup alone
+    // cannot remove that output without changing the feedback contract.
+    if (rows.some((row) => row.side === 'outputs' && Object.values(document.graphs).some((caller) =>
+      Object.values(caller.nodes).some((node) => subgraphDefIdOf(node.type) === (row.graphId ?? graph.id) &&
+        node.region?.outputRoles?.[row.itemId]?.kind === 'state'),
+    ))) stable = false
     return { rowLosses: rows, callerUnbinds: unbindCommands(), callerNets, callerLosses, stable }
   }
   for (const mapping of constructs) {

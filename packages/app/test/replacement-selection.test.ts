@@ -3216,4 +3216,56 @@ describe('replace a node or selection', () => {
     },
   )
 
+  it.each(['last', 'state'] as const)('repairs unused %s output metadata or refuses a feedback change', (role) => {
+    const old = schema('old', [input('item', 'FLOAT'), input('seed', 'FLOAT'), output('kept', 'FLOAT'), output('dropped', 'FLOAT')])
+    const target = schema('target', [input('item', 'FLOAT'), input('seed', 'FLOAT'), output('kept', 'FLOAT')])
+    const source = schema('source', [{ ...output('value', 'FLOAT'), type: {
+      kind: 'list', element: { kind: 'concrete', name: 'FLOAT' },
+    } }])
+    const sink = schema('sink', [input('value', 'FLOAT')])
+    const test = fixture([old, target, source, sink], { old: 'old' }, [], {
+      boundary: { body: [
+        { kind: 'input', id: 'item', binds: { kind: 'port', node: 'old', port: 'item' } },
+        { kind: 'input', id: 'seed', binds: { kind: 'port', node: 'old', port: 'seed' } },
+        { kind: 'output', id: 'kept', binds: { kind: 'port', node: 'old', port: 'kept' } },
+        { kind: 'output', id: 'dropped', binds: { kind: 'port', node: 'old', port: 'dropped' } },
+      ] },
+    }, { root: 'parent', graphs: {
+      parent: { id: 'parent', name: 'Workflow', nextOrdinal: 0,
+        nodes: { instance: { id: 'instance', type: '#g0', values: {} } }, links: {}, nets: {}, reroutes: {},
+      },
+      unused: { id: 'unused', name: 'Unused caller', nextOrdinal: 0,
+        nodes: {
+          instance: { id: 'instance', type: '#g0', values: { saved: 7, seed: 0 }, dynamic: {},
+            region: { kind: role === 'state' ? 'fold' : 'map', elementPorts: ['item'],
+              ...(role === 'state' ? { statePorts: ['seed'] } : {}),
+              outputRoles: { kept: { kind: 'last' }, dropped: role === 'state' ? { kind: 'state', statePort: 'seed' } : { kind: 'last' } },
+            },
+          },
+          source: { id: 'source', type: 'source', values: {} }, sink: { id: 'sink', type: 'sink', values: {} },
+        },
+        links: { incoming: link('incoming', 'source', 'value', 'instance', 'item'),
+          dropped: link('dropped', 'instance', 'dropped', 'sink', 'value') }, nets: {}, reroutes: {},
+      },
+    } })
+    if (role === 'state') {
+      const plan = replacementSlotMappings(test.scene(test.document), new Set(['old']), target, test.document.graphs.g0!,
+        (type) => [old, target, source, sink].find((item) => item.type === type), test.document)
+      expect(replacementSelectionInvocation(test.document.graphs.g0!, new Set(['old']), target, 'n100', { x: 80, y: 130 }, plan)).toBeUndefined()
+      expect(test.store.doc).toEqual(test.document)
+      return
+    }
+    const plan = test.replace(['old'], target)
+    expect(plan.losses).toEqual([])
+    expect(plan.callerLosses).toEqual([])
+    expect(plan.rowLosses.map((row) => row.itemId)).toEqual(['dropped'])
+    const unused = test.document.graphs.unused!
+    expect(test.store.doc.graphs.unused).toEqual({ ...unused, nodes: { ...unused.nodes,
+      instance: { ...unused.nodes.instance!, region: { ...unused.nodes.instance!.region!, outputRoles: { kept: { kind: 'last' } } } },
+    } })
+    test.undo()
+    expect(test.store.doc.graphs.unused).toEqual(unused)
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+  })
+
 })
