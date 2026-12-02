@@ -29,6 +29,7 @@ import {
   commandForScene,
   linkDropDestination,
   placementDestination,
+  frameInsertionGrowthCommands,
   boundaryFieldNode,
   nodesInGroup,
   partialExecutionButtons,
@@ -602,6 +603,15 @@ function placedSceneItemId(frame: SceneNode | undefined, itemId: string, scene: 
     frame = scene?.nodes.find((node) => node.id === frame!.source?.frameId)
   }
   return id
+}
+
+function frameOwnerGuard(frame: SceneNode | undefined, scene: Scene): (document: WorkflowDocument) => boolean {
+  const owners: { graphId: string; nodeId: string; type: string }[] = []
+  while (frame !== undefined) {
+    owners.push({ graphId: frame.source?.graphId ?? scene.graphId, nodeId: frame.source?.nodeId ?? frame.id, type: frame.node.type })
+    frame = scene.nodes.find((node) => node.id === frame?.source?.frameId)
+  }
+  return (document) => owners.every((owner) => document.graphs[owner.graphId]?.nodes[owner.nodeId]?.type === owner.type)
 }
 
 /**
@@ -3563,6 +3573,27 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         target.dispose()
       }
     }
+
+    const dispatchInsertion = (tab: Tab, invocation: CommandInvocation, reportFailure?: (diagnostics: readonly Diagnostic[]) => void) => {
+      const scene = renderer.getScene()
+      if (activeTab() === tab && sceneBuildInput !== undefined && scene.nodes.some((node) => node.frame !== undefined)) {
+        const prepared = tab.store.prepareDispatch?.(invocation)
+        if (prepared?.ok) {
+          const reg = props.app.registryForTab(tab)
+          const resolve = documentResolver(prepared.document, (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type))
+          const next = buildScene({ ...sceneBuildInput, document: prepared.document, resolve,
+            occurrenceView: occurrenceDynamicView(prepared.document, resolve, viewInstancePath(tab) ?? []),
+          })
+          const growth = frameInsertionGrowthCommands(scene, next)
+          if (growth.length > 0) {
+            const insertions = invocation.command === 'batch'
+              ? (invocation.params as { invocations: Json[] }).invocations : [invocation as unknown as Json]
+            invocation = { command: 'batch', params: { invocations: [...insertions, ...growth] as unknown as Json[] } }
+          }
+        }
+      }
+      return props.app.dispatchEditTo(tab, invocation, reportFailure)
+    }
     insertRerouteAt = async (context): Promise<CommandOutcome | undefined> => {
       const tab = activeTab()
       if (tab) return dispatchGesture(tab, { command: 'reroute.insert', params: {
@@ -5257,6 +5288,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const frozenState = tab.execution
       const navigationGraphId = currentGraphId(tab)
       const target = captureLifecycleTarget(tab, navigationGraphId)
+      const frameOwned = frameOwnerGuard(frame, renderer.getScene())
       // Graph INCARNATION latch: graph ids are reusable (an undo of an
       // import frees 'g<n>' for the next import to re-key onto), so the id
       // string matching again after the fetch does not prove the gesture's
@@ -5265,7 +5297,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // for good - a later same-id recreation must not inherit the gesture.
       let graphRetired = false
       const unsubscribe = tab.store.document.subscribe((document) => {
-        if (document.graphs[graphId] === undefined) graphRetired = true
+        if (document.graphs[graphId] === undefined || !frameOwned(document)) graphRetired = true
       })
       try {
         const outcome = await insertBlueprintIntoTab({
@@ -5277,7 +5309,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           position: { x: Math.round(p.worldX), y: Math.round(p.worldY) },
           tabStillOpen: () => props.app.tabs.get().includes(tab),
           currentGraphId: () => currentGraphId(tab),
-          graphStillOwned: () => !graphRetired && (frame === undefined ||
+          graphStillOwned: () => !graphRetired && (frame === undefined || target.isCurrent() &&
             renderer.getScene().nodes.some((node) => node.id === frame.id && node.frame?.graphId === graphId)),
           ownerStillCurrent: () =>
             props.app.backendForTab(tab) === backend &&
@@ -5291,7 +5323,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const connect = linkDropInvocations(p.linkDrop, graphId, nodeId, schema)
             return connect.length > 0 ? connect : undefined
           },
-          dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
+          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation)).ok,
           onInserted: (nodeId) => {
             target.selectNodes([placedSceneItemId(frame, nodeId, renderer.getScene())])
             const type = 'packId' in bp ? `blueprint:${bp.packId}/${bp.descriptor.id}` : `blueprint:saved/${bp.recordId}`
@@ -5358,7 +5390,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const invocations = rerouteDropInvocations(graphId, expectedId, { x: Math.round(p.worldX), y: Math.round(p.worldY) }, p.linkDrop)
           if (invocations.length > 0) outcome = await props.app.dispatchEditTo(tab, { command: 'batch', params: { invocations } as unknown as Json })
         } else {
-          outcome = await props.app.dispatchEditTo(tab, { command: 'reroute.add', params: { graphId, position } })
+          outcome = await dispatchInsertion(tab, { command: 'reroute.add', params: { graphId, position } })
         }
         if (outcome?.ok) setRecentNodeTypes((items) => [entry.type, ...items.filter((item) => item !== entry.type)].slice(0, 8))
         return
@@ -5403,7 +5435,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(placedId, { linkId: p.splice.linkId })
       else if (wire !== undefined) renderer.setPlacementWire(placedId, wire, ghost)
       try {
-        const outcome = await props.app.dispatchEditTo(
+        const outcome = await dispatchInsertion(
           tab,
           connect.length === 0
             ? addInvocation
@@ -5677,6 +5709,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
     let sceneKey = ''
     const transferredFrozenViews = new Set<string>()
+    let sceneBuildInput: Parameters<typeof buildScene>[0] | undefined
     let sceneBuildContext: {
       readonly document: WorkflowDocument
       readonly sourceDocument: WorkflowDocument
@@ -5828,7 +5861,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }))
         const occurrenceView = occurrenceDynamicView(doc, resolve, path, path.length === 0 ? graphId : doc.root)
         const valueRegistry = widgetRegistry()
-        const fresh = buildScene({
+        sceneBuildInput = {
           document: doc,
           seedControllerEnabled,
           buttonNoticeHeights: noticeHeights,
@@ -5853,7 +5886,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(occurrenceOwner !== undefined ? {
             occurrence: { owner: occurrenceOwner, plannerAvailable },
           } : {}),
-        })
+        }
+        const fresh = buildScene(sceneBuildInput)
         return recordedAutomatic === undefined ? fresh
           : withRecordedAutomaticValues(fresh, untrack(() => props.app.executionForTab(tab)), path)
       })()
@@ -7694,7 +7728,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // Shared ingress for a single local file entering the canvas, whether
     // dropped or pasted: identical guards, classification, upload, and atomic
     // insertion; only the surface wording differs by origin.
-    const ingestCanvasFile = (file: File, position: { x: number; y: number }, origin: 'drop' | 'paste'): void => {
+    const ingestCanvasFile = (file: File, position: { x: number; y: number }, origin: 'drop' | 'paste', frame?: SceneNode): void => {
       const gerund = origin === 'drop' ? 'dropping a file' : 'pasting an image'
       const unavailableTitle = origin === 'drop' ? 'File drop unavailable' : 'Paste unavailable'
       const openedTab = activeTab()
@@ -7729,7 +7763,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         detail: 'Checking the file before any upload or workflow change.',
         cancelable: true,
       })
-      const graphId = currentGraphId(tab)
+      const navigationGraphId = currentGraphId(tab)
+      const graphId = frame?.frame?.graphId ?? navigationGraphId
+      const frameOwned = frameOwnerGuard(frame, renderer.getScene())
+      const localPosition = { x: position.x - (frame?.frame?.offsetX ?? 0), y: position.y - (frame?.frame?.offsetY ?? 0) }
       const backend = props.app.backendForTab(tab)
       const project = activeProjectId()
       let graphRetired = false
@@ -7757,13 +7794,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const live = !settled && continuing !== undefined &&
           continuing.id === (props.host?.tabId() ?? props.app.activeTabId.get()) &&
           activeProjectId() === project &&
-          props.app.backendForTab(continuing) === backend && !graphRetired && currentGraphId(continuing) === graphId &&
+          props.app.backendForTab(continuing) === backend && !graphRetired && currentGraphId(continuing) === navigationGraphId &&
+          frameOwned(continuing.store.doc) &&
           !isReadOnlyTab(continuing) && !externallyModalLocked()
         if (live && (continuing !== tab || stopGraphOwnerWatch === undefined)) {
           stopGraphOwnerWatch?.()
           tab = continuing
           stopGraphOwnerWatch = watchFileDropGraphOwner({
             graphId,
+            navigationGraphId,
+            graphStillOwned: frameOwned,
             document: tab.store.document,
             graphStack: tab.graphStack,
             cancel: finish,
@@ -7908,7 +7948,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           file,
           mediaType,
           graphId,
-          position,
+          navigationGraphId,
+          position: localPosition,
           tabStillOpen: ownerLive,
           graphStillOwned: () => !graphRetired,
           currentGraphId: () => currentGraphId(tab),
@@ -7936,8 +7977,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             )
             return uploaded
           },
-          dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
-          onInserted: (nodeId) => { if (activeTab() === tab) controller.setSelection([nodeId]) },
+          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation)).ok,
+          onInserted: (nodeId) => { if (activeTab() === tab) controller.setSelection([placedSceneItemId(frame, nodeId, renderer.getScene())]) },
         })
         const reportable = ownerLive()
         finish()
@@ -8182,6 +8223,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const frame = destination.frameId === undefined ? undefined : renderer.getScene().nodes.find((node) => node.id === destination.frameId)
       const localAnchor = anchor === undefined ? undefined : { x: anchor.x - (frame?.frame?.offsetX ?? 0), y: anchor.y - (frame?.frame?.offsetY ?? 0) }
       const target = captureLifecycleTarget(tab, navigationGraphId)
+      const frameOwned = frameOwnerGuard(frame, renderer.getScene())
       // Graph INCARNATION latch (the AP7 blueprint contract): graph ids are
       // reusable after an undo-of-import, so the id matching again after
       // the read does not prove the gesture's graph survived. Watch the
@@ -8189,9 +8231,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // graph is absent, the incarnation is dead for good.
       let graphRetired = false
       const unsubscribe = tab.store.document.subscribe((document) => {
-        if (document.graphs[graphId] === undefined) graphRetired = true
+        if (document.graphs[graphId] === undefined || !frameOwned(document)) graphRetired = true
       })
       try {
+        if (internalText === undefined) {
+          const image = await readClipboardImage(() => navigator.clipboard.read())
+          if (!target.isCurrent() || graphRetired || isReadOnlyTab(tab)) return
+          if (image !== undefined) {
+            const file = new File([image.blob], pastedImageName(image.mediaType), { type: image.mediaType })
+            const rect = canvasEl.getBoundingClientRect()
+            const position = anchor ?? renderer.toWorld(rect.width / 2, rect.height / 2)
+            ingestCanvasFile(file, { x: Math.round(position.x), y: Math.round(position.y) }, 'paste', frame)
+            return
+          }
+        }
         await pasteClipboardIntoTab({
           readText: async () => {
             if (internalText !== undefined) return internalText
@@ -8222,10 +8275,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           tabStillOpen: () => props.app.tabs.get().includes(tab),
           frozen: () => isReadOnlyTab(tab),
           currentGraphId: () => currentGraphId(tab),
-          graphStillOwned: () => !graphRetired && (frame === undefined ||
+          graphStillOwned: () => !graphRetired && (frame === undefined || target.isCurrent() &&
             renderer.getScene().nodes.some((node) => node.id === frame.id && node.frame?.graphId === graphId)),
           doc: () => tab.store.doc,
-          dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
+          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation)).ok,
           onPasted: (nodeIds, rerouteIds) => {
             if (target.isCurrent()) controller.setSelection(nodeIds.map((id) => placedSceneItemId(frame, id, renderer.getScene())), [],
               rerouteIds.map((id) => placedSceneItemId(frame, id, renderer.getScene(), 'reroute')))
@@ -8237,34 +8290,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
     }
 
-    // Paste prefers an OS clipboard image over the graph text envelope: the
-    // internal graph copy writes only clipboard text, so an image item always
-    // came from outside the app. Without an image this falls through to the
-    // ordinary selection paste.
     const pasteFromClipboard = async (anchor = pointerWorld, connectInputs = false): Promise<void> => {
-      // Owner capture BEFORE the clipboard await, mirroring pasteSelection:
-      // a tab or graph switch during the OS read must not receive a paste
-      // aimed at the previous canvas (the anchor is in its coordinates).
-      const tab = activeTab()
-      if (!tab || refuseFrozenEdit()) return
-      const graphId = currentGraphId(tab)
-      const internalText = pendingClipboardText()
-      if (internalText !== undefined) {
-        await pasteSelection(anchor, connectInputs, internalText)
-        return
-      }
-      const image = await readClipboardImage(() => navigator.clipboard.read())
-      if (activeTab() !== tab || currentGraphId(tab) !== graphId || isReadOnlyTab(tab)) return
-      if (image === undefined) {
-        await pasteSelection(anchor, connectInputs)
-        return
-      }
-      const file = new File([image.blob], pastedImageName(image.mediaType), { type: image.mediaType })
-      const position = anchor ?? ((): { x: number; y: number } => {
-        const rect = canvasEl.getBoundingClientRect()
-        return renderer.toWorld(rect.width / 2, rect.height / 2)
-      })()
-      ingestCanvasFile(file, { x: Math.round(position.x), y: Math.round(position.y) }, 'paste')
+      await pasteSelection(anchor, connectInputs, pendingClipboardText())
     }
 
     const onKeyDown = (e: KeyboardEvent): void => {

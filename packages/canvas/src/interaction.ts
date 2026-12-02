@@ -623,6 +623,34 @@ export function commandForScene(
   return invocation
 }
 
+/** Grow every affected use around inserted items while retaining its body origin. */
+export function frameInsertionGrowthCommands(scene: Scene, next: Scene): CommandInvocation[] {
+  const frames = new Map(scene.nodes.filter((node) => node.frame !== undefined).map((node) => [node.id, node]))
+  const translations = new Map<string, { dx: number; dy: number }>()
+  for (const node of next.nodes.filter((node) => node.frame !== undefined).sort((a, b) => a.frame!.depth - b.frame!.depth)) {
+    const before = frames.get(node.id)
+    translations.set(node.id, before === undefined
+      ? translations.get(node.source?.frameId ?? '') ?? { dx: 0, dy: 0 }
+      : { dx: before.frame!.offsetX - node.frame!.offsetX, dy: before.frame!.offsetY - node.frame!.offsetY })
+  }
+  const rebase = <T extends { readonly x: number; readonly y: number; readonly source?: { readonly frameId: string } }>(item: T): T => {
+    const delta = translations.get(item.source?.frameId ?? '')
+    return delta === undefined ? item : { ...item, x: item.x + delta.dx, y: item.y + delta.dy }
+  }
+  const projected = { ...next,
+    nodes: next.nodes.map((node) => frames.get(node.id) ?? rebase(node)),
+    groups: next.groups.map(rebase),
+    reroutes: next.reroutes.map(rebase),
+  }
+  const bounds = frameBoundsForMoves(projected, new Map(), new Map([...frames].map(([id, node]) => [id, node.frame!.padding!])))
+  const changed = new Map([...bounds].filter(([id, box]) => {
+    const before = frames.get(id)
+    return before !== undefined && (box.x !== before.x || box.y !== before.y ||
+      box.width !== before.layout.width || box.height !== before.layout.height)
+  }))
+  return commandsForFrameBounds(scene, changed)
+}
+
 function commandsForFrameBounds(scene: Scene, bounds: ReturnType<typeof frameBoundsForMoves>): Array<{ command: string; params: JsonObject }> {
   return [...bounds].map(([id, bounds]) => {
     const frame = scene.nodes.find((item) => item.id === id)!

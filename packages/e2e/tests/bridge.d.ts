@@ -556,6 +556,7 @@ interface DinksterTestBridge {
     fitToScene(margin?: number): void
     getDetailLevel(): 'overview' | 'content' | 'controls'
     getViewport(): { x: number; y: number; scale: number }
+    nodePresentationForPaint(nodeId: string): { opacity: number; scale: number }
     setViewport(viewport: { x: number; y: number; scale: number }): void
     /** Grid preference as the renderer holds it (canvas.grid.visible). */
     getGridVisible(): boolean

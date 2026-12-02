@@ -174,7 +174,7 @@ test('paste and palette placement use the pointed frame body and the containing 
         const part = surface.replace('nested-', '')
         const point = part === 'canvas' ? { x: 750, y: 810 }
           : part === 'bar' ? { x: frame.x + frame.layout.width / 2, y: frame.y + frame.layout.headerHeight / 2 }
-          : part === 'wall' ? { x: frame.x + 1, y: frame.y + frame.layout.height - 90 }
+          : part === 'wall' ? { x: frame.x + (nested ? 1 : frame.layout.width - 1), y: frame.y + frame.layout.height - 90 }
           : { x: frame.x + frame.layout.width - 145, y: frame.y + frame.layout.height - 90 }
         const graphId = part === 'body' ? (nested ? 'leaf' : 'body') : nested ? 'body' : 'root'
         const owner = graphId === 'leaf' ? frame : graphId === 'body' ? outer : undefined
@@ -215,6 +215,10 @@ test('paste and palette placement use the pointed frame body and the containing 
         expect(placed.position!.x).toBeCloseTo(target.point.x - target.offset.x, 3)
         expect(placed.position!.y).toBeCloseTo(target.point.y - target.offset.y, 3)
       }
+      await expect.poll(() => page.evaluate(() => {
+        const renderer = window.__dinksterTest!.renderer!
+        return renderer.getScene().nodes.every((node) => renderer.nodePresentationForPaint(node.id).opacity === 1)
+      })).toBe(true)
       await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}.png`), animations: 'disabled' })
       await page.keyboard.press('Control+z')
       await expect.poll(documentState).toEqual(original)
