@@ -1,5 +1,6 @@
 import { expect, test } from '../visual.js'
 import { focusByTab } from './fixtures.js'
+import type { CollectionEntry } from '@dinkster/core'
 
 test('pending pictures keep a neutral place through rendition and byte loading without moving tiles', async ({ page, request }) => {
   await page.goto('/')
@@ -13,7 +14,7 @@ test('pending pictures keep a neutral place through rendition and byte loading w
     await byteGate
     await route.fulfill({ contentType: 'image/svg+xml', body: bytes })
   })
-  await page.addStyleTag({ content: '#picture-proof { position:fixed;inset:80px 24px;width:600px;z-index:1000;overflow:auto } #picture-proof .collection-items { height:200px;flex:none;overflow:auto }' })
+  await page.addStyleTag({ content: '#picture-proof { position:fixed;inset:80px 24px;width:600px;z-index:1000;overflow:auto } #picture-proof > section { height:340px;display:flex;flex-direction:column;flex:none } #picture-proof .collection-items { height:220px;overflow:auto }' })
   await page.evaluate(async (renderModule) => {
     const { render } = await import(renderModule)
     const collectionModule = '/src/CollectionPanel.tsx'
@@ -37,7 +38,7 @@ test('pending pictures keep a neutral place through rendition and byte loading w
       section.dataset.mode = mode
       host.append(section)
       render(() => CollectionPanel({ sources: [{ id: mode, label: mode, page: async () => ({ items: entries }) }],
-        defaultMode: mode, entryContent: (entry) => AssetEntryContent({ get entry() { return entry() } }),
+        defaultMode: mode, entryContent: (entry: () => CollectionEntry) => AssetEntryContent({ get entry() { return entry() } }),
       }), section)
     }
     const runs = document.createElement('div')
@@ -68,7 +69,7 @@ test('pending pictures keep a neutral place through rendition and byte loading w
       const look = await picture.evaluate((element) => {
         const style = getComputedStyle(element)
         const reference = document.createElement('span')
-        reference.style.background = 'var(--dinkster-surface-inset)'
+        reference.style.background = 'var(--dinkster-surface-raised)'
         element.parentElement!.append(reference)
         const expected = getComputedStyle(reference).backgroundColor
         reference.remove()

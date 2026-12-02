@@ -6,7 +6,7 @@
 .runs-row[data-selected='true'] { border-color: var(--dinkster-border-focus); }
 .runs-row-heading { display: flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; }
 .run-thumbnail { width: var(--dinkster-space-32); height: var(--dinkster-space-32); flex: none; object-fit: cover; border-radius: var(--dinkster-radius-small); }
-.run-thumbnail[data-ready='false'] { background: var(--dinkster-surface-inset); }
+.run-thumbnail[data-ready='false'] { background: var(--dinkster-surface-raised); }
 .runs-row > .runs-row-heading > .product-button:first-of-type { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; justify-content: flex-start; }
 .runs-row-heading > span { color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); white-space: nowrap; }
 .dinkster-disclosure[data-surface='runs'] { min-width: 0; order: 2; }
@@ -75,8 +75,8 @@
 }
 .output-thumbnail-preview { position: relative; display: grid; width: 100%; min-height: 128px; aspect-ratio: 16 / 10; overflow: hidden; place-items: center; background: var(--dinkster-surface-canvas); border-radius: var(--dinkster-radius-small); }
 .output-thumbnail-preview img { width: 100%; height: 100%; object-fit: cover; }
-.output-image-pending { position: absolute; inset: 0; border-radius: inherit; background: var(--dinkster-surface-inset); }
-.output-thumbnail-preview:has(.output-image-pending) { background: var(--dinkster-surface-inset); }
+.output-image-pending { position: absolute; inset: 0; border-radius: inherit; background: var(--dinkster-surface-raised); }
+.output-thumbnail-preview:has(.output-image-pending) { background: var(--dinkster-surface-raised); }
 .output-thumbnail-position { position: absolute; left: var(--dinkster-space-8); top: var(--dinkster-space-8); max-width: calc(100% - var(--dinkster-space-16)); padding: 2px var(--dinkster-space-8); color: var(--dinkster-text-primary); background: color-mix(in srgb, var(--dinkster-surface-canvas) 88%, transparent); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-capsule); font-size: var(--dinkster-type-metadata-size); }
 .output-facts { display: grid; min-width: 0; gap: var(--dinkster-space-4); margin: 0; font-size: var(--dinkster-type-metadata-size); }
 .output-facts > div { display: grid; min-width: 0; grid-template-columns: minmax(72px, auto) minmax(0, 1fr); gap: var(--dinkster-space-8); }
