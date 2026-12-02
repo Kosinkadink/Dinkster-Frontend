@@ -24,6 +24,7 @@ export function ImagePlacePicker(props: {
   const message = useAppMessage()
   const initial = typeof props.initial === 'string' ? /^mounts\/([^/]+)(?:\/(.*))?$/.exec(props.initial) : null
   const [sources, setSources] = createSignal<readonly AssetSourceAdapter[]>([])
+  const [ready, setReady] = createSignal(false)
   const [place, setPlace] = createSignal<{ source: string; folder: string; count: number }>()
   const [error, setError] = createSignal<string>()
   let request: AbortController | undefined
@@ -32,7 +33,10 @@ export function ImagePlacePicker(props: {
     let live = true
     onCleanup(() => { live = false })
     void mountAssetSources(props.connection, 'media/image').then((value) => {
-      if (live) setSources(value)
+      if (live) {
+        setSources(value)
+        setReady(true)
+      }
     }).catch((reason) => { if (live) setError(failureMessage(reason, message('assets.place.loadFailed'))) })
   })
   const navigate = (source: string, folder: string) => {
@@ -57,8 +61,9 @@ export function ImagePlacePicker(props: {
     <Show when={error()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
     <div class="asset-editor-body" data-connected="false">
       <section class="asset-browser-section" aria-label={message('assets.place.label')}>
-        <CollectionPanel sources={collectionSources()}
-          {...(initial === null ? {} : { initialSourceId: `mount:${initial[1]}`, initialFolder: initial[2] ?? '' })}
+        <Show when={ready()}><CollectionPanel sources={collectionSources()}
+          {...(initial === null || !collectionSources().some((source) => source.id === `mount:${initial[1]}`)
+            ? {} : { initialSourceId: `mount:${initial[1]}`, initialFolder: initial[2] ?? '' })}
           recursive={false}
           variant="select" defaultMode="grid" searchPriority="primary"
           searchLabel={message('assets.place.search')} searchPlaceholder={message('assets.place.search')}
@@ -70,7 +75,7 @@ export function ImagePlacePicker(props: {
               recursive={false} hideScope
               firstLoadFailed={controls.firstLoadFailed()} />
           }}
-          entryContent={(entry) => <AssetEntryContent entry={entry()} />} />
+          entryContent={(entry) => <AssetEntryContent entry={entry()} />} /></Show>
       </section>
     </div>
     <ProductActionFooter>
