@@ -2,7 +2,7 @@ import { chromium, expect } from '../packages/e2e/node_modules/@playwright/test/
 import { mkdirSync, writeFileSync, statfsSync } from 'node:fs'
 
 const [url, out, mode = 'capture'] = process.argv.slice(2)
-if (!url || !out || !['capture', 'probe', 'refresh'].includes(mode)) throw new Error('Usage: node scripts/capture-storage-folders-loading.mjs <app-url> <new-output-directory> [capture|probe|refresh]')
+if (!url || !out || !['capture', 'probe', 'refresh', 'isolation'].includes(mode)) throw new Error('Usage: node scripts/capture-storage-folders-loading.mjs <app-url> <new-output-directory> [capture|probe|refresh|isolation]')
 for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'DINKSTER_HOME', 'XDG_DATA_HOME', 'TMPDIR']) {
   if (!process.env[key]) throw new Error(`${key} must name a lane-local directory`)
 }
@@ -14,7 +14,7 @@ const browser = await chromium.launch({ args: ['--disable-gpu'] })
 const results = []
 try {
   const variants = mode === 'capture' ? [[1440, 0], [1440, 1000], [700, 1000]] : [[1440, 0], [700, 0]]
-  for (const [width, delay] of variants) for (const state of mode === 'refresh' ? ['ready'] : ['ready', 'empty', 'failure', 'operator']) {
+  for (const [width, delay] of variants) for (const state of ['refresh', 'isolation'].includes(mode) ? ['ready'] : ['ready', 'empty', 'failure', 'operator']) {
     const name = `${width}-${delay}-${state}`
     const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'no-preference', ...(mode !== 'probe' ? { recordVideo: { dir: out } } : {}) })
     const page = await context.newPage()
@@ -29,9 +29,12 @@ try {
     let refreshGate
     let finishRefresh
     let refreshStarted = false
+    let mutationStarted = false
+    let finishMutation
+    const mutationGate = new Promise(resolve => { finishMutation = resolve })
     const gate = new Promise(resolve => { release = resolve })
     const mounts = state === 'empty' ? [] : [{ id: 'references', path: '/studio/references', mode: 'read', state: 'ready', entryCount: 17 }]
-    const currentMounts = () => phase === 'initial' ? mounts : mounts.map(mount => ({ ...mount, entryCount: phase === 'held-success' ? 29 : 41 }))
+    const currentMounts = () => phase === 'initial' ? mounts : mounts.map(mount => ({ ...mount, entryCount: phase === 'held-success' ? 29 : phase === 'mutation-result' ? 71 : 41 }))
     const model = { id: 'studio', path: '/studio/models', mode: 'read', visibility: 'default-on', enabled: true, active: true, mounts: [] }
     await page.routeWebSocket('**/api/events*', ws => { socket = ws })
     await page.route('**/memory/**', route => route.fulfill({ json: { devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null } }))
@@ -41,7 +44,10 @@ try {
       let json = {}
       if (path === '/api/settings') json = { features: { templates: { enabled: true } }, categories: { granted: [], available: [] }, settings: {} }
       else if (path === '/api/nodes') json = { schemaVersion: 1, epoch: 1, dinkster: { version: 'loading-proof', schemaWire: 2 }, packs: {}, nodes: {} }
-      else if (path === '/api/mounts') {
+      else if (path === '/api/mounts/references/retry') {
+        mutationStarted = true
+        await mutationGate
+      } else if (path === '/api/mounts') {
         panelRead = true
         const requestPhase = phase
         if (requestPhase === 'held-failure') {
@@ -192,6 +198,50 @@ try {
       await expect(panel.getByRole('alert')).toHaveCount(0)
       await page.waitForTimeout(500)
       await page.screenshot({ path: `${out}/${width}-refresh-recovered.png` })
+    }
+    if (mode === 'isolation') {
+      const row = panel.locator('[data-mount-id="references"]')
+      const begin = next => {
+        phase = next
+        refreshStarted = false
+        refreshGate = new Promise(resolve => { finishRefresh = resolve })
+      }
+      const drain = async response => {
+        await (await response).finished()
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      }
+      begin('held-success')
+      socket.send(JSON.stringify({ type: 'mounts_changed' }))
+      await expect.poll(() => refreshStarted).toBe(true)
+      await row.getByRole('button', { name: 'Actions for references' }).click()
+      await page.getByRole('menuitem', { name: 'Read again', exact: true }).click()
+      await expect.poll(() => mutationStarted).toBe(true)
+      const stale = page.waitForResponse(response => new URL(response.url()).pathname === '/api/models/settings')
+      finishRefresh()
+      await drain(stale)
+      await expect(row).toContainText('17 files')
+      await expect(panel.getByRole('alert')).toHaveCount(0)
+      phase = 'mutation-result'
+      finishMutation()
+      await expect(row).toContainText('71 files')
+      for (const failure of [false, true]) {
+        begin(failure ? 'held-failure' : 'held-success')
+        socket.send(JSON.stringify({ type: 'mounts_changed' }))
+        await expect.poll(() => refreshStarted).toBe(true)
+        await toggle.click()
+        await expect(panel).toHaveCount(0)
+        phase = 'reopened'
+        await toggle.click()
+        await expect(row).toContainText('41 files')
+        await row.evaluate(element => { window.retainedStorageRow = element })
+        const late = page.waitForResponse(response => new URL(response.url()).pathname === (failure ? '/api/mounts' : '/api/models/settings'))
+        finishRefresh()
+        await drain(late)
+        await expect(row).toContainText('41 files')
+        await expect(panel.getByRole('alert')).toHaveCount(0)
+        expect(await row.evaluate(element => element === window.retainedStorageRow)).toBe(true)
+      }
+      await page.screenshot({ path: `${out}/${width}-isolation-preserved.png` })
     }
     expect(errors).toEqual([])
     const video = mode !== 'probe' ? page.video() : undefined
