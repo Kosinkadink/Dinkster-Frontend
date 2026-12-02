@@ -313,8 +313,6 @@
 .asset-path-current { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .asset-path-segments > [aria-current] { color: var(--dinkster-text-primary); }
 .asset-path-segments button { font-family: inherit; }
-.asset-path-parents .dinkster-menu-trigger { min-height: 0; padding: 0; border: 0; gap: 0; color: var(--dinkster-text-secondary); text-decoration: underline dotted; text-underline-offset: var(--dinkster-space-4); }
-.asset-path-parents .dinkster-menu-trigger > .dinkster-icon { display: none; }
 .asset-mount-count { color: var(--dinkster-text-muted); }
 .asset-source-name { white-space: nowrap; }
 .asset-view-switch { display: flex; flex: none; margin-left: auto; }
@@ -502,7 +500,6 @@
 
 .collection-folders button:hover {
   color: var(--dinkster-text-primary);
-  text-decoration: underline;
 }
 
 .collection-folders button[aria-current='page'] {
@@ -953,6 +950,8 @@
 /* A picked model is filled, with its check at the right, and no bar at its edge. */
 .asset-models .dinkster-models .dinkster-row-main[aria-pressed='true']::before { content: none; }
 .asset-models .dinkster-models .dinkster-row:has(> .dinkster-row-heading > .dinkster-row-main[aria-pressed='true']) { background: var(--dinkster-surface-selected); border-radius: var(--dinkster-radius-control); }
+/* Inside an opened model, whose versions already sit on a filled group, a picked version takes the picked cards' fill. */
+.asset-models .dinkster-models .dinkster-row-details .dinkster-row:has(> .dinkster-row-heading > .dinkster-row-main[aria-pressed='true']) { background: var(--dinkster-accent-fill); }
 /* A row without menu items keeps no space for the menu button, so the text at its right ends at the row's edge. */
 .asset-models .dinkster-models .dinkster-row-action:empty { display: none; }
 .asset-models .dinkster-models .dinkster-row-details > .dinkster-list > .dinkster-row { padding: var(--dinkster-space-4) 0; }

@@ -329,6 +329,7 @@ import {
   type WorkspaceTabSnapshot,
 } from './workspace-worker-authority.js'
 import { boundaryItems, boundaryOf } from '@dinkster/core'
+import Library from 'lucide-solid/icons/library'
 
 export type RegionKind = 'map' | 'fold' | 'while'
 
@@ -9269,6 +9270,7 @@ export class AppState {
         subject: { icon: BlueprintIcon, name },
         action: {
           label: t('blueprint.showInLibrary'),
+          icon: Library,
           onSelect: () => {
             if (!this.tabs.get().includes(tab) || !this.backends.get().includes(backend) || this.backendForTab(tab) !== backend || activeProjectId() !== project) return
             this.activeTabId.set(tab.id)

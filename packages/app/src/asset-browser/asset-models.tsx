@@ -8,7 +8,7 @@
 import { createMemo, createSignal, createUniqueId, Show, type JSX } from 'solid-js'
 import type { DinksterConnection } from '@dinkster/client'
 import { formatNumber } from '@dinkster/core'
-import { ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton } from '@dinkster/ui'
+import { ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton } from '@dinkster/ui'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { SearchInput } from '../SearchSurface.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
@@ -17,6 +17,7 @@ import { ASSET_FAMILY_ICONS } from './asset-tiles.js'
 import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, type AssetSort } from './control-bar.js'
 import { createModelInventory } from './model-inventory.js'
 import { assetAgeLabel } from './presentation.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 export function AssetModels(props: {
   readonly connection: DinksterConnection
@@ -84,7 +85,7 @@ export function AssetModels(props: {
       <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
     </div>}</Show>
     <Show when={failure()} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message}
-      action={error.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void models.load() }} /> : undefined} />}</Show>
+      action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <div class="collection-content asset-model-rows" id={resultsId}>
       <Show when={!models.loading()} fallback={<ProductLoading label={message('library.models.loading')} />}>
         <Show when={rows().length > 0} fallback={<Show when={!models.loadFailed() && !models.reading()}>

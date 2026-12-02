@@ -773,29 +773,6 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await openRail(page, 'Runs')
     await chooseRunScope(page, 'all')
     await expect(page.getByTestId('runs-panel')).toContainText('Engine not connected')
-    const message = page.getByTestId('runs-panel').locator('.dinkster-panel-message')
-    const alignment = await message.evaluate((element) => {
-      const copy = element.querySelector('.dinkster-panel-message-copy')!
-      const sentence = document.createRange()
-      sentence.selectNodeContents(copy.firstChild!)
-      const words = Array.from(sentence.getClientRects())
-      const action = document.createRange()
-      action.selectNodeContents(copy.querySelector('button')!)
-      const first = action.getClientRects()[0]!
-      const last = words.at(-1)!
-      const canvas = document.createElement('canvas').getContext('2d')!
-      canvas.font = getComputedStyle(copy).font
-      return { sentenceX: words[0]!.x, actionX: first.x, wrapped: first.y > last.y,
-        gap: first.x - last.right, inlineGap: canvas.measureText(' ').width + 4 }
-    })
-    await testInfo.attach(`runs-alignment-${width}`, { body: JSON.stringify(alignment), contentType: 'application/json' })
-    if (width === 900) {
-      expect(alignment.wrapped).toBe(true)
-      expect(Math.abs(alignment.actionX - alignment.sentenceX)).toBeLessThanOrEqual(1)
-    } else {
-      expect(alignment.wrapped).toBe(false)
-      expect(Math.abs(alignment.gap - alignment.inlineGap)).toBeLessThanOrEqual(1)
-    }
     await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-runs-${width}.png`), animations: 'disabled' })
   }
 })
@@ -1866,11 +1843,6 @@ test('Backend destinations stay reachable when the connection notice and actions
     } else {
       expect(actions.y).toBeLessThan(message.y + message.height)
       expect(actions.x).toBeGreaterThanOrEqual(message.x + message.width)
-    }
-    if (width === 390) {
-      const copy = await notice.locator('.dinkster-panel-message-copy').boundingBox()
-      const retry = await notice.getByRole('button', { name: 'Try again', exact: true }).boundingBox()
-      expect(retry!.y + retry!.height).toBeLessThanOrEqual(copy!.y + await notice.evaluate((element) => parseFloat(getComputedStyle(element).lineHeight)))
     }
   }
   await page.evaluate(() => (window as unknown as { disposeDestinations(): void }).disposeDestinations())

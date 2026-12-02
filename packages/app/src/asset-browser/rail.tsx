@@ -10,6 +10,7 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
 import EyeOff from 'lucide-solid/icons/eye-off'
+import Undo2 from 'lucide-solid/icons/undo-2'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
 import { ProductDisclosure, ProductErrorBanner, ProductToast, type ProductToastNotification } from '@dinkster/ui'
@@ -251,7 +252,7 @@ export function AssetEntrySelection(props: {
                   } finally { showing = false }
                 }
                 setNotification({ message: message('modelVisibility.hidden', { name: selected.name }),
-                  action: { label: message('modelVisibility.undo'), onSelect: () => { void show() } },
+                  action: { label: message('modelVisibility.undo'), icon: Undo2, onSelect: () => { void show() } },
                 })
               }}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>

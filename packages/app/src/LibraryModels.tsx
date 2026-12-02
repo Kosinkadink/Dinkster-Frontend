@@ -1,13 +1,15 @@
 import { createEffect, createMemo, createSignal, createUniqueId, Show } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob } from '@dinkster/client'
 import type { ReadonlySignal } from '@dinkster/core'
-import { copyText, ProductErrorBanner, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, ProductToast, type ProductToastNotification } from '@dinkster/ui'
+import { copyText, ProductErrorBanner, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton, ProductToast, type ProductToastNotification } from '@dinkster/ui'
 import { Folder, RotateCw } from 'lucide-solid'
 import { SearchInput } from './SearchSurface.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { createModelInventory } from './asset-browser/model-inventory.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Undo2 from 'lucide-solid/icons/undo-2'
 
 export function LibraryModels(props: {
   readonly connection: DinksterConnection
@@ -86,7 +88,7 @@ export function LibraryModels(props: {
       }
       await load(connection)
       if (current()) setNotification({ message: message('modelVisibility.hidden', { name: selected.model.displayName }),
-        action: { label: message('modelVisibility.undo'), onSelect: () => { void show() } },
+        action: { label: message('modelVisibility.undo'), icon: Undo2, onSelect: () => { void show() } },
       })
     } catch {
       if (current()) setError(message('modelVisibility.error'))
@@ -106,11 +108,11 @@ export function LibraryModels(props: {
   return <section class="library-models" aria-label={message('library.models.title')} aria-busy={loading() || busy()}>
     <Show when={error()}>{(detail) => <ProductErrorBanner onDismiss={() => setError('')}>{detail()}</ProductErrorBanner>}</Show>
     <Show when={!loadFailed()} fallback={<ProductPanelMessage tone="error" message={loadFailed()!.message} action={
-      loadFailed()!.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined
+      loadFailed()!.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void load(props.connection) }}>{message('common.tryAgain')}</ProductButton> : undefined
     } />}>
     <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('library.models.loading')} />}>
       <Show when={locations().length > 0} fallback={<ProductEmptyState title={message('library.models.empty')} action={
-        <ProductTextButton icon={Folder} onClick={props.onAddModelFolder} label={message('library.models.addFolder')} />
+        <ProductButton density="panel" icon={Folder} onClick={props.onAddModelFolder}>{message('library.models.addFolder')}</ProductButton>
       } />}>
         <div class="library-model-filters">
           <div class="model-search-row">
@@ -118,8 +120,8 @@ export function LibraryModels(props: {
               placeholder={message('library.search', { source: message('library.models.title').toLocaleLowerCase() })}
               value={query()} controls={resultsId} describedBy="" busy={loading()} variant="toolbar"
               onClear={() => setQuery('')} onInput={(event) => setQuery(event.currentTarget.value)} onKeyDown={() => {}} />
-            <ProductTextButton icon={RotateCw} label={message('assets.models.refresh')} disabled={loading()}
-              onClick={() => { void load(props.connection) }} />
+            <ProductButton density="panel" icon={RotateCw} disabled={loading()}
+              onClick={() => { void load(props.connection) }}>{message('assets.models.refresh')}</ProductButton>
           </div>
           <ProductSelect ariaLabel={message('library.models.kind')} selectedId={kind()} options={[
             { id: '', label: message('library.models.allKinds'), value: '' },
@@ -145,7 +147,7 @@ export function LibraryModels(props: {
         </Show>
         <div class="library-model-items" id={resultsId}>
           <Show when={partialError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-            action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(props.connection) }} /> : undefined} />}</Show>
+            action={failure.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void load(props.connection) }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
           <Show when={rows().length > 0} fallback={<Show when={!reading() && !partialError()}><ProductEmptyState title={message('library.models.noMatch')} /></Show>}>
             <ProductModelList label={message('library.models.title')} models={rows()}
               onDownload={(modelId, versionId) => {

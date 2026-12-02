@@ -10,11 +10,13 @@ import {
   ProductFieldError,
   ProductIcon,
   ProductIconButton,
-  ProductTextButton,
   type ProductRole,
 } from './controls.js'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { useProductStrings } from './strings.js'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import ChevronUp from 'lucide-solid/icons/chevron-up'
+import ListX from 'lucide-solid/icons/list-x'
 
 /** The ordinary pointer refusal; the caller owns placement and lifetime. */
 export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title'> & {
@@ -51,7 +53,7 @@ export function ProductPanelMessage(props: {
     <Show when={props.tone === 'info' || props.tone === 'warning' || props.tone === 'error'}>
       <ProductIcon icon={props.tone === 'info' ? Info : props.tone === 'error' ? CircleAlert : TriangleAlert} />
     </Show>
-    <span class="dinkster-panel-message-copy">{props.message}<Show when={props.action}><span class="dinkster-panel-message-gap">{' '}</span>{props.action}</Show></span>
+    <span class="dinkster-panel-message-copy">{props.message}<Show when={props.action}>{' '}<span class="dinkster-message-actions">{props.action}</span></Show></span>
   </div>
 }
 
@@ -72,7 +74,7 @@ export function ProductNotice(props: {
       <Show when={props.tone !== 'status'}>
         <ProductIcon icon={props.tone === 'error' ? CircleAlert : props.tone === 'warning' ? TriangleAlert : Info} />
       </Show>
-      <span class="dinkster-message-copy">{props.children}<Show when={props.detail}><span class="dinkster-message-detail">{props.detail}</span></Show><Show when={props.action}><span class="dinkster-panel-message-gap">{' '}</span>{props.action}</Show></span>
+      <span class="dinkster-message-copy">{props.children}<Show when={props.detail}><span class="dinkster-message-detail">{props.detail}</span></Show><Show when={props.action}>{' '}<span class="dinkster-message-actions">{props.action}</span></Show></span>
       <Show when={props.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label={props.dismissLabel ?? strings.dismissError} onClick={dismiss()} />}</Show>
     </div>
   )
@@ -125,7 +127,7 @@ export interface ProductToastNotification {
   readonly detail?: string
   readonly tone?: 'success' | 'info' | 'error'
   readonly subject?: { readonly icon: LucideIcon; readonly name: string }
-  readonly action?: { readonly label: string; readonly onSelect: () => void; readonly pending?: boolean; readonly retain?: boolean }
+  readonly action?: { readonly label: string; readonly icon: LucideIcon; readonly onSelect: () => void; readonly pending?: boolean; readonly retain?: boolean }
   /** Persistent notices have no deadline or draining line. */
   readonly persistent?: boolean
 }
@@ -193,9 +195,9 @@ export function ProductToastStack(props: {
   return <div class="dinkster-toast-stack" aria-live="polite" data-placement={props.placement ?? 'page'} data-clearing={clearing() ? '' : undefined}>
     <Show when={folded() > 0}>
       <div class="dinkster-toast-fold" data-hidden={clearing() ? '' : undefined}>
-        <ProductTextButton label={expanded() ? strings.showFewerNotifications : strings.moreNotifications.replace('{count}', String(folded()))}
-          aria-expanded={expanded()} onClick={() => setExpanded(!expanded())} />
-        <ProductTextButton label={strings.clearNotifications} onClick={clear} />
+        <ProductButton density="panel" icon={expanded() ? ChevronUp : ChevronDown}
+          aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>{expanded() ? strings.showFewerNotifications : strings.moreNotifications.replace('{count}', String(folded()))}</ProductButton>
+        <ProductButton density="panel" icon={ListX} onClick={clear}>{strings.clearNotifications}</ProductButton>
       </div>
     </Show>
     <div class="dinkster-toast-list" data-expanded={expanded() ? '' : undefined}>
@@ -286,7 +288,7 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
           <ProductIcon icon={subject().icon} />{subject().name}
         </span>}</Show>
       </span>
-      <Show when={props.notification.action}>{(action) => <ProductTextButton label={action().label} pending={action().pending} onClick={() => { action().onSelect(); if (!action().retain) dismiss() }} />}</Show>
+      <Show when={props.notification.action}>{(action) => <ProductButton density="panel" icon={action().pending ? undefined : action().icon} pending={action().pending === true} onClick={() => { action().onSelect(); if (!action().retain) dismiss() }}>{action().label}</ProductButton>}</Show>
       <Show when={!props.notification.persistent}><span class="dinkster-toast-lifetime" aria-hidden="true" /></Show>
     </div>
   )

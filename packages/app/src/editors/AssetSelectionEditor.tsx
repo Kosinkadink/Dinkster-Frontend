@@ -5,11 +5,12 @@ import type { AssetSelectionOption, DinksterConnection } from '@dinkster/client'
 import { CollectionPanel } from '../CollectionPanel.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductActionFooter } from '../ProductForm.js'
-import { PageLoadError, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import { PageLoadError, ProductPanelMessage, ProductButton as SharedButton } from '@dinkster/ui'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { SearchState } from '../SearchSurface.js'
 import { pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 export function AssetSelectionEditor(props: {
   readonly connection: Pick<DinksterConnection, 'listAssetSelections'>
@@ -59,7 +60,7 @@ export function AssetSelectionEditor(props: {
   return <div class="widget-editor asset-editor widget-modal-editor" data-testid="asset-selection-editor">
     <div class="asset-editor-context"><strong>Source selection</strong><span>{props.kind}</span></div>
     <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => void refresh()} /> : undefined} />}</Show>
+      action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => void refresh()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
     <Show when={!error()}>
     <div class="asset-editor-body">
       <section class="asset-browser-section" aria-label="Source options">

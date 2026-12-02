@@ -8,6 +8,10 @@ import Eye from 'lucide-solid/icons/eye'
 import LogIn from 'lucide-solid/icons/log-in'
 import Copy from 'lucide-solid/icons/copy'
 import Play from 'lucide-solid/icons/play'
+import Link from 'lucide-solid/icons/link'
+import Locate from 'lucide-solid/icons/locate'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import ListChecks from 'lucide-solid/icons/list-checks'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
 import { copyText, ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
 import type { AssetConsentRequest, ModelConsentState } from './dialog-requests.js'
@@ -116,7 +120,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     const root = selection && locations().find((location) => location.id === locationId() && location.mounts.includes(selection.mount))?.path.replace(/[\\/]+$/, '')
     const folder = folderLabel(parent, root)
     const base = { id: key, name: row.requirement.name, metadata, ...(folder ? { folder } : {}) }
-    const action = (label: string, onClick: () => void, icon?: LucideIcon) => ({ label: message(label), icon, disabled: row.pending, onClick })
+    const action = (label: string, onClick: () => void, icon: LucideIcon) => ({ label: message(label), icon, disabled: row.pending, onClick })
     const retry = action('modelDownloads.tryAgain', () => review(key), RotateCw)
     if (row.error || row.interrupted || job?.status === 'failed' || job?.status === 'cancelled') return {
       ...base, state: 'failed', reason: row.error ?? job?.error ?? message('modelDownloads.stopped'), action: retry,
@@ -145,11 +149,11 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     if (!plan) return { ...base, state: 'checking', progressLabel: message('modelDownloads.lookingUp') }
     switch (plan.status) {
       case 'picker-required': return { ...base, state: 'needs', reason: message(plan.sources.length ? 'modelDownloads.multipleSources' : 'modelDownloads.noSource'),
-        action: action('modelDownloads.chooseSource', () => setSourceOpen((current) => new Set(current).add(key))), details: details(key) }
+        action: action('modelDownloads.chooseSource', () => setSourceOpen((current) => new Set(current).add(key)), Link), details: details(key) }
       case 'destination-required': return { ...base, state: 'needs', reason: message('modelDownloads.noFolder'),
         action: action('modelDownloads.chooseFolder', () => props.request.locateModel?.(index), Folder) }
       case 'duplicate': return { ...base, state: 'needs', reason: message('modelDownloads.duplicate'),
-        action: action('modelDownloads.chooseOnNode', () => props.request.locateModel?.(index)) }
+        action: action('modelDownloads.chooseOnNode', () => props.request.locateModel?.(index), Locate) }
       case 'folder-disabled': return { ...base, state: 'needs', reason: (() => {
         const folder = settings()?.locations.find((location) => location.id === plan.disabledLocations[0])
         return folder ? message('modelDownloads.alreadyIn', { folder: folder.path }) : plan.detail
@@ -166,7 +170,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         try { source = new URL(plan.source ?? row.source ?? '') } catch { /* No provider page was reported. */ }
         const safe = source?.protocol === 'https:' && !source.username && !source.password && ['huggingface.co', 'www.huggingface.co', 'civitai.com', 'www.civitai.com'].includes(source.hostname)
         return { ...base, state: 'needs', reason: message('modelDownloads.noAccess', { host }),
-          action: { label: message('modelDownloads.openHost', { host }), disabled: row.pending || !safe,
+          action: { label: message('modelDownloads.openHost', { host }), icon: ExternalLink, disabled: row.pending || !safe,
             onClick: () => { if (safe) window.open(source!.href, '_blank', 'noopener,noreferrer') } } }
       }
     }
@@ -220,6 +224,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
       {...(focusedRow() === undefined ? {} : { focusedRow: focusedRow()! })}
       {...(selectable().length > 1 ? { selection: {
         label: message(allSelected() ? 'modelDownloads.selectNone' : 'modelDownloads.selectAll'),
+        icon: ListChecks,
         onClick: () => {
           const next = new Set(unchecked())
           const clear = allSelected()

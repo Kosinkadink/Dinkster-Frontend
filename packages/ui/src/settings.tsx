@@ -1,9 +1,10 @@
 import { For, Index, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
 import { Plus, X } from 'lucide-solid'
-import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton, ProductTextButton } from './controls.js'
+import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton } from './controls.js'
 import { ProductContextMenu, type ProductMenu } from './menu.js'
 import { ProductSearch, ProductSearchText } from './search.js'
 import { ProductShortcut } from './shortcut.js'
+import Undo2 from 'lucide-solid/icons/undo-2'
 
 /** The caller owns recording, cancellation and stored bindings. */
 export function ProductShortcutCapture(props: Omit<ComponentProps<typeof ProductButton>, 'children' | 'intent' | 'fill' | 'pending' | 'density'> & {
@@ -164,7 +165,7 @@ export function ProductSettingRow(props: {
     </div>
     <div class="dinkster-setting-control">
       <span data-setting-reset data-label={props.resetLabel}>
-        <Show when={props.modified}><ProductTextButton label={props.resetLabel} disabled={props.disabled} onClick={props.onReset} /></Show>
+        <Show when={props.modified}><ProductButton density="panel" icon={Undo2} disabled={props.disabled} onClick={props.onReset}>{props.resetLabel}</ProductButton></Show>
       </span>
       {props.children}
     </div>

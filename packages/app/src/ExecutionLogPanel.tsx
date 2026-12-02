@@ -8,6 +8,7 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line'
 import FolderOpen from 'lucide-solid/icons/folder-open'
+import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
 import { ProductButton as SharedProductButton, ProductLogRow, ProductProgress } from '@dinkster/ui'
@@ -257,17 +258,15 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
     const id = row.runtimeNodeId
     if (props.onFocusNode === undefined || props.canFocusNode?.(entry, id) === false) return <span>{nodeTitle(entry, id)}</span>
     return (
-      <ProductButton
-        type="button"
-        variant="ghost"
-        size="compact"
-        class="execution-log-node"
+      <SharedProductButton
+        density="panel"
+        icon={LocateFixed}
         data-testid="execution-log-node"
         data-tooltip-label={message('executionLog.title.showNode', { id: nodeTitle(entry, id) })}
         onClick={() => props.onFocusNode?.(entry, id)}
       >
         {nodeTitle(entry, id)}
-      </ProductButton>
+      </SharedProductButton>
     )
   }
 
