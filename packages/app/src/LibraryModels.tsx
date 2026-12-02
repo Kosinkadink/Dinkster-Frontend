@@ -249,7 +249,18 @@ export function LibraryModels(props: {
           ? message('library.models.downloadProgress', { percent: Math.round(job.received / job.size * 100), ...formatByteProgress(job.received, job.size) })
           : formatByteSize(job.received) } : {}),
         facts: [
-          ...(installed ? [{ label: message('library.models.file'), get value() { return <FolderPath value={file} /> } }]
+          ...(installed ? [{ label: message('library.models.file'), get value() {
+            const paths = [...new Set((observedByDigest().get(JSON.stringify([model.kind, variant.digest])) ?? []).map((item) => {
+              const mount = mounts().find((candidate) => item.source.id === `mount:${candidate.id}`)
+              const location = locations().find((candidate) => candidate.mounts.includes(mount?.id ?? ''))
+              const root = location?.path.replaceAll('\\', '/').replace(/\/$/, '')
+              const mounted = mount?.path?.replaceAll('\\', '/').replace(/\/$/, '')
+              const folder = root && mounted?.startsWith(`${root}/`) ? mounted.slice(root.length + 1) : ''
+              const relative = item.virtualPath?.replace(/^mounts\/[^/]+\//, '') ?? item.name
+              return folder ? `${folder}/${relative}` : relative
+            }))]
+            return <For each={paths}>{(path) => <span class="library-model-file" dir="ltr">{path}</span>}</For>
+          } }]
             : [{ label: message('library.models.file'), value: message('assets.logicalModel.notDownloaded') }]),
           { label: message('library.models.folder'), value: providersFor(variant).map((location) => location.id).join(', ') },
           ...(aliases.length ? [{ label: message('library.models.aliases'), get value() { return <For each={aliases}>{(alias) => <FolderPath value={alias} />}</For> } }] : []),

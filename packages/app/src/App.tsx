@@ -350,8 +350,6 @@ export function DinksterAppMenu(props: {
           closing={menuPresence.closing()}
           onInvoke={invoke}
           onClose={(reason) => close(reason === 'escape')}
-          // Settings sits last; the window, not the shared 400 px cap, bounds this menu.
-          maxHeight={Number.POSITIVE_INFINITY}
         />
       )}</Show>
     </div>
@@ -1674,6 +1672,7 @@ export function App(props: {
   }
   const executionLogFocus = useSignal(app.executionLogFocus)
   const [resourcesBackend, setResourcesBackend] = createSolidSignal<{ readonly id: string }>()
+  const [backendsFocus, setBackendsFocus] = createSolidSignal<{ readonly id: string }>()
   const [appLogRequest, setAppLogRequest] = createSolidSignal<number>()
   const LogsBody = () => (
     <LogPanel
@@ -1685,6 +1684,10 @@ export function App(props: {
       active={selectedRun}
       nodeTitle={runtimeNodeTitle}
       onFocusNode={focusRuntimeNode}
+      {...(props.shell === undefined ? {} : { onShowProjects: () => {
+        app.flushPersistTabs(true)
+        props.shell?.showProjects()
+      } })}
       canFocusNode={(exec, id) => {
         const tab = liveTabOf(exec)
         const identity = documentIdentityOf(id, exec.artifact?.provenance.toSource)
@@ -2149,7 +2152,7 @@ export function App(props: {
       id: 'backends', get title() { return message('shell.panel.backends.title') }, icon: Server,
       get description() { return message('shell.panel.backends.description') }, get ariaLabel() { return message('shell.panel.backends.title') },
       placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 30,
-      toggleTestId: 'backends-sidebar-toggle', component: () => <BackendsPanel app={app} activeBackendId={activeBackend().id}
+      toggleTestId: 'backends-sidebar-toggle', component: () => <BackendsPanel app={app} activeBackendId={activeBackend().id} focusBackend={backendsFocus()}
         onOpenStorage={openStorage} onOpenSettings={openBackendSettings}
         onOpenResources={(backend) => {
           setResourcesBackend({ id: backend.id })
@@ -3966,6 +3969,7 @@ export function App(props: {
         }}
         openPanel={(id) => {
           if (id === 'memory') setResourcesBackend({ id: activeBackend().id })
+          if (id === 'backends') setBackendsFocus({ id: activeBackend().id })
           setPanelOpen(app.panels, app.dock, id, id === 'problems' ? 'right' : 'left', true)
         }}
         openRuns={() => {

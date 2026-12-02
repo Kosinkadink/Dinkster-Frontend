@@ -970,10 +970,10 @@ and 200 percent, for a default box, a box made taller and a box that scrolls.
 A text box's text starts at the same x as the label over it (both at 6); the
 open editor uses the same inset.
 
-Each multiline text box has its own height, in whole lines, from 2 to 16. A
+Each multiline text box has its own height, in lines, from 2 to 16. A
 new node starts at the height the widget declares. A short bar in the middle
-of the box's bottom edge sizes it: dragging the edge changes the height one
-line at a time with a live preview and stores it on release; the bar takes the
+of the box's bottom edge sizes it: dragging the edge moves it with the pointer
+by the pixel with a live preview and stores it on release; the bar takes the
 accent color and widens under the pointer, while dragged, and while focused.
 Pressing the bar focuses it, and Arrow Up and Arrow Down then step one line
 until Escape or a press elsewhere. Double-clicking the bar fits the box to its

@@ -72,7 +72,7 @@ describe('BackendsPanel', () => {
     expect(app.logs.get().filter((entry) => entry.message === detail)).toHaveLength(2)
   })
 
-  it('explains discovery failures for added and saved addresses and reveals their own Problems entry', async () => {
+  it('explains discovery failures for added and saved addresses without listing them in Problems', async () => {
     createConnectionProfile('Studio', 'http://saved.test')
     const { app, root } = mount(prepareWorkflowApp(new AppState()))
     await app.createWorkflow()
@@ -86,14 +86,14 @@ describe('BackendsPanel', () => {
     saved.querySelector<HTMLButtonElement>('button[aria-controls]')!.click()
     const originalFetch = globalThis.fetch
     try {
-      for (const [index, [status, suffix, details]] of ([
-        [undefined, 'unanswered', false],
-        [200, 'unrecognized', true],
-        [401, 'access', false],
-        [403, 'access', false],
-        [404, 'unrecognized', true],
-        [429, 'server', true],
-        [500, 'server', true],
+      for (const [index, [status, suffix]] of ([
+        [undefined, 'unanswered'],
+        [200, 'unrecognized'],
+        [401, 'access'],
+        [403, 'access'],
+        [404, 'unrecognized'],
+        [429, 'server'],
+        [500, 'server'],
       ] as const).entries()) {
         globalThis.fetch = async (url) => {
           if (status === undefined) throw new TypeError('Failed to fetch')
@@ -117,21 +117,13 @@ describe('BackendsPanel', () => {
         input.dispatchEvent(new InputEvent('input', { bubbles: true }))
         input.closest('form')!.requestSubmit()
         await vi.waitFor(() => expect(root.querySelector('#backend-add-error')?.textContent).toContain(addSentence))
-        const action = root.querySelector<HTMLButtonElement>('#backend-add-error button')
-        expect(action !== null).toBe(details)
-        if (action) {
-          action.click()
-          await vi.waitFor(() => expect(document.activeElement?.textContent).toContain(address))
-        }
+        expect(root.querySelector('#backend-add-error button')).toBeNull()
         button(root, 'Cancel').click()
         saved.querySelector<HTMLButtonElement>('[data-testid="profile-connect"]')!.click()
         await vi.waitFor(() => expect(saved.querySelector('[role="alert"]')?.textContent).toContain(savedSentence))
-        const savedAction = [...saved.querySelectorAll<HTMLButtonElement>('[role="alert"] button')].find((action) => action.textContent === 'Show in Problems')
-        expect(savedAction !== undefined).toBe(details)
-        if (savedAction) {
-          savedAction.click()
-          await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('http://saved.test'))
-        }
+        expect([...saved.querySelectorAll('[role="alert"] button')].map((action) => action.textContent)).toEqual(['Try again'])
+        expect(app.problems.get()).toEqual([])
+        expect(problemRoot.textContent).not.toMatch(/\/api\/|test|\b[45]\d\d\b/)
       }
     } finally { globalThis.fetch = originalFetch }
   })

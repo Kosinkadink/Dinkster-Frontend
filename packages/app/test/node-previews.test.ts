@@ -665,6 +665,7 @@ describe('peekSource negative cache', () => {
       expect(source).toBeDefined()
       await expect(source!.load()).resolves.toEqual({
         image: bitmap,
+        mime: 'image/png',
         src: 'blob:image',
         download: { src: 'blob:image', name: 'image.png' },
         width: 64,
