@@ -76,6 +76,33 @@ it.each([
   expect(timing.textContent).toBe('0:00 / 1:05')
 })
 
+it('steps a picked file by its frame rate when the engine offers no frame pictures', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const request = vi.fn(async (): Promise<RenditionResult> => ({ available: false, status: 406, reason: 'unadvertised-rendition', error: 'none' }))
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => <VideoPreview media={{ kind: 'video', src: 'blob:picked', mime: 'video/mp4', videoInspection: {
+    fps: 24, duration: 2, frameCount: 48, frameCountKind: 'exact', index: 0, count: 1, canSelectFrame: false,
+    request, select: async () => { throw new Error('No second video') },
+  } } as VideoNodePreview} preferences={{ autoplay: false, muted: true, loop: false }} />, root))
+  const video = root.querySelector('video')!
+  const timing = root.querySelector('[data-testid="video-timing"]')!
+  const previous = root.querySelector<HTMLButtonElement>('[aria-label="Previous frame"]')!
+  const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
+  previous.click()
+  expect(timing.textContent).toBe('0:00 / 0:02')
+  next.click()
+  next.click()
+  expect(timing.textContent).toBe('frame 3 of 48')
+  expect(video.currentTime).toBeCloseTo(2.5 / 24, 6)
+  video.currentTime = 47.5 / 24
+  root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+  expect(timing.textContent).toBe('frame 48 of 48')
+  next.click()
+  expect(timing.textContent).toBe('frame 48 of 48')
+  expect(request).not.toHaveBeenCalled()
+})
+
 it('preserves pending and displayed indexed frames across equivalent media and autoplay refreshes', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})

@@ -79,7 +79,11 @@ export function VideoPreview(props: {
     return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
   }
   const canSelectFrame = () => inspection()?.canSelectFrame === true && !busy()
-  const canStep = () => canSelectFrame() && !framePending()
+  // Without frame pictures from the engine, a known frame rate steps the video element itself.
+  const localFps = () => inspection()?.canSelectFrame === true ? undefined : inspection()?.fps
+  const frameAt = (time: number, fps: number) => Math.max(0, Math.min(Math.floor(time * fps + 1e-6), lastFrame()))
+  const stepAvailable = () => canSelectFrame() || (localFps() !== undefined && !busy())
+  const canStep = () => stepAvailable() && !framePending()
   const canPlay = () => mime()?.startsWith('video/') !== false && src() !== undefined
   const unavailable = () => decodeFailed() || !canPlay()
   const source = createMemo(() => props.media.src)
@@ -177,6 +181,8 @@ export function VideoPreview(props: {
       const time = Number(selector.slice(0, -1))
       setPosition(time)
       if (video && Number.isFinite(video.duration)) video.currentTime = Math.min(time, video.duration)
+      const fps = localFps()
+      if (fps !== undefined) setShownFrame(frameAt(time, fps))
     }
     const source = inspection()
     if (!source?.canSelectFrame) {
@@ -216,6 +222,19 @@ export function VideoPreview(props: {
   }
   const step = (delta: number): void => {
     if (unavailable() || !canStep()) return
+    const fps = localFps()
+    if (fps !== undefined) {
+      const current = inspecting() ? shownFrame() ?? frameAt(position(), fps) : frameAt(video?.currentTime ?? position(), fps)
+      const index = Math.max(0, Math.min(current + delta, lastFrame()))
+      if (index === current) return
+      video?.pause()
+      setInspecting(true)
+      setShownFrame(index)
+      setPosition(index / fps)
+      // The middle of the frame's span, so the browser shows that frame and not its neighbour.
+      if (video) video.currentTime = Math.min((index + 0.5) / fps, Number.isFinite(video.duration) ? video.duration : Infinity)
+      return
+    }
     const current = indexedFrame()
     // At the first or last frame the button does nothing, not even pause.
     if (current === undefined) {
@@ -356,12 +375,12 @@ export function VideoPreview(props: {
             {inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${clock(position())} / ${clock(total())}`}
           </span>
           <span class="media-player-gap" />
-          <Show when={inspection()?.canSelectFrame === true}>
+          <Show when={inspection()?.canSelectFrame === true || localFps() !== undefined}>
             {/* A press while the previous frame loads does nothing; the buttons stay drawn as usual so holding one does not flicker. */}
-            <ProductIconButton fill="outline" label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-shortcut=","
-              disabled={!canSelectFrame()} onPointerDown={stepBack.onPointerDown} onClick={stepBack.onClick} />
-            <ProductIconButton fill="outline" label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-shortcut="."
-              disabled={!canSelectFrame()} onPointerDown={stepForward.onPointerDown} onClick={stepForward.onClick} />
+            <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-shortcut=","
+              disabled={!stepAvailable()} onPointerDown={stepBack.onPointerDown} onClick={stepBack.onClick} />
+            <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-shortcut="."
+              disabled={!stepAvailable()} onPointerDown={stepForward.onPointerDown} onClick={stepForward.onClick} />
           </Show>
           <ProductIconButton fill="outline" label={message('videoPreview.loopLabel')} icon={Repeat} aria-pressed={preferences().loop}
             onClick={() => changePreference('loop', !preferences().loop)} />

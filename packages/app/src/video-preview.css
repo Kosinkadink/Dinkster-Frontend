@@ -6,6 +6,8 @@
 .app-preview-surface .video-preview-picture { height: 280px; flex: none; }
 .video-preview-controls { flex: none; box-sizing: border-box; padding: 2px 6px 6px; background: var(--dinkster-surface-panel); }
 .video-preview-controls .product-slider { width: 100%; min-height: 16px; margin-bottom: 2px; }
+/* Inset by the thumb's radius, so the thumb is whole at 0:00 and at the end and lines up with Play. */
+.video-preview-controls .product-slider-rail { margin-inline: calc(var(--dinkster-space-16) / 2); }
 .app-preview-surface .video-preview-controls .product-slider { margin-bottom: 8px; }
 .video-preview-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; }
 .video-preview button:not(.dinkster-button) { min-height: 20px; padding: 1px 5px; border: 1px solid var(--dinkster-border-subtle); border-radius: 3px; color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); font: inherit; cursor: pointer; }
