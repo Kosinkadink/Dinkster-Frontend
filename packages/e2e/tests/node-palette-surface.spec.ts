@@ -146,7 +146,7 @@ test('paste and palette placement use the pointed frame body and the containing 
       view: { graphs: {
         root: { nodes: {
           first: { position: { x: 50, y: 100 }, frame: { open: true, width: 650, height: 650 } },
-          second: { position: { x: 850, y: 100 }, frame: { open: true, width: 650, height: 650 } },
+          second: { position: { x: 1050, y: 100 }, frame: { open: true, width: 450, height: 650 } },
           copy: { position: { x: 50, y: 820 } },
         } },
         body: { nodes: { inner: { position: { x: 40, y: 60 }, frame: { open: true, width: 350, height: 280 } } } },
@@ -166,7 +166,7 @@ test('paste and palette placement use the pointed frame body and the containing 
   })
   const original = await documentState()
   for (const action of ['paste', 'palette'] as const) {
-    for (const surface of ['body', 'bar', 'wall', 'nested-body', 'nested-bar', 'nested-wall', 'canvas']) {
+    for (const surface of ['body', 'bar', 'wall', 'bottom', 'nested-body', 'nested-bar', 'nested-wall', 'nested-bottom', 'canvas']) {
       const target = await page.evaluate((surface) => {
         const scene = window.__dinksterTest!.renderer!.getScene()
         const outer = scene.nodes.find((node) => node.id === 'first')!
@@ -176,10 +176,12 @@ test('paste and palette placement use the pointed frame body and the containing 
         const point = part === 'canvas' ? { x: 750, y: 810 }
           : part === 'bar' ? { x: frame.x + frame.layout.width / 2, y: frame.y + frame.layout.headerHeight / 2 }
           : part === 'wall' ? { x: frame.x + (nested ? 1 : frame.layout.width - 1), y: frame.y + frame.layout.height - 90 }
+          : part === 'bottom' ? { x: frame.x + frame.layout.width / 2, y: frame.y + frame.layout.height - 1 }
           : { x: frame.x + frame.layout.width - 145, y: frame.y + frame.layout.height - 90 }
         const graphId = part === 'body' ? (nested ? 'leaf' : 'body') : nested ? 'body' : 'root'
         const owner = graphId === 'leaf' ? frame : graphId === 'body' ? outer : undefined
-        return { point, graphId, offset: { x: owner?.frame?.offsetX ?? 0, y: owner?.frame?.offsetY ?? 0 } }
+        return { point, graphId, part, nested, frame: { x: frame.x, y: frame.y, width: frame.layout.width, height: frame.layout.height },
+          offset: { x: owner?.frame?.offsetX ?? 0, y: owner?.frame?.offsetY ?? 0 } }
       }, surface)
       if (action === 'palette') {
         await openPalette(page, true)
@@ -199,7 +201,7 @@ test('paste and palette placement use the pointed frame body and the containing 
         const node = Object.values(tab.store.doc.graphs[graphId]!.nodes).find((node) => node.type === 'PlacementAmount' && node.id !== 'copy')!
         return {
           position: tab.store.doc.view.graphs[graphId]!.nodes[node.id]!.position,
-          drawings: bridge.renderer!.getScene().nodes.filter((item) => item.node === node).map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.layout.width, header: item.layout.headerHeight })),
+          drawings: bridge.renderer!.getScene().nodes.filter((item) => item.node === node).map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.layout.width, height: item.layout.height, header: item.layout.headerHeight })),
           selected: [...bridge.controller!.getSelection()],
           counts: Object.fromEntries(Object.entries(tab.store.doc.graphs).map(([id, graph]) => [id, Object.keys(graph.nodes).length])),
         }
@@ -209,7 +211,14 @@ test('paste and palette placement use the pointed frame body and the containing 
       expect(placed.selected).toHaveLength(1)
       const selected = placed.drawings.find((node) => placed.selected.includes(node.id))!
       expect(selected).toBeDefined()
-      if (action === 'palette') {
+      if (target.part === 'bar') {
+        expect(selected.y + selected.height).toBeCloseTo(target.frame.y - 20, 3)
+      } else if (target.part === 'wall') {
+        if (target.nested) expect(selected.x + selected.width).toBeCloseTo(target.frame.x - 20, 3)
+        else expect(selected.x).toBeCloseTo(target.frame.x + target.frame.width + 20, 3)
+      } else if (target.part === 'bottom') {
+        expect(selected.y).toBeCloseTo(target.frame.y + target.frame.height + 20, 3)
+      } else if (action === 'palette') {
         expect(selected.x + selected.width / 2).toBeCloseTo(target.point.x, 0)
         expect(selected.y + selected.header / 2).toBeCloseTo(target.point.y, 0)
       } else {

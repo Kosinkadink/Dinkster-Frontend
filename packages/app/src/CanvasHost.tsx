@@ -30,6 +30,7 @@ import {
   linkDropDestination,
   placementDestination,
   frameInsertionGrowthCommands,
+  frameShellInsertionCommand,
   boundaryFieldNode,
   nodesInGroup,
   partialExecutionButtons,
@@ -3575,22 +3576,34 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
     }
 
-    const dispatchInsertion = (tab: Tab, invocation: CommandInvocation, reportFailure?: (diagnostics: readonly Diagnostic[]) => void) => {
+    const dispatchInsertion = (tab: Tab, invocation: CommandInvocation, destination?: LinkDropContext['destination'], reportFailure?: (diagnostics: readonly Diagnostic[]) => void) => {
       const scene = renderer.getScene()
       if (activeTab() === tab && sceneBuildInput !== undefined && scene.nodes.some((node) => node.frame !== undefined)) {
-        const prepared = tab.store.prepareDispatch?.(invocation)
-        if (prepared?.ok) {
+        const stage = () => {
+          const prepared = tab.store.prepareDispatch?.(invocation)
+          if (!prepared?.ok) return
           const reg = props.app.registryForTab(tab)
           const resolve = documentResolver(prepared.document, (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type))
-          const next = buildScene({ ...sceneBuildInput, document: prepared.document, resolve,
+          return buildScene({ ...sceneBuildInput!, document: prepared.document, resolve,
             occurrenceView: occurrenceDynamicView(prepared.document, resolve, viewInstancePath(tab) ?? []),
           })
-          const growth = frameInsertionGrowthCommands(scene, next)
-          if (growth.length > 0) {
-            const insertions = invocation.command === 'batch'
-              ? (invocation.params as { invocations: Json[] }).invocations : [invocation as unknown as Json]
-            invocation = { command: 'batch', params: { invocations: [...insertions, ...growth] as unknown as Json[] } }
+        }
+        const append = (commands: readonly CommandInvocation[]) => {
+          const insertions = invocation.command === 'batch'
+            ? (invocation.params as { invocations: Json[] }).invocations : [invocation as unknown as Json]
+          invocation = { command: 'batch', params: { invocations: [...insertions, ...commands] as unknown as Json[] } }
+        }
+        let next = stage()
+        if (next !== undefined) {
+          const move = frameShellInsertionCommand(scene, next, destination, renderer.getTokens().padX * 2)
+          if (move !== undefined) {
+            append([move])
+            next = stage()
           }
+        }
+        if (next !== undefined) {
+          const growth = frameInsertionGrowthCommands(scene, next)
+          if (growth.length > 0) append(growth)
         }
       }
       return props.app.dispatchEditTo(tab, invocation, reportFailure)
@@ -5279,7 +5292,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const insertBlueprint = async (
       tab: NonNullable<ReturnType<typeof activeTab>>,
       bp: NonNullable<PaletteEntry['blueprint']>,
-      p: { worldX: number; worldY: number; linkDrop?: LinkDropContext },
+      p: { worldX: number; worldY: number; linkDrop?: LinkDropContext; destination?: LinkDropContext['destination'] },
       graphId = currentGraphId(tab),
       frame?: SceneNode,
     ): Promise<void> => {
@@ -5324,7 +5337,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const connect = linkDropInvocations(p.linkDrop, graphId, nodeId, schema)
             return connect.length > 0 ? connect : undefined
           },
-          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation)).ok,
+          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation, p.destination)).ok,
           onInserted: (nodeId) => {
             target.selectNodes([placedSceneItemId(frame, nodeId, renderer.getScene())])
             const type = 'packId' in bp ? `blueprint:${bp.packId}/${bp.descriptor.id}` : `blueprint:saved/${bp.recordId}`
@@ -5391,13 +5404,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const invocations = rerouteDropInvocations(graphId, expectedId, { x: Math.round(p.worldX), y: Math.round(p.worldY) }, p.linkDrop)
           if (invocations.length > 0) outcome = await props.app.dispatchEditTo(tab, { command: 'batch', params: { invocations } as unknown as Json })
         } else {
-          outcome = await dispatchInsertion(tab, { command: 'reroute.add', params: { graphId, position } })
+          outcome = await dispatchInsertion(tab, { command: 'reroute.add', params: { graphId, position } }, destination)
         }
         if (outcome?.ok) setRecentNodeTypes((items) => [entry.type, ...items.filter((item) => item !== entry.type)].slice(0, 8))
         return
       }
       if (entry?.blueprint !== undefined) {
-        void insertBlueprint(tab, entry.blueprint, { ...p, worldX: position.x, worldY: position.y }, graphId, frame)
+        void insertBlueprint(tab, entry.blueprint, { ...p, destination, worldX: position.x, worldY: position.y }, graphId, frame)
         return
       }
       const reg = registry() ?? keptRegistry()
@@ -5441,6 +5454,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           connect.length === 0
             ? addInvocation
             : { command: 'batch', params: { invocations: [addInvocation, ...connect] } as unknown as Json },
+          destination,
           logGestureRefusal,
         )
         if (outcome.ok) setRecentNodeTypes((items) => [entry.type, ...items.filter((item) => item !== entry.type)].slice(0, 8))
@@ -7729,7 +7743,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // Shared ingress for a single local file entering the canvas, whether
     // dropped or pasted: identical guards, classification, upload, and atomic
     // insertion; only the surface wording differs by origin.
-    const ingestCanvasFile = (file: File, position: { x: number; y: number }, origin: 'drop' | 'paste', frame?: SceneNode): void => {
+    const ingestCanvasFile = (file: File, position: { x: number; y: number }, origin: 'drop' | 'paste', frame?: SceneNode, placement?: LinkDropContext['destination']): void => {
       const gerund = origin === 'drop' ? 'dropping a file' : 'pasting an image'
       const unavailableTitle = origin === 'drop' ? 'File drop unavailable' : 'Paste unavailable'
       const openedTab = activeTab()
@@ -7978,7 +7992,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             )
             return uploaded
           },
-          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation)).ok,
+          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation, placement)).ok,
           onInserted: (nodeId) => { if (activeTab() === tab) controller.setSelection([placedSceneItemId(frame, nodeId, renderer.getScene())]) },
         })
         const reportable = ownerLive()
@@ -8265,7 +8279,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const file = new File([image.blob], pastedImageName(image.mediaType), { type: image.mediaType })
             const rect = canvasEl.getBoundingClientRect()
             const position = anchor ?? renderer.toWorld(rect.width / 2, rect.height / 2)
-            ingestCanvasFile(file, { x: Math.round(position.x), y: Math.round(position.y) }, 'paste', frame)
+            ingestCanvasFile(file, { x: Math.round(position.x), y: Math.round(position.y) }, 'paste', frame, destination)
             return
           }
         }
@@ -8302,7 +8316,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphStillOwned: () => !graphRetired && (frame === undefined || target.isCurrent() &&
             renderer.getScene().nodes.some((node) => node.id === frame.id && node.frame?.graphId === graphId)),
           doc: () => tab.store.doc,
-          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation)).ok,
+          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation, destination)).ok,
           onPasted: (nodeIds, rerouteIds, groupIds) => {
             if (target.isCurrent()) controller.setSelection(nodeIds.map((id) => placedSceneItemId(frame, id, renderer.getScene())), [],
               rerouteIds.map((id) => placedSceneItemId(frame, id, renderer.getScene(), 'reroute')),
