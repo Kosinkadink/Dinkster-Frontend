@@ -2937,6 +2937,7 @@
   "projects.unreadable": "无法加载项目",
   "projects.workflows.unreadable": "无法加载工作流",
   "projects.outputs.unreadable": "无法加载输出",
+  "projects.outputs.missing": "此计算机上缺少文件",
   "installations.empty": "尚无安装",
   "projects.status.ready": "{installation} 已就绪",
   "projects.facts.filesFolder": "文件",
