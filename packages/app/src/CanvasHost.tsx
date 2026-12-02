@@ -1234,7 +1234,7 @@ export function NodeOutputPager(props: {
       <Show when={props.refusal === undefined}>
         <div class="node-output-pager-controls" role="group" aria-label={`${props.title} execution ${mediaKind()}s`}>
           <Show when={props.count > 1}>
-            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous ${mediaKind()} for ${props.title}`} disabled={mediaKind() !== 'image' && props.index <= 0} onClick={() => page(props.onPrevious)}>Previous</ProductButton>
+            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous ${mediaKind()} for ${props.title}`} disabled={mediaKind() !== 'image' && props.index <= 0} onClick={() => page(props.onPrevious)} />
             <Show when={props.onOpen !== undefined} fallback={
               <span class="node-output-position node-output-label" aria-label={`${mediaKind()} ${props.index + 1} of ${props.count} for ${props.title}`}>
                 <span>{props.index + 1}/{props.count}</span>
@@ -1244,7 +1244,7 @@ export function NodeOutputPager(props: {
                 <span>{props.index + 1}/{props.count}</span>
               </ProductButton>
             </Show>
-            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next ${mediaKind()} for ${props.title}`} disabled={mediaKind() !== 'image' && props.index >= props.count - 1} onClick={() => page(props.onNext)}>Next</ProductButton>
+            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next ${mediaKind()} for ${props.title}`} disabled={mediaKind() !== 'image' && props.index >= props.count - 1} onClick={() => page(props.onNext)} />
           </Show>
           <Show when={props.count === 1 && props.onOpen !== undefined}>
             <ProductButton icon={Images} size="compact" type="button" class="node-output-position" aria-label={`Open image 1 of 1 for ${props.title}`} onClick={() => props.onOpen?.()}>Open image</ProductButton>

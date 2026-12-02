@@ -160,8 +160,8 @@
   border-radius: 4px;
   font-size: 0;
 }
-.node-output-pager button.node-output-page-previous::after { content: '<'; font-size: 15px; }
-.node-output-pager button.node-output-page-next::after { content: '>'; font-size: 15px; }
+.node-output-pager button:is(.node-output-page-previous, .node-output-page-next) { width: 30px; padding: 3px 6px; }
+.node-output-pager button:is(.node-output-page-previous, .node-output-page-next) > .dinkster-icon { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
 .node-output-pager button.node-output-position { min-width: 58px; height: auto; min-height: 28px; font-size: 12px; }
 .node-output-label { min-width: 58px; text-align: center; font-size: 12px; }
 .node-output-position span { display: block; }
