@@ -29,6 +29,7 @@ import {
   partialExecutionButtons,
   scenesEqual,
   splitPreviewRect,
+  pictureCaptionControls,
   toolboxButton,
   toolboxSeparator,
   updateSceneNodePositions,
@@ -1308,9 +1309,8 @@ const previewHeadingTextWidth = (text: string, font: string): number => {
 }
 
 /**
- * Where a picture's heading controls start (right after the painted arrow
- * and "Preview") and which size text fits beside them in a heading row
- * `width` wide. The size goes before any control does.
+ * Where a picture's heading controls start and which size text fits beside
+ * them in a heading row `width` wide. The size goes before any control does.
  */
 function pictureHeadingFit(
   count: number,
@@ -1321,26 +1321,18 @@ function pictureHeadingFit(
   color: string | undefined,
   width: number,
 ): { readonly left: number; readonly detail: string | undefined } {
-  const caption = canvasPaintTokens.preview.caption
   const fonts = previewHeadingFonts()
-  const left = caption.padLeft + canvasPaintTokens.node.section.arrowHalfWidth * 2 + caption.gap +
-    previewHeadingTextWidth('Preview', fonts.label) + caption.gap
-  const button = defaultTokens.previewCaptionHeight - PREVIEW_HEADING_BUTTON_INSET * 2
-  const items = [
-    ...(count > 1 ? [button, previewHeadingTextWidth(`${index + 1}/${count}`, fonts.detail) + PREVIEW_HEADING_COUNT_PADDING * 2, button] : []),
-    ...(download ? [button] : []),
-    ...(open ? [button] : []),
-  ]
-  const used = items.reduce((sum, item) => sum + item, 0) + Math.max(0, items.length - 1) * PREVIEW_HEADING_GAP + PREVIEW_HEADING_BUTTON_INSET
-  const room = width - left - used - PREVIEW_HEADING_GAP - PREVIEW_HEADING_DETAIL_MARGIN * 2
+  const controls = pictureCaptionControls(defaultTokens.previewCaptionHeight, previewHeadingTextWidth('Preview', fonts.label), {
+    countWidth: count > 1 ? previewHeadingTextWidth(`${index + 1}/${count}`, fonts.detail) : undefined,
+    download,
+    open,
+  })
+  const spacing = canvasPaintTokens.preview.caption.controls
+  const room = width - controls.start - controls.width - spacing.gap - spacing.detailMargin * 2
   const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')
   const detail = [full, size].find((text) => text !== undefined && text !== '' && previewHeadingTextWidth(text, fonts.detail) <= room)
-  return { left, detail }
+  return { left: controls.start, detail }
 }
-const PREVIEW_HEADING_BUTTON_INSET = 2
-const PREVIEW_HEADING_GAP = 4
-const PREVIEW_HEADING_COUNT_PADDING = 2
-const PREVIEW_HEADING_DETAIL_MARGIN = 4
 
 export function visibleOutputPagerRect(
   rect: EditorWorldRect,
@@ -6115,11 +6107,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       regions.set(JSON.stringify([tab.store.doc.lineage, gid, viewedPath]),
         (scene) => renderer.sceneWithBodyRegions(scene, model.previews, nodeOutputTexts))
       renderer.setNodeOutputTexts(nodeOutputTexts)
-      const previews = Object.fromEntries(Object.entries(model.previews).map(([id, preview]) => [id,
-        model.executedImages[id]?.images.some((image) => image.virtualPath !== undefined)
-          ? { ...preview, savedCaptionHeight: defaultTokens.previewCaptionHeight }
-          : preview,
-      ]))
+      const previews = Object.fromEntries(Object.entries(model.previews).map(([id, preview]) => {
+        const output = model.executedImages[id]
+        return [id, {
+          ...preview,
+          ...(output?.images.some((image) => image.virtualPath !== undefined) ? { savedCaptionHeight: defaultTokens.previewCaptionHeight } : {}),
+          ...(output !== undefined && output.refusal === undefined && (output.mediaKind === undefined || output.mediaKind === 'image')
+            ? { captionControls: true as const }
+            : {}),
+        }]
+      }))
       renderer.setNodePreviews(previews)
       // Background overlay updates must not dismiss a still-valid user decision.
       refreshProblemBox()

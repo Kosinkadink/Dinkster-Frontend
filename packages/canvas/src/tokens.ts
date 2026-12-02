@@ -515,6 +515,13 @@ export const canvasPaintTokens = {
       thumbHeight: canvasSemanticTokens.space[16],
       thumbMaxWidth: 28,
       radius: canvasSemanticTokens.space[4],
+      /** Icon buttons, count and size the host draws at the right of a picture's caption row. */
+      controls: {
+        buttonInset: 2,
+        gap: canvasSemanticTokens.space[4],
+        countPadding: 2,
+        detailMargin: canvasSemanticTokens.space[4],
+      },
     },
   },
   lensAffordance: {

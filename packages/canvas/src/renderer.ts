@@ -24,7 +24,7 @@ import {
 } from './badges.js'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
-import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
+import { animationFrameAt, containRect, minimizedStripContent, pictureCaptionControls, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
@@ -2125,6 +2125,22 @@ export class CanvasRenderer {
           const minWidth = Math.max(layout.minWidth, audio.minWidth)
           layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
         }
+        if (preview.captionControls === true && (preview.count ?? 0) > 1) {
+          // Several pictures: the node is at least wide enough for "Preview",
+          // the chevrons around the widest count, and both icon buttons.
+          const ctx = this.canvas.getContext('2d')!
+          ctx.save()
+          ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
+          const labelWidth = measureWidth(ctx, 'Preview')
+          ctx.font = `${Math.max(canvasPaintTokens.type.smallMinSize, tokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${tokens.fontFamily}`
+          const countWidth = measureWidth(ctx, `${preview.count}/${preview.count}`)
+          ctx.restore()
+          const controls = pictureCaptionControls(tokens.previewCaptionHeight, labelWidth, {
+            countWidth, download: preview.download !== undefined, open: true,
+          })
+          const minWidth = Math.max(layout.minWidth, Math.ceil(tokens.padX * 2 + controls.start + controls.width))
+          layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
+        }
         return { ...node, layout }
       }
       if (preview !== undefined && folded && previewHasPanel(preview)) {
@@ -2192,10 +2208,16 @@ export class CanvasRenderer {
   setNodePreviews(previews: PreviewMap): void {
     // Canvas/video pixels can change without replacing their source object.
     this.invalidateNodeTiles(new Set(Object.keys(previews)))
-    // Body regions follow which nodes have a preview and what each minimized
-    // node has to show.
+    // Body regions follow which nodes have a preview, what each minimized
+    // node has to show, and the width several pictures' controls need.
     const regionSignature = (map: PreviewMap): string => [
-      ...Object.keys(map).sort().map((id) => `${id}:${previewHasPanel(map[id]!) ? 'panel' : 'caption'}`),
+      ...Object.keys(map).sort().map((id) => {
+        const preview = map[id]!
+        const several = preview.captionControls === true && (preview.count ?? 0) > 1
+          ? `:${preview.count}:${preview.download === undefined ? '' : 'download'}`
+          : ''
+        return `${id}:${previewHasPanel(preview) ? 'panel' : 'caption'}${several}`
+      }),
       ...this.baseScene.nodes
         .filter((node) => node.layout.minimized === true)
         .map((node) => `${node.id}:${minimizedStripContent(map[node.id], this.outputTexts[node.id]) ?? ''}`),
