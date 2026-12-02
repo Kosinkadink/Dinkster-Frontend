@@ -191,31 +191,45 @@ it('discards pending unhide completion after changing engines', async () => {
   } finally { dispose() }
 })
 
-it('opens only the requested folder editor and requires a changed value before saving', async () => {
-  let settings = initial.settings
+it('edits a Storage model folder with the Add form and keeps the stored name, kind and download folder', async () => {
+  const stored: ModelSettingsState = { ...structuredClone(initial), settings: { version: 1, downloadLocation: 'downloads', locations: [
+    { id: 'studio', path: '/existing/checkpoints', mode: 'readwrite', kind: 'model/checkpoint', visibility: 'opt-in' },
+    { id: 'downloads', path: '/fast/downloads', mode: 'readwrite', visibility: 'default-on' },
+  ] } }
+  const writes: ModelSettingsState['settings'][] = []
   const connection: ComponentProps<typeof ModelSettings>['connection'] = {
-    fetchModelSettings: async () => initial,
+    fetchModelSettings: async () => stored,
     onMountsChanged: () => () => {},
     setModelLocationEnabled: vi.fn(),
-    updateModelSettings: async (next) => { settings = next; return { ...initial, settings: next } },
+    updateModelSettings: async (next) => { writes.push(next); return { ...stored, settings: next, revision: 'second' } },
   }
+  const cancel = vi.fn()
   const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <ModelSettings connection={connection} backendLabel="Engine" editLocation="studio" />, root)
+  const dispose = render(() => <ModelSettings variant="storage" connection={connection} backendLabel="" editLocation="studio" onCancel={cancel} />, root)
+  const folder = () => root.querySelector<HTMLInputElement>('input')!
+  const save = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Save model folder')!
+  const type = (value: string) => { folder().value = value; folder().dispatchEvent(new Event('input', { bubbles: true })) }
   try {
-    const input = () => root.querySelector<HTMLInputElement>('#model-location-path')!
-    const save = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Save model folder')!
-    await vi.waitFor(() => expect(input()?.value).toBe('/existing/checkpoints'))
-    expect(root.querySelector('[data-model-location]')).toBeNull()
-    expect(save().disabled).toBe(true)
-    input().value = '/new/checkpoints'
-    input().dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() => expect(folder()?.value).toBe('/existing/checkpoints'))
+    expect(root.querySelectorAll('input')).toHaveLength(1)
+    expect(root.textContent).not.toContain('model/checkpoint')
+    expect(root.querySelector('[role="switch"]')!.getAttribute('aria-checked')).toBe('true')
+    save().click()
+    expect(cancel).toHaveBeenCalledTimes(1)
+    type('')
     expect(save().disabled).toBe(false)
     save().click()
-    await vi.waitFor(() => expect(settings.locations[0]?.path).toBe('/new/checkpoints'))
-    await vi.waitFor(() => expect(save()?.disabled).toBe(true))
-    expect(input().value).toBe('/new/checkpoints')
-    expect(root.textContent).not.toContain('Add model folder')
-    expect(settings.locations[1]).toEqual(initial.settings.locations[1])
+    await vi.waitFor(() => expect(root.textContent).toContain('Choose or type a folder.'))
+    expect(writes).toEqual([])
+    type('/moved/checkpoints')
+    expect(root.textContent).not.toContain('Choose or type a folder.')
+    save().click()
+    await vi.waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]!.locations).toEqual([
+      { id: 'studio', path: '/moved/checkpoints', mode: 'readwrite', kind: 'model/checkpoint', visibility: 'opt-in' },
+      stored.settings.locations[1],
+    ])
+    expect(writes[0]!.downloadLocation).toBe('downloads')
   } finally { dispose() }
 })
 
