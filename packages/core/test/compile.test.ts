@@ -3285,6 +3285,48 @@ describe('Primitive and Switch as ordinary nodes', () => {
   })
 })
 
+describe('media file row delivery', () => {
+  it('reads content for image and mask consumers but preserves the file between file rows', () => {
+    const reader = parseDinksterSchema('ReadImage', {
+      schemaVersion: 2, nodeType: 'ReadImage', body: [
+        { kind: 'input', id: 'file', type: { kind: 'union', types: ['ASSET', 'IMAGE'] }, required: true,
+          widget: { type: 'ASSET', kind: 'media/image', accept: ['image/png'], allowUpload: true },
+          sourceFilename: { kind: 'media/image', category: 'input' },
+          fileReader: { nodeType: 'ReadImage', input: 'file', output: 'rgb' } },
+        { kind: 'output', id: 'rgb', type: { kind: 'concrete', types: ['IMAGE'] } },
+        { kind: 'output', id: 'alpha', type: { kind: 'concrete', types: ['MASK'] } },
+      ],
+    } as DinksterWireSchema).schema!
+    const sink = dynSchemaOf('Sink', [dynInput('image', { type: { kind: 'concrete', name: 'IMAGE' } }),
+      dynInput('mask', { type: { kind: 'concrete', name: 'MASK' } })])
+    const resolve = (type: string) => type === 'ReadImage' ? reader : type === 'Sink' ? sink : dynResolve(type)
+    const file = { digest: 'a'.repeat(64), name: 'paint.png', size: 71, mediaType: 'image/png' }
+    for (const made of [false, true]) {
+      const doc = dynDoc({ nodes: {
+        chosen: { type: 'ReadImage', values: { file } },
+        copy: { type: 'ReadImage' }, sink: { type: 'Sink' },
+        ...(made ? { made: { type: 'ImageSrc' } } : {}),
+      }, links: [
+        [{ node: 'chosen', tap: 'file' }, ['copy', 'file']],
+        [{ node: 'copy', tap: 'file' }, ['sink', 'image']],
+        [{ node: 'copy', tap: 'file' }, ['sink', 'mask']],
+        ...(made ? [[['made', 'out'], ['chosen', 'file']] as [DynEnd, DynEnd]] : []),
+      ] })
+      const result = compile({ ...compileInput(doc, { kind: 'partial', targets: ['sink', 'copy'].map((node) => ({ instancePath: [], node: asNodeId(node) })) }, resolve), graphFeatures: ['typedLiteral', 'regions'] })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) continue
+      const nodes = result.artifact.dinksterGraph!.nodes
+      expect(nodes['sink']).toMatchObject({ inputs: {
+        image: { $link: { node: 'copy.$fileReader:file', output: 'rgb' } },
+        mask: { $link: { node: 'copy.$fileReader:file', output: 'alpha' } },
+      } })
+      const delivered = made ? { $link: { node: 'made', output: 'out' } } : { $typed: { type: 'ASSET', value: file } }
+      expect(nodes['copy']).toMatchObject({ inputs: { file: delivered } })
+      expect(nodes['copy.$fileReader:file']).toMatchObject({ inputs: { file: delivered } })
+    }
+  })
+})
+
 describe('a type variable fed two different types', () => {
   const T = { kind: 'variable', templateId: 'T' } as const
   const LATENT = { kind: 'concrete', name: 'LATENT' } as const
