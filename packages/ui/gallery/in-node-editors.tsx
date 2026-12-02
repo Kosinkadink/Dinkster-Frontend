@@ -27,6 +27,8 @@ import {
   CanvasAnglePicture,
   CanvasCropOverlay,
   CanvasTrimStrip,
+  CanvasMediaPlayback,
+  CanvasMediaSummary,
   CanvasCurvePlot,
   CanvasEditorButtons,
   CanvasEditorChoice,
@@ -45,6 +47,7 @@ import {
   type CanvasCurveStrip,
 } from '../src/index.js'
 import { MARGIN } from './row-editing.js'
+import trimThumbnail from '../../e2e/fixtures/media-overlay/with_metadata.png?url'
 
 type SpaceRow = Extract<LayoutRow, { kind: 'editorSpace' }>
 
@@ -302,21 +305,25 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
         {picture(<><Still kind="image-a" /><Show when={state()['known'] !== false}>
           <CanvasCropOverlay box={box()} label="Crop picture" onMove={setBox} onEnd={() => {}} />
         </Show></>)}
-        <CanvasEditorNote>{state()['known'] === false ? 'Not known before a run' : '328 x 292 of 512 x 384'}</CanvasEditorNote>
+        <CanvasMediaSummary incoming="512 x 384 in" kept={state()['known'] === false ? 'Not known before a run' : 'keeps 328 x 292'} />
       </>
     }
     case 'core.trim': {
       const [window, setWindow] = createSignal({ start: 0.5, end: 2.5 })
       const [playing, setPlaying] = createSignal(false)
+      const [playhead, setPlayhead] = createSignal(0.5)
       const frames = state()['frames'] === true
       const format = (value: number) => frames ? `${Math.round(value * 24)} frames` : `${value.toFixed(2)} s`
       return <>
-        {picture(<Still kind="image-a" />)}
-        <CanvasTrimStrip start={window().start} end={window().end} total={6} playhead={1.5} label="Trim picture" format={format}
-          onMove={(start, end) => setWindow({ start, end })} onEnd={() => {}} />
-        <CanvasEditorLine><ProductButton data-media-playback="" fill="solid" labels={['Play', 'Pause']} icon={playing() ? canvasEditorIcons.pause : canvasEditorIcons.play}
-          onClick={() => setPlaying(!playing())}>{playing() ? 'Pause' : 'Play'}</ProductButton></CanvasEditorLine>
-        <CanvasEditorNote>{format(window().start)} to {format(window().end)} of {format(6)}</CanvasEditorNote>
+        {picture(<><Still kind="image-a" /><CanvasMediaPlayback playing={playing()} label={playing() ? 'Pause' : 'Play'} time={format(playhead())}
+          onClick={() => setPlaying(!playing())} /></>)}
+        <CanvasTrimStrip start={window().start} end={window().end} total={6} playhead={playhead()} label="Trim picture" format={format}
+          thumbnails={Array.from({ length: 10 }, () => trimThumbnail)}
+          minimumSpan={1 / 24} startFixed={state()['wired'] === 'start'} endFixed={state()['wired'] === 'duration'}
+          startColor={state()['wired'] === 'start' ? defaultTokens.typeColors['FLOAT'] : undefined}
+          endColor={state()['wired'] === 'duration' ? defaultTokens.typeColors['FLOAT'] : undefined}
+          onSeek={setPlayhead} onMove={(start, end, preview) => { setWindow({ start, end }); setPlayhead(preview) }} onEnd={() => {}} />
+        <CanvasMediaSummary incoming={`${format(6)} in`} kept={`keeps ${frames ? Math.round(window().start * 24) : format(window().start)} to ${frames ? Math.round(window().end * 24) : format(window().end)}, ${Math.round((window().end - window().start) * 24)} frames`} />
       </>
     }
     case 'core.cameraAngle': {

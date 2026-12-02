@@ -209,6 +209,8 @@ export const inNodeEditorExamples: readonly InNodeEditorExample[] = [
   { id: 'crop-unknown', card: 41, caption: 'Set by mask or region: the box is not known before a run', type: 'Crop', states: { picture: { known: false } } },
   { id: 'trim-time', card: 42, caption: 'Trim by time: the two handles choose the kept interval', type: 'Trim Video', states: { picture: { frames: false } } },
   { id: 'trim-frames', card: 42, caption: 'Trim by frames: the ruler counts frames', type: 'Trim Video', states: { picture: { frames: true } } },
+  { id: 'trim-start-wired', card: 42, caption: 'Start wired: the start stays fixed while the end changes duration', type: 'Trim Video', states: { picture: { wired: 'start' } } },
+  { id: 'trim-duration-wired', card: 42, caption: 'Duration wired: moving the start or kept part moves both ends', type: 'Trim Video', states: { picture: { wired: 'duration' } } },
   { id: 'palette-max', card: 7, caption: 'A palette whose group declares 16 colors, at its limit: no add member', type: 'Palette of 16',
     members: { colors: Array.from({ length: 16 }, (_, index) => `color${index}`) },
     values: Object.fromEntries(Array.from({ length: 16 }, (_, index) => [`colors.color${index}`,

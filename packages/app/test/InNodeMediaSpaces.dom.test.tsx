@@ -9,7 +9,7 @@ const source: MediaPictureSource = { src: '/chosen.png', video: false,
   duration: 6, count: 144, sourceFps: 24 }
 const root = () => { const element = document.createElement('div'); document.body.append(element); return element }
 const drag = (element: Element, handle: string, from: [number, number], to: [number, number]) => {
-  const svg = element.querySelector('svg')!
+  const svg = element.querySelector(handle)!.closest('svg')!
   svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
   svg.setPointerCapture = () => {}
   element.querySelector(handle)!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: from[0], clientY: from[1] }))

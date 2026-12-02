@@ -1,4 +1,20 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { ProductIconButton } from './controls.js'
+import Play from 'lucide-solid/icons/play'
+import Pause from 'lucide-solid/icons/pause'
+
+/** Transport stays on the picture rather than taking a row away from the timeline. */
+export function CanvasMediaPlayback(props: {
+  playing: boolean; disabled?: boolean; label: string; time: string; onClick: () => void
+}) {
+  return <><ProductIconButton data-media-playback="" icon={props.playing ? Pause : Play}
+    label={props.label} disabled={props.disabled} onClick={props.onClick} />
+    <span class="dinkster-media-clock">{props.time}</span></>
+}
+
+export function CanvasMediaSummary(props: { incoming: string; kept: string }) {
+  return <div class="dinkster-media-summary"><span>{props.incoming}</span><span>{props.kept}</span></div>
+}
 
 export interface CanvasCropBox { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
@@ -58,30 +74,59 @@ export function CanvasCropOverlay(props: {
   </svg>
 }
 
-/** A selected interval, with draggable ends and a ruler in the caller's unit. */
+/** The full incoming timeline; the ruler seeks and the kept interval moves as a unit. */
 export function CanvasTrimStrip(props: {
   start: number; end: number; total: number; disabled?: boolean; label: string
   minimumSpan?: number
+  secondSpan?: number
   playhead?: number | undefined
+  thumbnails?: readonly string[] | undefined
+  startFixed?: boolean; endFixed?: boolean
+  startColor?: string | undefined; endColor?: string | undefined
+  startKnown?: boolean; endKnown?: boolean
   format: (value: number) => string
-  onMove: (start: number, end: number) => void
+  onSeek?: ((value: number) => void) | undefined
+  onMove: (start: number, end: number, preview: number) => void
   onEnd: (cancelled: boolean) => void
 }) {
   let svg!: SVGSVGElement
+  let rulerIn!: HTMLSpanElement
+  const [knob, setKnob] = createSignal<HTMLSpanElement>()
   const [width, setWidth] = createSignal(1000)
+  createEffect(() => {
+    rulerIn.style.left = `${props.total > 0 ? props.start / props.total * 100 : 0}%`
+    rulerIn.style.width = `${props.total > 0 ? (props.end - props.start) / props.total * 100 : 0}%`
+    const element = knob()
+    if (element) element.style.left = `${props.total > 0 ? props.playhead! / props.total * 100 : 0}%`
+  })
   onMount(() => {
     const observer = new ResizeObserver(() => setWidth(svg.getBoundingClientRect().width || 1000))
     observer.observe(svg)
     onCleanup(() => observer.disconnect())
   })
-  let drag: { id: number; end: boolean } | undefined
+  let drag: { id: number; handle: string; x: number; start: number; end: number } | undefined
+  const gap = () => props.minimumSpan ?? 0.001
+  const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value))
+  const snap = (value: number) => Math.round(value / gap()) * gap()
+  const locked = (handle: string) => props.disabled || (handle === 'end' ? props.endFixed : props.startFixed)
+  const change = (handle: string, value: number, from = props.start, to = props.end) => {
+    if (handle === 'move' || (handle === 'start' && props.endFixed)) {
+      const start = clamp(snap(value), 0, props.total - (to - from))
+      props.onMove(start, start + to - from, start)
+    } else if (handle === 'end') {
+      const end = clamp(snap(value), props.start + gap(), props.total)
+      props.onMove(props.start, end, Math.max(props.start, end - gap()))
+    } else {
+      const start = clamp(snap(value), 0, props.end - gap())
+      props.onMove(start, props.end, start)
+    }
+  }
   const move = (event: PointerEvent) => {
     if (!drag || drag.id !== event.pointerId || props.disabled) return
     const rect = svg.getBoundingClientRect()
-    const value = Math.max(0, Math.min(props.total, (event.clientX - rect.left) / rect.width * props.total))
-    const gap = props.minimumSpan ?? 0.001
-    props.onMove(drag.end ? props.start : Math.max(0, Math.min(value, props.end - gap)),
-      drag.end ? Math.min(props.total, Math.max(props.start + gap, value)) : props.end)
+    const moving = drag.handle === 'move' || (drag.handle === 'start' && props.endFixed)
+    change(drag.handle, moving ? drag.start + (event.clientX - drag.x) / rect.width * props.total
+      : (event.clientX - rect.left) / rect.width * props.total, drag.start, drag.end)
   }
   const end = (event: PointerEvent) => {
     if (drag?.id !== event.pointerId) return
@@ -89,24 +134,63 @@ export function CanvasTrimStrip(props: {
     props.onEnd(event.type !== 'pointerup')
   }
   const position = (value: number) => props.total > 0 ? value / props.total * width() : 0
+  const seek = (value: number) => props.onSeek?.(clamp(snap(value), props.start, Math.max(props.start, props.end - gap())))
+  let seeking: number | undefined
+  const seekAt = (event: PointerEvent) => {
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    seek((event.clientX - rect.left) / rect.width * props.total)
+  }
   return <div class="dinkster-trim-strip">
-    <svg ref={svg} viewBox={`0 0 ${width()} 24`} preserveAspectRatio="none" role="img" aria-label={props.label}
+    <div class="dinkster-trim-ruler" role="slider" tabindex={props.onSeek ? 0 : -1} aria-label={props.label}
+      aria-valuemin={props.start} aria-valuemax={props.end} aria-valuenow={props.playhead ?? props.start}
+      aria-valuetext={props.format(props.playhead ?? props.start)} aria-disabled={!props.onSeek}
+      onPointerDown={(event) => {
+        if (!props.onSeek || event.button !== 0) return
+        event.preventDefault(); seeking = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); seekAt(event)
+      }} onPointerMove={(event) => { if (seeking === event.pointerId) seekAt(event) }}
+      onPointerUp={() => { seeking = undefined }} onPointerCancel={() => { seeking = undefined }}
+      onKeyDown={(event) => {
+        if (!props.onSeek || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+        event.preventDefault(); seek((props.playhead ?? props.start) + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? props.secondSpan ?? 1 : gap()))
+      }}>
+      <span class="dinkster-trim-ruler-in" ref={rulerIn} />
+      <Show when={props.playhead !== undefined}><span class="dinkster-trim-knob" ref={setKnob} /></Show>
+    </div>
+    <svg ref={svg} viewBox={`0 0 ${width()} 30`} preserveAspectRatio="none" role="group" aria-label={props.label}
       onPointerDown={(event) => {
         if (props.disabled || event.button !== 0) return
         const handle = (event.target as Element).getAttribute('data-handle')
-        if (!handle) return
+        if (!handle || locked(handle)) return
         event.preventDefault()
-        drag = { id: event.pointerId, end: handle === 'end' }
+        drag = { id: event.pointerId, handle, x: event.clientX, start: props.start, end: props.end }
         svg.setPointerCapture(event.pointerId)
-      }} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
-      <rect class="dinkster-trim-track" width={width()} y="4" height="16" />
-      <rect class="dinkster-trim-kept" x={position(props.start)} width={position(props.end - props.start)} y="4" height="16" />
+      }} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
+      onKeyDown={(event) => {
+        const handle = (event.target as Element).getAttribute('data-handle')
+        if (!handle || locked(handle) || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+        event.preventDefault()
+        change(handle, (handle === 'end' ? props.end : props.start) + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? props.secondSpan ?? 1 : gap()))
+        props.onEnd(false)
+      }}>
+      <rect class="dinkster-trim-track" width={width()} height="30" />
+      <For each={props.thumbnails}>{(src, index) => <image href={src} x={width() * index() / props.thumbnails!.length}
+        width={width() / props.thumbnails!.length} height="30" preserveAspectRatio="xMidYMid slice" />}</For>
+      <rect class="dinkster-trim-cut" width={position(props.start)} height="30" />
+      <rect class="dinkster-trim-cut" x={position(props.end)} width={Math.max(0, width() - position(props.end))} height="30" />
+      <Show when={props.startKnown !== false && props.endKnown !== false}>
+        <rect class="dinkster-trim-kept" data-handle="move" tabindex={locked('move') ? -1 : 0}
+          data-fixed={locked('move')} x={position(props.start)} width={position(props.end - props.start)} height="30" />
+        <path class="dinkster-trim-outline" d={`M${position(props.start)} 1H${position(props.end)} M${position(props.start)} 29H${position(props.end)}`} />
+      </Show>
       <Show when={props.playhead !== undefined}><line class="dinkster-trim-playhead"
-        x1={position(props.playhead!)} x2={position(props.playhead!)} y1="4" y2="20" /></Show>
-      <For each={['start', 'end'] as const}>{(handle) => <rect class="dinkster-trim-handle" data-handle={handle}
-        x={Math.max(0, Math.min(width() - 8, position(props[handle]) - 4))} width="8" height="24" />}</For>
+        x1={position(props.playhead!)} x2={position(props.playhead!)} y1="0" y2="30" /></Show>
+      <For each={['start', 'end'] as const}>{(handle) => <Show when={handle === 'start' ? props.startKnown !== false : props.endKnown !== false}>
+        <rect class="dinkster-trim-handle" data-handle={handle} data-fixed={locked(handle)} tabindex={locked(handle) ? -1 : 0}
+          role="slider" aria-label={`${props.label}: ${handle}`} aria-disabled={locked(handle)} aria-valuenow={props[handle]}
+          fill={handle === 'start' ? props.startColor : props.endColor}
+          x={Math.max(0, Math.min(width() - 7, position(props[handle]) - 3))} width="7" height="30" />
+      </Show>}</For>
     </svg>
-    <div class="dinkster-trim-ruler"><For each={[0, 0.5, 1]}>{(at) => <span>{props.format(at * props.total)}</span>}</For></div>
   </div>
 }
 
@@ -114,8 +198,9 @@ export function CanvasTrimStrip(props: {
 export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
   frames?: readonly number[] | undefined; sourceFps?: number | undefined; fps?: number | undefined
-  playing?: boolean; start?: number; end?: number; children?: JSX.Element
-  onEnded?: () => void; onError?: () => void; onFrame?: (index: number) => void
+  playing?: boolean; start?: number; end?: number; seek?: number | undefined; children?: JSX.Element
+  onThumbnails?: (frames: readonly string[]) => void
+  onError?: () => void; onFrame?: (index: number) => void
 }) {
   let canvas!: HTMLCanvasElement
   let frame!: HTMLDivElement
@@ -150,7 +235,7 @@ export function CanvasMediaPicture(props: {
     element.crossOrigin = 'anonymous'
     if (element instanceof HTMLVideoElement) {
       element.muted = true; element.preload = 'auto'
-      element.onloadeddata = () => { element.currentTime = (props.frames?.[Math.floor(props.start ?? 0)] ?? props.start ?? 0) / (props.sourceFps ?? 1); draw() }
+      element.onloadeddata = () => { element.currentTime = (props.frames?.[Math.floor(props.seek ?? props.start ?? 0)] ?? props.seek ?? props.start ?? 0) / (props.sourceFps ?? 1); draw() }
       element.onseeked = draw
     } else element.onload = draw
     element.onerror = () => props.onError?.()
@@ -162,6 +247,30 @@ export function CanvasMediaPicture(props: {
     })
   })
   createEffect(() => {
+    const src = props.src, frames = props.frames, box = props.sourceBox, rate = props.sourceFps ?? props.fps
+    const receive = props.onThumbnails
+    if (!props.video || !receive || !rate) return
+    const video = document.createElement('video'), thumb = document.createElement('canvas')
+    video.crossOrigin = 'anonymous'; video.muted = true; video.preload = 'auto'
+    thumb.width = 80; thumb.height = 45
+    const images: string[] = []
+    let index = 0
+    const seek = () => {
+      const count = frames?.length ?? Math.floor(video.duration * rate)
+      const at = Math.min(count - 1, Math.floor((index + 0.5) / 10 * count))
+      video.currentTime = (frames?.[at] ?? at) / rate
+    }
+    video.onloadeddata = seek
+    video.onseeked = () => {
+      thumb.getContext('2d')?.drawImage(video, box.x, box.y, box.width, box.height, 0, 0, 80, 45)
+      images.push(thumb.toDataURL('image/jpeg', 0.6))
+      receive([...images])
+      if (++index < 10) seek()
+    }
+    video.src = src
+    onCleanup(() => { video.onloadeddata = null; video.onseeked = null; video.removeAttribute('src'); video.load() })
+  })
+  createEffect(() => {
     props.sourceBox; props.frames; props.end
     currentFrame = props.start ?? 0
     props.onFrame?.(currentFrame)
@@ -171,18 +280,23 @@ export function CanvasMediaPicture(props: {
     resize(); draw()
   })
   createEffect(() => {
+    const at = props.seek, element = media()
+    if (at === undefined) return
+    currentFrame = at
+    if (element instanceof HTMLVideoElement && element.readyState >= 2)
+      element.currentTime = (props.frames?.[Math.floor(at)] ?? at) / (props.sourceFps ?? 1)
+    props.onFrame?.(at)
+  })
+  createEffect(() => {
     const element = media()
     if (!props.playing || !(element instanceof HTMLVideoElement)) return
-    const start = Math.max(props.start ?? 0, currentFrame), end = props.end ?? props.frames?.length ?? Infinity
+    const lower = props.start ?? 0, end = props.end ?? props.frames?.length ?? Math.floor(element.duration * (props.sourceFps ?? 1))
+    const start = currentFrame >= lower && currentFrame < end ? currentFrame : lower
     const began = performance.now(), rate = props.fps ?? props.sourceFps ?? 1
     let animation = 0, previous = -1
     const tick = (now: number) => {
-      const index = Math.floor(start + (now - began) * rate / 1000)
-      if (index >= end || (props.frames === undefined && index / (props.sourceFps ?? rate) >= element.duration)) {
-        currentFrame = props.start ?? 0
-        props.onEnded?.()
-        return
-      }
+      if (end <= lower) return
+      const index = lower + Math.floor((start - lower + (now - began) * rate / 1000) % (end - lower))
       if (index !== previous && !element.seeking) {
         previous = index
         currentFrame = index

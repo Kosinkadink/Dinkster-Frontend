@@ -1,5 +1,5 @@
 import type { Json } from '@dinkster/core'
-import { CanvasCropOverlay, CanvasEditorControls, CanvasEditorLine, CanvasEditorNote, CanvasEditorPicture, CanvasMediaPicture, CanvasTrimStrip, ProductButton, canvasEditorIcons, type CanvasCropBox } from '@dinkster/ui'
+import { CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaPlayback, CanvasMediaSummary, CanvasTrimStrip, type CanvasCropBox } from '@dinkster/ui'
 import { Show, createEffect, createMemo, createSignal } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
@@ -19,6 +19,7 @@ export interface MediaSpaceProps {
   readonly field: (part: string) => Json | undefined
   readonly choice: (id: string) => string | undefined
   readonly fixed: (part: string) => boolean
+  readonly wireColor?: (part: string) => string | undefined
   readonly commit: (values: Readonly<Record<string, number>>) => void
   readonly measured?: ((height: number) => void) | undefined
 }
@@ -30,10 +31,8 @@ const EDGES = ['left', 'top', 'right', 'bottom'] as const
 export function CropSpace(props: MediaSpaceProps) {
   const message = useAppMessage()
   const [draft, setDraft] = createSignal<CanvasCropBox>()
-  const [playing, setPlaying] = createSignal(false)
-  const [frameIndex, setFrameIndex] = createSignal(0)
   const [failed, setFailed] = createSignal(false)
-  createEffect(() => { props.source?.src; props.regions; setFailed(false); setPlaying(false); setFrameIndex(0); setDraft(undefined) })
+  createEffect(() => { props.source?.src; props.regions; setFailed(false); setDraft(undefined) })
   const size = () => ({ width: props.source?.media.width ?? number(props.field('last_width')) ?? 0,
     height: props.source?.media.height ?? number(props.field('last_height')) ?? 0 })
   const parts = () => props.choice('set_by') === 'rectangle' ? RECTANGLE : EDGES
@@ -48,7 +47,7 @@ export function CropSpace(props: MediaSpaceProps) {
   }
   const kept = createMemo(() => {
     const current = edit(), dimensions = size()
-    const region = props.regions?.[Math.min(frameIndex(), props.regions.length - 1)]
+    const region = props.regions?.[0]
     if (!known() && region) return region
     return current && dimensions.width > 0 && dimensions.height > 0 ? cropBox(current, dimensions.width, dimensions.height) : undefined
   })
@@ -62,7 +61,7 @@ export function CropSpace(props: MediaSpaceProps) {
     const box = kept(), dimensions = size()
     if (typeof box === 'string') return box
     if (!props.source || !box) return `${message('inNodeMedia.notKnown')}${dimensions.width > 0 ? ` (${dimensions.width} x ${dimensions.height})` : ''}`
-    const text = message('inNodeCrop.size', { width: box.width, height: box.height, sourceWidth: dimensions.width, sourceHeight: dimensions.height })
+    const text = message('inNodeCrop.kept', { width: box.width, height: box.height })
     return !known() ? message('inNodeCrop.lastRun', { size: text }) : text
   }
   return <>
@@ -70,7 +69,7 @@ export function CropSpace(props: MediaSpaceProps) {
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
       <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video}
         sourceBox={source().media.box} frames={source().media.frames} sourceFps={source().sourceFps} fps={source().media.fps}
-        playing={playing()} onFrame={setFrameIndex} onEnded={() => setPlaying(false)} onError={() => setFailed(true)}>
+        onError={() => setFailed(true)}>
         <Show when={draft() ?? normalized()}>{(box) => <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}
           onMove={setDraft} onEnd={(cancelled) => {
             const moved = draft()
@@ -87,10 +86,7 @@ export function CropSpace(props: MediaSpaceProps) {
       </CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}>
-      <Show when={props.source?.video}><CanvasEditorLine><ProductButton data-media-playback="" fill="solid" icon={playing() ? canvasEditorIcons.pause : canvasEditorIcons.play}
-        labels={[message('inNodeMedia.play'), message('inNodeMedia.pause')]} disabled={failed()}
-        onClick={() => setPlaying(!playing())}>{message(playing() ? 'inNodeMedia.pause' : 'inNodeMedia.play')}</ProductButton></CanvasEditorLine></Show>
-      <Show when={props.source}><CanvasEditorNote tone={!known() ? 'muted' : undefined}>{note()}</CanvasEditorNote></Show>
+      <Show when={props.source}><CanvasMediaSummary incoming={message('inNodeCrop.incoming', size())} kept={note()} /></Show>
     </CanvasEditorControls>
   </>
 }
@@ -100,9 +96,11 @@ export function TrimSpace(props: MediaSpaceProps) {
   const [draft, setDraft] = createSignal<{ start: number; end: number }>()
   const [playing, setPlaying] = createSignal(false)
   const [frameIndex, setFrameIndex] = createSignal(0)
+  const [seekFrame, setSeekFrame] = createSignal<number>()
+  const [thumbnails, setThumbnails] = createSignal<readonly string[]>([])
   const [failed, setFailed] = createSignal(false)
-  const frames = () => props.choice('unit') === 'frames'
-  const fps = () => props.source?.media.fps ?? number(props.field('last_fps'))
+  const frames = createMemo(() => props.choice('unit') === 'frames')
+  const fps = createMemo(() => props.source?.media.fps ?? number(props.field('last_fps')))
   const total = () => frames() ? props.source?.count ?? ((props.source?.duration ?? number(props.field('last_duration'))) !== undefined && fps() !== undefined
     ? Math.round((props.source?.duration ?? number(props.field('last_duration'))) ! * fps()!) : undefined)
     : props.source?.duration ?? number(props.field('last_duration'))
@@ -116,40 +114,52 @@ export function TrimSpace(props: MediaSpaceProps) {
     const length = number(props.field(lengthPart())), from = start(), count = total()
     return length === undefined || from === undefined || count === undefined ? undefined : Math.min(count, length === 0 ? count : from + length)
   }
-  const fixed = () => props.fixed(startPart()) || props.fixed(lengthPart()) || start() === undefined || end() === undefined || !(total()! > 0) || (frames() && !fps())
+  const fixed = () => start() === undefined || end() === undefined || !(total()! > 0) || !fps()
+  const from = createMemo(() => draft()?.start ?? start() ?? 0)
+  const to = createMemo(() => draft()?.end ?? end() ?? 0)
+  const seek = (value: number) => { setPlaying(false); setSeekFrame(frames() ? value : Math.round(value * fps()!)) }
   const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : message('inNodeTrim.seconds', { value: value.toFixed(2) })
   const unit = createMemo(() => props.choice('unit'))
-  createEffect(() => { props.source; unit(); setDraft(undefined); setPlaying(false); setFailed(false) })
-  const note = () => total() === undefined || start() === undefined || end() === undefined || (frames() && !fps())
-    ? message('inNodeMedia.notKnown') : message('inNodeTrim.window', { start: format(draft()?.start ?? start()!), end: format(draft()?.end ?? end()!), total: format(total()!) })
+  createEffect(() => { props.source; unit(); setDraft(undefined); setPlaying(false); setFailed(false); setSeekFrame(undefined); setThumbnails([]) })
+  const note = () => total() === undefined || start() === undefined || end() === undefined || !fps()
+    ? message('inNodeMedia.notKnown') : message(to() >= total()! ? 'inNodeTrim.keptToEnd' : 'inNodeTrim.kept', {
+      start: frames() ? Math.round(from()) : format(from()), end: frames() ? Math.round(to()) : format(to()),
+      count: frames() ? Math.round(to() - from()) : Math.round((to() - from()) * fps()!) })
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
       <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={true} sourceBox={source().media.box}
         frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()} playing={playing()}
-        start={frames() ? draft()?.start ?? start() ?? 0 : (draft()?.start ?? start() ?? 0) * (fps() ?? 1)}
-        end={frames() ? draft()?.end ?? end() ?? 0 : (draft()?.end ?? end() ?? 0) * (fps() ?? 1)}
-        onFrame={setFrameIndex} onEnded={() => setPlaying(false)} onError={() => setFailed(true)} />}</Show>
+        start={frames() ? from() : Math.round(from() * (fps() ?? 1))}
+        end={frames() ? to() : Math.round(to() * (fps() ?? 1))} seek={seekFrame()} onThumbnails={setThumbnails}
+        onFrame={setFrameIndex} onError={() => setFailed(true)}>
+        <CanvasMediaPlayback playing={playing()} time={format(frames() ? frameIndex() : frameIndex() / (fps() ?? 1))}
+          label={message(playing() ? 'inNodeMedia.pause' : 'inNodeMedia.play')} disabled={failed() || fixed()}
+          onClick={() => setPlaying(!playing())} />
+      </CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}><Show when={props.source}>
-      <CanvasTrimStrip start={draft()?.start ?? start() ?? 0} end={draft()?.end ?? end() ?? 0} total={total() ?? 0}
+      <CanvasTrimStrip start={from()} end={to()} total={total() ?? 0}
         playhead={frames() ? frameIndex() : frameIndex() / (fps() ?? 1)}
-        minimumSpan={frames() ? 1 : 0.01}
+        thumbnails={thumbnails()} startFixed={props.fixed(startPart())} endFixed={props.fixed(lengthPart())}
+        startKnown={start() !== undefined} endKnown={end() !== undefined}
+        startColor={props.wireColor?.(startPart())} endColor={props.wireColor?.(lengthPart())}
+        minimumSpan={frames() ? 1 : 1 / (fps() ?? 100)} secondSpan={frames() ? fps() ?? 1 : 1}
+        onSeek={!fixed() && !failed() ? seek : undefined}
         disabled={fixed()} label={message('trimWidget.open')} format={format}
-        onMove={(from, to) => {
+        onMove={(from, to, preview) => {
           setPlaying(false)
           const step = frames() ? 1 : 0.01
           setDraft({ start: roundHalfUp(from / step) * step, end: roundHalfUp(to / step) * step })
+          seek(preview)
         }} onEnd={(cancelled) => {
           const moved = draft()
           setDraft(undefined)
           if (!moved || cancelled || fixed()) return
-          props.commit({ [startPart()]: moved.start, [lengthPart()]: moved.end >= (total() ?? Infinity) ? 0 : Number((moved.end - moved.start).toFixed(2)) })
+          props.commit({ ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
+            ...(!props.fixed(lengthPart()) ? { [lengthPart()]: moved.end >= (total() ?? Infinity) ? 0 : Number((moved.end - moved.start).toFixed(2)) } : {}) })
         }} />
-      <CanvasEditorLine><ProductButton data-media-playback="" fill="solid" icon={playing() ? canvasEditorIcons.pause : canvasEditorIcons.play}
-        labels={[message('inNodeMedia.play'), message('inNodeMedia.pause')]} disabled={failed() || !fps() || start() === undefined || end() === undefined}
-        onClick={() => setPlaying(!playing())}>{message(playing() ? 'inNodeMedia.pause' : 'inNodeMedia.play')}</ProductButton></CanvasEditorLine>
-      <CanvasEditorNote tone={!props.source ? 'muted' : undefined}>{note()}</CanvasEditorNote>
+      <CanvasMediaSummary incoming={total() === undefined ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} />
     </Show></CanvasEditorControls>
   </>
 }

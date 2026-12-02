@@ -9349,6 +9349,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return at && JSON.stringify([at.tab.id, at.tab.store.doc.lineage, at.target.graphId, at.target.nodeId])
         }
         let pictureKey: string | undefined
+        let pictureIdentity: string | undefined
         let pictureRequest = 0
         onCleanup(() => { pictureRequest++ })
         const [cropRegions, setCropRegions] = createSolidSignal<readonly CanvasCropBox[]>()
@@ -9408,11 +9409,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
           const owner = pictureOwner()!
-          const key = JSON.stringify([owner, backend.id, backend.fileFacts.generation.get(), source])
+          const identity = JSON.stringify([owner, backend.id, source])
+          const key = JSON.stringify([identity, backend.fileFacts.generation.get()])
           if (key === pictureKey) return
           pictureKey = key
           const request = ++pictureRequest
-          setPictureSource(undefined)
+          if (identity !== pictureIdentity) setPictureSource(undefined)
+          pictureIdentity = identity
           if (!source) return
           void backend.fileFacts.ensure(source.asset.digest).then(() => {
             if (request !== pictureRequest) return
@@ -9422,8 +9425,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             if (typeof media === 'string') return
             const count = media.frames?.length ?? facts.frames
             const duration = count !== undefined && media.fps ? count / media.fps : facts.duration
-            setPictureSource({ owner, src: backend.connection.assetUrl(source.asset.digest), video: source.rendition === 'video', media,
-              sourceFps: facts.fps, count, duration })
+            const picture = { owner, src: backend.connection.assetUrl(source.asset.digest), video: source.rendition === 'video', media,
+              sourceFps: facts.fps, count, duration }
+            if (JSON.stringify(untrack(pictureSource)) !== JSON.stringify(picture)) setPictureSource(picture)
           })
         })
         const mediaPicture = () => {
@@ -9452,6 +9456,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               : row(part) === undefined ? undefined : node?.values[row(part)!] ?? defaults[row(part)!]) as Json | undefined,
             choice: (id: string) => node?.dynamic?.[id]?.selected,
             fixed,
+            wireColor: (part: string) => {
+              if (!at.current.wiredParts.has(part) || !schema || !node) return undefined
+              const input = elabInputsOf(elaborateInterface(schema, node)).find((input) => input.spec.id === row(part))
+              return input ? presentedType(defaultTokens, input.spec.type).color : undefined
+            },
             commit: (values: Readonly<Record<string, number>>) => {
               const live = item()
               if (!live || live.field.readOnly || live.field.disabled) return
@@ -9571,7 +9580,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
               <Show when={mediaPicture()}>{(at) => <Show when={item()?.row.viewId === 'core.crop'} fallback={
-                <TrimSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
+                <TrimSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
                   measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
               }><CropSpace source={pictureSource()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
                 measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} /></Show>}</Show>
