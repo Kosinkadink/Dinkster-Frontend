@@ -1,4 +1,4 @@
-import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, outputsOf, parseTypedLiteralWire, scopeRowsOf, type AssetRef, type EditorSpec, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
+import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, optionRows, outputsOf, parseTypedLiteralWire, scopeRowsOf, type AssetRef, type EditorSpec, type GraphDef, type Json, type NodeSchema, type OptionRow } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -86,6 +86,21 @@ registerMediaPassThrough('CROP', {
   },
 })
 
+/** The node's editor with a registered pass-through, in its top scope or in the options its choices are set to. */
+function passThroughEditor(schema: NodeSchema, selected: (path: string) => string | undefined): EditorSpec | undefined {
+  const visit = (rows: readonly OptionRow[], prefix: string): EditorSpec | undefined => {
+    for (const row of scopeRowsOf(rows)) {
+      if (row.kind === 'editor' && passThroughs.has(row.widget.widgetType)) return row
+      if (row.kind !== 'choice') continue
+      const key = selected(prefix + row.id) ?? row.default ?? (row.required ? row.options[0]?.key : undefined)
+      const found = key === undefined ? undefined : visit(optionRows(row, key), `${prefix}${row.id}.`)
+      if (found !== undefined) return found
+    }
+    return undefined
+  }
+  return visit(schema.body, '')
+}
+
 /**
  * The chosen file whose picture reaches `inputId` of `nodeId`, with the edits
  * on the way; undefined when only a run knows what arrives there.
@@ -110,24 +125,26 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     const producer = graph.nodes[source.node]
     const schema = producer === undefined ? undefined : resolve(producer.type)
     if (producer === undefined || schema === undefined) return undefined
+    const choice = (id: string): string | undefined => producer.dynamic?.[id]?.selected
+    const editor = passThroughEditor(schema, choice)
+    const through = editor === undefined ? undefined : passThroughs.get(editor.widget.widgetType)!
+    const row = (part: string): string | undefined => editor!.widget.writes?.[part] ?? editor!.widget.reads?.[part]
+    const edit = through?.edit({
+      field: (part) => { const id = row(part); return id === undefined ? undefined : literal(producer.id, id) },
+      choice,
+    })
+    if (through !== undefined && edit === undefined) return undefined
+    if (edit) edits.push(edit)
     const represents = outputsOf(schema).find((output) => output.id === source.output)?.represents
     if (represents !== undefined) {
       if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
-        choices.includes(producer.dynamic?.[id]?.selected ?? ''))) return undefined
+        choices.includes(choice(id) ?? ''))) return undefined
+      // The node that holds the file adds its own edit; its file input is not followed as a wire.
       const value = literal(producer.id, represents.input)
       return isAssetRefValue(value) ? { asset: value as unknown as AssetRef, rendition: represents.rendition, edits: edits.reverse() } : undefined
     }
-    const editor = scopeRowsOf(schema.body).find((row): row is EditorSpec => row.kind === 'editor' && passThroughs.has(row.widget.widgetType))
-    const through = editor === undefined ? undefined : passThroughs.get(editor.widget.widgetType)!
     const input = through === undefined ? undefined : editor!.widget.reads?.[through.source]
-    if (through === undefined || input === undefined) return undefined
-    const row = (part: string): string | undefined => editor!.widget.writes?.[part] ?? editor!.widget.reads?.[part]
-    const edit = through.edit({
-      field: (part) => { const id = row(part); return id === undefined ? undefined : literal(producer.id, id) },
-      choice: (id) => producer.dynamic?.[id]?.selected,
-    })
-    if (edit === undefined) return undefined
-    if (edit !== null) edits.push(edit)
+    if (input === undefined) return undefined
     current = { nodeId: producer.id, inputId: input }
   }
 }

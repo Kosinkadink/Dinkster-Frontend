@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { applyMediaEdits, pickFrames } from '../src/media-before-run.js'
+import { asNodeId, asPortId, type GraphDef, type NodeSchema } from '@dinkster/core'
+import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
 
 describe('media before a run', () => {
   it('keeps the frames and the part of each frame that a run keeps', () => {
@@ -24,5 +25,47 @@ describe('media before a run', () => {
     expect(applyMediaEdits({ width: 10, height: 8 }, [
       { kind: 'crop', setBy: 'edges', unit: 'percent', numbers: [60, 0, 50, 0], multipleOf: 1 },
     ])).toBe('the crop keeps nothing of the 10 x 8 picture')
+  })
+
+  it('adds the edit of the node that holds the file when its option is on, without following the file as a wire', () => {
+    const dispose = registerMediaPassThrough('TEST_WINDOW', {
+      source: 'video',
+      edit: ({ field }) => ({ kind: 'frames', start: field('start') as number, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }),
+    })
+    const loader = {
+      type: 'Loader', displayName: 'Loader', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'core.ASSET' }, optional: false, widget: { widgetType: 'ASSET', options: {}, default: null } },
+        { kind: 'choice', id: 'frames', required: true, shared: [], default: 'off', options: [
+          { key: 'off', rows: [] },
+          { key: 'on', rows: [
+            { kind: 'input', id: 'start', type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {}, default: 0 } },
+            { kind: 'editor', id: 'window', widget: { widgetType: 'TEST_WINDOW', options: {}, reads: { video: 'file' }, writes: { start: 'frames.start' } } },
+          ] },
+        ] },
+        { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, represents: { input: 'file', rendition: 'video' } },
+      ],
+    } as unknown as NodeSchema
+    const reader = {
+      type: 'Reader', displayName: 'Reader', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, optional: false }],
+    } as unknown as NodeSchema
+    const asset = { digest: 'blake3:' + '0'.repeat(64), name: 'clip.mp4', size: 1, mediaType: 'video/mp4', virtualPath: 'clip.mp4' }
+    const graph = (frames: string) => ({
+      id: 'g0', name: 'root', nets: {}, reroutes: {}, nextOrdinal: 3,
+      nodes: {
+        load: { id: 'load', type: 'Loader', values: { file: asset, 'frames.start': 5 }, dynamic: { frames: { selected: frames } } },
+        read: { id: 'read', type: 'Reader', values: {} },
+      },
+      links: { l: { id: 'l', from: { node: asNodeId('load'), port: asPortId('video') }, to: { node: asNodeId('read'), port: asPortId('video') } } },
+    }) as unknown as GraphDef
+    const resolve = (type: string) => type === 'Loader' ? loader : type === 'Reader' ? reader : undefined
+    try {
+      expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video',
+        edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
+      expect(mediaBeforeRun(graph('off'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video', edits: [] })
+    } finally {
+      dispose()
+    }
   })
 })
