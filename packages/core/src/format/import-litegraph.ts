@@ -88,6 +88,7 @@ interface LgNode {
     readonly links?: readonly number[] | null
   }>
   readonly widgets_values?: readonly Json[] | Readonly<Record<string, Json>>
+  readonly widgets_values_named?: Readonly<Record<string, Json>>
   readonly properties?: JsonObject
   readonly color?: string
   readonly bgcolor?: string
@@ -306,8 +307,12 @@ function decodeKeyedWidgets(
 ): void {
   for (const row of rows) {
     const path = prefix + row.id
-    if (row.kind === 'input') {
-      if (row.widget === undefined || !Object.prototype.hasOwnProperty.call(raw, path)) continue
+    if (row.kind === 'state') {
+      if (!Object.prototype.hasOwnProperty.call(raw, path)) continue
+      known.add(path)
+      state.values[path] = raw[path]!
+    } else if (row.kind === 'input') {
+      if ((row.widget === undefined && row.ext?.['default'] === undefined) || !Object.prototype.hasOwnProperty.call(raw, path)) continue
       known.add(path)
       const value = normalizeLegacyWidgetValue(row, raw[path]!)
       if (value !== undefined) state.values[path] = value
@@ -1776,6 +1781,8 @@ function importLitegraphGraph(
 
     const id = `n${n.id}`
     const schema = resolveImported(n)
+    // Named values also retain custom canvas edits and socketless state.
+    const widgetValues = n.widgets_values_named ?? n.widgets_values
     let values: Record<string, Json> = {}
     const controllers: Record<string, ControllerMode> = {}
     const dynamic: Record<string, DynamicPortState & JsonObject> = {}
@@ -1803,13 +1810,13 @@ function importLitegraphGraph(
 
     if (schema === undefined) {
       diags.push(imp('warning', 'import.schema.missing', `node ${n.id} ('${n.type}'): no such node type is installed; widget values kept raw for review`))
-      if (n.widgets_values !== undefined) ext['importer.rawWidgetValues'] = n.widgets_values as Json
-      if (n.widgets_values !== undefined && !Array.isArray(n.widgets_values)) {
-        values = Object.fromEntries(Object.entries(n.widgets_values))
+      if (widgetValues !== undefined) ext['importer.rawWidgetValues'] = widgetValues as Json
+      if (widgetValues !== undefined && !Array.isArray(widgetValues)) {
+        values = Object.fromEntries(Object.entries(widgetValues))
       }
     } else if (n.type === 'CustomCombo' && schema.additionalInputs !== undefined &&
       inputsOf(schema).find((input) => input.id === 'choice')?.widget?.editableOptions === true) {
-      const raw = n.widgets_values
+      const raw = widgetValues
       const keyed = raw as Readonly<Record<string, Json>> | undefined
       const choice = Array.isArray(raw) ? raw[0] : keyed?.['choice']
       const index = Array.isArray(raw) ? raw[1] : keyed?.['index']
@@ -1832,8 +1839,8 @@ function importLitegraphGraph(
           ext['importer.rawWidgetValues'] = raw
         }
       }
-    } else if (Array.isArray(n.widgets_values)) {
-      let raw = n.widgets_values
+    } else if (Array.isArray(widgetValues)) {
+      let raw = widgetValues
       const sourceVersion = n.properties?.['ver']
       const hasExactUpgrade = typeof sourceVersion === 'string' && upgrades.get(n.type)?.has(sourceVersion) === true
       const saveVideo = n.type === 'SaveVideo' ? saveVideoRowsOf(schema) : undefined
@@ -1861,13 +1868,13 @@ function importLitegraphGraph(
         diags.push(imp('warning', 'import.widgets.excess', `node ${n.id} ('${n.type}'): ${raw.length - state.index} positional widget value(s) beyond the current schema; kept raw for review`))
         ext['importer.excessWidgetValues'] = raw.slice(state.index) as Json
       }
-    } else if (n.widgets_values !== undefined) {
+    } else if (widgetValues !== undefined) {
       // Object form (newer serializations): traverse the current schema so
       // active DynamicCombo branch widgets receive the same normalization as
       // positional values. Park every unrecognized key for review.
       const known = new Set<string>()
       const state: PositionalWidgetDecode = { values, controllers, dynamic, index: 0, stopped: false }
-      const keyed = n.widgets_values as Readonly<Record<string, Json>>
+      const keyed = widgetValues as Readonly<Record<string, Json>>
       decodeKeyedWidgets(placedRows(schema.body), keyed, state, '', known)
       if (n.type === 'SaveVideo' && saveVideoRowsOf(schema) !== undefined) {
         // ComfyUI's hidden top-level codec has no row here; its values are stored nowhere.
