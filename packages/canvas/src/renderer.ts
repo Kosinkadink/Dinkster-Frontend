@@ -25,7 +25,7 @@ import {
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { animationFrameAt, containRect, minimizedStripContent, pictureCaptionControls, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
-import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
+import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   boundarySceneId,
@@ -717,6 +717,8 @@ export interface OverlayState {
   readonly hoveredButton?: { readonly nodeId: string; readonly key: string }
   /** A button on a node held down, keyed as hoveredButton: it sinks. */
   readonly pressedButton?: { readonly nodeId: string; readonly key: string }
+  /** The removable member under the pointer: its remove cross shows. */
+  readonly hoveredMember?: { readonly nodeId: string; readonly construct: string; readonly member: string }
   /** The member grip under the pointer: drawn brighter. */
   readonly hoveredGrip?: { readonly nodeId: string; readonly construct: string; readonly member: string }
   /**
@@ -1337,7 +1339,7 @@ export class CanvasRenderer {
     const nodes = new Set<string>()
     const local = new Set<keyof OverlayState>([
       'selection', 'dragOffsets', 'resizePreview', 'bodyDropNode', 'dropRow', 'hoveredNode',
-      'hoveredPin', 'hoveredWidget', 'hoveredBox', 'hoveredButton', 'pressedButton', 'hoveredGrip', 'memberDrag', 'hoveredBadge', 'hoveredMinimize', 'textBoxLines', 'pictureHeight', 'textBoxEdge', 'hoveredPreviewCaption',
+      'hoveredPin', 'hoveredWidget', 'hoveredBox', 'hoveredButton', 'pressedButton', 'hoveredMember', 'hoveredGrip', 'memberDrag', 'hoveredBadge', 'hoveredMinimize', 'textBoxLines', 'pictureHeight', 'textBoxEdge', 'hoveredPreviewCaption',
       'previewEdge',
     ])
     const keys = new Set([...Object.keys(previous), ...Object.keys(overlay)] as (keyof OverlayState)[])
@@ -4737,6 +4739,23 @@ export class CanvasRenderer {
         ctx.lineTo(cx - cross.size / 2, cy + cross.size / 2)
         ctx.stroke()
       }
+      // A member's remove cross shows only while the pointer is over that member.
+      const hoveredMember = this.overlay.hoveredMember?.nodeId === sceneNode.id ? this.overlay.hoveredMember : undefined
+      const crossShown = (remove: MemberRemoval | undefined): remove is MemberRemoval =>
+        remove !== undefined && hoveredMember?.construct === remove.construct && hoveredMember.member === remove.member
+      /** The bar before the grip, or before the label or field, of the branch the pick names. */
+      const paintPickMark = (row: Extract<LayoutRow, { kind: 'ports' | 'widget' }>, rowY: number): void => {
+        const mark = boxPaint.pickMark
+        const cx = node.x + (row.reorder !== undefined
+          ? row.reorder.gripX - boxPaint.gripWidth / 2 - boxPaint.cross.fieldGap / 2
+          : row.kind === 'ports'
+          ? t.rowGeometry.portLabelInset + (row.nameInset ?? 0) - boxPaint.labelGap / 2
+          : row.inset - boxPaint.fieldGap / 2)
+        ctx.fillStyle = t.colors.pickedBranch
+        ctx.beginPath()
+        ctx.roundRect(cx - mark.width / 2, rowY + t.rowHeight / 2 - mark.height / 2, mark.width, mark.height, mark.radius)
+        ctx.fill()
+      }
       /** Six dots in two columns: a member's grip, centered on (`cx`, `cy`). */
       const paintGrip = (grip: MemberGrip, cx: number, cy: number): void => {
         const paint = boxPaint.grip
@@ -4789,9 +4808,10 @@ export class CanvasRenderer {
           : rowsAlpha
         if (skippedRows) ctx.globalAlpha *= canvasPaintTokens.node.skippedRowOpacity
         ctx.globalAlpha *= fold?.rowOpacity.get(row) ?? 1
-        if ((row.kind === 'widget' || row.kind === 'ports' || row.kind === 'button') && row.crossInset !== undefined && row.remove !== undefined) {
+        if ((row.kind === 'widget' || row.kind === 'ports' || row.kind === 'button') && row.crossInset !== undefined && crossShown(row.remove)) {
           paintCross(node.x + l.width - row.crossInset, rowY + t.rowHeight / 2)
         }
+        if ((row.kind === 'ports' && row.input?.picked) || (row.kind === 'widget' && row.picked)) paintPickMark(row, rowY)
         if ((row.kind === 'widget' || row.kind === 'ports') && row.reorder !== undefined) {
           paintGrip(row.reorder, node.x + row.reorder.gripX, rowY + t.rowHeight / 2)
         }
@@ -4875,7 +4895,7 @@ export class CanvasRenderer {
           // the cross as far from the outline as a one-row member's does.
           const textX = left + boxPaint.stroke + boxPaint.labelGap + boxPaint.gripWidth + boxPaint.labelGap
           if (row.reorder !== undefined) paintGrip(row.reorder, node.x + row.reorder.gripX, cy)
-          if (row.crossInset !== undefined && row.remove !== undefined) paintCross(node.x + l.width - row.crossInset, cy)
+          if (row.crossInset !== undefined && crossShown(row.remove)) paintCross(node.x + l.width - row.crossInset, cy)
           ctx.fillStyle = t.colors.label
           ctx.textAlign = 'left'
           paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, right - boxPaint.cross.reserve - textX)), textX, cy, t.fontSize)

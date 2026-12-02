@@ -285,6 +285,8 @@ export const canvasPaintTokens = {
       dropLine: 2,
       /** A remove cross; a field it ends stops `fieldGap` before it. */
       cross: { size: 7, reserve: 18, stroke: 1, fieldGap: 4 },
+      /** The bar at the left of the branch a Switch's pick names, centered in the gap before the grip or label. */
+      pickMark: { width: 2, height: 12, radius: 1 },
       /** Name, arrow, dot and count room beside a header's text. */
       widthPadding: 40,
       /** Center distance of the pins a closed box gathers at one end, by how many there are. */
@@ -965,6 +967,8 @@ export interface DesignTokens {
     readonly rowLink: string
     /** The cyan subgraph icon on a field shown on the subgraph node without a wire. */
     readonly subgraphMark: string
+    /** The mark at the left of the branch a Switch's pick names. */
+    readonly pickedBranch: string
     /** A box's outline, and the outline of a box inside a box. */
     readonly boxOutline: string
     readonly boxInnerOutline: string
@@ -1207,6 +1211,7 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     modifiedIndicator: tokens.meaning.accent.foreground,
     rowLink: tokens.meaning.accent.foreground,
     subgraphMark: tokens.meaning.accent.foreground,
+    pickedBranch: tokens.meaning.accent.foreground,
     companionValue: tokens.text.secondary,
     companionUnproven: tokens.meaning.info.foreground,
     companionEstimate: tokens.meaning.success.foreground,
