@@ -81,6 +81,7 @@ async function capture(page: Page, name: string): Promise<void> {
 
 async function installPaletteFixture(page: Page): Promise<void> {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated palette proof' }))
+  await page.route('/api/library?*', (route) => route.fulfill({ json: { records: [], cursor: null } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
