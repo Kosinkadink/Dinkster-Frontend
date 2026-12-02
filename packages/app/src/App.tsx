@@ -4183,7 +4183,13 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       </div>
       {props.chosen}
       <Show when={viewerIndex() !== undefined}>
-        <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} initialMode={viewerGrid() ? 'grid' : 'single'} provenance={provenance()} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl} onRequestClose={() => setViewerIndex(undefined)} />
+        <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} initialMode={viewerGrid() ? 'grid' : 'single'} provenance={provenance()} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
+          videoFacts={async (digest) => {
+            const backend = props.app.backendFor(props.execution.ref.connection)
+            await backend?.fileFacts.ensure(digest)
+            return backend?.fileFacts.read(digest)
+          }}
+          onRequestClose={() => setViewerIndex(undefined)} />
       </Show>
     </>
   )
