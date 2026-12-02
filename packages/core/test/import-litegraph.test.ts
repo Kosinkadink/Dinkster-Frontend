@@ -344,6 +344,53 @@ it('imports historical widget mappings and renamed families without a retained s
   expect(keyed.document!.graphs.g0!.nodes.n1).toMatchObject({ type: target.type, values: { 'edit.times': 7 } })
 })
 
+it('preserves ImageBatch wires into imported Pick and Edit nodes', () => {
+  const image = { kind: 'concrete', types: ['IMAGE'] }
+  const batch = parseDinksterSchema('native.batch', { body: [
+    { kind: 'group', id: 'items', minMembers: 1, maxMembers: 50,
+      keys: { numbered: { prefix: 'item', start: 0, pad: 0 } }, optionalAfterMinimum: true,
+      value: { kind: 'input', id: 'item', type: image } },
+    { kind: 'output', id: 'batch', type: image },
+  ] }).schema!
+  const targets = ['native.pick', 'native.edit'].map((type) => parseDinksterSchema(type, { body: [
+    { kind: 'input', id: 'batch', type: image },
+    { kind: 'output', id: 'batch', type: image },
+  ] }).schema!)
+  const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'IMAGE', type: image }] }).schema!
+  const translations: ComfyTranslation[] = [
+    { schema: batch, rule: { from: 'ImageBatch', cases: [{ to: batch.type,
+      inputFamilies: { items: { kind: 'members', members: [
+        { suffix: 'item0', inputs: { item: { kind: 'copy', input: 'image1' } } },
+        { suffix: 'item1', inputs: { item: { kind: 'copy', input: 'image2' } } },
+      ] } }, outputs: { batch: 'IMAGE' },
+    }] } },
+    ...targets.map((schema, index): ComfyTranslation => ({ schema, rule: {
+      from: index === 0 ? 'ImageFromBatch' : 'RepeatImageBatch', migration: { historicalInputs: [] },
+      cases: [{ to: schema.type, inputs: { batch: { kind: 'copy', input: 'image' } }, outputs: { batch: 'IMAGE' } }],
+    } })),
+  ]
+  const imported = importLitegraph({ nodes: [
+    { id: 1, type: 'Source', outputs: [{ name: 'IMAGE' }] },
+    { id: 2, type: 'ImageBatch', inputs: [{ name: 'image1', link: 1 }, { name: 'image2', link: 2 }],
+      outputs: [{ name: 'IMAGE', links: [3, 4] }] },
+    { id: 3, type: 'ImageFromBatch', inputs: [{ name: 'image', link: 3 }], outputs: [{ name: 'IMAGE' }] },
+    { id: 4, type: 'RepeatImageBatch', inputs: [{ name: 'image', link: 4 }], outputs: [{ name: 'IMAGE' }] },
+  ], links: [[1, 1, 0, 2, 0, 'IMAGE'], [2, 1, 0, 2, 1, 'IMAGE'],
+    [3, 2, 0, 3, 0, 'IMAGE'], [4, 2, 0, 4, 0, 'IMAGE']] },
+  (type) => [source, batch, ...targets].find((schema) => schema.type === type), undefined, translations)
+  expect(imported.diagnostics).toEqual([])
+  const graph = imported.document!.graphs.g0!
+  expect([graph.nodes.n2!.type, graph.nodes.n3!.type, graph.nodes.n4!.type]).toEqual([
+    batch.type, targets[0]!.type, targets[1]!.type,
+  ])
+  expect(Object.values(graph.links).map((link) => [link.from, link.to])).toEqual([
+    [{ node: 'n1', port: 'IMAGE' }, { node: 'n2', port: 'items.item0' }],
+    [{ node: 'n1', port: 'IMAGE' }, { node: 'n2', port: 'items.item1' }],
+    [{ node: 'n2', port: 'batch' }, { node: 'n3', port: 'batch' }],
+    [{ node: 'n2', port: 'batch' }, { node: 'n4', port: 'batch' }],
+  ])
+})
+
 describe('a rule that names the inputs of a node nothing describes', () => {
   const int = { kind: 'concrete', name: 'INT' } as const
   const value = { kind: 'variable', templateId: 'value' } as const
