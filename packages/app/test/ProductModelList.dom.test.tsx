@@ -63,6 +63,37 @@ function button(root: HTMLElement, text: string): HTMLButtonElement {
 }
 
 describe('ProductModelList', () => {
+  it('checks a selected model in place of its size or version count and can leave out the type', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(
+      () => (
+        <>
+          <ProductModelList label="Checked" models={models} checkSelected hideKind
+            selected={[{ modelId: 'sdxl', versionId: 'fp8' }, { modelId: 'flux', versionId: 'fp8' }]} />
+          <ProductModelList label="Plain" models={models}
+            selected={[{ modelId: 'sdxl', versionId: 'fp8' }]} />
+        </>
+      ),
+      root,
+    )
+    try {
+      const [checked, plain] = [...root.querySelectorAll('.dinkster-models')]
+      const row = (list: Element, text: string) => [...list.querySelectorAll('button')].find((element) => element.textContent?.includes(text))!
+      expect(checked!.querySelectorAll('.dinkster-model-check')).toHaveLength(2)
+      expect(checked!.textContent).not.toContain('6.9 GB')
+      expect(checked!.textContent).not.toContain('2 versions')
+      expect(checked!.textContent).not.toContain('Checkpoint')
+      expect(checked!.textContent).not.toContain('Diffusion model')
+      expect(plain!.querySelector('.dinkster-model-check')).toBeNull()
+      expect(row(plain!, 'SDXL base').getAttribute('aria-pressed')).toBe('true')
+      expect(plain!.textContent).toContain('6.9 GB')
+      expect(plain!.textContent).toContain('Checkpoint')
+    } finally {
+      dispose()
+    }
+  })
+
   it('inspects field versions by keyboard without committing or downloading and keeps chosen keys controlled', () => {
     const root = document.createElement('div')
     document.body.append(root)

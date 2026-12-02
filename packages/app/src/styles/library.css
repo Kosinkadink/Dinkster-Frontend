@@ -839,8 +839,10 @@
 }
 .asset-picture[data-place='card'] { width: 100%; min-height: 0; aspect-ratio: 4 / 3; }
 .asset-picture[data-place='row'] { width: 46px; height: 28px; }
-/* A model is a row of text: its icon and no picture box, so the name gets the width. */
-.asset-picture[data-place='row'][data-family='model'] { background: none; color: var(--dinkster-text-secondary); }
+/* A model, or an item a caller draws on the row, is a row of text: its icon and no picture box, so the name gets the width. */
+.asset-picture[data-place='row']:is([data-family='model'], [data-family='item']) { background: none; color: var(--dinkster-text-secondary); }
+/* An item's own picture, such as a pack's icon, sits at icon size like the icons beside it. */
+.asset-picture[data-family='item'] > img { position: static; width: var(--dinkster-space-16); height: var(--dinkster-space-16); object-fit: contain; }
 .asset-picture > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .asset-picture[data-place='card'] > .dinkster-icon { width: var(--dinkster-space-24); height: var(--dinkster-space-24); }
 .asset-picture[data-place='row'] > .dinkster-icon { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
