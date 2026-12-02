@@ -61,7 +61,7 @@ it('shows free room only beside the folder downloads land in and never invents u
 it('lists a model folder and a mount on the same folder as one place, biggest first, with stored names read as words', async () => {
   const size = (bytes: number, folder: string) => ({ status: 'available' as const, bytes, folder })
   const mounts: (MountDescriptor & { path: string })[] = [
-    { id: 'imports', path: '/library/imports', mode: 'readwrite', state: 'ready', entryCount: 1, folderSize: size(2048, 'imports') },
+    { id: 'imports', path: '/library/imports', mode: 'readwrite', state: 'ready', entryCount: 0, folderSize: size(0, 'imports') },
     { id: 'models', path: '/home/name/Models/', mode: 'readwrite', state: 'ready', entryCount: 1949, folderSize: size(6 * 1024 ** 4, 'models') },
     { id: 'output', path: '/library/output', mode: 'readwrite', state: 'ready', entryCount: 2, folderSize: size(14 * 1024 ** 2, 'output') },
     { id: 'models-lora', path: '/home/name/Models/loras', mode: 'readwrite', state: 'ready', source: 'shared-models', kind: 'model/lora', entryCount: 161, folderSize: size(1024 ** 3, 'loras') },
@@ -94,6 +94,7 @@ it('lists a model folder and a mount on the same folder as one place, biggest fi
   expect(rows()[1]!.textContent).toContain('New saves go here')
   expect(rows()[2]!.textContent).toContain('Model downloads land here')
   expect(rows()[3]!.textContent).toContain('Added files are copied here')
+  expect(rows()[3]!.querySelector('.dinkster-row-trailing')?.textContent).toBe('0 B')
   models.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click()
   const items = [...root.querySelectorAll('[role^="menuitem"]')].map((item) => item.textContent)
   expect(items).toContain('Open in Assets')

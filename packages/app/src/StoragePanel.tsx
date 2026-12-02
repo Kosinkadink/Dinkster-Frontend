@@ -579,7 +579,7 @@ export function StorageFolders(props: {
     return <Show when={leavingHere() || savingHere()} fallback={<ProductListRow dataAttributes={{ 'data-model-location': location.id, 'data-mount-id': mount?.id }}
       title={placeTitle(place, color)}
       description={placeDescription(place)}
-      trailing={<Show when={progress()} fallback={<Show when={size()}>{(bytes) => formatByteSize(bytes())}</Show>}>
+      trailing={<Show when={progress()} fallback={<Show when={size() !== undefined}>{formatByteSize(size()!)}</Show>}>
         {(current) => readingLabel(current())}
       </Show>}
       {...disclosure()}
@@ -635,7 +635,7 @@ export function StorageFolders(props: {
     return <Show when={leaving()?.model === false && leaving()?.id === mount.id} fallback={<ProductListRow dataAttributes={{ 'data-mount-id': mount.id }}
       title={placeTitle(place, color)} {...(used ? { onActivate: () => props.onOpenAssets(mount.id) } : {})}
       description={placeDescription(place)}
-      trailing={<Show when={reading([mount])} fallback={<Show when={size()}>{(bytes) => formatByteSize(bytes())}</Show>}>
+      trailing={<Show when={reading([mount])} fallback={<Show when={size() !== undefined}>{formatByteSize(size()!)}</Show>}>
         {(progress) => readingLabel(progress())}
       </Show>}
       status={mount.state === 'failed' || mount.saveError || reading([mount]) ? <>{mountStatus(mount)}<Show when={reading([mount])}>{(progress) => scan(progress())}</Show></> : undefined}
