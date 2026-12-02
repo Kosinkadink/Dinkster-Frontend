@@ -18,7 +18,7 @@ import { ProductTabs, type ProductTab } from './ProductTabs.js'
 import type { ShellRegion } from './shell-layout.js'
 import type { PanelDragModel, PanelDragTabFit } from './panel-drag.js'
 import { useAppMessage } from './locale.js'
-import { createProductMenuPresence, ProductResizeHandle, ProductTooltip, type VisibleTooltip } from '@dinkster/ui'
+import { createProductMenuPresence, ProductResizeHandle, ProductTooltip, scrollTabRow, type VisibleTooltip } from '@dinkster/ui'
 
 export function ShellTooltip(props: { readonly tip: VisibleTooltip }) {
   const message = useAppMessage()
@@ -324,7 +324,8 @@ function DockZoneSection(props: {
   readonly onRequestClose: () => void
 }) {
   const message = useAppMessage()
-  const [hiddenTabIds, setHiddenTabIds] = createSignal<ReadonlySet<string>>(new Set())
+  // Tabs scrolled wholly or partly outside the strip's visible width.
+  const [clippedTabIds, setClippedTabIds] = createSignal<ReadonlySet<string>>(new Set())
   // Tab entries cache per descriptor so a registry tick re-maps the array
   // without recreating entries, keeping panel bodies mounted across updates.
   // Each entry lives in its own root parented to the section (not to the
@@ -360,7 +361,6 @@ function DockZoneSection(props: {
               <Show when={activePanelIndicator(panel)} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>
             </span>,
             panel: panel.component({ placement: zonePlacement(props.zone), requestClose: props.onRequestClose }),
-            get disabled() { return hiddenTabIds().has(panel.id) && panel.id !== props.activeId },
           },
         }), owner)
         entries.set(panel, entry)
@@ -370,14 +370,15 @@ function DockZoneSection(props: {
   }
   const active = (): PanelDescriptor | undefined => props.panels.find((panel) => panel.id === props.activeId)
 
-  // Tabs that cannot fit whole remain reachable through the menu.
-  const tabsClipped = (): boolean => hiddenTabIds().size > 0
-  // A clipped tab's indicator would otherwise vanish with the tab; surface
-  // the aggregate on the all-tabs trigger so attention stays discoverable.
+  // Every tab stays in the strip, which scrolls sideways when they do not all
+  // fit; the menu then lists every tab.
+  const tabsClipped = (): boolean => clippedTabIds().size > 0
+  // A clipped tab's indicator would otherwise be out of sight; surface the
+  // aggregate on the all-tabs trigger so attention stays discoverable.
   const clippedIndicator = (): PanelIndicator | undefined =>
     aggregatePanelIndicators(
       props.panels
-        .filter((panel) => hiddenTabIds().has(panel.id))
+        .filter((panel) => clippedTabIds().has(panel.id))
         .map((panel) => panel.indicator?.()),
     )
   const [overflowOpen, setOverflowOpen] = createSignal(false)
@@ -385,89 +386,38 @@ function DockZoneSection(props: {
   let overflowRoot: HTMLDivElement | undefined
   let overflowButton: HTMLButtonElement | undefined
   const [slotReserved, setSlotReserved] = createSignal(false)
-  const [slotFits, setSlotFits] = createSignal(true)
-  let savedHiddenIds: ReadonlySet<string> | undefined
-  const measureTabs = (reservedWidth?: number): PanelDragTabFit | undefined => {
-    // Reserve once on entry; observer callbacks must not refit a moving slot.
-    if (props.drag?.started && !props.drag.rolledBack && reservedWidth === undefined) return
-    if (props.titleOnly) {
-      if (hiddenTabIds().size > 0) setHiddenTabIds(new Set<string>())
-      return
-    }
-    const tablist = root.querySelector<HTMLElement>('[role="tablist"]')
-    if (tablist === null) {
-      if (hiddenTabIds().size > 0) setHiddenTabIds(new Set<string>())
-      return
-    }
-    const style = getComputedStyle(tablist)
-    const gap = Number.parseFloat(style.columnGap) || 0
-    const padding = Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight)
-    // Hidden tabs still participate in fit calculations, including live badges.
-    const widths = new Map(Array.from(tablist.querySelectorAll<HTMLElement>('[role="tab"]'), (tab) => {
-      const display = tab.style.display
-      tab.style.display = 'block'
-      const width = tab.getBoundingClientRect().width
-      tab.style.display = display
-      return [tab.dataset['tabId']!, width] as const
-    }))
-    if (reservedWidth !== undefined) widths.delete(props.drag!.panelId)
-    const actions = root.querySelector<HTMLElement>('.dock-zone-actions')
-    const actionGap = actions === null ? 0 : Number.parseFloat(getComputedStyle(actions).columnGap) || 0
-    const overflowWidth = overflowRoot !== undefined && root.contains(overflowRoot)
-      ? overflowRoot.getBoundingClientRect().width + actionGap
-      : 0
-    const available = tablist.clientWidth - padding
-    const count = widths.size + (reservedWidth === undefined ? 0 : 1)
-    const allWidth = [...widths.values()].reduce((sum, width) => sum + width, reservedWidth ?? 0)
-      + Math.max(0, count - 1) * gap
-    const visibleIds = new Set<string>()
-    if (allWidth <= available + overflowWidth) {
-      for (const id of widths.keys()) visibleIds.add(id)
-    } else {
-      if (reservedWidth !== undefined && overflowWidth === 0 && widths.size > 0) {
-        // Mount the existing overflow control before measuring its share.
-        setHiddenTabIds(new Set(widths.keys()))
-        return
-      }
-      // Reserve the active title first, then fit the remaining complete tabs.
-      let used = reservedWidth ?? 0
-      let visibleCount = reservedWidth === undefined ? 0 : 1
-      if (props.activeId !== undefined && widths.has(props.activeId)
-        && (reservedWidth === undefined || used + gap + widths.get(props.activeId)! <= available)) {
-        visibleIds.add(props.activeId)
-        used += (visibleCount > 0 ? gap : 0) + widths.get(props.activeId)!
-        visibleCount += 1
-      }
-      for (const [id, width] of widths) {
-        if (visibleIds.has(id)) continue
-        const nextWidth = used + (visibleCount > 0 ? gap : 0) + width
-        if (nextWidth > available) continue
-        visibleIds.add(id)
-        used = nextWidth
-        visibleCount += 1
+  const tablistOf = (): HTMLElement | null => root.querySelector<HTMLElement>('[role="tablist"]')
+  // Rendered tabs, skipping the dragged one, which takes no space.
+  const renderedTabs = (tablist: HTMLElement): HTMLElement[] =>
+    Array.from(tablist.querySelectorAll<HTMLElement>('[role="tab"]')).filter((tab) => tab.dataset['dragged'] !== 'true')
+  const measureTabs = (): void => {
+    // A drag keeps the strip's chrome still so its snapshot geometry holds.
+    if (props.drag?.started && !props.drag.rolledBack) return
+    const tablist = tablistOf()
+    const next = new Set<string>()
+    if (!props.titleOnly && tablist !== null) {
+      const bounds = tablist.getBoundingClientRect()
+      const left = bounds.left + tablist.clientLeft
+      const right = left + tablist.clientWidth
+      for (const tab of renderedTabs(tablist)) {
+        const rect = tab.getBoundingClientRect()
+        if (rect.left < left - 0.5 || rect.right > right + 0.5) next.add(tab.dataset['tabId']!)
       }
     }
-    if (reservedWidth !== undefined
-      && reservedWidth > (allWidth <= available + overflowWidth ? available + overflowWidth : available)) {
-      setHiddenTabIds(savedHiddenIds!)
-      return { zone: props.zone, section: props.section, slots: [], acceptsSlot: false }
-    }
-    const next = new Set(props.panels.filter((panel) => !visibleIds.has(panel.id)).map((panel) => panel.id))
-    const previous = hiddenTabIds()
-    if (previous.size !== next.size || [...previous].some((id) => !next.has(id))) {
-      setHiddenTabIds(next)
-      if (reservedWidth === undefined) queueMicrotask(() => measureTabs())
-    }
-    if (reservedWidth === undefined) return
-    const rect = tablist.getBoundingClientRect()
-    let left = rect.left + Number.parseFloat(style.paddingLeft)
-    const slots = [...widths].flatMap(([id, width]) => {
-      if (!visibleIds.has(id)) return []
-      const slot = { id, rect: { left, right: left + width, top: rect.top, bottom: rect.bottom } }
-      left += width + gap
-      return [slot]
+    const previous = clippedTabIds()
+    if (previous.size !== next.size || [...previous].some((id) => !next.has(id))) setClippedTabIds(next)
+  }
+  // Slots for hit-testing a panel drag, measured before the drop slot parts
+  // the strip so insertion follows the tabs the pointer is over.
+  const dragTabFit = (): PanelDragTabFit | undefined => {
+    const tablist = tablistOf()
+    if (tablist === null) return undefined
+    const bounds = tablist.getBoundingClientRect()
+    const slots = renderedTabs(tablist).map((tab) => {
+      const rect = tab.getBoundingClientRect()
+      return { id: tab.dataset['tabId']!, rect: { left: rect.left, right: rect.right, top: bounds.top, bottom: bounds.bottom } }
     })
-    return { zone: props.zone, section: props.section, slots, acceptsSlot: true }
+    return { zone: props.zone, section: props.section, slots }
   }
   const insideStrip = createMemo(() => {
     const drag = props.drag
@@ -478,34 +428,47 @@ function DockZoneSection(props: {
       && strip !== undefined && drag.point.x >= strip.left && drag.point.x <= strip.right
       && drag.point.y >= strip.top && drag.point.y <= strip.bottom
   })
+  // The slots measured on entering the strip; a wheel scroll during the drag
+  // shifts them with the tabs, while revealing the drop slot does not, so the
+  // slot cannot chase the pointer along the row.
+  let reservedFit: PanelDragTabFit | undefined
+  const shiftReservedFit = (delta: number): void => {
+    if (reservedFit === undefined || delta === 0) return
+    reservedFit = {
+      ...reservedFit,
+      slots: reservedFit.slots.map((slot) => ({ ...slot, rect: { ...slot.rect, left: slot.rect.left - delta, right: slot.rect.right - delta } })),
+    }
+    props.onDragTabFit?.(reservedFit)
+  }
   createRenderEffect(on(insideStrip, (inside) => {
     if (inside) {
-      savedHiddenIds = hiddenTabIds()
-      const width = Number.parseFloat(getComputedStyle(root).getPropertyValue('--tab-drag-width'))
-      setSlotFits(false)
+      reservedFit = dragTabFit()
       setSlotReserved(true)
-      const applyFit = (fit: PanelDragTabFit | undefined): void => {
-        if (fit === undefined || !slotReserved()) return
-        setSlotFits(fit.acceptsSlot)
-        props.onDragTabFit?.(fit)
-      }
-      const fit = measureTabs(width)
-      if (fit === undefined) queueMicrotask(() => {
-        if (slotReserved()) applyFit(measureTabs(width))
-      })
-      else applyFit(fit)
-    } else if (savedHiddenIds !== undefined) {
+      if (reservedFit !== undefined) props.onDragTabFit?.(reservedFit)
+    } else if (slotReserved()) {
+      reservedFit = undefined
       setSlotReserved(false)
-      setHiddenTabIds(savedHiddenIds)
-      savedHiddenIds = undefined
       if (props.drag?.tabFit?.zone === props.zone && props.drag.tabFit.section === props.section) {
         props.onDragTabFit?.(undefined)
       }
     }
   }))
   onMount(() => {
-    const tablist = root.querySelector('[role="tablist"]')
-    if (tablist === null || typeof ResizeObserver === 'undefined') return
+    const tablist = tablistOf()
+    if (tablist === null) return
+    const wheel = (event: WheelEvent): void => {
+      const before = tablist.scrollLeft
+      scrollTabRow(event as WheelEvent & { readonly currentTarget: HTMLElement })
+      shiftReservedFit(tablist.scrollLeft - before)
+    }
+    const scroll = (): void => measureTabs()
+    tablist.addEventListener('wheel', wheel, { passive: false })
+    tablist.addEventListener('scroll', scroll, { passive: true })
+    onCleanup(() => {
+      tablist.removeEventListener('wheel', wheel)
+      tablist.removeEventListener('scroll', scroll)
+    })
+    if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(() => measureTabs())
     observer.observe(tablist)
     const contentObserver = new MutationObserver(() => measureTabs())
@@ -515,8 +478,8 @@ function DockZoneSection(props: {
       contentObserver.disconnect()
     })
   })
-  // Panel and active-tab changes can alter complete-tab fit without resizing
-  // the strip itself, which the observer cannot see.
+  // Panel and active-tab changes can move tabs in or out of view without
+  // resizing the strip itself, which the observer cannot see.
   createEffect(on([() => props.panels, () => props.activeId, () => props.titleOnly, () => props.drag?.started], () => queueMicrotask(measureTabs)))
   // When resizing clears clipping, the hidden menu must not stay logically
   // open, or the next clip would show it without user activation.
@@ -551,15 +514,17 @@ function DockZoneSection(props: {
     >
       <ProductTabs
         class={`dock-zone-tabs${props.titleOnly ? ' dock-zone-title-only' : ''}`}
-        hiddenIds={hiddenTabIds()}
         draggedId={props.drag?.started && !props.drag.rolledBack ? props.drag.panelId : undefined}
         dropSlot={(() => {
           const drag = props.drag
           const target = drag?.preview?.target
-          if (!slotReserved() || !slotFits() || !drag?.started || drag.rolledBack || props.titleOnly || drag.preview?.allowed !== true
+          if (!slotReserved() || !drag?.started || drag.rolledBack || props.titleOnly || drag.preview?.allowed !== true
             || target?.kind !== 'tab' || target.zone !== props.zone || target.section !== props.section) return undefined
-          const remaining = props.panels.filter((panel) => panel.id !== drag.panelId)
-          return { beforeId: remaining[target.index]?.id }
+          // The index counts the section's whole order, which can hold panels
+          // without a rendered tab; the slot opens before the next rendered one.
+          const order = (drag.snapshot.zones[props.zone].sectionOrders[props.section] ?? []).filter((id) => id !== drag.panelId)
+          const rendered = new Set(props.panels.map((panel) => panel.id))
+          return { beforeId: order.slice(target.index).find((id) => rendered.has(id)) }
         })()}
         ariaLabel={props.label}
         selectedId={props.activeId}

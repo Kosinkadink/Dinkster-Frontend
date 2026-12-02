@@ -1832,8 +1832,8 @@ describe('DockZoneHost', () => {
   })
 
   // Clipping is measured from the tablist's real layout, which the DOM test
-  // environment does not compute; stub the strip's metrics and drive the
-  // panels-change re-measure path the component uses for content changes.
+  // environment does not compute; stub the strip's and tabs' boxes and drive
+  // the panels-change re-measure path the component uses for content changes.
   function renderClippableZone(
     overrides: Partial<Parameters<typeof DockZoneHost>[0]> = {},
     initialPanels: PanelDescriptor[] = [zonePanel('one'), zonePanel('two')],
@@ -1857,11 +1857,15 @@ describe('DockZoneHost', () => {
     const tablist = root.querySelector('[role="tablist"]')!
     ;(tablist as HTMLElement).style.padding = '4px'
     const tabs = root.querySelectorAll<HTMLElement>('[role="tab"]')
+    let left = 4
     tabs.forEach((tab, index) => {
-      vi.spyOn(tab, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 72 + index * 12, 32))
+      const width = 72 + index * 12
+      vi.spyOn(tab, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, 0, width, 32))
+      left += width + 4
     })
     let clientWidth = 100
     Object.defineProperty(tablist, 'clientWidth', { configurable: true, get: () => clientWidth })
+    vi.spyOn(tablist, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, clientWidth, 32))
     const remeasure = async (clipped: boolean): Promise<void> => {
       clientWidth = clipped ? 100 : 500
       setPanels((current) => [...current])
@@ -1891,11 +1895,11 @@ describe('DockZoneHost', () => {
     dispose()
   })
 
-  it('fully hides overflow tabs and makes a hidden menu selection the whole active tab', async () => {
+  it('keeps clipped tabs in the strip and activates a menu selection', async () => {
     const { root, activeId, remeasure, overflowButton, overflowMenu, dispose } = renderClippableZone()
     await remeasure(true)
     const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-    expect(tabs.map((tab) => tab.disabled)).toEqual([false, true])
+    expect(tabs.map((tab) => tab.disabled || tab.hidden)).toEqual([false, false])
 
     click(overflowButton()!)
     const items = [...overflowMenu()!.querySelectorAll('[role="menuitemradio"]')]
@@ -1904,7 +1908,7 @@ describe('DockZoneHost', () => {
     await new Promise<void>((done) => queueMicrotask(() => queueMicrotask(done)))
 
     expect(activeId()).toBe('two')
-    expect(tabs.map((tab) => tab.disabled)).toEqual([true, false])
+    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true'])
     expect(root.querySelector('[data-testid="zone-body-two"]')!.closest('[role="tabpanel"]')!.hasAttribute('hidden')).toBe(false)
     dispose()
   })

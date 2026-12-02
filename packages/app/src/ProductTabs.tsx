@@ -16,7 +16,6 @@ interface ProductTabsBaseProps {
   /** Actions rendered in the tab row, after the tablist (e.g. host chrome). */
   readonly trailing?: JSX.Element
   readonly draggedId?: string | undefined
-  readonly hiddenIds?: ReadonlySet<string> | undefined
   readonly dropSlot?: { readonly beforeId: string | undefined } | undefined
 }
 
@@ -179,6 +178,11 @@ export function ProductTabs(props: ProductTabsProps) {
     })
   })
 
+  // A strip that scrolls keeps the drop slot in sight where it opens.
+  const revealSlot = (slot: HTMLElement): void => {
+    queueMicrotask(() => slot.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }))
+  }
+
   const tablistRow = (
     <div
       ref={tablist}
@@ -191,7 +195,7 @@ export function ProductTabs(props: ProductTabsProps) {
         <For each={tabIds()}>
           {(id) => (<>
             <Show when={props.dropSlot !== undefined && props.dropSlot.beforeId === id}>
-              <div class="panel-tab-drop-slot" aria-hidden="true" />
+              <div ref={revealSlot} class="panel-tab-drop-slot" aria-hidden="true" />
             </Show>
             <button
               id={tabId(id)}
@@ -199,7 +203,6 @@ export function ProductTabs(props: ProductTabsProps) {
               class="product-tab"
               data-tab-id={id}
               data-dragged={props.draggedId === id ? 'true' : undefined}
-              hidden={props.hiddenIds?.has(id)}
               role="tab"
               aria-selected={resolvedSelected() === id}
               aria-controls={panelId(id)}
@@ -234,7 +237,7 @@ export function ProductTabs(props: ProductTabsProps) {
           </>)}
         </For>
         <Show when={props.dropSlot !== undefined && props.dropSlot.beforeId === undefined}>
-          <div class="panel-tab-drop-slot" aria-hidden="true" />
+          <div ref={revealSlot} class="panel-tab-drop-slot" aria-hidden="true" />
         </Show>
         <span ref={marker} class="product-tab-mark" aria-hidden="true" hidden />
       </div>
