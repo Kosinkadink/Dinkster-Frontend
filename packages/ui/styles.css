@@ -2774,8 +2774,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-model-download-source-check > .dinkster-field { flex: 1; min-width: 0; }
 .dinkster-model-provider > .dinkster-actions { justify-content: flex-start; }
 .dinkster-model-provider > .dinkster-heading { font-size: var(--dinkster-type-body-size); line-height: var(--dinkster-type-body-line); }
-.dinkster-model-provider > .dinkster-page-load:has(> .dinkster-page-load-loading) { min-height: calc(1lh + var(--dinkster-control-compact-height)); }
-.dinkster-dialog .dinkster-model-provider > .dinkster-page-load:has(> .dinkster-page-load-loading) { min-height: calc(1lh + var(--dinkster-menu-row-height)); }
+.dinkster-model-provider > .dinkster-page-load { min-height: calc(1lh + var(--dinkster-control-compact-height)); }
+.dinkster-dialog .dinkster-model-provider > .dinkster-page-load { min-height: calc(1lh + var(--dinkster-menu-row-height)); }
 .dinkster-model-provider > .dinkster-page-load > .dinkster-page-load-loading { height: 1lh; }
 .dinkster-model-download-gallery { display: grid; gap: var(--dinkster-space-16); padding: var(--dinkster-space-24); }
 .dinkster-node-search-example { width: min(900px, 100%); }

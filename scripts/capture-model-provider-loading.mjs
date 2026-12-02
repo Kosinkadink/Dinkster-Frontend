@@ -109,7 +109,7 @@ try {
       const wrapped = !failed && (outcome === 'connected' || outcome === 'expired') && width === 700
       if (wrapped) {
         expect(await provider.getByRole('button', { name: 'Forget sign-in', exact: true }).evaluate(element => element.offsetTop > element.parentElement.firstElementChild.offsetTop)).toBe(true)
-      } else if (!failed) {
+      } else {
         expect([...new Set(positions.map(position => position.row))]).toEqual([positions[0]?.row])
         expect([...new Set(positions.map(position => position.dialog))]).toEqual([positions[0]?.dialog])
       }
