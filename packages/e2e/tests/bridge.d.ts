@@ -7,6 +7,7 @@ interface DinksterBridgeSceneNode {
   id: string
   x: number
   y: number
+  node: { mode?: 'active' | 'muted' | 'bypassed' }
   source?: { graphId: string; nodeId: string; instancePath: readonly string[] }
   color?: string
   virtual?: { text: string; format: 'plain' | 'markdown' }

@@ -1,6 +1,65 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('keyboard mode changes inside a frame edit its shared definition and undo together', async ({ page }, testInfo) => {
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-keyboard-mode', root: 'root',
+    graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        first: { id: 'first', type: '#body', values: {} },
+        second: { id: 'second', type: '#body', values: {} },
+        a: { id: 'a', type: '#atom', values: {} },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        a: { id: 'a', type: '#atom', values: {}, mode: 'bypassed' },
+        b: { id: 'b', type: '#atom', values: {} },
+      } },
+      atom: { id: 'atom', name: 'Amount', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {}, boundary: { body: [] } },
+    },
+    view: { graphs: {
+      root: { nodes: { first: { position: { x: 60, y: 100 }, frame: { open: true } },
+        second: { position: { x: 800, y: 100 }, frame: { open: true } }, a: { position: { x: 60, y: 600 } } } },
+      body: { nodes: { a: { position: { x: 30, y: 60 } }, b: { position: { x: 280, y: 120 } } } },
+    } },
+  }, 'Frame keyboard modes'))).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'a').length)).toBe(2)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.65 }))
+  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  const points = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return renderer.getScene().nodes.filter((node) => node.source?.instancePath[0] === 'first').map((node) => ({
+      x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+      y: rect.top + (node.y + node.layout.headerHeight / 2) * viewport.scale + viewport.y,
+    }))
+  })
+  expect(points).toHaveLength(2)
+  await page.mouse.click(points[0]!.x, points[0]!.y)
+  await page.keyboard.down('Shift')
+  await page.mouse.click(points[1]!.x, points[1]!.y)
+  await page.keyboard.up('Shift')
+  for (const [shortcut, mode] of [['Control+b', 'bypassed'], ['Control+m', 'muted']] as const) {
+    await page.keyboard.press(shortcut)
+    await expect.poll(() => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body!.nodes)
+      .map((node) => node.mode))).toEqual([mode, mode])
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root)).toEqual(before.graphs.root)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+      .filter((node) => node.source !== undefined).map((node) => node.node.mode))).toEqual([mode, mode, mode, mode])
+    await page.screenshot({ path: testInfo.outputPath(`frame-keyboard-${mode}.png`) })
+    await page.keyboard.press(shortcut)
+    await expect.poll(() => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body!.nodes)
+      .map((node) => node.mode))).toEqual(['active', 'active'])
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before.graphs)
+  }
+  await page.screenshot({ path: testInfo.outputPath('frame-keyboard-mode-restored.png') })
+})
+
 async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {
   if (mockLegacyDiscovery) {
     await page.route('/system_stats', (route) =>

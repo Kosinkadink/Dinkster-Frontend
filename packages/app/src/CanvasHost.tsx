@@ -7901,13 +7901,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       selectAll: () => controller.selectAll(),
       setSelectedMode: (mode) => {
         const tab = activeTab()
-        const nodeIds = [...controller.getSelection()]
+        const { graphId, nodeIds } = lifecycleSelection()
         if (!tab || nodeIds.length === 0) return
-        const def = tab.store.doc.graphs[currentGraphId(tab)]
+        const def = tab.store.doc.graphs[graphId]
         const nextMode = mode === 'active'
           ? 'active'
           : toggledSelectionMode(nodeIds.map((id) => def?.nodes[id]?.mode ?? 'active'), mode)
-        props.app.dispatchTo(tab, { command: 'node.setMode', params: { graphId: currentGraphId(tab), nodeIds, mode: nextMode } })
+        props.app.dispatchTo(tab, { command: 'node.setMode', params: { graphId, nodeIds, mode: nextMode } })
       },
       toggleSelectedCollapsed: () => {
         const tab = activeTab()
