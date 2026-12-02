@@ -54,7 +54,7 @@
 
 import { diag, type Diagnostic } from '../diagnostics.js'
 import type { GraphDef, LinkData, NodeData } from '../format/document.js'
-import { asPortId, isPortEndpoint, type LinkId, type NodeId, type PortRef } from '../ids.js'
+import { asPortId, isPortEndpoint, portRefKey, type LinkId, type NodeId, type PortRef } from '../ids.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
@@ -67,7 +67,8 @@ import {
   type Connectivity,
   type ElaborateOptions,
 } from './elaborate.js'
-import { canonicalTypeIdOf, cardinalityOf, effectiveAbsentPolicy, inputsOf, outputsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type NodeSchema, type NodeSelectorSpec, type TypeExpr } from './model.js'
+import { canonicalTypeIdOf, cardinalityOf, effectiveAbsentPolicy, inputsOf, outputsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type InputSpec, type NodeSchema, type NodeSelectorSpec, type TypeExpr } from './model.js'
+import { fileTapOutput } from './type-relations.js'
 
 export { typeProblemWords } from './type-presentation.js'
 
@@ -339,6 +340,7 @@ export function solveGraphTypes(
   const failInputs = new Map<NodeId, Set<string>>()
   const wholeListInputs = new Map<NodeId, Set<string>>()
   const inputLabels = new Map<NodeId, Map<string, string>>()
+  const fileRows = new Map<NodeId, Map<string, InputSpec>>()
   const outputLabels = new Map<NodeId, Map<string, string>>()
   const dormantInputs = new Map<NodeId, (port: string) => boolean>()
   const schemas = new Map<NodeId, NodeSchema>()
@@ -372,6 +374,11 @@ export function solveGraphTypes(
       options.onWork?.('port')
       const key = item.address.port
       inputs.set(key, item.spec.type)
+      if (item.spec.fileReader !== undefined) {
+        let rows = fileRows.get(node.id)
+        if (!rows) fileRows.set(node.id, (rows = new Map()))
+        rows.set(key, item.spec)
+      }
       labels.set(key, item.spec.displayName ?? item.spec.id)
       if (item.spec.acceptsList) {
         let set = wholeListInputs.get(node.id)
@@ -568,7 +575,9 @@ export function solveGraphTypes(
     source: EdgeSource,
     fromSide: 'input' | 'output' = 'output',
   ): void => {
-    const fromType = typeAt(from, fromSide)
+    const fileRow = fromSide === 'input' ? fileRows.get(from.node)?.get(from.port) : undefined
+    const fromType = fileRow === undefined ? typeAt(from, fromSide)
+      : fileTapOutput(fileRow, typeAt(to, 'input'), resolve)?.type ?? typeAt(from, fromSide)
     const toType = admittedTypeAt(fromType, to, typeAt(to, 'input'))
     if (fromType !== undefined && toType !== undefined && (hasTuple(fromType) || hasVariable(fromType)))
       dependentEdges.push({ fromType, toType, from, to, source })
@@ -878,7 +887,14 @@ export function solveGraphTypes(
     )
   }
 
-  const rerouteIndex = buildRerouteIndex(def)
+  const rawIndex = buildRerouteIndex(def)
+  const rerouteIndex = { ...rawIndex, inputDriverOf: new Map(rawIndex.inputDriverOf), netSourceOf: new Map(rawIndex.netSourceOf) }
+  // A media file tap selects a reader output even when the row has a driver.
+  for (const [node, rows] of fileRows) for (const port of rows.keys()) {
+    const key = portRefKey({ node, port: asPortId(port) })
+    rerouteIndex.inputDriverOf.delete(key)
+    rerouteIndex.netSourceOf.delete(key)
+  }
   for (const link of Object.values(def.links) as LinkData[]) {
     if (!isPortEndpoint(link.to)) continue // structural feed into a reroute
     // Undriven and cyclic chains constrain nothing.

@@ -59,6 +59,49 @@ async function fixture(clean = false) {
   return { app, backend, root, queue }
 }
 
+it('keeps Problems current when held lookup answers change without a workflow edit', async () => {
+  const { app, backend, root } = await fixture(true)
+  try {
+    let cap = 9
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ answer: cap }), {
+      headers: { 'content-type': 'application/json' },
+    }))
+    backend.registry.set(buildDinksterRegistry(backend.id, {
+      schemaVersion: 1, epoch: 2, dinkster: { version: 'lookup-problems', schemaWire: 2 }, nodes: {
+        Width: {
+          displayName: 'Width', body: [
+            { kind: 'input', id: 'width', type: { kind: 'concrete', types: ['INT'] }, default: 17 },
+            { kind: 'input', id: 'cap', type: { kind: 'concrete', types: ['INT'] }, default: 9,
+              automatic: { lookup: 'test.cap', args: [] } },
+          ],
+          validate: [{ check: { formula: 'width <= cap' }, message: 'Width exceeds cap.', fixLabel: 'Use the cap',
+            fix: [{ step: 'set', field: 'width', value: { formula: 'cap' } }] }],
+        },
+      },
+    }))
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'lookup-problems', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Root', nodes: { width: { id: 'width', type: 'Width', values: { width: 17 } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } }, view: { graphs: {} } }, 'Lookup problems')
+    setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
+    const tab = app.activeTab()!
+    const original = tab.store.doc
+    const panel = () => root.querySelector('[data-testid="problems-panel"]')!
+    const call = { nodeType: 'Width', node: 'width', function: 'test.cap', args: [] }
+    await backend.lookups.request(call)
+    await vi.waitFor(() => expect(panel().textContent).toContain('Width exceeds cap.'))
+    cap = 20
+    await backend.lookups.request(call, { refresh: true })
+    await vi.waitFor(() => expect(panel().textContent).not.toContain('Width exceeds cap.'))
+    cap = 4
+    await backend.lookups.request(call, { refresh: true })
+    await vi.waitFor(() => expect(panel().textContent).toContain('Width exceeds cap.'))
+    expect(tab.store.doc).toBe(original)
+  } finally {
+    app.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('keeps Run available as supervisor status arrives and the engine stops and recovers', async () => {
   const { app, backend, root } = await fixture(true)
   try {
