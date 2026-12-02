@@ -611,6 +611,90 @@ const nodeRemove: CommandDefinition = {
             typeof mapping.target === 'string' && (mapping.direction === 'input' || mapping.direction === 'output')))
         return [err('params.invalid', 'node.remove: replacement must identify an existing surviving node and input/output mappings')]
       const mappings = replacement.mappings as readonly (JsonObject & { node: string; port: string; target: string; direction: string })[]
+      if (replacement.remoteMappings !== undefined) {
+        if (!Array.isArray(replacement.remoteMappings) || !replacement.remoteMappings.every((mapping) =>
+          isObj(mapping) && typeof mapping.graphId === 'string' && typeof mapping.node === 'string' &&
+          doc.graphs[mapping.graphId]?.nodes[mapping.node] !== undefined &&
+          !(mapping.graphId === graphId && ids.includes(mapping.node)) && typeof mapping.port === 'string' &&
+          typeof mapping.target === 'string' && (mapping.direction === 'input' || mapping.direction === 'output')))
+          return [err('params.invalid', 'node.remove: remote mappings must name surviving graph ports')]
+        const remote = replacement.remoteMappings as readonly {
+          graphId: string; node: string; port: string; target: string; direction: string
+        }[]
+        // Apply every endpoint against the same graph so input swaps cannot displace a driver.
+        for (const id of new Set(remote.map((mapping) => mapping.graphId))) {
+          const source = doc.graphs[id]!
+          const endpoint = (end: LinkEndpoint, direction: string): LinkEndpoint => {
+            if (!isPortEndpoint(end)) return end
+            const mapping = remote.find((item) => item.graphId === id && item.node === end.node &&
+              item.port === end.port && item.direction === direction)
+            return mapping === undefined ? end : { ...end, port: asPortId(mapping.target) }
+          }
+          for (const [linkId, link] of Object.entries(source.links)) {
+            const from = endpoint(link.from, 'output')
+            const to = endpoint(link.to, 'input')
+            if (from !== link.from) tx.set(['graphs', id, 'links', linkId, 'from'], from as unknown as Json)
+            if (to !== link.to) tx.set(['graphs', id, 'links', linkId, 'to'], to as unknown as Json)
+          }
+          for (const [netId, net] of Object.entries(source.nets)) {
+            const from = endpoint(net.source, 'output')
+            const sinks = net.sinks.map((sink) => endpoint(sink, 'input'))
+            if (from !== net.source) tx.set(['graphs', id, 'nets', netId, 'source'], from as unknown as Json)
+            if (sinks.some((sink, index) => sink !== net.sinks[index]))
+              tx.set(['graphs', id, 'nets', netId, 'sinks'], sinks as unknown as Json)
+          }
+        }
+      }
+      if (replacement.occurrenceMappings !== undefined) {
+        if (
+          !Array.isArray(replacement.occurrenceMappings) ||
+          !replacement.occurrenceMappings.every(
+            (mapping) =>
+              isObj(mapping) &&
+              typeof mapping.owner === 'string' &&
+              typeof mapping.node === 'string' &&
+              def.nodes[mapping.node] !== undefined &&
+              !ids.includes(mapping.node) &&
+              typeof mapping.port === 'string' &&
+              (mapping.direction === 'input' || mapping.direction === 'output') &&
+              (typeof mapping.target === 'string' || mapping.target === null) &&
+              doc.occurrenceTopologies?.[mapping.owner]?.bodyGraph === graphId,
+          )
+        )
+          return [err('params.invalid', 'node.remove: remote occurrence mappings must name surviving body ports')]
+        const remote = replacement.occurrenceMappings as readonly {
+          owner: string
+          node: string
+          port: string
+          target: string | null
+          direction: string
+        }[]
+        for (const key of new Set(remote.map((mapping) => mapping.owner))) {
+          const topology = doc.occurrenceTopologies![key]!
+          for (const [linkId, link] of Object.entries(topology.links)) {
+            const endpointMappings = (['from', 'to'] as const).flatMap((side) => {
+              const end = link[side]
+              if (end.kind !== 'body' || !isPortEndpoint(end.endpoint)) return []
+              const port = end.endpoint
+              const mapping = remote.find(
+                (item) =>
+                  item.owner === key &&
+                  item.node === port.node &&
+                  item.port === port.port &&
+                  item.direction === (side === 'to' ? 'input' : 'output'),
+              )
+              return mapping === undefined ? [] : [{ side, mapping }]
+            })
+            if (endpointMappings.some(({ mapping }) => mapping.target === null)) tx.remove(['occurrenceTopologies', key, 'links', linkId])
+            else
+              for (const { side, mapping } of endpointMappings)
+                tx.set(['occurrenceTopologies', key, 'links', linkId, side], {
+                  kind: 'body',
+                  endpoint: { node: mapping.node, port: mapping.target },
+                })
+          }
+        }
+      }
       for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
         for (const [index, suppression] of (topology.suppressedDeliveries ?? []).entries()) {
           const delivery = suppression.kind === 'netSink' && topology.bodyGraph === graphId ? suppression :
@@ -625,7 +709,7 @@ const nodeRemove: CommandDefinition = {
           tx.set(path, { node: replacement.nodeId, port: mapping.target })
         }
         if (topology.bodyGraph !== graphId) continue
-        for (const [linkId, link] of Object.entries(topology.links)) {
+        for (const [linkId, link] of Object.entries(tx.current.occurrenceTopologies![key]!.links)) {
           if (link.from.kind !== 'body' || link.to.kind !== 'body') continue
           const selected = (end: typeof link.from): boolean => end.kind === 'body' && 'node' in end.endpoint && ids.includes(end.endpoint.node)
           if (!selected(link.from) && !selected(link.to)) continue
