@@ -507,7 +507,8 @@ test('the keyboard walks place and name, and Escape closes the list before reset
   await expect(prefix(page)).toBeFocused()
   await page.keyboard.press('Alt+ArrowUp')
   await expect(mount(page)).toBeFocused()
-  // The list opens from the dropdown on the picked mount; Down and Enter pick, the box stays open.
+  // The list opens from the dropdown on the picked mount once the places are read; Down and Enter pick, the box stays open.
+  await expect(mount(page)).toHaveAttribute('data-state', 'ready')
   await page.keyboard.press('Space')
   await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toBeVisible()
   await expect(mount(page)).toHaveAttribute('aria-expanded', 'true')
