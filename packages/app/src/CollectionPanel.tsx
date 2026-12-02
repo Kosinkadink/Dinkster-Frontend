@@ -22,7 +22,7 @@
  * - entry.ref stays OPAQUE: only the host's pick handler consumes it.
  */
 
-import { batch, createEffect, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
 import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
@@ -77,6 +77,7 @@ export function CollectionPanel(props: {
     readonly firstLoadFailed: () => boolean
   }) => JSX.Element
   readonly recursive?: boolean
+  readonly virtualize?: boolean
   readonly sort?: CollectionPageRequest['sort']
   /** Optional entry activation (open frozen view, insert blueprint, ...). */
   readonly onActivate?: (sourceId: string, entry: CollectionEntry) => void
@@ -117,7 +118,7 @@ export function CollectionPanel(props: {
   /** A list heading and its controls appear only after entries arrive or a search is active. */
   readonly populatedTitle?: string
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
-  readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element,
+  readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean,
     scope: { readonly sourceId: () => string; readonly folder: () => string }) => JSX.Element
   /**
    * localStorage key persisting the grid/list mode. Scope is the host's
@@ -276,6 +277,58 @@ export function CollectionPanel(props: {
   const [packsExpanded, setPacksExpanded] = createSolidSignal<boolean>()
   const firstPartyPacks = () => props.groupPacks ? visibleItems().filter((entry) => isDinksterPack(entry.id)) : []
   const otherItems = () => props.groupPacks ? visibleItems().filter((entry) => !isDinksterPack(entry.id)) : visibleItems()
+  const entryKeys = createMemo(() => otherItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id])))
+  let itemsEl: HTMLDivElement | undefined
+  const [viewportTop, setViewportTop] = createSolidSignal(0)
+  const [viewportHeight, setViewportHeight] = createSolidSignal(800)
+  const [viewportWidth, setViewportWidth] = createSolidSignal(0)
+  const [columns, setColumns] = createSolidSignal(1)
+  const [pageHeights, setPageHeights] = createSolidSignal<ReadonlyMap<number, number>>(new Map())
+  const [rowHeight, setRowHeight] = createSolidSignal(40)
+  const [focusedPage, setFocusedPage] = createSolidSignal<number>()
+  const entryPageSize = () => props.pagination === 'scroll'
+    ? Math.ceil((props.pageSize ?? PAGE_SIZE) / columns()) * columns()
+    : Math.max(entryKeys().length, 1)
+  const entryPages = createMemo(() => Array.from({ length: Math.ceil(entryKeys().length / entryPageSize()) }, (_, index) => index))
+  const selectedPage = createMemo(() => {
+    const index = otherItems().findIndex((entry) => entry.id === selectedId())
+    return index < 0 ? -1 : Math.floor(index / entryPageSize())
+  })
+  const estimatedHeight = (page: number) => Math.ceil(Math.min(entryPageSize(), entryKeys().length - page * entryPageSize()) / columns()) * rowHeight()
+    - (mode() === 'grid' ? 8 : page === entryPages().length - 1 ? 1 : 0)
+  const pageOffsets = createMemo(() => {
+    let offset = 0
+    return entryPages().map((page) => {
+      const top = offset
+      offset += (pageHeights().get(page) ?? estimatedHeight(page)) + (mode() === 'grid' ? 8 : 0)
+      return { top, bottom: offset }
+    })
+  })
+  const pageMounted = (page: number) => !props.virtualize || page === 0 || page === selectedPage() || page === focusedPage()
+    || (pageOffsets()[page]!.bottom >= viewportTop() - 800 && pageOffsets()[page]!.top <= viewportTop() + viewportHeight() + 800)
+  const updateViewport = () => {
+    if (!props.virtualize || !itemsEl) return
+    batch(() => {
+      setColumns(mode() === 'grid' ? getComputedStyle(itemsEl!).gridTemplateColumns.split(' ').length : 1)
+      setViewportTop(itemsEl!.scrollTop)
+      setViewportHeight(itemsEl!.clientHeight || 800)
+      setViewportWidth(itemsEl!.clientWidth)
+    })
+  }
+  const observeViewport = (element: HTMLDivElement) => {
+    itemsEl = element
+    if (!props.virtualize) return
+    const observer = new ResizeObserver(updateViewport)
+    observer.observe(element)
+    queueMicrotask(updateViewport)
+    onCleanup(() => observer.disconnect())
+  }
+  createEffect(() => {
+    if (!props.virtualize) return
+    sourceId(); folder(); query(); mode(); viewportWidth(); columns()
+    setPageHeights(new Map())
+    queueMicrotask(updateViewport)
+  })
   const packsOpen = () => query().trim() !== '' || (packsExpanded() ?? otherItems().length === 0)
 
   // A non-pickable parent with visible pickable/informational children is a
@@ -286,12 +339,14 @@ export function CollectionPanel(props: {
     return children.length > 0 ? children : undefined
   }
 
-  const navigableItems = (): readonly CollectionEntry[] => [...(packsOpen() ? firstPartyPacks() : []), ...otherItems()].flatMap((entry) => [
+  const entriesByKey = createMemo(() => new Map(visibleItems().map((entry) => [JSON.stringify([sourceId(), entry.owner, entry.id]), entry])))
+  const navigableItems = createMemo((): readonly CollectionEntry[] => [...(packsOpen() ? firstPartyPacks() : []), ...otherItems()].flatMap((entry) => [
     ...(pickGroupChildren(entry) ?? [entry]),
     ...(pickGroupChildren(entry) === undefined && expandedIds().has(entry.id) ? visibleChildren(entry) : []),
-  ])
+  ]))
+  const entryIndices = createMemo(() => new Map(navigableItems().map((entry, index) => [entry.id, index])))
 
-  const mixedKinds = (): boolean => new Set(navigableItems().map((entry) => entry.kind).filter((kind) => kind !== undefined)).size > 1
+  const mixedKinds = createMemo(() => new Set(navigableItems().map((entry) => entry.kind).filter((kind) => kind !== undefined)).size > 1)
 
   const selectedEntry = (): CollectionEntry | undefined => navigableItems().find((e) => e.id === selectedId())
   const selectedElementId = (): string | undefined => {
@@ -491,6 +546,17 @@ export function CollectionPanel(props: {
 
   const focusEntry = (id: string | undefined, focus = true, reveal = true): void => {
     if (id === undefined) return
+    if (props.virtualize && reveal) {
+      const index = otherItems().findIndex((entry) => entry.id === id || entry.children?.some((child) => child.id === id))
+      if (index >= 0) {
+        const page = Math.floor(index / entryPageSize())
+        if (!pageMounted(page)) {
+          setFocusedPage(page)
+          if (itemsEl) itemsEl.scrollTop = pageOffsets()[page]!.top
+          updateViewport()
+        }
+      }
+    }
     const entry = [...rootEl?.querySelectorAll<HTMLElement>('[data-entry]') ?? []]
       .find((element) => element.dataset.entry === id)
     if (entry == null) return
@@ -632,7 +698,7 @@ export function CollectionPanel(props: {
 
   const Entry = (p: { entry: CollectionEntry; child?: boolean }) => (
     <div
-      id={`${resultsId}-entry-${navigableItems().findIndex((entry) => entry.id === p.entry.id)}`}
+      id={`${resultsId}-entry-${entryIndices().get(p.entry.id) ?? -1}`}
       classList={{
         'collection-entry': true,
         'dinkster-list-row': mode() === 'list',
@@ -680,7 +746,7 @@ export function CollectionPanel(props: {
         </Show>
       </div>
       </>}>
-        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />, { sourceId, folder })}
+        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), { sourceId, folder })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
         <ProductButton size="compact"
@@ -977,11 +1043,12 @@ export function CollectionPanel(props: {
         >
           <div
             id={resultsId}
+            ref={observeViewport}
             classList={{ 'collection-items': true, grid: mode() === 'grid', list: mode() === 'list', 'dinkster-list-rows': mode() === 'list' }}
             data-testid="collection-items"
             data-mode={mode()}
             role="listbox"
-            onScroll={(event) => loadNearEnd(event.currentTarget)}
+            onScroll={(event) => { setViewportTop(event.currentTarget.scrollTop); loadNearEnd(event.currentTarget) }}
             aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}
             aria-multiselectable={props.pick?.multi === true ? 'true' : undefined}
           >
@@ -990,10 +1057,40 @@ export function CollectionPanel(props: {
                 <Show when={packsOpen()}><For each={firstPartyPacks()}>{(entry) => <Entry entry={entry} child />}</For></Show>
               </DinksterPackGroup>
             </Show>
-            <For each={otherItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id]))}>
+            <For each={entryPages()}>{(page) => {
+              let element!: HTMLDivElement
+              createEffect(() => {
+                if (props.virtualize) element.style.height = !pageMounted(page)
+                  ? `${pageHeights().get(page) ?? estimatedHeight(page)}px` : ''
+              })
+              onMount(() => {
+                if (!props.virtualize) return
+                const observer = new ResizeObserver(([entry]) => {
+                  if (!entry || !pageMounted(page)) return
+                  const height = entry.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height
+                  if (height <= 0) return
+                  // The unfinished last page can still grow on the next response.
+                  if ((page + 1) * entryPageSize() < entryKeys().length)
+                    setPageHeights((previous) => new Map(previous).set(page, height))
+                  if (selectedPage() !== page) {
+                    const first = element.querySelector<HTMLElement>('[data-entry]')
+                    if (first) setRowHeight(mode() === 'grid'
+                      ? (height + 8) / Math.ceil(Math.min(entryPageSize(), entryKeys().length - page * entryPageSize()) / columns())
+                      : first.getBoundingClientRect().height)
+                  }
+                })
+                observer.observe(element)
+                onCleanup(() => observer.disconnect())
+              })
+              return <div ref={element} class="collection-item-page" classList={{ 'collection-virtual-page': props.virtualize === true }} role="presentation"
+                onFocusIn={() => setFocusedPage(page)}>
+            <Show when={pageMounted(page)}>
+            <For each={entryKeys().slice(page * entryPageSize(), (page + 1) * entryPageSize())}>
               {(key) => {
-                const [, owner, id] = JSON.parse(key) as [string, string | null, string]
-                const entry = () => visibleItems().find((candidate) => candidate.id === id && (candidate.owner ?? null) === owner)!
+                const [, , id] = JSON.parse(key) as [string, string | null, string]
+                const [entry, setEntry] = createSolidSignal(untrack(() => entriesByKey().get(key)!))
+                // Snapshot changes must not mark every unchanged row's descendants pending.
+                createEffect(() => setEntry(() => entriesByKey().get(key)!))
                 return <Show when={pickGroupChildren(entry())} fallback={
                   <>
                     <Entry entry={entry()} />
@@ -1011,6 +1108,8 @@ export function CollectionPanel(props: {
                 </Show>
               }}
             </For>
+            </Show>
+            </div>}}</For>
           </div>
         </Show>
         <Show when={(props.detailPlacement !== 'inline' || mode() === 'grid') && (!loading() && !firstLoadFailed() || visibleItems().length > 0)}>

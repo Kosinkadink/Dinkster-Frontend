@@ -1,6 +1,78 @@
 import { expect, test } from '../visual.js'
 import { focusByTab } from './fixtures.js'
 
+test('collection thumbnails retain appended rows and cancel previews outside the viewport', async ({ page, request }) => {
+  await page.goto('/')
+  const mainModule = await (await request.get('/src/main.tsx')).text()
+  const renderModule = mainModule.match(/from "([^"]*solid-js_web[^"]*)"/)?.[1]
+  expect(renderModule).toBeDefined()
+  await page.addStyleTag({ content: '#thumbnail-proof .collection-items { height:160px;flex:none;overflow:auto } #thumbnail-proof .collection-entry { min-height:100px }' })
+  await page.evaluate(async (renderModule) => {
+    const { render } = await import(renderModule)
+    const module = '/src/CollectionPanel.tsx'
+    const { CollectionPanel } = await import(module)
+    const imageModule = '/src/CollectionImage.tsx'
+    const { CollectionImage } = await import(imageModule)
+    const host = document.createElement('section')
+    host.id = 'thumbnail-proof'
+    host.className = 'dinkster-root'
+    host.style.cssText = 'position:fixed;inset:80px 24px auto;width:492px;height:400px;z-index:1000'
+    host.dataset.started = ''
+    host.dataset.cancelled = ''
+    document.body.append(host)
+    const entries = Array.from({ length: 20 }, (_, index) => ({
+      id: String(index), title: `Picture ${index}`,
+      thumbRender: (signal: AbortSignal) => new Promise<string>((resolve) => {
+        host.dataset.started += `${index},`
+        signal.addEventListener('abort', () => { host.dataset.cancelled += `${index},` }, { once: true })
+        host.addEventListener('resolve-preview', () => resolve(`data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')}`), { once: true })
+      }),
+    }))
+    const dispose = render(() => CollectionPanel({
+      sources: [{ id: 'pictures', label: 'Pictures', page: async (req: { cursor?: string }) => req.cursor
+        ? { items: entries.slice(10) } : { items: entries.slice(0, 10), cursor: 'more' } }],
+      defaultMode: 'list',
+    }), host)
+    host.addEventListener('dispose-preview', dispose, { once: true })
+    host.addEventListener('show-eager-preview', () => {
+      const detail = document.createElement('div')
+      detail.style.cssText = 'position:fixed;bottom:24px;left:24px;width:100px;height:100px'
+      host.append(detail)
+      const disposeDetail = render(() => CollectionImage({
+        entry: { thumbRender: (signal: AbortSignal) => {
+          host.dataset.started += 'detail,'
+          signal.addEventListener('abort', () => { host.dataset.cancelled += 'detail,' }, { once: true })
+          return new Promise(() => {})
+        } },
+        class: 'detail-preview', alt: 'Selected picture', fallback: 'Preview', loading: 'eager',
+      }), detail)
+      host.addEventListener('dispose-preview', disposeDetail, { once: true })
+    }, { once: true })
+  }, new URL(renderModule!, page.url()).href)
+  const host = page.locator('#thumbnail-proof')
+  const first = host.locator('[data-entry="0"]')
+  await expect(host).toHaveAttribute('data-started', /(^|,)0,/)
+  await expect(host).not.toHaveAttribute('data-started', /(^|,)9,/)
+  await host.getByTestId('collection-more').click()
+  await expect(host.locator('[data-entry]')).toHaveCount(20)
+  expect((await host.getAttribute('data-started'))!.split(',').filter((id) => id === '0')).toHaveLength(1)
+  const last = host.locator('[data-entry="19"]')
+  await last.scrollIntoViewIfNeeded()
+  await expect(host).toHaveAttribute('data-cancelled', /(^|,)0,/)
+  await expect(host).toHaveAttribute('data-started', /(^|,)19,/)
+  await host.dispatchEvent('resolve-preview')
+  await expect(last.locator('img')).toBeVisible()
+  await expect(first.locator('img')).toHaveCount(0)
+  await first.scrollIntoViewIfNeeded()
+  await expect.poll(async () => (await host.getAttribute('data-started'))!.split(',').filter((id) => id === '0').length).toBe(2)
+  await host.dispatchEvent('show-eager-preview')
+  await expect(host).toHaveAttribute('data-started', /(^|,)detail,/)
+  await host.evaluate((element) => { element.style.display = 'none' })
+  await expect(host).toHaveAttribute('data-cancelled', /(^|,)detail,/)
+  await host.dispatchEvent('dispose-preview')
+  expect((await host.getAttribute('data-cancelled'))!.split(',').filter((id) => id === '0')).toHaveLength(2)
+})
+
 test('asset folder paths omit whole folders at desktop and phone widths', async ({ page, request }) => {
   await page.goto('/')
   const mainModule = await (await request.get('/src/main.tsx')).text()

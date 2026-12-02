@@ -352,6 +352,8 @@ function ProductNavigationGroups(props: {
   )
 }
 
+const mountedShells = new WeakMap<Document, number>()
+
 export function ProductShell(props: {
   title: string
   navigation: readonly ProductNavigationItem[]
@@ -380,9 +382,21 @@ export function ProductShell(props: {
     },
   })
   onMount(() => {
+    const document = shell.ownerDocument
+    mountedShells.set(document, (mountedShells.get(document) ?? 0) + 1)
+    document.documentElement.setAttribute('data-shell-topbar', '')
     const detach = attachDomTooltips(shell, tooltips)
     const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible))
-    onCleanup(() => { detach(); unsubscribe(); tooltips.hide() })
+    onCleanup(() => {
+      detach()
+      unsubscribe()
+      tooltips.hide()
+      const remaining = mountedShells.get(document)! - 1
+      if (remaining === 0) {
+        mountedShells.delete(document)
+        document.documentElement.removeAttribute('data-shell-topbar')
+      } else mountedShells.set(document, remaining)
+    })
   })
   const [open, setOpen] = createSignal(false)
   const [paintReady, setPaintReady] = createSignal(false)

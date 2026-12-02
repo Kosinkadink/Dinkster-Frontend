@@ -503,11 +503,15 @@ export function CanvasRowFrame(
         </div>
       </Show>
       <svg class="dinkster-canvas-field-outline" aria-hidden="true">
-        <path d={outline()} transform={`translate(0 ${separatePanel() ? 0 : columnTop()})`} />
+        <path
+          class="dinkster-canvas-field-outline-path"
+          d={outline()}
+          transform={`translate(0 ${separatePanel() ? 0 : columnTop()})`}
+        />
         <Show when={separatePanel()}>
-          <path d={canvasFieldOutline({ width: props.panelWidth ?? props.rowWidth / (props.rowScale ?? 1), height: panelHeight() }, undefined, 'right', 0, 4, 1)}
+          <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline({ width: props.panelWidth ?? props.rowWidth / (props.rowScale ?? 1), height: panelHeight() }, undefined, 'right', 0, 4, 1)}
             transform={`translate(0 ${props.panelPlace === 'above' ? -panelHeight() : rowHeight()})`} />
-          <Show when={sideSize()}>{(size) => <path d={canvasFieldOutline(size(), undefined, 'right', 0, 4, 1)}
+          <Show when={sideSize()}>{(size) => <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline(size(), undefined, 'right', 0, 4, 1)}
             transform={`translate(${props.place === 'right' ? props.rowWidth : props.place === 'left' ? -size().width : (props.sideLeft ?? 0)} ${(props.sideTop ?? 0) + columnTop()})`} />}</Show>
         </Show>
       </svg>
