@@ -23,11 +23,18 @@ function fixture() {
 it('masks and clears private input, confirms forgetting, and never starts a model job', async () => {
   const { connection, root, button } = fixture()
   let supplied = ''
+  let finishStatus!: (value: Awaited<ReturnType<ModelProviderConnection['fetchModelProvider']>>) => void
+  connection.fetchModelProvider = () => new Promise((resolve) => { finishStatus = resolve })
   const save = connection.saveModelProviderToken
   connection.saveModelProviderToken = async (token) => { supplied = token; return save(token) }
   const dispose = render(() => <ModelProvider connection={connection} backendUrl="https://remote.example" />, root)
   try {
+    expect(root.querySelector('button')).toBeNull()
+    finishStatus({ provider: 'huggingface', configured: false })
     await vi.waitFor(() => expect(button('Use an access token instead').disabled).toBe(false))
+    const firstAnswer = root.textContent
+    await Promise.resolve(); await Promise.resolve()
+    expect(root.textContent).toBe(firstAnswer)
     button('Use an access token instead').click()
     const input = root.querySelector<HTMLInputElement>('input[type="password"]')!
     expect(input.type).toBe('password')
