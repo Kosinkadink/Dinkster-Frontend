@@ -186,6 +186,16 @@ describe('problemDisplay', () => {
     if (result.ok) throw new Error('An empty required type choice must refuse Run')
     const missing = result.diagnostics.find((entry) => entry.code === 'prompt.missing_dynamic_choice')!
     expect(problemDisplay(missing, doc, { resolve })).toBe('No type is chosen.')
+    // An optional type choice with a wire into it and no stored pick is the same problem.
+    schemas.push({ type: 'Source', displayName: 'Read value', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'STRING' } }] })
+    ;(schemas[0]!.body[0] as { required: boolean }).required = false
+    const wired: WorkflowDocument = { ...doc, graphs: { g0: { ...doc.graphs.g0!,
+      nodes: { ...doc.graphs.g0!.nodes, source: { id: asNodeId('source'), type: 'Source', values: {} } },
+      links: { l0: { id: asLinkId('l0'), from: { node: asNodeId('source'), port: asPortId('out') }, to: { node: asNodeId('slot'), port: asPortId('source') } } } } } }
+    const wiredResult = compile({ document: wired, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+    if (wiredResult.ok) throw new Error('A wired type choice without a pick must refuse Run')
+    expect(wiredResult.diagnostics.map((entry) => problemDisplay(entry, wired, { resolve }))).toContain('No type is chosen.')
   })
 
   it('explains retained wires, unused saved fields and values that cannot be passed on without exposing stored node names', () => {

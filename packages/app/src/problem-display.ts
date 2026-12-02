@@ -529,6 +529,7 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'dinksterGraph.danglingOutput': 'problemBox.wireFromMissingOutput',
   'dinksterGraph.danglingSeedField': 'problemBox.frameNoSuchRow',
   'dinksterGraph.undeclaredPort': 'problemBox.frameNoSuchRow',
+  'dinksterGraph.lastNonConcrete': 'problemBox.collectedTypeUnknown',
   'dinksterGraph.flattenNonList': 'problemBox.flattenNeedsList',
   'dinksterGraph.missingInput': 'problemBox.frameRowNoInput',
   'dinksterGraph.regionShape': 'problemBox.frameSetUpWrong',
@@ -595,6 +596,9 @@ function ownSentence(diagnostic: Diagnostic): string | undefined {
   const data = diagnostic.data
   if (diagnostic.code === 'prompt.missing_dynamic_choice') {
     return t(data?.['choice'] === 'type' ? 'problemBox.noTypeChosen' : 'problemBox.noOptionChosen')
+  }
+  if (diagnostic.code === 'compile.slot.missingVariant') {
+    return t(data?.['selected'] === undefined ? 'problemBox.noTypeChosen' : 'problemBox.typeRemoved')
   }
   if (diagnostic.code === 'compile.link.dropped') {
     const reason = data?.['reason']

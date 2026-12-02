@@ -2969,7 +2969,7 @@ function compileImpl(
       selected === undefined
         ? `${fn.node.type}.${input.origin.construct}: connected slot has no stored variant`
         : `${fn.node.type}.${input.origin.construct}: unknown slot variant '${selected}'`,
-      { anchor: { occurrence: fn.occ } }))
+      { anchor: { occurrence: fn.occ }, ...(selected === undefined ? {} : { data: { selected } }) }))
   }
 
   const missingCarriedOutputs = includedRegions.flatMap((region) =>
