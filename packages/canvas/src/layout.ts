@@ -28,6 +28,7 @@
 import {
   constructsOf,
   elaborateInterface,
+  fileRowPinType,
   groupBoxKey,
   lineKeyOf,
   materializeFramesOf,
@@ -288,6 +289,7 @@ export type LayoutRow = (
       readonly disabledReason?: string
       /** Wire-22 execution binding retained from the elaborated input. */
       readonly sourceFilename?: SourceFilenameSpec
+      readonly fileReader?: InputSpec['fileReader']
       /** Effective named representation selected for this row (wire 17). */
       readonly representationId?: string
       /** Effective controller mode. Absent document state defaults to randomize. */
@@ -1691,6 +1693,7 @@ export function layoutNode(
     }
     // input
     const spec = item.spec
+    const pinType = fileRowPinType(spec)
     if (spec.hidden === true) continue
     const widget = spec.widget
     const asSocket = !widget || spec.forceInput
@@ -1700,7 +1703,7 @@ export function layoutNode(
       const at = closedAt(chain)!
       if (!spec.socketless) {
         hidePort(at, {
-          ...annotate(item), portId: spec.id, label: displayLabel(spec), direction: 'in', type: spec.type,
+          ...annotate(item), portId: spec.id, label: displayLabel(spec), direction: 'in', type: pinType,
           ...(spec.optional ? { optional: true as const } : {}),
           ...(widget && !spec.forceInput ? { widgetBacked: true as const } : {}),
         })
@@ -1708,7 +1711,7 @@ export function layoutNode(
       const inputWired = isConnected('in', spec.id)
       if (!spec.socketless && (inputWired || (asSocket && !spec.optional))) {
         collapsedPins.push({
-          sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'in', type: spec.type, connected: inputWired,
+          sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'in', type: pinType, connected: inputWired,
           ...(spec.optional ? { optional: true as const } : {}), ...annotate(item),
         })
       }
@@ -1717,7 +1720,7 @@ export function layoutNode(
       // outgoing noodle from the scene.
       if (widget && !spec.secret && !spec.forceInput && isConnected('out', spec.id)) {
         collapsedPins.push({
-          sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'out', type: spec.type, connected: true, widgetTap: true,
+          sectionId: at, portId: spec.id, label: displayLabel(spec), direction: 'out', type: pinType, connected: true, widgetTap: true,
           ...annotate(item),
         })
       }
@@ -1732,7 +1735,7 @@ export function layoutNode(
         input: {
           portId: spec.id,
           ...rowLabels(item),
-          type: spec.type,
+          type: pinType,
           ...(spec.socketless ? { socketless: true as const } : {}),
           ...(spec.optional ? { optional: true } : {}),
           ...annotate(item),
@@ -1775,7 +1778,7 @@ export function layoutNode(
         inputId: spec.id,
         valueKey,
         ...rowLabels(item),
-        type: spec.type,
+        type: pinType,
         viewId: w.viewId,
         rows: w.rows,
         spec: representation.spec,
@@ -1783,6 +1786,7 @@ export function layoutNode(
         ...(spec.secret === true ? { secret: true as const } : {}),
         ...(spec.sent === false ? { unsent: true as const } : {}),
         ...(spec.sourceFilename !== undefined ? { sourceFilename: spec.sourceFilename } : {}),
+        ...(spec.fileReader !== undefined ? { fileReader: spec.fileReader } : {}),
         ...(representation.id !== undefined ? { representationId: representation.id } : {}),
         ...(options.seedControllerEnabled !== false && !isConnected('in', spec.id) && representation.spec.controller !== undefined
           ? { controllerMode: node.controllers?.[valueKey] ?? representation.spec.controllerInitial ?? 'randomize' as const }

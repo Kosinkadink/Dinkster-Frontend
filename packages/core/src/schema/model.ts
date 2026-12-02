@@ -641,6 +641,8 @@ export interface InputSpec extends PortSpecBase {
   readonly lazy?: true
   /** Execution binding for a staged Comfy source filename (wire 22). */
   readonly sourceFilename?: SourceFilenameSpec
+  /** The ordinary node that reads a media file tap for a content consumer. */
+  readonly fileReader?: { readonly nodeType: string; readonly input: string; readonly output: string }
   /** Stored and executed, never shown. */
   readonly hidden?: true
   /** Steps the host applies together with the user's own change of this field; kept as declared. */
@@ -1426,6 +1428,20 @@ export const isComboWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
 export const isAssetWidgetInput = (spec: Pick<InputSpec, 'widget'>): boolean =>
   spec.widget?.widgetType === 'ASSET'
 
+/** File rows draw their content type, not their stored file reference. */
+export const fileRowPinType = (spec: InputSpec): TypeExpr => {
+  if (spec.fileReader === undefined) return spec.type
+  const content = spec.type.kind === 'list' ? spec.type.element : spec.type
+  if (content.kind !== 'union') return spec.type
+  const type: TypeExpr = { kind: 'concrete', name: content.names.find((name) => name !== 'ASSET')! }
+  return spec.type.kind === 'list' ? { kind: 'list', element: type } : type
+}
+
+export const fileRowLiteralType = (spec: InputSpec): TypeExpr => spec.fileReader === undefined
+  ? spec.type
+  : spec.type.kind === 'list' ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } }
+    : { kind: 'concrete', name: 'ASSET' }
+
 /** A widget edited as a number field: INT or FLOAT. */
 export const isNumberWidget = (widget: Pick<WidgetSpec, 'widgetType'> | undefined): boolean =>
   widget?.widgetType === 'INT' || widget?.widgetType === 'FLOAT'
@@ -1434,5 +1450,5 @@ export const isImageAssetInput = (spec: InputSpec): boolean => {
   const type = canonicalTypeIdOf(spec.type)
   return spec.hidden !== true && isAssetWidgetInput(spec) &&
     (type === 'asset<IMAGE>' || type === 'asset<comfy.IMAGE>' ||
-      (type === 'ASSET' && spec.widget?.kind === 'media/image'))
+      ((type === 'ASSET' || spec.fileReader !== undefined) && spec.widget?.kind === 'media/image'))
 }

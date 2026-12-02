@@ -50,6 +50,7 @@ import {
 } from '../format/document.js'
 import {
   asGraphDefId,
+  asNodeId,
   asPortId,
   isPortEndpoint,
   isRerouteRef,
@@ -137,6 +138,8 @@ import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
 import { occurrenceTypeSolver } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
+import { fileRowLiteralType } from '../schema/model.js'
+import { fileTapOutput } from '../schema/type-relations.js'
 
 // ---------------------------------------------------------------------------
 // Schema resolution over a document (backend types + '#<defId>' boundaries)
@@ -577,6 +580,7 @@ function compileImpl(
     readonly runtimeId?: string
   }>()
   const flat = new Map<string, FlatNode>()
+  const fileReaders = new Map<string, { readonly source: ResolvedNodeInput; readonly reader: FlatNode }>()
   interface RegionLowering {
     readonly runtimeId: string
     readonly occ: Occurrence
@@ -1305,7 +1309,7 @@ function compileImpl(
           sink.push(diag('error', 'compile', 'compile.tap.missingInput', `${item.binds.node}.${item.binds.tap}: tapped input is missing in graph ${childId}`))
           return undefined
         }
-        if (tapped !== 'muted' && tapped.some((input) => canonicalTypeIdOf(input.input.spec.type) === undefined)) {
+        if (tapped !== 'muted' && tapped.some((input) => canonicalTypeIdOf(fileRowLiteralType(input.input.spec)) === undefined)) {
           sink.push(diag('error', 'compile', 'compile.tap.nonConcrete', `${item.binds.node}.${item.binds.tap}: tapped input has no concrete type`))
           return undefined
         }
@@ -1602,6 +1606,24 @@ function compileImpl(
           if (isWidgetTapRef(endpoint)) {
             const inputs = tappedInputs(at.path, at.defId, endpoint.node, endpoint.tap, [])
             const source = inputs && inputs !== 'muted' ? inputs[0] : undefined
+            const output = source && fileTapOutput(source.input.spec, consumerType, resolve)
+            if (source && output) {
+              const descriptor = source.input.spec.fileReader!
+              const runtimeId = `${source.runtimeId}.$fileReader:${source.inputId}`
+              let entry = fileReaders.get(runtimeId)
+              if (!entry) {
+                const schema = resolve(descriptor.nodeType)!
+                const node: NodeData = { ...flat.get(source.runtimeId)!.node, id: asNodeId(runtimeId), type: descriptor.nodeType, values: {} }
+                const elab = buildElab(runtimeId, node.id, node.type, schema, node, EMPTY_CONNECTIVITY,
+                  { graphId: source.graphId, nodeId: source.occ.node, runtimeId })
+                const reader: FlatNode = { runtimeId, node, elab, occ: source.occ, graphId: source.graphId, inputs: {}, linkedInputs: new Set() }
+                entry = { source, reader }
+                fileReaders.set(runtimeId, entry)
+                flat.set(runtimeId, reader)
+              }
+              const outputIndex = entry.reader.elab.outputs.filter((candidate) => candidate.wireable !== false).findIndex((candidate) => candidate.spec.id === output.id)
+              return { steps: [{ kind: 'terminal', terminal: { kind: 'output', src: { runtimeId, outputIndex } } }] }
+            }
             // A frame input is already a per-round body-local read. Following
             // its outer driver would leak a parent-graph link into the body.
             const driver = inputs !== 'muted' && !(source && regionInputs.get(source.runtimeId)?.has(source.inputId)) && (
@@ -2060,6 +2082,9 @@ function compileImpl(
     sink: Diagnostic[] = diags,
   ): Json | undefined => {
     const type = input.spec.type
+    if (input.spec.fileReader !== undefined && value !== null && emitTypedLiterals) {
+      return typedLiteralWire(canonicalTypeIdOf(fileRowLiteralType(input.spec))!, value) as Json
+    }
     if (type.kind === 'union' && type.names.includes('MOUNT') && input.spec.widget?.widgetType === 'MOUNT') {
       if (emitTypedLiterals) return typedLiteralWire('MOUNT', value) as Json
       sink.push(diag('error', 'compile', 'compile.value.mountUnionUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the mount widget type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
@@ -2169,7 +2194,7 @@ function compileImpl(
     if (!inputs || inputs.length === 0) return undefined
     if (inputs.some((entry) => entry.input.spec.secret === true)) return undefined
     const input = inputs[0]!
-    const typeId = canonicalTypeIdOf(input.input.spec.type)
+    const typeId = canonicalTypeIdOf(fileRowLiteralType(input.input.spec))
     if (typeId === undefined) return undefined
     const sourcePath = input.occ.instancePath
     const sourceGraph = input.graphId
@@ -2372,7 +2397,7 @@ function compileImpl(
             anchor: anchorOf(path, link.from.node), data: { input: link.from.tap, inputName: field.displayName ?? field.id, secret: true },
           }))
           continue
-        } else if (tapped && tapped !== 'muted' && tapped.some((i) => canonicalTypeIdOf(i.input.spec.type) === undefined)) {
+        } else if (tapped && tapped !== 'muted' && tapped.some((i) => canonicalTypeIdOf(fileRowLiteralType(i.input.spec)) === undefined)) {
           diags.push(diag('error', 'compile', 'compile.tap.nonConcrete', `${link.from.node}.${link.from.tap}: tapped input has no concrete type`))
           continue
         }
@@ -2603,6 +2628,24 @@ function compileImpl(
         consumer.inputs[dst.inputId] = [src.runtimeId, src.outputIndex] as const
         consumer.linkedInputs.add(dst.inputId)
         recordSuccessfulDelivery(dst)
+      }
+    }
+  }
+
+  for (const { source, reader } of fileReaders.values()) {
+    const descriptor = source.input.spec.fileReader!
+    const traces = projectRoute({ kind: 'endpoint', path: source.occ.instancePath, defId: source.graphId,
+      endpoint: { node: source.occ.node, tap: asPortId(source.inputId) } }, wouldRun ? 'would-run' : 'exact', diags, source.input.spec.type)
+    for (const trace of traces) {
+      if (trace.kind === 'output') {
+        reader.inputs[descriptor.input] = [trace.src.runtimeId, trace.src.outputIndex]
+        reader.linkedInputs.add(descriptor.input)
+      } else if (trace.kind === 'value') {
+        reader.inputs[descriptor.input] = emitTypedLiterals && trace.typeId !== undefined
+          ? typedLiteralWire(trace.typeId, trace.value) : trace.value
+      } else if (trace.kind === 'region-input') {
+        reader.inputs[descriptor.input] = { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: trace.inputId } }
+        reader.linkedInputs.add(descriptor.input)
       }
     }
   }
