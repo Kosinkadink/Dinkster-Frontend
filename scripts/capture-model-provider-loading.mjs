@@ -2,7 +2,9 @@ import { chromium, expect } from '../packages/e2e/node_modules/@playwright/test/
 import { mkdirSync, writeFileSync, statfsSync } from 'node:fs'
 
 const [url, out, mode = 'connected'] = process.argv.slice(2)
-if (!url || !out || !['connected', 'disconnected', 'expired', 'failure', 'permission', 'refresh', 'before', 'downloads'].includes(mode)) throw new Error('Usage: node scripts/capture-model-provider-loading.mjs <test-mode-app-url> <new-output-directory> [connected|disconnected|expired|failure|permission|refresh|before|downloads]')
+if (!url || !out || !['connected', 'disconnected', 'expired', 'failure', 'permission', 'refresh', 'before', 'downloads', 'downloads-connected', 'downloads-expired', 'downloads-failure', 'downloads-permission'].includes(mode)) throw new Error('Usage: node scripts/capture-model-provider-loading.mjs <test-mode-app-url> <new-output-directory> [connected|disconnected|expired|failure|permission|refresh|before|downloads[-connected|-expired|-failure|-permission]]')
+const downloads = mode.startsWith('downloads')
+const outcome = mode.replace('downloads-', '')
 for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'DINKSTER_HOME', 'XDG_DATA_HOME', 'TMPDIR']) if (!process.env[key]) throw new Error(`${key} must name lane-local state`)
 if (process.env.CUDA_VISIBLE_DEVICES !== '' || process.env.DINKSTER_ACCELERATOR !== 'cpu') throw new Error('CPU isolation required')
 const disk = statfsSync(out.substring(0, out.lastIndexOf('/')))
@@ -35,9 +37,9 @@ try {
       else if (path === '/api/models/providers/huggingface') {
         if (reread) await refreshGate
         if (delay && !retry && !reread) await new Promise(resolve => setTimeout(resolve, delay))
-        if ((mode === 'failure' || reread) && !retry) return route.fulfill({ status: 503, json: { error: 'Private provider failure' } })
-        if (mode === 'permission') return route.fulfill({ status: 403, json: { error: 'Private access failure' } })
-        json = { provider: 'huggingface', configured: mode === 'connected' || mode === 'before', ...(mode === 'expired' ? { expired: true } : {}) }
+        if ((outcome === 'failure' || reread) && !retry) return route.fulfill({ status: 503, json: { error: 'Private provider failure' } })
+        if (outcome === 'permission') return route.fulfill({ status: 403, json: { error: 'Private access failure' } })
+        json = { provider: 'huggingface', configured: outcome === 'connected' || mode === 'before', ...(outcome === 'expired' ? { expired: true } : {}) }
       } else if (path === '/api/models/downloads') json = { instance: 'proof', jobs: [] }
       else if (path === '/api/models/visibility') json = { hidden: [] }
       else if (path === '/api/templates') json = { templates: [] }
@@ -69,10 +71,10 @@ try {
         if (!window.stopProviderFrames) requestAnimationFrame(frame)
       }
       requestAnimationFrame(frame)
-    }, mode === 'downloads')
+    }, downloads)
     const provider = page.getByTestId('model-provider')
     const settings = page.getByTestId('model-settings')
-    if (mode === 'downloads') {
+    if (downloads) {
       const dialog = page.getByRole('dialog')
       await dialog.getByRole('button', { name: 'Sign in', exact: true }).click()
       await page.evaluate(() => {
@@ -80,7 +82,7 @@ try {
         const sample = () => {
           const rows = document.querySelectorAll('.dinkster-model-download-row')
           const provider = document.querySelector('[data-testid="model-provider"]')
-          if (rows[1] && provider?.querySelector('.dinkster-page-load-loading, .dinkster-page-load-answer')) window.downloadPositions.push({ row: rows[1].getBoundingClientRect().top, dialog: document.querySelector('dialog, [role="dialog"]').getBoundingClientRect().top })
+          if (rows[1] && provider?.querySelector('.dinkster-page-load-loading, .dinkster-page-load-answer, [role="alert"]')) window.downloadPositions.push({ row: rows[1].getBoundingClientRect().top, dialog: document.querySelector('dialog, [role="dialog"]').getBoundingClientRect().top })
           if (!window.stopProviderFrames) requestAnimationFrame(sample)
         }
         requestAnimationFrame(sample)
@@ -90,14 +92,27 @@ try {
         await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toHaveCount(0)
         await page.screenshot({ path: `${out}/${name}-loading.png` })
       }
-      await expect(provider).toContainText('Not signed in on this engine.')
-      await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toBeEnabled()
+      const failed = outcome === 'failure' || outcome === 'permission'
+      if (failed) {
+        await expect(provider.getByRole('alert')).toBeVisible()
+        await expect(provider).not.toContainText('Private')
+        await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toHaveCount(0)
+        await expect(provider.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(outcome === 'failure' ? 1 : 0)
+      } else {
+        await expect(provider).toContainText(outcome === 'connected' ? 'Signed in on this engine.' : outcome === 'expired' ? 'Sign-in expired.' : 'Not signed in on this engine.')
+        await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toBeEnabled()
+      }
       await page.waitForTimeout(350)
       await page.screenshot({ path: `${out}/${name}-settled.png` })
       const positions = await page.evaluate(() => { window.stopProviderFrames = true; return window.downloadPositions })
       expect(errors).toEqual([])
-      expect([...new Set(positions.map(position => position.row))]).toEqual([positions[0]?.row])
-      expect([...new Set(positions.map(position => position.dialog))]).toEqual([positions[0]?.dialog])
+      const wrapped = !failed && (outcome === 'connected' || outcome === 'expired') && width === 700
+      if (wrapped) {
+        expect(await provider.getByRole('button', { name: 'Forget sign-in', exact: true }).evaluate(element => element.offsetTop > element.parentElement.firstElementChild.offsetTop)).toBe(true)
+      } else if (!failed) {
+        expect([...new Set(positions.map(position => position.row))]).toEqual([positions[0]?.row])
+        expect([...new Set(positions.map(position => position.dialog))]).toEqual([positions[0]?.dialog])
+      }
       const video = page.video()
       await context.close()
       results.push({ name, video: await video.path(), errors, layoutPositions: positions })
