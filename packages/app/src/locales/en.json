@@ -1194,6 +1194,7 @@
   "appView.images.batchControls": "Image batch controls",
   "appView.images.next": "Next image",
   "appView.images.nextShort": "Next",
+  "appView.images.openImage": "Open image",
   "appView.images.openViewer": "Open image viewer",
   "appView.images.previous": "Previous image",
   "appView.images.previousShort": "Previous",

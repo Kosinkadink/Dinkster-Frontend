@@ -253,7 +253,11 @@ key nor its rows to a run. Rows with an output wire remain drawn but inactive.
 A type choice without variants also reveals its rows only while the pin has
 a value or a link. A connected type choice without a valid stored variant
 is refused at compile (`compile.slot.missingVariant`). A `typeVariable` binds
-a node-level type variable to the chosen variant's type.
+a node-level type variable to the chosen variant's whole type, including a
+list wrapper. A required type choice may declare a `default` variant: it is
+used when no selection is stored, and while the pin has neither a value nor
+a link. It supplies the output type, not a value for the required input.
+Without a declared default, disconnecting preserves the selected type.
 
 ## Described rows
 
