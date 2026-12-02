@@ -27,6 +27,7 @@ import {
   netSinkKey,
   occurrenceDynamicView,
   occurrenceKey,
+  occurrenceTypeSolver,
   planOccurrenceLinkCommand,
   projectedParentTypes,
   resolveBoundaryRoute,
@@ -261,6 +262,10 @@ export function replacementSlotMappings(
   const callerContexts = new Map<GraphDef, Pick<GraphDef, 'nodes' | 'links' | 'nets' | 'reroutes'>>()
   const callerBaselines = new Map<string, ReturnType<typeof solveGraphTypes>>()
   const callerMismatches = new Set<string>()
+  const regionCallers = new Map<
+    string,
+    { graphId: string; path: readonly string[]; baseline: ReturnType<ReturnType<typeof occurrenceTypeSolver>['solve']> }
+  >()
   const consumerSchemas = new Map<string, NodeSchema>()
   const fixedConsumerType = (type: TypeExpr): boolean => {
     if (type.kind === 'concrete' || type.kind === 'union' || type.kind === 'wildcard') return true
@@ -323,6 +328,15 @@ export function replacementSlotMappings(
       const callerReroutes: Record<string, GraphDef['reroutes'][string]> = {}
       for (const link of effective.projectedParentLinks) {
         if (link.from.graphId !== graph.id || link.to.graphId === graph.id) continue
+        if (regionDefinitions.has(graph.id)) {
+          const key = JSON.stringify([link.to.graphId, link.to.instancePath])
+          if (!regionCallers.has(key)) regionCallers.set(key, {
+            graphId: link.to.graphId,
+            path: link.to.instancePath,
+            baseline: occurrenceTypeSolver(document, resolve).solve(link.to.graphId, link.to.instancePath),
+          })
+          continue
+        }
         const caller = document.graphs[link.to.graphId]
         const to = isPortEndpoint(link.to.endpoint) ? link.to.endpoint : undefined
         const node = to === undefined ? undefined : caller?.nodes[to.node]
@@ -1287,6 +1301,27 @@ export function replacementSlotMappings(
       )
         return undefined
       prospective = tx.current
+    }
+    // Region outputs are gathered, flattened or carried before reaching a
+    // caller. Solve that caller with its real region schema, not a direct
+    // scalar-to-consumer edge inside the repeated body.
+    for (const caller of regionCallers.values()) {
+      if (prospective === undefined || caller.baseline === undefined) return undefined
+      const solved = occurrenceTypeSolver(prospective, trialResolve).solve(caller.graphId, caller.path.map(asNodeId))
+      if (solved === undefined) return undefined
+      // Occurrence link indexes change when deliveries disappear. Match by
+      // endpoints so unrelated existing errors neither block nor hide changes.
+      const deliveries = (context: NonNullable<typeof caller.baseline>) => new Map([
+        ...Object.values(context.graph.links).map((wire) =>
+          [canonicalJson([wire.from, wire.to]), context.result.linkVerdicts.get(wire.id)] as const),
+        ...Object.values(context.graph.nets).flatMap((net) => net.sinks.map((sink, index) =>
+          [canonicalJson([net.source, sink]), context.result.netSinkVerdicts.get(netSinkKey(net.id, index))] as const)),
+      ])
+      const before = deliveries(caller.baseline)
+      for (const [key, verdict] of deliveries(solved)) {
+        if (verdict === 'mismatch' && before.get(key) !== 'mismatch') return false
+        if (verdict === 'unknown' && before.get(key) !== 'unknown') return undefined
+      }
     }
     for (const { source, baselineGraph, baseline, boundaryTypes } of baselines) {
       let trial = trialGraph(proposed, trialDynamic, source)
