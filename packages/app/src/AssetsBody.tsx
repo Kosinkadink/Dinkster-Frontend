@@ -259,7 +259,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
           </nav>
         </>}}
         renderState={(state) => loading() && state.kind !== 'loading' ? <></> : assetState(state, message, widenSearch(), widerLabel())}
-        entryContent={(entry, _selected, _actions, scope) => {
+        entryContent={(entry, _selected, scope) => {
           const folder = () => {
             const path = assetItemOf(entry())?.virtualPath?.replace(/^mounts\//, '').split('/').slice(0, -1) ?? []
             if (scope.sourceId() === 'all-mounts') return path.join('/')

@@ -117,7 +117,7 @@ export function CollectionPanel(props: {
   /** A list heading and its controls appear only after entries arrive or a search is active. */
   readonly populatedTitle?: string
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
-  readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean, actions: JSX.Element,
+  readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean,
     scope: { readonly sourceId: () => string; readonly folder: () => string }) => JSX.Element
   /**
    * localStorage key persisting the grid/list mode. Scope is the host's
@@ -685,7 +685,7 @@ export function CollectionPanel(props: {
         </Show>
       </div>
       </>}>
-        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), <Actions entry={p.entry} />, { sourceId, folder })}
+        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), { sourceId, folder })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
         <ProductButton size="compact"
