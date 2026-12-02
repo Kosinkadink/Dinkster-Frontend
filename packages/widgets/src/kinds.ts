@@ -1158,6 +1158,9 @@ const saveTargetFacts = (facts: Readonly<Record<string, Json>> | undefined): Sav
  * if there is one. An empty target reads as Project default with the
  * input's default name when it declares one.
  */
+// The place is what a save row says; its field name gives way first when the row is narrow.
+const VALUE_FIRST = { valueFirst: true } as const
+
 export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null> = {
   ...makeCompactView<SaveTarget | ProjectDefaultTarget | null>('core.saveTarget', 'SAVE_TARGET'),
   drawCompact(ctx, value, spec, state) {
@@ -1173,21 +1176,22 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
       if (severity !== undefined) ctx.rect(0, 0, 1, 1, { role: 'widgetProblem', severity })
     }
     if (shown === null) {
-      compactRow(ctx, label, t('saveTargetWidget.default'), state, 'widget.edit', true)
+      compactRow(ctx, label, t('saveTargetWidget.default'), state, 'widget.edit', true, VALUE_FIRST)
       return
     }
     if (named !== undefined && (facts === undefined || facts.ready.includes(named.mount))) {
-      compactRow(ctx, label, `${name(named.mount)}/${named.prefix}`, state, 'widget.edit', false)
+      compactRow(ctx, label, `${name(named.mount)}/${named.prefix}`, state, 'widget.edit', false, VALUE_FIRST)
       return
     }
     // A stored place this machine lacks shows as stored, in the warning colour: the fix is offered
     // in the open box, so the row does not suggest the save already goes elsewhere.
     if (named !== undefined) {
       const text = `${named.mount}/${named.prefix}`
-      compactRow(ctx, label, text, state, 'widget.edit', false, { parts: [{ text, look: 'warning' }] })
+      compactRow(ctx, label, text, state, 'widget.edit', false, { ...VALUE_FIRST, parts: [{ text, look: 'warning' }] })
       return
     }
     compactRow(ctx, label, `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {
+      ...VALUE_FIRST,
       parts: [
         { text: projectMount, look: 'resolved' },
         { text: `/${shown.prefix}` },

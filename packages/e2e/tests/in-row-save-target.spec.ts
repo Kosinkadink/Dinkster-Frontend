@@ -73,7 +73,7 @@ const target = (page: Page, nodeId = 'save') => page.evaluate((nodeId) => window
 const undo = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
 const box = (page: Page) => page.locator('.node-editor-space-overlay .dinkster-canvas-target-box')
 const mount = (page: Page) => box(page).getByRole('button', { name: /^place/ })
-const prefix = (page: Page) => box(page).getByRole('textbox', { name: 'Name', exact: true })
+const prefix = (page: Page) => box(page).getByRole('textbox', { name: 'name', exact: true })
 
 async function openRow(page: Page, nodeId = 'save'): Promise<void> {
   const open = page.locator('.node-editor-space-overlay')
@@ -497,7 +497,7 @@ test('a whole target wire permits read-only inspection without editing its store
   await expect(page.getByTestId('save-target-editor')).toHaveCount(0)
 })
 
-test('the keyboard walks place and Name, and Escape closes the list before resetting the draft', async ({ page }) => {
+test('the keyboard walks place and name, and Escape closes the list before resetting the draft', async ({ page }) => {
   await openTargets(page)
   await openRow(page, 'gallery')
   await expect(prefix(page)).toBeFocused()

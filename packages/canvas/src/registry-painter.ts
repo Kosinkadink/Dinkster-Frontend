@@ -43,6 +43,8 @@ function summaryFitOf(run: string, style: Readonly<Record<string, unknown>>): Su
 interface RowSummary extends CompanionSummary {
   readonly placeholder: boolean
   readonly labelFirst: boolean
+  /** The value matters more than the row's name: the name gives way when both do not fit. */
+  readonly valueFirst: boolean
 }
 
 /**
@@ -62,6 +64,7 @@ function compactSummary(view: WidgetView, value: Json, spec: WidgetSpec): RowSum
           ...(view.id === 'core.asset' && style['placeholder'] !== true ? { fileNames: true } : {}),
           placeholder: style['placeholder'] === true,
           labelFirst: style['labelFirst'] === true || style['placeholder'] === true,
+          valueFirst: style['valueFirst'] === true,
           ...(typeof style['swatch'] === 'string' ? { swatch: style['swatch'] } : {}),
         }
       },
@@ -287,6 +290,15 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const unsetNumber = numeric && row.optional === true && row.spec.default === undefined
     const resolved: Json = value !== undefined ? value : automatic !== undefined ? automatic.value
       : unsetNumber ? null : (kind.defaultValue(row.spec) as Json)
+    if (!args.labelHidden && openerIconOf(row, tokens) !== undefined) {
+      const summary = compactSummary(view, resolved, row.spec)
+      const fieldWidth = width - paint.opener.iconReserve - paint.opener.trailingReserve
+      if (summary?.valueFirst === true && paint.labelInset + measureWidth(ctx, row.label) + paint.labelValueGap
+        + measureWidth(ctx, summary.text) + TEXT_PAD * 2 > fieldWidth) {
+        painter({ ...args, labelHidden: true })
+        return
+      }
+    }
     const rowAlpha = ctx.globalAlpha
     // An unset limit stays quiet even when there is no derived number to show.
     if (unsetNumber && value === undefined && automatic === undefined) ctx.globalAlpha *= paint.connectedOpacity

@@ -46,7 +46,7 @@ test('save destination writes the selected relative prefix through the real back
   await expect(page.locator('[data-editor-mode="raw"]')).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((problem) => problem.message.includes('SAVE_TARGET')))).toEqual([])
   let mount = box('save').locator('.dinkster-canvas-target-choice')
-  let prefixBox = box('save').getByRole('textbox', { name: 'Name', exact: true })
+  let prefixBox = box('save').getByRole('textbox', { name: 'name', exact: true })
   await expect(mount).toHaveAttribute('data-state', 'ready')
   await expect(page.getByRole('button', { name: 'Clear destination' })).toHaveCount(0)
   await capture('save-target-default')
@@ -88,7 +88,7 @@ test('save destination writes the selected relative prefix through the real back
   await open('gallery', 'destination')
   editing = 'gallery'
   mount = box('gallery').locator('.dinkster-canvas-target-choice')
-  prefixBox = box('gallery').getByRole('textbox', { name: 'Name', exact: true })
+  prefixBox = box('gallery').getByRole('textbox', { name: 'name', exact: true })
   await mount.click()
   await page.getByRole('listbox', { name: 'Mount options', exact: true }).getByRole('option').first().click()
   await expect(mount).toContainText('Project default')
