@@ -805,6 +805,25 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
   }
   let result: readonly NodeProblemGroup[] = [...groups.values()]
   if (mergeShared) {
+    const innerRefusals = (group: NodeProblemGroup, row: string, code: string, parents = new Set<string>()): boolean => {
+      const node = group.nodeId === undefined ? undefined : document.graphs[group.graphId]?.nodes[group.nodeId]
+      const child = node === undefined ? undefined : subgraphDefIdOf(node.type)
+      if (child === undefined || parents.has(child)) return false
+      const boundary = boundaryItems(document.graphs[child]?.boundary, 'inputs').find((item) => item.id === row)
+      const path = [...(group.instancePath ?? []), group.nodeId!]
+      return [boundary?.binds, ...(boundary?.alsoBinds ?? [])].some((binding) => {
+        if (binding?.kind !== 'port') return false
+        return [...groups.values()].some((inner) => inner.graphId === child && inner.nodeId === binding.node &&
+          inner.instancePath?.length === path.length && inner.instancePath.every((id, index) => id === path[index]) &&
+          inner.lines.some((line) => line.row === binding.port && line.diagnostic.code === code)) ||
+          innerRefusals({ key: '', graphId: child, nodeId: binding.node, instancePath: path, lines: [] }, binding.port, code,
+            new Set([...parents, child]))
+      })
+    }
+    result = result.map((group) => ({ ...group, lines: group.lines.filter((line) =>
+      line.row === undefined || !['solve.listIntoScalar', 'solve.scalarIntoList',
+        'validation.list-into-scalar', 'validation.scalar-into-list'].includes(line.diagnostic.code) ||
+      !innerRefusals(group, line.row, line.diagnostic.code)) })).filter((group) => group.lines.length > 0)
     const findings = new Map<string, { group: NodeProblemGroup; line: NodeProblemLine }[]>()
     for (const group of result) for (const line of group.lines) {
       const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, line.row, line.kind,

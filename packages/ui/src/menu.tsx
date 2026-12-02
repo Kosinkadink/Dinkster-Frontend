@@ -95,6 +95,7 @@ function Menu(props: {
   textAction?: boolean | undefined
   disabled?: boolean | undefined
   fill?: 'quiet' | undefined
+  intent?: ProductRole | undefined
   align?: 'start' | 'end' | undefined
   /** Match this container's width without extending below it. */
   fitTo?: (() => HTMLElement | undefined) | undefined
@@ -336,6 +337,7 @@ function Menu(props: {
         class="dinkster-button dinkster-menu-trigger"
         disabled={props.disabled}
         data-fill={props.fill}
+        data-role={props.intent}
         data-account={props.account ? '' : undefined}
         data-rail={props.rail ? '' : undefined}
         data-project={props.project ? '' : undefined}
@@ -614,6 +616,8 @@ export function ProductMenu(props: {
   disabled?: boolean
   /** A borderless text trigger; absent keeps the outlined trigger. */
   fill?: 'quiet'
+  /** The trigger's button role, as on ProductButton; absent is neutral. */
+  intent?: ProductRole
   /** The preferred trigger edge, before viewport clamping. */
   align?: 'start' | 'end'
   /** Match this container's width without extending below it. */
@@ -634,6 +638,7 @@ export function ProductMenu(props: {
       textAction={props.textAction}
       disabled={props.disabled}
       fill={props.fill}
+      intent={props.intent}
       align={props.align}
       fitTo={props.fitTo}
       attention={props.attention}

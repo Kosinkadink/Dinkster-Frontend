@@ -15,6 +15,10 @@ import Pencil from 'lucide-solid/icons/pencil'
 import ScrollText from 'lucide-solid/icons/scroll-text'
 import ShieldCheck from 'lucide-solid/icons/shield-check'
 import Unplug from 'lucide-solid/icons/unplug'
+import Repeat from 'lucide-solid/icons/repeat'
+import List from 'lucide-solid/icons/list'
+import ListFilter from 'lucide-solid/icons/list-filter'
+import { messageName } from '@dinkster/core'
 import { useAppMessage, useAppNames } from './locale.js'
 import { problemBoxSentence, type ProblemBoxAction, type ProblemBoxLine } from './problem-box.js'
 import { problemFixIcon, problemFixLabel, problemFixLabels } from './problem-fixes.js'
@@ -26,6 +30,9 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     : action === 'replace-secret' ? message('problems.action.replaceSecret')
     : action === 'trust-machine' ? message('problems.action.trustMachine')
     : action === 'edit-field' ? message('problemBox.editField')
+    : action === 'repeat-items' ? message('problemBox.repeatItems')
+    : action === 'use-one-item' ? message('problemBox.useOneItem')
+    : action === 'put-in-list' ? message('problemBox.putInList')
     : action === 'review-model' ? message('problems.action.reviewModel')
     : action === 'model-management' ? message('problems.action.modelManagement')
     : action === 'model-storage' ? message('problems.action.modelStorage')
@@ -35,6 +42,9 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
   const actionIcon = (action: ProblemBoxAction): LucideIcon => action === 'set-secret' || action === 'replace-secret' ? KeyRound
     : action === 'trust-machine' ? ShieldCheck
     : action === 'edit-field' ? Pencil
+    : action === 'repeat-items' ? Repeat
+    : action === 'use-one-item' ? ListFilter
+    : action === 'put-in-list' ? List
     : action === 'review-model' ? Download
     : action === 'model-management' || action === 'model-storage' ? FolderOpen
     : action === 'show-log' ? ScrollText
@@ -46,7 +56,10 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
     kind: line.kind,
     ...(line.row === undefined ? {} : { row: line.row }),
     ...(line.rowName === undefined || sentence(line) !== undefined ? {} : { rowName: line.rowName }),
-    message: line.rowName !== undefined && sentence(line) !== undefined ? names(sentence(line)!, { input: line.rowName })
+    message: line.listNames !== undefined && sentence(line) !== undefined
+      ? names(sentence(line)!, { input: messageName('input', line.listNames.input),
+        sender: messageName('node', line.listNames.senderIsInputs ? message('problemBox.inputs') : line.listNames.sender) })
+      : line.rowName !== undefined && sentence(line) !== undefined ? names(sentence(line)!, { input: line.rowName })
       : line.problem?.diagnostic.code === 'compile.input.missing' && line.rowName !== undefined
       && line.problem.diagnostic.hiddenRequiredField !== undefined
       ? message('problemBox.requiredHidden')
