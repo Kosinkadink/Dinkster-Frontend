@@ -4568,7 +4568,12 @@ export class CanvasRenderer {
       )
     }
 
-    if (node.frame !== undefined) return
+    // The node's fade is set unscoped above; leaving it set would make the
+    // next frame's background translucent.
+    if (node.frame !== undefined) {
+      ctx.globalAlpha = 1
+      return
+    }
     this.drawNodeContent(ctx, sceneNode, node, detailLevel, undefined, view)
     // Whole constructs have no data socket, but a drawn binding still
     // ends visibly at the node edge, like an ordinary promoted field.
