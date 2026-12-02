@@ -491,7 +491,7 @@ function decodeTextCompletions(value: unknown, where: string, diags: Diagnostic[
 function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, where: string, diags: Diagnostic[]): void {
   switch (descriptor['type']) {
     case 'ASSET':
-      checkWidgetFields(descriptor, ['type', 'accept', 'kind', 'allowUpload', 'selection'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'accept', 'kind', 'allowUpload', 'selection', 'place'], where, diags)
       if (!Array.isArray(descriptor['accept']) || !descriptor['accept'].every((value) => typeof value === 'string' && value !== '')) {
         throw new Error(`${where}.accept must be an array of non-empty strings`)
       }
@@ -503,6 +503,12 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       if (descriptor['selection'] !== undefined && typeof descriptor['selection'] !== 'boolean') {
         throw new Error(`${where}.selection must be a boolean`)
+      }
+      if (descriptor['place'] !== undefined && typeof descriptor['place'] !== 'boolean') {
+        throw new Error(`${where}.place must be a boolean`)
+      }
+      if (descriptor['place'] === true && (descriptor['selection'] === true || descriptor['allowUpload'] === true)) {
+        throw new Error(`${where}.place forbids file selection and upload`)
       }
       if (descriptor['selection'] === true && (
         !['model/vae', 'model/diffusers', 'directory/input', 'directory/dataset'].includes(String(descriptor['kind'])) ||
@@ -862,6 +868,7 @@ function widgetFor(
       kind?: unknown
       allowUpload?: unknown
       selection?: unknown
+      place?: unknown
       options?: unknown
       remote?: unknown
       labelOn?: unknown
@@ -970,6 +977,7 @@ function widgetFor(
         ...(kind !== undefined ? { kind } : {}),
         ...(descriptor.allowUpload === true ? { allowUpload: true } : {}),
         ...(descriptor.selection === true ? { selection: true } : {}),
+        ...(descriptor.place === true ? { place: true } : {}),
         ...(dflt !== undefined ? { default: dflt } : {}),
       }
     }

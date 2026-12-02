@@ -39,6 +39,7 @@ import { assetGuessCandidateToRef } from '../dialog-requests.js'
 import { SearchInput, SearchState } from '../SearchSurface.js'
 import { WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 import { AssetSelectionEditor } from './AssetSelectionEditor.js'
+import { ImagePlacePicker } from './ImagePlacePicker.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { activeProjectId } from '../projects.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
@@ -1255,6 +1256,12 @@ export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
       ...(props.bindClickAway === undefined ? {} : { bindClickAway: props.bindClickAway }),
       focusRow: () => { if (ed.target.kind === 'input') props.focusRow?.(ed.target) },
       moveRow: (direction: 1 | -1) => { if (ed.target.kind === 'input') props.moveRow?.(ed.target, direction) },
+    }
+    if (ed.spec?.place === true) {
+      return <ModalSurface title="Choose image place" modalId="image-place" onRequestClose={implementation.close}>
+        <ImagePlacePicker connection={backend.connection} current={unchanged}
+          close={implementation.close} commit={(value) => { void implementation.commitValue(value) }} />
+      </ModalSurface>
     }
     return <AssetPicker state={ed} backend={sourceBackend} current={current} unchanged={unchanged}
       {...(registry?.uploadLimits === undefined ? {} : { uploadLimits: registry.uploadLimits })}

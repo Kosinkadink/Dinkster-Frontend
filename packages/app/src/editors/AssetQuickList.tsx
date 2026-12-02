@@ -23,7 +23,7 @@ import type { WidgetEditorImplementationProps, WidgetEditorState } from '../Widg
 import { placeRow, type RowPlacement } from './row-placement.js'
 
 export function assetQuickListAllowed(spec: WidgetSpec | undefined, type: TypeExpr | undefined, mergeableTypes?: readonly string[]): boolean {
-  return spec !== undefined && isAssetWidgetInput({ widget: spec }) && spec.selection !== true && !spec.kind?.startsWith('model/') &&
+  return spec !== undefined && isAssetWidgetInput({ widget: spec }) && spec.selection !== true && spec.place !== true && !spec.kind?.startsWith('model/') &&
     !(type !== undefined && assetMultiSelect(type, mergeableTypes))
 }
 
