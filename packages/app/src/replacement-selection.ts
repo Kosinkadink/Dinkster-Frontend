@@ -288,15 +288,7 @@ export function replacementSlotMappings(
     }
   }
   visit(document.graphs[document.root]!, [], new Set([document.root]))
-  // Retained definition trees may have explicit picks even while unused by
-  // the workflow root. Their stored uses share the same body deliveries.
-  const referencedDefinitions = new Set(Object.values(document.graphs).flatMap((definition) =>
-    Object.values(definition.nodes).flatMap((node) => subgraphDefIdOf(node.type) ?? [])))
-  for (const definition of Object.values(document.graphs)) {
-    if (definition.id === document.root || referencedDefinitions.has(definition.id)) continue
-    definitionPaths.set(definition.id, [{ rootGraph: definition.id, path: [] }])
-    visit(definition, [], new Set([definition.id]), definition.id)
-  }
+  const reachableDefinitions = Object.values(document.graphs).filter((definition) => definitionPaths.has(definition.id))
   let occurrenceStable = true
   let occurrenceSolvingStable = true
   let unresolvedProjectedOutputs = false
@@ -596,7 +588,7 @@ export function replacementSlotMappings(
     // own delivery cleanup rather than a definition-wide deletion.
     return (
       canonicalJson(withoutPick(primaryNode) as unknown as Json) === canonicalJson(withoutPick(survivorNode) as unknown as Json) &&
-      Object.values(document.graphs).every((caller) =>
+      reachableDefinitions.every((caller) =>
         Object.values(caller.nodes).every(
           (node) =>
             subgraphDefIdOf(node.type) !== graph.id ||
@@ -671,7 +663,7 @@ export function replacementSlotMappings(
     const affectedDefinitions = new Set([graph.id as string])
     for (let count = -1; count !== affectedDefinitions.size; ) {
       count = affectedDefinitions.size
-      for (const caller of Object.values(document.graphs)) {
+      for (const caller of reachableDefinitions) {
         if (Object.values(caller.nodes).some((node) => affectedDefinitions.has(subgraphDefIdOf(node.type) ?? '')))
           affectedDefinitions.add(caller.id)
       }
@@ -839,7 +831,7 @@ export function replacementSlotMappings(
       const invalidBindings: { graphId: string; side: 'inputs' | 'outputs'; itemId: string; binding: NodeBoundaryBinding }[] = []
       const mixedBindings: { graphId: string; itemId: string; binding: NodeBoundaryBinding; owner: OccurrenceRef }[] = []
       const pendingDisconnects: { graphId: string; scene: Scene; wire: SceneLink; owner: OccurrenceRef; link: EffectiveLinkIdentity }[] = []
-      for (const caller of Object.values(document.graphs)) {
+      for (const caller of reachableDefinitions) {
         for (const side of ['inputs', 'outputs'] as const) {
           for (const item of boundaryItems(caller.boundary, side)) {
             for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
@@ -874,7 +866,7 @@ export function replacementSlotMappings(
       }
       for (let index = 0; index < rows.length; index++) {
         const lost = rows[index]!
-        for (const caller of Object.values(document.graphs)) {
+        for (const caller of reachableDefinitions) {
           for (const side of ['inputs', 'outputs'] as const) {
             for (const item of boundaryItems(caller.boundary, side)) {
               const bindings = [item.binds, ...(item.alsoBinds ?? [])]
@@ -897,7 +889,7 @@ export function replacementSlotMappings(
           }
         }
       }
-      for (const caller of Object.values(document.graphs)) {
+      for (const caller of reachableDefinitions) {
         const callers = new Set(
           Object.values(caller.nodes)
             .filter((node) => affectedDefinitions.has(subgraphDefIdOf(node.type) ?? ''))
