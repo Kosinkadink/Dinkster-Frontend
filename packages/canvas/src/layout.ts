@@ -2392,6 +2392,12 @@ export function layoutNode(
         content = Math.max(content, measure(row.label, 'label') + measure(shown, 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
       }
+      if (row.kind === 'widget' && row.selector !== undefined) {
+        // A choice selector must fit every option without resizing on selection.
+        const valueWidth = Math.max(0, ...normalizedComboOptions(row.spec).map((option) => measure(option.label, 'value')))
+        content = Math.max(content, measure(row.label, 'label') + valueWidth +
+          canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
+      }
       if (row.kind === 'widget' && row.viewId === 'core.curve' && !row.unfolded && tokens.widgetRowLook === 'raised-editors') {
         // Reserve the picture beside the count as well as the header's icon
         // and name; the interpolation shares the name's column below it.
