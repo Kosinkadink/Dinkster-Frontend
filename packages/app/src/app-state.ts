@@ -7292,7 +7292,7 @@ export class AppState {
     if (resolve === undefined || !listInputActions(document, resolve, diagnostic).includes(action)) return
     let target = listInputTarget(document, diagnostic, resolve)!
     const lead: CommandInvocation[] = []
-    if (target.delivery?.identity.kind === 'occurrence') {
+    if (target.delivery?.identity.kind === 'occurrence' || target.delivery?.identity.kind === 'parentLeg') {
       const invocation: CommandInvocation = { command: 'occurrence.localize', params: { graphId: target.graph.id,
         instancePath: target.instancePath, materializeBodyLinks: true } }
       const prepared = tab.store.prepareDispatch?.(invocation)

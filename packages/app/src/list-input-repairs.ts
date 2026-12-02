@@ -1,5 +1,5 @@
 import {
-  asNodeId, buildGraphConnectivity, defaultValuesOf, documentNodeResolver, elaborateInterface, elabInputsOf,
+  asNodeId, boundaryItems, buildGraphConnectivity, defaultValuesOf, documentNodeResolver, elaborateInterface, elabInputsOf,
   EMPTY_CONNECTIVITY, effectiveOccurrenceTopology, initialDynamicStateOf, isPortEndpoint, isWidgetTapRef, solveOccurrenceTypes,
   type CommandInvocation, type Diagnostic, type Json, type LinkEndpoint, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
@@ -39,7 +39,10 @@ export function listInputTarget(document: WorkflowDocument, diagnostic: Diagnost
   const net = topology === undefined ? Object.values(graph.nets).find((net) => net.sinks.some(matches))
     : delivery?.identity.kind === 'definitionNetSink' ? graph.nets[delivery.identity.netId] : undefined
   const from = delivery?.from.endpoint ?? link?.from ?? net?.source
-  return { graph, node, port, from, link, net, delivery, instancePath }
+  const boundary = delivery?.identity.kind === 'parentLeg' ? boundaryItems(graph.boundary, 'inputs')
+    .find((item) => [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
+      binding.kind === 'port' && binding.node === node.id && binding.port === port)) : undefined
+  return { graph, node, port, from, link, net, delivery, boundary, instancePath }
 }
 
 export function listInputNames(document: WorkflowDocument, resolve: SchemaResolver, diagnostic: Diagnostic): {
@@ -84,7 +87,7 @@ export function listInputInsertion(document: WorkflowDocument, resolve: SchemaRe
   position: { readonly x: number; readonly y: number }): CommandInvocation | undefined {
   if (!listInputActions(document, resolve, diagnostic).includes(action)) return undefined
   const target = listInputTarget(document, diagnostic, resolve)!
-  if (target.link === undefined && target.net === undefined) return undefined
+  if (target.link === undefined && target.net === undefined && target.boundary === undefined) return undefined
   const graphId = target.graph.id
   const type = action === 'use-one-item' ? getItemType : createListType
   const schema = resolve(type)!
@@ -93,11 +96,26 @@ export function listInputInsertion(document: WorkflowDocument, resolve: SchemaRe
   const input = action === 'use-one-item' ? 'list' : elabInputsOf(elaborateInterface(schema, node, EMPTY_CONNECTIVITY))
     .find((row) => row.address.port.startsWith('inputs.'))?.address.port
   if (input === undefined) return undefined
+  let replace: CommandInvocation[]
+  if (target.boundary !== undefined) {
+    const { binds, id: itemId } = target.boundary
+    replace = binds.kind === 'port' && binds.node === target.node.id && binds.port === target.port
+      ? [{ command: 'boundary.setBinding', params: { graphId, side: 'inputs', itemId, node: nodeId, port: input } }]
+      : [
+        { command: 'boundary.removeBinding', params: { graphId, itemId, node: target.node.id, port: target.port } },
+        { command: 'boundary.addBinding', params: { graphId, itemId, node: nodeId, port: input } },
+      ]
+  } else {
+    replace = [
+      target.link === undefined
+        ? { command: 'net.disconnectInput', params: { graphId, netId: target.net!.id, to: { node: target.node.id, port: target.port } } }
+        : { command: 'link.disconnect', params: { graphId, linkId: target.link.id } },
+      { command: 'link.connect', params: { graphId, from: target.from!, to: { node: nodeId, port: input } } },
+    ]
+  }
   return { command: 'batch', params: { invocations: [
     { command: 'node.add', params: { graphId, type, position, values: { ...node.values, ...(action === 'use-one-item' ? { index: 0 } : {}) }, dynamic } },
-    ...(target.link === undefined ? [{ command: 'net.disconnectInput', params: { graphId, netId: target.net!.id, to: { node: target.node.id, port: target.port } } }]
-      : [{ command: 'link.disconnect', params: { graphId, linkId: target.link.id } }]),
-    { command: 'link.connect', params: { graphId, from: target.from, to: { node: nodeId, port: input } } },
+    ...replace,
     { command: 'link.connect', params: { graphId, from: { node: nodeId, port: action === 'use-one-item' ? 'item' : 'list' }, to: { node: target.node.id, port: target.port } } },
   ] } as unknown as Json }
 }
