@@ -87,6 +87,11 @@ describe('registered widget disposition inventory', () => {
     expect(drawn({ prefix: 'renders/portrait' }).parts).toEqual([{ text: t('saveTargetWidget.projectDefault'), look: 'resolved' }, { text: '/renders/portrait' }])
     // An empty target reads as Project default with the declared name.
     expect(drawn(null, facts).run).toBe('output/ComfyUI')
+    // The host's place names replace ready mount ids; a missing mount keeps its stored id.
+    const named = { SAVE_TARGET: { ...facts.SAVE_TARGET, names: { output: 'Outputs', archive: 'Archive' } } }
+    expect(drawn({ mount: 'archive', prefix: 'renders/portrait' }, named).run).toBe('Archive/renders/portrait')
+    expect(drawn({ mount: 'models-checkpoint', prefix: 'renders/portrait' }, named).parts).toEqual([
+      { text: 'models-checkpoint', look: 'gone' }, { text: 'Outputs', look: 'resolved' }, { text: '/renders/portrait' }])
     // A missing mount still names the unavailable destination instead of suggesting a root path.
     const noDefault = { SAVE_TARGET: { ready: ['output', 'archive'] } }
     expect(drawn({ prefix: 'renders/portrait' }, noDefault).parts).toEqual([{ text: t('saveTargetWidget.noOutputMount'), look: 'resolved' }, { text: '/renders/portrait' }])

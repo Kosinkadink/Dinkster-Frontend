@@ -651,6 +651,7 @@
   "saveTargetWidget.title": "保存目标",
   "saveTargetWidget.default": "默认输出",
   "saveTargetWidget.mount": "可写挂载点",
+  "saveTargetWidget.saveTo": "保存到",
   "saveTargetWidget.prefix": "相对文件名前缀",
   "saveTargetWidget.naming": "名称后会自动添加编号和文件类型。使用 / 创建子文件夹。",
   "saveTargetWidget.namingWithSuffix": "名称后会自动添加编号和 {suffix}。使用 / 创建子文件夹。",

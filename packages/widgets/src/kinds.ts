@@ -1130,11 +1130,13 @@ export const cameraAngleView: WidgetView<string> = {
 /**
  * What the host tells a closed save target row about this machine's
  * mounts, under the SAVE_TARGET key of the row's host facts: the project's
- * default output mount and the ready writable mounts.
+ * default output mount, the ready writable mounts, and the names the host
+ * shows for mounts (Storage's place names).
  */
 export interface SaveTargetFacts {
   readonly projectMount?: string
   readonly ready: readonly string[]
+  readonly names?: Readonly<Record<string, string>>
 }
 
 const saveTargetFacts = (facts: Readonly<Record<string, Json>> | undefined): SaveTargetFacts | undefined => {
@@ -1143,7 +1145,9 @@ const saveTargetFacts = (facts: Readonly<Record<string, Json>> | undefined): Sav
   const ready = entry['ready']
   if (!Array.isArray(ready) || !ready.every((id) => typeof id === 'string')) return undefined
   const projectMount = entry['projectMount']
-  return { ready: ready as string[], ...(typeof projectMount === 'string' ? { projectMount } : {}) }
+  const names = entry['names']
+  return { ready: ready as string[], ...(typeof projectMount === 'string' ? { projectMount } : {}),
+    ...(isJsonObject(names) ? { names: Object.fromEntries(Object.entries(names).filter((row): row is [string, string] => typeof row[1] === 'string')) } : {}) }
 }
 
 /**
@@ -1159,7 +1163,8 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     const facts = saveTargetFacts(state.hostFacts)
-    const projectMount = facts?.projectMount ?? t(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount')
+    const name = (id: string) => facts?.names?.[id] ?? id
+    const projectMount = facts?.projectMount !== undefined ? name(facts.projectMount) : t(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount')
     const declared = isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? spec.default : undefined
     const shown: SaveTarget | ProjectDefaultTarget | null = value === null && declared !== undefined ? { prefix: declared.prefix } : value
     const named = isSaveTarget(shown) ? shown : undefined
@@ -1172,7 +1177,7 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
       return
     }
     if (named !== undefined && (facts === undefined || facts.ready.includes(named.mount))) {
-      compactRow(ctx, label, `${named.mount}/${named.prefix}`, state, 'widget.edit', false)
+      compactRow(ctx, label, `${name(named.mount)}/${named.prefix}`, state, 'widget.edit', false)
       return
     }
     compactRow(ctx, label, named !== undefined ? `${named.mount}/${named.prefix}` : `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {

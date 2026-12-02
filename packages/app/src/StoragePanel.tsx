@@ -22,14 +22,13 @@ import { ModelSettings } from './ModelSettings.js'
 import { MountFolderForm } from './MountFolderForm.js'
 import { failureMessage, folderFailureMessage, folderWriteFailureMessage } from './request-failure.js'
 import { FolderPath } from './FolderPath.js'
+import { normalizedPath, placeLabel } from './storage-places.js'
 
 type NativeBackend = Extract<Backend, { protocol: 'dinkster' }>
 type MenuEntry = ProductMenuItem | 'separator'
 type ModelLocation = ModelSettingsState['locations'][number]
 type Place = { readonly location?: ModelLocation; readonly mount?: MountDescriptor }
 
-/** Stored names the engine creates; they read as words. A name the person gave is shown as given. */
-const placeWords = ['models', 'output', 'imports', 'input', 'downloads'] as const
 /** Each place's square and its part of the size bar, biggest place first. */
 const placePalette = ['CONTROL_NET', 'IMAGE', 'CONDITIONING', 'MODEL', 'LATENT', 'MASK', 'CLIP', 'VAE'] as const
 
@@ -237,7 +236,6 @@ export function StorageFolders(props: {
   const all = () => (locations()?.mounts.map((row) => ({ ...selected().find((mount) => mount.id === row.id), ...row })) ?? selected())
     .filter((row): row is MountDescriptor & { path?: string } => row.mode !== undefined && row.state !== undefined)
   const modelIds = createMemo(() => new Set(models()?.locations.flatMap((row) => row.mounts) ?? []))
-  const normalizedPath = (value: string) => value.replaceAll('\\', '/').replace(/\/+$/, '')
   const parentOf = (location: ModelSettingsState['locations'][number]) => location.kind ? models()?.locations
     .find((row) => !row.kind && normalizedPath(location.path).startsWith(`${normalizedPath(row.path)}/`) &&
       !normalizedPath(location.path).slice(normalizedPath(row.path).length + 1).includes('/')) : undefined
@@ -389,10 +387,7 @@ export function StorageFolders(props: {
     })
     return [...pairs, ...mounts.filter((row) => !paired.has(row.id)).map((mount): Place => ({ mount }))]
   }
-  const placeName = (place: Place) => {
-    const id = place.location?.id ?? place.mount!.id
-    return (placeWords as readonly string[]).includes(id) ? message(`storagePanel.place.${id}`) : id
-  }
+  const placeName = (place: Place) => placeLabel(message, place.location?.id ?? place.mount!.id)
   const placeBytes = (place: Place) => {
     const size = place.mount?.state === 'ready' && place.mount.folderSize?.status === 'available' ? place.mount.folderSize.bytes : undefined
     if (size !== undefined || !place.location) return size

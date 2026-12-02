@@ -19,6 +19,7 @@ import { createRemoteCombo } from './ComboEditorImplementation.js'
 import { ComboOptionsEditor } from './ComboOptionsEditor.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
+import { fetchSavePlaces, placeLabel } from '../storage-places.js'
 
 /**
  * What a declared lookup has for the open row, owned by the host. The list
@@ -100,7 +101,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     setMountFailed(false)
     const backend = host.app.backendForTab(ed.tab)
     if (backend.protocol !== 'dinkster') { setMountFailed(true); return }
-    void backend.connection.fetchMountSettings().then((settings) => {
+    void fetchSavePlaces(backend.connection).then((settings) => {
       if (live && request === mountRequest) setMountSettings(settings)
     }).catch(() => {
       if (live && request === mountRequest) setMountFailed(true)
@@ -140,7 +141,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       const settings = mountSettings()
       if (settings === undefined) return []
       const ready = settings.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError)
-      const available = ready.map((entry) => ({ value: entry.id, label: entry.id }))
+      const available = ready.map((entry) => ({ value: entry.id, label: placeLabel(message, entry.id) }))
       return [
         ...(typeof stored === 'string' && stored !== '' && !ready.some((entry) => entry.id === stored)
           ? [{ value: stored, label: stored, info: message('mountWidget.notAvailable') }] : []),
