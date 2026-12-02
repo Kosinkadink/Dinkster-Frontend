@@ -764,7 +764,7 @@ export interface NodeViewState {
   /** Chosen schema widget representation id per input/value key. */
   readonly views?: Readonly<Record<string, string>>
   /**
-   * Height in whole lines of each multiline text box the user resized, by
+   * Height in lines of each multiline text box the user resized, by
    * input/value key. Absent = the height the widget declares.
    */
   readonly textLines?: Readonly<Record<string, number>>

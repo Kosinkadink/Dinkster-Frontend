@@ -1164,23 +1164,23 @@ describe('in-node text output region', () => {
     expect(folded.height).toBe(withTextOutputRegion(base, defaultTokens, 20).height - row * 6)
   })
 
-  it('takes the node height in whole rows, at least two, and keeps the text boxes', () => {
+  it('takes the node height by the pixel, at least two rows, and keeps the text boxes', () => {
     const base = doLayout([widget('prompt', { type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'STRING', options: { multiline: true } } }), widget('w')])
     const caption = defaultTokens.previewCaptionHeight
     const row = defaultTokens.rowHeight
     const two = withTextOutputRegion(base, defaultTokens, 1)
-    // A node made two and a half rows taller shows two more whole rows.
+    // A node made two and a half rows taller gives all of it to the region.
     const taller = withTextOutputRegion({ ...base, height: two.height + row * 2.5 }, defaultTokens, 1)
-    expect(taller.textOutput?.height).toBe(caption + row * 4)
-    expect(taller.height).toBe(two.height + row * 2)
+    expect(taller.textOutput?.height).toBe(caption + row * 4.5)
+    expect(taller.height).toBe(two.height + row * 2.5)
     expect(taller.rows).toEqual(two.rows)
     // Sized shorter than two rows, it keeps two.
     expect(withTextOutputRegion({ ...base, height: base.minHeight + 1 }, defaultTokens, 6).textOutput?.height).toBe(caption + row * 2)
     expect(two.minHeight).toBe(two.height)
-    // Dragging the bar moves the edge by whole rows.
-    const dragged = projectNodeLayoutHeight(two, two.height + row * 1.5, defaultTokens)
-    expect(dragged.textOutput?.height).toBe(caption + row * 3)
-    expect(dragged.height).toBe(two.height + row)
+    // Dragging the bar moves the edge with the pointer.
+    const dragged = projectNodeLayoutHeight(two, two.height + 7, defaultTokens)
+    expect(dragged.textOutput?.height).toBe(caption + row * 2 + 7)
+    expect(dragged.height).toBe(two.height + 7)
     expect(dragged.rows).toEqual(two.rows)
     expect(projectNodeLayoutHeight(two, 0, defaultTokens).textOutput?.height).toBe(caption + row * 2)
   })

@@ -1303,11 +1303,12 @@ describe('view.setTextBoxLines', () => {
     expect(store.doc.view.graphs.g0!.nodes.n1).toEqual({ position: { x: 10, y: 20 } })
   })
 
-  it('refuses a height that is not a positive whole number of lines', () => {
+  it('keeps parts of a line and refuses a height that is not a positive number of lines', () => {
     const store = makeStore()
-    for (const lines of [0, -2, 2.5, '4']) {
+    for (const lines of [0, -2, Number.POSITIVE_INFINITY, '4']) {
       expect(store.dispatch(invocation(lines)).ok).toBe(false)
     }
+    expect(store.dispatch(invocation(2.5)).ok).toBe(true)
     expect(store.dispatch({ ...invocation(4), params: { ...invocation(4).params, nodeId: 'missing' } }).ok).toBe(false)
   })
 })
