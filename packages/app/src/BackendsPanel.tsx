@@ -54,6 +54,7 @@ function BackendRow(props: {
   readonly defaultBackend: Backend
   readonly connections: ReturnType<typeof createConnectionProfiles>
   readonly activeBackendId?: string | undefined
+  readonly focusBackend?: { readonly id: string } | undefined
   readonly tick: () => number
   readonly onOpenStorage?: ((backend: Backend) => void) | undefined
   readonly onOpenResources?: ((backend: Backend) => void) | undefined
@@ -69,6 +70,7 @@ function BackendRow(props: {
   const [connectFailed, setConnectFailed] = createSignal(false)
   const [connectionFailure, setConnectionFailure] = createSignal<Diagnostic>()
   const [opened, setOpened] = createSignal(props.backend?.id === (props.activeBackendId ?? props.defaultBackend.id))
+  createEffect(() => { if (props.backend !== undefined && props.focusBackend?.id === props.backend.id) setOpened(true) })
   const [confirmRestart, setConfirmRestart] = createSignal(false)
   let retired = false
   onCleanup(() => { retired = true })
@@ -201,6 +203,8 @@ function BackendRow(props: {
 export function BackendsPanel(props: {
   readonly app: AppState
   readonly activeBackendId?: string | undefined
+  /** Opens this backend's row; a new object asks again after the row was closed. */
+  readonly focusBackend?: { readonly id: string } | undefined
   readonly onOpenStorage?: (backend: Backend) => void
   readonly onOpenResources?: (backend: Backend) => void
   readonly onOpenSettings?: (backend: Backend) => void
@@ -300,7 +304,7 @@ export function BackendsPanel(props: {
       <For each={addresses()}>{(address) => {
         const backend = () => backends().find((backend) => canonicalBackendUrl(backend.baseUrl) === address)
         const label = () => backend()?.label ?? connections.matching(address)[0]?.name ?? address
-        return <BackendRow app={props.app} url={address} name={label()} backend={backend()} defaultBackend={backends()[0]!} connections={connections} activeBackendId={props.activeBackendId} tick={tick}
+        return <BackendRow app={props.app} url={address} name={label()} backend={backend()} defaultBackend={backends()[0]!} connections={connections} activeBackendId={props.activeBackendId} focusBackend={props.focusBackend} tick={tick}
           removing={removingUrl() === address} onRemove={() => { connections.dismissError(); setRemovingUrl(address) }} onCancelRemove={() => { connections.dismissError(); setRemovingUrl(undefined) }}
           onOpenStorage={props.onOpenStorage} onOpenResources={props.onOpenResources} onOpenSettings={props.onOpenSettings} />
       }}</For>
