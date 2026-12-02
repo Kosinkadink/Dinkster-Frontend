@@ -798,6 +798,22 @@ test('right-zone tab strip keeps every tab in a row that scrolls sideways, with 
   await page.mouse.wheel(0, -2000)
   await expect.poll(async () => (await scroll()).left).toBe(0)
 
+  // The thin bar sits over the row's bottom edge, clear of the selected
+  // tab's underline, and dragging its thumb scrolls the row.
+  const thumb = zone.getByTestId('dock-zone-tab-scrollbar').locator('.dock-zone-tab-scrollbar-thumb')
+  await expect(thumb).toBeVisible()
+  const thumbBox = (await thumb.boundingBox())!
+  const selectedBox = (await zone.locator('[role="tab"][aria-selected="true"]').boundingBox())!
+  expect(thumbBox.y + 1).toBeGreaterThanOrEqual(selectedBox.y + selectedBox.height + 3)
+  await page.mouse.move(thumbBox.x + thumbBox.width / 2, thumbBox.y + thumbBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(thumbBox.x + thumbBox.width / 2 + 400, thumbBox.y + thumbBox.height / 2, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => (await scroll()).left).toBe((await scroll()).max)
+  await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2)
+  await page.mouse.wheel(0, -2000)
+  await expect.poll(async () => (await scroll()).left).toBe(0)
+
   // The all-tabs menu lists every tab, in strip order.
   await zone.getByTestId('dock-zone-overflow-button').click()
   const menu = zone.getByTestId('dock-zone-overflow-menu')
@@ -856,10 +872,15 @@ test('right-zone tab strip keeps every tab in a row that scrolls sideways, with 
   // resurrect the menu without a fresh activation.
   await overflowButton.click()
   await expect(menu).toBeVisible()
+  const body = zone.locator('[role="tabpanel"]:not([hidden])')
+  const clippedBodyTop = (await body.boundingBox())!.y
   await page.getByTestId('rail-resize').focus()
   await page.keyboard.press('End')
   await expect(overflowButton).not.toBeVisible()
   await expect(menu).not.toBeVisible()
+  // The panel body stays put whether tabs are cut or not.
+  await expect(zone.getByTestId('dock-zone-tab-scrollbar')).toBeHidden()
+  expect((await body.boundingBox())!.y).toBe(clippedBodyTop)
   await page.keyboard.press('Home')
   await expect(overflowButton).toBeVisible()
   await expect(menu).not.toBeVisible()
