@@ -67,6 +67,7 @@ const absentPolicyLine = (input: InputSpec): readonly string[] => {
 }
 
 export function regionContractTooltip(region: RegionContract, continuationLabel?: string): TooltipContent {
+  if (region.kind === 'repeat') return { title: translate('canvas.hover.region.repeatTitle'), lines: [] }
   const detail = Object.entries(region.outputRoles ?? {}).flatMap(([id, role]) => role.kind === 'flatten'
     ? [translate('canvas.hover.region.flatten', { id })]
     : role.kind === 'compact'

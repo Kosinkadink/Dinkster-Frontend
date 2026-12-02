@@ -149,6 +149,7 @@
   "canvas.hover.region.zip": "各列表一起读取，第一个项目对应第一个项目。",
   "canvas.hover.region.cross": "运行各列表项目的每一种组合。",
   "canvas.hover.region.whileTitle": "条件循环区域",
+  "canvas.hover.region.repeatTitle": "重复",
   "canvas.hover.region.while": "反复运行内部内容，直到 {output} 为假。{state} 从每次运行传递到下一次。",
   "canvas.hover.region.continuation": "Continuation",
   "canvas.hover.subgraphMark": "在子图节点上显示为 {label}",
