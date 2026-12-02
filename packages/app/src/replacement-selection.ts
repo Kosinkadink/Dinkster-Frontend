@@ -7,6 +7,7 @@ import {
   asRerouteId,
   boundaryItems,
   buildGraphConnectivity,
+  buildRerouteIndex,
   catalogTypesCompatible,
   canonicalJson,
   canonicalTypeIdOf,
@@ -36,6 +37,7 @@ import {
   scopeRowsOf,
   solveGraphTypes,
   subgraphDefIdOf,
+  traceEndpoint,
   typesCompatible,
   type BoundaryBinding,
   type CommandInvocation,
@@ -128,6 +130,11 @@ interface ReplacementRowLoss {
 /** Reconsider original deliveries on each pass so a leader can restore a port. */
 function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: SchemaResolver, excluded: ReadonlySet<string>) {
   const originalConnectivity = buildGraphConnectivity(before)
+  const originalIndex = buildRerouteIndex(initial)
+  const producer = (from: LinkEndpoint): PortRef | undefined => {
+    const traced = traceEndpoint(initial, from, originalIndex)
+    return traced.kind === 'output' ? traced.ref : undefined
+  }
   const original = new Map(Object.values(before.nodes).flatMap((node) => {
     const schema = resolve(node.type)
     return schema === undefined || excluded.has(node.id) ||
@@ -145,6 +152,11 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
     const solved = solveGraphTypes(graph, resolve, { promoteGhosts: false })
     const mappings = new Map<string, string | undefined>()
     const address = (node: string, direction: string, port: string) => JSON.stringify([node, direction, port])
+    const mappedPins = new Map<string, { before: ElaboratedInput | ElaboratedOutput; after: ElaboratedInput | ElaboratedOutput }>()
+    const compatible = (from: TypeExpr, to: TypeExpr) => {
+      const acceptance = resolve.typeAcceptance?.()
+      return acceptance === undefined ? typesCompatible(from, to) : catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to)
+    }
     for (const [id, previous] of original) {
       const node = graph.nodes[id]
       const schema = node === undefined ? undefined : resolve(node.type)
@@ -189,21 +201,22 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
               ? typesCompatible(from, to)
               : (catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to))
               }
-              return (
-                Object.values(initial.links).every((wire) => {
-            const end = direction === 'input' ? wire.to : wire.from
-            if (!isPortEndpoint(end) || end.node !== id || end.port !== pin.address.port) return true
-            const other = direction === 'input' ? wire.from : wire.to
-            const type = isPortEndpoint(other) ? solved.portTypeOf(other.node, direction === 'input' ? 'output' : 'input', other.port) : undefined
-            return accepts(type ?? pin.spec.type)
-          }) && Object.values(initial.nets).every((net) => {
-            if (direction === 'output' && net.source.node === id && net.source.port === pin.address.port)
-              return net.sinks.every((sink) => accepts(solved.portTypeOf(sink.node, 'input', sink.port) ?? pin.spec.type))
-            if (direction === 'input' && net.sinks.some((sink) => sink.node === id && sink.port === pin.address.port))
-              return accepts(solved.portTypeOf(net.source.node, 'output', net.source.port) ?? pin.spec.type)
-            return true
-          })
-              )
+              const neighbors: TypeExpr[] = []
+              for (const wire of Object.values(initial.links)) {
+                const from = producer(wire.from)
+                const end = direction === 'input' ? wire.to : from
+                if (end === undefined || !isPortEndpoint(end) || end.node !== id || end.port !== pin.address.port) continue
+                const other = direction === 'input' ? from : wire.to
+                if (other !== undefined && isPortEndpoint(other))
+                  neighbors.push(solved.portTypeOf(other.node, direction === 'input' ? 'output' : 'input', other.port) ?? pin.spec.type)
+              }
+              for (const net of Object.values(initial.nets)) {
+                if (direction === 'output' && net.source.node === id && net.source.port === pin.address.port)
+                  neighbors.push(...net.sinks.map((sink) => solved.portTypeOf(sink.node, 'input', sink.port) ?? pin.spec.type))
+                if (direction === 'input' && net.sinks.some((sink) => sink.node === id && sink.port === pin.address.port))
+                  neighbors.push(solved.portTypeOf(net.source.node, 'output', net.source.port) ?? pin.spec.type)
+              }
+              return neighbors.length === 0 ? accepts(pin.spec.type) : direction === 'output' ? neighbors.some(accepts) : neighbors.every(accepts)
             })
             .sort((a, b) => Number(b.target.spec.id === pin.spec.id) - Number(a.target.spec.id === pin.spec.id)),
         )
@@ -235,6 +248,7 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
         for (const [index, pin] of oldPins.entries()) {
           const target = [...assigned].find(([, owner]) => owner === index)?.[0]
           mappings.set(address(id, direction, pin.address.port), target === undefined ? undefined : targets[target]!.address.port)
+          if (target !== undefined) mappedPins.set(address(id, direction, pin.address.port), { before: pin, after: targets[target]! })
         }
       }
     }
@@ -245,19 +259,33 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
       const port = mappings.get(key)
       return port === undefined ? undefined : { ...end, port: asPortId(port) }
     }
+    const retainsDelivery = (from: LinkEndpoint, to: LinkEndpoint): boolean => {
+      const source = producer(from)
+      if (source === undefined || !isPortEndpoint(to)) return true
+      const pin = mappedPins.get(address(source.node, 'output', source.port))
+      if (pin === undefined || (pin.before.address.port === pin.after.address.port &&
+        canonicalJson(pin.before.spec.type as unknown as Json) === canonicalJson(pin.after.spec.type as unknown as Json))) return true
+      const sink = endpoint(to, 'input')
+      if (sink === undefined || !isPortEndpoint(sink)) return false
+      const fromType = solved.portTypeOf(source.node, 'output', pin.after.address.port) ?? pin.after.spec.type
+      const target = mappedPins.get(address(to.node, 'input', to.port))?.after
+      const toType = solved.portTypeOf(sink.node, 'input', sink.port) ?? target?.spec.type
+      return toType === undefined || compatible(fromType, admittedInputType(toType,
+        target?.kind === 'input' && target.spec.acceptsList === true, cardinalityOf(fromType)))
+    }
     graph = {
       ...initial,
       links: Object.fromEntries(Object.entries(initial.links).flatMap(([id, wire]) => {
         const from = endpoint(wire.from, 'output')
         const to = endpoint(wire.to, 'input')
-        return from === undefined || to === undefined ? [] : [[id, { ...wire, from, to }]]
+        return from === undefined || to === undefined || !retainsDelivery(wire.from, wire.to) ? [] : [[id, { ...wire, from, to }]]
       })),
       nets: Object.fromEntries(Object.entries(initial.nets).flatMap(([id, net]) => {
         const source = endpoint(net.source, 'output')
         if (source === undefined || !isPortEndpoint(source)) return []
         const sinks = net.sinks.flatMap((sink) => {
           const to = endpoint(sink, 'input')
-          return to !== undefined && isPortEndpoint(to) ? [to] : []
+          return to !== undefined && isPortEndpoint(to) && retainsDelivery(net.source, sink) ? [to] : []
         })
         return [[id, { ...net, source, sinks }]]
       })),
@@ -360,7 +388,13 @@ export function replacementSlotMappings(
   readonly rowLosses: readonly ReplacementRowLoss[]
   readonly callerUnbinds: readonly CommandInvocation[]
   readonly callerNets: readonly { readonly graphId: string; readonly netId: string }[]
-  readonly remoteCommands?: readonly CommandInvocation[]
+  readonly remoteMappings?: readonly {
+    readonly graphId: string
+    readonly node: string
+    readonly port: string
+    readonly target: string
+    readonly direction: 'input' | 'output'
+  }[]
   readonly occurrenceMappings?: readonly {
     readonly owner: string
     readonly node: string;
@@ -1951,7 +1985,9 @@ export function replacementSlotMappings(
   }
   const rowLosses = rowLossesFor(mappings)
   const callerLosses = callerLossesFor(rowLosses, mappings, dynamic)
-  const remoteCommands: CommandInvocation[] = []
+  const remoteMappings: {
+    graphId: string; node: string; port: string; target: string; direction: 'input' | 'output'
+  }[] = []
   const occurrenceMappings: {
     owner: string
     node: string
@@ -1995,6 +2031,10 @@ export function replacementSlotMappings(
         widgetMeasure: () => undefined,
       })
       stable &&= remote.stable
+      for (const [key, target] of remote.ports) {
+        const [node, direction, port] = JSON.parse(key) as [string, 'input' | 'output', string]
+        if (target !== undefined && target !== port) remoteMappings.push({ graphId: before.id, node, direction, port, target })
+      }
       for (const [id, wire] of Object.entries(initial.links)) {
         const next = remote.graph.links[id]
         if (next === undefined) {
@@ -2006,21 +2046,6 @@ export function replacementSlotMappings(
               scene: remoteScene,
               wire: drawn,
               incoming: false,
-            })
-        } else {
-          if (canonicalJson(wire.from) !== canonicalJson(next.from))
-            remoteCommands.push({
-              command: 'link.rewireSource',
-              params: {
-                graphId: before.id,
-                linkIds: [id],
-                from: { ...next.from },
-              },
-            })
-          if (canonicalJson(wire.to) !== canonicalJson(next.to))
-            remoteCommands.push({
-              command: 'link.rewire',
-              params: { graphId: before.id, linkId: id, to: { ...next.to } },
             })
         }
       }
@@ -2036,36 +2061,11 @@ export function replacementSlotMappings(
               incoming: false,
             })
         } else {
-          if (canonicalJson(net.source) !== canonicalJson(next.source))
-            remoteCommands.push({
-              command: 'net.setSource',
-              params: {
-                graphId: before.id,
-                netId: id,
-                source: { ...next.source },
-              },
-            })
           for (const sink of net.sinks) {
             const target = next.sinks.find((candidate) => candidate.node === sink.node && candidate.port === sink.port)
             if (target !== undefined) continue
             const mapped = remote.ports.get(JSON.stringify([sink.node, 'input', sink.port]))
-            if (mapped !== undefined) {
-              remoteCommands.push(
-                {
-                  command: 'net.disconnectInput',
-                  params: { graphId: before.id, to: { ...sink } },
-                },
-                {
-                  command: 'net.connectInput',
-                  params: {
-                    graphId: before.id,
-                    netId: id,
-                    to: { ...sink, port: mapped },
-                  },
-                },
-              )
-              continue
-            }
+            if (mapped !== undefined && next.sinks.some((candidate) => candidate.node === sink.node && candidate.port === mapped)) continue
             const drawn = remoteScene.links.find(
               (wire) => wire.netId === id && wire.to.kind === 'port' &&
             wire.to.node === sink.node && wire.to.port === sink.port,
@@ -2118,31 +2118,33 @@ export function replacementSlotMappings(
           target: target ?? null,
           direction,
         })
-        if (target !== undefined) continue
-        for (const delivery of deliveries.filter((wire) => wire.identity.kind === 'occurrence')) {
-          const drawn = localScene.links.find(
-            (wire) => canonicalJson(wire.effectiveIdentity as unknown as Json) === canonicalJson(delivery.identity as unknown as Json),
+      }
+      for (const [index, delivery] of effective.links.entries()) {
+        const id = `replacement-trial-${index}`
+        if (initial.links[id] === undefined || remote.graph.links[id] !== undefined) continue
+        if (delivery.identity.kind !== 'occurrence') continue
+        const drawn = localScene.links.find(
+          (wire) => canonicalJson(wire.effectiveIdentity as unknown as Json) === canonicalJson(delivery.identity as unknown as Json),
+        )
+        const disconnect = planOccurrenceLinkCommand(document, documentResolver(document, resolve), {
+          command: 'occurrence.link.disconnect',
+          owner,
+          bodyGraph: graph.id,
+          link: delivery.identity,
+        })?.invocation
+        if (drawn === undefined || disconnect === undefined) stable = false
+        else if (
+          !callerLosses.callerLosses.some(
+            (loss) => loss.disconnect !== undefined && canonicalJson(loss.disconnect.params) === canonicalJson(disconnect.params),
           )
-          const disconnect = planOccurrenceLinkCommand(document, documentResolver(document, resolve), {
-            command: 'occurrence.link.disconnect',
-            owner,
-            bodyGraph: graph.id,
-            link: delivery.identity,
-          })?.invocation
-          if (drawn === undefined || disconnect === undefined) stable = false
-          else if (
-            !callerLosses.callerLosses.some(
-              (loss) => loss.disconnect !== undefined && canonicalJson(loss.disconnect.params) === canonicalJson(disconnect.params),
-            )
-          )
-            callerLosses.callerLosses.push({
-              graphId: graph.id,
-              scene: localScene,
-              wire: drawn,
-              incoming: direction === 'input',
-              disconnect,
-            })
-        }
+        )
+          callerLosses.callerLosses.push({
+            graphId: graph.id,
+            scene: localScene,
+            wire: drawn,
+            incoming: false,
+            disconnect,
+          })
       }
     }
   }
@@ -2152,7 +2154,7 @@ export function replacementSlotMappings(
     dynamic,
     constructs,
     ...callerLosses,
-    remoteCommands,
+    remoteMappings,
     occurrenceMappings,
     stable:
       stable &&
@@ -2318,10 +2320,10 @@ export function replacementSelectionInvocation(
       replacement: {
         nodeId,
         mappings: plan.mappings.map(({ node, port, target, direction }) => ({ node, port, target, direction })),
+        remoteMappings: (plan.remoteMappings ?? []) as unknown as Json,
         occurrenceMappings: (plan.occurrenceMappings ?? []) as unknown as Json,
       },
     },
   })
-  invocations.push(...(plan.remoteCommands ?? []))
   return { command: 'batch', params: { invocations } as unknown as Json }
 }

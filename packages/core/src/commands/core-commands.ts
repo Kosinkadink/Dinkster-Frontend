@@ -611,6 +611,40 @@ const nodeRemove: CommandDefinition = {
             typeof mapping.target === 'string' && (mapping.direction === 'input' || mapping.direction === 'output')))
         return [err('params.invalid', 'node.remove: replacement must identify an existing surviving node and input/output mappings')]
       const mappings = replacement.mappings as readonly (JsonObject & { node: string; port: string; target: string; direction: string })[]
+      if (replacement.remoteMappings !== undefined) {
+        if (!Array.isArray(replacement.remoteMappings) || !replacement.remoteMappings.every((mapping) =>
+          isObj(mapping) && typeof mapping.graphId === 'string' && typeof mapping.node === 'string' &&
+          doc.graphs[mapping.graphId]?.nodes[mapping.node] !== undefined &&
+          !(mapping.graphId === graphId && ids.includes(mapping.node)) && typeof mapping.port === 'string' &&
+          typeof mapping.target === 'string' && (mapping.direction === 'input' || mapping.direction === 'output')))
+          return [err('params.invalid', 'node.remove: remote mappings must name surviving graph ports')]
+        const remote = replacement.remoteMappings as readonly {
+          graphId: string; node: string; port: string; target: string; direction: string
+        }[]
+        // Apply every endpoint against the same graph so input swaps cannot displace a driver.
+        for (const id of new Set(remote.map((mapping) => mapping.graphId))) {
+          const source = doc.graphs[id]!
+          const endpoint = (end: LinkEndpoint, direction: string): LinkEndpoint => {
+            if (!isPortEndpoint(end)) return end
+            const mapping = remote.find((item) => item.graphId === id && item.node === end.node &&
+              item.port === end.port && item.direction === direction)
+            return mapping === undefined ? end : { ...end, port: asPortId(mapping.target) }
+          }
+          for (const [linkId, link] of Object.entries(source.links)) {
+            const from = endpoint(link.from, 'output')
+            const to = endpoint(link.to, 'input')
+            if (from !== link.from) tx.set(['graphs', id, 'links', linkId, 'from'], from as unknown as Json)
+            if (to !== link.to) tx.set(['graphs', id, 'links', linkId, 'to'], to as unknown as Json)
+          }
+          for (const [netId, net] of Object.entries(source.nets)) {
+            const from = endpoint(net.source, 'output')
+            const sinks = net.sinks.map((sink) => endpoint(sink, 'input'))
+            if (from !== net.source) tx.set(['graphs', id, 'nets', netId, 'source'], from as unknown as Json)
+            if (sinks.some((sink, index) => sink !== net.sinks[index]))
+              tx.set(['graphs', id, 'nets', netId, 'sinks'], sinks as unknown as Json)
+          }
+        }
+      }
       if (replacement.occurrenceMappings !== undefined) {
         if (
           !Array.isArray(replacement.occurrenceMappings) ||

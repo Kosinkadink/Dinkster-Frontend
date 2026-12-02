@@ -1074,6 +1074,68 @@ describe('replace a node or selection', () => {
     },
   )
 
+  it.each(['fanout-direct', 'fanout-net', 'fanout-routed', 'none-routed', 'swap-direct', 'swap-net', 'occurrence-direct', 'occurrence-routed'])(
+    'preserves each accepting delivery when remote ports change, %s', (mode) => {
+      const swap = mode.startsWith('swap')
+      const net = mode.endsWith('net')
+      const routed = mode.endsWith('routed')
+      const none = mode.startsWith('none')
+      const occurrence = mode.startsWith('occurrence')
+      const old = schema('old', [output('trigger', 'BOOLEAN')])
+      const target = schema('target', [])
+      const remote = schema('remote', [input('trigger', 'BOOLEAN'), {
+        kind: 'choice', id: 'mode', required: true, shared: [], leader: '"on" if linked(trigger) else "off"', options: [
+          { key: 'on', rows: swap ? [input('main', 'IMAGE'), input('detail', 'MASK')] :
+            [{ ...output('value', 'IMAGE'), type: { kind: 'wildcard' } }] },
+          { key: 'off', rows: swap ? [input('main', 'MASK'), input('detail', 'IMAGE')] : [output('next', 'IMAGE')] },
+        ],
+      }])
+      const schemas = [old, target, remote, schema('image', [input('in', 'IMAGE'), output('out', 'IMAGE')]),
+        schema('mask', [input('in', 'MASK'), output('out', 'MASK')])]
+      const deliveries = swap ? [link('good', 'image', 'out', 'remote', 'mode.main'), link('bad', 'mask', 'out', 'remote', 'mode.detail')] :
+        [...(none ? [] : [link('good', 'remote', 'mode.value', 'image', 'in')]), link('bad', 'remote', 'mode.value', 'mask', 'in')]
+      const routedLinks = [
+        { id: 'head', from: { node: 'remote', port: 'mode.value' }, to: { reroute: 'r' } },
+        ...deliveries.map((wire) => ({ ...wire, from: { reroute: 'r' } })),
+      ]
+      const wires = [
+        link('trigger', 'old', 'trigger', 'remote', 'trigger'), ...(net ? [] : routed ? routedLinks : deliveries),
+      ]
+      const test = fixture(schemas, { old: 'old', remote: 'remote', image: 'image', mask: 'mask' }, occurrence ? [] : wires, {
+        ...(routed ? { reroutes: { r: { id: 'r' } } } : {}),
+        ...(net ? { nets: swap ? Object.fromEntries(deliveries.map((wire) => [wire.id,
+          { id: wire.id, name: wire.id, source: wire.from, sinks: [wire.to] }])) :
+          { fan: { id: 'fan', name: 'fan', source: deliveries[0]!.from, sinks: deliveries.map((wire) => wire.to) } } } : {}),
+      }, occurrence ? {
+        root: 'parent',
+        graphs: { parent: { id: 'parent', name: 'Parent', nextOrdinal: 0,
+          nodes: { a: { id: 'a', type: '#g0', values: {} } }, links: {}, nets: {}, reroutes: {} } },
+        occurrenceTopologies: { a: { owner: { instancePath: [], node: 'a' }, bodyGraph: 'g0', nextOrdinal: 0,
+          links: Object.fromEntries(wires.map((wire) => [wire.id, { id: wire.id,
+            from: { kind: 'body', endpoint: wire.from }, to: { kind: 'body', endpoint: wire.to } }])) } },
+      } : {}, occurrence ? { owner: { instancePath: [], node: 'a' as never }, plannerAvailable: true } : undefined)
+      const plan = test.replace(['old'], target)
+      expect(plan.callerLosses.map((loss) => loss.wire.effectiveIdentity?.kind === 'occurrence' ?
+        loss.wire.effectiveIdentity.linkId : loss.wire.id)).toEqual(swap ? [] : [none ? 'head' : net ? 'fan:1' : 'bad'])
+      const actual = test.store.doc.graphs.g0!
+      const retained = occurrence ? Object.values(test.store.doc.occurrenceTopologies!.a!.links).map((wire) => ({
+        from: wire.from.kind === 'body' ? wire.from.endpoint : undefined,
+        to: wire.to.kind === 'body' ? wire.to.endpoint : undefined,
+      })) : net ? Object.values(actual.nets).flatMap((item) => item.sinks.map((to) => ({ from: item.source, to }))) :
+        Object.values(actual.links).map(({ from, to }) => ({ from, to }))
+      expect(retained).toEqual(swap ? [
+        { from: { node: 'image', port: 'out' }, to: { node: 'remote', port: 'mode.detail' } },
+        { from: { node: 'mask', port: 'out' }, to: { node: 'remote', port: 'mode.main' } },
+      ] : none ? [{ from: { reroute: 'r' }, to: { node: 'mask', port: 'in' } }] : routed ? [
+        { from: { node: 'remote', port: 'mode.next' }, to: { reroute: 'r' } },
+        { from: { reroute: 'r' }, to: { node: 'image', port: 'in' } },
+      ] : [{ from: { node: 'remote', port: 'mode.next' }, to: { node: 'image', port: 'in' } }])
+      expect(solveGraphTypes(actual, (type) => schemas.find((item) => item.type === type), { promoteGhosts: false }).diagnostics).toEqual([])
+      test.undo()
+      expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
+    },
+  )
+
   it.each((['some', 'none', 'all'] as const).flatMap((survivors) =>
     (['input', 'output'] as const).flatMap((direction) => [false, true].map((net) => ({ survivors, direction, net })))))
   ('keeps matching remote choice deliveries and reports only missing ones, $survivors $direction net=$net', ({ survivors, direction, net }) => {
