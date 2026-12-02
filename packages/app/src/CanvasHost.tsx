@@ -3593,6 +3593,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const scopes = source === undefined && menuNodeIds.length > 0
         ? props.app.previewSelectionExecutionScopes(tab, menuNodeIds)
         : undefined
+      const modeNodes = targetSceneNode !== undefined && controller.getSelection().has(targetSceneNode.id)
+        ? menuScene.nodes.filter((node) => controller.getSelection().has(node.id))
+        : targetSceneNode === undefined ? [] : [targetSceneNode]
       const flattenRefusal = canFlattenSubgraph() ? flattenRefusalOfSelection(tab) : undefined
       const resolvedGroups = [
         // The node's own buttons come first: the menu scrolls past its height.
@@ -3606,7 +3609,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           selectionGroupInvocation(menuScene, currentGraphId(tab), {
             nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
           }) !== undefined,
-        ),
+        ).map((group): ResolvedMenuGroup => ({ ...group, items: group.items.map((item) => item.id !== 'core.node.mode' || item.children === undefined ? item : {
+          ...item,
+          children: item.children.map((child) => {
+            if (child.children !== undefined || child.action.kind !== 'command') return child
+            const params = child.action.invocation.params as JsonObject
+            return { ...child,
+              checked: modeNodes.every((node) => (node.node.mode ?? 'active') === params.mode),
+              action: { kind: 'command' as const, invocation: commandForScene(menuScene, { ...child.action.invocation, params: {
+                ...params, graphId: currentGraphId(tab), nodeIds: modeNodes.map((node) => node.id),
+              } }) },
+            }
+          }),
+        }) })),
         ...selectionLifecycleMenuGroups(target, {
           group: '15-subgraph-lifecycle',
           items: [
@@ -7901,13 +7916,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       selectAll: () => controller.selectAll(),
       setSelectedMode: (mode) => {
         const tab = activeTab()
-        const { graphId, nodeIds } = lifecycleSelection()
-        if (!tab || nodeIds.length === 0) return
-        const def = tab.store.doc.graphs[graphId]
+        const selected = scene.nodes.filter((node) => controller.getSelection().has(node.id))
+        if (!tab || selected.length === 0) return
         const nextMode = mode === 'active'
           ? 'active'
-          : toggledSelectionMode(nodeIds.map((id) => def?.nodes[id]?.mode ?? 'active'), mode)
-        props.app.dispatchTo(tab, { command: 'node.setMode', params: { graphId, nodeIds, mode: nextMode } })
+          : toggledSelectionMode(selected.map((node) => node.node.mode ?? 'active'), mode)
+        props.app.dispatchTo(tab, commandForScene(scene, { command: 'node.setMode', params: {
+          graphId: currentGraphId(tab), nodeIds: selected.map((node) => node.id), mode: nextMode,
+        } }))
       },
       toggleSelectedCollapsed: () => {
         const tab = activeTab()
