@@ -507,6 +507,8 @@ describe('subgraph.extract L3 command', () => {
       type: 'Node', displayName: 'Image node', category: '', source: 'v3', isOutputNode: false,
       body: [
         { kind: 'input', id: 'source', displayName: 'source image', type: image, optional: false },
+        { kind: 'input', id: 'strength', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+          widget: { widgetType: 'FLOAT', options: {}, default: 1 }, labelFormula: { formula: '"amount"' } },
         { kind: 'output', id: 'IMAGE', type: image, labelFormula: { formula: '"image"' } },
       ],
     }
@@ -531,6 +533,18 @@ describe('subgraph.extract L3 command', () => {
     const replay = createTransactionBuilder(initial)
     expect(definition.run(initial, prepared.params, replay, { kind: 'shared-replay' })).toEqual([])
     expect(replay.current).toEqual(session.doc)
+
+    const beforeShow = session.doc
+    const show = commands.get('boundary.showOnSubgraphNode')!
+    const showParams = { graphId: 'g0', node: 'n0', port: 'strength' }
+    expect(session.dispatch({ command: show.id, params: showParams }).ok).toBe(true)
+    expect(inputsOf(deriveBoundarySchema(session.doc.graphs.g0!, resolve).schema!).map((row) => row.displayName)).toEqual(['source image', 'amount'])
+    const sharedShow = show.prepareForSharedReplay!(beforeShow, showParams, { kind: 'initial', schemaResolverFor: () => resolve }, undefined)!
+    expect(sharedShow.ok).toBe(true)
+    if (!sharedShow.ok) return
+    const showReplay = createTransactionBuilder(beforeShow)
+    expect(show.run(beforeShow, sharedShow.params, showReplay, { kind: 'shared-replay' })).toEqual([])
+    expect(showReplay.current).toEqual(session.doc)
 
     expect(session.dispatch({ command: 'boundary.renameItem', params: { graphId: 'g0', side: 'outputs', itemId: 'IMAGE', displayName: 'My IMAGE' } }).ok).toBe(true)
     expect(session.dispatch({ command: 'boundary.addItem', params: { graphId: 'g0', side: 'outputs', node: 'n0', port: 'IMAGE' } }).ok).toBe(true)
