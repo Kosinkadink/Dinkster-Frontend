@@ -2,7 +2,7 @@ import { chromium, expect } from '../packages/e2e/node_modules/@playwright/test/
 import { mkdirSync, writeFileSync, statfsSync } from 'node:fs'
 
 const [url, out, mode = 'capture'] = process.argv.slice(2)
-if (!url || !out || !['capture', 'probe', 'refresh', 'isolation'].includes(mode)) throw new Error('Usage: node scripts/capture-storage-folders-loading.mjs <app-url> <new-output-directory> [capture|probe|refresh|isolation]')
+if (!url || !out || !['capture', 'probe', 'refresh', 'isolation', 'overlap', 'before'].includes(mode)) throw new Error('Usage: node scripts/capture-storage-folders-loading.mjs <app-url> <new-output-directory> [capture|probe|refresh|isolation|overlap|before]')
 for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'DINKSTER_HOME', 'XDG_DATA_HOME', 'TMPDIR']) {
   if (!process.env[key]) throw new Error(`${key} must name a lane-local directory`)
 }
@@ -13,8 +13,8 @@ mkdirSync(out)
 const browser = await chromium.launch({ args: ['--disable-gpu'] })
 const results = []
 try {
-  const variants = mode === 'capture' ? [[1440, 0], [1440, 1000], [700, 1000]] : [[1440, 0], [700, 0]]
-  for (const [width, delay] of variants) for (const state of ['refresh', 'isolation'].includes(mode) ? ['ready'] : ['ready', 'empty', 'failure', 'operator']) {
+  const variants = mode === 'capture' ? [[1440, 0], [1440, 1000], [700, 1000]] : mode === 'before' ? [[1440, 1000], [700, 1000]] : [[1440, 0], [700, 0]]
+  for (const [width, delay] of variants) for (const state of ['refresh', 'isolation', 'overlap', 'before'].includes(mode) ? ['ready'] : ['ready', 'empty', 'failure', 'operator']) {
     const name = `${width}-${delay}-${state}`
     const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'no-preference', ...(mode !== 'probe' ? { recordVideo: { dir: out } } : {}) })
     const page = await context.newPage()
@@ -125,6 +125,11 @@ try {
       await page.clock.runFor(299)
       await expect(loading).toBeVisible()
       await page.clock.runFor(1)
+    } else if (mode === 'before') {
+      await expect(panel.locator('[data-mount-id="references"]')).toContainText('17 files')
+      await expect(panel).toContainText('No model folders used by this project.')
+      await expect(panel.locator('[data-model-location]')).toHaveCount(0)
+      await page.screenshot({ path: `${out}/${name}-premature-empty.png` })
     } else if (delay) {
       await expect(loading).toBeVisible()
       await expect(panel.locator('.storage-group-heading')).toHaveCount(0)
@@ -144,7 +149,7 @@ try {
     await page.screenshot({ path: `${out}/${name}-settled.png` })
     const frames = await page.evaluate(() => { window.stopStorageFrames = true; return window.storageAnswers })
     if (state === 'failure') expect(frames).toHaveLength(0)
-    else {
+    else if (mode !== 'before') {
       expect(frames.length).toBeGreaterThan(0)
       expect([...new Set(frames)]).toHaveLength(1)
     }
@@ -242,6 +247,30 @@ try {
         expect(await row.evaluate(element => element === window.retainedStorageRow)).toBe(true)
       }
       await page.screenshot({ path: `${out}/${width}-isolation-preserved.png` })
+    }
+    if (mode === 'overlap') {
+      phase = 'held-failure'
+      refreshGate = new Promise(resolve => { finishRefresh = resolve })
+      socket.send(JSON.stringify({ type: 'mounts_changed' }))
+      await expect.poll(() => refreshStarted).toBe(true)
+      finishRefresh()
+      await expect(panel.getByRole('alert')).toContainText('Could not load storage')
+      const row = panel.locator('[data-mount-id="references"]')
+      await row.getByRole('button', { name: 'Actions for references' }).click()
+      await page.getByRole('menuitem', { name: 'Read again', exact: true }).click()
+      await expect.poll(() => mutationStarted).toBe(true)
+      phase = 'overlapping-retry'
+      await panel.getByRole('button', { name: 'Try again', exact: true }).click()
+      await expect(row).toContainText('41 files')
+      await expect(panel.getByRole('alert')).toHaveCount(0)
+      await row.getByRole('button', { name: 'Actions for references' }).click()
+      await expect(page.getByRole('menuitem', { name: 'Read again', exact: true })).toBeDisabled()
+      await page.keyboard.press('Escape')
+      phase = 'mutation-result'
+      finishMutation()
+      await expect(row).toContainText('71 files')
+      await expect(panel.getByRole('alert')).toHaveCount(0)
+      await page.screenshot({ path: `${out}/${width}-overlap-preserved.png` })
     }
     expect(errors).toEqual([])
     const video = mode !== 'probe' ? page.video() : undefined
