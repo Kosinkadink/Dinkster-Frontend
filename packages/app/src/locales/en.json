@@ -994,6 +994,7 @@
   "assets.subfolders.include": "Include subfolders",
   "assets.place.label": "Place",
   "assets.place.open": "Open now",
+  "assets.place.up": "Up one folder",
   "assets.place.all": "All",
   "assets.place.outputs": "Outputs",
   "assets.place.inputs": "Inputs",

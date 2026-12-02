@@ -902,12 +902,13 @@
 
 .asset-control-row { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); margin-block: var(--dinkster-space-8); }
 /* The place: its icon, its words (each but the last opens its folder) and the arrow that opens the place menu. */
-.asset-place { display: flex; min-width: 0; flex: 0 1 auto; align-items: center; gap: var(--dinkster-space-4); padding-inline-start: var(--dinkster-space-4); }
+.asset-place { display: flex; min-width: 0; flex: 1 1 auto; align-items: center; gap: var(--dinkster-space-4); padding-inline-start: var(--dinkster-space-4); }
 .asset-place > svg { flex: none; color: var(--dinkster-text-muted); }
-.asset-place-name { min-width: 0; overflow: hidden; color: var(--dinkster-text-secondary); text-overflow: ellipsis; white-space: nowrap; }
-/* When the words do not fit, the words above the open folder give up their width first. */
+/* Words keep their width; the place's word gives way first, and the open folder only once the place's word is gone. */
+.asset-place-name { flex: none; min-width: 0; overflow: hidden; color: var(--dinkster-text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.asset-place-name[data-first] { flex: 0 1000000 auto; }
 .asset-place-name[data-open] { flex: 0 1 auto; color: var(--dinkster-text-primary); }
-.asset-place-word.product-button[data-size='compact'] { display: block; flex: 0 6 auto; min-width: 2em; min-height: 0; padding: 0; border: 0; border-radius: var(--dinkster-radius-small); background: none; color: var(--dinkster-text-secondary); font: inherit; text-align: left; cursor: pointer; }
+.asset-place-word.product-button[data-size='compact'] { display: block; min-width: 0; min-height: 0; padding: 0; border: 0; border-radius: var(--dinkster-radius-small); background: none; color: var(--dinkster-text-secondary); font: inherit; text-align: left; cursor: pointer; }
 .asset-place-word.product-button:hover { color: var(--dinkster-text-primary); }
 .asset-place-word:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
 .asset-place .dinkster-menu-trigger { flex: none; }

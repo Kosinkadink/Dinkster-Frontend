@@ -1020,6 +1020,7 @@
   "assets.subfolders.include": "包含子文件夹",
   "assets.place.label": "位置",
   "assets.place.open": "当前打开",
+  "assets.place.up": "上一级文件夹",
   "assets.place.all": "全部",
   "assets.place.outputs": "输出",
   "assets.place.inputs": "输入",

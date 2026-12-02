@@ -4,7 +4,7 @@
  * AssetPlaceMenu at the left and AssetViewSwitch at the right.
  */
 
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductMenu, ProductSegmented, type ProductMenuItem } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
@@ -67,6 +67,9 @@ export interface AssetPlace {
 /**
  * The open place as words, "Outputs > portraits". Each word but the last
  * opens its folder: the place's word its top, a folder's word that folder.
+ * A path too long for the space keeps the open folder whole and the place's
+ * word whole when it fits; the folders between become one "..." word that
+ * goes up one folder. Only a lone open folder that does not fit is cut.
  * The arrow after them opens the place menu: "All" first, then every place
  * with the open one checked, then Storage. Choosing the open place again
  * returns to its top folder.
@@ -92,14 +95,55 @@ export function AssetPlaceMenu(props: {
     const names = props.folder.split('/').filter(Boolean)
     return [{ label: current()?.label ?? '', path: '' }, ...names.map((name, index) => ({ label: name, path: names.slice(0, index + 1).join('/') }))]
   }
-  return <div class="asset-place" data-tooltip-label={words().map((word) => word.label).join(' > ')}>
+  // When the words do not fit, the folders between the place and the open
+  // folder become one "..." word; `needed` is the width the whole path took.
+  const [collapsed, setCollapsed] = createSignal(false)
+  const [cut, setCut] = createSignal(false)
+  let element: HTMLDivElement | undefined
+  let needed = Infinity
+  const measure = () => {
+    if (!element) return
+    const names = [...element.querySelectorAll<HTMLElement>('.asset-place-name')]
+    const over = names.reduce((sum, name) => sum + Math.max(0, name.scrollWidth - name.clientWidth), 0)
+    if (!collapsed() && over > 0 && words().length > 2) {
+      needed = element.clientWidth + over
+      setCollapsed(true)
+      requestAnimationFrame(measure)
+      return
+    }
+    if (collapsed() && element.clientWidth >= needed) {
+      setCollapsed(false)
+      requestAnimationFrame(measure)
+      return
+    }
+    setCut(collapsed() || over > 0)
+  }
+  createEffect(() => {
+    words()
+    setCollapsed(false)
+    needed = Infinity
+    requestAnimationFrame(measure)
+  })
+  onMount(() => {
+    const observer = new ResizeObserver(() => measure())
+    if (element) observer.observe(element)
+    onCleanup(() => observer.disconnect())
+  })
+  const word = (entry: { readonly label: string; readonly path: string }, first: boolean) =>
+    <ProductButton class="asset-place-name asset-place-word" data-first={first ? '' : undefined} variant="ghost" size="compact" data-testid="asset-place-word"
+      onClick={() => props.onFolder(entry.path)}>{entry.label}</ProductButton>
+  return <div ref={element} class="asset-place" data-tooltip-label={cut() ? words().map((entry) => entry.label).join(' > ') : undefined}>
     <Show when={current()} keyed>{(place) => <Icon icon={icon(place)} />}</Show>
-    <For each={words()}>{(word, index) => <>
-      <Show when={index() > 0}><Icon icon={ChevronRight} /></Show>
-      <Show when={index() < words().length - 1} fallback={<span class="asset-place-name" data-open="">{word.label}</span>}>
-        <ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-word" onClick={() => props.onFolder(word.path)}>{word.label}</ProductButton>
+    <Show when={words().length > 1} fallback={<span class="asset-place-name" data-first="" data-open="">{words()[0]!.label}</span>}>
+      {word(words()[0]!, true)}
+      <Icon icon={ChevronRight} />
+      <Show when={collapsed()} fallback={<For each={words().slice(1, -1)}>{(entry) => <>{word(entry, false)}<Icon icon={ChevronRight} /></>}</For>}>
+        <ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-up" aria-label={message('assets.place.up')}
+          onClick={() => props.onFolder(words().at(-2)!.path)}>...</ProductButton>
+        <Icon icon={ChevronRight} />
       </Show>
-    </>}</For>
+      <span class="asset-place-name" data-open="">{words().at(-1)!.label}</span>
+    </Show>
     <ProductMenu label={message('assets.place.label')} icon={ChevronDown} iconOnly fill="quiet" items={[
       ...props.places.map((place) => ({
         label: place.label,
