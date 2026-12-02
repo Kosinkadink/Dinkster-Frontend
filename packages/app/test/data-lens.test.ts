@@ -32,7 +32,7 @@ describe('deriveDataPanels: attribution honesty', () => {
 
 describe('deriveDataPanels: output rows', () => {
   it('inline scalars display as value rows named as their pins; frozen tabs are exact', () => {
-    const pin = { portId: 'other_text', direction: 'out' as const, label: 'other text', y: 40, type: { kind: 'concrete' as const, name: 'STRING' } }
+    const pin = { portId: 'other_text', direction: 'out' as const, label: 'other text' }
     const panels = deriveDataPanels({
       nodes: [{ ...node('a'), layout: { pins: [pin, { ...pin, portId: 'out', label: 'out field', widgetTap: true as const }] } }],
       execNodes: { a: done({ out: int(42), other_text: { typeId: 'STRING', value: 'hi' } }) },

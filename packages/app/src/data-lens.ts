@@ -34,6 +34,8 @@ export interface DataLensContext {
   readonly exactProducer?: ((runtimeId: string) => boolean) | undefined
 }
 
+type OutputPinLabel = Pick<PinLayout, 'portId' | 'direction' | 'label' | 'widgetTap'>
+
 interface RecordedInlineOutput {
   readonly id: string
   readonly value: string | number | boolean
@@ -70,7 +72,7 @@ const projectRecordedOutputs = (
   entries: readonly (readonly [string, NodeProgress])[],
   context: Pick<DataLensContext, 'frozen' | 'exactProducer' | 'typeDisplayNames'>,
   selectedOutputIds?: readonly string[],
-  pins: readonly PinLayout[] = [],
+  pins: readonly OutputPinLabel[] = [],
 ): RecordedOutputProjection => {
   const rows: DataPanelRow[] = []
   const inline: RecordedInlineOutput[] = []
@@ -156,7 +158,7 @@ export function dataPanelForNode(node: SceneNode, context: DataLensContext): rea
 export function deriveDataPanels(args: {
   readonly typeDisplayNames?: TypeDisplayNames | undefined
   /** Scene nodes of the CURRENT graph view. */
-  readonly nodes: readonly { readonly id: string; readonly isSubgraph: boolean; readonly layout?: { readonly pins: readonly PinLayout[] } }[]
+  readonly nodes: readonly { readonly id: string; readonly isSubgraph: boolean; readonly layout?: { readonly pins: readonly OutputPinLabel[] } }[]
   /** Bound execution's per-node progress (runtime node id keyed). */
   readonly execNodes?: Readonly<Record<string, NodeProgress>> | undefined
   /** Bound execution's non-semantic activity log. */
