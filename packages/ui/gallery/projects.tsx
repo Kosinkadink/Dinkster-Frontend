@@ -668,6 +668,7 @@ export function ProjectsGallery() {
       />
       <ProductProjectSection
         title="Workflows"
+        asideAfterTitle
         aside={
           <Show when={project().workflows.length}><span class="dinkster-metadata">{project().workflows.length}</span></Show>
         }
@@ -700,6 +701,7 @@ export function ProjectsGallery() {
       </ProductProjectSection>
       <ProductProjectSection
         title="Latest outputs"
+        asideAfterTitle
         aside={
           <Show when={project().outputs.length > 0}>
             <Show

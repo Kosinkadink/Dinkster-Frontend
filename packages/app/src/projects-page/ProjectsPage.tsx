@@ -919,6 +919,7 @@ export function ProjectsView(props: {
         />
         <ProductProjectSection
           title={message('projects.workflows.title')}
+          asideAfterTitle
           aside={<Show when={workflows()?.length}><span class="dinkster-metadata">{workflows()!.length}</span></Show>}
         />
         </Show>
@@ -965,6 +966,7 @@ export function ProjectsView(props: {
             </Show>
         <ProductProjectSection
           title={message('projects.outputs.title')}
+          asideAfterTitle
           aside={
             <Show when={(outputs()?.length ?? 0) > 0}>
               <Show
