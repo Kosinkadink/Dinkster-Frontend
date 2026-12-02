@@ -1742,7 +1742,7 @@ export function replacementSlotMappings(
       stable =
         !final.diagnostics.some((item) => item.severity === 'error') &&
         mappings.every((mapping) => final.items.some((item) => item.kind === mapping.direction && item.address.port === mapping.target)) &&
-        (occurrenceGraphs.length === 0 || !needsSolving || acceptsMappings(mappings) === true)
+        (!needsSolving || acceptsMappings(mappings) === true)
       break
     }
   }

@@ -896,7 +896,7 @@ describe('replace a node or selection', () => {
     expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
   })
 
-  it.each([false, true])('refuses a replacement that leaves a delivery on a deactivated remote choice port, empty=%s', (empty) => {
+  it.each([false, true].flatMap((occurrence) => [false, true].map((empty) => ({ occurrence, empty }))))('refuses a replacement that leaves a delivery on a deactivated remote choice port, occurrence=$occurrence empty=$empty', ({ occurrence, empty }) => {
     const first = schema('first', [...(empty ? [input('mode', 'BOOLEAN')] : []), output('out', 'IMAGE')])
     const second = schema('second', [input('in', 'IMAGE')])
     const target = schema('target', empty ? [] : [input('in', 'IMAGE'), output('out', 'MASK')])
@@ -917,9 +917,9 @@ describe('replace a node or selection', () => {
     const test = fixture(
       [first, second, remote, target],
       { first: 'first', second: 'second', remote: 'remote' },
-      [],
+      occurrence ? [] : [link('trigger', 'first', 'out', 'remote', 'trigger'), link('active', 'remote', 'mode.active', 'second', 'in')],
       empty ? { boundary: { body: [{ kind: 'input', id: 'mode', binds: { kind: 'port', node: 'first', port: 'mode' } }] } } : {},
-      {
+      occurrence ? {
         view: { graphs: {} },
         root: 'parent',
         graphs: {
@@ -945,11 +945,12 @@ describe('replace a node or selection', () => {
             ),
           },
         },
-      },
-      { owner: { instancePath: [], node: 'a' as never }, plannerAvailable: true },
+      } : { view: { graphs: {} } },
+      occurrence ? { owner: { instancePath: [], node: 'a' as never }, plannerAvailable: true } : undefined,
     )
     const resolve = (type: string) => [first, second, remote, target].find((item) => item.type === type)
-    expect(solveOccurrenceTypes(test.document, resolve, 'g0', ['a' as never])!.diagnostics).toEqual([])
+    expect(occurrence ? solveOccurrenceTypes(test.document, resolve, 'g0', ['a' as never])!.diagnostics :
+      solveGraphTypes(test.document.graphs.g0!, resolve, { promoteGhosts: false }).diagnostics).toEqual([])
     const selection = new Set(empty ? ['first'] : ['first', 'second'])
     const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
     expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)).toBeUndefined()
