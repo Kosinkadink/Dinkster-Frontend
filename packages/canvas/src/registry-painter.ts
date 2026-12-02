@@ -43,6 +43,8 @@ function summaryFitOf(run: string, style: Readonly<Record<string, unknown>>): Su
 interface RowSummary extends CompanionSummary {
   readonly placeholder: boolean
   readonly labelFirst: boolean
+  /** The value matters more than the row's name: the name gives way when both do not fit. */
+  readonly valueFirst: boolean
 }
 
 /**
@@ -62,6 +64,7 @@ function compactSummary(view: WidgetView, value: Json, spec: WidgetSpec): RowSum
           ...(view.id === 'core.asset' && style['placeholder'] !== true ? { fileNames: true } : {}),
           placeholder: style['placeholder'] === true,
           labelFirst: style['labelFirst'] === true || style['placeholder'] === true,
+          valueFirst: style['valueFirst'] === true,
           ...(typeof style['swatch'] === 'string' ? { swatch: style['swatch'] } : {}),
         }
       },
@@ -288,6 +291,15 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const unsetNumber = numeric && row.optional === true && row.spec.default === undefined
     const resolved: Json = value !== undefined ? value : automatic !== undefined ? automatic.value
       : unsetNumber ? null : (kind.defaultValue(row.spec) as Json)
+    if (!args.labelHidden && openerIconOf(row, tokens) !== undefined) {
+      const summary = compactSummary(view, resolved, row.spec)
+      const fieldWidth = width - paint.opener.iconReserve - paint.opener.trailingReserve
+      if (summary?.valueFirst === true && paint.labelInset + measureWidth(ctx, row.label) + paint.labelValueGap
+        + measureWidth(ctx, summary.text) + TEXT_PAD * 2 > fieldWidth) {
+        painter({ ...args, labelHidden: true })
+        return
+      }
+    }
     const rowAlpha = ctx.globalAlpha
     // An unset limit stays quiet even when there is no derived number to show.
     if (unsetNumber && value === undefined && automatic === undefined) ctx.globalAlpha *= paint.connectedOpacity
@@ -859,13 +871,13 @@ function paintCurveSketch(
  */
 interface ValuePart {
   readonly text: string
-  readonly look?: 'resolved' | 'gone' | 'muted' | 'error'
+  readonly look?: 'resolved' | 'gone' | 'muted' | 'error' | 'warning'
 }
 
 const valueParts = (value: unknown): readonly ValuePart[] | undefined =>
   Array.isArray(value) && value.length > 0 && value.every((part) =>
     typeof part === 'object' && part !== null && typeof (part as ValuePart).text === 'string'
-    && ((part as ValuePart).look === undefined || ['resolved', 'gone', 'muted', 'error'].includes((part as ValuePart).look!)))
+    && ((part as ValuePart).look === undefined || ['resolved', 'gone', 'muted', 'error', 'warning'].includes((part as ValuePart).look!)))
     ? value as readonly ValuePart[]
     : undefined
 
@@ -898,8 +910,9 @@ function paintValueParts(
   const last = parts.length - 1
   const text = parts.map((part) => part.text)
   if (total > fitWidth) {
-    // Keep marked facts intact; shorten the last plain value instead.
-    const cut = parts.map((part) => part.look).lastIndexOf(undefined)
+    // Keep marked facts intact; shorten the last plain or warning value instead.
+    const looks = parts.map((part) => part.look)
+    const cut = Math.max(looks.lastIndexOf(undefined), looks.lastIndexOf('warning'))
     if (cut < 0) return undefined
     const remaining = fitWidth - (total - widths[cut]!)
     if (remaining < 0) return undefined
@@ -912,7 +925,7 @@ function paintValueParts(
     if (part.look === 'gone') x -= gap
     ctx.font = fontOf(part)
     ctx.fillStyle = part.look === 'gone' || part.look === 'muted' ? tokens.colors.label
-      : part.look === 'error' ? tokens.colors.error : valueColor
+      : part.look === 'error' ? tokens.colors.error : part.look === 'warning' ? tokens.colors.warningMark : valueColor
     paintCenteredText(ctx, text[index]!, x, y, tokens.fontSize)
     if (part.look === 'gone') paintStaleValueStrikethrough(ctx, part.text, x, y, 'right', tokens.colors.label)
     x -= widths[index]!

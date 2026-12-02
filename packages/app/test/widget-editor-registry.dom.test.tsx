@@ -41,7 +41,7 @@ it('keeps the Save mount filter query while narrowing choices and clears it when
     ] })} commit={async () => true} queue={() => {}} />, document.body)
   try {
     const mount = document.querySelector<HTMLButtonElement>('button')!
-    await vi.waitFor(() => expect(mount.textContent).toContain('output'))
+    await vi.waitFor(() => expect(mount.textContent).toContain('Outputs'))
     mount.click()
     const filter = document.querySelector<HTMLInputElement>('input[role="combobox"]')!
     for (const character of 'tern') {
@@ -112,7 +112,7 @@ it('drops an open Save target draft when access changes and keeps its stored nam
   try {
     const name = root.querySelector('input')!
     const mount = root.querySelector('button')!
-    await vi.waitFor(() => expect(mount.textContent).toContain('output'))
+    await vi.waitFor(() => expect(mount.textContent).toContain('Outputs'))
     for (const state of ['readOnly', 'disabled'] as const) {
       name.value = 'uncommitted/name'
       name.dispatchEvent(new InputEvent('input', { bubbles: true }))
@@ -200,7 +200,7 @@ it('opens Storage for a missing target until the project output is writable, the
   try {
     await vi.waitFor(() => expect(details()).toBeDefined())
     details().click()
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(`"renders" is missing and this project's output mount "output" is not available.`)
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(`"renders" is missing and this project's output mount "Outputs" is not available.`)
     const storage = document.querySelector<HTMLButtonElement>('[role="dialog"] button')!
     expect(storage.textContent).toBe('Open Storage')
     storage.click()
@@ -239,7 +239,7 @@ it('selects the save name on opening and queues the atomically stored target onl
     const mount = root.querySelector('button')!
     await vi.waitFor(() => expect(document.activeElement).toBe(name))
     expect([name.selectionStart, name.selectionEnd]).toEqual([0, 6])
-    await vi.waitFor(() => expect(mount.textContent).toContain('output'))
+    await vi.waitFor(() => expect(mount.textContent).toContain('Outputs'))
     mount.focus()
     mount.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(document.querySelector('[role="listbox"]')).not.toBeNull()
@@ -516,7 +516,7 @@ it('chooses a usable folder directly, retains unavailable selections and retries
   const app = {
     widgetRegistry: registry,
     widgetRegistryForTab: () => registry,
-    backendForTab: () => ({ protocol: 'dinkster', connection: { onMountsChanged: () => () => {}, fetchMountSettings: async () => {
+    backendForTab: () => ({ protocol: 'dinkster', connection: { onMountsChanged: () => () => {}, fetchModelSettings: async () => ({ locations: [] }), fetchMountSettings: async () => {
       if (fail) throw new Error('Failed read')
       return { outputMount: 'archive', mounts: [
       { id: 'archive', mode: 'readwrite', state: 'ready' },
@@ -535,9 +535,8 @@ it('chooses a usable folder directly, retains unavailable selections and retries
     multiline: false, rect: { x: 0, y: 0, width: 180, height: 24 }, initial: store.doc.graphs.g0!.nodes.n1!.values.mount,
   }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
   let dispose = open()
-  await Promise.resolve(); await Promise.resolve()
   const options = () => Array.from(root.querySelectorAll<HTMLElement>('[role="option"]'))
-  expect(options().map((option) => option.textContent)).toEqual(['Default output folder', 'archive'])
+  await vi.waitFor(() => expect(options().map((option) => option.textContent)).toEqual(['Default output folder', 'archive']))
   options()[1]!.click()
   await vi.waitFor(() => expect(store.doc.graphs.g0!.nodes.n1!.values.mount).toBe('archive'))
   expect(store.doc.graphs.g0!.nodes.n1!.values).toEqual({ filename_prefix: 'frames/session', mount: 'archive' })
