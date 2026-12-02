@@ -11,6 +11,19 @@ import {
   ProductToast,
   type ProductModelDownloadRow,
 } from '../src/index.js'
+import type { LucideIcon } from 'lucide-solid'
+import Copy from 'lucide-solid/icons/copy'
+import Download from 'lucide-solid/icons/download'
+import ListChecks from 'lucide-solid/icons/list-checks'
+import Play from 'lucide-solid/icons/play'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import Eye from 'lucide-solid/icons/eye'
+import Folder from 'lucide-solid/icons/folder'
+import Link from 'lucide-solid/icons/link'
+import Locate from 'lucide-solid/icons/locate'
+import LogIn from 'lucide-solid/icons/log-in'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Square from 'lucide-solid/icons/square'
 
 const scenes = [
   ['ready', 'Ready to download'],
@@ -162,6 +175,7 @@ function DownloadExample(props: {
     ],
     factsAction: {
       label: 'Copy revision and checksum',
+      icon: Copy,
       onClick: () => {
         setCopyError('')
         void navigator.clipboard
@@ -183,13 +197,23 @@ function DownloadExample(props: {
     readyLabel: 'Ready',
     metadata: `${files[index]!.metadata}${index === 1 ? ' - an identical file was already here' : ''}`,
   })
+  const needIcons: Readonly<Record<string, LucideIcon>> = {
+    'Sign in': LogIn,
+    'Open Hugging Face': ExternalLink,
+    'Open Civitai': ExternalLink,
+    'Choose a source': Link,
+    'Choose a folder': Folder,
+    'Use that folder': Folder,
+    'Choose one on the node': Locate,
+    'Show it': Eye,
+  }
   const needs = (id: string, reason: string, label: string) => ({
     id,
     name: `${id}.safetensors`,
     metadata: 'Diffusion model',
     state: 'needs' as const,
     reason,
-    action: { label, onClick: () => setAction(`${label} for ${id}`) },
+    action: { label, icon: needIcons[label]!, onClick: () => setAction(`${label} for ${id}`) },
   })
   const rows = (): readonly ProductModelDownloadRow[] => {
     if (props.scene === 'access')
@@ -219,6 +243,7 @@ function DownloadExample(props: {
           progressLabel: downloadProgressLabel,
           stop: {
             label: 'Stop',
+            icon: Square,
             onClick: () => setAction('Stop requested for base'),
           },
         },
@@ -228,7 +253,7 @@ function DownloadExample(props: {
               ...files[1]!,
               state: 'waiting',
               progressLabel: 'Waiting',
-              stop: { label: 'Stop', onClick: () => setWaitingStopped(true) },
+              stop: { label: 'Stop', icon: Square, onClick: () => setWaitingStopped(true) },
             },
         ready(2),
       ]
@@ -250,6 +275,7 @@ function DownloadExample(props: {
           ...needs('unknown-source', 'No known source', 'Choose a source'),
           action: {
             label: 'Choose a source',
+            icon: Link,
             onClick: () =>
               setSourceOpen(
                 sourceOpen() === 'unknown-source'
@@ -274,6 +300,7 @@ function DownloadExample(props: {
           ),
           action: {
             label: 'Choose a source',
+            icon: Link,
             onClick: () =>
               setSourceOpen(
                 sourceOpen() === 'several-sources'
@@ -318,14 +345,14 @@ function DownloadExample(props: {
               ...files[0]!,
               state: 'failed',
               reason: 'The download was stopped.',
-              action: { label: 'Try again', onClick: () => setStopped(false) },
+              action: { label: 'Try again', icon: RotateCw, onClick: () => setStopped(false) },
             }
           : {
               ...files[0]!,
               state: 'downloading',
               progress: receivedBytes / files[0]!.bytes,
               progressLabel: downloadProgressLabel,
-              stop: { label: 'Stop', onClick: () => setStopped(true) },
+              stop: { label: 'Stop', icon: Square, onClick: () => setStopped(true) },
             },
         { ...files[1]!, state: 'checking', progressLabel: 'Checking the file' },
         ready(2),
@@ -338,6 +365,7 @@ function DownloadExample(props: {
           reason: `The download stopped at ${formatByteSize(receivedBytes)}.`,
           action: {
             label: 'Try again',
+            icon: RotateCw,
             onClick: () => setAction('Retry requested'),
           },
         },
@@ -364,11 +392,12 @@ function DownloadExample(props: {
     props.scene === 'ready' || props.scene === 'many'
       ? {
           label: `Download ${count()} ${count() === 1 ? 'model' : 'models'}`,
+          icon: Download,
           disabled: count() === 0 || insufficient(),
           onClick: () => setAction(`Download requested for ${count()} models`),
         }
       : props.scene === 'run'
-        ? { label: 'Run', onClick: () => setAction('Run requested') }
+        ? { label: 'Run', icon: Play, onClick: () => setAction('Run requested') }
         : undefined
   return (
     <ProductDialog
@@ -426,6 +455,7 @@ function DownloadExample(props: {
           ? {
               selection: {
                 label: count() === rows().length ? 'Select none' : 'Select all',
+                icon: ListChecks,
                 onClick: () =>
                   setSelected(
                     count() === rows().length

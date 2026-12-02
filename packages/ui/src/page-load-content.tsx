@@ -6,11 +6,12 @@ import {
   onMount,
   type JSX,
 } from 'solid-js'
-import { ProductTextButton } from './controls.js'
+import { ProductButton } from './controls.js'
 import { ProductLoading } from './layout.js'
 import { ProductPanelMessage } from './messages.js'
 import { createPageLoad, PageLoadError } from './page-load.js'
 import { useProductStrings } from './strings.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 /** An additional region shares its main region's read, without duplicate feedback. */
 export function ProductPageAnswer<T>(props: {
@@ -75,11 +76,14 @@ export function ProductPageLoad<T>(props: {
           message={error.message}
           action={
             !(error instanceof PageLoadError) || error.retryable ? (
-              <ProductTextButton
-                label={strings.tryAgain}
+              <ProductButton
+                density="panel"
+                icon={RotateCcw}
                 disabled={props.page.pending()}
                 onClick={() => void props.page.load(props.read)}
-              />
+              >
+                {strings.tryAgain}
+              </ProductButton>
             ) : undefined
           }
         />

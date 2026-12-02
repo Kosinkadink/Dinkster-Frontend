@@ -1,9 +1,11 @@
 import { createEffect, createSignal, onCleanup, Show, untrack, type Signal } from 'solid-js'
 import X from 'lucide-solid/icons/x'
-import { ProductButton, ProductErrorBanner, ProductPanelMessage, ProductProgress, ProductTextButton, ProductToast } from '@dinkster/ui'
+import { ProductButton, ProductErrorBanner, ProductPanelMessage, ProductProgress, ProductToast } from '@dinkster/ui'
 import { formatByteSize } from '@dinkster/core'
 import type { DinksterDesktopBridge, WslJob } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
+import Copy from 'lucide-solid/icons/copy'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 export const wslJobActive = (job: WslJob | undefined) => job?.state === 'running' || job?.state === 'cancelling'
 
@@ -116,11 +118,11 @@ export function WslModelCopy(props: { readonly bridge: Pick<DinksterDesktopBridg
   const control = createWslJob(props.bridge, 'copy-models', () => setNotification({ message: message('wsl.copyCompleted') }))
   return <div class="dinkster-stack">
     <Show when={control.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
-    <Show when={!props.disabled && !control.busy()}><ProductTextButton label={message('wsl.copyModels')}
-      onClick={() => { void control.start() }} /></Show>
+    <Show when={!props.disabled && !control.busy()}><ProductButton density="panel" icon={Copy}
+      onClick={() => { void control.start() }}>{message('wsl.copyModels')}</ProductButton></Show>
     <WslJobProgress control={control} />
     <Show when={control.failedRead() && control.job()}><ProductPanelMessage tone="error" message={message('wsl.copyProgressReadFailed')}
-      action={<ProductTextButton label={message('common.tryAgain')} onClick={control.retry} />} /></Show>
+      action={<ProductButton density="panel" icon={RotateCcw} onClick={control.retry}>{message('common.tryAgain')}</ProductButton>} /></Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>
 }

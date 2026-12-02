@@ -5,7 +5,7 @@ import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import type { DinksterConnection, LibraryProject } from '@dinkster/client'
 import { uuidv4 } from '@dinkster/core'
-import { PageLoadError, ProductButton as SharedProductButton, ProductErrorBanner, ProductPanelMessage, ProductTextButton, ProductToast } from '@dinkster/ui'
+import { PageLoadError, ProductButton as SharedProductButton, ProductErrorBanner, ProductPanelMessage, ProductToast } from '@dinkster/ui'
 import { ProjectAccountLink } from './ProjectAccountLink.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductButton, ProductTextInput } from './ProductControls.js'
@@ -13,6 +13,7 @@ import { ProductEmptyState, ProductListRow } from './ProductSurfaces.js'
 import { activeProjectId, migrateBrowserProjects } from './projects.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 /** The engine owns project records; switching reloads the window's device scope. */
 export function ProjectsDialog(props: {
@@ -141,7 +142,7 @@ export function ProjectsDialog(props: {
       }} />}</Show>
       <Show when={error()}>{(message) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{message()}</ProductErrorBanner>}</Show>
       <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-        action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => setReload((value) => value + 1)} /> : undefined} />}</Show>
+        action={failure.retryable ? <SharedProductButton density="panel" icon={RotateCcw} onClick={() => setReload((value) => value + 1)}>{message('common.tryAgain')}</SharedProductButton> : undefined} />}</Show>
       <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
       <p class="projects-dialog-intro">
         {message('projectsDialog.description')}

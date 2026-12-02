@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams } from '@dinkster/core'
-import { PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress, ProductTextButton } from '@dinkster/ui'
+import { PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Info from 'lucide-solid/icons/info'
@@ -22,6 +22,8 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-browser/drag.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Search from 'lucide-solid/icons/search'
 
 type AssetMessage = (key: string, params?: MessageParams) => string
 
@@ -54,7 +56,7 @@ function assetState(state: CollectionPanelState, message: AssetMessage, widen?: 
   if (state.kind === 'loading') return <ProductLoading label={message('assets.state.loading.title')} />
   if (state.kind === 'error') return <ProductNotice tone="error">{message('assets.state.error.title')}{state.message ? `: ${state.message}` : ''}</ProductNotice>
   if (state.kind === 'no-match') {
-    const action = widen && widerLabel ? <ProductTextButton label={widerLabel} onClick={widen} /> : undefined
+    const action = widen && widerLabel ? <ProductFilledButton density="panel" icon={Search} onClick={widen}>{widerLabel}</ProductFilledButton> : undefined
     return <ProductEmptyState title={message('assets.state.noMatch.title')} action={action} />
   }
   return <ProductEmptyState title={message('assets.state.empty.title')} />
@@ -162,7 +164,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   return <div class="assets-panel" data-testid="assets-overlay">
     <Show when={discoveryError()} keyed>{(failure) =>
       <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
-        ? <ProductTextButton data-testid="assets-retry" label={message('common.tryAgain')} onClick={() => setRetryTick((tick) => tick + 1)} /> : undefined} />
+        ? <ProductFilledButton density="panel" icon={RotateCcw} data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('common.tryAgain')}</ProductFilledButton> : undefined} />
     }</Show>
     <For each={mounts().filter((mount) => mount.state === 'scanning')}>{(mount) => {
       const label = `${placeLabel(mount.id)}: ${mount.scanProgress

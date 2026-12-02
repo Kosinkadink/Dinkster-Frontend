@@ -1307,7 +1307,7 @@ describe('ASSET widget modal integration', () => {
     const folder = root.querySelector<HTMLInputElement>('[data-testid="upload-destination-folder"]')!
     folder.value = '../outside'; folder.dispatchEvent(new Event('input', { bubbles: true }))
     expect(folder.getAttribute('aria-invalid')).toBe('true')
-    expect(trigger.disabled).toBe(true)
+    expect(trigger.disabled || trigger.getAttribute('aria-disabled') === 'true').toBe(true)
     expect(document.getElementById(folder.getAttribute('aria-describedby')!)?.textContent).toContain('Enter a folder inside this Mount.')
     expect(root.querySelector('[data-testid="asset-error"]')).toBeNull()
     folder.value = 'scene/reference'; folder.dispatchEvent(new Event('input', { bubbles: true }))

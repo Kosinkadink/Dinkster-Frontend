@@ -9,13 +9,13 @@ import {
   ProductFieldError,
   ProductIcon,
   ProductIconButton,
-  ProductTextButton,
   ProductTextInput,
 } from './controls.js'
 import { ProductDialog } from './messages.js'
 import { ProductPathInput } from './projects.js'
 import { ProductSelect } from './select.js'
 import { useProductStrings } from './strings.js'
+import FolderPlus from 'lucide-solid/icons/folder-plus'
 
 export interface ProductFolderPlace {
   readonly path: string
@@ -292,14 +292,17 @@ export function ProductFolderDialog(props: {
           </div>
         </div>
         <footer class="dinkster-folder-footer">
-          <ProductTextButton
-            label={strings.folderNew}
+          <ProductButton
+            density="panel"
+            icon={FolderPlus}
             disabled={busy() || !listing()}
             onClick={() => {
               setNewName('')
               queueMicrotask(() => nameField?.focus())
             }}
-          />
+          >
+            {strings.folderNew}
+          </ProductButton>
           <div class="dinkster-dialog-actions">
             <ProductButton icon={X} disabled={busy()} onClick={props.onDismiss}>
               {strings.cancel}

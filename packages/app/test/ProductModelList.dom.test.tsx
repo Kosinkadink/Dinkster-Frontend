@@ -3,10 +3,11 @@ import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   ProductModelList,
-  ProductTextButton,
+  ProductButton,
   type ProductModel,
   type ProductModelListHandle,
 } from '@dinkster/ui'
+import X from 'lucide-solid/icons/x'
 
 const models: readonly ProductModel[] = [
   {
@@ -196,10 +197,13 @@ describe('ProductModelList', () => {
           }
           renderActions={(modelId, versionId) =>
             confirming() === JSON.stringify([modelId, versionId]) ? (
-              <ProductTextButton
-                label="Cancel hiding"
+              <ProductButton
+                density="panel"
+                icon={X}
                 onClick={() => setConfirming(undefined)}
-              />
+              >
+                Cancel hiding
+              </ProductButton>
             ) : undefined
           }
         />

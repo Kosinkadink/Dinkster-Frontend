@@ -11,11 +11,14 @@ import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductFacts } from './account.js'
-import { ProductIcon, ProductTextButton } from './controls.js'
+import { ProductIcon, ProductButton } from './controls.js'
 import { ProductList, ProductListRow } from './layout.js'
 import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductProgress } from './messages.js'
 import { useProductStrings } from './strings.js'
+import Copy from 'lucide-solid/icons/copy'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import EyeOff from 'lucide-solid/icons/eye-off'
 
 export interface ProductModelVersion {
   readonly id: string
@@ -324,15 +327,15 @@ export function ProductModelList(props: ProductModelListProps) {
           !propsRow.grouped && !downloadable() ? (
             <RowMenu modelId={model().id} versionId={version().id} name={title()} />
           ) : downloadable() ? (
-            <div class="dinkster-model-download">
-              <ProductTextButton
-                icon={Download}
-                label={version().size ?? strings.modelDownload}
-                aria-label={`${strings.modelDownload}: ${title()}`}
-                intent="add"
-                onClick={() => act(props.onDownload)}
-              />
-            </div>
+            <ProductButton
+              density="panel"
+              icon={Download}
+              aria-label={`${strings.modelDownload}: ${title()}`}
+              intent="add"
+              onClick={() => act(props.onDownload)}
+            >
+              {version().size ?? strings.modelDownload}
+            </ProductButton>
           ) : undefined
         }
       >
@@ -355,23 +358,32 @@ export function ProductModelList(props: ProductModelListProps) {
             fallback={
               <div class="dinkster-model-actions">
                 <Show when={props.onShowFolder}>
-                  <ProductTextButton
-                    label={strings.modelShowFolder}
+                  <ProductButton
+                    density="panel"
+                    icon={ExternalLink}
                     onClick={() => act(props.onShowFolder)}
-                  />
+                  >
+                    {strings.modelShowFolder}
+                  </ProductButton>
                 </Show>
                 <Show when={props.onCopyName}>
-                  <ProductTextButton
-                    label={strings.modelCopyName}
+                  <ProductButton
+                    density="panel"
+                    icon={Copy}
                     onClick={() => act(props.onCopyName)}
-                  />
+                  >
+                    {strings.modelCopyName}
+                  </ProductButton>
                 </Show>
                 <Show when={props.onHide}>
                   <div class="dinkster-model-hide">
-                    <ProductTextButton
-                      label={strings.modelHide}
+                    <ProductButton
+                      density="panel"
+                      icon={EyeOff}
                       onClick={() => act(props.onHide)}
-                    />
+                    >
+                      {strings.modelHide}
+                    </ProductButton>
                   </div>
                 </Show>
               </div>
