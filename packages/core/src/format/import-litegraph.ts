@@ -64,7 +64,7 @@ import { convertLitegraphListConsumers } from './import-litegraph-loops.js'
 import { createTransactionBuilder } from '../commands/contract.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import { planReplacement } from '../replace/plan.js'
-import type { ReplacementRule } from '../replace/model.js'
+import type { ReplacementPredicate, ReplacementRule } from '../replace/model.js'
 
 // -- litegraph wire shapes (loose: this is foreign, hostile JSON) ------------
 
@@ -838,9 +838,10 @@ export function importLitegraph(
 /**
  * Import-only interfaces for sources that only a rule's historical inputs
  * describe: no installed schema has the source's type and no registry
- * interface does. Direct copies retain the destination field's interface;
- * historical input order retains positional widget order. Saved widget
- * markers describe fields that no direct copy can recover.
+ * interface does. Copies retain the destination field's interface; value
+ * transforms and equality predicates describe their source widgets.
+ * Historical input order retains positional widget order. Saved widget
+ * markers describe fields the rule cannot recover.
  */
 function historicalSourcesOf(
   workflow: JsonObject,
@@ -856,16 +857,40 @@ function historicalSourcesOf(
       (record.interfaces ?? []).some((schema) => schema.type === source)) continue
     const fields = new Map<string, InputSpec>()
     const groups = new Map<string, GroupSpec>()
+    const predicateFields = (predicate: ReplacementPredicate | undefined): void => {
+      if (predicate?.kind === 'all' || predicate?.kind === 'any') predicate.of.forEach(predicateFields)
+      else if (predicate?.kind === 'not') predicateFields(predicate.of)
+      else if (predicate?.kind === 'valueEquals' && !fields.has(predicate.input)) {
+        const widgetType = typeof predicate.value === 'boolean' ? 'BOOLEAN'
+          : typeof predicate.value === 'number' ? 'FLOAT'
+          : typeof predicate.value === 'string' ? 'STRING' : undefined
+        if (widgetType !== undefined) fields.set(predicate.input, {
+          kind: 'input', id: predicate.input, optional: true, type: { kind: 'concrete', name: widgetType },
+          widget: { widgetType, options: {} },
+        })
+      }
+    }
     for (const branch of rule.cases) {
       const target = resolve(branch.to) ?? (record.schema.type === branch.to ? record.schema : undefined)
       if (target === undefined) continue
       const dynamic = Object.fromEntries(Object.entries(branch.slotVariants ?? {}).map(([id, selected]) => [id, { selected }]))
       const inputs = elabInputsOf(elaborateInterface(target, { values: {}, dynamic }))
       for (const [id, mapping] of Object.entries(branch.inputs ?? {})) {
-        if (mapping.kind !== 'copy') continue
+        if (mapping.kind !== 'copy' && mapping.kind !== 'value') continue
         const spec = inputs.find((input) => input.address.port === id)?.spec
-        if (spec !== undefined) fields.set(mapping.input, { ...spec, id: mapping.input })
+        if (spec === undefined) continue
+        const transform = mapping.kind === 'value' ? mapping.transform : undefined
+        if (transform?.kind === 'enumRename') fields.set(mapping.input, {
+          kind: 'input', id: mapping.input, optional: true, type: { kind: 'concrete', name: 'COMBO' },
+          widget: { widgetType: 'COMBO', options: { options: Object.keys(transform.map) } },
+        })
+        else if (transform?.kind === 'scale') fields.set(mapping.input, {
+          kind: 'input', id: mapping.input, optional: true, type: { kind: 'concrete', name: 'FLOAT' },
+          widget: { widgetType: 'FLOAT', options: {} },
+        })
+        else fields.set(mapping.input, { ...spec, id: mapping.input })
       }
+      predicateFields(branch.when)
       for (const [id, mapping] of Object.entries(branch.inputFamilies ?? {})) {
         if (mapping.kind !== 'copy' || mapping.sourceFamily === id || mapping.sourceTemplate?.inputs.length !== 1) continue
         const group = scopeRowsOf(target.body).find((row): row is GroupSpec => row.kind === 'group' && row.id === id)
