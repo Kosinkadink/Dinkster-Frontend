@@ -754,10 +754,7 @@ function validateStrictWidgetBinding(descriptor: Record<string, unknown>, type: 
       if (socket !== 'STRING') throw new Error(`${where} requires a concrete STRING input`)
       return
     case 'MOUNT':
-      if (socket !== 'STRING' && socket !== 'MOUNT' && !(type.kind === 'union' &&
-        type.names.length === 2 && type.names.includes('MOUNT') && type.names.includes('STRING'))) {
-        throw new Error(`${where} requires MOUNT, STRING or their union`)
-      }
+      if (socket !== 'MOUNT') throw new Error(`${where} requires a concrete MOUNT input`)
       return
     case 'COLOR':
       if (socket !== 'STRING' && socket !== 'COLOR') throw new Error(`${where} requires a concrete COLOR or STRING input`)
