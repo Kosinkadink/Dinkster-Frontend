@@ -1986,6 +1986,37 @@ describe('lens capability paint', () => {
     expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<seg-pack.SEGS>')).toBe(false)
   })
 
+  it('puts each Data lens output row on its pin line and rows about the node in its header', () => {
+    const outputs = ['images', 'audio', 'fps', 'bit_depth']
+    const schema: NodeSchema = {
+      type: 'Components', displayName: 'Components', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'video', displayName: 'video', type: typed('VIDEO'), optional: false },
+        ...outputs.map((id) => ({ kind: 'output' as const, id, displayName: id.replace('_', ' '), type: typed('INT') })),
+      ],
+    }
+    const loaded = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'data-rows', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Rows', nextOrdinal: 2,
+        nodes: { c: { id: 'c', type: 'Components', values: {} } }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: { c: { position: { x: 0, y: 0 } } } } } },
+    })
+    const scene = buildScene({ document: loaded.document!, graphId: 'g0', resolve: () => schema,
+      tokens: defaultTokens, measure, widgetMeasure })
+    const node = scene.nodes[0]!
+    // Stored order differs from pin order, so a top-down stack cannot line up by accident.
+    const rows = [{ label: '', text: 'cached', tone: 'muted' as const },
+      ...[...outputs].reverse().map((id) => ({ label: id, port: id, text: `value of ${id}` }))]
+    const calls = paintWith(scene, (renderer) => renderer.setLensCapabilities({ nodeBodyContent: () => rows }))
+    const textAt = (text: string) => calls.find((call) => call.method === 'fillText' && call.args[0] === text)?.args
+    const textY = (text: string) => Number(textAt(text)?.[2])
+    const pinYs = outputs.map((id) => node.y + node.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === id)!.y)
+    expect(outputs.map((id) => textY(`value of ${id}`))).toEqual(pinYs)
+    // At the node's default size no line is left below the outputs; the header still shows the node's state.
+    expect(textY('cached')).toBeLessThan(node.y + node.layout.headerHeight)
+    expect(Number(textAt('cached')?.[1])).toBeGreaterThan(node.x + node.layout.width / 2)
+  })
+
 })
 
 const nodeOf = (scene: Scene, id: string): SceneNode => {
