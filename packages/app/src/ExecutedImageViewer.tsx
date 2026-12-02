@@ -6,15 +6,20 @@ import Plus from 'lucide-solid/icons/plus'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import AudioLines from 'lucide-solid/icons/audio-lines'
+import Film from 'lucide-solid/icons/film'
+import type { NodePreview } from '@dinkster/canvas'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { ModalSurface } from './ModalSurface.js'
-import { executedImageLabel, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
+import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
+import { VideoPreview } from './VideoPreview.js'
+import { AudioTransport } from './AudioTransport.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductSlider } from './ProductSlider.js'
 import { ProductNotice } from './ProductForm.js'
-import { ProductIconButton, ProductImageUnavailable } from '@dinkster/ui'
+import { ProductIcon, ProductIconButton, ProductImageUnavailable } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { failureMessage } from './request-failure.js'
@@ -114,11 +119,58 @@ export function ViewerImage(props: {
   </>
 }
 
+/**
+ * A video or a sound in the viewer, with the player a node preview uses. An
+ * item a node already plays is played as it is; otherwise its bytes are read
+ * and typed by the recorded media type, since the engine serves them untyped.
+ */
+function ViewerMedia(props: {
+  readonly item: ExecutedImage
+  readonly onDimensions: (dimensions: { width: number; height: number }) => void
+  readonly onDuration: (seconds: number) => void
+  readonly onError: (message?: string) => void
+}) {
+  const kind = () => props.item.mediaType.startsWith('video/') ? 'video' as const : 'audio' as const
+  const [media, setMedia] = createSolidSignal<NodePreview>()
+  createEffect(() => {
+    const item = props.item
+    if (item.media !== undefined) { setMedia(item.media); return }
+    setMedia(undefined)
+    const controller = new AbortController()
+    let ownedUrl: string | undefined
+    void fetch(item.url, { signal: controller.signal }).then(async (response) => {
+      if (!response.ok) throw new Error(`Media unavailable: ${response.status}`)
+      const blob = new Blob([await response.arrayBuffer()], { type: item.mediaType })
+      if (controller.signal.aborted) return
+      ownedUrl = URL.createObjectURL(blob)
+      setMedia({ kind: kind(), mime: item.mediaType, src: ownedUrl })
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) props.onError(failureMessage(error, 'Media unavailable.'))
+    })
+    onCleanup(() => {
+      controller.abort()
+      if (ownedUrl !== undefined) URL.revokeObjectURL(ownedUrl)
+    })
+  })
+  return <Show when={media()} keyed fallback={<span class="output-image-pending" aria-hidden="true" />}>
+    {(current) => <Show when={kind() === 'video'} fallback={<AudioTransport media={current} interactive decodeWaveform={current.audio === undefined} onDuration={props.onDuration} />}>
+      <VideoPreview media={current} autoplay={false} onDimensions={props.onDimensions} />
+    </Show>}
+  </Show>
+}
+
+const clock = (seconds: number): string => {
+  const whole = Math.max(0, Math.floor(seconds))
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
+}
+
 export function ExecutedImageFacts(props: {
   readonly image: ExecutedImage
   readonly pictureCount?: number
   readonly backendLabel?: string | undefined
   readonly dimensions?: { readonly width: number; readonly height: number } | undefined
+  /** A sound's length in seconds. */
+  readonly length?: number | undefined
   readonly onReveal?: (() => void) | undefined
   readonly revealing?: boolean | undefined
 }) {
@@ -128,6 +180,7 @@ export function ExecutedImageFacts(props: {
       <div><dt>Type</dt><dd>{props.image.mediaType.split('/').at(-1)?.toUpperCase()}</dd></div>
       <Show when={props.image.batchIndex !== undefined && (props.pictureCount ?? 0) > 1}><div><dt>{message('assets.selection.picture')}</dt><dd>{message('outputs.image.position', { index: props.image.batchIndex! + 1, count: props.pictureCount! })}</dd></div></Show>
       <Show when={props.dimensions}>{(dimensions) => <div><dt>{message('assets.fact.size')}</dt><dd>{dimensions().width} x {dimensions().height}</dd></div>}</Show>
+      <Show when={(props.length ?? 0) > 0}><div><dt>{message('outputs.media.length')}</dt><dd>{clock(props.length!)}</dd></div></Show>
       <Show when={props.backendLabel}><div><dt>Backend</dt><dd>{props.backendLabel}</dd></div></Show>
       <Show when={props.image.name}><div><dt>Name</dt><dd>{props.image.name}</dd></div></Show>
       <Show when={props.image.virtualPath}>{(virtualPath) => <div><dt>{message('outputFile.writtenPath')}</dt><dd>
@@ -163,7 +216,11 @@ export function ExecutedImageViewer(props: {
   const [scale, setScale] = createSolidSignal<'fit' | number>('fit')
   const [failedKeys, setFailedKeys] = createSolidSignal<ReadonlyMap<string, string>>(new Map())
   const [naturalSizes, setNaturalSizes] = createSolidSignal<ReadonlyMap<string, { readonly width: number; readonly height: number }>>(new Map())
+  const [lengths, setLengths] = createSolidSignal<ReadonlyMap<string, number>>(new Map())
   const current = createMemo(() => imageAt(clamp(index(), count())))
+  const currentPlays = () => isPlayableMedia(current()?.mediaType ?? '')
+  // Comparing lines up two pictures; a list with a video or a sound shows one item at a time or the grid.
+  const comparable = createMemo(() => props.batch !== undefined || props.images.every((image) => !isPlayableMedia(image.mediaType)))
   const right = createMemo(() => imageAt(clamp(rightIndex(), count())))
   const message = useAppMessage()
   const [canReveal, setCanReveal] = createSolidSignal(false)
@@ -272,8 +329,10 @@ export function ExecutedImageViewer(props: {
         <Show when={count() > 1}>
         <ProductButton size="compact" type="button" aria-pressed={mode() === 'single'} onClick={() => setMode('single')}>Single</ProductButton>
         <ProductButton size="compact" type="button" aria-label="Show all images" aria-pressed={mode() === 'grid'} onClick={() => { setGridPage(Math.floor(index() / 4)); setMode('grid') }}>Grid</ProductButton>
+        <Show when={comparable()}>
         <ProductButton size="compact" type="button" aria-pressed={mode() === 'slider'} onClick={() => setMode('slider')}>Compare slider</ProductButton>
         <ProductButton size="compact" type="button" aria-pressed={mode() === 'side-by-side'} onClick={() => setMode('side-by-side')}>Side by side</ProductButton>
+        </Show>
         </Show>
         <Show when={mode() === 'single'}>
           <Show when={count() > 1}>
@@ -281,10 +340,12 @@ export function ExecutedImageViewer(props: {
           <span data-testid="output-viewer-position" aria-live="polite">{index() + 1} / {count()}</span>
           <ProductButton icon={ChevronRight} size="compact" type="button" aria-label="Next image" disabled={index() >= count() - 1} onClick={() => page(1)}>Next</ProductButton>
           </Show>
+          <Show when={!currentPlays()}>
           <ProductButton size="compact" type="button" aria-label="Fit image" aria-pressed={scale() === 'fit'} onClick={() => setScale('fit')}>Fit</ProductButton>
           <ProductButton size="compact" type="button" aria-label="100%" aria-pressed={scale() === 100} onClick={() => setScale(100)}>100%</ProductButton>
           <ProductIconButton label={message('canvas.corner.zoomOut')} icon={Minus} onClick={() => setScale((value) => Math.max(25, (value === 'fit' ? 100 : value) - 25))} />
           <ProductIconButton label={message('canvas.corner.zoomIn')} icon={Plus} onClick={() => setScale((value) => Math.min(400, (value === 'fit' ? 100 : value) + 25))} />
+          </Show>
         </Show>
         <Show when={mode() === 'grid' && count() > 4}>
           <Show when={gridPage() > 0}><ProductButton icon={ChevronLeft} size="compact" type="button" onClick={() => setGridPage((page) => page - 1)}>{message('appView.images.previousShort')}</ProductButton></Show>
@@ -315,24 +376,32 @@ export function ExecutedImageViewer(props: {
         <Show when={current()} keyed fallback={<div class="output-viewer-unavailable" role="alert">No execution images are available.</div>}>
           {(image) => (
             <div class="output-viewer-single" classList={{ compact: compactLayout }}>
-              <div class="output-viewer-stage" data-testid="output-viewer-image" data-scale={scale()}>
+              <div class="output-viewer-stage" data-testid="output-viewer-image" data-scale={isPlayableMedia(image.mediaType) ? undefined : scale()}
+                data-media={isPlayableMedia(image.mediaType) ? image.mediaType.split('/')[0] : undefined}>
                 <Show
                   when={!failedKeys().has(image.key)}
                   fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failedKeys().get(image.key)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}
                 >
-                  <ViewerImage
-                    image={image}
-                    alt={executedImageLabel(image, index(), count())}
-                    fit={scale() === 'fit'}
-                    style={imageStyle(image)}
-                    onLoad={(element) => recordSize(image, element)}
-                    onError={(message) => markFailed(image.key, message)}
-                  />
+                  <Show when={isPlayableMedia(image.mediaType)} fallback={
+                    <ViewerImage
+                      image={image}
+                      alt={executedImageLabel(image, index(), count())}
+                      fit={scale() === 'fit'}
+                      style={imageStyle(image)}
+                      onLoad={(element) => recordSize(image, element)}
+                      onError={(message) => markFailed(image.key, message)}
+                    />
+                  }>
+                    <ViewerMedia item={image}
+                      onDimensions={(size) => { if (size.width > 0 && size.height > 0) setNaturalSizes((current) => new Map([...current].slice(-63)).set(image.key, size)) }}
+                      onDuration={(seconds) => setLengths((current) => new Map([...current].slice(-63)).set(image.key, seconds))}
+                      onError={(message) => markFailed(image.key, message)} />
+                  </Show>
                 </Show>
               </div>
               <aside class="output-viewer-details" aria-label="Selected output identity">
                 <h3>{props.provenance.nodeTitle(image.runtimeId)}<Show when={count() > 1}><span class="output-viewer-grid-identity"> {message('outputs.image.position', { index: index() + 1, count: count() })}</span></Show></h3>
-                <ExecutedImageFacts image={image} pictureCount={props.batch?.count ?? props.images.filter((entry) => entry.runtimeId === image.runtimeId && entry.outputId === image.outputId).length} backendLabel={props.provenance.showBackend ? props.provenance.backendLabel : undefined} dimensions={naturalSizes().get(image.key)} revealing={revealing()} {...(canReveal() ? { onReveal: () => void reveal() } : {})} />
+                <ExecutedImageFacts image={image} pictureCount={props.batch?.count ?? props.images.filter((entry) => entry.runtimeId === image.runtimeId && entry.outputId === image.outputId).length} backendLabel={props.provenance.showBackend ? props.provenance.backendLabel : undefined} dimensions={naturalSizes().get(image.key)} length={lengths().get(image.key)} revealing={revealing()} {...(canReveal() ? { onReveal: () => void reveal() } : {})} />
                 <Show when={revealFailed()}><ProductNotice tone="error">{message('outputFile.revealFailed')}</ProductNotice></Show>
               </aside>
             </div>
@@ -349,9 +418,11 @@ export function ExecutedImageViewer(props: {
                 aria-pressed={itemIndex === index()}
                 onClick={() => select(itemIndex)}
               >
-                <span class="output-viewer-grid-preview">
+                <span class="output-viewer-grid-preview" data-media={isPlayableMedia(image.mediaType) ? '' : undefined}>
+                  <Show when={!isPlayableMedia(image.mediaType)} fallback={<ProductIcon icon={image.mediaType.startsWith('video/') ? Film : AudioLines} />}>
                   <Show when={!failedKeys().has(image.key)} fallback={<ProductImageUnavailable />}>
                     <ViewerImage image={image} alt="" onLoad={(element) => recordSize(image, element)} onError={(message) => markFailed(image.key, message)} />
+                  </Show>
                   </Show>
                 </span>
                 <span class="output-viewer-grid-position">{props.provenance.nodeTitle(image.runtimeId)}</span>

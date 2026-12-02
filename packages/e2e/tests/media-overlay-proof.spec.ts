@@ -117,8 +117,8 @@ async function serveValue(route: Route, sound?: { waveform?: Buffer; failure?: b
   } })
 }
 
-async function installGraph(page: Page, associatedImage = false, soundLayout?: 'before-run' | 'default'): Promise<void> {
-  await page.evaluate(async ({ associatedImage, soundLayout }) => {
+async function installGraph(page: Page, associatedImage = false, soundLayout?: 'before-run' | 'default', savedSound = false): Promise<void> {
+  await page.evaluate(async ({ associatedImage, soundLayout, savedSound }) => {
     const concrete = (name: string) => ({ kind: 'concrete', name } as const)
     const schema = (type: string, output: string, valueType: ReturnType<typeof concrete>, preview = true) => ({
       type,
@@ -209,10 +209,17 @@ async function installGraph(page: Page, associatedImage = false, soundLayout?: '
       size: 4043,
       mediaType: 'video/mp4',
       virtualPath: 'output/saved-result-2.mp4',
-    }])
+    }, ...savedSound ? [{
+      nodeId: 'saved',
+      digest: `blake3:${'c'.repeat(64)}`,
+      name: 'saved-sound.wav',
+      size: 16044,
+      mediaType: 'audio/wav',
+      virtualPath: 'output/saved-sound.wav',
+    }] : []])
     store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  }, { associatedImage, soundLayout })
+  }, { associatedImage, soundLayout, savedSound })
 }
 
 test.beforeEach(async ({ page }) => {
@@ -453,6 +460,48 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
   expect(originalRequests).toHaveLength(1)
 })
 }
+
+test('Open on a node video or sound and a Runs press on a saved video or sound open the viewer', async ({ page }, testInfo) => {
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
+  // Saved files arrive untyped, as the engine serves them.
+  await page.route('**/api/assets/**', (route) => route.fulfill({
+    contentType: 'application/octet-stream', body: route.request().url().includes('c'.repeat(64)) ? audio : webm,
+  }))
+  const popups: string[] = []
+  page.on('popup', (popup) => popups.push(popup.url()))
+  await installGraph(page, false, undefined, true)
+  await expect(page.locator('.node-media-overlay[data-node-id="audio"]')).toHaveCount(1, { timeout: 15_000 })
+  const viewer = page.getByTestId('output-viewer')
+  const stage = viewer.getByTestId('output-viewer-image')
+  for (const kind of ['video', 'audio'] as const) {
+    const overlay = page.locator(`.node-media-overlay[data-node-id="${kind === 'video' ? 'webm' : 'audio'}"]`)
+    // Open stays keyboard reachable while it is not drawn at rest.
+    await overlay.getByRole('button', { name: kind === 'video' ? 'Open video' : 'Open sound' }).focus()
+    await page.keyboard.press('Enter')
+    await expect(stage.locator(kind === 'video' ? 'video' : '.audio-transport')).toBeVisible()
+    if (kind === 'video') await expect.poll(() => stage.locator('video').evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1)
+    await page.screenshot({ path: testInfo.outputPath(`viewer-node-${kind}.png`), animations: 'disabled' })
+    await page.keyboard.press('Escape')
+    await expect(viewer).toHaveCount(0)
+  }
+  const tiles = page.getByTestId('execution-row').first().locator('.output-file-tile')
+  await expect(tiles).toHaveCount(3)
+  await tiles.nth(2).click()
+  await expect(stage.locator('.audio-transport')).toBeVisible()
+  await expect(viewer.getByText('saved-sound.wav').first()).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('viewer-runs-audio.png'), animations: 'disabled' })
+  // Stepping back reaches the run's saved videos, as it reaches pictures.
+  await viewer.getByRole('button', { name: 'Previous image' }).click()
+  await expect(stage.locator('video')).toBeVisible()
+  await expect(viewer.getByText('saved-result-2.mp4').first()).toBeVisible()
+  await expect.poll(() => stage.locator('video').evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1)
+  await page.screenshot({ path: testInfo.outputPath('viewer-runs-video.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await tiles.first().click()
+  await expect(stage.locator('video')).toBeVisible()
+  await expect(viewer.getByText('saved-result.mp4').first()).toBeVisible()
+  expect(popups).toEqual([])
+})
 
 test('saved execution video values use bounded renditions and shared host controls', async ({ page }, testInfo) => {
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))

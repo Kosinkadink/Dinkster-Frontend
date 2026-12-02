@@ -142,7 +142,7 @@ import { WorkflowQueueControl } from './WorkflowQueueControl.js'
 import { EngineRunControl } from './EngineRunControl.js'
 import { ChosenRun, RunDetails, RunActivityControl, RunRow, tookText, type ChosenRunFact, RunSection, placeInLine, runAge, runIsPending, useNow } from './RunControls.js'
 import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
-import { executedFiles, executedImageInventory, executedImageLabel, type ExecutedImage } from './executed-image-inventory.js'
+import { executedFiles, executedImageInventory, executedImageLabel, executedMediaItems, isPlayableMedia, type ExecutedImage } from './executed-image-inventory.js'
 import { ExecutionSquare, RunSquare, fileIcon, runStatusIcon } from './RunThumbnail.js'
 import {
   beginTabDragModel,
@@ -4037,9 +4037,9 @@ function outputIterationGroup(runtimeId: string, workflowLabel: string): { reado
 }
 
 /**
- * Opens a saved file in a new browser tab, where the browser plays audio and
- * video and shows text. The engine serves assets as plain bytes, so the file
- * is read and handed to the tab typed by its recorded media type.
+ * Opens a saved file the viewer does not show, such as text, in a new browser
+ * tab. The engine serves assets as plain bytes, so the file is read and
+ * handed to the tab typed by its recorded media type.
  */
 async function openSavedFile(url: string, mediaType: string): Promise<void> {
   // Opened before the read, while the click still allows a new tab.
@@ -4129,8 +4129,9 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       state: 'empty', title: message('runs.outputs.empty'),
     }
   }
-  // Each saved file that is not a picture opens in a new browser tab.
+  // A saved video or sound opens in the viewer after the pictures; any other saved file opens in a new browser tab.
   const files = createMemo(() => executedFiles(props.execution))
+  const viewerItems = createMemo(() => [...images(), ...executedMediaItems(props.execution, (ref, digest) => props.app.assetUrlForExecution(ref, digest))])
   return (
     <>
       <div class="outputs runs-output-thumbnails" data-chosen="true" aria-label={`${images().length} execution images`}>
@@ -4171,6 +4172,8 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
             aria-label={message('runs.chosen.openFile', { name: file.name || file.virtualPath })} data-tooltip-label={file.name || file.virtualPath}
             onClick={(event) => {
               event.stopPropagation()
+              const index = viewerItems().findIndex((item) => item.kind === 'artifact' && item.digest === file.digest && isPlayableMedia(item.mediaType))
+              if (index >= 0) { setViewerGrid(false); setViewerIndex(index); return }
               void openSavedFile(props.app.assetUrlForExecution(props.execution.ref, file.digest), file.mediaType)
             }}>
             <ProductIcon icon={fileIcon(file.mediaType)} />
@@ -4180,7 +4183,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       </div>
       {props.chosen}
       <Show when={viewerIndex() !== undefined}>
-        <ExecutedImageViewer images={images()} initialIndex={viewerIndex()!} initialMode={viewerGrid() ? 'grid' : 'single'} provenance={provenance()} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl} onRequestClose={() => setViewerIndex(undefined)} />
+        <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} initialMode={viewerGrid() ? 'grid' : 'single'} provenance={provenance()} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl} onRequestClose={() => setViewerIndex(undefined)} />
       </Show>
     </>
   )

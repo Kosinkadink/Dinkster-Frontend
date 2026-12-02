@@ -1,5 +1,6 @@
 import { defaultRenditionOf, type ExecutionState, type RenditionResult, type ValueDescriptor } from '@dinkster/client'
 import { parseAssetTypeId } from '@dinkster/core'
+import type { NodePreview } from '@dinkster/canvas'
 import { imageBatchCount, type PeekValues } from './peek-preview.js'
 
 export interface ExecutedImageBatch {
@@ -22,6 +23,8 @@ export interface ExecutedImage {
   readonly name?: string
   readonly digest?: string
   readonly virtualPath?: string
+  /** A video or sound a node preview already plays; the viewer plays it as it is instead of reading `url`. */
+  readonly media?: NodePreview
 }
 
 interface MediaAssetRef {
@@ -172,8 +175,26 @@ export function executedImageInventory(
   return images
 }
 
+/** Whether the viewer plays this item as a video or a sound rather than showing a picture. */
+export const isPlayableMedia = (mediaType: string): boolean => /^(video|audio)\//.test(mediaType)
+
+/** A finished run's saved videos and sounds, as viewer items that follow its pictures. */
+export function executedMediaItems(
+  execution: ExecutionState,
+  assetUrlForExecution: (ref: ExecutionState['ref'], digest: string) => string,
+): readonly ExecutedImage[] {
+  return executedFiles(execution).filter((file) => isPlayableMedia(file.mediaType) && CAS_DIGEST.test(file.digest)).map((file, index) => ({
+    key: `${execution.key}:media:${file.nodeId}:${file.digest}`,
+    runtimeId: file.nodeId, outputId: 'saved file', descriptorIndex: index,
+    url: assetUrlForExecution(execution.ref, file.digest),
+    kind: 'artifact', mediaType: file.mediaType, digest: file.digest,
+    name: file.name, virtualPath: file.virtualPath,
+  }))
+}
+
 export function executedImageLabel(image: ExecutedImage, index: number, total: number): string {
   const identity = image.name ?? image.digest ?? image.outputId
-  if (image.kind === 'artifact') return `Image ${index + 1} of ${total}, node ${image.runtimeId}, saved file ${image.descriptorIndex + 1}, ${identity}`
-  return `Image ${index + 1} of ${total}, node ${image.runtimeId}, output ${image.outputId}, descriptor ${image.descriptorIndex + 1}, ${identity}`
+  const noun = image.mediaType.startsWith('video/') ? 'Video' : image.mediaType.startsWith('audio/') ? 'Sound' : 'Image'
+  if (image.kind === 'artifact') return `${noun} ${index + 1} of ${total}, node ${image.runtimeId}, saved file ${image.descriptorIndex + 1}, ${identity}`
+  return `${noun} ${index + 1} of ${total}, node ${image.runtimeId}, output ${image.outputId}, descriptor ${image.descriptorIndex + 1}, ${identity}`
 }
