@@ -24,8 +24,6 @@ import { assetAgeLabel } from '../asset-browser/presentation.js'
 import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from '../asset-browser/asset-tiles.js'
 import { AssetOptionsMenu, AssetViewSwitch, assetPlaceLabel, type AssetSort } from '../asset-browser/control-bar.js'
 import { createModelInventory } from '../asset-browser/model-inventory.js'
-import { isModel3dMime, model3dMimeFor } from '../model3d-mime.js'
-import { Model3dPosterImage } from '../Model3dPosterImage.js'
 import { PreviewDownload } from '../PreviewDownload.js'
 import { VideoPreview } from '../VideoPreview.js'
 import { fileVideoInspection, type VideoNodePreview } from '../video-preview.js'
@@ -61,7 +59,7 @@ interface AssetRef extends JsonObject {
 }
 
 interface AssetPreview {
-  readonly kind: 'image' | 'video' | 'audio' | 'model3d'
+  readonly kind: 'image' | 'video' | 'audio'
   readonly src: string
   readonly name: string
   readonly mime?: string
@@ -328,26 +326,23 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     setAssetPreview(undefined)
   }
   const publishLocalAssetPreview = (file: File): void => {
-    const model3dMime = model3dMimeFor(file.name, file.type)
     const kind = file.type.startsWith('image/')
       ? 'image'
       : file.type.startsWith('video/')
         ? 'video'
-        : file.type.startsWith('audio/') ? 'audio'
-        : model3dMime !== undefined ? 'model3d' : undefined
+        : file.type.startsWith('audio/') ? 'audio' : undefined
     if (kind === undefined) return
     assetPreviewRequest += 1
     assetPreviewAbort?.abort()
     const url = URL.createObjectURL(file)
-    replaceAssetPreview({ kind, src: url, name: file.name, ...(model3dMime === undefined ? {} : { mime: model3dMime }) }, url)
+    replaceAssetPreview({ kind, src: url, name: file.name }, url)
   }
   const publishAssetRefPreview = async (ref: AssetRef): Promise<void> => {
     const kind = ref.mediaType.startsWith('image/')
       ? 'image'
       : ref.mediaType.startsWith('video/')
         ? 'video'
-        : ref.mediaType.startsWith('audio/') ? 'audio'
-        : isModel3dMime(ref.mediaType) ? 'model3d' : undefined
+        : ref.mediaType.startsWith('audio/') ? 'audio' : undefined
     if (kind === undefined) {
       clearAssetPreview()
       return
@@ -374,7 +369,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       const url = URL.createObjectURL(new Blob([blob], { type: ref.mediaType }))
       const facts = kind === 'video' ? backend.fileFacts.read(ref.digest) : undefined
       replaceAssetPreview({ kind, src: url, name: ref.name,
-        ...(kind === 'model3d' ? { mime: ref.mediaType } : {}),
         ...(facts === undefined ? {} : { facts }),
       }, url)
     } catch (error) {
@@ -803,9 +797,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     <Show when={assetPreview()}>
       {(preview) => (
         <Show when={preview().kind === 'audio' ? preview() : undefined} keyed fallback={
-        <Show when={preview().kind !== 'model3d'} fallback={
-          <Model3dPosterImage src={preview().src} name={preview().name} mime={preview().mime} />
-        }>
         <Show when={preview().kind === 'video'} fallback={
           <Show when={!assetPreviewFailed()} fallback={
             <div class="asset-preview asset-preview-fallback" data-testid="asset-image-fallback" role="status">
@@ -822,7 +813,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           </Show>
         }>
           <AssetVideoPreview preview={preview()} onDimensions={setAssetPreviewDims} />
-        </Show>
         </Show>
         }>
           {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} decodeWaveform /></Show>}
