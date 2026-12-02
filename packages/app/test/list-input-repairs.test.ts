@@ -95,8 +95,13 @@ describe('list input repair actions', () => {
     expect(diagnostic).toBeDefined()
     expect(listInputActions(tab.store.doc, (type) => type.startsWith('dinkster.utilities.') ? undefined : resolve(type), diagnostic))
       .toEqual(scalar ? [] : ['repeat-items'])
+    if (occurrence) {
+      tab.instancePath.set(path)
+      tab.graphStack.set(path.length === 2 ? ['top', 'outer', 'root'] : ['outer', 'root'])
+    }
     const before = tab.store.doc
     app.repairListInput(tab, diagnostic, action)
+    await Promise.resolve()
     expect(refusal()).toBeUndefined()
     if (delivery === 'shared-occurrence') {
       expect(tab.store.doc.graphs.root).toEqual(before.graphs.root)
@@ -113,6 +118,7 @@ describe('list input repair actions', () => {
     expect(tab.store.doc.graphs.root!.links.good).toEqual(before.graphs.root!.links.good)
     if (delivery.endsWith('net')) expect(tab.store.doc.graphs.root!.nets.shared?.sinks).toContainEqual({ node: 'other', port: 'value' })
     const repairedGraph = graphAtPath(tab.store.doc)
+    if (occurrence) expect(tab.graphStack.get().at(-1)).toBe(repairedGraph.id)
     if (action === 'use-one-item') expect(Object.values(repairedGraph.nodes).find((node) =>
       node.type === 'dinkster.utilities.get_item_from_list')?.values.index).toBe(0)
     if (action === 'repeat-items') expect(Object.values(repairedGraph.nodes).find((node) => node.region)?.region)

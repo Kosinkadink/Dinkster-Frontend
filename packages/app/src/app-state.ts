@@ -7305,8 +7305,22 @@ export class AppState {
     const dispatch = (invocation: CommandInvocation): void => {
       const repairs = invocation.command === 'batch'
         ? (invocation.params as JsonObject).invocations as unknown as CommandInvocation[] : [invocation]
-      void this.dispatchTo(tab, lead.length === 0 ? invocation
+      const path = tab.instancePath.get()
+      const outcome = this.dispatchTo(tab, lead.length === 0 ? invocation
         : { command: 'batch', params: { invocations: [...lead, ...repairs] as unknown as Json[] } })
+      const followOccurrence = (result: CommandOutcome): void => {
+        if (lead.length === 0 || !result.ok || tab.store.doc !== result.doc) return
+        const stack: string[] = [result.doc.root]
+        for (const hop of path) {
+          const node = result.doc.graphs[stack.at(-1)!]?.nodes[hop]
+          const next = node === undefined ? undefined : subgraphDefIdOf(node.type)
+          if (next === undefined) return
+          stack.push(next)
+        }
+        restoreNavigation(tab, stack, path)
+      }
+      if (outcome instanceof Promise) void outcome.then(followOccurrence)
+      else followOccurrence(outcome)
     }
     const graphId = target.graph.id
     const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
