@@ -67,9 +67,9 @@ export interface AssetPlace {
 /**
  * The open place as words, "Outputs > portraits". Each word but the last
  * opens its folder: the place's word its top, a folder's word that folder.
- * A path too long for the space keeps the open folder whole and the place's
- * word whole when it fits; the folders between become one "..." word that
- * goes up one folder. Only a lone open folder that does not fit is cut.
+ * A path too long for the space folds: the folders between become one "..."
+ * word that goes up one folder, and when the place's word still does not fit
+ * whole it joins the "..." too. Only the open folder is ever cut.
  * The arrow after them opens the place menu: "All" first, then every place
  * with the open one checked, then Storage. Choosing the open place again
  * returns to its top folder.
@@ -95,33 +95,38 @@ export function AssetPlaceMenu(props: {
     const names = props.folder.split('/').filter(Boolean)
     return [{ label: current()?.label ?? '', path: '' }, ...names.map((name, index) => ({ label: name, path: names.slice(0, index + 1).join('/') }))]
   }
-  // When the words do not fit, the folders between the place and the open
-  // folder become one "..." word; `needed` is the width the whole path took.
-  const [collapsed, setCollapsed] = createSignal(false)
+  // When the words do not fit they fold step by step: first the folders
+  // between the place and the open folder become one "..." word, then the
+  // place's word joins it. `needed[step]` is the width the words took before
+  // that step folded them, so they unfold again once that much is free.
+  const [folded, setFolded] = createSignal(0)
   const [cut, setCut] = createSignal(false)
   let element: HTMLDivElement | undefined
-  let needed = Infinity
+  let needed: number[] = []
   const measure = () => {
     if (!element) return
     const names = [...element.querySelectorAll<HTMLElement>('.asset-place-name')]
     const over = names.reduce((sum, name) => sum + Math.max(0, name.scrollWidth - name.clientWidth), 0)
-    if (!collapsed() && over > 0 && words().length > 2) {
-      needed = element.clientWidth + over
-      setCollapsed(true)
+      + Math.max(0, element.scrollWidth - element.clientWidth)
+    const step = folded()
+    if (over > 0 && words().length > 1 && step < 2) {
+      needed[step] = element.clientWidth + over
+      setFolded(step === 0 && words().length === 2 ? 2 : step + 1)
+      if (step === 0 && words().length === 2) needed[1] = needed[0]!
       requestAnimationFrame(measure)
       return
     }
-    if (collapsed() && element.clientWidth >= needed) {
-      setCollapsed(false)
+    if (step > 0 && element.clientWidth >= needed[step - 1]!) {
+      setFolded(step === 2 && words().length === 2 ? 0 : step - 1)
       requestAnimationFrame(measure)
       return
     }
-    setCut(collapsed() || over > 0)
+    setCut(step > 0 || over > 0)
   }
   createEffect(() => {
     words()
-    setCollapsed(false)
-    needed = Infinity
+    setFolded(0)
+    needed = []
     requestAnimationFrame(measure)
   })
   onMount(() => {
@@ -129,18 +134,20 @@ export function AssetPlaceMenu(props: {
     if (element) observer.observe(element)
     onCleanup(() => observer.disconnect())
   })
-  const word = (entry: { readonly label: string; readonly path: string }, first: boolean) =>
-    <ProductButton class="asset-place-name asset-place-word" data-first={first ? '' : undefined} variant="ghost" size="compact" data-testid="asset-place-word"
+  const word = (entry: { readonly label: string; readonly path: string }) =>
+    <ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-word"
       onClick={() => props.onFolder(entry.path)}>{entry.label}</ProductButton>
+  const up = () => <><ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-up" aria-label={message('assets.place.up')}
+    onClick={() => props.onFolder(words().at(-2)!.path)}>...</ProductButton><Icon icon={ChevronRight} /></>
   return <div ref={element} class="asset-place" data-tooltip-label={cut() ? words().map((entry) => entry.label).join(' > ') : undefined}>
     <Show when={current()} keyed>{(place) => <Icon icon={icon(place)} />}</Show>
-    <Show when={words().length > 1} fallback={<span class="asset-place-name" data-first="" data-open="">{words()[0]!.label}</span>}>
-      {word(words()[0]!, true)}
-      <Icon icon={ChevronRight} />
-      <Show when={collapsed()} fallback={<For each={words().slice(1, -1)}>{(entry) => <>{word(entry, false)}<Icon icon={ChevronRight} /></>}</For>}>
-        <ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-up" aria-label={message('assets.place.up')}
-          onClick={() => props.onFolder(words().at(-2)!.path)}>...</ProductButton>
+    <Show when={words().length > 1} fallback={<span class="asset-place-name" data-open="">{words()[0]!.label}</span>}>
+      <Show when={folded() < 2} fallback={up()}>
+        {word(words()[0]!)}
         <Icon icon={ChevronRight} />
+        <Show when={folded() === 1} fallback={<For each={words().slice(1, -1)}>{(entry) => <>{word(entry)}<Icon icon={ChevronRight} /></>}</For>}>
+          {up()}
+        </Show>
       </Show>
       <span class="asset-place-name" data-open="">{words().at(-1)!.label}</span>
     </Show>
