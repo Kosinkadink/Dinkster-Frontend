@@ -2346,6 +2346,7 @@ export function layoutNode(
   const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title')
   let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + tokens.padX + canvasPaintTokens.node.titleWidthPadding)
   let fieldDepth = 0
+  let fileRowMinWidth = 0
   for (const [index, row] of rows.entries()) {
     const depth = rowDepth[index]!
     const extra = (fieldInset(depth) - fieldInset(0)) * 2
@@ -2379,6 +2380,11 @@ export function layoutNode(
       // Label + a value area floor; widget content depth lives in the
       // expanded editor, so rows never force extreme widths.
       content = measure(row.label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + extra
+      if (row.kind === 'widget' && row.viewId === 'core.asset') {
+        // The chooser needs its value area in addition to both opener controls.
+        content += canvasPaintTokens.widget.opener.iconReserve + canvasPaintTokens.widget.opener.trailingReserve
+        fileRowMinWidth = Math.max(fileRowMinWidth, content + tokens.padX * 2)
+      }
       if (row.kind === 'widget' && row.viewId === 'core.mount') {
         content = Math.max(content, measure(row.label, 'label') + measure(translate('mountWidget.default'), 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
@@ -2402,14 +2408,14 @@ export function layoutNode(
   }
   width = Math.min(width, tokens.nodeMaxAutoWidth)
 
-  // Manual override: width may shrink to the global floor (content
+  // Manual override: width may shrink to the global or chooser floor (content
   // truncates), height may only grow (rows never compress). The floor grows
   // with the nesting, so the innermost field is never narrower than a field
   // on a node of the least width.
   const depthExtra = (fieldInset(fieldDepth) - fieldInset(0)) * 2
   const columns = Math.max(1, ...[...lines.values()].map((line) => line.length))
   const cellGap = canvasPaintTokens.node.lineCellGap
-  const minWidth = columns * tokens.nodeMinWidth + (columns - 1) * cellGap + depthExtra
+  const minWidth = Math.max(fileRowMinWidth, columns * tokens.nodeMinWidth + (columns - 1) * cellGap + depthExtra)
   for (const line of new Set(lines.values())) {
     if (line.length < 2) continue
     const lineExtra = (fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)) * 2
