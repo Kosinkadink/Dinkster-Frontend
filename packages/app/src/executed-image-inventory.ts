@@ -81,6 +81,16 @@ export function executionThumbnail(execution: ExecutionState): { readonly digest
   return undefined
 }
 
+/** A finished run's saved files that are not pictures, once each. */
+export function executedFiles(execution: ExecutionState): ExecutionState['artifacts'] {
+  const seen = new Set<string>()
+  return execution.artifacts.filter((artifact) => {
+    if (artifact.mediaType.startsWith('image/') || seen.has(artifact.digest)) return false
+    seen.add(artifact.digest)
+    return true
+  })
+}
+
 export function executedImageInventory(
   execution: ExecutionState,
   options: {

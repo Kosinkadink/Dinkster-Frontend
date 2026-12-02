@@ -1675,9 +1675,9 @@ export function layoutNode(
       if (schema.source === 'subgraph') {
         // A subgraph node's outputs keep the place the author gave them: an
         // output shares the line of the pin-only input directly above it in
-        // the same box, unless it is kept on a line of its own.
+        // the same box.
         const above = pending.at(-1)
-        if (!spec.ownRow && above?.kind === 'ports' && above.input !== undefined &&
+        if (above?.kind === 'ports' && above.input !== undefined &&
           above.output === undefined && chainKey(above.boxes) === chainKey(chain)) above.output = slot
         else pending.push({ kind: 'ports', boxes: chain, output: slot })
         continue
