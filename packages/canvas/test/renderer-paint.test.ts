@@ -3689,6 +3689,21 @@ describe('node chrome paint on the live renderer', () => {
       mixed: { diamond: false, circle: true },
     })
 
+    // Minimized, the one pin per side keeps that shape only when every input it stands for has it.
+    const minimizedDoc = { ...doc, view: { ...doc.view, graphs: { ...doc.view.graphs, root: { nodes: { sub: { position: { x: 400, y: 40 }, collapsed: true } } } } } }
+    const minimized = buildScene({ document: minimizedDoc, graphId: 'root', resolve, tokens: defaultTokens, measure, widgetMeasure })
+    const small = nodeOf(minimized, 'sub')
+    expect(small.layout.minimized).toBe(true)
+    const proxy = { px: small.x + PIN_INSET, py: small.y + small.layout.headerHeight / 2 + PIN_DROP }
+    const withInputs = (ids: readonly string[]): Scene => ({
+      ...minimized,
+      nodes: minimized.nodes.map((n) => n.id === 'sub'
+        ? { ...n, layout: { ...n.layout, pins: n.layout.pins.filter((p) => p.direction !== 'in' || ids.includes(p.portId)) } }
+        : n),
+    })
+    expect(shapesAt(withInputs(['lists']), { proxy }).proxy!.diamond).toBe(true)
+    expect(shapesAt(withInputs(['lists', 'mixed']), { proxy }).proxy!.diamond).toBe(false)
+
     const inside = buildScene({ document: doc, graphId: 'body', resolve, tokens: defaultTokens, measure, widgetMeasure })
     const panel = inside.boundaryNodes.find((b) => b.side === 'inputs')!
     const panelCenter = (portId: string) => {

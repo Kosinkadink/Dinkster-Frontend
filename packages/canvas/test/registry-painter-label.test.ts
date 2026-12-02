@@ -219,6 +219,7 @@ const paintMultilineDetails = (
   width: number,
   value = 'one\ntwo\nthree\nfour\nfive',
   hovered = false,
+  companion?: WidgetPaintArgs['companion'],
 ) => {
   const stringKind: WidgetKind = {
     ...stubKind,
@@ -266,8 +267,9 @@ const paintMultilineDetails = (
     y: 0,
     width,
     rowHeight: 24,
-    connected: false,
+    connected: companion !== undefined,
     hovered,
+    ...(companion === undefined ? {} : { companion }),
     tokens: defaultTokens,
   })
   return painted
@@ -842,6 +844,21 @@ describe('registry painter label/value split', () => {
     const valueClip = painted.clips.find((clip) => clip.y === 25 && clip.x === 0)!
     expect(valueClip).toMatchObject({ x: 0, width: 152 })
     expect(valueClip.x).toBeLessThan(label.x)
+  })
+
+  it('draws a wired value inside the box where typed text sits, in the wired-value style', () => {
+    const arriving = 'hello there\nsecond line'
+    const typed = paintMultilineDetails(100, 160, arriving)
+    const wired = paintMultilineDetails(100, 160, 'stored words', false, { value: arriving, state: 'expected' })
+    const lines = (painted: ReturnType<typeof paintMultilineDetails>) =>
+      painted.textCalls.filter((call) => call.text !== 'text').map(({ text, x, y }) => ({ text, x, y }))
+    expect(lines(wired)).toEqual(lines(typed))
+    expect(wired.textCalls.find((call) => call.text === 'text')).toMatchObject(typed.textCalls.find((call) => call.text === 'text')!)
+    const value = wired.textCalls.find((call) => call.text === 'hello there')!
+    expect(value.font).toContain('italic')
+    expect(value.fill).toBe(defaultTokens.colors.companionValue)
+    // An arriving value is what the box holds, so it is not struck through.
+    expect(wired.strokes).toEqual([])
   })
 
   it('keeps the following canonical line at row one after consuming trailing wrap whitespace', () => {
