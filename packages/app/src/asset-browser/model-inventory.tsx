@@ -237,7 +237,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
       const item = localItem(model, variant)
       const installed = item !== undefined && committableAssetRef(item) !== undefined
       const file = versionFile(model, variant)
-      const name = modelVersionName(model, variant, (candidate) => providersFor(candidate).map((location) => location.id).join(', '), file)
+      const name = modelVersionName(model, variant, (candidate) => providersFor(candidate).map((location) => location.id).join(', '), (candidate) => versionFile(model, candidate))
       const aliases = modelOtherNames(model.aliases, variant, model.displayName, file)
       const fileLabel = message(options.panel ? 'assets.models.fileLabel' : 'library.models.file')
       return {

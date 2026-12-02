@@ -405,7 +405,7 @@ export function ProductSegmented(props: {
     onCleanup(() => observer.disconnect())
   })
   const segments = () => (
-    <div ref={row} class="dinkster-segmented" role="radiogroup" aria-label={props.label}
+    <div ref={row} class="dinkster-segmented" data-icon-only={props.iconOnly === true ? '' : undefined} role="radiogroup" aria-label={props.label}
       aria-hidden={collapsed() || undefined} inert={collapsed()}>
       <For each={props.options}>
         {(option) => {
