@@ -386,6 +386,7 @@ export interface CompileInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   /** The same authorized held file facts used when drawing automatic fields. */
   readonly fileFacts?: ElaborateOptions['fileFacts']
+  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
   /** Submission-only worker hints, keyed by root runtime node id. */
   readonly placement?: Readonly<Record<string, string>>
 }
@@ -994,6 +995,7 @@ function compileImpl(
       promoteGhosts: false, nodeId,
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
+      ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!(owner.graphId, owner.nodeId, path) } : {}),
     })
     // Elaboration diagnostics surface once per cache entry: once per
     // definition node normally, once per occurrence for overlaid nodes

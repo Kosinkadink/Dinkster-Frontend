@@ -682,6 +682,7 @@ export interface BuildSceneInput {
   /** What the editor holds for lookup calls; absent where lookups are off (frozen views, previews). */
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   readonly fileFacts?: ElaborateOptions['fileFacts']
+  readonly inputFacts?: (nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
   /** Ephemeral measured result boxes, by visible node and elaborated button id. */
   readonly buttonNoticeHeights?: Readonly<Record<string, Readonly<Record<string, number>>>>
   /** Graph definition to render (the root, or a subgraph being edited). */
@@ -910,7 +911,8 @@ export function buildScene(input: BuildSceneInput): Scene {
   ): ElaboratedInterface => {
     const problemRows = new Set(solverProblems)
     const lookups = { ...(input.lookupAnswers === undefined ? {} : { lookupAnswers: input.lookupAnswers }),
-      ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }) }
+      ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+      ...(input.inputFacts === undefined ? {} : { inputFacts: (path: string) => input.inputFacts!(nodeId, path) }) }
     const elaborated = elaborateInterface(schema, node, connectivity, problemRows.size > 0 ? { problemRows, ...lookups } : lookups)
     const check = input.storedValueProblem
     for (const item of elabInputsOf(elaborated)) {

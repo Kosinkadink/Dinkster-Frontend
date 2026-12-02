@@ -778,6 +778,8 @@ export interface ElaborateOptions {
    * rates and durations stay decimals, including integral rates and durations.
    */
   readonly fileFacts?: (digest: string) => Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>>> | undefined
+  /** Held facts of the media reaching a row, including edits made upstream. */
+  readonly inputFacts?: (path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
   /**
    * Flattened ids of rows that have a problem (an error or a warning) found
    * outside elaboration. Such a row, and every box that holds it, shows even
@@ -1546,16 +1548,15 @@ function elaboratePass(
       const value = constant !== undefined ? (constant.linked === true ? undefined : constant.value)
         : path === undefined ? undefined : linked(path) ? options.incomingValue?.(path)
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
+      if (fact !== 'filename' && fact !== 'kind') {
+        const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
+        const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
+        if (numeric === undefined || !Number.isFinite(numeric)) return undefined
+        return fact === 'width' || fact === 'height' || fact === 'frames'
+          ? Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined : numeric
+      }
       if (!isAssetRefValue(value)) return undefined
       if (fact === 'filename') return value.name.split(/[\\/]/).at(-1)
-      if (fact !== 'kind') {
-        const numeric = options.fileFacts?.(value.digest)?.[fact]
-        if (numeric === undefined || !Number.isFinite(numeric)) return undefined
-        if (fact === 'width' || fact === 'height' || fact === 'frames') {
-          return Number.isSafeInteger(numeric) ? BigInt(numeric) : undefined
-        }
-        return numeric
-      }
       if (value.mediaType === '') return undefined
       const kind = /^(image|video|audio|model|text)\//.exec(value.mediaType)?.[1]
       return kind === 'model' ? '3d' : kind ?? 'file'

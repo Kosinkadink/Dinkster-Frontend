@@ -1,5 +1,28 @@
-import type { Json } from '@dinkster/core'
-import { registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
+import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, parseTypedLiteralWire, type ElaborateOptions, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
+import { applyMediaEdits, mediaBeforeRun, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
+
+/** Read the file's held facts after the edits on its path, without decoding pictures. */
+export function videoInputFacts(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined,
+  read: NonNullable<ElaborateOptions['fileFacts']>, nodeId: string, inputId: string): ReturnType<typeof read> {
+  const source = companionSourceOf(graph, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, (id, input) => {
+    const node = graph.nodes[id], schema = node && resolve(node.type)
+    return schema ? defaultValuesOf(schema)[input] as Json | undefined : undefined
+  }, resolve)
+  const value = source?.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
+  if (isAssetRefValue(value)) return read(value.digest)
+  const chosen = mediaBeforeRun(graph, resolve, { nodeId, inputId })
+  if (!chosen) return undefined
+  const facts = read(chosen.asset.digest)
+  if (!facts?.width || !facts.height) return undefined
+  const edited = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
+    ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, chosen.edits)
+  if (typeof edited === 'string') return undefined
+  const frames = edited.frames?.length ?? facts.frames
+  return { width: edited.width, height: edited.height,
+    ...(frames === undefined ? {} : { frames }),
+    ...(edited.fps === undefined ? {} : { fps: edited.fps }),
+    ...(frames !== undefined && edited.fps ? { duration: frames / edited.fps } : {}) }
+}
 
 /** The Window's automatic values use the source's rate, length and size. */
 export function videoFramesEdit({ field, choice }: MediaEditorParts): Extract<MediaEdit, { kind: 'frames' }> | undefined {

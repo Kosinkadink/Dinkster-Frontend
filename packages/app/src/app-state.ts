@@ -184,6 +184,7 @@ import {
 } from '@dinkster/core'
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
 import { FileFacts } from './file-facts.js'
+import { videoInputFacts } from './video-frames.js'
 import {
   DINKSTER_GRAPH_FEATURE_PLACEMENT,
   DinksterConnection,
@@ -10154,6 +10155,13 @@ export class AppState {
     return true
   }
 
+  /** Held media facts; reading never starts a request or decodes a picture. */
+  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['fileFacts']>> {
+    const graph = tab.store.doc.graphs[graphId]
+    const resolve = this.registryForTab(tab)?.resolve
+    return graph && resolve ? videoInputFacts(graph, resolve, this.backendForTab(tab).fileFacts.read, nodeId, path) : undefined
+  }
+
   /**
    * The shared CompileInput for a tab's TARGET backend: its registry
    * resolve, identity, schema hash, and capability-negotiated graph wire
@@ -10178,7 +10186,8 @@ export class AppState {
       ...(registry.graphFeatures ? { graphFeatures: registry.graphFeatures } : {}),
       // An automatic lookup field copied into another node passes on the
       // answer its row shows; a frozen view of a run calls no lookups.
-      ...(tab.execution === undefined ? { lookupAnswers: lookupAnswersOf(backend.lookups), fileFacts: backend.fileFacts.read } : {}),
+      ...(tab.execution === undefined ? { lookupAnswers: lookupAnswersOf(backend.lookups), fileFacts: backend.fileFacts.read,
+        inputFacts: (graphId: string, nodeId: string, path: string) => this.inputFactsForTab(tab, graphId, nodeId, path) } : {}),
     }
   }
 

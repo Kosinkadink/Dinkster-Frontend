@@ -1326,6 +1326,13 @@ describe('automatic values', () => {
     expect(answers({ ...video, digest: `blake3:${'d'.repeat(64)}` })).toEqual([0, 0, 0, -1])
     expect(answers(null)).toEqual([0, 0, 0, -1])
     expect(answers(video, connectedInputs('file'))).toEqual([0, 0, 0, -1])
+    for (const type of [{ kind: 'concrete' as const, name: 'VIDEO' }, { kind: 'union' as const, names: ['ASSET', 'VIDEO'] }]) {
+      const edited = elaborateInterface(schemaOf([{ ...file, type }, ...rows.slice(1)]), { values: {} }, connectedInputs('file'), {
+        ...options, inputFacts: (path) => path === 'file' ? { width: 9, frames: 3, fps: 12, duration: 0.25 } : undefined,
+      })
+      expect(elabInputsOf(edited).filter((input) => input.automatic !== undefined).map((input) => input.automatic!.value))
+        .toEqual([9, 3, 12, 0.25])
+    }
     for (const picked of [null, { ...video, digest: `blake3:${'d'.repeat(64)}` }, { ...video, digest: `blake3:${'e'.repeat(64)}`, mediaType: 'text/plain' }]) {
       expect(automatic(picked)[0]).toEqual({ value: 0, state: 'default', reason: 'unknown' })
     }

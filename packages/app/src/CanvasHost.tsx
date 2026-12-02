@@ -5985,6 +5985,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           fieldStatus,
           ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
           ...(fileFacts === undefined ? {} : { fileFacts }),
+          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, graphId, nodeId, inputId) }),
           graphId,
           resolve,
           schemasPending: reg === undefined,
@@ -6021,6 +6022,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           seedControllerEnabled,
           ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
           ...(fileFacts === undefined ? {} : { fileFacts }),
+          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, id, nodeId, inputId) }),
           storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey, id, into) &&
             storedValueProblems(widgetRegistry(), id, row, value).some((d) => d.severity !== 'info'),
           occurrenceView: occurrenceDynamicView(doc, resolve, into),
@@ -9344,14 +9346,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const parts = at.current.field.parts
           const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
           const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
-          const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node)) : []
+          const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node, undefined, {
+            inputFacts: (path) => props.app.inputFactsForTab(at.tab, at.target.graphId, at.target.nodeId, path),
+          })) : []
           const edit = videoFramesEdit({
             field: (part) => {
               const id = parts.reads[part]
               if (!id) return undefined
               if (at.current.wiredParts.has(part)) return at.current.carriedParts[part]
               const input = inputs.find((entry) => entry.spec.id === id)
-              return (node?.values[id] ?? input?.automatic?.value ?? input?.derivedValue ?? (schema ? defaultValuesOf(schema)[id] : undefined)) as Json | undefined
+              return (node?.values[id] ?? input?.automatic?.value ?? input?.derivedValue ??
+                (input?.spec.widget && effectiveWidgetDefault(input.spec.widget))) as Json | undefined
             },
             choice: (id) => node?.dynamic?.[id]?.selected,
           })
