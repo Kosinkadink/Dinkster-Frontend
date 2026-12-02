@@ -119,7 +119,7 @@ export interface ProjectsSource {
   workflowDocument(digest: string): Promise<WorkflowDocument | undefined>
   /** The node definitions the project last ran with; undefined when the process has none. */
   definitions(project: string): Promise<SchemaResolver | undefined>
-  listOutputs(project: string, limit: number): Promise<readonly LocalAssetCatalogEntry[]>
+  listOutputs(project: string, limit: number): Promise<readonly (LocalAssetCatalogEntry & { readonly availability: 'available' | 'missing' })[]>
   /** Stored bytes and output count; undefined while the process cannot tell. */
   usage(project: string): Promise<{ readonly outputs: number; readonly bytes: number } | undefined>
   /** Every installation, the one that is open, if any, the state of its engine, and whether the process can open folders. */
@@ -264,7 +264,10 @@ export function processSource(connection: DinksterConnection = processConnection
       return buildDinksterRegistry(asConnectionId('projects-page'), await response.json()).resolve
     },
     async listOutputs(project, limit) {
-      return (await connection.listProjectOutputs(project, { limit })).assets
+      const { assets } = await connection.listProjectOutputs(project, { limit })
+      const statuses = await connection.checkAssetAvailability(assets.map(({ asset }) => asset.digest), { scope: 'local' })
+      const availability = new Map(statuses.map(({ digest, status }) => [digest, status]))
+      return assets.map((entry) => ({ ...entry, availability: availability.get(entry.asset.digest)! }))
     },
     async usage(project) {
       const response = await fetchRequest(`/api/projects/${encodeURIComponent(project)}/usage`, { cache: 'no-store' })
@@ -1004,19 +1007,20 @@ export function ProjectsView(props: {
                 <For each={outputs()}>
                   {(output) => {
                     const [pictureFailed, setPictureFailed] = createSignal(false)
+                    const missing = () => output.availability === 'missing'
                     return (
                       <ProductTile
                         label={output.asset.name}
-                        disabled={!installation()}
-                        tooltip={installation() ? undefined : unavailable()}
-                        picture={output.asset.mediaType.startsWith('image/') && !pictureFailed()
+                        disabled={missing() || !installation()}
+                        tooltip={missing() ? message('projects.outputs.missing') : installation() ? undefined : unavailable()}
+                        picture={!missing() && output.asset.mediaType.startsWith('image/') && !pictureFailed()
                           ? <img src={`/api/assets/${encodeURIComponent(output.asset.digest)}/preview`} alt="" loading="lazy" onError={() => setPictureFailed(true)} />
                           : undefined}
                         empty={
                           <>
                             <ProductIcon icon={output.asset.mediaType.startsWith('image/') ? ImageIcon : output.asset.mediaType.startsWith('audio/') ? AudioLines : File} />
                             <span>{output.asset.name}</span>
-                            <span>{output.asset.mediaType.split('/')[0]}</span>
+                            <span>{missing() ? message('projects.outputs.missing') : output.asset.mediaType.split('/')[0]}</span>
                           </>
                         }
                         onClick={() => open(project())}
