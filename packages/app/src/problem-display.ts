@@ -645,6 +645,27 @@ export function compilerProblemMessage(
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
 ): MessageParts | undefined {
+  if (diagnostic.code === 'compile.schema.unknown' || diagnostic.code === 'validation.unknown-node-type') {
+    const target = document === undefined ? undefined : diagnosticNodeTargets(diagnostic, document)[0]
+    const nodeType = diagnostic.data?.['nodeType'] ?? (target?.graphId === undefined ? undefined
+      : document?.graphs[target.graphId]?.nodes[target.nodeId]?.type)
+    const removed: Readonly<Record<string, string>> = {
+      CheckpointLoader: 'problemBox.removedCheckpointConfig',
+      'dinkster.models.checkpoint_loader': 'problemBox.removedCheckpointConfig',
+      DiffusersLoader: 'problemBox.removedDiffusers',
+      'dinkster.models.diffusers_loader': 'problemBox.removedDiffusers',
+      Preview3D: 'problemBox.removedPreview3d',
+      'dinkster.3d.preview3_d': 'problemBox.removedPreview3d',
+      PerpNeg: 'problemBox.removedPerpNeg',
+      'dinkster.sampling.perp_neg': 'problemBox.removedPerpNeg',
+      ControlNetApply: 'problemBox.removedControlNet',
+      'dinkster.conditioning.control_net_apply': 'problemBox.removedControlNet',
+      wanBlockSwap: 'problemBox.removedBlockSwap',
+      'dinkster.wan.wan_block_swap': 'problemBox.removedBlockSwap',
+    }
+    const key = typeof nodeType === 'string' ? removed[nodeType] : undefined
+    if (key !== undefined) return tNames(key)
+  }
   if (diagnostic.origin === 'validation') {
     if (typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
     const key = ENGINE_SENTENCES[diagnostic.code] ?? APP_CHECK_SENTENCES[diagnostic.code]
