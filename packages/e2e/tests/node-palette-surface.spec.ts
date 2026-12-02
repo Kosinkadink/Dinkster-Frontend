@@ -166,13 +166,18 @@ test('paste and palette placement use the pointed frame body and the containing 
   })
   const original = await documentState()
   for (const action of ['paste', 'palette'] as const) {
-    for (const surface of ['body', 'bar', 'wall', 'bottom', 'nested-body', 'nested-bar', 'nested-wall', 'nested-bottom', 'canvas']) {
+    for (const surface of ['body', 'bar', 'wall', 'bottom', 'nested-body', 'nested-bar', 'nested-wall', 'nested-bottom', 'canvas', 'crowded-wall']) {
+      if (surface === 'crowded-wall') await page.evaluate(async () => {
+        const app = window.__dinksterTest!.app
+        const result = await app.dispatchEditTo(app.activeTab()!, { command: 'node.move', params: { graphId: 'root', positions: { second: { x: 850, y: 100 } } } })
+        if (!result.ok) throw new Error(JSON.stringify(result))
+      })
       const target = await page.evaluate((surface) => {
         const scene = window.__dinksterTest!.renderer!.getScene()
         const outer = scene.nodes.find((node) => node.id === 'first')!
         const nested = surface.startsWith('nested-')
         const frame = nested ? scene.nodes.find((node) => node.source?.frameId === 'first' && node.frame !== undefined)! : outer
-        const part = surface.replace('nested-', '')
+        const part = surface.replace('nested-', '').replace('crowded-', '')
         const point = part === 'canvas' ? { x: 750, y: 810 }
           : part === 'bar' ? { x: frame.x + frame.layout.width / 2, y: frame.y + frame.layout.headerHeight / 2 }
           : part === 'wall' ? { x: frame.x + (nested ? 1 : frame.layout.width - 1), y: frame.y + frame.layout.height - 90 }
@@ -181,6 +186,7 @@ test('paste and palette placement use the pointed frame body and the containing 
         const graphId = part === 'body' ? (nested ? 'leaf' : 'body') : nested ? 'body' : 'root'
         const owner = graphId === 'leaf' ? frame : graphId === 'body' ? outer : undefined
         return { point, graphId, part, nested, frame: { x: frame.x, y: frame.y, width: frame.layout.width, height: frame.layout.height },
+          obstacleRight: scene.nodes.find((node) => node.id === 'second')!.x + scene.nodes.find((node) => node.id === 'second')!.layout.width,
           offset: { x: owner?.frame?.offsetX ?? 0, y: owner?.frame?.offsetY ?? 0 } }
       }, surface)
       if (action === 'palette') {
@@ -215,6 +221,7 @@ test('paste and palette placement use the pointed frame body and the containing 
         expect(selected.y + selected.height).toBeCloseTo(target.frame.y - 20, 3)
       } else if (target.part === 'wall') {
         if (target.nested) expect(selected.x + selected.width).toBeCloseTo(target.frame.x - 20, 3)
+        else if (surface === 'crowded-wall') expect(selected.x).toBeCloseTo(target.obstacleRight + 20, 3)
         else expect(selected.x).toBeCloseTo(target.frame.x + target.frame.width + 20, 3)
       } else if (target.part === 'bottom') {
         expect(selected.y).toBeCloseTo(target.frame.y + target.frame.height + 20, 3)
@@ -231,6 +238,7 @@ test('paste and palette placement use the pointed frame body and the containing 
       })).toBe(true)
       await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}.png`), animations: 'disabled' })
       await page.keyboard.press('Control+z')
+      if (surface === 'crowded-wall') await page.keyboard.press('Control+z')
       await expect.poll(documentState).toEqual(original)
     }
   }
