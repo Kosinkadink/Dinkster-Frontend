@@ -72,7 +72,7 @@ async function rowPoint(page: Page, nodeId: string, inputId: string): Promise<{ 
 const target = (page: Page, nodeId = 'save') => page.evaluate((nodeId) => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes[nodeId]!.values['target'], nodeId)
 const undo = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
 const box = (page: Page) => page.locator('.node-editor-space-overlay .dinkster-canvas-target-box')
-const mount = (page: Page) => box(page).getByRole('button', { name: /^Save to/ })
+const mount = (page: Page) => box(page).getByRole('button', { name: /^place/ })
 const prefix = (page: Page) => box(page).getByRole('textbox', { name: 'Name', exact: true })
 
 async function openRow(page: Page, nodeId = 'save'): Promise<void> {
@@ -92,7 +92,7 @@ async function openRow(page: Page, nodeId = 'save'): Promise<void> {
 async function pickMount(page: Page, id: string): Promise<void> {
   await mount(page).click()
   await page.getByRole('option', { name: id, exact: true }).click()
-  await expect(page.getByRole('listbox', { name: 'Save to options', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
 }
 
 test('closed save destinations retain their written prefix and one ellipsis for explicit and default mounts', async ({ page }, testInfo) => {
@@ -315,7 +315,7 @@ test('unreadable mounts preserve the target, while Project default keeps name ed
     // The list does not open. Project default still permits a name edit
     // after settings load, even when no output mount is ready.
     await mount(page).click({ force: true })
-    await expect(page.getByRole('listbox', { name: 'Save to options', exact: true }), state).toHaveCount(0)
+    await expect(page.getByRole('listbox', { name: 'place options', exact: true }), state).toHaveCount(0)
     await prefix(page).fill('renders/other')
     await page.keyboard.press('Enter')
     await expect(box(page), state).toBeVisible()
@@ -342,9 +342,9 @@ test('a stored mount this machine lacks stays stored until another mount or Use 
   await expect(missing).toHaveAttribute('aria-disabled', 'true')
   await expect(missing).toBeVisible()
   await missing.click({ force: true })
-  await expect(page.getByRole('listbox', { name: 'Save to options', exact: true })).toBeVisible()
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('listbox', { name: 'Save to options', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
   await expect(box(page)).toBeVisible()
   await prefix(page).focus()
   await page.keyboard.press('Enter')
@@ -492,12 +492,12 @@ test('a whole target wire permits read-only inspection without editing its store
   await page.keyboard.type('cannot/replace')
   await page.keyboard.press('Enter')
   await mount(page).click({ force: true })
-  await expect(page.getByRole('listbox', { name: 'Save to options', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
   expect(await target(page)).toEqual({ mount: 'exports', prefix: 'renders/portrait' })
   await expect(page.getByTestId('save-target-editor')).toHaveCount(0)
 })
 
-test('the keyboard walks Save to and Name, and Escape closes the list before resetting the draft', async ({ page }) => {
+test('the keyboard walks place and Name, and Escape closes the list before resetting the draft', async ({ page }) => {
   await openTargets(page)
   await openRow(page, 'gallery')
   await expect(prefix(page)).toBeFocused()
@@ -509,11 +509,11 @@ test('the keyboard walks Save to and Name, and Escape closes the list before res
   await expect(mount(page)).toBeFocused()
   // The list opens from the dropdown on the picked mount; Down and Enter pick, the box stays open.
   await page.keyboard.press('Space')
-  await expect(page.getByRole('listbox', { name: 'Save to options', exact: true })).toBeVisible()
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toBeVisible()
   await expect(mount(page)).toHaveAttribute('aria-expanded', 'true')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  await expect(page.getByRole('listbox', { name: 'Save to options', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
   await expect(box(page)).toBeVisible()
   await expect(mount(page)).toContainText('archive')
   // Up from archive reaches Project default.
@@ -524,9 +524,9 @@ test('the keyboard walks Save to and Name, and Escape closes the list before res
   await expect(mount(page)).toContainText('Project default')
   // Escape closes the list first, then restores the stored draft without folding.
   await page.keyboard.press('ArrowDown')
-  await expect(page.getByRole('listbox', { name: 'Save to options', exact: true })).toBeVisible()
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('listbox', { name: 'Save to options', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toHaveCount(0)
   await expect(box(page)).toBeVisible()
   await expect(mount(page)).toBeFocused()
   await page.keyboard.press('Escape')

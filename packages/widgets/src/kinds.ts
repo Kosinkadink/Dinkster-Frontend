@@ -1180,9 +1180,15 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
       compactRow(ctx, label, `${name(named.mount)}/${named.prefix}`, state, 'widget.edit', false)
       return
     }
-    compactRow(ctx, label, named !== undefined ? `${named.mount}/${named.prefix}` : `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {
+    // A stored place this machine lacks shows as stored, in the warning colour: the fix is offered
+    // in the open box, so the row does not suggest the save already goes elsewhere.
+    if (named !== undefined) {
+      const text = `${named.mount}/${named.prefix}`
+      compactRow(ctx, label, text, state, 'widget.edit', false, { parts: [{ text, look: 'warning' }] })
+      return
+    }
+    compactRow(ctx, label, `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {
       parts: [
-        ...(named !== undefined ? [{ text: named.mount, look: 'gone' }] : []),
         { text: projectMount, look: 'resolved' },
         { text: `/${shown.prefix}` },
       ],

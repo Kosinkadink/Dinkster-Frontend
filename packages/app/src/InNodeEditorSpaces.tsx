@@ -503,7 +503,7 @@ export function SaveTargetSpace(props: {
       mountReadOnly={props.parts?.mount.readOnly === true} prefixReadOnly={props.parts?.name.readOnly === true}
       mountDisabled={props.parts?.mount.disabled === true} prefixDisabled={props.parts?.name.disabled === true}
       mountText={mountUnknown() ? message('inNodeEditor.notKnown') : undefined}
-      words={{ mount: message('saveTargetWidget.saveTo'), prefix: message('assets.fact.name'),
+      words={{ mount: message('saveTargetWidget.place'), prefix: message('assets.fact.name'),
         loading: message('saveTargetWidget.loading'), none: message('saveTargetWidget.none'), failed: message('saveTargetWidget.couldNotLoad') }}
       mounts={failed() ? 'failed' : settings() === undefined ? 'loading' : ready().length === 0 ? 'none' : 'ready'}
       options={options()} mount={mount() ?? ''} prefix={prefixUnknown() ? message('inNodeEditor.notKnown') : prefix()} listOpen={listOpen()} {...(highlight() === undefined ? {} : { highlight: highlight()! })}

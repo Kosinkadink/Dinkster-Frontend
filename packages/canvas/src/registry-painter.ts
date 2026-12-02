@@ -858,13 +858,13 @@ function paintCurveSketch(
  */
 interface ValuePart {
   readonly text: string
-  readonly look?: 'resolved' | 'gone' | 'muted' | 'error'
+  readonly look?: 'resolved' | 'gone' | 'muted' | 'error' | 'warning'
 }
 
 const valueParts = (value: unknown): readonly ValuePart[] | undefined =>
   Array.isArray(value) && value.length > 0 && value.every((part) =>
     typeof part === 'object' && part !== null && typeof (part as ValuePart).text === 'string'
-    && ((part as ValuePart).look === undefined || ['resolved', 'gone', 'muted', 'error'].includes((part as ValuePart).look!)))
+    && ((part as ValuePart).look === undefined || ['resolved', 'gone', 'muted', 'error', 'warning'].includes((part as ValuePart).look!)))
     ? value as readonly ValuePart[]
     : undefined
 
@@ -897,8 +897,9 @@ function paintValueParts(
   const last = parts.length - 1
   const text = parts.map((part) => part.text)
   if (total > fitWidth) {
-    // Keep marked facts intact; shorten the last plain value instead.
-    const cut = parts.map((part) => part.look).lastIndexOf(undefined)
+    // Keep marked facts intact; shorten the last plain or warning value instead.
+    const looks = parts.map((part) => part.look)
+    const cut = Math.max(looks.lastIndexOf(undefined), looks.lastIndexOf('warning'))
     if (cut < 0) return undefined
     const remaining = fitWidth - (total - widths[cut]!)
     if (remaining < 0) return undefined
@@ -911,7 +912,7 @@ function paintValueParts(
     if (part.look === 'gone') x -= gap
     ctx.font = fontOf(part)
     ctx.fillStyle = part.look === 'gone' || part.look === 'muted' ? tokens.colors.label
-      : part.look === 'error' ? tokens.colors.error : valueColor
+      : part.look === 'error' ? tokens.colors.error : part.look === 'warning' ? tokens.colors.warningMark : valueColor
     paintCenteredText(ctx, text[index]!, x, y, tokens.fontSize)
     if (part.look === 'gone') paintStaleValueStrikethrough(ctx, part.text, x, y, 'right', tokens.colors.label)
     x -= widths[index]!

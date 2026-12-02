@@ -581,6 +581,15 @@ describe('choices', () => {
     }
   })
 
+  it('a save target the node did not name reads as save to, and a named one keeps its name', () => {
+    const e = elaborateInterface(schemaOf([
+      socketInput('target', 'SAVE_TARGET'),
+      socketInput('backup', 'SAVE_TARGET', { displayName: 'Backup' }),
+      socketInput('target_name', 'STRING'),
+    ]), { values: {}, dynamic: {} })
+    expect(elabInputsOf(e).map((i) => i.spec.displayName)).toEqual(['save to', 'Backup', 'target name'])
+  })
+
   it('a stored option the pack no longer has is no pick: a required choice shows its start option', () => {
     const e = elaborateInterface(schemaOf([modes]), { values: { 'mode.mask': 4 }, dynamic: { mode: { selected: 'gone' } } })
     expect(e.diagnostics.map((d) => [d.code, d.severity, d.data])).toEqual([
