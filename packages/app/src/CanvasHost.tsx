@@ -226,7 +226,7 @@ import { deprecationBadgeInfo, subgraphBadgeInfo } from './badge-info.js'
 import { isInNodeTextEditor, unresolvedAssetBasename, WidgetEditor, withMaterializeFrames, type EditorTarget, type WidgetEditorState } from './WidgetEditor.js'
 import { assetQuickListAllowed } from './editors/AssetQuickList.js'
 import { GLSL_EDITOR_KIND, type EditorHostContext } from './editors.js'
-import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatRoomInvocation, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
+import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatExtractInvocation, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
 import { classifyDroppedFile, insertDroppedMedia, insertDroppedLatent, singleUseFileDropChoice, startCanvasFileDrop, watchFileDropGraphOwner } from './file-drop.js'
 import type { LatentMetadata } from './latent-metadata.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -3727,26 +3727,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if ((target?.source?.graphId ?? scene.graphId) !== graphId) return []
           return [{ node: target?.source?.nodeId ?? to.node, port: to.port }]
         })
-        invocation = { ...invocation, params: { ...invocation.params as JsonObject, repeat: true, repeatListInputs } }
-        const before = tab.store.doc
-        const tx = createTransactionBuilder(before)
-        const diagnostics = executeCommand(coreCommandRegistry().get('subgraph.extract')!, before, invocation.params!, tx,
-          { kind: 'initial', schemaResolverFor: () => reg.resolve })
-        if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) { showGestureRefusal(diagnostics); return false }
-        const nodeId = Object.keys(tx.current.graphs[graphId]!.nodes).find((id) => before.graphs[graphId]!.nodes[id] === undefined)!
-        const projected = buildScene({ document: tx.current, graphId, resolve: documentResolver(tx.current, reg.resolve),
+        const planned = repeatExtractInvocation(tab.store.doc, graphId, invocation, repeatListInputs.map((input) => ({ node: asNodeId(input.node), port: asPortId(input.port) })), reg.resolve,
+          (document) => buildScene({ document, graphId, resolve: documentResolver(document, reg.resolve),
           tokens: defaultTokens, measure, widgetMeasure,
           seedControllerEnabled: props.app.settings.get<boolean>('features.seedController.enabled'),
-        })
-        const frame = projected.nodes.find((node) => node.id === nodeId)!
-        const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
-        const origin = { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y }
-        invocation = { ...invocation, params: { ...invocation.params as JsonObject,
-          repeatFrameOrigin: origin,
-        } }
-        const room = repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
-          (invocation.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2)
-        if (room !== undefined) invocation = { command: 'batch', params: { invocations: [invocation, room] as unknown as Json[] } }
+        }), tab.store.allocationActor)
+        if (planned.invocation === undefined) { showGestureRefusal(planned.diagnostics); return false }
+        invocation = planned.invocation
       }
       const target = captureLifecycleTarget(tab, currentGraphId(tab))
       try {
@@ -5733,7 +5720,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const place = line.row === undefined ? undefined : `${nodeId}.${line.row}: `
           const text = line.diagnostic.message
           return place !== undefined && text.startsWith(place) ? text.slice(place.length) : text
-        }, isReadOnlyTab(tab) ? undefined : { document: tab.store.doc, resolve: props.app.registryForTab(tab)?.resolve ?? (() => undefined),
+        }, { document: tab.store.doc, resolve: props.app.registryForTab(tab)?.resolve ?? (() => undefined), readOnly: isReadOnlyTab(tab),
           occurrence: { instancePath: (viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(nodeId) },
         }).map((line): ProblemBoxLine => {
           const fix = line.problem === undefined ? undefined : props.app.problemFixes.forProblem(tab, line.problem.diagnostic)
@@ -9838,7 +9825,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   onAction={(line, action) => {
                     const open = problemBox()
                     if (!open) return
-                    if (action === 'remove-wires') {
+                    if (action === 'repeat-items' || action === 'use-one-item' || action === 'put-in-list') {
+                      const tab = activeTab()
+                      if (tab === undefined || open.owner !== problemBoxHost?.owner() || line.problem === undefined) return
+                      closeProblemBox()
+                      props.app.repairListInput(tab, { ...line.problem.diagnostic, anchor: {
+                        ...line.problem.diagnostic.anchor,
+                        occurrence: { instancePath: (viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(open.nodeId) },
+                      } }, action)
+                    } else if (action === 'remove-wires') {
                       const tab = activeTab()
                       if (tab === undefined || open.owner !== problemBoxHost?.owner() || line.problem === undefined) return
                       closeProblemBox()

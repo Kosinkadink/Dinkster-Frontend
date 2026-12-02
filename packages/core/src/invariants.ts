@@ -711,7 +711,10 @@ function checkRegion(
     Object.values(doc.graphs[graphId]!.links).some((link) =>
       !isRerouteRef(link.to) && !isWidgetTapRef(link.to) &&
       link.to.node === node.id && link.to.port === id) ||
-    Object.values(doc.graphs[graphId]!.nets).some((net) => net.sinks.some((sink) => sink.node === node.id && sink.port === id))
+    Object.values(doc.graphs[graphId]!.nets).some((net) => net.sinks.some((sink) => sink.node === node.id && sink.port === id)) ||
+    boundaryItems(doc.graphs[graphId]!.boundary, 'inputs').some((item) =>
+      [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
+        binding.kind === 'port' && binding.node === node.id && binding.port === id))
 
   for (const id of elements) {
     if (!inputIds.has(id)) report('error', 'doc.region.elementPortUndeclared', `element port '${id}' is not a boundary input`, id, 'input')

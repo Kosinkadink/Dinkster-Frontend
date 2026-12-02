@@ -1466,6 +1466,31 @@ describe('shared DocumentSession', () => {
     expect(out.diagnostics[0]!.code).toBe('session.unavailable')
   })
 
+  it('undoes making an occurrence unique and editing its body in one step, but refuses a foreign body edit', async () => {
+    const initial = doc({
+      g0: graph({ id: 'g0', nodes: { first: node('first', '#body'), second: node('second', '#body') } }),
+      body: graph({ id: 'body', nodes: { n1: node('n1') }, boundary: { body: [] } }),
+    })
+    const { conn, session } = await makeShared('actorA', initial)
+    const outcome = session.dispatch({ command: 'batch', params: { invocations: [
+      { command: 'occurrence.localize', params: { graphId: 'g0', nodeId: 'first' } },
+      { command: 'node.add', params: { graphId: 'g1', type: 'X', position: { x: 10, y: 20 } } },
+    ] } })
+    expect(outcome.ok).toBe(true)
+    await session.settle()
+    expect(session.undo()).toBe(true)
+    await session.settle()
+    expect(session.doc.graphs).toEqual(initial.graphs)
+    expect(session.doc.view).toEqual(initial.view)
+    expect(session.redo()).toBe(true)
+    await session.settle()
+    conn.appendForeign('peer', [{ op: 'add', path: ['graphs', 'g1', 'nodes', 'n1', 'title'], value: 'Peer edit' }])
+    expect(session.undo()).toBe(false)
+    expect(session.doc.graphs.g1!.nodes.n1!.title).toBe('Peer edit')
+    expect(session.doc.graphs.g0!.nodes.first!.type).toBe('#g1')
+    session.close()
+  })
+
   it('undo ships as an ordinary forward op and never rewinds allocation cursors', async () => {
     const { conn, session, ops } = await makeShared('actorA')
     session.dispatch(addNode)
