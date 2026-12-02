@@ -3984,7 +3984,8 @@ export class CanvasRenderer {
         const control = pin.repeatControl !== undefined || pin.direction === 'in' && pin.portId === node.node.region?.countPort
         let y = control ? pin.y : pin.y + dy
         if (!control) {
-          // Match scene projection: the last visible body binding places the edge pin.
+          // Shared inputs anchor to their uppermost visible binding, as in scene projection.
+          let bindingY: number | undefined
           for (const link of this.scene.links) {
             if (link.hidden || link.source?.frameId !== node.id) continue
             const entering = pin.direction === 'in'
@@ -3993,8 +3994,10 @@ export class CanvasRenderer {
             const end = entering ? link.to : link.from
             const point = this.linkEndForPaint(end, entering ? 'in' : 'out',
               entering ? link.x2 : link.x1, entering ? link.y2 : link.y1, link.source.frameId)
-            y = point.y + (this.overlay.dragOffsets?.get(sceneEndId(end))?.dy ?? 0) - frameBounds.y
+            const next = point.y + (this.overlay.dragOffsets?.get(sceneEndId(end))?.dy ?? 0) - frameBounds.y
+            bindingY = entering ? Math.min(bindingY ?? Infinity, next) : next
           }
+          y = bindingY ?? y
         }
         return { ...pin, y,
           ...(pin.x === undefined ? {} : { x: node.regionKind === 'repeat'

@@ -256,7 +256,7 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
   }
 })
 
-it.each(['plain', 'repeat', 'carried'])('keeps held pins, fields and whole wires at their release positions (%s)', (mode) => {
+it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and whole wires at their release positions (%s)', (mode) => {
   const repeat = mode !== 'plain'
   const ports = mode === 'carried' ? ['', '2', '3'] : ['']
   const type = { kind: 'concrete' as const, name: 'INT' }
@@ -270,13 +270,16 @@ it.each(['plain', 'repeat', 'carried'])('keeps held pins, fields and whole wires
         statePorts: ports.map((suffix) => `input${suffix}`),
         outputRoles: Object.fromEntries(ports.map((suffix) => [`output${suffix}`, { kind: 'state', statePort: `input${suffix}` }])),
       } : {}) } } : {}) } }, links: {}, nets: {}, reroutes: {} },
-    body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, links: {}, nets: {}, reroutes: {},
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} },
+      ...(mode === 'fan-out' ? { other: { id: 'other', type: 'Pass', values: {} } } : {}) }, links: {}, nets: {}, reroutes: {},
       boundary: { body: ports.flatMap((suffix) => [
-        { kind: 'input', id: `input${suffix}`, binds: { kind: 'port', node: 'inner', port: `in${suffix}` } },
+        { kind: 'input', id: `input${suffix}`, binds: { kind: 'port', node: 'inner', port: `in${suffix}` },
+          ...(mode === 'fan-out' ? { alsoBinds: [{ kind: 'port', node: 'other', port: `in${suffix}` }] } : {}) },
         { kind: 'output', id: `output${suffix}`, binds: { kind: 'port', node: 'inner', port: `out${suffix}` } },
       ]) } },
   }, view: { graphs: { root: { nodes: { frame: { position: { x: 400, y: 200 }, frame: { open: true } } } },
-    body: { nodes: { inner: { position: { x: 80, y: 70 } } } } } } }).document!
+    body: { nodes: { inner: { position: { x: 80, y: 70 } },
+      ...(mode === 'fan-out' ? { other: { position: { x: 360, y: 250 } } } : {}) } } } } }).document!
   const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
   const frame = scene.nodes.find((node) => node.id === 'frame')!
   const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
@@ -306,8 +309,10 @@ it.each(['plain', 'repeat', 'carried'])('keeps held pins, fields and whole wires
           edge.kind === 'port' && pin.portId === edge.port)!
         const ringX = released.x + (pin.innerX ?? pin.x ?? (entering ? 0 : released.layout.width))
         const ringY = released.y + pin.y
-        const nodeX = (entering ? link.x2 : link.x1) + dx
-        const nodeY = (entering ? link.y2 : link.y1) + dy
+        const endpoint = entering ? link.to : link.from
+        const moving = endpoint.kind === 'port' && endpoint.node === inner.id
+        const nodeX = (entering ? link.x2 : link.x1) + (moving ? dx : 0)
+        const nodeY = (entering ? link.y2 : link.y1) + (moving ? dy : 0)
         const curves = calls.flatMap((call, index) => call.method === 'bezierCurveTo' ? [{ start: calls[index - 1], end: call }] : [])
         expect(curves.some(({ start, end }) => start?.method === 'moveTo' &&
           start.args[0] === (entering ? ringX : nodeX) && start.args[1] === (entering ? ringY : nodeY) &&
