@@ -87,6 +87,7 @@ import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor } fro
 import { AppPreviewSurface } from './AppPreviewSurface.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import type { NodePreviewExecutionOutput } from './node-previews.js'
+import type { NodePreview } from '@dinkster/canvas'
 import { liveExactnessFor } from './companion-display.js'
 import { retainProvenExecution } from './scene-overlays.js'
 import {
@@ -429,6 +430,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   const backendsTick = useSignal(props.app.backendsTick)
   const tabTargets = useSignal(props.app.tabTargets)
   const extensionsTick = useSignal(props.app.extensions.changed)
+  const settingsTick = useSignal(props.app.settings.changed)
   const executions = useSignal(props.app.store.executions)
   const activeTab = (): Tab | undefined => tabs().find((t) => t.id === activeTabId())
 
@@ -2110,6 +2112,12 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       const preview = current.kind === 'live' ? current.surface.preview : undefined
       return preview !== undefined && (preview.kind === undefined || preview.kind === 'image') ? preview : undefined
     }
+    const playable = () => {
+      const current = row()
+      const preview = current.kind === 'live' ? current.surface.preview : undefined
+      return preview?.src !== undefined && (preview.kind === 'video' || preview.kind === 'audio') ? preview : undefined
+    }
+    const [mediaDownload, setMediaDownload] = createSolidSignal<NonNullable<NodePreview['download']>>()
     const layoutOwned = (): boolean => previewProps.flow.layoutId !== undefined
     const move = (delta: number): void => {
       if (layoutOwned()) {
@@ -2176,13 +2184,13 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               close={() => setPreviewRenaming(undefined)}
             />
           </Show>
-          <Show when={picture() !== undefined || output() !== undefined}>
+          <Show when={picture() !== undefined || output() !== undefined || playable() !== undefined}>
             <span class="app-preview-actions" role="group" aria-label={message('appView.images.batchControls')} onKeyDown={(event) => {
               if (output() !== undefined && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
                 event.preventDefault(); event.stopPropagation(); pageImage(event.key === 'ArrowRight' ? 1 : -1)
               }
             }}>
-              <Show when={picture()?.download}>
+              <Show when={picture()?.download ?? (playable() === undefined ? undefined : mediaDownload())}>
                 {(download) => <PreviewDownload class="app-preview-action app-preview-hover-action" testId="app-preview-download" download={download()} label={message('appView.images.download')} icon={Download} />}
               </Show>
               <Show when={output() !== undefined}>
@@ -2222,7 +2230,9 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           {(live) => <>
             <AppPreviewSurface surface={live().surface} loader={previewLoader} ariaLabelledBy={accessibleLabelId}
-              actionsInHeading={picture() !== undefined || output() !== undefined}
+              actionsInHeading={picture() !== undefined || output() !== undefined || playable() !== undefined}
+              autoplay={(() => { settingsTick(); return props.app.settings.get<boolean>('execution.videoAutoplay') })()}
+              onMediaDownload={setMediaDownload}
               videoPreferences={(() => {
                 docTick()
                 return activeTab()?.store.doc.view.graphs[row().entry.graphId]?.nodes[row().entry.nodeId]?.video

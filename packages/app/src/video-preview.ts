@@ -10,6 +10,9 @@ type PeekMedia = Awaited<ReturnType<typeof fetchPeekRendition>>
 export interface VideoInspection {
   readonly duration?: number
   readonly fps?: number
+  /** The original video's size, before any preview rendition scaled it. */
+  readonly width?: number
+  readonly height?: number
   readonly frameCount?: number
   readonly frameCountKind?: string
   readonly index: number
@@ -29,6 +32,7 @@ const positive = (value: unknown): number | undefined =>
 
 export function videoTiming(meta: Readonly<Record<string, unknown>> | undefined): {
   readonly duration?: number; readonly fps?: number; readonly frameCount?: number; readonly frameCountKind?: string
+  readonly width?: number; readonly height?: number
 } {
   const effective = meta?.effective
   if (typeof effective !== 'object' || effective === null || Array.isArray(effective)) return {}
@@ -40,7 +44,9 @@ export function videoTiming(meta: Readonly<Record<string, unknown>> | undefined)
   }
   const duration = rational(fields.duration), fps = rational(fields.fps)
   const count = positive(fields.frame_count)
+  const width = positive(fields.width), height = positive(fields.height)
   return {
+    ...(width === undefined || height === undefined || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ? {} : { width, height }),
     ...(duration === undefined ? {} : { duration }),
     ...(fps === undefined ? {} : { fps }),
     ...(count === undefined || !Number.isSafeInteger(count) ? {} : { frameCount: count }),

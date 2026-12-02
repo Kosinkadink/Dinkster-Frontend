@@ -1513,7 +1513,8 @@ describe('ASSET widget modal integration', () => {
     expect(video.paused).toBe(true)
     root.querySelector<HTMLButtonElement>('[aria-label="Loop video"]')!.click()
     expect(video.loop).toBe(true)
-    root.querySelector<HTMLButtonElement>('[aria-label="Mute video"]')!.click()
+    root.querySelector<HTMLButtonElement>('button[aria-label="Volume"]')!.click()
+    root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
     expect(video.muted).toBe(true)
 
     video.dispatchEvent(new Event('error'))
