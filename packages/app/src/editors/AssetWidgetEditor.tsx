@@ -44,7 +44,7 @@ import { activeProjectId } from '../projects.js'
 import { ModalSurface } from '../ModalSurface.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
 import { tabDocumentUnchanged } from '../widget-editor-anchor.js'
-import { AssetQuickList, assetQuickListAllowed, type AssetQuickListProps } from './AssetQuickList.js'
+import { AssetQuickList, assetQuickListAllowed, assetSelectionHoldsFile, type AssetQuickListProps } from './AssetQuickList.js'
 import type { Backend } from '../app-state.js'
 import type { WidgetEditorState } from '../WidgetEditorController.js'
 import { rowPlacement, visibleCanvas } from './row-placement.js'
@@ -1055,8 +1055,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
   }
   const kind = () => typeof ed.spec?.kind === 'string' && ed.spec.kind !== '' ? ed.spec.kind : mediaKindForAccept(accept())
   const [dismissBlocked, setDismissBlocked] = createSolidSignal(false)
-  const fileSelectionAllowed = () => kind() === 'model/vae' && ed.declaredType?.kind === 'union' &&
-    ed.declaredType.names.includes('ASSET')
+  const fileSelectionAllowed = () => assetSelectionHoldsFile(kind(), ed.declaredType)
   const initialFiles = ed.spec?.selection !== true || (fileSelectionAllowed() && isAssetRef(ed.initial))
   const [browseFiles, setBrowseFiles] = createSolidSignal(initialFiles)
   const [filesVisited, setFilesVisited] = createSolidSignal(initialFiles)

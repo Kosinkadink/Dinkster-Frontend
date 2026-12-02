@@ -558,6 +558,39 @@ describe('ASSET widget modal integration', () => {
     }
   })
 
+  it('names the held file under the grid before its page has loaded', async () => {
+    const viewKey = 'dinkster.asset-quick-view:file/binary'
+    localStorage.setItem(viewKey, 'grid')
+    const initial = { digest: `blake3:${'b'.repeat(64)}`, name: 'saved.safetensors', size: 20,
+      mediaType: 'application/x-safetensors', virtualPath: 'mounts/left/saved.safetensors' }
+    const mounted = catalogAssetEditor('file/binary', undefined, initial, false, true)
+    mounted.connection.listMountEntries.mockImplementation(async (_mountId, request) => ({
+      entries: [request?.q === 'saved.safetensors'
+        ? { ...initial, kind: 'file/binary' }
+        : { ...initial, digest: mounted.digestA, name: 'newer.safetensors', kind: 'file/binary', virtualPath: 'mounts/left/newer.safetensors' }],
+      ...(request?.q ? {} : { cursor: 'next' }),
+    }))
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    try {
+      await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-quick-caption"]')?.textContent).toContain('saved.safetensors'))
+      expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1)
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    } finally { dispose(); localStorage.removeItem(viewKey) }
+  })
+
+  it('opens the quick list for a VAE that may also hold a file', async () => {
+    const mounted = catalogAssetEditor('model/vae', { kind: 'union', names: ['COMBO', 'ASSET'] }, 'pixel_space', false, true)
+    const ed: WidgetEditorState = { ...mounted.ed, spec: { ...mounted.ed.spec!, selection: true } }
+    const app = { ...mounted.app, backendsTick: createCoreSignal(0) } as unknown as AppState
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    try {
+      await vi.waitFor(() => expect(mounted.root.querySelector('[data-editor-surface="asset-quick-list"]')).not.toBeNull())
+      expect(mounted.root.querySelector('[data-testid="asset-selection-editor"]')).toBeNull()
+    } finally { dispose() }
+  })
+
   it('marks the file in use and picks only the focused file on Enter', async () => {
     const initial = { digest: `blake3:${'b'.repeat(64)}`, name: 'saved.safetensors', size: 20,
       mediaType: 'application/x-safetensors', virtualPath: 'mounts/left/saved.safetensors' }

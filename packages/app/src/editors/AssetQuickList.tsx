@@ -25,8 +25,14 @@ import type { WidgetEditorImplementationProps, WidgetEditorState } from '../Widg
 import { placeRow, type RowPlacement } from './row-placement.js'
 import { AssetQuickModels } from './AssetQuickModels.js'
 
+/** A source-selection field that can also hold a file, such as a VAE that may instead come from the checkpoint. */
+export function assetSelectionHoldsFile(kind: string | undefined, type: TypeExpr | undefined): boolean {
+  return kind === 'model/vae' && type?.kind === 'union' && type.names.includes('ASSET')
+}
+
 export function assetQuickListAllowed(spec: WidgetSpec | undefined, type: TypeExpr | undefined, mergeableTypes?: readonly string[]): boolean {
-  return spec !== undefined && isAssetWidgetInput({ widget: spec }) && spec.selection !== true &&
+  return spec !== undefined && isAssetWidgetInput({ widget: spec }) &&
+    (spec.selection !== true || assetSelectionHoldsFile(spec.kind, type)) &&
     !(type !== undefined && assetMultiSelect(type, mergeableTypes))
 }
 
@@ -107,6 +113,11 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
       if (current()) { setAdapters([]); setError(reason instanceof Error ? reason.message : String(reason)) }
     })
   }
+  // The held file may lie beyond the loaded pages, so the Grid caption looks it up by name.
+  const stored = ed.initial
+  const storedName = typeof stored === 'object' && stored !== null && 'virtualPath' in stored && typeof stored.virtualPath === 'string'
+    ? stored.virtualPath.slice(stored.virtualPath.lastIndexOf('/') + 1) : ''
+  let heldLookup = false
   const sources = createMemo(() => {
     const mounts = adapters()
     if (mounts === undefined || mounts.length === 0) return []
@@ -116,6 +127,15 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
       label: adapter.id === 'all-mounts' ? message('assets.place.all') : assetPlaceLabel(adapter.label, message),
       folders: false,
     }))
+  })
+  createEffect(() => {
+    const all = sources()[0]
+    if (all === undefined || storedName === '' || heldLookup) return
+    heldLookup = true
+    void all.page({ query: storedName, limit: 24, recursive: true }).then((page) => {
+      const entry = page.items.find(matchesStoredAsset)
+      if (current() && held() === undefined && entry !== undefined) setHeld(entry)
+    }).catch(() => undefined)
   })
   createEffect(() => placeRow(frame, props.placement()))
   props.bindClickAway?.(() => { if (props.commitPending()) return false; props.close(); return true })
