@@ -48,7 +48,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
     const raw = {
       nodes: [
         { id: 10, type: 'choice', inputs: [{ name: 'switch', type: 'BOOLEAN', widget: { name: 'switch' } }], outputs: [{ name: 'output' }], widgets_values: [false] },
-        { id: 20, type: 'PreviewAny', inputs: [{ name: 'source', link: 5 }], outputs: [{ name: 'STRING' }, { name: 'source' }] },
+        { id: 20, type: 'PreviewAny', inputs: [{ name: 'source', link: 5 }], outputs: [{ name: 'STRING' }] },
       ],
       links: [[5, 10, 0, 20, 0, 'INT']],
       definitions: { subgraphs: [{
@@ -98,10 +98,10 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
         const job = await connection.fetchJob(submitted.execution.prompt)
         if (job?.state === 'failed' || job?.state === 'cancelled') throw new Error(JSON.stringify(job))
         if (job?.state === 'completed') {
-          const peek = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'n20', outputId: 'source' })
+          const peek = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'n20', outputId: 'STRING' })
           expect(peek.available, JSON.stringify(peek)).toBe(true)
           if (!peek.available) throw new Error('Imported Switch result unavailable')
-          expect(peek.descriptor.value).toBe(expected)
+          expect(peek.descriptor.value).toBe(String(expected))
           expect(job.executed).toContain(`n10.${selected}`)
           expect(job.executed).not.toContain(`n10.${unused}`)
           completed = true
