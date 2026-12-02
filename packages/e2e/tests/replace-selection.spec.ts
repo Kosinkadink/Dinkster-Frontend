@@ -84,7 +84,7 @@ for (const survivors of ['some', 'none', 'list', 'unstable'] as const)
     await expect(page.getByTestId('node-palette')).not.toBeVisible()
     if (survivors === 'unstable') {
       const refusal = page.getByTestId('gesture-refusal-toast')
-      await expect(refusal).toContainText('their ports or connections cannot settle')
+      await expect(refusal).toContainText('their inputs and outputs would keep changing')
       const bounds = await refusal.boundingBox()
       expect(Math.abs(bounds!.x - point.x)).toBeLessThan(400)
       expect(Math.abs(bounds!.y - point.y)).toBeLessThan(150)
