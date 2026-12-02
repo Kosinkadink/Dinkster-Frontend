@@ -5,7 +5,8 @@ const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app
 async function pinPoint(page: Page, nodeId: string, portId: string): Promise<{ x: number; y: number }> {
   return page.evaluate(({ nodeId, portId }) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
-    const pin = node.layout.pins.find((item) => item.portId === portId)!
+    const direction = nodeId === 'slot' ? 'in' : 'out'
+    const pin = node.layout.pins.find((item) => item.portId === portId && item.direction === direction && !item.widgetTap)!
     if (!pin) throw new Error(`no pin '${nodeId}/${portId}'`)
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return {
@@ -100,7 +101,7 @@ test.beforeEach(async ({ page }) => {
       },
       {
         type: 'ImageProducerE2E', displayName: 'Image Producer', category: 'test', source: 'v3', isOutputNode: false,
-        body: [{ kind: 'output', id: 'out', type: concrete('IMAGE') }],
+        body: [widget('out', 'INT', 7), { kind: 'output', id: 'out', type: concrete('IMAGE') }],
       },
       {
         type: 'GenericProducerE2E', displayName: 'Generic Producer', category: 'test', source: 'v3', isOutputNode: false,
