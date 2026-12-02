@@ -101,7 +101,8 @@ import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { RequestFailure } from '@dinkster/client'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
-import { Check, ChevronLeft, ChevronRight, LayoutGrid, Link, RotateCcw } from 'lucide-solid'
+import { Check, ChevronLeft, ChevronRight, Download, Images, LayoutGrid, Link, RotateCcw } from 'lucide-solid'
+import { PreviewDownload } from './PreviewDownload.js'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import FolderPlus from 'lucide-solid/icons/folder-plus'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
@@ -2104,6 +2105,11 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       const current = row()
       return current.kind === 'live' ? current.label : (current.entry.label ?? current.entry.nodeId)
     }
+    const picture = () => {
+      const current = row()
+      const preview = current.kind === 'live' ? current.surface.preview : undefined
+      return preview !== undefined && (preview.kind === undefined || preview.kind === 'image') ? preview : undefined
+    }
     const layoutOwned = (): boolean => previewProps.flow.layoutId !== undefined
     const move = (delta: number): void => {
       if (layoutOwned()) {
@@ -2156,8 +2162,8 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             fallback={
               <span class="app-view-label" data-testid="app-preview-label">
                 {label()}
-                <Show when={row().kind === 'live'}>
-                  <span class="app-view-context">{(row() as Extract<RenderedPreviewRow, { kind: 'live' }>).context}</span>
+                <Show when={row().kind === 'live' ? (row() as Extract<RenderedPreviewRow, { kind: 'live' }>).context : undefined}>
+                  {(context) => <span class="app-view-context">{context()}</span>}
                 </Show>
               </span>
             }
@@ -2169,6 +2175,26 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               commit={(label) => dispatchPreviewEntry('previews.setLabel', row().entry, { label })}
               close={() => setPreviewRenaming(undefined)}
             />
+          </Show>
+          <Show when={picture() !== undefined || output() !== undefined}>
+            <span class="app-preview-actions" role="group" aria-label={message('appView.images.batchControls')} onKeyDown={(event) => {
+              if (output() !== undefined && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+                event.preventDefault(); event.stopPropagation(); pageImage(event.key === 'ArrowRight' ? 1 : -1)
+              }
+            }}>
+              <Show when={picture()?.download}>
+                {(download) => <PreviewDownload class="app-preview-action app-preview-hover-action" testId="app-preview-download" download={download()} label={message('appView.images.download')} icon={Download} />}
+              </Show>
+              <Show when={output() !== undefined}>
+                <ProductButton icon={Images} size="compact" type="button" class="app-preview-action app-preview-hover-action" aria-label={message('appView.images.openImage')}
+                  data-tooltip-label={message('appView.images.openImage')} onClick={openImages} />
+              </Show>
+              <Show when={(output()?.count ?? 0) > 1 ? output() : undefined}>{(selected) => <>
+                <ProductButton icon={ChevronLeft} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.previous')} onClick={() => pageImage(-1)} />
+                <span class="app-preview-count" aria-live="polite">{selected().index + 1}/{selected().count}</span>
+                <ProductButton icon={ChevronRight} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.next')} onClick={() => pageImage(1)} />
+              </>}</Show>
+            </span>
           </Show>
           <Show when={arrange()}>
             <span class="app-view-row-tools">
@@ -2196,6 +2222,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           {(live) => <>
             <AppPreviewSurface surface={live().surface} loader={previewLoader} ariaLabelledBy={accessibleLabelId}
+              actionsInHeading={picture() !== undefined || output() !== undefined}
               videoPreferences={(() => {
                 docTick()
                 return activeTab()?.store.doc.view.graphs[row().entry.graphId]?.nodes[row().entry.nodeId]?.video
@@ -2207,25 +2234,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             <Show when={live().surface.refusal}>{(reason) => <p class="image-preview-refusal" role="alert">{reason()}</p>}</Show>
           </>}
         </Show>
-        <Show when={output()}>{(selected) =>
-          <div class="app-image-controls" role="group" aria-label={message('appView.images.batchControls')} onKeyDown={(event) => {
-            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-              event.preventDefault(); event.stopPropagation(); pageImage(event.key === 'ArrowRight' ? 1 : -1)
-            }
-          }}>
-            <Show when={selected().count > 1}>
-            <ProductButton icon={ChevronLeft} size="compact" type="button" aria-label={message('appView.images.previous')} onClick={() => pageImage(-1)}>{message('appView.images.previousShort')}</ProductButton>
-            </Show>
-            <ProductButton size="compact" type="button" aria-label={message('appView.images.openViewer')} onClick={openImages}>
-              <Show when={selected().count > 1} fallback={message('appView.images.openImage')}>
-                <span aria-live="polite">{selected().index + 1}/{selected().count}</span>
-              </Show>
-            </ProductButton>
-            <Show when={selected().count > 1}>
-            <ProductButton icon={ChevronRight} size="compact" type="button" aria-label={message('appView.images.next')} onClick={() => pageImage(1)}>{message('appView.images.nextShort')}</ProductButton>
-            </Show>
-          </div>
-        }</Show>
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
           initialIndex={selected().output.index} provenance={selected().provenance}
           backendUrl={props.app.backends.get().find((backend) => backend.id === selected().provenance.backendId)?.baseUrl}

@@ -135,6 +135,7 @@ test('menus and selects share contained semantic chrome, and a choice row list s
     await page.setViewportSize(viewport)
     if (viewport.width === 360) {
       await setShellRegion(page, 'right', false)
+      await expect(page.locator('.body > .rail')).toHaveCount(0)
     }
     await moveProofNodeToEdge(page)
 

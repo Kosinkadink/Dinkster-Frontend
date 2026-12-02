@@ -554,6 +554,7 @@ class SharedDocumentSession implements DocumentSession {
     if (!owned.ok) return { ok: false, diagnostics: [diag('error', 'command', 'command.params.notJson', `${invocation.command}: params are not JSON: ${owned.reason}`)] }
     let stamped = owned.value as unknown as CommandInvocation
     const definition = this.commands.get(stamped.command)
+    recordHistory &&= definition?.history !== 'omit'
     if (definition?.prepareForSharedReplay !== undefined) {
       let prepared: SharedReplayPreparation | undefined
       try {

@@ -11,6 +11,7 @@ import {
   asRerouteId,
   belongsToGroup,
   initialGroupMembership,
+  remapGroupMembership,
   type GroupMembership,
   type GroupItemGeometry,
   boundaryBindingKey,
@@ -22,6 +23,7 @@ import {
   DINKSTER_REGION_PSEUDO_NODE,
   defaultBoundaryLabels,
   diagnosticBlocksExecution,
+  documentResolver,
   documentNodeResolver,
   documentPrimitiveResolver,
   primitiveOf,
@@ -42,12 +44,14 @@ import {
   matchBypassInput,
   netSinkKey,
   netViewPositions,
+  normalizedComboOptions,
   occurrenceDynamicView,
   outerConstructAddress,
   portAddressKey,
   portRefKey,
   projectedParentTypes,
   regionBoundaryLabels,
+  repeatPinChoices,
   resolveBoundaryRoute,
   resolveWidgetRepresentation,
   outputsOf,
@@ -80,6 +84,7 @@ import {
   type OccurrenceLinkEndpoint,
   type OccurrenceRef,
   type PortRef,
+  type RegionContract,
   type RerouteTrace,
   type SchemaResolver,
   type TypeExpr,
@@ -92,6 +97,7 @@ import {
   insetRowStack,
   layoutBoundaryNode,
   REGION_INDEX_SLOT,
+  REGION_UNTIL_SLOT,
   TITLE_START,
   layoutNode,
   memberSpans,
@@ -124,6 +130,7 @@ interface PositionedSceneCacheEntry {
 }
 
 const positionedSceneCache = new WeakMap<GraphDef, PositionedSceneCacheEntry>()
+const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, BuildSceneInput>()
 
 const snapshotGraph = (graph: GraphDef): Readonly<Record<string, unknown>> => Object.fromEntries(
   Object.entries(graph).map(([key, value]) => [
@@ -273,10 +280,36 @@ export function previewFoldedOf(node: SceneNode): boolean {
   return node.layout.minimized === true ? node.minimizedPreviewOpen !== true : node.previewFolded === true
 }
 
+/** Ordinary node bodies cover frame affordances regardless of scene order. */
+export function frameOccludedAt(scene: Scene, frame: SceneNode, x: number, y: number): boolean {
+  return frame.frame !== undefined && scene.nodes.some((node) => node.frame === undefined &&
+    x >= node.x && x <= node.x + node.layout.width && y >= node.y && y <= node.y + node.layout.height)
+}
+
 export interface SceneNode {
   readonly id: string
   readonly x: number
   readonly y: number
+  /** An inner node's document address; the scene id distinguishes repeated uses. */
+  readonly source?: {
+    readonly graphId: string
+    readonly nodeId: string
+    readonly instancePath: readonly string[]
+    readonly frameId: string
+    readonly offsetX: number
+    readonly offsetY: number
+  }
+  /** An opened subgraph keeps its node identity and owns the projected body. */
+  readonly frame?: {
+    readonly graphId: string
+    readonly instancePath: readonly string[]
+    readonly depth: number
+    readonly offsetX: number
+    readonly offsetY: number
+    readonly stripHeight: number
+    readonly headerExtra?: number
+    readonly padding?: { readonly x: number; readonly y: number; readonly bottom?: number }
+  }
   readonly layout: NodeLayout
   readonly node: NodeData
   readonly virtual?: VirtualNodeRenderModel
@@ -307,7 +340,7 @@ export interface SceneNode {
   /** '#<defId>' instance nodes get the subgraph badge. */
   readonly isSubgraph: boolean
   /** Presentation-only projection of an occurrence-local repetition contract. */
-  readonly regionKind?: 'map' | 'fold' | 'while'
+  readonly regionKind?: 'map' | 'fold' | 'while' | 'repeat'
   /** Set when the document resolver has no schema for the node type. */
   readonly unrecognized?: true
   /** Set when the node's schema could not be resolved (rendered as an error shell). */
@@ -385,6 +418,7 @@ export const sceneEndId = (end: SceneLinkEnd): string =>
 
 export interface SceneLink {
   readonly id: string
+  readonly source?: { readonly graphId: string; readonly id: string; readonly frameId: string; readonly offsetX: number; readonly offsetY: number }
   readonly from: SceneLinkEnd
   readonly to: SceneLinkEnd
   /** Absolute endpoint coordinates (source pin -> target pin). */
@@ -433,6 +467,8 @@ export interface SceneLink {
    * minimap. Collapsing a net is purely visual.
    */
   readonly hidden?: true
+  /** A wireless boundary binding carries ownership, not a read-only wire. */
+  readonly drivesValue?: false
   /**
    * Set when this noodle renders a boundary BINDING rather than a document
    * link (its `id` is synthetic). Exposure edits go through boundary
@@ -472,6 +508,7 @@ export interface OccurrenceMutationPlanner {
  */
 export interface SceneReroute {
   readonly id: string
+  readonly source?: { readonly graphId: string; readonly id: string; readonly frameId: string; readonly offsetX: number; readonly offsetY: number }
   /** Center, world coords. */
   readonly x: number
   readonly y: number
@@ -550,6 +587,7 @@ export interface SceneGroup {
   readonly width: number
   readonly height: number
   readonly color?: string
+  readonly source?: { readonly graphId: string; readonly id: string; readonly frameId: string; readonly offsetX: number; readonly offsetY: number }
 }
 
 /** Height of a group's title band (world units): drag handle + hit target. */
@@ -574,7 +612,12 @@ export interface Scene {
    * event log, or every rebuild would duplicate entries.
    */
   readonly diagnostics: readonly Diagnostic[]
-  readonly occurrence?: { readonly owner: OccurrenceRef; readonly bodyGraph: GraphDefId }
+  readonly occurrence?: {
+    readonly owner: OccurrenceRef
+    readonly bodyGraph: GraphDefId
+    readonly parentGraph?: GraphDefId
+    readonly region?: RegionContract
+  }
 }
 
 /** Full rendered bounds used when creating a group or explicitly dropping an item. */
@@ -731,6 +774,7 @@ export function updateSceneNodePositions(
   current: WorkflowDocument,
   graphId: string,
 ): Scene | undefined {
+  if (scene.nodes.some((node) => node.frame !== undefined)) return undefined
   const def = current.graphs[graphId]
   if (scene.graphId !== graphId || def === undefined || !positionOnlyNodeViewChange(previous, current, graphId)) return undefined
 
@@ -909,6 +953,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   const view = input.document.view.graphs[input.graphId]
   const positioned = positionedSceneCache.get(def)
   if (view !== undefined && input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined &&
+      !Object.values(view.nodes).some((node) => node.frame?.open === true) &&
       positioned?.graph === def && graphMatchesSnapshot(positioned.graphSnapshot, def) &&
       positioned.graphs === input.document.graphs && positioned.documentExt === input.document.ext &&
       positioned.scene.typeAcceptance === typeAcceptance &&
@@ -2050,7 +2095,8 @@ export function buildScene(input: BuildSceneInput): Scene {
     const markLabels = new Map<string, string>()
     const slotsOf = (items: readonly BoundaryItem[], side: 'inputs' | 'outputs'): BoundarySlotInfo[] => {
       const defaults = defaultBoundaryLabels(items)
-      const roles = ownerNode?.region === undefined ? undefined : regionBoundaryLabels(items, ownerNode.region, side)
+      const roles = ownerNode?.region === undefined || ownerNode.region.kind === 'repeat'
+        ? undefined : regionBoundaryLabels(items, ownerNode.region, side)
       return items.map((item) => {
         const spec =
           side === 'inputs'
@@ -2085,12 +2131,15 @@ export function buildScene(input: BuildSceneInput): Scene {
 
     const regionIndexSlots: BoundarySlotInfo[] = ownerNode?.region === undefined ? [] : [{
       id: REGION_INDEX_SLOT,
-      label: 'Index',
+      label: ownerNode.region.kind === 'repeat' ? 'counter' : 'round',
       type: { kind: 'concrete', name: 'INT' },
       regionIndex: true,
     }]
     const inputsLayout = layoutBoundaryNode('inputs', [...slotsOf(boundaryItems(def.boundary, 'inputs'), 'inputs'), ...regionIndexSlots], input.tokens, measure, fieldsSubtitle)
-    const outputsLayout = layoutBoundaryNode('outputs', slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), input.tokens, measure)
+    const untilSlots: BoundarySlotInfo[] = ownerNode?.region?.kind !== 'repeat' ? [] : [{
+      id: REGION_UNTIL_SLOT, label: 'until', type: { kind: 'concrete', name: 'BOOLEAN' }, regionUntil: true,
+    }]
+    const outputsLayout = layoutBoundaryNode('outputs', [...slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), ...untilSlots], input.tokens, measure)
 
     // Default positions hug the content bounds; a persisted position wins.
     let minX = Infinity
@@ -2150,17 +2199,32 @@ export function buildScene(input: BuildSceneInput): Scene {
       }
     }
 
+    const untilPin = outputsLayout.pins.find((pin) => pin.regionUntil === true)
+    if (untilPin !== undefined) {
+      for (const c of connections) {
+        if (!isPortEndpoint(c.to) || c.to.node !== DINKSTER_REGION_PSEUDO_NODE || c.to.port !== 'until') continue
+        const from = endPoint(c.from, 'out')
+        if (!from) continue
+        links.push({ id: c.id, from: from.end,
+          to: { kind: 'boundary', side: 'outputs', item: REGION_UNTIL_SLOT },
+          x1: from.x, y1: from.y, x2: outputsNode.x, y2: outputsNode.y + untilPin.y,
+          ...(from.type === undefined ? {} : { fromType: from.type }), toType: untilPin.type, typeName: 'BOOLEAN',
+          ...(c.effectiveIdentity === undefined ? {} : { effectiveIdentity: c.effectiveIdentity }),
+        })
+      }
+    }
+
     // Junction attachments bind at the retained dot, not their schema authority.
     // Other 'port' and 'widgetTap' bindings bind at the exact inner pin.
     const innerAnchor = (
       binds: BoundaryItem['binds'],
       direction: 'in' | 'out',
     ): { x: number; y: number; end: Extract<SceneLinkEnd, { kind: 'port' | 'widgetTap' | 'reroute' }> } | undefined => {
-      if (binds.kind === 'unbound') return undefined
       if (binds.viaReroute !== undefined) {
         const reroute = rerouteById.get(binds.viaReroute)
         return reroute && { x: reroute.x, y: reroute.y, end: { kind: 'reroute', reroute: reroute.id } }
       }
+      if (binds.kind === 'unbound') return undefined
       const node = byId.get(binds.node)
       if (!node) return undefined
       const edgeX = direction === 'out' ? node.x + node.layout.width : node.x
@@ -2225,9 +2289,8 @@ export function buildScene(input: BuildSceneInput): Scene {
       })
     }
 
-    // A row drawn without its wire keeps its bindings as hidden links, so
-    // each inner field still reads as driven by the boundary; they start
-    // at the panel row, which has no pin.
+    // Wireless bindings retain ownership and hidden pin geometry. Only a
+    // real wire arriving at their occurrence makes the inner row read-only.
     const pinlessRowAnchor = (itemId: string): { x: number; y: number } | undefined => {
       const head = inputsNode.fields?.heads[itemId]
       const row = inputsNode.layout.rows.find((candidate) =>
@@ -2287,6 +2350,7 @@ export function buildScene(input: BuildSceneInput): Scene {
             boundaryBinding: b,
             ...(boundaryFields === undefined ? {} : { boundaryFields }),
             ...(item.wireHidden === true ? { hidden: true as const } : {}),
+            ...(item.wireHidden === true && !Object.hasOwn(wiredFields, item.id) ? { drivesValue: false as const } : {}),
             ...(identities.length === 1 ? { effectiveIdentity: identities[0] } : {}),
             ...(identities.length > 0 ? { effectiveIdentities: identities } : {}),
           })
@@ -2357,7 +2421,10 @@ export function buildScene(input: BuildSceneInput): Scene {
     ...(typeAcceptance === undefined ? {} : { typeAcceptance }),
     ...(graphView?.groupMembership === undefined ? {} : { groupMembership: graphView.groupMembership }),
     diagnostics: [...solverDiagnostics, ...(effective?.diagnostics ?? []), ...fieldDiagnostics.values()],
-    ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id } } : {}),
+    ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id,
+      ...(ownerGraph === undefined ? {} : { parentGraph: ownerGraph.id }),
+      ...(ownerNode?.region === undefined ? {} : { region: ownerNode.region }),
+    } } : {}),
   }
   if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined) {
     positionedSceneCache.set(def, {
@@ -2380,7 +2447,289 @@ export function buildScene(input: BuildSceneInput): Scene {
       scene: result,
     })
   }
-  return result
+  return projectSubgraphFrames(input, result)
+}
+
+/** Grow edited frames around moving children without translating their other contents. */
+export function frameBoundsForMoves(
+  scene: Scene,
+  moves: ReadonlyMap<string, { readonly dx: number; readonly dy: number }>,
+  paddings: ReadonlyMap<string, { readonly x: number; readonly y: number; readonly bottom?: number }> = new Map(),
+): ReadonlyMap<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
+  const bounds = new Map<string, { x: number; y: number; width: number; height: number }>()
+  const items = [
+    ...scene.nodes.map((node) => ({ ...node, width: node.layout.width, height: node.layout.height })),
+    ...scene.groups,
+    ...scene.reroutes.map((dot) => ({ ...dot, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 })),
+  ]
+  const frames = scene.nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)
+  for (const frame of frames) {
+    if (moves.has(frame.id)) continue
+    const children = items.filter((item) => item.source?.frameId === frame.id)
+    if (!paddings.has(frame.id) && !children.some((node) => moves.has(node.id) || bounds.has(node.id))) continue
+    const padding = paddings.get(frame.id) ?? frame.frame!.padding!
+    const dx = Math.max(0, padding.x - frame.frame!.padding!.x)
+    const dy = Math.max(0, padding.y - frame.frame!.padding!.y)
+    const bottomPadding = padding.bottom ?? padding.y
+    const bottomGrowth = Math.max(0, bottomPadding - (frame.frame!.padding!.bottom ?? frame.frame!.padding!.y))
+    const geometry = children.map((node) => {
+      const grown = bounds.get(node.id)
+      const move = moves.get(node.id)
+      return grown ?? { x: node.x + (move?.dx ?? 0), y: node.y + (move?.dy ?? 0), width: node.width, height: node.height }
+    })
+    const x = Math.min(frame.x - dx, ...geometry.map((item) => item.x - padding.x))
+    const y = Math.min(frame.y - dy, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight - frame.frame!.stripHeight))
+    const right = Math.max(frame.x + frame.layout.width + dx, ...geometry.map((item) => item.x + item.width + padding.x))
+    const bottom = Math.max(frame.y + frame.layout.height + bottomGrowth, ...geometry.map((item) => item.y + item.height + bottomPadding))
+    bounds.set(frame.id, { x, y, width: right - x, height: bottom - y })
+  }
+  return bounds
+}
+
+/** Project body geometry, never copy its nodes into the parent definition. */
+function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
+  scene = { ...scene, nodes: scene.nodes.map((node) => {
+    const region = node.node.region
+    if (region?.kind !== 'repeat') return node
+    return { ...node, layout: { ...node.layout,
+      rows: node.layout.rows.map((row) => row.kind === 'widget' && row.inputId === '$lists'
+        ? { ...row, repeatBinding: true as const, derivedValue: region.binding ?? 'zip' } : row),
+      pins: node.layout.pins.map((pin) => {
+      if (pin.widgetTap) return pin
+      const role = region.outputRoles?.[pin.portId]?.kind ?? 'gather'
+      const entering = scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
+        link.to.node === node.id && link.to.port === pin.portId)?.fromType
+      const type = pin.direction === 'in' ? entering ?? pin.type
+        : (role === 'gather' || role === 'compact') && pin.type.kind === 'list' ? pin.type.element : pin.type
+      return { ...pin, repeatChoice: repeatPinChoices(region, pin.direction, pin.portId, type) }
+    }) } }
+  }) }
+  const open = scene.nodes.filter((node) => node.isSubgraph &&
+    input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame?.open === true &&
+    input.document.view.graphs[input.graphId]?.nodes[node.id]?.collapsed !== true)
+  if (open.length === 0) return scene
+  const path = input.occurrence === undefined ? [] : [...input.occurrence.owner.instancePath, input.occurrence.owner.node]
+  const nodes: SceneNode[] = []
+  const links: SceneLink[] = [...scene.links]
+  const reroutes = [...scene.reroutes]
+  const groups = [...scene.groups]
+  const netStubs = [...scene.netStubs]
+  const membership = membershipOf(scene)
+  const groupMembership = { nodes: { ...membership.nodes }, reroutes: { ...membership.reroutes },
+    groups: { ...membership.groups }, boundary: { ...membership.boundary } }
+  const frames = new Map<string, SceneNode>()
+  for (const node of scene.nodes) {
+    if (!open.includes(node)) { nodes.push(node); continue }
+    const graphId = subgraphDefIdOf(node.node.type)!
+    const instancePath = [...path, node.id]
+    const owner = { instancePath: path.map(asNodeId), node: asNodeId(node.id) }
+    const body = buildScene({ ...input, graphId, layoutGeneration: undefined,
+      occurrence: { owner, plannerAvailable: input.occurrence?.plannerAvailable ?? false },
+      occurrenceView: occurrenceDynamicView(input.document, input.resolve, instancePath,
+        path.length === 0 ? input.graphId : input.document.root),
+    })
+    const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
+    const pad = Math.max(input.tokens.padX * 2,
+      ...node.layout.pins.filter((pin) => pin.portId !== countPort)
+        .map((pin) => Math.min(input.tokens.nodeMinWidth, input.measure(pin.label ?? '', 'label')) + input.tokens.padX * 2))
+    const wallWidth = node.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
+    const edgePad = pad + wallWidth
+    const geometry = [...body.nodes.map((child) => ({ x: child.x, y: child.y, width: child.layout.width, height: child.layout.height })),
+      ...body.groups, ...body.reroutes.map((r) => ({ ...r, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 }))]
+    const left = Math.min(0, ...geometry.map((item) => item.x))
+    const top = Math.min(0, ...geometry.map((item) => item.y))
+    const right = Math.max(0, ...geometry.map((item) => item.x + item.width))
+    const bottom = Math.max(0, ...geometry.map((item) => item.y + item.height))
+    const verticalPad = input.tokens.padX * 2
+    const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
+    const stripHeight = stripRow?.kind === 'widget'
+      ? stripRow.height + stripRow.inset - input.tokens.rowGeometry.fieldInsetY : 0
+    const repeatInset = node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
+    const headerExtra = repeatInset * 2
+    const headerHeight = node.layout.headerHeight + headerExtra
+    const stripWidth = stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
+      ? input.measure(stripRow.label, 'label') + canvasPaintTokens.widget.labelWidthPadding
+        + Math.max(...normalizedComboOptions(stripRow.spec).map((choice) => input.measure(choice.label, 'value')))
+        + canvasPaintTokens.widget.textPadding * 2 + input.tokens.rowGeometry.stepperZone
+      : node.layout.minWidth - stripRow.inset * 2
+    const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
+    const origin = {
+      x: Math.max(view?.origin?.x ?? 0, edgePad - left),
+      y: Math.max(view?.origin?.y ?? 0, node.layout.headerHeight + verticalPad - top),
+    }
+    const offsetX = node.x + origin.x
+    const offsetY = node.y + origin.y
+    const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0), origin.x + right + edgePad)
+    const carriedPairs = node.regionKind === 'repeat'
+      ? Object.values(node.node.region?.outputRoles ?? {}).filter((role) => role.kind === 'state').length : 0
+    const returnRoom = carriedPairs === 0 ? 0 : canvasPaintTokens.region.returnLine.inset
+      + carriedPairs * canvasPaintTokens.region.returnLine.trackGap
+    const minHeight = origin.y + bottom + verticalPad + returnRoom
+    const width = Math.max(minWidth, view?.width ?? 0)
+    const height = Math.max(minHeight, view?.height ?? 0)
+    const scopedId = (kind: string, id: string): string => JSON.stringify(['frame', node.id, kind, id])
+    const scopedEnd = (end: SceneLinkEnd): SceneLinkEnd => end.kind === 'boundary'
+      ? { kind: 'port', node: node.id, port: end.item }
+      : end.kind === 'reroute' ? { ...end, reroute: scopedId('reroute', end.reroute) }
+        : { ...end, node: scopedId('node', end.node) }
+    const pinY = new Map<string, number>()
+    for (const link of body.links) {
+      if (link.hidden) continue
+      if (link.from.kind === 'boundary') {
+        const key = `in:${link.from.item}`
+        pinY.set(key, Math.min(pinY.get(key) ?? Infinity, link.y2 + offsetY - node.y))
+      }
+      if (link.to.kind === 'boundary') pinY.set(`out:${link.to.item}`, link.y1 + offsetY - node.y)
+    }
+    const carriedInputs = new Set(node.node.region?.kind === 'repeat'
+      ? node.node.region.statePorts ?? [] : [])
+    const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')
+      .filter((item) => item.wireHidden === true && !carriedInputs.has(item.id) && !scene.links.some((link) =>
+        link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
+      .map((item) => item.id as string))
+    const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
+      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra,
+        padding: { x: edgePad, y: verticalPad, bottom: verticalPad + returnRoom } },
+      layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,
+        minHeight: minHeight + stripHeight + headerExtra, rows: [], boxes: [], lines: [],
+        pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
+          ...(wallWidth === 0 ? {} : {
+            x: pin.direction === 'in' ? 0 : width,
+            ...(pin.direction === 'in' && pin.portId === countPort ? {} : {
+              innerX: pin.direction === 'in' ? wallWidth : width - wallWidth,
+              innerType: body.boundaryNodes.find((panel) => panel.side === (pin.direction === 'in' ? 'inputs' : 'outputs'))
+                ?.layout.pins.find((inner) => inner.portId === pin.portId)?.type ?? pin.type,
+            }),
+          }),
+          y: pin.direction === 'in' && pin.portId === countPort ? headerHeight + (stripRow?.height ?? 0) / 2
+            : (pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + verticalPad, pin.y)) + stripHeight + headerExtra,
+        })),
+      },
+    }
+    frameSceneInputs.set(frame.frame!, input)
+    // Closed-node previews and minimization do not occupy the opened body.
+    const layout = { ...frame.layout }
+    if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
+      portId: REGION_INDEX_SLOT, address: { port: REGION_INDEX_SLOT }, label: 'counter',
+      direction: 'out', repeatControl: 'round', x: wallWidth,
+      y: headerHeight + stripHeight + verticalPad,
+      type: { kind: 'concrete', name: 'INT' },
+    }, {
+      portId: REGION_UNTIL_SLOT, address: { port: REGION_UNTIL_SLOT }, label: 'until',
+      direction: 'in', repeatControl: 'until', x: width - wallWidth,
+      y: headerHeight + stripHeight + verticalPad,
+      type: { kind: 'concrete', name: 'BOOLEAN' },
+    }]
+    layout.rows = layout.pins.flatMap((pin): LayoutRow[] => {
+      if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) return []
+      const width = wallWidth - canvasPaintTokens.region.markInset * 2
+      const key = `$repeat:${pin.direction}:${pin.portId}`
+      return [{ kind: 'widget', inputId: key, valueKey: key, address: pin.address, label: '', rows: 1,
+        repeatPin: { side: pin.direction, port: pin.portId },
+        y: pin.y - canvasPaintTokens.region.markHeight / 2,
+        height: canvasPaintTokens.region.markHeight, width,
+        inset: pin.direction === 'in' ? canvasPaintTokens.region.markInset
+          : frame.layout.width - wallWidth + canvasPaintTokens.region.markInset,
+        type: { kind: 'concrete', name: 'COMBO' }, viewId: 'core.select', socketless: true, unsent: true,
+        derivedValue: pin.repeatChoice.value,
+        spec: { widgetType: 'COMBO', default: pin.repeatChoice.choices[0]!.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
+      }]
+    })
+    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: headerHeight,
+      width: stripWidth }, ...layout.rows]
+    delete layout.preview
+    delete layout.textOutput
+    delete layout.minimized
+    frames.set(node.id, { ...frame, layout })
+    nodes.push({ ...frame, layout }, ...body.nodes.map((child): SceneNode => ({ ...child, id: scopedId('node', child.id),
+      x: child.x + offsetX, y: child.y + offsetY,
+      layout: { ...child.layout, rows: child.layout.rows.map((row) => row.kind !== 'widget' || row.familyOwner !== undefined
+        ? row : { ...row, familyOwner: {
+          graphId: child.source?.graphId ?? graphId, nodeId: child.source?.nodeId ?? child.id,
+          construct: row.selector?.construct ?? row.valueKey, valueKey: row.selector?.construct ?? row.valueKey,
+        } }) },
+      source: child.source === undefined
+        ? { graphId, nodeId: child.id, instancePath, frameId: node.id, offsetX, offsetY }
+        : { ...child.source, frameId: scopedId('node', child.source.frameId),
+            offsetX: child.source.offsetX + offsetX, offsetY: child.source.offsetY + offsetY },
+      ...(child.frame === undefined ? {} : { frame: { ...child.frame, depth: child.frame.depth + 1,
+        offsetX: child.frame.offsetX + offsetX, offsetY: child.frame.offsetY + offsetY } }),
+    })))
+    for (const link of body.links) {
+      const { from, to } = link
+      const fromPin = from.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === from.item &&
+        (pin.direction === 'in' || pin.repeatControl === 'round')) : undefined
+      const toPin = to.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === to.item &&
+        (pin.direction === 'out' || pin.repeatControl === 'until')) : undefined
+      links.push({ ...link, id: scopedId('link', link.id), from: scopedEnd(link.from), to: scopedEnd(link.to),
+        source: { graphId: link.source?.graphId ?? graphId, id: link.source?.id ?? link.id,
+          frameId: link.source === undefined ? node.id : scopedId('node', link.source.frameId),
+          offsetX: (link.source?.offsetX ?? 0) + offsetX, offsetY: (link.source?.offsetY ?? 0) + offsetY },
+        x1: fromPin ? frame.x + (fromPin.innerX ?? fromPin.x ?? 0) : link.x1 + offsetX,
+        y1: fromPin ? frame.y + fromPin.y : link.y1 + offsetY,
+        x2: toPin ? frame.x + (toPin.innerX ?? toPin.x ?? width) : link.x2 + offsetX,
+        y2: toPin ? frame.y + toPin.y : link.y2 + offsetY,
+      })
+    }
+    reroutes.push(...body.reroutes.map((r) => ({ ...r, id: scopedId('reroute', r.id), x: r.x + offsetX, y: r.y + offsetY,
+      source: { graphId: r.source?.graphId ?? graphId, id: r.source?.id ?? r.id,
+        frameId: r.source === undefined ? node.id : scopedId('node', r.source.frameId),
+        offsetX: (r.source?.offsetX ?? 0) + offsetX, offsetY: (r.source?.offsetY ?? 0) + offsetY },
+    })))
+    groups.push(...body.groups.map((g) => ({ ...g, id: scopedId('group', g.id), x: g.x + offsetX, y: g.y + offsetY,
+      source: { graphId: g.source?.graphId ?? graphId, id: g.source?.id ?? g.id,
+        frameId: g.source === undefined ? node.id : scopedId('node', g.source.frameId),
+        offsetX: (g.source?.offsetX ?? 0) + offsetX, offsetY: (g.source?.offsetY ?? 0) + offsetY },
+    })))
+    const projectedMembership = remapGroupMembership(membershipOf(body), {
+      nodes: new Map(body.nodes.map((item) => [item.id, scopedId('node', item.id)])),
+      reroutes: new Map(body.reroutes.map((item) => [item.id, scopedId('reroute', item.id)])),
+      groups: new Map(body.groups.map((item) => [item.id, scopedId('group', item.id)])),
+      boundary: new Map(),
+    })
+    for (const kind of ['nodes', 'reroutes', 'groups'] as const) Object.assign(groupMembership[kind], projectedMembership[kind])
+    netStubs.push(...body.netStubs.map((stub) => ({ ...stub, id: scopedId('netView', stub.id),
+      nodeId: scopedId('node', stub.nodeId), pinX: stub.pinX + offsetX, pinY: stub.pinY + offsetY,
+      x: stub.x + offsetX, y: stub.y + offsetY })))
+  }
+  return { ...scene, nodes, reroutes, groups, groupMembership, netStubs, links: links.map((link) => {
+    const { from: fromEnd, to: toEnd } = link
+    const from = fromEnd.kind === 'port' ? frames.get(fromEnd.node) : undefined
+    const to = toEnd.kind === 'port' ? frames.get(toEnd.node) : undefined
+    const outPin = fromEnd.kind === 'port' && from?.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === fromEnd.port)
+    const inPin = toEnd.kind === 'port' && to?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === toEnd.port)
+    return { ...link,
+      ...(outPin && from ? { x1: from.x + (outPin.x ?? from.layout.width), y1: from.y + outPin.y } : {}),
+      ...(inPin && to ? { x2: to.x + (inPin.x ?? 0), y2: to.y + inPin.y } : {}),
+    }
+  }) }
+}
+
+/** Keep body origins fixed when a crossing adds names to an edge. */
+export function frameBoundaryGrowthCommands(
+  scene: Scene,
+  document: WorkflowDocument,
+  changedFrames: ReadonlySet<string>,
+): CommandInvocation[] {
+  const rootFrame = scene.nodes.find((node) => node.frame !== undefined && node.source === undefined)?.frame
+  const input = rootFrame === undefined ? undefined : frameSceneInputs.get(rootFrame)
+  if (input === undefined || changedFrames.size === 0) return []
+  const next = buildScene({ ...input, document, resolve: documentResolver(document, input.resolve), layoutGeneration: undefined })
+  const paddings = new Map(next.nodes.filter((node) => changedFrames.has(node.id))
+    .map((node) => [node.id, node.frame!.padding!] as const))
+  const bounds = frameBoundsForMoves(scene, new Map(), paddings)
+  const commands: CommandInvocation[] = []
+  for (const [id, grown] of bounds) {
+    const node = scene.nodes.find((node) => node.id === id)!
+    const frame = node.frame!
+    commands.push({ command: 'view.setNodeSize', params: {
+      graphId: node.source?.graphId ?? scene.graphId, nodeId: node.source?.nodeId ?? node.id,
+      position: { x: grown.x - (node.source?.offsetX ?? 0), y: grown.y - (node.source?.offsetY ?? 0) },
+      size: { width: grown.width, height: grown.height },
+      origin: { x: frame.offsetX - grown.x, y: frame.offsetY - grown.y },
+    } })
+  }
+  return commands
 }
 
 /**

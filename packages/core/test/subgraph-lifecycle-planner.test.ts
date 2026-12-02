@@ -501,6 +501,46 @@ describe('occurrence topology lifecycle guards', () => {
 })
 
 describe('subgraph.extract L3 command', () => {
+  it.each([false, true])('makes a Repeat selection with incoming list defaults and one-step undo (list=%s)', (list) => {
+    const initial = document(graph({ links: {
+      entering: link('entering', port('outside', 'out'), port('inside', 'image')),
+      middle: link('middle', port('inside', 'out'), port('inside2', 'image')),
+      leaving: link('leaving', port('inside2', 'out'), port('outside', 'in')),
+    } }))
+    const session = createLocalSession(initial, coreCommandRegistry())
+    const planned = extractInvocation(initial, 'root', ['inside', 'inside2'])
+    expect(session.dispatch({ ...planned, params: { ...planned.params,
+      repeat: true, repeatListInputs: list ? [{ node: 'inside', port: 'image' }] : [],
+      repeatFrameOrigin: { x: 217, y: 119 },
+    } }).ok).toBe(true)
+    const repeated = session.doc
+    expect(repeated.graphs.root!.nodes.n20!.region).toEqual(list
+      ? { kind: 'repeat', elementPorts: ['image'] }
+      : { kind: 'repeat', countPort: '$times' })
+    expect(repeated.graphs.root!.nodes.n20!.values.$times).toBe(2)
+    expect(repeated.view.graphs.root!.nodes.n20!.frame?.open).toBe(true)
+    const frameView = repeated.view.graphs.root!.nodes.n20!
+    const bodyViews = Object.values(repeated.view.graphs.g0!.nodes)
+    expect(bodyViews.map((view) => ({
+      x: view.position!.x + frameView.position!.x + frameView.frame!.origin!.x,
+      y: view.position!.y + frameView.position!.y + frameView.frame!.origin!.y,
+    }))).toEqual([{ x: 10, y: 20 }, { x: 40, y: 80 }])
+    expect(repeated.view.graphs.root!.nodes.outside).toEqual(initial.view.graphs.root!.nodes.outside)
+    expect(repeated.graphs.root!.links.entering!.to).toEqual(port('n20', 'image'))
+    expect(repeated.graphs.root!.links.leaving!.from).toEqual(port('n20', 'out'))
+    expect(Object.values(repeated.graphs.g0!.links)).toEqual([
+      expect.objectContaining({ from: port('n0', 'out'), to: port('n1', 'image') }),
+    ])
+    expect(session.undo()).toBe(true)
+    expect(session.doc.graphs.root!.nodes).toEqual(initial.graphs.root!.nodes)
+    expect(session.doc.graphs.root!.links).toEqual(initial.graphs.root!.links)
+    expect(session.doc.graphs.g0).toBeUndefined()
+    expect(session.doc.view.graphs.root).toEqual(initial.view.graphs.root)
+    expect(session.redo()).toBe(true)
+    expect(session.doc.graphs.root!.nodes.n20!.region).toEqual(repeated.graphs.root!.nodes.n20!.region)
+    expect(session.doc.view.graphs.root!.nodes.n20!.frame?.open).toBe(true)
+  })
+
   it('captures drawn pin names without changing ids, typed names, saved pins, or shared replay', () => {
     const image = { kind: 'concrete', name: 'IMAGE' } as const
     const schema: NodeSchema = {
@@ -1576,6 +1616,41 @@ describe('subgraph.flatten trusted-dispatch authorization', () => {
 })
 
 describe('subgraph.flatten L5-L6 core command', () => {
+  it.each(['counted', 'list', 'boundary-count', 'boundary-times'])('flattens after turning %s Repeat off without losing ordinary inputs or connections', (mode) => {
+    const initial = flattenDocument()
+    const occurrence = initial.graphs.root.nodes.occurrence
+    occurrence.region = mode === 'list'
+      ? { kind: 'repeat', elementPorts: ['input'] }
+      : { kind: 'repeat', countPort: mode === 'boundary-count' ? 'input' : '$times' }
+    occurrence.values = { input: 7, $times: 3 }
+    if (mode === 'boundary-times') initial.graphs.body.boundary.body.push({
+      kind: 'input', id: '$times', promoted: true, binds: { kind: 'port', node: 'b', port: 'tapTarget' },
+    })
+    initial.graphs.root.nodes.survivor.values = { input: 9 }
+    const session = trustedFlattenSession(initial)
+
+    const disabled = session.dispatch({ command: 'region.setRepeat', params: {
+      graphId: 'root', nodeId: 'occurrence', enabled: false,
+    } })
+    expect(disabled.ok, JSON.stringify(!disabled.ok && disabled.diagnostics)).toBe(true)
+    expect(session.doc.graphs.root!.links).toEqual(initial.graphs.root.links)
+    expect(session.doc.graphs.root!.nodes.survivor).toEqual(initial.graphs.root.nodes.survivor)
+    expect(session.undo()).toBe(true)
+    expect(session.doc).toEqual(initial)
+    expect(session.redo()).toBe(true)
+    const ordinary = session.doc
+
+    const flattened = session.dispatch(flattenInvocation(ordinary))
+    expect(flattened.ok, JSON.stringify(!flattened.ok && flattened.diagnostics)).toBe(true)
+    expect(ordinary.graphs.root!.nodes.occurrence!.values).toEqual(mode === 'boundary-times' ? { input: 7, $times: 3 } : { input: 7 })
+    expect(session.doc.graphs.root!.nodes.occurrence).toBeUndefined()
+    expect(session.doc.graphs.root!.nodes.survivor).toEqual(initial.graphs.root.nodes.survivor)
+    expect(session.doc.graphs.root!.links.incoming!.from).toEqual(initial.graphs.root.links.incoming.from)
+    expect(session.undo()).toBe(true)
+    expect(session.doc.graphs.root!.nodes).toEqual(ordinary.graphs.root!.nodes)
+    expect(session.doc.graphs.root!.links).toEqual(ordinary.graphs.root!.links)
+  })
+
   it('flattens an output boundary back to the exact inner widget tap endpoint', () => {
     const initial = flattenDocument()
     initial.graphs.body!.boundary = boundaryOf(boundaryItems(initial.graphs.body!.boundary, 'inputs'), [{

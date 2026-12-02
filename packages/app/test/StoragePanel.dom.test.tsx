@@ -17,9 +17,14 @@ it('shows free room only beside the folder downloads land in and never invents u
   let destination = 'models'
   let available = true
   let changed = () => {}
+  let release!: () => void
+  let started!: () => void
+  let gate: Promise<void> | undefined = new Promise<void>((resolve) => { release = resolve })
+  let reading = new Promise<void>((resolve) => { started = resolve })
   const connection = new DinksterConnection({ id: asConnectionId('storage-free-room'), baseUrl: 'http://storage.test', clientId: 'browser',
     fetchFn: async (url) => {
       const path = new URL(url).pathname
+      if (path === '/api/models/settings' && gate) { started(); await gate }
       const body = path === '/api/models/settings' ? {
         settings: { version: 1, locations, downloadLocation: destination },
         locations: locations.map((row, index) => ({ ...row, enabled: true, active: true, mounts: [],
@@ -32,9 +37,20 @@ it('shows free room only beside the folder downloads land in and never invents u
   const root = document.createElement('div'); document.body.append(root)
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
   const row = (id: string) => root.querySelector(`[data-model-location="${id}"]`)!
+  await reading
+  expect(root.querySelector('.storage-group-heading')).toBeNull()
+  expect(root.textContent).not.toContain('No model folders used by this project.')
+  release(); gate = undefined
   await vi.waitFor(() => expect(row('models').textContent).toContain('Downloads land here - 1 GB free'))
   expect(row('archive').textContent).not.toContain('free')
+  const original = row('models')
+  gate = new Promise<void>((resolve) => { release = resolve })
+  reading = new Promise<void>((resolve) => { started = resolve })
   destination = 'archive'; changed()
+  await reading
+  expect(row('models')).toBe(original)
+  expect(row('models').textContent).toContain('Downloads land here - 1 GB free')
+  release(); gate = undefined
   await vi.waitFor(() => expect(row('archive').textContent).toContain('Downloads land here - 2 GB free'))
   expect(row('models').textContent).not.toContain('free')
   available = false; changed()
@@ -146,6 +162,8 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   status.set('connected')
   await vi.waitFor(() => expect(root.textContent).toContain('Operator access is needed'))
   expect(notice()).toBeNull()
+  expect(root.textContent).not.toContain('No model folders used by this project.')
+  expect([...root.querySelectorAll('h3')].map((heading) => heading.textContent)).not.toContain('Model folders')
 })
 
 it('assigns uppercase children with unique valid ids and refuses stale undo without losing another folder', async () => {

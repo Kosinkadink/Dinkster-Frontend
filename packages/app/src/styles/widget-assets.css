@@ -31,6 +31,9 @@
   box-sizing: border-box;
 }
 
+.widget-editor-popover.combo-dropdown[data-repeat-choice] { width: max-content; }
+.combo-dropdown[data-repeat-choice] .combo-option-copy { white-space: nowrap; }
+
 .combo-dropdown input {
   flex: none;
   box-sizing: border-box;

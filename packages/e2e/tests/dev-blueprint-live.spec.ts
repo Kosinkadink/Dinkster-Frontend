@@ -1,5 +1,62 @@
 import { expect, nativeTest as test } from './fixtures.js'
 
+test('saves an inner subgraph as a detached blueprint from its frame menu', async ({ page }, testInfo) => {
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()
+    .some((backend) => backend.schemaState.get().status === 'ready'))).toBe(true)
+  const name = `Inner tools ${Date.now().toString(36)}`
+  expect(await page.evaluate(async (name) => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: `inner-blueprint-${name}`, root: 'root',
+    graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        frame: { id: 'frame', type: '#body', values: {} },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        inner: { id: 'inner', type: '#leaf', values: {} },
+      } },
+      leaf: { id: 'leaf', name, nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        content: { id: 'content', type: '#atom', values: {} },
+      } },
+      atom: { id: 'atom', name: 'Amount', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {}, boundary: { body: [] } },
+    },
+    view: { graphs: {
+      root: { nodes: { frame: { position: { x: 100, y: 120 }, frame: { open: true } } } },
+      body: { nodes: { inner: { position: { x: 60, y: 80 } } } },
+      leaf: { nodes: { content: { position: { x: 40, y: 60 } } } },
+    } },
+  }, 'Inner blueprint'), name)).toEqual([])
+  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.source?.nodeId === 'inner'))).toBe(true)
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    renderer.setViewport({ x: 0, y: 0, scale: 1 })
+    const node = renderer.getScene().nodes.find((node) => node.source?.nodeId === 'inner')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + node.layout.headerHeight / 2 }
+  })
+  await page.mouse.click(point.x, point.y)
+  await page.mouse.click(point.x, point.y, { button: 'right' })
+  const save = page.locator('[data-item-id="core.subgraph.saveBlueprint"]')
+  await expect(save).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('inner-blueprint-menu.png') })
+  const created = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/library' && response.request().method() === 'POST')
+  await save.click()
+  const response = await created
+  expect(response.status()).toBe(201)
+  const record = await response.json() as { id: string; digest: string; name: string }
+  expect(record.name).toBe(name)
+  const backend = process.env['DINKSTER_NATIVE_BACKEND']!
+  const saved = await (await page.request.get(`${backend}/api/assets/${record.digest}`)).json()
+  expect(saved.graphs[saved.root].nodes).toEqual(before.graphs.leaf!.nodes)
+  expect(saved.graphs.atom).toEqual(before.graphs.atom)
+  expect(saved.graphs.body).toBeUndefined()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+  await expect(page.locator('.dinkster-toast-subject')).toHaveText(name)
+  await page.screenshot({ path: testInfo.outputPath('inner-blueprint-saved.png') })
+  expect((await page.request.delete(`${backend}/api/library/${record.id}?scope=local`)).ok()).toBe(true)
+})
+
 test('imports independent project-owned blueprints without exposing foreign records in search', async ({ page }, testInfo) => {
   const backend = process.env['DINKSTER_NATIVE_BACKEND']!
   const suffix = Date.now().toString(36)

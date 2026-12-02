@@ -146,7 +146,8 @@ function checkBoundaryBinding(c: ShapeChecker, v: unknown, path: string): void {
   const kind = binding['kind']
   if (kind === 'unbound') {
     checkTypeExpr(c, binding['type'], `${path}.type`)
-    for (const field of ['node', 'port', 'tap', 'viaReroute']) {
+    if (binding['viaReroute'] !== undefined) c.str(binding['viaReroute'], `${path}.viaReroute`, { nonEmpty: true })
+    for (const field of ['node', 'port', 'tap']) {
       if (binding[field] !== undefined) c.fail(`${path}.${field}`, `invalid on kind '${kind}'`)
     }
     return
@@ -608,6 +609,12 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
   if (v['size'] !== undefined && c.obj(v['size'], `${path}.size`)) {
     c.num(v['size']['width'], `${path}.size.width`)
     c.num(v['size']['height'], `${path}.size.height`)
+  }
+  if (v['frame'] !== undefined && c.obj(v['frame'], `${path}.frame`)) {
+    c.bool(v['frame']['open'], `${path}.frame.open`)
+    if (v['frame']['width'] !== undefined) c.num(v['frame']['width'], `${path}.frame.width`)
+    if (v['frame']['height'] !== undefined) c.num(v['frame']['height'], `${path}.frame.height`)
+    if (v['frame']['origin'] !== undefined) checkVec2(c, v['frame']['origin'], `${path}.frame.origin`)
   }
   c.optBool(v['collapsed'], `${path}.collapsed`)
   if (v['views'] !== undefined && c.obj(v['views'], `${path}.views`)) {

@@ -23,7 +23,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { asConnectionId, asPromptId, executionKey } from '../src/ids.js'
-import { DinksterNormalizer, nodeStatesFromDinksterJob, type DinksterJobWire, type DinksterRawJson, type DinksterRawMessage } from '../src/events/dinkster.js'
+import { automaticValuesOfJob, DinksterNormalizer, nodeStatesFromDinksterJob, type DinksterJobWire, type DinksterRawJson, type DinksterRawMessage } from '../src/events/dinkster.js'
 import { isExecutionEvent, type NodeProgress, type NormalizedEvent } from '../src/events/contract.js'
 import { compositorStateOf } from '../src/compositor.js'
 
@@ -681,6 +681,21 @@ describe('connection-level control events (schema epochs, composition)', () => {
 })
 
 describe('completed-job hydration (nodeStatesFromDinksterJob)', () => {
+  it('retains exact nested-round seeds after a failed run without turning them into automatic answers', () => {
+    const automaticValues = [
+      { nodeId: 'outer[1]/inner[3]/sample', inputId: 'seed', value: { $int: '18446744073709551615' }, source: 'round-seed', roundNumbers: [1, 3] },
+      { nodeId: 'outer[1]/sample', inputId: 'seed', value: -17, source: 'round-seed', roundNumbers: [1] },
+      { nodeId: 'outer[1]/sample', inputId: 'rate', value: 24, source: 'worked-out' },
+      ...[[], [-1], [0.5]].map((roundNumbers) => ({ nodeId: 'bad', inputId: 'seed', value: 3, source: 'round-seed', roundNumbers })),
+      ...[0.5, 9007199254740992, { $int: '01' }, { $int: '5' }].map((value) => ({ nodeId: 'bad', inputId: 'seed', value, source: 'round-seed', roundNumbers: [0] })),
+    ]
+    expect(automaticValuesOfJob({ ...failureStream.job, automaticValues })).toEqual([
+      { runtimeNodeId: 'outer[1]/inner[3]/sample', inputId: 'seed', value: { $int: '18446744073709551615' }, source: 'round-seed', roundNumbers: [1, 3] },
+      { runtimeNodeId: 'outer[1]/sample', inputId: 'seed', value: -17, source: 'round-seed', roundNumbers: [1] },
+      { runtimeNodeId: 'outer[1]/sample', inputId: 'rate', value: 24, workedOut: true },
+    ])
+  })
+
   it('reconstructs the success job as done, with output summaries for targets', () => {
     // Job-result descriptors cover TARGET nodes only (p, r); intermediates
     // get their summaries from the live event stream, not hydration.

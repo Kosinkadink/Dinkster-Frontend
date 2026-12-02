@@ -129,15 +129,61 @@
 .node-output-pager[data-media-kind="video"],
 .node-output-pager[data-media-kind="audio"] { align-items: flex-start; }
 
-.node-output-pager[data-media-kind="image"] .node-output-pager-controls {
-  opacity: 0;
-  transition: opacity var(--dinkster-motion-fast) var(--dinkster-motion-easing);
+/* A picture's controls sit in its "Preview" heading row; nothing covers the picture. */
+.node-output-pager[data-heading] { display: block; padding: 0; }
+.node-output-heading {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding-right: 2px;
+  box-sizing: border-box;
+  overflow: hidden;
+  color: var(--dinkster-text-muted);
+  white-space: nowrap;
 }
-.node-output-pager[data-media-kind="image"] .node-output-pager-controls,
-.node-output-pager[data-media-kind="image"] .node-output-pager-controls :is(button, a) { pointer-events: none; }
-.node-output-pager[data-media-kind="image"]:is([data-hovered], :focus-within) .node-output-pager-controls { opacity: 1; }
-.node-output-pager[data-media-kind="image"]:is([data-hovered], :focus-within) .node-output-pager-controls,
-.node-output-pager[data-media-kind="image"]:is([data-hovered], :focus-within) .node-output-pager-controls :is(button, a) { pointer-events: auto; }
+.node-output-heading > :is(button, a) { pointer-events: auto; }
+.node-output-heading-state { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.node-output-count { flex: none; padding-inline: 2px; color: var(--dinkster-text-secondary); font-variant-numeric: tabular-nums; }
+.node-output-heading-detail { flex: none; margin-inline: 4px; }
+.node-output-pager[data-heading] .node-output-heading :is(button.product-button, a.dinkster-button) {
+  flex: none;
+  width: calc(var(--node-output-caption-height) - 4px);
+  min-width: 0;
+  height: calc(var(--node-output-caption-height) - 4px);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dinkster-radius-small);
+  color: var(--dinkster-text-primary);
+  background: var(--dinkster-action-neutral-bg);
+}
+.node-output-pager[data-heading] .node-output-heading :is(button.product-button, a.dinkster-button):hover { background: var(--dinkster-action-neutral-hover); }
+.node-output-pager[data-heading] .node-output-heading :is(button.product-button, a.dinkster-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
+.node-output-pager[data-heading] .node-output-heading :is(button, a) > .dinkster-icon { width: 12px; height: 12px; }
+/* Without room left of the count, the buttons take the size's place at the right. */
+.node-output-heading[data-actions-after] > :is(.node-output-heading-download, .node-output-open) { order: 1; }
+/* At rest Download and Open image are not drawn and take no room, but keep keyboard focus. */
+.node-output-pager[data-heading] .node-output-heading[data-actions-at-rest] > :is(.node-output-heading-download, .node-output-open) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+.node-output-heading > [role="alert"] {
+  position: absolute;
+  top: var(--node-output-caption-height);
+  right: 0;
+  padding: var(--dinkster-space-4);
+  color: var(--dinkster-danger-foreground);
+  background: var(--dinkster-surface-panel);
+  white-space: normal;
+}
 
 .node-output-pager-controls {
   display: flex;
