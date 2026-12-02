@@ -293,6 +293,12 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await page.screenshot({ path: `${proofDir}/08-viewer-unavailable-1920.png`, animations: 'disabled' })
   await page.getByTestId('output-viewer').getByRole('button', { name: /Close/ }).click()
 
+  // Open image is drawn while the pointer is over the preview.
+  const pointAtPreview = async () => {
+    const box = (await page.getByTestId('node-output-pager').boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  }
+  await pointAtPreview()
   await pager.getByRole('button', { name: /Open image 3 of 3/ }).click()
   await page.evaluate((output) => {
     const app = window.__dinksterTest!.app
@@ -318,6 +324,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await expect(page.getByTestId('node-output-pager')).toHaveCount(1)
   await page.screenshot({ path: `${proofDir}/10-rail-canvas-1366.png`, animations: 'disabled' })
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
+  await pointAtPreview()
   await page.getByTestId('node-output-pager').getByRole('button', { name: /Open image 3 of 3/ }).click()
   await expect(page.getByTestId('output-viewer-position')).toHaveText('3 / 3')
 
@@ -351,7 +358,7 @@ test('rail viewer and canvas paging remain ordered, accessible, ephemeral, and r
   await expect(page.getByTestId('output-viewer-position')).toHaveCount(0)
   await expect(pager.getByRole('button', { name: /Previous image/ })).toHaveCount(0)
   await expect(pager.getByRole('button', { name: /Next image/ })).toHaveCount(0)
-  await expect(pager.getByRole('button', { name: 'Open image 1 of 1 for Save Image', exact: true })).toBeVisible()
+  await expect(pager.getByRole('button', { name: 'Open image for Save Image', exact: true })).toBeVisible()
   await expect(pager.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('download', 'first.png')
   await expect.poll(() => page.evaluate(() => {
     const preview = window.__dinksterTest!.renderer!.getNodePreviews()['save'] as { index?: number; count?: number } | undefined

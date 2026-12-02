@@ -95,13 +95,16 @@ for (const nested of [false, true]) for (const batchSupported of [false, true]) 
     const [controls, area] = await Promise.all([pagerControls.boundingBox(), pager.boundingBox()])
     return Math.round(controls!.y + controls!.height - area!.y)
   }
+  // Download is drawn only while the pointer is over the preview.
+  const drawnWidth = async (locator: typeof pager) => (await locator.boundingBox())?.width ?? 0
   await page.mouse.move(0, 0)
   await expect(pagerControls).toBeVisible()
   expect(await headingRow()).toBeLessThanOrEqual(22)
+  await expect.poll(() => drawnWidth(pager.getByRole('link', { name: 'Download' }))).toBeLessThanOrEqual(1)
   const pagerBox = (await pager.boundingBox())!
   await page.mouse.move(pagerBox.x + pagerBox.width / 2, pagerBox.y + pagerBox.height / 2)
   expect(await headingRow()).toBeLessThanOrEqual(22)
-  await expect(pager.getByRole('link', { name: 'Download' })).toBeVisible()
+  await expect.poll(() => drawnWidth(pager.getByRole('link', { name: 'Download' }))).toBeGreaterThan(10)
   const previousImage = pager.getByRole('button', { name: 'Previous image for Image batch' })
   const nextImage = pager.getByRole('button', { name: 'Next image for Image batch' })
   await previousImage.focus()
@@ -185,6 +188,7 @@ for (const nested of [false, true]) for (const batchSupported of [false, true]) 
         await page.getByRole('button', { name: 'Toggle right rail' }).click()
         await page.setViewportSize({ width: 390, height: 844 })
       }
+      await page.getByTestId('app-preview-row').hover()
       await controls.getByRole('button', { name: 'Open image', exact: true }).click()
     }
   }

@@ -1191,6 +1191,8 @@ export function NodeOutputPager(props: {
   } | undefined
   /** Screen pixels of `rect` outside the canvas, cut off the heading controls. */
   readonly clip?: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number } | undefined
+  /** The pointer is over `rect`, so a picture's heading draws Download and Open image. */
+  readonly hovered?: boolean
   readonly canvas: HTMLCanvasElement
   readonly onPrevious: () => void
   readonly onNext: () => void
@@ -1201,8 +1203,13 @@ export function NodeOutputPager(props: {
   const mediaKind = () => props.mediaKind ?? 'image'
   const inHeading = () => mediaKind() === 'image' && props.refusal === undefined
   const heading = () => props.heading ?? {}
-  const fit = () => pictureHeadingFit(props.count, props.index, props.download !== undefined, props.onOpen !== undefined,
-    heading().size, heading().color, props.rect.width / props.scale)
+  // Download and Open image are drawn while the pointer is over the preview or
+  // one of them has keyboard focus, and always where nothing can hover. At
+  // rest they stay focusable but take no room, so the size fits beside the count.
+  const [actionFocused, setActionFocused] = createSolidSignal(false)
+  const actionsShown = () => props.hovered === true || actionFocused() || globalThis.matchMedia?.('(hover: hover)').matches !== true
+  const fit = () => pictureHeadingFit(props.count, props.index, actionsShown() && props.download !== undefined,
+    actionsShown() && props.onOpen !== undefined, heading().size, heading().color, props.rect.width / props.scale)
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
@@ -1277,7 +1284,13 @@ export function NodeOutputPager(props: {
       <Show when={props.refusal}>{(reason) => <span class="visually-hidden" role="alert">{reason()}</span>}</Show>
       <Show when={inHeading()}>
         <div class="node-output-heading" role="group" aria-label={`${props.title} execution images`}
-          style={{ left: `${fit().left}px`, height: `${defaultTokens.previewCaptionHeight}px`, font: previewHeadingFonts().detail }}>
+          data-actions-at-rest={actionsShown() ? undefined : ''}
+          style={{ left: `${fit().left}px`, height: `${defaultTokens.previewCaptionHeight}px`, font: previewHeadingFonts().detail }}
+          onFocusIn={(event) => {
+            const target = event.target as Element
+            setActionFocused(target.matches('.node-output-heading-download, .node-output-open') && target.matches(':focus-visible'))
+          }}
+          onFocusOut={() => setActionFocused(false)}>
           <Show when={heading().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
           <Show when={props.count > 1}>
             <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous image for ${props.title}`} onClick={() => page(props.onPrevious)} />
@@ -1515,6 +1528,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   let gestureRefusalTimer: ReturnType<typeof setTimeout> | undefined
   let cancelCanvasFileDrop: (() => void) | undefined
   let lastCanvasPointer: { readonly x: number; readonly y: number } | undefined
+  const [previewPointer, setPreviewPointer] = createSolidSignal<{ readonly x: number; readonly y: number }>()
   let canvasEl!: HTMLCanvasElement
   let minimapEl!: HTMLCanvasElement
   const tabs = useSignal(props.app.tabs)
@@ -7302,9 +7316,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     let lastClientPointer: { x: number; y: number } | undefined
     const rememberWindowPointer = (e: PointerEvent): void => {
       lastClientPointer = { x: e.clientX, y: e.clientY }
+      // Over the canvas or a preview's own controls, the pointer can be over a preview.
+      setPreviewPointer(e.target === canvasEl || (e.target instanceof Element && e.target.closest('.node-output-pager'))
+        ? lastClientPointer : undefined)
+    }
+    const forgetPreviewPointer = (e: PointerEvent): void => {
+      if (e.relatedTarget === null) setPreviewPointer(undefined)
     }
     window.addEventListener('pointermove', rememberWindowPointer, { capture: true, passive: true })
     window.addEventListener('pointerdown', rememberWindowPointer, { capture: true, passive: true })
+    window.addEventListener('pointerout', forgetPreviewPointer, { passive: true })
 
     const showArmedPlacement = (placement: ArmedPlacement, pointer: { x: number; y: number }): void => {
       const ghost = armedPlacementGhost(placement.displayName, pointer, placement.geometry)
@@ -8315,6 +8336,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       canvasEl.removeEventListener('pointerleave', forgetPointer)
       window.removeEventListener('pointermove', rememberWindowPointer, { capture: true })
       window.removeEventListener('pointerdown', rememberWindowPointer, { capture: true })
+      window.removeEventListener('pointerout', forgetPreviewPointer)
       canvasEl.removeEventListener('dragenter', onFileDragEnter)
       canvasEl.removeEventListener('dragover', onFileDragOver)
       canvasEl.removeEventListener('dragleave', onFileDragLeave)
@@ -9089,6 +9111,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}
                     heading={current().heading}
+                    hovered={(() => {
+                      const pointer = previewPointer()
+                      const area = rect()
+                      return pointer !== undefined && pointer.x >= area.x && pointer.x < area.x + area.width &&
+                        pointer.y >= area.y && pointer.y < area.y + area.height
+                    })()}
                     clip={current().heading === undefined ? undefined : (() => {
                       const area = rect()
                       const canvas = canvasClientRect()

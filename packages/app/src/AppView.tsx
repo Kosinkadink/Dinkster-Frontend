@@ -2188,10 +2188,10 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
                 <ProductButton icon={ChevronRight} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.next')} onClick={() => pageImage(1)} />
               </>}</Show>
               <Show when={picture()?.download}>
-                {(download) => <PreviewDownload class="app-preview-action" testId="app-preview-download" download={download()} label={message('appView.images.download')} icon={Download} />}
+                {(download) => <PreviewDownload class="app-preview-action app-preview-hover-action" testId="app-preview-download" download={download()} label={message('appView.images.download')} icon={Download} />}
               </Show>
               <Show when={output() !== undefined}>
-                <ProductButton icon={Images} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.openImage')}
+                <ProductButton icon={Images} size="compact" type="button" class="app-preview-action app-preview-hover-action" aria-label={message('appView.images.openImage')}
                   data-tooltip-label={message('appView.images.openImage')} onClick={openImages} />
               </Show>
             </span>
