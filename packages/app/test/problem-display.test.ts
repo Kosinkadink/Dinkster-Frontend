@@ -595,6 +595,56 @@ describe('deriveNodeProblems', () => {
     expect(uniqueProblemDiagnostics([first, repeatedInstance], workflow)).toHaveLength(2)
   })
 
+  it('shows a refused wire once across editing and Run without hiding other wires or single-source findings', () => {
+    const schemas: Record<string, NodeSchema> = {
+      Source: { ...schema, type: 'Source', displayName: 'Gallery: Source', body: [
+        { kind: 'output', id: 'mask', displayName: 'mask', type: { kind: 'concrete', name: 'MASK' } },
+      ] },
+      Sockets: { ...schema, type: 'Sockets', displayName: 'Gallery: Sockets', isOutputNode: true, body: [
+        { kind: 'input', id: 'req_image', displayName: 'req image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+        { kind: 'input', id: 'other', displayName: 'other', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+      ] },
+    }
+    const resolve = Object.assign((type: string) => schemas[type], {
+      typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }),
+    })
+    const base = document()
+    const graph = base.graphs.g0!
+    const workflow: WorkflowDocument = { ...base, graphs: { g0: { ...graph,
+      nodes: {
+        source: { id: asNodeId('source'), type: 'Source', values: {} },
+        sockets: { id: asNodeId('sockets'), type: 'Sockets', values: {} },
+      },
+      links: Object.fromEntries(['req_image', 'other'].map((port) => [port, {
+        id: asLinkId(port), from: { node: asNodeId('source'), port: asPortId('mask') },
+        to: { node: asNodeId('sockets'), port: asPortId(port) },
+      }])),
+    } } }
+    const editing = solveGraphTypes(workflow.graphs.g0!, resolve).diagnostics
+    const result = compile({ document: workflow, revision: 1, resolve,
+      scope: { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('sockets') }] },
+      connection: asConnectionId('local'), schemaHash: 'test',
+      graphFeatures: ['regions', 'typedLiteral'] })
+    if (result.ok) throw new Error('Run should refuse these wires')
+    const run = result.diagnostics.filter((entry) => entry.code === 'compile.inputTypeMismatch')
+    expect(run).toHaveLength(2)
+    for (const diagnostics of [editing, run, [...editing, ...run], [...run, ...editing], [editing[0]!, run[1]!]]) {
+      const groups = groupNodeProblems(diagnostics, workflow, 'g0', [])
+      expect(groups).toHaveLength(1)
+      expect(groups[0]!.lines.map((line) => line.row).sort()).toEqual(['other', 'req_image'])
+      const projection = deriveProblemProjection({ diagnostics, document: workflow, graphId: 'g0', instancePath: [] })
+      expect(projection.nodes['sockets']).toHaveLength(2)
+      for (const row of ['req_image', 'other']) {
+        const panel = groups[0]!.lines.find((line) => line.row === row)!
+        const canvas = projection.nodes['sockets']!.find((line) => line.row === row)!
+        expect(problemDisplay(canvas.diagnostic, workflow, { resolve })).toBe(problemDisplay(panel.diagnostic, workflow, { resolve }))
+      }
+    }
+    const repeatedInstance = { ...run[0]!, anchor: { ...run[0]!.anchor,
+      occurrence: { instancePath: [asNodeId('instance')], node: asNodeId('sockets') } } }
+    expect(uniqueProblemDiagnostics([run[0]!, repeatedInstance], workflow)).toHaveLength(2)
+  })
+
   it('counts a failed node rule once when the editor and compile both report it', () => {
     const fromEditor = diag('error', 'compile', 'node.rule.failed', 'Width must be positive.', {
       refs: [{ graphId: 'g0', nodeId: 'n5-a1b2', portId: 'width', valueKey: 'width', direction: 'input' }],
