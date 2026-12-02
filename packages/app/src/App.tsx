@@ -350,8 +350,6 @@ export function DinksterAppMenu(props: {
           closing={menuPresence.closing()}
           onInvoke={invoke}
           onClose={(reason) => close(reason === 'escape')}
-          // Settings sits last; the window, not the shared 400 px cap, bounds this menu.
-          maxHeight={Number.POSITIVE_INFINITY}
         />
       )}</Show>
     </div>
