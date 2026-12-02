@@ -255,6 +255,8 @@ export function scanReplacements(
   for (const [graphId, def] of Object.entries(document.graphs)) {
     for (const node of Object.values(def.nodes)) {
       if (node.type.startsWith('#') || !sourceTypes.has(node.type)) continue
+      // Undecoded positional widgets cannot safely become replacement defaults.
+      if (node.ext?.['importer.unmarkedWidgets'] === true) continue
       const item = planChain(document, graphId, node.id, node.type, registry, resolve)
       if (item.hops.length > 0 || item.diagnostics.length > 0 || item.status !== 'terminal') items.push(item)
     }

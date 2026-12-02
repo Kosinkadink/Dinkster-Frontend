@@ -64,7 +64,7 @@ import { convertLitegraphListConsumers } from './import-litegraph-loops.js'
 import { createTransactionBuilder } from '../commands/contract.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import { planReplacement } from '../replace/plan.js'
-import type { ReplacementRule } from '../replace/model.js'
+import type { ReplacementPredicate, ReplacementRule } from '../replace/model.js'
 import { parseDinksterSchema } from '../schema/dinkster-wire.js'
 
 // -- litegraph wire shapes (loose: this is foreign, hostile JSON) ------------
@@ -799,7 +799,18 @@ export function importLitegraph(
       if (node === undefined) continue
       const record = bySource.get(node.type)
       if (record === undefined) continue
-      if (historical.unmarked.has(`${graphId}:${nodeId}`)) {
+      const unmarked = historical.unmarked.get(`${graphId}:${nodeId}`)
+      if (unmarked !== undefined) {
+        // Keep the raw stream, not values decoded through an incomplete order.
+        if (Array.isArray(unmarked)) {
+          const tx = createTransactionBuilder(document)
+          tx.set(['graphs', graphId, 'nodes', nodeId, 'values'], {})
+          tx.set(['graphs', graphId, 'nodes', nodeId, 'ext'], {
+            ...node.ext, 'importer.rawWidgetValues': unmarked, 'importer.unmarkedWidgets': true,
+          })
+          if (node.controllers !== undefined) tx.remove(['graphs', graphId, 'nodes', nodeId, 'controllers'])
+          document = tx.result().doc
+        }
         diagnostics.push(imp('warning', 'import.translation.unmarkedWidgets', `node ${nodeId} ('${node.type}') in ${graphId}: its saved inputs do not say which ones hold its widget values; node kept for review`))
         continue
       }
@@ -848,26 +859,84 @@ export function importLitegraph(
 /**
  * Import-only interfaces for sources that only a rule's historical inputs
  * describe: no installed schema has the source's type and no registry
- * interface does. Its inputs are the historical inputs in order; one is a
- * widget when a saved node of that type marks it as one, with the saved
- * input type as its widget type. Its outputs are the source outputs the
- * rule's cases map. A saved node with widget values whose inputs mark none
- * cannot say which input holds which value, so it is listed as unmarked.
+ * interface does. Copies retain the destination field's interface; value
+ * transforms and equality predicates describe their source widgets.
+ * Historical input order retains positional widget order. Saved widget
+ * markers describe fields the rule cannot recover.
  */
 function historicalSourcesOf(
   workflow: JsonObject,
   bySource: ReadonlyMap<string, ComfyTranslation>,
   resolve: (type: string) => NodeSchema | undefined,
-): { readonly interfaces: ReadonlyMap<string, NodeSchema>; readonly unmarked: ReadonlySet<string> } {
-  const rules = new Map<string, ReplacementRule & { readonly migration: NonNullable<ReplacementRule['migration']> }>()
+): { readonly interfaces: ReadonlyMap<string, NodeSchema>; readonly unmarked: ReadonlyMap<string, Json> } {
+  const rules = new Map<string, ReplacementRule>()
+  const copiedInputs = new Map<string, Map<string, InputSpec>>()
+  const copiedGroups = new Map<string, GroupSpec[]>()
   for (const [source, record] of bySource) {
-    const { migration } = record.rule
-    if (migration === undefined || resolve(source)?.type === source ||
+    const { rule } = record
+    if (resolve(source)?.type === source ||
       (record.interfaces ?? []).some((schema) => schema.type === source)) continue
-    rules.set(source, { ...record.rule, migration })
+    const fields = new Map<string, InputSpec>()
+    const groups = new Map<string, GroupSpec>()
+    const predicateFields = (predicate: ReplacementPredicate | undefined): void => {
+      if (predicate?.kind === 'all' || predicate?.kind === 'any') predicate.of.forEach(predicateFields)
+      else if (predicate?.kind === 'not') predicateFields(predicate.of)
+      else if (predicate?.kind === 'valueEquals' && !fields.has(predicate.input)) {
+        const widgetType = typeof predicate.value === 'boolean' ? 'BOOLEAN'
+          : typeof predicate.value === 'number' ? 'FLOAT'
+          : typeof predicate.value === 'string' ? 'STRING' : undefined
+        if (widgetType !== undefined) fields.set(predicate.input, {
+          kind: 'input', id: predicate.input, optional: true, type: { kind: 'concrete', name: widgetType },
+          widget: { widgetType, options: {} },
+        })
+      }
+    }
+    for (const branch of rule.cases) {
+      const target = resolve(branch.to) ?? (record.schema.type === branch.to ? record.schema : undefined)
+      if (target === undefined) continue
+      const dynamic = Object.fromEntries(Object.entries(branch.slotVariants ?? {}).map(([id, selected]) => [id, { selected }]))
+      const inputs = elabInputsOf(elaborateInterface(target, { values: {}, dynamic }))
+      for (const [id, mapping] of Object.entries(branch.inputs ?? {})) {
+        if (mapping.kind !== 'copy' && mapping.kind !== 'value') continue
+        const spec = inputs.find((input) => input.address.port === id)?.spec
+        if (spec === undefined) continue
+        const transform = mapping.kind === 'value' ? mapping.transform : undefined
+        if (transform?.kind === 'enumRename') fields.set(mapping.input, {
+          kind: 'input', id: mapping.input, optional: true, type: { kind: 'concrete', name: 'COMBO' },
+          widget: { widgetType: 'COMBO', options: { options: Object.keys(transform.map) } },
+        })
+        else if (transform?.kind === 'scale') fields.set(mapping.input, {
+          kind: 'input', id: mapping.input, optional: true, type: { kind: 'concrete', name: 'FLOAT' },
+          widget: { widgetType: 'FLOAT', options: {} },
+        })
+        else fields.set(mapping.input, { ...spec, id: mapping.input })
+      }
+      predicateFields(branch.when)
+      for (const [id, mapping] of Object.entries(branch.inputFamilies ?? {})) {
+        const group = scopeRowsOf(target.body).find((row): row is GroupSpec => row.kind === 'group' && row.id === id)
+        if (mapping.kind === 'members' && group !== undefined) {
+          const rows = group.value === undefined ? scopeRowsOf(group.member ?? []) : [group.value]
+          for (const member of mapping.members) for (const [field, source] of Object.entries(member.inputs)) {
+            if (source.kind !== 'copy') continue
+            const spec = rows.find((row): row is InputSpec => row.kind === 'input' && row.id === field)
+            if (spec !== undefined) fields.set(source.input, { ...spec, id: source.input })
+          }
+          continue
+        }
+        if (mapping.kind !== 'copy' || mapping.sourceFamily === id || mapping.sourceTemplate?.inputs.length !== 1) continue
+        if (group?.value?.kind !== 'input' || group.keys.kind !== 'numbered') continue
+        const name = mapping.sourceTemplate.inputs[0]!
+        groups.set(mapping.sourceFamily, { ...group, id: mapping.sourceFamily,
+          value: { ...group.value, id: name }, keys: { ...group.keys, prefix: name } })
+      }
+    }
+    if (rule.migration === undefined && groups.size === 0) continue
+    rules.set(source, rule)
+    copiedInputs.set(source, fields)
+    copiedGroups.set(source, [...groups.values()])
   }
   const interfaces = new Map<string, NodeSchema>()
-  const unmarked = new Set<string>()
+  const unmarked = new Map<string, Json>()
   if (rules.size === 0) return { interfaces, unmarked }
   const object = (value: unknown): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value)
   const definitions = object(workflow['definitions']) && Array.isArray(workflow['definitions']['subgraphs'])
@@ -884,13 +953,19 @@ function historicalSourcesOf(
       for (const input of Array.isArray(node['inputs']) ? node['inputs'].filter(object) : []) {
         const widget = input['widget']
         const name = object(widget) && typeof widget['name'] === 'string' ? widget['name'] : undefined
-        if (name === undefined || !rule.migration.historicalInputs.includes(name) || typeof input['type'] !== 'string') continue
+        if (name === undefined || !rule.migration?.historicalInputs.includes(name) || typeof input['type'] !== 'string') continue
         marks++
         marked.set(name, input['type'])
       }
-      const stored = node['widgets_values']
+      const stored = node['widgets_values_named'] ?? node['widgets_values']
       const holdsValues = Array.isArray(stored) ? stored.length > 0 : object(stored) && Object.keys(stored).length > 0
-      if (holdsValues && marks === 0) unmarked.add(`${graphId}:n${String(node['id'])}`)
+      // An unknown historical input may be a widget, shifting every later
+      // position. Named values do not have that ambiguity.
+      const unknownPositions = Array.isArray(stored) && rule.migration?.historicalInputs.some((id) =>
+        !copiedInputs.get(rule.from)?.has(id) && !marked.has(id)) === true
+      if (holdsValues && (unknownPositions ||
+        marks === 0 && ![...(copiedInputs.get(rule.from)?.values() ?? [])].some((input) => input.widget !== undefined)))
+        unmarked.set(`${graphId}:n${String(node['id'])}`, stored!)
     }
   }
   for (const [source, rule] of rules) {
@@ -899,12 +974,15 @@ function historicalSourcesOf(
     interfaces.set(source, {
       type: source, displayName: source, category: 'imported', source: 'v3', isOutputNode: false,
       body: [
-        ...rule.migration.historicalInputs.map((id): InputSpec => {
+        ...[...new Set([...(rule.migration?.historicalInputs ?? []), ...(copiedInputs.get(source)?.keys() ?? [])])].map((id): InputSpec => {
+          const copied = copiedInputs.get(source)?.get(id)
+          if (copied !== undefined) return copied
           const widgetType = marked.get(id)
           return widgetType === undefined
             ? { kind: 'input', id, type: { kind: 'variable', templateId: id }, optional: true }
             : { kind: 'input', id, type: { kind: 'concrete', name: widgetType }, optional: true, widget: { widgetType, options: {} } }
         }),
+        ...(copiedGroups.get(source) ?? []),
         ...outputs.map((id) => ({ kind: 'output' as const, id, type: { kind: 'variable' as const, templateId: id } })),
       ],
     })

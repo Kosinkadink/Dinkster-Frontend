@@ -25,6 +25,8 @@ import { parseDinksterNodes, parseDinksterSchema, type DinksterNodesPayload, typ
 import { historicalSchemas as schemas } from './fixtures/historical-schemas.js'
 import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 import { solveGraphTypes } from '../src/schema/solve.js'
+import { createReplacementRegistry } from '../src/replace/registry.js'
+import { scanReplacements } from '../src/replace/scan.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, rel), 'utf8'))
@@ -276,6 +278,72 @@ it.each([false, true])('fully translates primary and helper chains inside a subg
   expect(checkDocument(document)).toEqual([])
 })
 
+it('imports historical widget mappings and renamed families without a retained source schema', () => {
+  const target = parseDinksterSchema('native.batch', { schemaVersion: 2, body: [
+    { kind: 'choice', id: 'edit', required: true, options: [{ key: 'repeat', rows: [
+      { kind: 'input', id: 'times', type: { kind: 'concrete', types: ['INT'] }, default: 2, widget: { type: 'NUMBER', min: 1 } },
+    ] }] },
+    { kind: 'input', id: 'flip', type: { kind: 'concrete', types: ['COMBO'] }, default: 'none',
+      widget: { type: 'COMBO', options: ['none', 'horizontal'] } },
+    { kind: 'input', id: 'percent', type: { kind: 'concrete', types: ['FLOAT'] }, default: 100,
+      widget: { type: 'NUMBER', min: 1 } },
+    { kind: 'group', id: 'items', minMembers: 1, maxMembers: 50,
+      keys: { numbered: { prefix: 'item', start: 0, pad: 0 } }, optionalAfterMinimum: true,
+      value: { kind: 'input', id: 'item', type: { kind: 'concrete', types: ['IMAGE'] } } },
+  ] }).schema!
+  const source = parseDinksterSchema('Source', { body: [
+    { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+  ] }).schema!
+  const translation: ComfyTranslation = { schema: target, rule: {
+    from: 'LegacyBatch', migration: { historicalInputs: ['flip_method', 'amount', 'fraction'] }, cases: [{
+      to: target.type, slotVariants: { edit: 'repeat' },
+      inputs: {
+        'edit.times': { kind: 'copy', input: 'amount' },
+        flip: { kind: 'value', input: 'flip_method', transform: { kind: 'enumRename', map: { 'old-horizontal': 'horizontal' } } },
+        percent: { kind: 'value', input: 'fraction', transform: { kind: 'scale', factor: 100 } },
+      },
+      inputFamilies: { items: { kind: 'copy', sourceFamily: 'images', memberIds: 'targetPositions',
+        sourceTemplate: { inputs: ['image'] }, inputs: { item: { kind: 'copy', input: 'image' } } } },
+    }],
+  } }
+  for (const widgets_values of [['old-horizontal', 7, 0.125], { flip_method: 'old-horizontal', amount: 7, fraction: 0.125 }]) {
+    const imported = importLitegraph({ nodes: [
+      { id: 1, type: 'Source', outputs: [{ name: 'image' }] },
+      { id: 2, type: 'Source', outputs: [{ name: 'image' }] },
+      { id: 3, type: 'LegacyBatch', widgets_values, inputs: [
+        { name: 'images.image9', link: 1 }, { name: 'images.image2', link: 2 },
+      ] },
+    ], links: [[1, 1, 0, 3, 0, 'IMAGE'], [2, 2, 0, 3, 1, 'IMAGE']] },
+    (type) => [source, target].find((schema) => schema.type === type), undefined, [translation])
+    expect(imported.diagnostics).toEqual([])
+    const graph = imported.document!.graphs.g0!
+    expect(graph.nodes.n3).toMatchObject({ type: target.type, values: { 'edit.times': 7, flip: 'horizontal', percent: 12.5 },
+      dynamic: { edit: { selected: 'repeat' }, items: { members: ['item0', 'item1'] } } })
+    expect(Object.values(graph.links).map((link) => [link.from, link.to])).toEqual([
+      [{ node: 'n1', port: 'image' }, { node: 'n3', port: 'items.item0' }],
+      [{ node: 'n2', port: 'image' }, { node: 'n3', port: 'items.item1' }],
+    ])
+  }
+  const partialTarget = { ...target, body: target.body.filter((row) => row.kind !== 'group') }
+  const partial: ComfyTranslation = { ...translation, schema: partialTarget, rule: { ...translation.rule,
+    migration: { historicalInputs: ['unmapped_widget', 'amount'] },
+    cases: [{ to: target.type, slotVariants: { edit: 'repeat' }, inputs: { 'edit.times': { kind: 'copy', input: 'amount' } } }],
+  } }
+  const positional = importLitegraph({ nodes: [{ id: 1, type: 'LegacyBatch', widgets_values: [91, 7] }], links: [] },
+    (type) => type === partialTarget.type ? partialTarget : undefined, undefined, [partial])
+  expect(positional.document!.graphs.g0!.nodes.n1!.type).toBe('LegacyBatch')
+  expect(positional.document!.graphs.g0!.nodes.n1!.values).toEqual({})
+  expect(positional.document!.graphs.g0!.nodes.n1!.ext?.['importer.rawWidgetValues']).toEqual([91, 7])
+  expect(positional.diagnostics).toContainEqual(expect.objectContaining({ code: 'import.translation.unmarkedWidgets' }))
+  const replacements = createReplacementRegistry()
+  replacements.register('schema', partial.rule)
+  expect(scanReplacements(positional.document!, replacements,
+    (type) => type === partialTarget.type ? partialTarget : undefined)).toEqual([])
+  const keyed = importLitegraph({ nodes: [{ id: 1, type: 'LegacyBatch', widgets_values: { unmapped_widget: 91, amount: 7 } }], links: [] },
+    (type) => type === partialTarget.type ? partialTarget : undefined, undefined, [partial])
+  expect(keyed.document!.graphs.g0!.nodes.n1).toMatchObject({ type: target.type, values: { 'edit.times': 7 } })
+})
+
 describe('a rule that names the inputs of a node nothing describes', () => {
   const int = { kind: 'concrete', name: 'INT' } as const
   const value = { kind: 'variable', templateId: 'value' } as const
@@ -356,11 +424,18 @@ describe('a rule that names the inputs of a node nothing describes', () => {
     expect(Object.keys(document!.graphs.g0!.links)).toHaveLength(4)
   })
 
-  it('keeps a node whose saved inputs do not say which holds its stored value', () => {
+  it('uses a typed predicate for unmarked widgets but keeps an untyped source for review', () => {
     const { document, diagnostics } = imported(undefined, [true])
-    expect(document!.graphs.g0!.nodes['n4']!.type).toBe('ComfySwitchNode')
-    expect(diagnostics).toContainEqual(expect.objectContaining({
-      code: 'import.translation.unmarkedWidgets', message: expect.stringContaining('n4'),
+    expect(errorsOf(diagnostics)).toEqual([])
+    expect(document!.graphs.g0!.nodes['n4']).toMatchObject({ type: 'test.switch', values: { pick: 'b2' } })
+    const untyped = importLitegraph(workflow([lgNode(1, 'ComfySwitchNode', { widgets_values: [true] })]),
+      (type) => installed.get(type), undefined, [{ ...translation, rule: { ...translation.rule,
+        cases: translation.rule.cases.map((branch) => branch.when?.kind === 'valueEquals'
+          ? { ...branch, when: { kind: 'valuePresent', input: 'switch' } } : branch),
+      } }])
+    expect(untyped.document!.graphs.g0!.nodes.n1!.type).toBe('ComfySwitchNode')
+    expect(untyped.diagnostics).toContainEqual(expect.objectContaining({
+      code: 'import.translation.unmarkedWidgets', message: expect.stringContaining('n1'),
     }))
   })
 })
