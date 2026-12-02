@@ -124,7 +124,7 @@ export function ProblemLines(props: {
           let actions: HTMLDivElement | undefined
           const placeAction = () => {
             if (!element.isConnected) return
-            if (!actions || line().actions.length !== 1) {
+            if (!actions || line().actions.some((action) => action.id === 'show-log')) {
               delete element.dataset.actionsBelow
               delete element.dataset.actionWraps
               return
@@ -163,7 +163,6 @@ export function ProblemLines(props: {
             data-kind={line().kind}
             aria-description={line().accessibleDescription}
             data-run={line().actions.some((action) => action.id === 'show-log') ? 'true' : undefined}
-            data-stacked-actions={line().actions.length > 1 ? 'true' : undefined}
             data-row={line().row}
             data-highlighted={props.highlighted === key ? 'true' : undefined}
             onPointerEnter={() => props.onPointLine?.(line())}

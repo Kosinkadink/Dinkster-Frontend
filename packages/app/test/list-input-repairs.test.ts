@@ -28,10 +28,11 @@ const schemas = [
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('list input repair actions', () => {
-  it.each(['repeat-items', 'use-one-item', 'put-in-list'] as const)('%s repairs only the refused delivery and undoes in one step', async (action: ListInputRepair) => {
+  it.each((['repeat-items', 'use-one-item', 'put-in-list'] as const).flatMap((action) =>
+    ['link', 'net'].map((delivery) => ({ action, delivery }))))('$action repairs only the refused $delivery delivery and undoes in one step', async ({ action, delivery }: { action: ListInputRepair; delivery: string }) => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
     const scalar = action === 'put-in-list'
-    const initial = loadDocument({
+    let initial = loadDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: `repair-${action}`, root: 'root',
       graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 9, reroutes: {}, nets: {},
         nodes: { source: { id: 'source', type: scalar ? 'Single' : 'Source', values: { value: 17 } },
@@ -44,6 +45,13 @@ describe('list input repair actions', () => {
       view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 0 } },
         target: { position: { x: 500, y: 80 } }, other: { position: { x: 500, y: 500 } } } } } },
     }).document!
+    if (delivery === 'net') {
+      const graph = initial.graphs.root!
+      const { bad, good } = graph.links
+      initial = loadDocument({ ...initial, graphs: { root: { ...graph, links: {}, nets: {
+        shared: { id: 'shared', name: 'Shared values', source: bad!.from, sinks: [bad!.to, good!.to] },
+      } } } }).document!
+    }
     const app = createWorkflowApp(schemas)
     await app.openDocument(initial, 'Repair list input')
     const tab = app.activeTab()!
@@ -62,6 +70,7 @@ describe('list input repair actions', () => {
       connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
     expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
     expect(tab.store.doc.graphs.root!.links.good).toEqual(before.graphs.root!.links.good)
+    if (delivery === 'net') expect(tab.store.doc.graphs.root!.nets.shared?.sinks).toContainEqual({ node: 'other', port: 'value' })
     if (action === 'use-one-item') expect(Object.values(tab.store.doc.graphs.root!.nodes).find((node) =>
       node.type === 'dinkster.utilities.get_item_from_list')?.values.index).toBe(0)
     if (action === 'repeat-items') expect(Object.values(tab.store.doc.graphs.root!.nodes).find((node) => node.region)?.region)
