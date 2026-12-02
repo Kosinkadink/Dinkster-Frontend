@@ -30,6 +30,69 @@ const schemas = [
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('list input repair actions', () => {
+  it('repairs definition-owned wires only in the selected shared-body occurrence', async () => {
+    vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
+    for (const action of ['repeat-items', 'use-one-item', 'put-in-list'] as const) for (const net of [false, true]) for (const ancestor of [false, true]) {
+      const scalar = action === 'put-in-list'
+      const empty = { links: {}, nets: {}, reroutes: {}, nextOrdinal: 7 }
+      const wire = { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'target', port: 'value' } }
+      let initial = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'shared-definition-repair', root: 'outer', graphs: {
+        outer: { ...empty, id: 'outer', name: 'Outer', nodes: {
+          left: { id: 'left', type: '#body', values: {} }, right: { id: 'right', type: '#body', values: {} },
+        } },
+        body: { ...empty, id: 'body', name: 'Body', boundary: { body: [] }, nodes: {
+          source: { id: 'source', type: scalar ? 'Single' : 'Source', values: { value: 17 } },
+          target: { id: 'target', type: scalar ? 'List' : 'Single', values: {} },
+        }, links: net ? {} : { wire }, nets: net ? { wire: { id: 'wire', name: 'Values', source: wire.from, sinks: [wire.to] } } : {} },
+      }, view: { graphs: {} } }).document!
+      if (ancestor) initial = loadDocument({ ...initial, graphs: { ...initial.graphs,
+        outer: { ...initial.graphs.outer!, nodes: {
+          left: { id: 'left', type: '#middle', values: {} }, right: { id: 'right', type: '#middle', values: {} },
+        } },
+        middle: { ...empty, id: 'middle', name: 'Middle', boundary: { body: [] },
+          nodes: { inner: { id: 'inner', type: '#body', values: {} } } },
+      } }).document!
+      const app = createWorkflowApp(schemas)
+      await app.openDocument(initial, 'Shared body')
+      const tab = app.activeTab()!
+      const resolve = app.registryForTab(tab)!.resolve
+      const path = ancestor ? ['left', 'inner'] : ['left']
+      const refusal = (node: string) => {
+        const hops = ancestor ? [node, 'inner'] : [node]
+        const graph = hops.reduce((graph, hop) => tab.store.doc.graphs[graph.nodes[hop]!.type.slice(1)]!, tab.store.doc.graphs.outer!)
+        return solveOccurrenceTypes(tab.store.doc, resolve, graph.id, hops as never)!.diagnostics
+          .find((entry) => entry.code === (scalar ? 'solve.scalarIntoList' : 'solve.listIntoScalar'))
+      }
+      const diagnostic = { ...refusal('left')!, anchor: { ...refusal('left')!.anchor,
+        occurrence: { instancePath: path, node: 'target' } } } as Diagnostic
+      expect(refusal('right')).toBeDefined()
+      tab.instancePath.set(path)
+      tab.graphStack.set(ancestor ? ['outer', 'middle', 'body'] : ['outer', 'body'])
+      const before = tab.store.doc
+      app.repairListInput(tab, diagnostic, action)
+      await Promise.resolve()
+      expect(refusal('left')).toBeUndefined()
+      expect(refusal('right')).toBeDefined()
+      expect(tab.store.doc.graphs.body).toEqual(before.graphs.body)
+      expect(tab.store.doc.graphs.middle).toEqual(before.graphs.middle)
+      expect(tab.store.doc.graphs.outer!.nodes.right).toEqual(before.graphs.outer!.nodes.right)
+      const stack = ['outer']
+      for (const hop of path) stack.push(tab.store.doc.graphs[stack.at(-1)!]!.nodes[hop]!.type.slice(1))
+      expect(tab.graphStack.get()).toEqual(stack)
+      const repairedGraph = tab.store.doc.graphs[stack.at(-1)!]!
+      const target = Object.values(repairedGraph.nodes).find((node) => node.region)?.id ?? 'target'
+      const compiled = compile({ document: tab.store.doc, revision: 1, resolve: documentResolver(tab.store.doc, resolve),
+        scope: { kind: 'partial', targets: [{ instancePath: path, node: target }] } as never,
+        connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+      expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
+      tab.store.undo()
+      expect(tab.store.doc.graphs).toEqual(before.graphs)
+      expect(tab.store.doc.view).toEqual(before.view)
+      expect(tab.store.doc.occurrenceTopologies).toEqual(before.occurrenceTopologies)
+      expect(refusal('left')).toBeDefined()
+    }
+  })
+
   it.each([1, 2])('repeats an outer shared subgraph with hidden terminal results at depth %s and undoes once', async (depth) => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
     const graph = { links: {}, nets: {}, reroutes: {}, nextOrdinal: 4 }
