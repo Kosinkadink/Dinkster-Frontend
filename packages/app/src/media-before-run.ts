@@ -12,8 +12,20 @@ export type MediaEdit =
   | { readonly kind: 'trim'; readonly unit: 'time' | 'frames'; readonly start: number; readonly length: number }
   /** Crop's own fields; the box is worked out against the size when the picture is drawn. */
   | { readonly kind: 'crop'; readonly setBy: 'rectangle' | 'edges'; readonly unit: 'pixels' | 'percent'; readonly numbers: readonly [number, number, number, number]; readonly multipleOf: number }
-  /** A frame window: `count` 0 keeps the rest, `every` keeps every nth frame. */
-  | { readonly kind: 'frames'; readonly start: number; readonly count: number; readonly every: number }
+  /**
+   * A frame window: frames resampled to `fps` (0 keeps the source rate), then
+   * `count` frames from `start` (0 keeps the rest), then `pick`; `width` and
+   * `height` (0 keeps the size) resize the result.
+   */
+  | { readonly kind: 'frames'; readonly start: number; readonly count: number; readonly pick: FramePick; readonly fps: number; readonly width: number; readonly height: number }
+
+/** Which frames of a window are kept. */
+export type FramePick =
+  | { readonly kind: 'every-nth'; readonly nth: number }
+  /** Both ends are kept; one frame keeps the first. */
+  | { readonly kind: 'evenly-spaced'; readonly count: number }
+  /** The same seed picks the same frames, kept in their own order. */
+  | { readonly kind: 'random'; readonly count: number; readonly seed: number }
 
 export interface MediaBeforeRun {
   readonly asset: AssetRef
@@ -120,18 +132,16 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
   }
 }
 
-/** What a file looks like after its edits: the part of its frames that is kept. */
+/** What a file looks like after its edits. */
 export interface EditedMedia {
   readonly width: number
   readonly height: number
   /** The kept box in the file's own pixels. */
   readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
-  /** Seconds into the file where the kept part starts. */
-  readonly start: number
-  /** Seconds kept; undefined keeps the rest of the file. */
-  readonly duration: number | undefined
-  /** Every nth frame of the file is kept. */
-  readonly every: number
+  /** The file's frames that are kept, by index from 0; undefined when no edit changes the frames. */
+  readonly frames: readonly number[] | undefined
+  /** The rate the kept frames play at; undefined when not known. */
+  readonly fps: number | undefined
 }
 
 /** Whole pixels round halves up, the same way Crop does in a run. */
@@ -167,35 +177,95 @@ export function cropBox(edit: Extract<MediaEdit, { kind: 'crop' }>, width: numbe
   return { x, y, width: keptWidth, height: keptHeight }
 }
 
+/** The positions a window of `length` frames keeps, in order, as a run picks them. */
+export function pickFrames(length: number, pick: FramePick): number[] {
+  const all = Array.from({ length }, (_, index) => index)
+  if (pick.kind === 'every-nth') return all.filter((index) => index % Math.max(1, Math.floor(pick.nth)) === 0)
+  const count = Math.min(length, Math.max(0, Math.floor(pick.count)))
+  if (pick.kind === 'evenly-spaced') {
+    return count === 1 ? [0] : Array.from({ length: count }, (_, index) => Math.floor(index * (length - 1) / (count - 1)))
+  }
+  // A partial Fisher-Yates shuffle driven by a 32-bit linear congruential generator.
+  let state = Number(BigInt.asUintN(32, BigInt(Math.trunc(pick.seed))))
+  const swaps = new Map<number, number>()
+  const chosen: number[] = []
+  for (let index = 0; index < count; index++) {
+    state = Number((1664525n * BigInt(state) + 1013904223n) % 4294967296n)
+    const other = index + Math.floor(state * (length - index) / 4294967296)
+    chosen.push(swaps.get(other) ?? other)
+    swaps.set(other, swaps.get(index) ?? index)
+  }
+  return chosen.sort((a, b) => a - b)
+}
+
 /**
  * Applies the edits to a file of the given size, length and frame rate, the
  * way a run applies them. A string says which edit keeps nothing.
  */
-export function applyMediaEdits(facts: { readonly width: number; readonly height: number; readonly duration?: number; readonly fps?: number },
+export function applyMediaEdits(facts: { readonly width: number; readonly height: number; readonly duration?: number; readonly fps?: number; readonly frameCount?: number },
   edits: readonly MediaEdit[]): EditedMedia | string {
   let box = { x: 0, y: 0, width: facts.width, height: facts.height }
-  let start = 0
-  let duration: number | undefined
-  let every = 1
-  const fps = facts.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
+  let size = { width: facts.width, height: facts.height }
+  let fps = facts.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
+  const sourceCount = facts.frameCount ?? (fps !== undefined && facts.duration !== undefined ? Math.round(facts.duration * fps) : undefined)
+  let frames: number[] | undefined
+  // A trim after a trim adds its start to the earlier one and replaces its length, as a run does.
+  let trimmed: { readonly before: number[]; start: number; length: number } | undefined
+  const current = (): number[] | string => {
+    if (trimmed !== undefined) {
+      const { before, length } = trimmed
+      const rate = fps!
+      const start = trimmed.start < 0 ? Math.max(0, before.length / rate + trimmed.start) : trimmed.start
+      const end = length > 0 ? start + length : Infinity
+      frames = before.filter((_, index) => index / rate >= start - 1e-9 && index / rate < end - 1e-9)
+      trimmed = undefined
+    }
+    if (frames !== undefined) return frames
+    if (sourceCount === undefined || fps === undefined) return 'the length of the video is not known before a run'
+    return Array.from({ length: sourceCount }, (_, index) => index)
+  }
   for (const edit of edits) {
     if (edit.kind === 'crop') {
-      const kept = cropBox(edit, box.width, box.height)
+      const kept = cropBox(edit, size.width, size.height)
       if (typeof kept === 'string') return kept
-      box = { ...kept, x: box.x + kept.x, y: box.y + kept.y }
+      const scaleX = box.width / size.width
+      const scaleY = box.height / size.height
+      box = { x: box.x + kept.x * scaleX, y: box.y + kept.y * scaleY, width: kept.width * scaleX, height: kept.height * scaleY }
+      size = { width: kept.width, height: kept.height }
+    } else if (edit.kind === 'trim' && edit.unit === 'time') {
+      if (trimmed !== undefined) {
+        trimmed.start += edit.start
+        trimmed.length = edit.length
+      } else {
+        const before = current()
+        if (typeof before === 'string') return before
+        trimmed = { before, start: edit.start, length: edit.length }
+      }
     } else if (edit.kind === 'trim') {
-      if (edit.unit === 'frames' && fps === undefined) return 'the frame rate is not known before a run'
-      const seconds = (value: number) => edit.unit === 'frames' ? value / fps! : value
-      // A trim after a trim adds its start and replaces the length, as a run does.
-      start += seconds(edit.start) * every
-      duration = edit.length > 0 ? seconds(edit.length) * every : undefined
+      const before = current()
+      if (typeof before === 'string') return before
+      frames = before.slice(edit.start, edit.length > 0 ? edit.start + edit.length : undefined)
     } else {
-      if (fps === undefined) return 'the frame rate is not known before a run'
-      start += edit.start * every / fps
-      duration = edit.count > 0 ? edit.count * every * Math.max(1, edit.every) / fps : duration === undefined ? undefined : Math.max(0, duration - edit.start * every / fps)
-      every *= Math.max(1, edit.every)
+      let before = current()
+      if (typeof before === 'string') return before
+      if (edit.fps > 0) {
+        const rate = fps!
+        const sampled = Math.ceil(before.length * edit.fps / rate)
+        before = Array.from({ length: sampled }, (_, index) => before[Math.min(before.length - 1, Math.floor(index * rate / edit.fps))] as number)
+        fps = edit.fps
+      }
+      const window = before.slice(edit.start, edit.count > 0 ? edit.start + edit.count : undefined)
+      const picked = pickFrames(window.length, edit.pick)
+      frames = picked.map((index) => window[index] as number)
+      fps = edit.pick.kind === 'every-nth' ? fps! / Math.max(1, Math.floor(edit.pick.nth)) : window.length > 0 ? fps! * picked.length / window.length : fps
+      size = { width: edit.width > 0 ? edit.width : size.width, height: edit.height > 0 ? edit.height : size.height }
     }
+    if (frames !== undefined && frames.length === 0) return 'the edits keep no frames'
   }
-  if (facts.duration !== undefined && start >= facts.duration) return 'the kept part starts after the end of the video'
-  return { width: box.width, height: box.height, box, start, duration, every }
+  if (trimmed !== undefined) {
+    const kept = current()
+    if (typeof kept === 'string') return kept
+  }
+  if (frames !== undefined && frames.length === 0) return 'the edits keep no frames'
+  return { width: size.width, height: size.height, box, frames, fps }
 }
