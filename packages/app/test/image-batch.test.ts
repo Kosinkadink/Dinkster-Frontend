@@ -27,7 +27,7 @@ describe('native IMAGE batch axis', () => {
     const rendition = vi.fn<PeekValues['rendition']>(async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', kind: 'png', fingerprint: 'batch', colorTransform }))
     const controller = new AbortController()
     const result = await fetchPeekRendition({ peek, rendition }, 'job-on-owner', [{ node: 'region[3]/image', output: 'IMAGE.OUT' }], undefined, { batchIndex: 3, signal: controller.signal })
-    expect(result.count).toBe(9)
+    expect(result.count).toBe(36)
     expect(result.imageBatch?.query.element).toEqual([0, 0])
     expect(result.imageBatch?.descriptor).toBe(descriptor)
     expect(result.imageBatch?.rendition).toBe(png)

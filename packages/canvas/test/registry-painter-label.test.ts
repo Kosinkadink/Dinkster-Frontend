@@ -1,10 +1,4 @@
-/**
- * Deficit-proportional label/value split in the registry painter
- * (text-fit.ts): when both natural widths fit, the label takes exactly what
- * it needs and the value gets the rest - no truncation. When they do not,
- * each side gives up space in proportion to its natural width (label biased
- * to give up more), clamped to readability floors so neither zone vanishes.
- */
+/** Name/value fitting in the registry painter. */
 import { registerCatalog, setLocale, type WidgetKind, type WidgetRegistry, type WidgetView } from '@dinkster/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createRegistryPainter, subgraphMarkRect } from '../src/registry-painter.js'
@@ -98,7 +92,7 @@ const stubView: WidgetView = {
   kind: 'INT',
   isCompatible: () => true,
   measure: () => ({ rows: 1 }),
-  drawCompact: (scene, value) => { scene.text(0, 0, String(value), { align: 'right' }) },
+  drawCompact: (scene, value) => { scene.text(1, 0, String(value), { align: 'right' }) },
 }
 const registry: WidgetRegistry = {
   registerKind: () => () => {},
@@ -632,10 +626,11 @@ describe('registry painter label/value split', () => {
       row: { ...rowWith(null), label: 'reference image', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: {}, default: null } },
       value: { name }, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
     })
-    const drawn = painted.texts.at(-1)!
+    const call = painted.textCalls.find((call) => call.align === 'right')!
+    const drawn = call.text
     if (name === 'cat.png') {
       expect(drawn).toBe(name)
-      expect(painted.texts[0]).toMatch(/^ref.*\.\.\.$/)
+      expect(painted.textCalls.find((call) => call.align === 'left')!.text).toMatch(/^ref.*\.\.\.$/)
     } else {
       expect(drawn).not.toBe(name)
       expect(drawn).toContain('...')
@@ -646,7 +641,6 @@ describe('registry painter label/value split', () => {
       expect(name.endsWith(ending!)).toBe(true)
       expect(Math.abs(beginning!.length - (ending!.length - 4))).toBeLessThanOrEqual(1)
       expect(drawn).not.toMatch(/[\uD800-\uDFFF]/u)
-      const call = painted.textCalls.at(-1)!
       const clip = painted.clips.at(-1)!
       expect(call.x - drawn.length * 7).toBeGreaterThanOrEqual(clip.x)
     }
@@ -778,12 +772,10 @@ describe('registry painter label/value split', () => {
     expect(painted.texts).toContain('On')
   })
 
-  it('a value too long to fit beside the label floor falls back to proportional sharing', () => {
+  it('keeps three name letters before giving the remaining room to a long value', () => {
     const texts = paint(1.2345678901234568e+23, 220)
     const label = texts.find((t) => t.startsWith(LABEL.slice(0, 3)))
-    expect(label).toBeDefined()
-    expect(label!.replace(/\.\.\.$/, '').length).toBeGreaterThan(6)
-    // ... and the value zone keeps enough room to show real digits too.
+    expect(label).toBe('con...')
     const value = texts.find((t) => t.startsWith('1.23'))
     expect(value).toBeDefined()
     expect(value!.endsWith('...')).toBe(true)

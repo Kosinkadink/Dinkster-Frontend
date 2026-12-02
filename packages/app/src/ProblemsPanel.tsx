@@ -11,7 +11,7 @@ import { problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './proble
 import { problemBoxViewLines } from './NodeProblemBox.js'
 import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPreparationProgress } from '@dinkster/client'
 import { currentGraphId, diagnosticFocusTarget, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
-import { groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
+import { compilerProblemMessage, groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { ProductButton } from './ProductControls.js'
@@ -264,6 +264,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         }
       }
       const lines = problemBoxLines(group.lines, rows, () => '', (line) => {
+        const compilerMessage = compilerProblemMessage(line.diagnostic, doc, registry)
+        if (compilerMessage !== undefined) return compilerMessage
         const prefix = group.nodeId === undefined || line.row === undefined ? undefined : `${group.nodeId}.${line.row}: `
         return prefix !== undefined && line.diagnostic.message.startsWith(prefix)
           ? line.diagnostic.message.slice(prefix.length) : line.diagnostic.message

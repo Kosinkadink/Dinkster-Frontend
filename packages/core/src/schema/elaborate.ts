@@ -72,7 +72,7 @@ import type {
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
+import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
 import { recordTypeLabel } from './type-presentation.js'
@@ -707,14 +707,15 @@ export const valueKeyOf = (i: ElaboratedInput): string => i.address.port
  * A run refuses this input when it has no usable value and no wire
  * (`compile.input.missing`): it is required, reaches the run, and has no
  * value to be sent in its place, such as an asset field or a choice whose
- * options all come from the server. A cleared asset stores null, not a file.
+ * options all come from the server. Cleared assets store null or an empty file list.
  */
 export function missingInputValue(i: ElaboratedInput, value: unknown): boolean {
   const spec = i.spec
   if (i.apiName === undefined || spec.optional) return false
   if (i.origin.kind === 'member' && i.origin.ghost === true) return false
   if (spec.hidden === true && i.hiddenByScope !== true) return false
-  if (value !== undefined) return value === null && isAssetWidgetInput(spec) && spec.widget?.selection !== true
+  if (value !== undefined) return isAssetWidgetInput(spec) && spec.widget?.selection !== true &&
+    (value === null || (assetMultiSelect(spec.type) && Array.isArray(value) && value.length === 0))
   if (spec.automatic !== undefined || spec.widget?.automatic === true) return false
   return spec.widget === undefined || sentWhenUnset(sentSpecOf(spec, i.hiddenByScope)) === undefined
 }
@@ -2120,7 +2121,10 @@ function elaboratePass(
       const { code, message, inactive } = row.unavailable
       if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
       problems.add(path)
-      diagnostics.push(diag(inactive ? 'info' : 'warning', 'schema', code, message, { refs: [{ portId: path }] }))
+      diagnostics.push(diag(inactive ? 'info' : 'warning', 'schema', code, message, {
+        refs: [{ portId: path, direction: row.kind }],
+        ...(row.unavailable.source === undefined ? {} : { data: { boundarySource: row.unavailable.source } }),
+      }))
       if (row.kind === 'input') {
         // Inert rendering must not edit or evaluate the retained declaration.
         emitInput({ kind: 'input', id: row.id, type: row.type, optional: true, sent: false,
