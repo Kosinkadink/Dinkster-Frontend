@@ -990,12 +990,12 @@ function compileImpl(
       // A failed node rule keeps its data and names its node (and its one
       // field), so the editor's copy and this one read as one cause.
       const rule = d.code === 'node.rule.failed'
-      const boundary = d.code.startsWith('boundary.')
+      const keepsMessage = d.code.startsWith('boundary.') || d.code === 'record-field-removed'
       const diagnostic = diag(d.severity, 'compile', d.code, `[${where}] ${d.message}`, {
         ...(d.anchor !== undefined ? { anchor: d.anchor } : {}),
         ...(rule ? { refs: ruleProblemRefs(d, owner.graphId, owner.nodeId), data: { ...d.data, nodeMessage: d.message } }
           : { refs: (d.refs ?? [{}]).map((ref) => ({ ...ref, graphId: owner.graphId, nodeId: owner.nodeId })),
-            ...(boundary ? { data: { ...d.data, compilerMessage: d.message } } : d.data === undefined ? {} : { data: d.data }) }),
+            ...(keepsMessage ? { data: { ...d.data, compilerMessage: d.message } } : d.data === undefined ? {} : { data: d.data }) }),
       })
       diags.push(diagnostic)
       elaborationDiagnosticOwners.set(diagnostic, owner)
@@ -1107,7 +1107,7 @@ function compileImpl(
         const elab = ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)
         const input = elab.inputsByAddr.get(portAddressKey(ref.port))
         if (!input || input.apiName === undefined) {
-          sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no wireable input '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
+          sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no wireable input '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { input: ref.port } }))
           return undefined
         }
         if (routeIsSuppressed(path, delivery, boundaryRoute)) return []
@@ -1257,7 +1257,7 @@ function compileImpl(
         const addr = portAddressKey(ref.port)
         const outputIndex = elab.outputIndexByAddr.get(addr)
         if (outputIndex === undefined) {
-          sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no wireable output '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
+          sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no wireable output '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { output: ref.port } }))
           return undefined
         }
         return { runtimeId: regionRuntimeId, outputIndex }
@@ -2369,7 +2369,7 @@ function compileImpl(
           const into = isPortEndpoint(link.to) ? ` into '${link.to.node}.${link.to.port}'` : ''
           diags.push(diag('warning', 'compile', 'compile.link.dropped',
             `The wire from '${link.from.node}.${link.from.tap}'${into} gives nothing: that field is no longer part of its node. Until a run can send nothing, the input is left out: a field sends its own value, and a required input without one refuses the run.`,
-            { anchor: anchorOf(path, link.from.node) }))
+            { anchor: anchorOf(path, link.from.node), data: { reason: 'fieldGone' } }))
         } else if (!tapped && !givesNothing) {
           diags.push(diag('error', 'compile', 'compile.tap.missingInput', `${link.from.node}.${link.from.tap}: tapped input is missing in graph ${defId}`))
           continue
@@ -2409,7 +2409,7 @@ function compileImpl(
     const givesNothingFromMuted = (dst: ResolvedNodeInput, reason: string, what: string, defId: string): void => {
       const receiver = emitAbsentInputs ? flat.get(dst.runtimeId) : undefined
       if (receiver === undefined) {
-        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${what} in graph '${defId}': connected node is muted`))
+        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${what} in graph '${defId}': connected node is muted`, { data: { reason: 'muted' } }))
         return
       }
       receiver.inputs[dst.inputId] = absentInputWire(reason)
@@ -2448,7 +2448,7 @@ function compileImpl(
       // consumers along the route from its output.
       if (dsts === 'bypassed') continue
       if (structuralSrc === 'muted' || dsts === 'muted') {
-        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is muted`))
+        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is muted`, { data: { reason: 'muted' } }))
         continue
       }
       // An unresolved producer is fatal only if one of these consumers
@@ -2523,12 +2523,12 @@ function compileImpl(
         }
         diags.push(...routeDiagnostics)
         if (src && !flat.has(src.runtimeId)) {
-          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`))
+          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`, { data: { reason: 'unavailable' } }))
           continue
         }
         const consumer = flat.get(dst.runtimeId)
         if (!consumer) {
-          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`))
+          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`, { data: { reason: 'unavailable' } }))
           continue
         }
         if (baked?.passedAutomatic !== undefined) {

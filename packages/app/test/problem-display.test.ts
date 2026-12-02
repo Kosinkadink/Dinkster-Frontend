@@ -172,6 +172,22 @@ describe('problemDisplay', () => {
     expect(unique[0]!.message).toContain("no port 'removed_output' on 'StoredWork'")
   })
 
+  it('says that no type is chosen when Run finds a required type choice empty', () => {
+    const schemas: NodeSchema[] = [{ type: 'dev.features.slot', displayName: 'Feature: Dynamic Slot', category: 'test', source: 'v3', isOutputNode: true, body: [{
+      kind: 'typeChoice', id: 'source', required: true, rows: [], variants: [
+        { key: 'text', type: { kind: 'concrete', name: 'STRING' }, rows: [] },
+        { key: 'integer', type: { kind: 'concrete', name: 'INT' }, rows: [] },
+      ],
+    }] }]
+    const resolve = (key: string) => schemas.find((entry) => entry.type === key)
+    const doc: WorkflowDocument = { ...document(), graphs: { g0: { id: asGraphDefId('g0'), name: 'Root', nextOrdinal: 2, nets: {}, reroutes: {}, links: {},
+      nodes: { slot: { id: asNodeId('slot'), type: 'dev.features.slot', values: {}, dynamic: { source: {} } } } } } }
+    const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+    if (result.ok) throw new Error('An empty required type choice must refuse Run')
+    const missing = result.diagnostics.find((entry) => entry.code === 'prompt.missing_dynamic_choice')!
+    expect(problemDisplay(missing, doc, { resolve })).toBe('No type is chosen.')
+  })
+
   it('explains retained wires, unused saved fields and values that cannot be passed on without exposing stored node names', () => {
     const type = { kind: 'concrete', name: 'STRING' } as const
     for (const scenario of ['input', 'output', 'output-many', 'output-net', 'field', 'bypass', 'known-empty', 'known-secret-empty', 'known-secret-saved', 'tap-empty', 'tap-secret'] as const) {
