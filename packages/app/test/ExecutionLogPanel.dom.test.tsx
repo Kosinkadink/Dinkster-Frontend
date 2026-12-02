@@ -221,7 +221,7 @@ describe('ExecutionLogPanel', () => {
     for (const kind of ['project-environment', 'internal']) {
       const store = new ExecutionStore()
       for (const event of normalizer.normalize({ type: 'job_state', jobId: 'run-1',
-        state: 'failed', error: { kind, message: 'Project "Portrait" runs on another installation. Open Projects, then open "Portrait" to run it there.' },
+        state: 'failed', error: { kind, message: 'Project "Portrait" runs on another installation. Open it from Projects to run it there.' },
       })) store.apply(event)
       setActive(store.get({ connection: asConnectionId('c0'), prompt: asPromptId('run-1') }))
       await flush()

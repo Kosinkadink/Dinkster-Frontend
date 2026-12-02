@@ -7,9 +7,10 @@
  */
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line'
+import FolderOpen from 'lucide-solid/icons/folder-open'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
-import { ProductLogRow, ProductProgress } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductLogRow, ProductProgress } from '@dinkster/ui'
 import { LogCopyButton, LogTimestamp } from './ActivityLog.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
@@ -361,9 +362,9 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                   <Show when={row().progress} fallback={<>
                     <span classList={{ 'execution-log-console': row().rewriteId !== undefined }}>{row().message}</span>
                     <Show when={row().runtime?.exceptionType === 'project-environment' && props.onShowProjects}>
-                      {' '}<ProductButton variant="ghost" size="compact" onClick={() => props.onShowProjects?.()}>
+                      {' '}<SharedProductButton intent="neutral" fill="solid" icon={FolderOpen} onClick={() => props.onShowProjects?.()}>
                         {message('shell.panel.projects.title')}
-                      </ProductButton>
+                      </SharedProductButton>
                     </Show>
                   </>}>{(progress) => {
                     const count = (lowercase = false) => progress().total !== undefined && progress().total! > 0
