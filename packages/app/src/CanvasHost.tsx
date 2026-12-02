@@ -1584,7 +1584,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const showGestureRefusal = (diagnostics: readonly Diagnostic[], input?: WireDropPin): void => {
     const diagnostic = diagnostics[0]
     if (diagnostic === undefined) return
-    if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' && input === undefined) {
+    if (diagnostic.code !== 'Frozen' && diagnostic.code !== 'subgraph.extract.mixedSurfaces' &&
+      diagnostic.code !== 'replacement.unstable' && input === undefined) {
       props.app.showTransientStatus((diagnostic?.code.startsWith('solve.') || diagnostic?.code === 'subgraph.flatten.repeatUnsupported') && diagnostic.message
         ? diagnostic.message : message(diagnostic?.code === 'dynamic.notReorderable'
           ? 'canvas.members.cannotReorder' : 'canvas.editRefused'), { tone: 'info' }, 'canvas-gesture-refusal')
@@ -5436,7 +5437,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const invocation = replacementSelectionInvocation(graph, nodeIds, schema, nodeId,
         { x: owner.anchor.worldX, y: owner.anchor.worldY }, plan)
       if (invocation === undefined) {
-        showGestureRefusal([diag('warning', 'validation', 'replacement.unstable', message('canvas.editRefused'))])
+        showGestureRefusal([diag('warning', 'validation', 'replacement.unstable', message('canvas.replacementUnstable'))])
         return
       }
       const target = captureLifecycleTarget(tab, graphId)

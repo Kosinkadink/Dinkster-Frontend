@@ -153,6 +153,18 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
     const mappings = new Map<string, string | undefined>()
     const address = (node: string, direction: string, port: string) => JSON.stringify([node, direction, port])
     const mappedPins = new Map<string, { before: ElaboratedInput | ElaboratedOutput; after: ElaboratedInput | ElaboratedOutput }>()
+    const interfaces = new Map<string, ReturnType<typeof elaborateInterface>>()
+    const inputAt = (ref: PortRef): ElaboratedInput | undefined => {
+      const node = graph.nodes[ref.node]
+      const schema = node === undefined ? undefined : resolve(node.type)
+      if (node === undefined || schema === undefined) return undefined
+      let elaborated = interfaces.get(node.id)
+      if (elaborated === undefined) {
+        elaborated = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
+        interfaces.set(node.id, elaborated)
+      }
+      return elaborated.items.find((pin): pin is ElaboratedInput => pin.kind === 'input' && pin.address.port === ref.port)
+    }
     const compatible = (from: TypeExpr, to: TypeExpr) => {
       const acceptance = resolve.typeAcceptance?.()
       return acceptance === undefined ? typesCompatible(from, to) : catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to)
@@ -191,32 +203,37 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
               )
                 return true
               const targetType = solved.portTypeOf(node.id, direction, target.address.port) ?? target.spec.type
-              const accepts = (other: TypeExpr) => {
+              const accepts = (other: TypeExpr, acceptsList = false) => {
                 const from = direction === 'input' ? other : targetType
                 const to = direction === 'input'
               ? admittedInputType(targetType, target.kind === 'input' && target.spec.acceptsList === true, cardinalityOf(from))
-              : other
+              : admittedInputType(other, acceptsList, cardinalityOf(from))
                 const acceptance = resolve.typeAcceptance?.()
                 return acceptance === undefined
               ? typesCompatible(from, to)
               : (catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to))
               }
-              const neighbors: TypeExpr[] = []
+              const neighbors: boolean[] = []
               for (const wire of Object.values(initial.links)) {
                 const from = producer(wire.from)
                 const end = direction === 'input' ? wire.to : from
                 if (end === undefined || !isPortEndpoint(end) || end.node !== id || end.port !== pin.address.port) continue
                 const other = direction === 'input' ? from : wire.to
                 if (other !== undefined && isPortEndpoint(other))
-                  neighbors.push(solved.portTypeOf(other.node, direction === 'input' ? 'output' : 'input', other.port) ?? pin.spec.type)
+                  neighbors.push(accepts(
+                    solved.portTypeOf(other.node, direction === 'input' ? 'output' : 'input', other.port) ?? pin.spec.type,
+                    direction === 'output' && inputAt(other)?.spec.acceptsList === true,
+                  ))
               }
               for (const net of Object.values(initial.nets)) {
                 if (direction === 'output' && net.source.node === id && net.source.port === pin.address.port)
-                  neighbors.push(...net.sinks.map((sink) => solved.portTypeOf(sink.node, 'input', sink.port) ?? pin.spec.type))
+                  neighbors.push(...net.sinks.map((sink) => accepts(
+                    solved.portTypeOf(sink.node, 'input', sink.port) ?? pin.spec.type, inputAt(sink)?.spec.acceptsList === true,
+                  )))
                 if (direction === 'input' && net.sinks.some((sink) => sink.node === id && sink.port === pin.address.port))
-                  neighbors.push(solved.portTypeOf(net.source.node, 'output', net.source.port) ?? pin.spec.type)
+                  neighbors.push(accepts(solved.portTypeOf(net.source.node, 'output', net.source.port) ?? pin.spec.type))
               }
-              return neighbors.length === 0 ? accepts(pin.spec.type) : direction === 'output' ? neighbors.some(accepts) : neighbors.every(accepts)
+              return neighbors.length === 0 ? accepts(pin.spec.type) : direction === 'output' ? neighbors.some(Boolean) : neighbors.every(Boolean)
             })
             .sort((a, b) => Number(b.target.spec.id === pin.spec.id) - Number(a.target.spec.id === pin.spec.id)),
         )
@@ -268,7 +285,7 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
       const sink = endpoint(to, 'input')
       if (sink === undefined || !isPortEndpoint(sink)) return false
       const fromType = solved.portTypeOf(source.node, 'output', pin.after.address.port) ?? pin.after.spec.type
-      const target = mappedPins.get(address(to.node, 'input', to.port))?.after
+      const target = inputAt(sink)
       const toType = solved.portTypeOf(sink.node, 'input', sink.port) ?? target?.spec.type
       return toType === undefined || compatible(fromType, admittedInputType(toType,
         target?.kind === 'input' && target.spec.acceptsList === true, cardinalityOf(fromType)))

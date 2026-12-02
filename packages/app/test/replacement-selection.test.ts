@@ -1074,23 +1074,26 @@ describe('replace a node or selection', () => {
     },
   )
 
-  it.each(['fanout-direct', 'fanout-net', 'fanout-routed', 'none-routed', 'swap-direct', 'swap-net', 'occurrence-direct', 'occurrence-routed'])(
+  it.each(['fanout-direct', 'fanout-net', 'fanout-routed', 'none-routed', 'swap-direct', 'swap-net', 'occurrence-direct', 'occurrence-routed',
+    'list-direct', 'list-net', 'list-routed', 'occurrence-list-routed'])(
     'preserves each accepting delivery when remote ports change, %s', (mode) => {
       const swap = mode.startsWith('swap')
       const net = mode.endsWith('net')
       const routed = mode.endsWith('routed')
       const none = mode.startsWith('none')
       const occurrence = mode.startsWith('occurrence')
+      const list = mode.includes('list')
       const old = schema('old', [output('trigger', 'BOOLEAN')])
       const target = schema('target', [])
       const remote = schema('remote', [input('trigger', 'BOOLEAN'), {
         kind: 'choice', id: 'mode', required: true, shared: [], leader: '"on" if linked(trigger) else "off"', options: [
           { key: 'on', rows: swap ? [input('main', 'IMAGE'), input('detail', 'MASK')] :
             [{ ...output('value', 'IMAGE'), type: { kind: 'wildcard' } }] },
-          { key: 'off', rows: swap ? [input('main', 'MASK'), input('detail', 'IMAGE')] : [output('next', 'IMAGE')] },
+          { key: 'off', rows: swap ? [input('main', 'MASK'), input('detail', 'IMAGE')] :
+            [{ ...output('next', 'IMAGE'), ...(list ? { type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } } as const } : {}) }] },
         ],
       }])
-      const schemas = [old, target, remote, schema('image', [input('in', 'IMAGE'), output('out', 'IMAGE')]),
+      const schemas = [old, target, remote, schema('image', [{ ...input('in', 'IMAGE'), ...(list ? { acceptsList: true as const } : {}) }, output('out', 'IMAGE')]),
         schema('mask', [input('in', 'MASK'), output('out', 'MASK')])]
       const deliveries = swap ? [link('good', 'image', 'out', 'remote', 'mode.main'), link('bad', 'mask', 'out', 'remote', 'mode.detail')] :
         [...(none ? [] : [link('good', 'remote', 'mode.value', 'image', 'in')]), link('bad', 'remote', 'mode.value', 'mask', 'in')]

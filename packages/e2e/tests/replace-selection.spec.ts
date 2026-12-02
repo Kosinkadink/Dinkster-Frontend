@@ -1,8 +1,8 @@
 import { join } from 'node:path'
 import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
-for (const survivors of ['some', 'none'] as const)
-  test(`Replace rematches a remote choice with ${survivors} surviving wires and one Undo`, async ({ page }) => {
+for (const survivors of ['some', 'none', 'list', 'unstable'] as const)
+  test(`Replace rematches a remote choice or refuses atomically: ${survivors}`, async ({ page }) => {
     await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated replacement test' }))
     await page.route('/api/nodes*', (route) => route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'replacement-test', schemaWire: 2 }, nodes: {},
@@ -17,11 +17,17 @@ for (const survivors of ['some', 'none'] as const)
       app.registerSchemas([
         { type: 'Trigger', displayName: 'Choice trigger', body: [output('trigger', 'BOOLEAN')] },
         { type: 'Replacement', displayName: 'Disconnect trigger', body: [] },
-        { type: 'Save', displayName: 'Save image', body: [input('image', 'IMAGE')] },
+        { type: 'Save', displayName: 'Save image', body: [
+          { ...input('image', 'IMAGE'), acceptsList: survivors === 'list' },
+          ...(survivors === 'unstable' ? [output('out', 'IMAGE')] : []),
+        ] },
         { type: 'Remote', displayName: 'Choice images', body: [input('trigger', 'BOOLEAN'), {
-          kind: 'choice', id: 'mode', required: true, shared: [], leader: '"on" if linked(trigger) else "off"', options: [
-            { key: 'on', rows: [output('main', 'IMAGE'), output('detail', 'IMAGE')] },
-            { key: 'off', rows: survivors === 'some' ? [output('main', 'IMAGE')] : [output('latent', 'LATENT')] },
+          kind: 'choice', id: 'mode', required: true, shared: [], leader: survivors === 'unstable' ?
+            '"on" if linked(trigger) or not linked(mode.main) else "off"' : '"on" if linked(trigger) else "off"', options: [
+            { key: 'on', rows: survivors === 'unstable' ? [input('main', 'IMAGE')] : [output('main', 'IMAGE'), output('detail', 'IMAGE')] },
+            { key: 'off', rows: survivors === 'unstable' ? [input('detail', 'IMAGE')] : survivors === 'some' ? [output('main', 'IMAGE')] :
+              survivors === 'list' ? [{ ...output('main', 'IMAGE'), type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } } }] :
+              [output('latent', 'LATENT')] },
           ],
         }] },
       ].map((schema) => ({ ...schema, category: 'Image', source: 'v3', isOutputNode: false })))
@@ -32,8 +38,12 @@ for (const survivors of ['some', 'none'] as const)
             .map(([id, type]) => [id!, { id, type, values: {} }])),
           links: Object.fromEntries([
             { id: 'trigger', from: { node: 'old', port: 'trigger' }, to: { node: 'remote', port: 'trigger' } },
-            { id: 'mainWire', from: { node: 'remote', port: 'mode.main' }, to: { node: 'main', port: 'image' } },
-            { id: 'detailWire', from: { node: 'remote', port: 'mode.detail' }, to: { node: 'detail', port: 'image' } },
+            ...(survivors === 'unstable' ? [
+              { id: 'mainWire', from: { node: 'main', port: 'out' }, to: { node: 'remote', port: 'mode.main' } },
+            ] : [
+              { id: 'mainWire', from: { node: 'remote', port: 'mode.main' }, to: { node: 'main', port: 'image' } },
+              { id: 'detailWire', from: { node: 'remote', port: 'mode.detail' }, to: { node: 'detail', port: 'image' } },
+            ]),
           ].map((link) => [link.id, link])),
         } },
         view: { graphs: { g0: { nodes: {
@@ -64,17 +74,30 @@ for (const survivors of ['some', 'none'] as const)
     await page.getByRole('button', { name: 'Remove Output: BOOLEAN' }).click()
     await page.getByTestId('palette-search').fill('Disconnect trigger')
     const row = page.locator('[data-key="entry:Replacement"]')
-    const losses = survivors === 'some' ? 2 : 3
-    await expect(row).toContainText(`loses ${losses} wires`)
-    await expect(page.getByTestId('search-preview')).toContainText('Loses')
+    const losses = survivors === 'none' ? 3 : 2
+    if (survivors !== 'unstable') {
+      await expect(row).toContainText(`loses ${losses} wires`)
+      await expect(page.getByTestId('search-preview')).toContainText('Loses')
+    }
     await capture('preview')
     await row.click()
     await expect(page.getByTestId('node-palette')).not.toBeVisible()
+    if (survivors === 'unstable') {
+      const refusal = page.getByTestId('gesture-refusal-toast')
+      await expect(refusal).toContainText('their ports or connections cannot settle')
+      const bounds = await refusal.boundingBox()
+      expect(Math.abs(bounds!.x - point.x)).toBeLessThan(400)
+      expect(Math.abs(bounds!.y - point.y)).toBeLessThan(150)
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)).toBe(false)
+      await capture('refused')
+      return
+    }
     await expect(page.locator('.dinkster-toast-message:not([data-leaving])').filter({ hasText: `${losses} wires removed` })).toBeVisible()
     const after = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!)
     expect(after.links.trigger).toBeUndefined()
     expect(after.links.detailWire).toBeUndefined()
-    expect(after.links.mainWire !== undefined).toBe(survivors === 'some')
+    expect(after.links.mainWire !== undefined).toBe(survivors !== 'none')
     await capture('after')
     await page.keyboard.press('ControlOrMeta+z')
     const restored = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!)
