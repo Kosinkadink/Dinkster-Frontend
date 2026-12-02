@@ -896,7 +896,7 @@ describe('replace a node or selection', () => {
     expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
   })
 
-  it.each([false, true].flatMap((occurrence) => [false, true].map((empty) => ({ occurrence, empty }))))('refuses a replacement that leaves a delivery on a deactivated remote choice port, occurrence=$occurrence empty=$empty', ({ occurrence, empty }) => {
+  it.each([false, true].flatMap((occurrence) => [false, true].map((empty) => ({ occurrence, empty }))))('rematches a root remote choice and safely refuses unsupported occurrences, occurrence=$occurrence empty=$empty', ({ occurrence, empty }) => {
     const first = schema('first', [...(empty ? [input('mode', 'BOOLEAN')] : []), output('out', 'IMAGE')])
     const second = schema('second', [input('in', 'IMAGE')])
     const target = schema('target', empty ? [] : [input('in', 'IMAGE'), output('out', 'MASK')])
@@ -953,9 +953,50 @@ describe('replace a node or selection', () => {
       solveGraphTypes(test.document.graphs.g0!, resolve, { promoteGhosts: false }).diagnostics).toEqual([])
     const selection = new Set(empty ? ['first'] : ['first', 'second'])
     const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
-    expect(replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)).toBeUndefined()
-    expect(test.store.doc).toEqual(test.document)
+    const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)
+    if (occurrence) {
+      expect(invocation).toBeUndefined()
+      expect(test.store.doc).toEqual(test.document)
+    } else {
+      expect(invocation).toBeDefined()
+      const result = test.store.dispatch(invocation!)
+      expect(result.ok ? [] : result.diagnostics).toEqual([])
+      expect(test.store.doc.graphs.g0!.links.trigger).toBeUndefined()
+      expect(test.store.doc.graphs.g0!.links.active).toEqual(link('active', 'remote', 'mode.idle', empty ? 'second' : 'n100', 'in'))
+      expect(solveGraphTypes(test.store.doc.graphs.g0!, resolve, { promoteGhosts: false }).diagnostics).toEqual([])
+      test.undo()
+    }
     expect(test.store.canUndo).toBe(false)
+  })
+
+  it.each(['some', 'none', 'all'] as const)('keeps matching remote choice deliveries and reports only missing ones, %s', (survivors) => {
+    const old = schema('old', [output('trigger', 'BOOLEAN')])
+    const target = schema('target', [])
+    const sink = schema('sink', [input('in', 'IMAGE')])
+    const remote = schema('remote', [
+      input('trigger', 'BOOLEAN'),
+      { kind: 'choice', id: 'mode', required: true, shared: [], leader: '"on" if linked(trigger) else "off"', options: [
+        { key: 'on', rows: [output('main', 'IMAGE'), output('detail', 'IMAGE')] },
+        { key: 'off', rows: survivors === 'none' ? [output('latent', 'LATENT')] :
+          [output('main', 'IMAGE'), ...(survivors === 'all' ? [output('extra', 'IMAGE')] : [])] },
+      ] },
+    ])
+    const test = fixture([old, target, sink, remote], { old: 'old', remote: 'remote', a: 'sink', b: 'sink' }, [
+      link('trigger', 'old', 'trigger', 'remote', 'trigger'),
+      link('main', 'remote', 'mode.main', 'a', 'in'),
+      link('detail', 'remote', 'mode.detail', 'b', 'in'),
+    ])
+    const plan = test.replace(['old'], target)
+    expect(plan.losses.map((wire) => wire.id)).toEqual(['trigger'])
+    expect(plan.callerLosses.map((loss) => loss.wire.id).sort()).toEqual(
+      survivors === 'all' ? [] : survivors === 'some' ? ['detail'] : ['detail', 'main'])
+    expect(test.store.doc.graphs.g0!.links).toEqual(Object.fromEntries([
+      ...(survivors === 'none' ? [] : [link('main', 'remote', 'mode.main', 'a', 'in')]),
+      ...(survivors === 'all' ? [link('detail', 'remote', 'mode.extra', 'b', 'in')] : []),
+    ].map((wire) => [wire.id, wire])))
+    const resolve = (type: string) => [old, target, sink, remote].find((item) => item.type === type)
+    expect(solveGraphTypes(test.store.doc.graphs.g0!, resolve, { promoteGhosts: false }).diagnostics).toEqual([])
+    test.undo()
   })
 
   it.each([false, true].flatMap((net) => [false, true].map((preexisting) => ({ net, preexisting }))))(
