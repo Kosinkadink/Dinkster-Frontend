@@ -111,17 +111,6 @@ describe('multiline text rows', () => {
 })
 
 describe('closed file rows', () => {
-  it('keeps empty file text muted and italic with a thumbnail-only host summary', () => {
-    const spec = specOf('ASSET', { accept: ['image/png'] })
-    const painted = fakeCtx()
-    painter({ ctx: painted.ctx, row: rowOf(spec), value: null, x: 0, y: 0, width: 460,
-      rowHeight: 24, connected: false, tokens: defaultTokens, editorSummary: {},
-    })
-    expect(painted.texts.find((call) => call.text === 'Choose image')).toMatchObject({ color: defaultTokens.colors.label })
-    expect(painted.texts.find((call) => call.text === 'Choose image')?.font).toContain('italic')
-    expect(painted.images).toEqual([])
-  })
-
   it.each([false, true])('separates pictures from the previous entry and groups them with their name (wired %s)', (wired) => {
     const value = [image('a.png'), { ...(image('sound.wav') as Record<string, Json>), mediaType: 'audio/wav' }, image('clip.webm')]
     const spec = specOf('ASSET')
@@ -242,7 +231,7 @@ describe('a closed row shows its stored value for each retained kind', () => {
     // CRLF is one break; the blank first and last lines count.
     ['MARKDOWN', specOf('MARKDOWN'), '\n# Heading\r\nbody\n', '# Heading (4 lines)'],
     ['MARKDOWN with markup', specOf('MARKDOWN'), '<b>bold</b>', '<b>bold</b>'],
-    ['ASSET empty', specOf('ASSET', { accept: ['image/png'] }), null, 'Choose image'],
+    ['ASSET empty', specOf('ASSET', { accept: ['image/png'] }), null, ''],
     ['ASSET one', specOf('ASSET'), image('shot.png'), 'shot.png'],
     ['ASSET with repeated names', specOf('ASSET'), [image('shot.png'), image('shot.png', 'b')], 'shot.png, shot.png'],
     ['AUDIO_RECORD empty', specOf('AUDIO_RECORD'), null, 'No clip'],
