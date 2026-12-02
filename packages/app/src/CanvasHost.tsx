@@ -4520,6 +4520,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!target) { props.tooltips?.hideMatching((candidate) => (candidate as { kind?: string } | null | undefined)?.kind !== 'dom', tooltipOwner); return }
         if (target.kind !== 'badge') {
           let tooltipTarget: unknown = target
+          if (target.kind === 'header') tooltipTarget = { ...target, titleCut: renderer.isNodeTitleCut(target.hit.node) }
           if (target.kind === 'widget' || target.kind === 'controller') {
             const companion = target.kind === 'widget'
               ? renderer.fieldCompanion(target.hit.node.id, target.hit.row.valueKey)

@@ -1190,8 +1190,6 @@ export const selectedMember = (
   return undefined
 }
 
-export type SelectorBranchDisplay = 'active' | 'inactive' | 'neutral'
-
 export type ExecutionArm = 'native' | 'comfyui'
 
 export type MirrorKind = 'expression' | 'glsl'
@@ -1343,26 +1341,6 @@ export interface NodeSchema {
 export function schemaForEditorRole(schemas: Iterable<NodeSchema>, role: string): NodeSchema | undefined {
   const matches = [...schemas].filter((schema) => schema.editorRole === role)
   return matches.length === 1 ? matches[0] : undefined
-}
-
-/**
- * Derive display treatment from the STORED pick: the picked member is active
- * and the others inactive. `members` are the node's member input ids in
- * stored order. A pick the server would refuse is neutral: the server remains
- * authoritative for value validation, and the canvas must not guess which
- * branch will run.
- */
-export const selectorBranchDisplay = (
-  schema: NodeSchema,
-  values: Readonly<Record<string, unknown>>,
-  members: readonly string[],
-): Readonly<Record<string, SelectorBranchDisplay>> | undefined => {
-  const selector = schema.selector
-  if (selector === undefined) return undefined
-  const picked = selectedMember(selector, members, values[selector.input])
-  return Object.fromEntries(
-    members.map((member) => [member, picked === undefined ? 'neutral' : member === picked ? 'active' : 'inactive']),
-  )
 }
 
 /**

@@ -15,7 +15,7 @@ export function schemaLoadFailure(error: unknown): { readonly reason: SchemaFail
   } else if (error instanceof Error && error.name === 'TimeoutError') reason = 'unanswered'
   const detail = error instanceof PackSnapshotError ? error.cause : error
   const message = detail instanceof RequestFailure
-    ? `${detail.message}${detail.serverMessage ? `: ${detail.serverMessage}` : ''}`
+    ? failureReason(detail) ?? t('request.reason.server')
     : detail instanceof Error ? detail.message : 'Node definitions could not be loaded.'
   return { reason, message }
 }
