@@ -161,7 +161,7 @@ describe('AgentPermissionsPanel', () => {
     setLocale('de-DE')
     expect(root.querySelector('h3')?.textContent).toBe('[Agentenrechte]')
     expect(root.querySelector('section')?.getAttribute('aria-label')).toBe('[Rechte: Local]')
-    expect(root.querySelector('[data-category="edit"]')?.getAttribute('aria-label')).toBe('[user-one: [Dokumente bearbeiten]]')
+    expect(root.querySelector('[data-category="edit"]')?.getAttribute('aria-label')).toBe('[You: [Dokumente bearbeiten]]')
     expect(root.querySelector('label[for="delegate-name"]')?.textContent).toBe('[Agentenname]')
     expect(root.querySelector<HTMLInputElement>('#delegate-name')?.value).toBe('My agent')
     expect(root.textContent).toContain('Run jobs')
@@ -219,18 +219,19 @@ describe('AgentPermissionsPanel', () => {
     expect(connection.updatePrincipalPermissions).toHaveBeenCalledWith('user-one', { execute: true })
   })
 
-  it('renders agent rows in category order and excludes humans', async () => {
+  it('renders agent rows in category order, names the signed-in person You, and excludes other humans', async () => {
     const { root } = mount(async () => [
       agent({ categories: { future: true, queue: false, edit: true, read: false } }),
       agent({ principalId: 'human-one', kind: 'human', categories: { edit: true } }),
+      agent({ principalId: 'local', kind: 'human', local: true, self: true, categories: { read: true } }),
     ])
     await flush()
 
     expect(root.querySelector('[data-testid="agent-permissions"]')).not.toBeNull()
-    expect(root.querySelectorAll('[data-testid="agent-permissions-row"]')).toHaveLength(1)
-    expect(root.textContent).toContain('agent-one')
+    const identities = [...root.querySelectorAll('[data-testid="agent-permissions-row"] .agent-permissions-identity')].map((item) => item.textContent)
+    expect(identities).toEqual(['agent-oneagent', 'You'])
     expect(root.textContent).not.toContain('human-one')
-    expect([...root.querySelectorAll('[data-testid="agent-permission-toggle"]')].map((item) => item.getAttribute('data-category'))).toEqual(['edit', 'read', 'queue', 'future'])
+    expect([...root.querySelectorAll('[data-testid="agent-permissions-row"]')[0]!.querySelectorAll('[data-testid="agent-permission-toggle"]')].map((item) => item.getAttribute('data-category'))).toEqual(['edit', 'read', 'queue', 'future'])
     expect(root.textContent).toContain('Edit documents')
     expect(root.textContent).toContain('future')
   })

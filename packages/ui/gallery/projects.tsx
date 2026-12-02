@@ -668,6 +668,7 @@ export function ProjectsGallery() {
       />
       <ProductProjectSection
         title="Workflows"
+        asideAfterTitle
         aside={
           <Show when={project().workflows.length}><span class="dinkster-metadata">{project().workflows.length}</span></Show>
         }
@@ -700,6 +701,7 @@ export function ProjectsGallery() {
       </ProductProjectSection>
       <ProductProjectSection
         title="Latest outputs"
+        asideAfterTitle
         aside={
           <Show when={project().outputs.length > 0}>
             <Show
@@ -712,14 +714,11 @@ export function ProjectsGallery() {
                 />
               }
             >
-              <span class="dinkster-actions">
-                <span class="dinkster-metadata">Hidden on this page</span>
-                <ProductTextButton
-                  label="Show"
-                  icon={Eye}
-                  onClick={toggleOutputs}
-                />
-              </span>
+              <ProductTextButton
+                label="Show"
+                icon={Eye}
+                onClick={toggleOutputs}
+              />
             </Show>
           </Show>
         }

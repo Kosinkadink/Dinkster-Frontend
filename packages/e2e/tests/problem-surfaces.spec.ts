@@ -53,7 +53,6 @@ test.beforeEach(async ({ page, proofDocument }) => {
   await page.route('/system_stats', (route) =>
     route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }),
   )
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   if (!proofDocument) return
   await page.goto('/')
   await waitForWorkspaceReady(page)

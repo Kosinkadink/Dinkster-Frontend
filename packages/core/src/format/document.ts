@@ -470,8 +470,6 @@ export interface BoundaryInputEntry extends BoundaryItem {
 /** An output of the subgraph node, at its place in the boundary body. */
 export interface BoundaryOutputEntry extends BoundaryItem {
   readonly kind: 'output'
-  /** Layout only: on the node, never share the line of the input pin above. */
-  readonly ownRow?: true
 }
 
 /** A declared button forwarded from one inner node, with no value or wire. */
@@ -575,7 +573,7 @@ export function mapBoundaryItems(
     const mapped = map(item, side, next[side]++)
     if (mapped === undefined) return []
     const { kind: _drop, ...plain } = mapped as BoundaryItem & { kind?: unknown }
-    return [{ ...plain, kind: entry.kind, ...(entry.kind === 'output' && entry.ownRow ? { ownRow: true as const } : {}) } as BoundaryEntry]
+    return [{ ...plain, kind: entry.kind } as BoundaryEntry]
   })
   return { body: visit(boundary.body) }
 }

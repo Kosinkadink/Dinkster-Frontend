@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkflowQueueControl, type WorkflowQueueOwner } from '../src/WorkflowQueueControl.js'
 import { executionActivity } from '../src/execution-activity.js'
 import { EngineRunControl } from '../src/EngineRunControl.js'
+import { ExecutionSquare } from '../src/RunThumbnail.js'
+import type { PeekValues } from '../src/peek-preview.js'
 
 const connection = asConnectionId('local')
 
@@ -324,6 +326,31 @@ describe('WorkflowQueueControl', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(toggle.dataset['tooltipLabel']).toBe('No active jobs')
     expect(document.activeElement).toBe(toggle)
+    unmount()
+  })
+  it('leads a finished run that previewed pictures with its first picture and a count of the outputs after it', async () => {
+    const pictures = owner('pictures', 'Pictures')
+    const image = (count: number) => ({ typeId: 'IMAGE', fingerprint: `batch-${count}`, meta: { shape: [count, 8, 16, 3] } })
+    const finished: ExecutionState = {
+      ...execution(pictures, 'p1', 'completed', 1),
+      outputs: { preview: { images: image(2) }, second: { images: image(1) } },
+    }
+    const values: PeekValues = {
+      peek: async (query) => ({ available: true, descriptor: query.nodeId === 'preview' ? image(2) : image(1),
+        renditions: [{ kind: 'png', mime: 'image/png', parameters: ['batch'] }] }),
+      rendition: async (_query, kind) => ({ available: true, mime: 'image/png', kind, fingerprint: 'png', bytes: new Uint8Array([137, 80, 78, 71]).buffer }),
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => (
+      <WorkflowQueueControl owner={pictures} executions={[finished]} canQueue onQueue={() => undefined}
+        onOpenExecution={() => undefined}
+        thumbnail={(entry) => <ExecutionSquare execution={entry} assetUrl={(digest) => `/assets/${digest}`} values={values} />} />
+    ), root)
+    root.querySelector<HTMLButtonElement>('[data-testid="workflow-queue-toggle"]')!.click()
+    const square = root.querySelector('[data-testid="workflow-queue-entry"] .run-row-thumbnail')!
+    await vi.waitFor(() => expect(square.querySelector('img')?.getAttribute('src')).toMatch(/^blob:/))
+    expect(square.querySelector('[data-testid="run-thumbnail-count"]')?.textContent).toBe('+2')
     unmount()
   })
 })

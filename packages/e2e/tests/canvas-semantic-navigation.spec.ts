@@ -22,7 +22,6 @@ test.beforeEach(async ({ page }) => {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'e2e', schemaWire: 2 }, nodes: {},
   } }))
   await page.routeWebSocket('**/api/events?*', () => {})
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page, 0)
   await page.evaluate((serialized) => {

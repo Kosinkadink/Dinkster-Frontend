@@ -655,7 +655,7 @@ function arrangedBody(entries: readonly BoundaryEntry[], derived: readonly BodyR
     }
     const row = byId.get(entry.id)
     if (row === undefined) return []
-    return [entry.kind === 'output' && entry.ownRow && row.kind === 'output' ? { ...row, ownRow: true } : row]
+    return [row]
   })
   return arrange(entries)
 }
