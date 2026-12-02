@@ -90,6 +90,7 @@ import {
   hasKnownLinkDropAnchorType,
   initialGroupMembership,
   buildRerouteIndex,
+  companionSourcesOf,
   portRefKey,
   initialDynamicStateOf,
   ruleProblemRefs,
@@ -5223,13 +5224,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const keptNumberRows = createMemo(() => {
       docTick(); lookupTick(); registry(); adjustmentNotices()
       const tab = activeTab()
-      const graphId = tab && currentGraphId(tab)
-      const path = JSON.stringify(tab === undefined ? [] : viewInstancePath(tab) ?? [])
       return new Set(tab === undefined ? [] : props.app.scanTabProblemFixes(tab, tab.store.doc, { keptOnly: true })
-        .flatMap((fix) => fix.kind === 'number' && fix.part.graphId === graphId &&
-          JSON.stringify(fix.part.instancePath ?? []) === path ? [JSON.stringify([fix.part.nodeId, fix.valueKey])] : []))
+        .flatMap((fix) => fix.kind === 'number'
+          ? [JSON.stringify([fix.part.graphId, fix.part.instancePath ?? [], fix.part.nodeId, fix.valueKey])] : []))
     }, undefined, { equals: (a, b) => a.size === b.size && [...a].every((key) => b.has(key)) })
-    const numberIsKept = (nodeId: string, valueKey: string): boolean => keptNumberRows().has(JSON.stringify([nodeId, valueKey]))
+    const numberIsKept = (nodeId: string, valueKey: string, graphId = currentGraphId(activeTab()!), path = viewInstancePath(activeTab()!) ?? []): boolean =>
+      keptNumberRows().has(JSON.stringify([graphId, path, nodeId, valueKey]))
+
+    let workflowScenes: readonly { scene: Scene; path: readonly string[] }[] = []
 
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
     createEffect(() => {
@@ -5341,6 +5343,31 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return recordedAutomatic === undefined ? fresh
           : withRecordedAutomaticValues(fresh, untrack(() => props.app.executionForTab(tab)), path)
       })()
+      const resolve = documentResolver(doc, Object.assign((type: string) => props.app.virtualNodeSchema(type) ?? shown?.resolve(type), {
+        typeDisplayNames: shown?.typeDisplayNames,
+        typeAcceptance: () => shown?.resolve.typeAcceptance?.(),
+      }))
+      const checked: { scene: Scene; path: readonly string[] }[] = []
+      const visit = (id: string, into: readonly string[], parents: ReadonlySet<string>): void => {
+        if (parents.has(id)) return
+        const current = id === graphId && JSON.stringify(into) === JSON.stringify(path) ? built : buildScene({
+          document: doc, graphId: id, resolve, schemasPending: reg === undefined,
+          tokens: { ...defaultTokens, typeDisplayNames: shown?.typeDisplayNames }, measure, widgetMeasure,
+          seedControllerEnabled,
+          ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
+          ...(fileFacts === undefined ? {} : { fileFacts }),
+          storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey, id, into) &&
+            storedValueProblems(widgetRegistry(), id, row, value).some((d) => d.severity !== 'info'),
+          occurrenceView: occurrenceDynamicView(doc, resolve, into),
+        })
+        checked.push({ scene: current, path: into })
+        for (const node of Object.values(doc.graphs[id]?.nodes ?? {})) {
+          const child = subgraphDefIdOf(node.type)
+          if (child !== undefined) visit(child, [...into, node.id], new Set([...parents, id]))
+        }
+      }
+      visit(doc.root, [], new Set())
+      workflowScenes = checked
       const graphView = doc.view.graphs[graphId]
       sceneBuildContext = {
         sourceDocument: doc,
@@ -5618,16 +5645,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
      */
     // Each diagnostic refers to its field's value key, so the shared problem
     // projection outlines that row.
-    const widgetValueDiagnostics = (): Diagnostic[] => {
+    const widgetValueDiagnostics = (scene: Scene, path: readonly string[], companionInputs: CompanionSourceMap): Diagnostic[] => {
       const out: Diagnostic[] = []
       const tab = activeTab()
       const numberProblems = tab === undefined ? [] : props.app.problemFixes.diagnostics(tab).filter((problem) =>
         problem.code === 'automatic.numberOutsideLimits' && problem.refs?.[0]?.graphId === scene.graphId &&
-        JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(viewInstancePath(tab)))
+        JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(path))
       for (const node of scene.nodes) {
         for (const row of node.fieldRows ?? node.layout.rows) {
           if (row.kind !== 'widget' || row.selector !== undefined) continue
-          if (companionInputs.get(node.id)?.has(row.valueKey) || numberIsKept(node.id, row.valueKey)) continue
+          if (companionInputs.get(node.id)?.has(row.valueKey) || numberIsKept(node.id, row.valueKey, scene.graphId, path)) continue
           const problem = numberProblems.find((candidate) => candidate.refs?.[0]?.nodeId === node.id && candidate.refs[0].valueKey === row.valueKey)
           if (problem !== undefined) {
             out.push(problem)
@@ -5644,13 +5671,23 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     function refreshSceneDiagnostics(tab: Tab): void {
       const reg = props.app.registryForTab(tab)
-      const hasResidentMetadata = scene.nodes.some(({ node }) => {
+      const hasResidentMetadata = workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
         const schema = reg?.resolve(node.type)
         return node.type.startsWith('#') || schema?.residentAffinity !== undefined || schema?.unavailableReason !== undefined
-      })
+      }))
       const availabilityDiags = isReadOnlyTab(tab) || !hasResidentMetadata
         ? [] : props.app.previewAvailabilityDiagnostics(tab) ?? []
-      const widgetDiags = widgetValueDiagnostics()
+      const diagnostics = [...workflowScenes.flatMap(({ scene, path }) => diagnosticsForScene(tab, scene, path)), ...availabilityDiags]
+      setInstanceDiagnostics(diagnostics)
+      if (hostFocused()) props.app.solveDiagnostics.set(diagnostics)
+    }
+
+    function diagnosticsForScene(tab: Tab, scene: Scene, instancePath: readonly string[]): readonly Diagnostic[] {
+      const reg = props.app.registryForTab(tab)
+      const resolve = documentResolver(tab.store.doc, (type) => reg?.resolve(type))
+      const companionInputs = companionSourcesOf(tab.store.doc.graphs[scene.graphId]!, undefined, undefined, resolve,
+        { document: tab.store.doc, instancePath })
+      const widgetDiags = widgetValueDiagnostics(scene, instancePath, companionInputs)
       // A node's declared rules are checked as the user edits, so a failed
       // one is listed before the run is queued, under the same workflow
       // origin compile gives it. A rule whose check reads exactly one field
@@ -5658,7 +5695,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // projection outlines that row.
       const managedRules = isReadOnlyTab(tab) ? [] : props.app.problemFixes.diagnostics(tab).filter((problem) =>
         problem.code === 'node.rule.failed' && problem.refs?.[0]?.graphId === scene.graphId &&
-        JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(viewInstancePath(tab)))
+        JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(instancePath))
       const ruleDiags = scene.nodes.flatMap(({ node, elaborated }) =>
         (elaborated?.diagnostics ?? [])
           .filter((d) => d.code === 'node.rule.failed')
@@ -5676,7 +5713,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const text = message('mountWidget.missingWarning', { name, engine: props.app.backendForTab(tab).label })
           return [diag('warning', 'validation', 'mount.unavailable', `${node.layout.title}: ${text}`, {
             refs: [{ graphId: scene.graphId, nodeId: node.id, portId: row.inputId, valueKey: row.valueKey, direction: 'input' }],
-            anchor: { occurrence: { instancePath: (viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(node.id) } },
+            anchor: { occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node.id) } },
             data: { input: row.valueKey, nodeMessage: text },
           })]
         }))
@@ -5688,20 +5725,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return [diag('error', 'validation', 'secret.required.missing', typeof name === 'string' && name !== ''
             ? message('secretWidget.required', { name }) : message('secretWidget.unnamedMissing'), {
             refs: [{ graphId: scene.graphId, nodeId: node.id, portId: row.inputId, valueKey: row.valueKey, direction: 'input' }],
-            anchor: { occurrence: { instancePath: (viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(node.id) } },
+            anchor: { occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node.id) } },
             data: { input: row.valueKey },
           })]
         }))
-      const instancePath = viewInstancePath(tab)
-      const sceneDiags = [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...availabilityDiags, ...mountDiags, ...secretDiags, ...lastRunAutomatic].map((diagnostic) => {
+      return [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...mountDiags, ...secretDiags,
+        ...(scene.graphId === currentGraphId(tab) ? lastRunAutomatic : [])].map((diagnostic) => {
         const node = diagnostic.anchor?.port?.node ?? diagnostic.refs?.[0]?.nodeId
-        return instancePath !== undefined && node !== undefined && diagnostic.anchor?.occurrence === undefined &&
-          (diagnostic.code === 'solve.varConflict' || diagnostic.code === 'node.rule.failed')
+        return node !== undefined && diagnostic.anchor?.occurrence === undefined
           ? { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node) } } }
           : diagnostic
       })
-      setInstanceDiagnostics(sceneDiags)
-      if (hostFocused()) props.app.solveDiagnostics.set(sceneDiags)
     }
 
     createEffect(on(comparisonCompilesChanged, () => {

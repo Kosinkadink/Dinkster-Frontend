@@ -202,7 +202,7 @@ describe('problemDisplay', () => {
       if (scenario === 'input' || outputGone) {
         const live = solveGraphTypes(doc.graphs.g0!, resolve).diagnostics
         expect(live.some((entry) => entry.code === 'solve.portMissing')).toBe(true)
-        expect(uniqueProblemDiagnostics(live, doc)).toEqual(live)
+        expect(uniqueProblemDiagnostics(live, doc)).toEqual([live[0]])
         for (const combined of [[...live, ...diagnostics], [...diagnostics, ...live]]) {
           const groups = groupNodeProblems(combined, doc, 'g0', [])
           expect(groups).toHaveLength(1)
@@ -564,7 +564,7 @@ describe('deriveNodeProblems', () => {
     expect(problemDisplay(graphless, document(), registry)).toContain('Node "KSampler" (n5-a1b2)')
   })
 
-  it('projects an occurrence-only badge only into its exact subgraph instance', () => {
+  it('projects an occurrence badge onto its ancestors but not another instance', () => {
     const anchored = diag('warning', 'compile', 'compile.input.missing', 'missing', {
       blocksExecution: true,
       anchor: { occurrence: { instancePath: [asNodeId('instance')], node: asNodeId('nested') } },
@@ -576,7 +576,7 @@ describe('deriveNodeProblems', () => {
     })['nested']?.[0]?.diagnostic).toEqual(anchored)
     expect(deriveNodeProblems({
       document: doc, graphId: 'g0', instancePath: [], diagnostics: [anchored],
-    })).toEqual({})
+    })).toEqual({ instance: [{ kind: 'error', diagnostic: anchored }] })
     expect(deriveNodeProblems({
       document: doc, graphId: 'inner', instancePath: ['other-instance'], diagnostics: [anchored],
     })).toEqual({})

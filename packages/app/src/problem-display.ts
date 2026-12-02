@@ -70,14 +70,23 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
     const port = direction === undefined ? undefined : diagnostic.data?.[direction]
     if (typeof port !== 'string') return []
     return diagnosticNodeTargets(diagnostic, document).filter((target) => target.graphId !== undefined)
-      .map((target) => JSON.stringify([target.graphId, target.nodeId, direction, port]))
+      .flatMap((target) => [
+        JSON.stringify([target.graphId, target.nodeId, direction, port]),
+        JSON.stringify([target.graphId, target.nodeId, direction, port, target.instancePath]),
+      ])
   }))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
     const boundary = boundaryCause(diagnostic)
     if (diagnostic.severity === 'warning' && boundary !== undefined && blockingBoundaries.has(boundary)) return false
     if (diagnostic.code === 'solve.portMissing' && diagnostic.refs?.some((ref) =>
-      missingPorts.has(JSON.stringify([ref.graphId, ref.nodeId, ref.direction, ref.portId])))) return false
+      missingPorts.has(JSON.stringify([ref.graphId, ref.nodeId, ref.direction, ref.portId,
+        ...(diagnostic.anchor?.occurrence === undefined ? [] : [diagnostic.anchor.occurrence.instancePath])])))) return false
+    if (diagnostic.code === 'solve.portMissing') {
+      const key = JSON.stringify([diagnostic.code, diagnostic.refs, diagnostic.anchor?.occurrence])
+      if (seen.has(key)) return false
+      seen.add(key)
+    }
     const missingPort = diagnostic.code === 'compile.port.unknownInput' ? diagnostic.data?.['input']
       : diagnostic.code === 'compile.port.unknownOutput' ? diagnostic.data?.['output'] : undefined
     if (typeof missingPort === 'string' && diagnostic.anchor?.occurrence !== undefined) {
@@ -260,9 +269,11 @@ export function deriveProblemProjection(args: {
 }): ProblemProjection {
   const lines: Record<string, NodeProblemLine[]> = {}
   const seen = new Set<string>()
+  const groups = args.document === undefined ? [] : groupNodeProblems(args.diagnostics, args.document, args.graphId, args.instancePath)
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
     const nodeIds = new Set<string>()
+    const ancestors = new Set<string>()
     for (const target of diagnosticNodeTargets(diagnostic, args.document)) {
       if (target.source === 'ref') {
         // Node ids are graph-local. A graph-less ref remains useful to
@@ -282,15 +293,27 @@ export function deriveProblemProjection(args: {
         nodeIds.add(target.nodeId)
       }
     }
+    if (args.document !== undefined && args.instancePath !== undefined) {
+      for (const group of groups) {
+        if (!group.lines.some((line) => line.diagnostic === diagnostic)) continue
+        const path = group.instancePath
+        if (path === undefined || path.length <= args.instancePath.length ||
+          !args.instancePath.every((id, index) => id === path[index])) continue
+        const nodeId = path[args.instancePath.length]!
+        if (args.document.graphs[args.graphId]?.nodes[nodeId] === undefined) continue
+        nodeIds.add(nodeId)
+        ancestors.add(nodeId)
+      }
+    }
     const kind = problemKindOf(diagnostic)
     for (const nodeId of nodeIds) {
-      const row = diagnosticRow(diagnostic, nodeId, args.portSideOf)
+      const row = ancestors.has(nodeId) ? undefined : diagnosticRow(diagnostic, nodeId, args.portSideOf)
       // A failed node rule reaches the view from the editor and from compile,
       // whose copy prefixes the node's name; the rule's index names the cause.
       const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
       const key = JSON.stringify(rule === undefined
-        ? [nodeId, row ?? null, diagnostic.code, diagnostic.message]
-        : [nodeId, diagnostic.code, rule])
+        ? [nodeId, row ?? null, diagnostic.code, diagnostic.message, diagnostic.anchor?.occurrence]
+        : [nodeId, diagnostic.code, rule, diagnostic.anchor?.occurrence])
       if (seen.has(key)) continue
       seen.add(key)
       ;(lines[nodeId] ??= []).push({ kind, diagnostic, ...(row === undefined ? {} : { row }) })
