@@ -791,6 +791,32 @@ describe('DocumentStore.dispatch', () => {
     expect(JSON.stringify(store.doc.graphs.g0!.nodes.n1)).not.toContain('"title"')
   })
 
+  it('renaming a subgraph use renames its linked definition and one undo restores every use', () => {
+    const initial = doc({
+      g0: graph({ id: 'g0', nodes: {
+        first: { id: asNodeId('first'), type: '#body', values: {} },
+        second: { id: asNodeId('second'), type: '#body', title: 'Old per-use name', values: {} },
+        unique: { id: asNodeId('unique'), type: '#unique', values: {} },
+      } }),
+      body: graph({ id: 'body', name: 'New Subgraph 4', boundary: { body: [] } }),
+      unique: graph({ id: 'unique', name: 'Unique copy', boundary: { body: [] }, nodes: {
+        nested: { id: asNodeId('nested'), type: '#body', title: 'Nested per-use name', values: {} },
+      } }),
+    })
+    const store = new DocumentStore(initial, coreCommandRegistry())
+    expect(store.dispatch({
+      command: 'node.setTitle',
+      params: { graphId: 'g0', nodeId: 'first', title: 'Image preparation' },
+    }).ok).toBe(true)
+    expect(store.doc.graphs.body!.name).toBe('Image preparation')
+    expect(store.doc.graphs.g0!.nodes.first!.title).toBeUndefined()
+    expect(store.doc.graphs.g0!.nodes.second!.title).toBeUndefined()
+    expect(store.doc.graphs.unique!.nodes.nested!.title).toBeUndefined()
+    expect(store.doc.graphs.unique!.name).toBe('Unique copy')
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(initial)
+  })
+
   it('node.move updates view positions for a multi-node drag as ONE undo step', () => {
     const store = makeStore()
     store.dispatch({

@@ -5315,7 +5315,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setNodePrompt({
           x: rect.x, y: rect.y,
           title: { width: rect.width, height: rect.height, fontSize: renderer.getDesignTokens().titleFontSize },
-          nodeId, initial: node.title ?? originalTitle, originalTitle,
+          nodeId, initial: subgraphDefIdOf(node.type) !== undefined ? originalTitle : node.title ?? originalTitle, originalTitle,
           tab: m.tab, graphId: m.editGraphId, viewGraphId: m.graphId,
         })
       },
