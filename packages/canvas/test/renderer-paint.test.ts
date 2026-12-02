@@ -2683,6 +2683,32 @@ describe('node chrome paint on the live renderer', () => {
     expect(folded.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
   })
 
+  it('widens a node showing several pictures to fit their caption controls, and leaves wide nodes alone', () => {
+    const scene = fixtureScene('withMismatch')
+    const image = {} as CanvasImageSource
+    const layoutOf = (width: number, preview: NodePreview) => {
+      const { ctx } = recordingCtx()
+      const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+      const node = nodeOf(scene, 'img')
+      renderer.setScene({ ...scene, nodes: scene.nodes.map((candidate) => candidate.id === node.id
+        ? { ...node, layout: { ...node.layout, width, minWidth: Math.min(width, node.layout.minWidth) } }
+        : candidate) })
+      renderer.setNodePreviews({ [node.id]: preview })
+      const layout = nodeOf(renderer.getScene(), node.id).layout
+      renderer.dispose()
+      return layout
+    }
+    const picture = { image, width: 480, height: 240, captionControls: true as const, download: { src: 'blob:x', name: 'x.png' } }
+    const single = layoutOf(100, { ...picture, count: 1, index: 0 })
+    const several = layoutOf(100, { ...picture, count: 12, index: 0 })
+    expect(several.minWidth).toBeGreaterThan(single.minWidth)
+    expect(several.width).toBe(several.minWidth)
+    expect(several.preview!.width).toBeGreaterThan(single.preview!.width)
+    expect(layoutOf(600, { ...picture, count: 12, index: 0 }).width).toBe(600)
+    // Without host controls a counted picture keeps today's smallest width.
+    expect(layoutOf(100, { image, width: 480, height: 240, count: 12, index: 0 }).minWidth).toBe(single.minWidth)
+  })
+
   it('suppresses the text region when an image preview is active', () => {
     const scene = fixtureScene('withMismatch')
     const node = nodeOf(scene, 'img')

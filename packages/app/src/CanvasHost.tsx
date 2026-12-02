@@ -31,6 +31,7 @@ import {
   partialExecutionButtons,
   scenesEqual,
   splitPreviewRect,
+  pictureCaptionControls,
   toolboxButton,
   toolboxSeparator,
   updateSceneNodePositions,
@@ -1179,7 +1180,17 @@ export function NodeOutputPager(props: {
   readonly rect: EditorWorldRect
   readonly scale: number
   readonly opacity?: number
-  readonly hovered?: boolean
+  /**
+   * A picture's controls sit in the "Preview" heading row at the top of
+   * `rect`, which spans the whole preview, with this text beside them.
+   */
+  readonly heading?: {
+    readonly state?: string | undefined
+    readonly size?: string | undefined
+    readonly color?: string | undefined
+  } | undefined
+  /** Screen pixels of `rect` outside the canvas, cut off the heading controls. */
+  readonly clip?: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number } | undefined
   readonly canvas: HTMLCanvasElement
   readonly onPrevious: () => void
   readonly onNext: () => void
@@ -1188,6 +1199,10 @@ export function NodeOutputPager(props: {
 }) {
   const message = useAppMessage()
   const mediaKind = () => props.mediaKind ?? 'image'
+  const inHeading = () => mediaKind() === 'image' && props.refusal === undefined
+  const heading = () => props.heading ?? {}
+  const fit = () => pictureHeadingFit(props.count, props.index, props.download !== undefined, props.onOpen !== undefined,
+    heading().size, heading().color, props.rect.width / props.scale)
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
@@ -1196,6 +1211,10 @@ export function NodeOutputPager(props: {
     opacity: props.opacity ?? 1,
     '--node-output-caption-inset': `${canvasPaintTokens.preview.caption.padLeft}px`,
     '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
+    ...(props.clip === undefined ? {} : {
+      'clip-path': `inset(${[props.clip.top, props.clip.right, props.clip.bottom, props.clip.left]
+        .map((inset) => `${inset / props.scale}px`).join(' ')})`,
+    }),
   })
   let root!: HTMLDivElement
   const page = (action: () => void): void => {
@@ -1238,7 +1257,7 @@ export function NodeOutputPager(props: {
       data-testid="node-output-pager"
       data-output-key={props.outputKey}
       data-media-kind={mediaKind()}
-      data-hovered={props.hovered ? '' : undefined}
+      data-heading={inHeading() ? '' : undefined}
       data-saved={savedPaths().length > 0 ? '' : undefined}
       style={style()}
       onWheel={(event) => forwardOverlayWheel(event, props.canvas)}
@@ -1256,29 +1275,39 @@ export function NodeOutputPager(props: {
     >
       {/* A refused output is only its caption row, which paints the reason. */}
       <Show when={props.refusal}>{(reason) => <span class="visually-hidden" role="alert">{reason()}</span>}</Show>
-      <Show when={props.refusal === undefined}>
+      <Show when={inHeading()}>
+        <div class="node-output-heading" role="group" aria-label={`${props.title} execution images`}
+          style={{ left: `${fit().left}px`, height: `${defaultTokens.previewCaptionHeight}px`, font: previewHeadingFonts().detail }}>
+          <Show when={heading().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
+          <Show when={props.count > 1}>
+            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous image for ${props.title}`} onClick={() => page(props.onPrevious)} />
+            <span class="node-output-count" aria-live="polite" aria-label={`Image ${props.index + 1} of ${props.count} for ${props.title}`}>{props.index + 1}/{props.count}</span>
+            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next image for ${props.title}`} onClick={() => page(props.onNext)} />
+          </Show>
+          <Show when={fit().detail}>{(detail) => <span class="node-output-heading-detail">{detail()}</span>}</Show>
+          <Show when={props.download}>
+            {(download) => <PreviewDownload class="node-output-heading-download" download={download()} label={message('appView.images.download')} icon={Download} />}
+          </Show>
+          <Show when={props.onOpen !== undefined}>
+            <ProductButton icon={Images} size="compact" type="button" class="node-output-open" data-tooltip-label={message('appView.images.openImage')}
+              aria-label={props.count > 1 ? `Open image ${props.index + 1} of ${props.count} for ${props.title}` : `Open image for ${props.title}`}
+              onClick={() => props.onOpen?.()} />
+          </Show>
+        </div>
+      </Show>
+      <Show when={props.refusal === undefined && !inHeading()}>
         <div class="node-output-pager-controls" role="group" aria-label={`${props.title} execution ${mediaKind()}s`}>
           <Show when={props.count > 1}>
-            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous ${mediaKind()} for ${props.title}`} disabled={mediaKind() !== 'image' && props.index <= 0} onClick={() => page(props.onPrevious)} />
-            <Show when={props.onOpen !== undefined} fallback={
-              <span class="node-output-position node-output-label" aria-label={`${mediaKind()} ${props.index + 1} of ${props.count} for ${props.title}`}>
-                <span>{props.index + 1}/{props.count}</span>
-              </span>
-            }>
-              <ProductButton size="compact" type="button" class="node-output-position" aria-label={`Open ${mediaKind()} ${props.index + 1} of ${props.count} for ${props.title}`} onClick={() => props.onOpen?.()}>
-                <span>{props.index + 1}/{props.count}</span>
-              </ProductButton>
-            </Show>
-            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next ${mediaKind()} for ${props.title}`} disabled={mediaKind() !== 'image' && props.index >= props.count - 1} onClick={() => page(props.onNext)} />
-          </Show>
-          <Show when={props.count === 1 && props.onOpen !== undefined}>
-            <ProductButton icon={Images} size="compact" type="button" class="node-output-position" aria-label={`Open image 1 of 1 for ${props.title}`} onClick={() => props.onOpen?.()}>Open image</ProductButton>
-          </Show>
-          <Show when={props.download}>
-            {(download) => <PreviewDownload class="node-output-download" download={download()} label="Download" />}
+            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous ${mediaKind()} for ${props.title}`} disabled={props.index <= 0} onClick={() => page(props.onPrevious)} />
+            <span class="node-output-position node-output-label" aria-label={`${mediaKind()} ${props.index + 1} of ${props.count} for ${props.title}`}>
+              <span>{props.index + 1}/{props.count}</span>
+            </span>
+            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next ${mediaKind()} for ${props.title}`} disabled={props.index >= props.count - 1} onClick={() => page(props.onNext)} />
           </Show>
           <Show when={props.onReveal}><ProductButton icon={ExternalLink} size="compact" type="button" class="node-output-reveal" onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></Show>
         </div>
+      </Show>
+      <Show when={props.refusal === undefined}>
         <Show when={savedPaths().length > 0}>
           <div class="node-output-path" data-tooltip-label={savedPaths().length > 1 ? savedPaths().map(filename).join('\n') : undefined} data-tooltip-path="">
             <Show when={savedPaths().length === 1} fallback={message('outputFile.savedCount', { count: savedPaths().length })}>
@@ -1290,6 +1319,44 @@ export function NodeOutputPager(props: {
       </Show>
     </div>
   )
+}
+
+let previewHeadingContext: CanvasRenderingContext2D | null | undefined
+const previewHeadingFonts = () => ({
+  label: `${defaultTokens.fontSize}px ${defaultTokens.fontFamily}`,
+  detail: `${Math.max(canvasPaintTokens.type.smallMinSize, defaultTokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${defaultTokens.fontFamily}`,
+})
+const previewHeadingTextWidth = (text: string, font: string): number => {
+  previewHeadingContext ??= document.createElement('canvas').getContext('2d')
+  if (previewHeadingContext === null) return text.length * defaultTokens.fontSize * 0.6
+  previewHeadingContext.font = font
+  return previewHeadingContext.measureText(text).width
+}
+
+/**
+ * Where a picture's heading controls start and which size text fits beside
+ * them in a heading row `width` wide. The size goes before any control does.
+ */
+function pictureHeadingFit(
+  count: number,
+  index: number,
+  download: boolean,
+  open: boolean,
+  size: string | undefined,
+  color: string | undefined,
+  width: number,
+): { readonly left: number; readonly detail: string | undefined } {
+  const fonts = previewHeadingFonts()
+  const controls = pictureCaptionControls(defaultTokens.previewCaptionHeight, previewHeadingTextWidth('Preview', fonts.label), {
+    countWidth: count > 1 ? previewHeadingTextWidth(`${index + 1}/${count}`, fonts.detail) : undefined,
+    download,
+    open,
+  })
+  const spacing = canvasPaintTokens.preview.caption.controls
+  const room = width - controls.start - controls.width - spacing.gap - spacing.detailMargin * 2
+  const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')
+  const detail = [full, size].find((text) => text !== undefined && text !== '' && previewHeadingTextWidth(text, fonts.detail) <= room)
+  return { left: controls.start, detail }
 }
 
 export function visibleOutputPagerRect(
@@ -1448,7 +1515,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   let gestureRefusalTimer: ReturnType<typeof setTimeout> | undefined
   let cancelCanvasFileDrop: (() => void) | undefined
   let lastCanvasPointer: { readonly x: number; readonly y: number } | undefined
-  const [previewPointer, setPreviewPointer] = createSolidSignal<{ readonly x: number; readonly y: number }>()
   let canvasEl!: HTMLCanvasElement
   let minimapEl!: HTMLCanvasElement
   const tabs = useSignal(props.app.tabs)
@@ -1762,6 +1828,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly preview: EditorWorldRect
     readonly output: ExecutedImagePreview
     readonly download?: NodePreview['download']
+    readonly heading?: { readonly state: string | undefined; readonly size: string | undefined; readonly color: string | undefined }
   }[]>([])
   createEffect(() => {
     const live = new Set([
@@ -1798,8 +1865,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       (item) => item.output.key,
       (item) => {
         const rect = mediaScreenRect(item.node, item.preview, viewport, canvas)
-        // A refusal's alert is not drawn, so it needs no room for controls.
-        return rect !== undefined && (item.output.refusal !== undefined || visibleOutputPagerRect(rect, canvas, viewport.scale) !== undefined)
+        // A refusal's alert is not drawn, so it needs no room for controls;
+        // heading controls are clipped to the canvas with their row.
+        return rect !== undefined && (item.output.refusal !== undefined || item.heading !== undefined ||
+          visibleOutputPagerRect(rect, canvas, viewport.scale) !== undefined)
       },
       (item) => active.has(`pager:${item.output.key}`) || selected.has(item.id) || viewer === item.output.key,
     )
@@ -1829,7 +1898,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     queueMicrotask(() => {
       const pager = [...document.querySelectorAll<HTMLElement>('[data-testid="node-output-pager"]')]
         .find((element) => element.dataset['outputKey'] === key)
-      pager?.querySelector<HTMLButtonElement>('.node-output-position')?.focus()
+      pager?.querySelector<HTMLButtonElement>('.node-output-open')?.focus()
     })
   }
   createEffect(() => {
@@ -3061,6 +3130,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     updateTheme()
     createEffect(() => renderer.setTypeDisplayNames((registry() ?? keptRegistry())?.typeDisplayNames))
     createEffect(() => renderer.setRenamingNode(nodePrompt()?.nodeId))
+    // A picture whose heading controls are mounted shows its count and size there.
+    createEffect(() => renderer.setPreviewHeadingControls(Object.fromEntries(visibleOutputPreviewKeys().flatMap((key) => {
+      const item = outputImagePreviewFor(key)
+      return item?.heading === undefined ? [] : [[item.id, true as const]]
+    }))))
     createEffect(() => {
       const summaries = { ...editorSummaries() }
       const tab = activeTab()
@@ -6325,11 +6399,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       regions.set(JSON.stringify([tab.store.doc.lineage, gid, viewedPath]),
         (scene) => renderer.sceneWithBodyRegions(scene, model.previews, nodeOutputTexts))
       renderer.setNodeOutputTexts(nodeOutputTexts)
-      const previews = Object.fromEntries(Object.entries(model.previews).map(([id, preview]) => [id,
-        model.executedImages[id]?.images.some((image) => image.virtualPath !== undefined)
-          ? { ...preview, savedCaptionHeight: defaultTokens.previewCaptionHeight }
-          : preview,
-      ]))
+      const previews = Object.fromEntries(Object.entries(model.previews).map(([id, preview]) => {
+        const output = model.executedImages[id]
+        return [id, {
+          ...preview,
+          ...(output?.images.some((image) => image.virtualPath !== undefined) ? { savedCaptionHeight: defaultTokens.previewCaptionHeight } : {}),
+          ...(output !== undefined && output.refusal === undefined && (output.mediaKind === undefined || output.mediaKind === 'image')
+            ? { captionControls: true as const }
+            : {}),
+        }]
+      }))
       renderer.setNodePreviews(previews)
       // Background overlay updates must not dismiss a still-valid user decision.
       refreshProblemBox()
@@ -6404,18 +6483,27 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const content = model.previews[node.id]
         const preview = node.layout.preview
         // A folded or pending preview is only its caption row. A refused
-        // output keeps its pager there for the accessible reason alone.
+        // output keeps its pager there for the accessible reason alone. A
+        // picture's controls sit in its heading row, so its pager spans the
+        // whole preview and draws nothing over the picture.
+        const heading = output?.refusal === undefined && (output?.mediaKind === undefined || output.mediaKind === 'image')
         const mediaRect = preview === undefined
           ? undefined
           : preview.compact === true
             ? output?.refusal === undefined ? undefined : preview
-            : splitPreviewRect(preview, defaultTokens.previewCaptionHeight).media
+            : heading ? preview : splitPreviewRect(preview, defaultTokens.previewCaptionHeight).media
+        const size = content !== undefined && content.status === undefined && Number.isFinite(content.width) && (content.width ?? 0) > 0 &&
+          Number.isFinite(content.height) && (content.height ?? 0) > 0
+          ? `${Math.round(content.width!)} x ${Math.round(content.height!)}`
+          : undefined
+        const state = content?.state === 'cached' ? 'last resolved' : content?.state === 'estimate' ? '\u2248 before running' : undefined
         return output !== undefined && mediaRect !== undefined
           ? [{
               id: node.id,
               title: node.layout.title,
               node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
               preview: mediaRect,
+              ...(heading && preview?.compact !== true ? { heading: { state, size, color: content?.colorTransform } } : {}),
               output,
               ...(content?.download === undefined || (output.mediaKind !== undefined && output.mediaKind !== 'image')
                 ? {}
@@ -7214,15 +7302,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     let lastClientPointer: { x: number; y: number } | undefined
     const rememberWindowPointer = (e: PointerEvent): void => {
       lastClientPointer = { x: e.clientX, y: e.clientY }
-      setPreviewPointer(e.target === canvasEl || (e.target instanceof Element && e.target.closest('.node-output-pager'))
-        ? lastClientPointer : undefined)
-    }
-    const forgetPreviewPointer = (e: PointerEvent): void => {
-      if (e.relatedTarget === null) setPreviewPointer(undefined)
     }
     window.addEventListener('pointermove', rememberWindowPointer, { capture: true, passive: true })
     window.addEventListener('pointerdown', rememberWindowPointer, { capture: true, passive: true })
-    window.addEventListener('pointerout', forgetPreviewPointer, { passive: true })
 
     const showArmedPlacement = (placement: ArmedPlacement, pointer: { x: number; y: number }): void => {
       const ghost = armedPlacementGhost(placement.displayName, pointer, placement.geometry)
@@ -8233,7 +8315,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       canvasEl.removeEventListener('pointerleave', forgetPointer)
       window.removeEventListener('pointermove', rememberWindowPointer, { capture: true })
       window.removeEventListener('pointerdown', rememberWindowPointer, { capture: true })
-      window.removeEventListener('pointerout', forgetPreviewPointer)
       canvasEl.removeEventListener('dragenter', onFileDragEnter)
       canvasEl.removeEventListener('dragover', onFileDragOver)
       canvasEl.removeEventListener('dragleave', onFileDragLeave)
@@ -8973,7 +9054,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const current = item()
           if (current === undefined) return undefined
           const rect = mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
-          return rect === undefined || current.output.refusal !== undefined ? rect : visibleOutputPagerRect(rect, canvasClientRect(), editorViewport().scale * current.paintScale)
+          return rect === undefined || current.output.refusal !== undefined || current.heading !== undefined
+            ? rect
+            : visibleOutputPagerRect(rect, canvasClientRect(), editorViewport().scale * current.paintScale)
         }
         const page = (index: number): void => {
           const currentItem = item()
@@ -9005,11 +9088,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     rect={rect()}
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}
-                    hovered={(() => {
-                      const pointer = previewPointer()
+                    heading={current().heading}
+                    clip={current().heading === undefined ? undefined : (() => {
                       const area = rect()
-                      return pointer !== undefined && pointer.x >= area.x && pointer.x < area.x + area.width &&
-                        pointer.y >= area.y && pointer.y < area.y + area.height
+                      const canvas = canvasClientRect()
+                      return {
+                        top: Math.max(0, canvas.top - area.y),
+                        right: Math.max(0, area.x + area.width - canvas.left - canvas.width),
+                        bottom: Math.max(0, area.y + area.height - canvas.top - canvas.height),
+                        left: Math.max(0, canvas.left - area.x),
+                      }
                     })()}
                     canvas={canvasEl}
                     onPrevious={() => page(current().output.index - 1)}

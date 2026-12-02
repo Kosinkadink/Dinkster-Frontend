@@ -13,6 +13,8 @@ export function AppPreviewSurface(props: {
   readonly ariaLabelledBy: string
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: ((preferences: VideoPreferences) => void) | undefined
+  /** The card's heading row shows the picture's count and download. */
+  readonly actionsInHeading?: boolean
 }) {
   let canvas: HTMLCanvasElement | undefined
   let announcedSourceKey: string | undefined
@@ -95,7 +97,7 @@ export function AppPreviewSurface(props: {
   }
   const countLabel = (): string | undefined => {
     const preview = props.surface.preview
-    if (preview?.kind === 'video') return undefined
+    if (preview?.kind === 'video' || props.actionsInHeading === true) return undefined
     return (preview?.count ?? 0) > 1 ? `${(preview?.index ?? 0) + 1}/${preview!.count}` : undefined
   }
   const dimensionsLabel = (): string | undefined => {
@@ -161,7 +163,7 @@ export function AppPreviewSurface(props: {
                 </Show>
               </div>
             </Show>
-            <Show when={preview().kind !== 'video' && preview().download}>
+            <Show when={preview().kind !== 'video' && props.actionsInHeading !== true && preview().download}>
               {(download) => (
                 <PreviewDownload
                   class="app-preview-download"
