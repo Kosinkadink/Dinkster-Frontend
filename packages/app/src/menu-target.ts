@@ -78,7 +78,7 @@ export function menuFlat(groups: readonly ResolvedMenuGroup[]): { item: MenuItem
 }
 
 /** A selected frame covers descendants, including through nested frames. */
-export function selectionOnSurface(
+export function selectionSurfaces(
   scene: Scene,
   selection: { readonly nodes: ReadonlySet<string>; readonly reroutes: ReadonlySet<string>; readonly groups: ReadonlySet<string> },
 ) {
@@ -98,8 +98,19 @@ export function selectionOnSurface(
     ...reroutes,
     ...groups,
   ].map((item) => item.source?.frameId))
-  if (surfaces.size !== 1) return undefined
-  return { nodes: selected, reroutes, groups }
+  return [...surfaces].map((frameId) => ({
+    nodes: selected.filter((node) => node.source?.frameId === frameId),
+    reroutes: reroutes.filter((point) => point.source?.frameId === frameId),
+    groups: groups.filter((group) => group.source?.frameId === frameId),
+  }))
+}
+
+export function selectionOnSurface(
+  scene: Scene,
+  selection: { readonly nodes: ReadonlySet<string>; readonly reroutes: ReadonlySet<string>; readonly groups: ReadonlySet<string> },
+) {
+  const surfaces = selectionSurfaces(scene, selection)
+  return surfaces.length === 1 ? surfaces[0] : undefined
 }
 
 /** Group bounds belong to one drawn surface, not merely one graph definition. */
