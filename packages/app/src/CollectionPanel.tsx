@@ -55,6 +55,7 @@ export interface CollectionPanelState {
 export function CollectionPanel(props: {
   readonly sources: readonly CollectionSource[]
   readonly initialSourceId?: string
+  readonly initialFolder?: string
   /** A canvas row can own the filter input while this panel owns its results. */
   readonly search?: {
     readonly query: () => string
@@ -191,7 +192,7 @@ export function CollectionPanel(props: {
   )
   const [localQuery, setQuery] = createSolidSignal('')
   const query = () => props.search?.query() ?? localQuery()
-  const [folder, setFolder] = createSolidSignal('')
+  const [folder, setFolder] = createSolidSignal(props.initialFolder ?? '')
   const [filters, setFilters] = createSolidSignal<Readonly<Record<string, string>>>(props.initialFilters ?? {})
   const [items, setItems] = createSolidSignal<readonly CollectionEntry[]>([])
   const [cursor, setCursor] = createSolidSignal<string | undefined>(undefined)

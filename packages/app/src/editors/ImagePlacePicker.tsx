@@ -14,10 +14,12 @@ import { failureMessage } from '../request-failure.js'
 
 export function ImagePlacePicker(props: {
   readonly connection: DinksterConnection
+  readonly initial: Json | undefined
   readonly current: () => boolean
   readonly commit: (value: Json) => void
   readonly close: () => void
 }) {
+  const initial = typeof props.initial === 'string' ? /^mounts\/([^/]+)(?:\/(.*))?$/.exec(props.initial) : null
   const [sources, setSources] = createSignal<readonly AssetSourceAdapter[]>([])
   const [place, setPlace] = createSignal<{ source: string; folder: string; count: number }>()
   const [error, setError] = createSignal<string>()
@@ -50,6 +52,8 @@ export function ImagePlacePicker(props: {
     <div class="asset-editor-body">
       <section class="asset-browser-section" aria-label="Image places">
         <CollectionPanel sources={sources().map((source) => assetCollectionSource(source, { fixedKind: 'media/image' }))}
+          {...(initial === null ? {} : { initialSourceId: `mount:${initial[1]}`, initialFolder: initial[2] ?? '' })}
+          recursive={false}
           variant="select" defaultMode="grid" searchPriority="primary"
           searchLabel="Search images" searchPlaceholder="Search images"
           navigation={(controls) => {
@@ -57,7 +61,7 @@ export function ImagePlacePicker(props: {
             return <AssetBrowserNavigation sources={sources().map((source) => assetCollectionSource(source, { fixedKind: 'media/image' }))}
               selectedId={controls.selectedId()} select={controls.select} folder={controls.folder()}
               navigate={controls.navigate} mode={controls.mode()} setMode={controls.setMode}
-              recursive={false} setRecursive={() => {}}
+              recursive={false}
               firstLoadFailed={controls.firstLoadFailed()} />
           }}
           entryContent={(entry) => <AssetEntryContent entry={entry()} />} />

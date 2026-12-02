@@ -1259,7 +1259,7 @@ export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
     }
     if (ed.spec?.place === true) {
       return <ModalSurface title="Choose image place" modalId="image-place" onRequestClose={implementation.close}>
-        <ImagePlacePicker connection={backend.connection} current={unchanged}
+        <ImagePlacePicker connection={backend.connection} current={unchanged} initial={ed.initial}
           close={implementation.close} commit={(value) => { void implementation.commitValue(value) }} />
       </ModalSurface>
     }

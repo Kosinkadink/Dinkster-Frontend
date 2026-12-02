@@ -14,7 +14,7 @@ export function AssetBrowserNavigation(props: {
   readonly folder: string
   readonly navigate: (path: string) => void
   readonly recursive: boolean
-  readonly setRecursive: (value: boolean) => void
+  readonly setRecursive?: (value: boolean) => void
   readonly mode: CollectionViewMode
   readonly setMode: (mode: CollectionViewMode) => void
   readonly firstLoadFailed: boolean
@@ -28,7 +28,7 @@ export function AssetBrowserNavigation(props: {
           id: source.id, label: source.id === 'all-mounts' ? message('assets.mounts.all') : source.label, value: source.id,
         }))}
         onReselect={() => props.navigate('')}
-        onSelect={(option) => { props.setRecursive(true); props.select(option.value) }} />
+        onSelect={(option) => { props.setRecursive?.(true); props.select(option.value) }} />
       <div class="asset-path-segments"><For each={segments()}>{(part, index) => <>
         <span aria-hidden="true">/</span>
         <Show when={index() < segments().length - 1} fallback={<span aria-current="page">{part}</span>}>
@@ -37,8 +37,8 @@ export function AssetBrowserNavigation(props: {
       </>}</For></div>
     </nav>
     <div class="asset-view-controls">
-      <Show when={props.selectedId !== 'all-mounts'}>
-        <ProductSegmented label={message('assets.depth.label')} value={String(props.recursive)} onChange={(value) => props.setRecursive(value === 'true')}
+      <Show when={props.selectedId !== 'all-mounts' && props.setRecursive !== undefined}>
+        <ProductSegmented label={message('assets.depth.label')} value={String(props.recursive)} onChange={(value) => props.setRecursive?.(value === 'true')}
           options={[{ value: 'false', label: message('assets.depth.this') }, { value: 'true', label: message('assets.depth.subfolders') }]} />
       </Show>
       <Show when={!props.firstLoadFailed}><div class="asset-view-switch">
