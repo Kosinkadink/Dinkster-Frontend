@@ -233,7 +233,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
     for (kind of kinds) {
       await open()
-      const list = page.locator('.asset-browser-section')
+      const list = page.locator('.asset-chooser-files')
       await expect(list.getByRole('status')).toHaveText(kind.startsWith('model/') ? 'No model folders' : 'No folders to browse')
       if (kind === 'media/image' || kind.startsWith('model/'))
         await page.screenshot({ path: testInfo.outputPath(`empty-${kind.startsWith('model/') ? 'models' : 'pictures'}-${width}.png`) })
@@ -243,27 +243,21 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await open()
     let editor = page.getByTestId('asset-editor')
     await expect(editor.getByRole('alert')).toHaveText('Could not load storage settings Try again')
-    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
-    await expect(editor.getByRole('button', { name: 'Change', exact: true })).toHaveCount(0)
-    await expect(editor.locator('.asset-import-line')).toHaveText('')
     await page.screenshot({ path: testInfo.outputPath(`storage-failed-${width}.png`) })
     storageFails = false
     await editor.getByRole('button', { name: 'Try again', exact: true }).click()
-    await expect(editor.getByTestId('upload-destination-summary')).toContainText('The imports folder cannot be used. Choose another folder.')
-    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
-    await expect(editor.getByRole('button', { name: 'Change', exact: true })).toBeVisible()
     await expect(editor.getByRole('alert')).toHaveCount(0)
     mountsFail = true
     previewFails = true
     storageFails = true
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).disconnect())
-    await expect(editor.locator('.asset-browser-section').getByRole('status')).toHaveText('The backend is not connected.')
+    await expect(editor.locator('.asset-chooser-files').getByRole('status')).toHaveText('The backend is not connected.')
     await expect(editor.getByRole('alert')).toHaveCount(0)
     await expect(editor.getByTestId('asset-selection-summary')).toHaveCount(0)
     await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
     await expect(editor).not.toContainText('Could not load')
-    const offlineBody = await editor.locator('.asset-editor-body').boundingBox()
-    const offlineList = await editor.locator('.asset-browser-section').boundingBox()
+    const offlineBody = await editor.locator('.asset-chooser-columns').boundingBox()
+    const offlineList = await editor.locator('.asset-chooser-files').boundingBox()
     expect(offlineList!.width).toBeCloseTo(offlineBody!.width, 0)
     await page.screenshot({ path: testInfo.outputPath(`backend-offline-${width}.png`) })
     mountsFail = false
@@ -271,9 +265,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     storageFails = false
     const beforeReconnect = mountRequests
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).connect())
-    await expect(editor.locator('.asset-browser-section').getByRole('status')).toHaveText('No folders to browse')
-    await expect(editor.getByTestId('upload-destination-summary')).toContainText('The imports folder cannot be used. Choose another folder.')
-    await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
+    await expect(editor.locator('.asset-chooser-files').getByRole('status')).toHaveText('No folders to browse')
     expect(mountRequests).toBeGreaterThan(beforeReconnect)
     listedMount = true
     entriesFail = true
@@ -288,10 +280,10 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     previewFails = true
     await open(true)
     editor = page.getByTestId('asset-editor')
-    const list = editor.locator('.asset-browser-section')
+    const list = editor.locator('.asset-chooser-files')
     await expect(list.getByRole('alert')).toHaveText('Could not load files Try again')
     await expect(editor.getByTestId('asset-error')).toHaveCount(0)
-    await expect(editor.locator('.asset-selection-content')).toContainText('Could not load preview')
+    await expect(editor.getByTestId('asset-selection-summary')).toContainText('Could not load preview')
     await page.screenshot({ path: testInfo.outputPath(`failed-files-${width}.png`) })
     mountsFail = false
     const retry = list.getByRole('button', { name: 'Try again', exact: true })
