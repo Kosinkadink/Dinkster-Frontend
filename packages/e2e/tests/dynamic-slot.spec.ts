@@ -2,17 +2,18 @@ import { expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
 
-async function pinPoint(page: Page, nodeId: string, portId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate(({ nodeId, portId }) => {
+async function pinPoint(page: Page, nodeId: string, portId: string, direction?: 'in' | 'out'): Promise<{ x: number; y: number }> {
+  return page.evaluate(({ nodeId, portId, direction }) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
-    const pin = node.layout.pins.find((item) => item.portId === portId)!
+    const pin = node.layout.pins.find((item) => item.portId === portId && !item.widgetTap &&
+      (direction === undefined || item.direction === direction))!
     if (!pin) throw new Error(`no pin '${nodeId}/${portId}'`)
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return {
       x: rect.left + node.x + (pin.direction === 'out' ? node.layout.width : 0),
       y: rect.top + node.y + pin.y,
     }
-  }, { nodeId, portId })
+  }, { nodeId, portId, direction })
 }
 
 async function rowPoint(page: Page, inputId: string): Promise<{ x: number; y: number }> {
@@ -34,7 +35,7 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
 }
 
 async function connect(page: Page, producer = 'image'): Promise<void> {
-  await drag(page, await pinPoint(page, producer, 'out'), await pinPoint(page, 'slot', 'slot'))
+  await drag(page, await pinPoint(page, producer, 'out', 'out'), await pinPoint(page, 'slot', 'slot', 'in'))
 }
 
 async function disconnect(page: Page): Promise<void> {
@@ -145,6 +146,47 @@ test('generic producer connects without selecting a variant', async ({ page }) =
   expect(await visibleWidgetIds(page)).toEqual([])
 })
 
+test('fresh pointer wiring uses the image-list output rather than its same-named asset widget tap', async ({ page }) => {
+  await page.evaluate(async () => {
+    const image = { kind: 'concrete', name: 'IMAGE' }
+    const images = { kind: 'list', element: image }
+    window.__dinksterTest!.app.registerSchemas([
+      {
+        type: 'ImageListWithTapE2E', displayName: 'Image List With Tap', category: 'test', source: 'v3', isOutputNode: false,
+        body: [
+          { kind: 'input', id: 'out', type: { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } }, optional: true,
+            widget: { widgetType: 'ASSET', options: {}, default: [], kind: 'media/image' } },
+          { kind: 'output', id: 'out', type: images },
+        ],
+      },
+      {
+        type: 'ImageOrListE2E', displayName: 'Image Or List', category: 'test', source: 'v3', isOutputNode: true,
+        body: [
+          { kind: 'typeChoice', id: 'slot', rows: [], required: true, typeVariable: 'T', default: 'one',
+            variants: [{ key: 'one', type: image, rows: [] }, { key: 'many', type: images, rows: [] }] },
+          { kind: 'output', id: 'out', type: { kind: 'variable', templateId: 'T' } },
+        ],
+      },
+    ])
+    await window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'image-list-tap-e2e', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        image: { id: 'image', type: 'ImageListWithTapE2E', values: {} },
+        slot: { id: 'slot', type: 'ImageOrListE2E', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 10 } },
+      view: { graphs: { g0: { nodes: {
+        image: { position: { x: 80, y: 100 } }, slot: { position: { x: 500, y: 180 } },
+      } } } },
+    }, 'Image List With Tap')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+
+  await connect(page)
+  const compiled = await page.evaluate(() => window.__dinksterTest!.app.compileTab(window.__dinksterTest!.app.activeTab()!))
+  expect(compiled, JSON.stringify(compiled)).toMatchObject({ ok: true })
+  expect(selectedVariant(await activeDoc(page))).toBe('many')
+})
+
 test('manual specialization switches variants and preserves branch-local values', async ({ page }) => {
   await connect(page, 'generic')
   await specialize(page, 'image')
@@ -192,11 +234,11 @@ test('a stale specialization is marked in the Problems panel and clears when res
   await connect(page, 'image')
   await specialize(page, 'latent')
   await page.getByRole('tab', { name: /^Problems/ }).click()
-  await expect(problems).toContainText('solve.slot.staleSpecialization')
+  await expect(problems).toContainText('Slot is set to latent data, but Image Producer sends an image.')
   const slotRowMark = () => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['slot']?.['slot'])
   await expect.poll(slotRowMark).toBe('warning')
   // Derived, not logged: fixing the choice removes the entry on the next build.
   await specialize(page, 'image')
-  await expect(problems).not.toContainText('solve.slot.staleSpecialization')
+  await expect(problems).not.toContainText('Slot is set to latent data, but Image Producer sends an image.')
   await expect.poll(slotRowMark).toBeUndefined()
 })
