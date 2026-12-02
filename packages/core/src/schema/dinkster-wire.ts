@@ -512,7 +512,10 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'COMBO': {
-      checkWidgetFields(descriptor, ['type', 'options', 'remote', 'editableOptions', 'optionsInput'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'options', 'remote', 'editableOptions', 'optionsInput', 'fitOptions'], where, diags)
+      if (descriptor['fitOptions'] !== undefined && typeof descriptor['fitOptions'] !== 'boolean') {
+        throw new Error(`${where}.fitOptions must be a boolean`)
+      }
       if (descriptor['editableOptions'] !== undefined && typeof descriptor['editableOptions'] !== 'boolean') {
         throw new Error(`${where}.editableOptions must be a boolean`)
       }
@@ -864,6 +867,7 @@ function widgetFor(
       labelOn?: unknown
       labelOff?: unknown
       editableOptions?: unknown
+      fitOptions?: unknown
       optionsInput?: unknown
       min?: unknown
       max?: unknown
@@ -1036,6 +1040,7 @@ function widgetFor(
         options: options !== undefined ? { options } : {},
         ...(lookedOptions !== undefined ? { looked: { options: lookedOptions } } : {}),
         ...(descriptor.editableOptions === true ? { editableOptions: true as const } : {}),
+        ...(descriptor.fitOptions === true ? { fitOptions: true as const } : {}),
         ...(typeof descriptor.optionsInput === 'string' ? { optionsInput: descriptor.optionsInput } : {}),
         ...(remote !== undefined ? { remote } : {}),
         ...(dflt !== undefined ? { default: dflt } : {}),
