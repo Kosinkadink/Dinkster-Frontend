@@ -1,8 +1,6 @@
 import { mkdir } from 'node:fs/promises'
 import { expect, nativeAppViewTest as test, type Page } from './fixtures.js'
 
-const proofDir = '/tmp/audit-f6-p2-proof'
-
 async function rowPoint(page: Page, inputId: string) {
   return page.evaluate((inputId) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n0')!
@@ -15,7 +13,7 @@ async function rowPoint(page: Page, inputId: string) {
 async function openCombo(page: Page, inputId: string) {
   const point = await rowPoint(page, inputId)
   await page.mouse.click(point.x, point.y)
-  await expect(page.getByTestId('combo-dropdown')).toHaveAttribute('data-remote', 'ready')
+  await expect(page.locator('[data-editor-surface="in-row-list"]')).toHaveAttribute('data-lookup', 'ready')
 }
 
 async function value(page: Page, inputId: string) {
@@ -23,7 +21,8 @@ async function value(page: Page, inputId: string) {
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n0!.values[inputId], inputId)
 }
 
-test('proves wire20 manual control policy, CAS, TTL, and phase1 fallback through the current live wire', async ({ page }) => {
+test('proves wire20 manual control policy, CAS, TTL, and phase1 fallback through the current live wire', async ({ page }, testInfo) => {
+  const proofDir = testInfo.outputPath('remote-policy-proof')
   await mkdir(proofDir, { recursive: true })
   const calls = new Map<string, number>()
   let releaseEdit!: () => void
@@ -86,24 +85,26 @@ test('proves wire20 manual control policy, CAS, TTL, and phase1 fallback through
   })
 
   await openCombo(page, 'first')
-  await page.getByTestId('remote-refresh').click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect.poll(() => value(page, 'first')).toBe('first-new-a')
   await page.screenshot({ path: `${proofDir}/01-first-published-and-applied.png`, animations: 'disabled' })
   await page.keyboard.press('Control+z')
   await expect.poll(() => value(page, 'first')).toBe('first-old')
   await openCombo(page, 'first')
-  await expect(page.getByRole('option')).toHaveText(['first-old', 'first-new-a', 'first-new-b'])
+  await expect(page.getByRole('option')).toHaveText(['first-new-a', 'first-new-b'])
+  await expect(page.locator('.dinkster-canvas-side-fact').filter({ has: page.getByText('Saved', { exact: true }) }).locator('dd')).toHaveText('first-old')
+  await expect(page.locator('.dinkster-canvas-side-problem')).toContainText('Not in the current list')
   await page.screenshot({ path: `${proofDir}/02-first-one-undo-value-only.png`, animations: 'disabled' })
   await page.keyboard.press('Escape')
 
   await openCombo(page, 'last')
-  await page.getByTestId('remote-refresh').click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect.poll(() => value(page, 'last')).toBe('last-new-b')
   await page.screenshot({ path: `${proofDir}/03-last-applied.png`, animations: 'disabled' })
   await page.keyboard.press('Escape')
 
   await openCombo(page, 'edit')
-  await page.getByTestId('remote-refresh').click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
     command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'edit', value: 'user-edit' },
   }))
@@ -122,7 +123,7 @@ test('proves wire20 manual control policy, CAS, TTL, and phase1 fallback through
   await page.keyboard.press('Escape')
 
   await openCombo(page, 'legacy')
-  await page.getByTestId('remote-refresh').click()
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await expect.poll(() => calls.get('legacy')).toBe(2)
   await expect(value(page, 'legacy')).resolves.toBe('legacy-old')
   await page.screenshot({ path: `${proofDir}/06-phase1-no-policy-unchanged.png`, animations: 'disabled' })
