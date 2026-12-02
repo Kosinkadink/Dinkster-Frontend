@@ -401,6 +401,9 @@ export function compilerProblemMessage(
   registry: ProblemSchemaRegistry | undefined,
 ): string | undefined {
   if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
+  if (diagnostic.code === 'dinksterGraph.gatherNonConcrete' || diagnostic.code === 'dinksterGraph.flattenNonConcrete') {
+    return t('problemBox.collectedTypeUnknown')
+  }
   const input = diagnostic.data?.['input']
   const output = diagnostic.data?.['output']
   if (diagnostic.code === 'compile.port.unknownInput' && typeof input === 'string') return t('problemBox.inputGone', { input })

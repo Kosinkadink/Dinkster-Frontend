@@ -79,6 +79,42 @@ const diagnostic = (refs?: Parameters<typeof diag>[4]) =>
   diag('error', 'command', 'link.connect', "link.connect: unknown port 'model'", refs)
 
 describe('problemDisplay', () => {
+  it('explains an unknown collected type on the leaving pin for every collecting choice', () => {
+    for (const mode of ['gather', 'compact', 'flatten'] as const) {
+      const doc: WorkflowDocument = {
+        ...document(),
+        root: asGraphDefId('root'),
+        graphs: {
+          root: { id: asGraphDefId('root'), name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+            loop: { id: asNodeId('loop'), type: '#body', values: { $times: 3 },
+              region: { kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: mode } } } },
+          } },
+          body: { id: asGraphDefId('body'), name: 'Make values', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+            nodes: { work: { id: asNodeId('work'), type: 'Work', values: {} } },
+            boundary: { body: [{ kind: 'output', id: 'result', displayName: 'value',
+              binds: { kind: 'port', node: asNodeId('work'), port: asPortId('value') } }] },
+          },
+        },
+      }
+      const work: NodeSchema = { type: 'Work', displayName: 'Make value', source: 'v3', category: 'test', isOutputNode: true,
+        body: [{ kind: 'output', id: 'value', type: mode === 'flatten'
+          ? { kind: 'list', element: { kind: 'variable', templateId: 'T' } }
+          : { kind: 'variable', templateId: 'T' } }],
+      }
+      const resolve = (type: string) => type === work.type ? work : undefined
+      const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' },
+        connection: asConnectionId('local'), schemaHash: 'test', graphFeatures: ['regions'] })
+      expect(result.ok).toBe(false)
+      if (result.ok) throw new Error('An unknown collected type must refuse Run')
+      const projection = deriveProblemProjection({ diagnostics: result.diagnostics, document: doc,
+        graphId: 'root', instancePath: [], portSideOf: () => 'output' })
+      const lines = problemBoxLines(projection.nodes.loop!,
+        [{ key: outputRowKey('result'), name: 'value', field: false }], () => '',
+        (line) => compilerProblemMessage(line.diagnostic, doc, { resolve }) ?? line.diagnostic.message)
+      expect(lines.map((line) => `${line.rowName}: ${line.message}`)).toContain('value: Its type is not known yet, so it cannot be collected.')
+    }
+  })
+
   it('shows a missing subgraph output source once by its drawn names without compiler details', () => {
     const doc: WorkflowDocument = {
       ...document(),

@@ -1790,6 +1790,7 @@
   "problemBox.outputSourceGone": "the output that fed it no longer exists.",
   "problemBox.namedOutputSourceGone": "\"{node}\" no longer has the output that fed it.",
   "problemBox.cannotRunWiring": "This cannot run as it is.",
+  "problemBox.collectedTypeUnknown": "Its type is not known yet, so it cannot be collected.",
   "problemBox.wiringWarning": "Something here may not work as it is.",
   "problemBox.inputGone": "This node no longer has the input \"{input}\". A wire is still connected to it.",
   "problemBox.outputGone": "This node no longer has the output \"{output}\". A wire is still connected to it.",
