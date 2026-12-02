@@ -269,12 +269,17 @@ export function commandForScene(
       const common = fromFrames.find((id) => toFrames.includes(id))
       const invocations: CommandInvocation[] = []
       const pending = new Map<string, BoundaryItem[]>()
-      const sourcePin = scene.nodes.find((node) => node.id === fromEndpoint.node)?.layout.pins.find((pin) =>
+      const sourceNode = scene.nodes.find((node) => node.id === fromEndpoint.node)
+      const sourceType = sourceNode?.layout.pins.find((pin) =>
         pin.direction === 'out' && pin.portId === (fromEndpoint.port ?? fromEndpoint.tap) &&
-        (pin.widgetTap === true) === (typeof fromEndpoint.tap === 'string'))
-      const eachFrames = sourcePin === undefined ? new Set<string>() : frameCrossing(scene,
-        { node: fromEndpoint.node, port: String(fromEndpoint.port ?? fromEndpoint.tap) },
-        { node: params.to.node, port: String(params.to.port) }, sourcePin.type).eachFrames
+        (pin.widgetTap === true) === (typeof fromEndpoint.tap === 'string'))?.type ??
+        (typeof fromEndpoint.tap === 'string' ? undefined : sourceNode?.layout.rows
+          .flatMap((row) => row.kind === 'section' ? row.hiddenPorts ?? [] : [])
+          .find((port) => port.direction === 'out' && port.portId === fromEndpoint.port)?.type)
+      const eachFrames = sourceType === undefined ? new Set<string>() : frameCrossing(scene,
+        typeof fromEndpoint.tap === 'string' ? { node: fromEndpoint.node, tap: fromEndpoint.tap }
+          : { node: fromEndpoint.node, port: String(fromEndpoint.port) },
+        { node: params.to.node, port: String(params.to.port) }, sourceType).eachFrames
       const expose = (endpoint: JsonObject & { node: string }, source: typeof from, frames: string[], side: 'inputs' | 'outputs'): JsonObject => {
         let end: JsonObject & { node: string } = { ...endpoint, node: source?.nodeId ?? endpoint.node }
         for (const frameId of frames) {
@@ -560,7 +565,7 @@ interface WidgetTapEndpointJson extends JsonObject {
 type BoundaryEndpointJson = (PortEndpointJson | WidgetTapEndpointJson) & { readonly viaReroute?: string }
 
 /** Types change at Repeat walls, not at the ordinary nodes on either end. */
-function frameCrossing(scene: Scene, from: { node: string; port: string | undefined }, to: { node: string; port: string | undefined }, type: TypeExpr) {
+function frameCrossing(scene: Scene, from: BoundaryEndpointJson, to: BoundaryEndpointJson, type: TypeExpr) {
   const ancestors = (nodeId: string): SceneNode[] => {
     const frames: SceneNode[] = []
     let parent = scene.nodes.find((node) => node.id === nodeId)?.source?.frameId
@@ -573,25 +578,29 @@ function frameCrossing(scene: Scene, from: { node: string; port: string | undefi
   }
   const fromFrames = ancestors(from.node), toFrames = ancestors(to.node)
   const common = fromFrames.find((frame) => toFrames.includes(frame))
-  let end = from
+  let end: BoundaryEndpointJson | undefined = from
   for (const frame of fromFrames) {
     if (frame === common) break
-    const link = scene.links.find((link) => link.boundary && link.from.kind === 'port' &&
-      link.from.node === end.node && link.from.port === end.port && link.to.kind === 'port' && link.to.node === frame.id)
-    const port = link?.to.kind === 'port' ? link.to.port : undefined
+    const endpoint: BoundaryEndpointJson | undefined = end
+    const link: SceneLink | undefined = endpoint === undefined ? undefined : scene.links.find((link) => link.boundary &&
+      (link.from.kind === 'port' && link.from.node === endpoint.node && link.from.port === endpoint.port ||
+       link.from.kind === 'widgetTap' && link.from.node === endpoint.node && link.from.input === endpoint.tap) &&
+      link.to.kind === 'port' && link.to.node === frame.id)
+    const port: string | undefined = link?.to.kind === 'port' ? link.to.port : undefined
     if (frame.regionKind === 'repeat') type = port === undefined ? { kind: 'list', element: type }
       : frame.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === port)!.type
-    end = { node: frame.id, port }
+    end = port === undefined ? undefined : { node: frame.id, port }
   }
   const inputs: { frame: SceneNode; port: string | undefined }[] = []
   end = to
   for (const frame of toFrames) {
     if (frame === common) break
-    const link = scene.links.find((link) => link.boundary && link.to.kind === 'port' &&
-      link.to.node === end.node && link.to.port === end.port && link.from.kind === 'port' && link.from.node === frame.id)
-    const port = link?.from.kind === 'port' ? link.from.port : undefined
+    const endpoint: BoundaryEndpointJson | undefined = end
+    const link: SceneLink | undefined = endpoint === undefined ? undefined : scene.links.find((link) => link.boundary && link.to.kind === 'port' &&
+      link.to.node === endpoint.node && link.to.port === endpoint.port && link.from.kind === 'port' && link.from.node === frame.id)
+    const port: string | undefined = link?.from.kind === 'port' ? link.from.port : undefined
     inputs.push({ frame, port })
-    end = { node: frame.id, port }
+    end = port === undefined ? undefined : { node: frame.id, port }
   }
   const eachFrames = new Set<string>()
   for (const { frame, port } of inputs.reverse()) {
@@ -2535,7 +2544,8 @@ export class InteractionController {
       fromTap: { node: hit.node.id, tap: hit.input },
       dropTargets: this.withBoundaryTargets(
         scene,
-        this.compatibleTargets(scene, hit.type, 'in', hit.node.id),
+        this.compatibleTargets(scene, hit.type, 'in', hit.node.id, undefined, false, undefined, false,
+          { node: hit.node.id, tap: hit.input }),
         hit.type,
         'in',
       ),
@@ -2679,7 +2689,7 @@ export class InteractionController {
     // From an output: seek inputs (or reroutes to drive, or the Outputs
     // boundary panel to expose the value).
     const targets = this.compatibleTargets(scene, hit.type, 'in', hit.node.id, undefined, false,
-      hit.pin.repeatControl === 'round' ? hit.node.id : undefined, true, hit.portId)
+      hit.pin.repeatControl === 'round' ? hit.node.id : undefined, true, pinEndpoint(hit.node.id, hit.pin))
     return {
       kind: 'link',
       presenceOrigin: { kind: 'port', node: hit.node.id, port: hit.portId, side: 'out' },
@@ -2716,7 +2726,7 @@ export class InteractionController {
         : this.withBoundaryTargets(
         scene,
         this.compatibleTargets(scene, hit.type, 'out', hit.node.id, undefined, hit.pin.acceptsList === true,
-          undefined, false, hit.portId),
+          undefined, false, pinEndpoint(hit.node.id, hit.pin)),
         hit.type,
         'out',
         hit.pin.acceptsList === true,
@@ -3148,7 +3158,9 @@ export class InteractionController {
     // link hit-testing, so a rewire gesture cannot grab one.
     const round = this.repeatFrame(scene, from.kind === 'port' ? { node: from.node, port: from.port } : {})
     const until = link.to.kind === 'port' ? this.repeatFrame(scene, { node: link.to.node, port: link.to.port }, 'until') : undefined
-    const targets = this.compatibleTargets(scene, anchorType, 'in', excludeNode, excludeReroute, false, round?.id ?? until?.id)
+    const targets = this.compatibleTargets(scene, anchorType, 'in', excludeNode, excludeReroute, false, round?.id ?? until?.id,
+      false, from.kind === 'port' ? { node: from.node, port: from.port }
+        : from.kind === 'widgetTap' ? { node: from.node, tap: from.input } : undefined)
     if (until !== undefined && link.to.kind === 'port') targets.add(dropTargetKey(until.id, link.to.port, 'in'))
     const to = link.to
     if (to.kind === 'boundary' && scene.boundaryNodes.some((node) =>
@@ -3237,14 +3249,15 @@ export class InteractionController {
     acceptsList = false,
     insideFrame?: string,
     allowCarry = false,
-    originPort?: string,
+    originEndpoint?: BoundaryEndpointJson,
   ): Set<string> {
     const keys = new Set<string>()
     const origin = scene.nodes.find((node) => node.id === excludeNode)
-    const compatible = (node: SceneNode, port: string, targetType: TypeExpr, targetAcceptsList = false): boolean => {
-      const from = direction === 'in' ? { node: excludeNode, port: originPort } : { node: node.id, port }
-      const to = direction === 'in' ? { node: node.id, port } : { node: excludeNode, port: originPort }
-      const crossed = originPort === undefined || insideFrame !== undefined || origin?.source?.frameId === node.id
+    const compatible = (node: SceneNode, port: string, targetType: TypeExpr, targetAcceptsList = false, widgetTap = false): boolean => {
+      const candidate = widgetTap ? { node: node.id, tap: port } : { node: node.id, port }
+      const from = direction === 'in' ? originEndpoint : candidate
+      const to = direction === 'in' ? candidate : originEndpoint
+      const crossed = from === undefined || to === undefined || insideFrame !== undefined || origin?.source?.frameId === node.id
         ? (direction === 'in' ? type : targetType)
         : frameCrossing(scene, from, to, direction === 'in' ? type : targetType).type
       return crossed !== undefined && linkTypesCompatible(scene, crossed,
@@ -3272,7 +3285,7 @@ export class InteractionController {
         if (pin.direction !== direction) continue
         if (pin.repeatControl === 'round' && origin?.source?.frameId !== node.id) continue
         if (pin.repeatControl === 'until' && origin?.source?.frameId !== node.id) continue
-        const ok = compatible(node, pin.portId, pin.type, pin.acceptsList)
+        const ok = compatible(node, pin.portId, pin.type, pin.acceptsList, pin.widgetTap === true)
         if (ok) keys.add(dropTargetKey(node.id, pin.portId, direction, pin.widgetTap === true))
       }
       // A closed box takes a wire for a port it hides.

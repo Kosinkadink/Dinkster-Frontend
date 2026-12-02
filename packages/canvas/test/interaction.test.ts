@@ -1568,9 +1568,12 @@ describe('occurrence region index pins', () => {
     const list: TypeExpr = { kind: 'list', element: int }
     const resolve = (type: string): NodeSchema | undefined => type.startsWith('#') ? undefined : {
       type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
-      body: [
+      body: type === 'ClosedList' ? [{ kind: 'section', id: 'box', collapsedByDefault: true,
+        rows: [{ kind: 'output', id: 'result', type: list }] }] : [
         { kind: 'input', id: 'value', type: type === 'List' ? list : int, optional: false },
         { kind: 'output', id: 'result', type: type === 'List' ? list : int },
+        ...(type === 'Tap' ? [{ kind: 'input' as const, id: 'number', type: int, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } }] : []),
       ],
     }
     const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-list-crossing', root: 'root', graphs: {
@@ -1578,12 +1581,14 @@ describe('occurrence region index pins', () => {
         loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
         source: { id: 'source', type: 'List', values: {} }, sink: { id: 'sink', type: 'List', values: {} },
         plain: { id: 'plain', type: 'Scalar', values: {} },
+        closed: { id: 'closed', type: 'ClosedList', values: {} },
       }, links: {}, nets: {}, reroutes: {} },
-      body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Scalar', values: {} } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Tap', values: { number: 3 } } },
         links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
     }, view: { graphs: {
       root: { nodes: { source: { position: { x: -400, y: 100 } }, loop: { position: { x: 0, y: 0 }, frame: { open: true } },
-        sink: { position: { x: 1000, y: 100 } }, plain: { position: { x: -400, y: 500 } } } },
+        sink: { position: { x: 1000, y: 100 } }, plain: { position: { x: -400, y: 500 } },
+        closed: { position: { x: -400, y: 800 } } } },
       body: { nodes: { work: { position: { x: 100, y: 150 } } } },
     } } }).document!
     const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
@@ -1595,19 +1600,27 @@ describe('occurrence region index pins', () => {
       expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
       return result
     } })
-    const drag = (fromId: string, toId: string, reverse = false) => {
+    const drag = (fromId: string, toId: string, reverse = false, mode: 'pin' | 'tap' | 'rewire' | 'fanout' = 'pin') => {
       const scene = sceneOf()
       harness.replaceScene(scene)
       const point = (id: string, direction: 'in' | 'out') => {
         const node = scene.nodes.find((n) => n.id === id || n.source?.nodeId === id)!
-        const pin = node.layout.pins.find((p) => p.direction === direction)!
+        const pin = node.layout.pins.find((p) => p.direction === direction &&
+          (p.widgetTap === true) === (direction === 'out' && mode === 'tap'))
+        if (pin === undefined) {
+          const row = node.layout.rows.find((row) => row.kind === 'section' && row.collapsed)!
+          return { x: node.x + node.layout.width / 2, y: node.y + row.y + row.height / 2 }
+        }
         return { x: node.x + (pin.x ?? (direction === 'out' ? node.layout.width : 0)), y: node.y + pin.y }
       }
       const a = point(fromId, 'out'), b = point(toId, 'in')
-      const [start, end] = reverse ? [b, a] : [a, b]
-      harness.fire('pointerdown', start.x, start.y)
-      harness.fire('pointermove', end.x, end.y)
-      harness.fire('pointerup', end.x, end.y)
+      const [start, end] = mode === 'rewire' || mode === 'fanout' ? [point('sink', 'in'), b] : reverse ? [b, a] : [a, b]
+      const extra = { altKey: mode === 'fanout' }
+      harness.fire('pointermove', start.x, start.y)
+      harness.fire('pointermove', start.x, start.y)
+      harness.fire('pointerdown', start.x, start.y, extra)
+      harness.fire('pointermove', end.x, end.y, extra)
+      harness.fire('pointerup', end.x, end.y, extra)
     }
     drag('source', 'plain')
     expect(store.doc).toEqual(document)
@@ -1632,6 +1645,39 @@ describe('occurrence region index pins', () => {
       expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
         { from: { node: 'loop', port: 'result' }, to: { node: 'sink', port: 'value' } },
       ])
+      expect(store.undo()).toBe(true)
+      expectUndone()
+    }
+    for (const mode of ['rewire', 'fanout'] as const) {
+      drag('source', 'sink')
+      const connected = store.doc
+      drag('source', 'work', false, mode)
+      expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', elementPorts: ['value'] })
+      expect(Object.values(store.doc.graphs.root!.links).some((link) => 'node' in link.to && link.to.node === 'sink')).toBe(mode === 'fanout')
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.root!.links).toEqual(connected.graphs.root!.links)
+      expect(store.doc.graphs.body).toEqual(connected.graphs.body)
+      expect(store.undo()).toBe(true)
+      expectUndone()
+    }
+    drag('closed', 'work', true)
+    expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', elementPorts: ['value'] })
+    expect(store.undo()).toBe(true)
+    expectUndone()
+    for (const role of ['gather', 'last'] as const) {
+      expect(store.dispatch({ command: 'boundary.addItem', params: {
+        graphId: 'body', side: 'outputs', node: 'work', tap: 'number', itemId: 'tapped',
+      } }).ok).toBe(true)
+      expect(store.dispatch({ command: 'region.setOutputRole', params: {
+        graphId: 'root', nodeId: 'loop', outputId: 'tapped', role,
+      } }).ok).toBe(true)
+      for (const reverse of [false, true]) {
+        drag('work', role === 'last' ? 'plain' : 'sink', reverse, 'tap')
+        expect(Object.values(store.doc.graphs.root!.links).map(({ from }) => from)).toEqual([{ node: 'loop', port: 'tapped' }])
+        expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toHaveLength(1)
+        expect(store.undo()).toBe(true)
+      }
+      expect(store.undo()).toBe(true)
       expect(store.undo()).toBe(true)
       expectUndone()
     }
