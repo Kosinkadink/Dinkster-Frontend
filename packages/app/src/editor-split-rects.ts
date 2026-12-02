@@ -125,8 +125,9 @@ export interface SplitDropTarget {
 
 /**
  * Which group pane and drop zone a dragged tab at (x, y) points at. Edge
- * bands claim the outer third of each axis, left and right first; the middle
- * third is the center (move-into-group) zone.
+ * bands claim the outer third of the width, then the outer quarter of the
+ * height (capped so tall panes keep a wide center); everything else is the
+ * center (move-into-group) zone.
  */
 export function splitDropTargetAt(
   rects: SplitRegionRects,
@@ -137,7 +138,7 @@ export function splitDropTargetAt(
     const { rect } = pane
     if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height) continue
     const bandX = rect.width / 3
-    const bandY = rect.height / 3
+    const bandY = Math.min(rect.height / 4, 160)
     if (x < rect.x + bandX) return { groupId: pane.id, zone: 'left' }
     if (x >= rect.x + rect.width - bandX) return { groupId: pane.id, zone: 'right' }
     if (y < rect.y + bandY) return { groupId: pane.id, zone: 'top' }
