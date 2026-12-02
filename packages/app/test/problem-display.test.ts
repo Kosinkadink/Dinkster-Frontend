@@ -776,7 +776,7 @@ describe('deriveNodeProblems', () => {
     }).rows).toEqual({})
   })
 
-  it('keeps a compile warning and runtime validation error on the same node in grouping and projection', () => {
+  it('shows a node the app already stops once, without the engine repeating it in its own words', () => {
     const warning = diag('warning', 'compile', 'compile.input.missing', 'missing model', {
       blocksExecution: true,
       anchor: {
@@ -784,7 +784,7 @@ describe('deriveNodeProblems', () => {
         port: { node: asNodeId('n5-a1b2'), port: asPortId('model') },
       },
     })
-    const runtime = diag('error', 'validation', 'validation.bad-input', 'bad model', {
+    const runtime = diag('error', 'validation', 'validation.missing-input', "Sampler requires input 'model'", {
       anchor: {
         occurrence: { instancePath: [], node: asNodeId('n5-a1b2') },
         port: { node: asNodeId('n5-a1b2'), port: asPortId('model') },
@@ -797,11 +797,12 @@ describe('deriveNodeProblems', () => {
     })
 
     expect(groups).toHaveLength(1)
-    expect(groups[0]?.lines.map((line) => [line.kind, line.diagnostic])).toEqual([
-      ['error', warning], ['error', runtime],
-    ])
-    expect(projection.nodes['n5-a1b2']?.map((line) => line.diagnostic)).toEqual([warning, runtime])
+    expect(groups[0]?.lines.map((line) => [line.kind, line.diagnostic])).toEqual([['error', warning]])
+    expect(projection.nodes['n5-a1b2']?.map((line) => line.diagnostic)).toEqual([warning])
     expect(projection.rows['n5-a1b2']?.['model']).toBe('error')
+    const other = { ...runtime, anchor: { occurrence: { instancePath: [], node: asNodeId('n6-c3d4') } } }
+    expect(groupNodeProblems([warning, other], document(), 'g0', []).flatMap((group) => group.lines.map((line) => line.diagnostic))).toContain(other)
+    expect(problemDisplay(other, document(), { resolve: () => schema })).toBe('This input needs a value or a wire.')
   })
 
 })

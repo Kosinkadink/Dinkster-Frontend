@@ -76,8 +76,20 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
         JSON.stringify([target.graphId, target.nodeId, direction, port, target.instancePath]),
       ])
   }))
+  // The engine repeats graph checks the editor and Run already made; a node
+  // the app already reports as unable to run keeps that row, not the engine's.
+  const occurrenceKey = (target: DiagnosticNodeTarget): string | undefined =>
+    target.instancePath === undefined ? undefined : JSON.stringify([target.nodeId, target.instancePath])
+  const engineCheck = (d: Diagnostic): boolean => d.origin === 'validation' && d.code.startsWith('validation.') && d.anchor?.occurrence !== undefined
+  const blockedNodes = new Set(diagnostics.filter((d) => d.severity === 'error' || diagnosticBlocksExecution(d))
+    .filter((d) => !engineCheck(d))
+    .flatMap((d) => diagnosticNodeTargets(d, document).map(occurrenceKey).filter((key) => key !== undefined)))
+  const notInstalled = new Set(diagnostics.filter((d) => d.code === 'compile.schema.unknown').map((d) => d.data?.['nodeType']))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
+    if (engineCheck(diagnostic) && diagnosticNodeTargets(diagnostic, document)
+      .some((target) => blockedNodes.has(occurrenceKey(target) ?? ''))) return false
+    if (diagnostic.code === 'schema.unresolvedType' && notInstalled.has(diagnostic.data?.['nodeType'])) return false
     const boundary = boundaryCause(diagnostic)
     if (diagnostic.severity === 'warning' && boundary !== undefined && blockingBoundaries.has(boundary)) return false
     if (diagnostic.code === 'solve.portMissing' && diagnostic.refs?.some((ref) =>
@@ -537,6 +549,48 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'submit.placementUnsupported': 'problemBox.workersUnsupported',
 }
 
+/** The engine's own graph checks, which refuse a run with developer text, by code. */
+const ENGINE_SENTENCES: Readonly<Record<string, string>> = {
+  'validation.missing-input': 'problemBox.inputNeedsValue',
+  'validation.elaboration-failed': 'problemBox.settingsUnreadable',
+  'validation.unknown-node-type': 'problemBox.nodeNotInstalled',
+  'validation.type-variable-conflict': 'problemBox.typesDoNotFit',
+  'validation.type-mismatch': 'problemBox.wireWrongType',
+  'validation.output-type-invalid': 'problemBox.outputTypeUnknown',
+  'validation.absent-input': 'problemBox.wireGivesNothing',
+  'validation.maybe-absent': 'problemBox.wireMayGiveNothing',
+  'validation.dangling-seed-field': 'problemBox.frameNoSuchRow',
+  'validation.dangling-port': 'problemBox.frameNoSuchRow',
+  'validation.undeclared-port': 'problemBox.frameNoSuchRow',
+  'validation.dangling-link': 'problemBox.wireToMissingNode',
+  'validation.dangling-output': 'problemBox.wireFromMissingOutput',
+  'validation.record-field-mismatch': 'problemBox.fieldCannotBeTaken',
+  'validation.unstamped-asset-widget-literal': 'problemBox.valueDoesNotFit',
+  'validation.literal-on-nonconcrete': 'problemBox.valueDoesNotFit',
+  'validation.literal-shape': 'problemBox.valueDoesNotFit',
+  'validation.literal-type': 'problemBox.valueDoesNotFit',
+  'validation.typed-literal-malformed': 'problemBox.valueDoesNotFit',
+  'validation.typed-literal-unknown-type': 'problemBox.valueDoesNotFit',
+  'validation.typed-literal-on-concrete': 'problemBox.valueDoesNotFit',
+  'validation.asset-coercion-unavailable': 'problemBox.fileKindNotTaken',
+  'validation.unknown-target': 'problemBox.notInRun',
+  'validation.seed-field': 'problemBox.frameSetUpWrong',
+  'validation.unknown-region-kind': 'problemBox.frameSetUpWrong',
+  'validation.unknown-binding-mode': 'problemBox.frameSetUpWrong',
+  'validation.unknown-cache-policy': 'problemBox.frameSetUpWrong',
+  'validation.unknown-output-mode': 'problemBox.frameSetUpWrong',
+  'validation.reserved-node-id': 'problemBox.storedNameUnusable',
+  'validation.invalid-node-id': 'problemBox.storedNameUnusable',
+  'validation.state-chain': 'problemBox.carriedValueNoRow',
+  'validation.gather-nonconcrete': 'problemBox.collectedTypeUnknown',
+  'validation.flatten-nonconcrete': 'problemBox.collectedTypeUnknown',
+  'validation.flatten-non-list': 'problemBox.flattenNeedsList',
+  'validation.unknown-input': 'problemBox.inputNoLongerThere',
+  'validation.invalid-secret-name': 'problemBox.secretTakesName',
+  'validation.list-into-scalar': 'problemBox.listIntoSingle',
+  'validation.scalar-into-list': 'problemBox.singleIntoList',
+}
+
 function ownSentence(diagnostic: Diagnostic): string | undefined {
   const data = diagnostic.data
   if (diagnostic.code === 'prompt.missing_dynamic_choice') {
@@ -558,6 +612,10 @@ export function compilerProblemMessage(
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
 ): string | undefined {
+  if (diagnostic.origin === 'validation') {
+    const key = ENGINE_SENTENCES[diagnostic.code]
+    return key === undefined ? undefined : t(key)
+  }
   if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
   if (diagnostic.code === 'dinksterGraph.gatherNonConcrete' || diagnostic.code === 'dinksterGraph.flattenNonConcrete') {
     return t('problemBox.collectedTypeUnknown')
