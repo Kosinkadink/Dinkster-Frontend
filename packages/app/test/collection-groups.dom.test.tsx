@@ -3,9 +3,10 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { CollectionSource } from '@dinkster/core'
+import type { CollectionSource, NodeSchema } from '@dinkster/core'
 import { CollectionPanel } from '../src/CollectionPanel.js'
-import { boardBlueprintsSource } from '../src/collections.js'
+import { LibraryPanel } from '../src/LibraryPanel.js'
+import { boardBlueprintsSource, packsSource } from '../src/collections.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 const settle = async (): Promise<void> => {
@@ -15,6 +16,55 @@ const settle = async (): Promise<void> => {
 afterEach(() => document.body.replaceChildren())
 
 describe('CollectionPanel grouped rows', () => {
+  it('folds first-party packs together without badges and searches beyond the initial page', async () => {
+    const app = createWorkflowApp()
+    const backend = app.backends.get()[0]!
+    const ids = [...Array.from({ length: 30 }, (_, i) => `dinkster-tool-${i}`), 'other-pack', 'second-pack']
+    const packs = new Map(ids.map((id) => [id, { displayName: id }]))
+    const schemas = new Map<string, NodeSchema>(ids.map((pack) => [pack, {
+      type: pack, displayName: pack, pack, category: 'tools', source: 'v3', isOutputNode: false, body: [],
+    }]))
+    backend.registry.set({ ...backend.registry.get()!, packs, schemas })
+    const [tick, setTick] = createSignal(0)
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <LibraryPanel sources={[packsSource(app)]} refreshTick={tick}
+      backend={() => ({ label: 'Local', protocol: 'dinkster', status: 'connected' })} />, root)
+    try {
+      await settle()
+      const group = () => root.querySelector<HTMLDetailsElement>('[data-surface="dinkster-packs"]')!
+      expect(group().open).toBe(false)
+      expect(group().querySelector('summary')!.textContent).toContain('30')
+      expect(root.querySelectorAll('[data-entry]')).toHaveLength(2)
+      expect(root.querySelector('[data-entry="other-pack"] .collection-initials')!.textContent).toBe('O')
+      group().querySelector('summary')!.click()
+      expect(root.querySelectorAll('[data-entry]')).toHaveLength(32)
+      expect(root.querySelector('[data-entry="dinkster-tool-29"]')!.textContent).toContain('tool 29')
+      expect(group().querySelector('.collection-initials')).toBeNull()
+      group().querySelector('summary')!.click()
+      const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
+      search.value = 'dinkster-tool-29'
+      search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-entry]')).toHaveLength(1))
+      expect(group().open).toBe(true)
+      expect(root.querySelector('[data-entry="dinkster-tool-29"]')).not.toBeNull()
+      search.value = ''
+      search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-entry]')).toHaveLength(2))
+      expect(group().open).toBe(false)
+      packs.delete('other-pack')
+      packs.delete('second-pack')
+      dispose()
+      const finish = render(() => <LibraryPanel sources={[packsSource(app)]} refreshTick={tick}
+        backend={() => ({ label: 'Local', protocol: 'dinkster', status: 'connected' })} />, root)
+      setTick(1)
+      await settle()
+      expect(group().open).toBe(true)
+      expect(root.querySelectorAll('[data-entry]')).toHaveLength(30)
+      finish()
+    } finally { dispose(); app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
+  })
+
   it('keeps both blueprint sources distinct, ranks all saved pages, and retries partial failures without hiding pack choices', async () => {
     const app = createWorkflowApp()
     const backend = app.backends.get()[0]!

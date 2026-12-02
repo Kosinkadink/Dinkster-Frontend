@@ -16,6 +16,28 @@ import {
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { useProductStrings } from './strings.js'
 
+/** The ordinary pointer refusal; the caller owns placement and lifetime. */
+export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title'> & {
+  onDismiss?: () => void
+  compact?: boolean
+  balanced?: boolean
+  messageMaxHeight?: number
+}) {
+  const [local, attributes] = splitProps(props, ['children', 'onDismiss', 'compact', 'balanced', 'messageMaxHeight', 'ref'])
+  let element!: HTMLDivElement
+  let copy!: HTMLSpanElement
+  createEffect(() => { copy.style.maxHeight = local.messageMaxHeight === undefined ? '' : `${local.messageMaxHeight}px` })
+  onMount(() => { if (attributes.popover === 'manual') element.showPopover() })
+  return <div {...attributes} ref={(node) => {
+    element = node
+    ;(local.ref as ((element: HTMLDivElement) => void) | undefined)?.(node)
+  }} class="dinkster-refusal" role={attributes.role ?? 'alert'}
+    data-compact={local.compact ? '' : undefined} data-balanced={local.balanced ? '' : undefined}>
+    <span ref={copy}><Show when={!local.compact}><ProductIcon icon={TriangleAlert} /></Show>{local.children}</span>
+    <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label="Dismiss refusal message" onClick={dismiss()} />}</Show>
+  </div>
+}
+
 export function ProductPanelMessage(props: {
   message: JSX.Element
   tone?: 'info' | 'warning' | 'error' | 'loading' | undefined
@@ -58,13 +80,13 @@ export function ProductNotice(props: {
 
 export function ProductRecoveryNotice(props: {
   message: string
-  action?: { readonly label: string; readonly onSelect: () => void; readonly pending?: boolean }
+  action?: { readonly label: string; readonly icon?: LucideIcon | undefined; readonly onSelect: () => void; readonly pending?: boolean }
   error?: string
 }) {
   return <div class="dinkster-message" data-recovery role="note">
     <span class="dinkster-recovery-copy"><ProductIcon icon={Info} />{props.message}</span>
     <Show when={props.action}>{(action) =>
-      <ProductButton pending={action().pending === true} onClick={() => action().onSelect()}>{action().label}</ProductButton>
+      <ProductButton icon={action().icon} pending={action().pending === true} onClick={() => action().onSelect()}>{action().label}</ProductButton>
     }</Show>
     <Show when={props.error}>{(error) => <ProductFieldError>{error()}</ProductFieldError>}</Show>
   </div>
@@ -92,9 +114,10 @@ export function ProductProgress(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 
 
 export function ProductErrorBanner(props: {
   children: JSX.Element
+  action?: JSX.Element
   onDismiss?: (() => void) | undefined
 }) {
-  return <ProductNotice tone="error" onDismiss={props.onDismiss}>{props.children}</ProductNotice>
+  return <ProductNotice tone="error" action={props.action} onDismiss={props.onDismiss}>{props.children}</ProductNotice>
 }
 
 export interface ProductToastNotification {
@@ -102,7 +125,7 @@ export interface ProductToastNotification {
   readonly detail?: string
   readonly tone?: 'success' | 'info' | 'error'
   readonly subject?: { readonly icon: LucideIcon; readonly name: string }
-  readonly action?: { readonly label: string; readonly onSelect: () => void }
+  readonly action?: { readonly label: string; readonly onSelect: () => void; readonly pending?: boolean; readonly retain?: boolean }
   /** Persistent notices have no deadline or draining line. */
   readonly persistent?: boolean
 }
@@ -263,7 +286,7 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
           <ProductIcon icon={subject().icon} />{subject().name}
         </span>}</Show>
       </span>
-      <Show when={props.notification.action}>{(action) => <ProductTextButton label={action().label} onClick={() => { action().onSelect(); dismiss() }} />}</Show>
+      <Show when={props.notification.action}>{(action) => <ProductTextButton label={action().label} pending={action().pending} onClick={() => { action().onSelect(); if (!action().retain) dismiss() }} />}</Show>
       <Show when={!props.notification.persistent}><span class="dinkster-toast-lifetime" aria-hidden="true" /></Show>
     </div>
   )
@@ -273,6 +296,7 @@ export interface ProductConfirmationProps {
   title?: string
   consequence: string
   actionLabel: string
+  actionIcon?: LucideIcon | undefined
   intent: ProductRole
   items?: readonly { readonly name: string; readonly detail?: string; readonly outcome: string }[] | undefined
   children?: JSX.Element
@@ -306,10 +330,11 @@ function ConfirmationBody(props: ProductConfirmationProps) {
       <Show when={props.error}><ProductNotice tone="error">{props.error}</ProductNotice></Show>
       <div class="dinkster-confirmation-actions" data-progress-message={props.pendingMessage ? '' : undefined}>
         <Show when={props.pending && props.pendingMessage} fallback={<>
-        <ProductButton ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
+        <ProductButton icon={X} ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
           {strings.cancel}
         </ProductButton>
         <ProductButton
+          icon={props.actionIcon}
           fill="solid"
           intent={props.intent}
           disabled={props.disabled === true}
@@ -360,6 +385,8 @@ export function ProductDialog(props: {
   secondaryAction?: JSX.Element
   onDismiss: () => void
   pending?: boolean
+  /** Keep dismissal controls drawn while a caller's capture guard holds them. */
+  holdDismissal?: boolean
   size?: 'default' | 'wide' | 'confirmation'
   testId?: string | undefined
   modalId?: string | undefined
@@ -429,11 +456,12 @@ export function ProductDialog(props: {
           <h2 id={id} class="dinkster-heading">
             {props.title}
           </h2>
-          <Show when={!props.pending}>
+          <Show when={!props.pending || props.holdDismissal}>
             <ProductIconButton
               icon={X}
               label={strings.close}
-              onClick={() => dialog.close()}
+              tabIndex={props.pending ? -1 : undefined}
+              onClick={() => { if (!props.pending) dialog.close() }}
             />
           </Show>
         </header>
@@ -442,7 +470,7 @@ export function ProductDialog(props: {
           <footer class="dinkster-dialog-actions">
             <Show when={props.secondaryAction}>{(secondary) => <div class="dinkster-dialog-secondary-action">{secondary()}</div>}</Show>
             <div class="dinkster-dialog-primary-actions">
-              <ProductButton disabled={props.pending === true} onClick={props.onDismiss}>{strings.cancel}</ProductButton>
+              <ProductButton icon={X} tabIndex={props.pending && props.holdDismissal ? -1 : undefined} disabled={props.pending === true && !props.holdDismissal} onClick={() => { if (!props.pending) props.onDismiss() }}>{strings.cancel}</ProductButton>
               {action()}
             </div>
           </footer>

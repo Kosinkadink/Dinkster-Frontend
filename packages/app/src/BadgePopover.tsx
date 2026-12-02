@@ -12,6 +12,7 @@
 
 import { For, Show } from 'solid-js'
 import type { NodeBadge } from '@dinkster/canvas'
+import Check from 'lucide-solid/icons/check'
 import type { DeprecationBadgeInfo, SubgraphBadgeInfo } from './badge-info.js'
 import type { NodeProblemKind } from './problem-display.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -106,7 +107,7 @@ export function BadgePopover(props: {
                   )}</For>
                   <For each={item().diagnostics}>{(entry) => <p class="badge-popover-line">{entry.message}</p>}</For>
                   <Show when={item().hops.length > 0 && props.onApplyReplacement}>
-                    <ProductButton size="compact" data-testid="badge-apply-replacement"
+                    <ProductButton icon={Check} size="compact" data-testid="badge-apply-replacement"
                       onMouseDown={(event) => { event.preventDefault(); props.onApplyReplacement?.(props.anchor.nodeId) }}>
                       {message('problems.migration.apply')}
                     </ProductButton>

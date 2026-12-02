@@ -88,8 +88,8 @@ describe('universal search model', () => {
     expect((provider.query('recent activations', { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]).some((item) => item.id === SEARCH_RECENTS_SETTING)).toBe(false)
     dispose.forEach((fn) => fn())
   })
-  it('tabs provider activation selects the requested tab', () => {
-    const app = prepareWorkflowApp(new AppState()); const before = app.createWorkflow(); const after = app.createWorkflow()
+  it('tabs provider activation selects the requested tab', async () => {
+    const app = prepareWorkflowApp(new AppState()); const before = await app.createWorkflow(); const after = await app.createWorkflow()
     app.activeTabId.set(before.id)
     expect(runSearchAction(app, { kind: 'host', action: 'tab.activate', params: { id: after.id } })).toBe(true)
     expect(app.activeTabId.get()).toBe(after.id)
@@ -218,6 +218,12 @@ describe('universal search model', () => {
     const row = query()[0]!
     expect(row.detail).toBe('Not installed')
     expect(row.preview?.fields?.[0]?.value).toContain('Image Tools')
+    const packQuery = (text: string) => app.searchRegistry.list().find((provider) => provider.id === 'core.nodes')!.query(text, { selection: { nodes: [] }, signal: new AbortController().signal }) as readonly SearchResult[]
+    expect(packQuery('Image Tools').map((item) => item.id)).toEqual([schema.type])
+    app.searchCatalog.set([{ schema, pack: { ...pack, displayName: 'Canvas Helpers' } }])
+    expect(packQuery('Canvas Helpers').map((item) => item.id)).toEqual([schema.type])
+    expect(packQuery('Image Tools')).toEqual([])
+    app.searchCatalog.set([{ schema, pack }])
     expect(backend.registry.get()!.resolve(schema.type)).toBeUndefined()
     expect(runSearchAction(app, row.action)).toBe(true)
     expect(app.nodeInstallRequest.get()?.pack.name).toBe('image-tools')

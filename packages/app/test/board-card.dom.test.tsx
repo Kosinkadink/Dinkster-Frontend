@@ -168,7 +168,7 @@ it('edits exposed save destinations through the canvas choosers and keeps summar
   const backend = app.backends.get()[0]!
   vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ activeOutputMount: 'output', mountChangesAllowed: false,
     mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }, { id: 'alternate', mode: 'readwrite', state: 'ready' }] })
-  const entry = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId })
+  const entry = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId, ...(inputId === 'layers' ? { label: 'Compositor' } : {}) })
   const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'destinations', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'Destinations', nodes: { n0: { id: 'n0', type: schema.type, values: { mount: null, name: 'first' } } },
       links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
@@ -195,9 +195,13 @@ it('edits exposed save destinations through the canvas choosers and keeps summar
       for (const kind of ['core.markdown', 'core.compositor']) {
         const row = root.querySelector(`[data-widget-view="${kind}"]`)!.closest('.app-view-row')!
         expect(row.querySelector('button, input, .app-view-hint, [data-tooltip-label]')).toBeNull()
-        expect(row.querySelector('[role="img"]')?.getAttribute('aria-label')).toBeTruthy()
       }
-      expect(root.textContent).toContain('PACK_FIELD - Edit on the canvas')
+      const notes = root.querySelector('[data-widget-view="core.markdown"]')!
+      expect(notes.querySelector('h1')?.textContent).toBe('Notes')
+      expect(notes.querySelector('p')?.textContent).toBe('Details')
+      expect(root.querySelector('[data-widget-view="core.compositor"]')?.textContent).toBe('Run to load layers')
+      expect(root.textContent).toContain('Edit on the canvas')
+      expect(root.textContent).not.toContain('PACK_FIELD')
       expect(root.textContent).not.toContain('not a usable field')
       root.querySelector<HTMLButtonElement>('[aria-label="Edit destination"]')!.click()
       const dialog = () => document.querySelector('[data-testid="exposed-editor-space"]')!
@@ -680,7 +684,7 @@ it('edits ordered duplicate choices on cards and App View without changing the s
   } finally { dispose(); app.dispose() }
 })
 
-it('names pack fields instead of exposing stored values or repeating their canvas hint on hover', async () => {
+it('keeps pack field values private and shows only the canvas hint beneath their headings', async () => {
   const values = { object: { width: 17 }, array: [3, 8], nil: null, boolean: false, text: 'Landscape', zero: 0 }
   const schema: NodeSchema = { type: 'CanvasControls', displayName: 'Canvas controls', category: 'test', source: 'v3', isOutputNode: false,
     body: Object.keys(values).map((id) => ({ kind: 'input', id, optional: false, type: { kind: 'concrete', name: 'PACK_CONTROL' },
@@ -705,7 +709,7 @@ it('names pack fields instead of exposing stored values or repeating their canva
   try {
     await vi.waitFor(() => expect(root.querySelectorAll('.app-view-readonly')).toHaveLength(6))
     const rows = [...root.querySelectorAll('.app-view-readonly')]
-    expect(rows.map((row) => row.textContent)).toEqual(Array(6).fill('PACK_CONTROL - Edit on the canvas'))
+    expect(rows.map((row) => row.textContent)).toEqual(Array(6).fill('Edit on the canvas'))
     expect(rows.every((row) => !row.hasAttribute('data-tooltip-label'))).toBe(true)
   } finally { dispose(); app.dispose() }
 })

@@ -9,6 +9,7 @@
  */
 
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
+import EyeOff from 'lucide-solid/icons/eye-off'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
 import { ProductDisclosure, ProductErrorBanner, ProductToast, type ProductToastNotification } from '@dinkster/ui'
@@ -92,8 +93,8 @@ function AssetFacts(props: {
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
         <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.id === 'all-assets' ? message('assets.source.all') : props.item.source.label}</dd>
         <Show when={props.item.source.id.startsWith('mount:')}><dt>{message('assets.fact.mount')}</dt><dd>{props.item.source.id.slice('mount:'.length)}</dd></Show>
-        <dt>{message('assets.fact.virtualPath')}</dt><dd>{props.item.virtualPath ?? ''}</dd>
         </Show>
+        <Show when={props.item.virtualPath}>{(path) => <><dt>{message('assets.fact.virtualPath')}</dt><dd>{path()}</dd></>}</Show>
         <Show when={props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd class="asset-digest"><DigestValue digest={digest()} /></dd></>}</Show>
         <For each={props.additionalFacts}>{(fact) => <><dt>{fact.label}</dt><dd>{fact.text}</dd></>}</For>
       </dl>
@@ -192,7 +193,7 @@ function ModelVisibilityAction(props: {
     } finally { if (owner === generation) setBusy(false) }
   }
   return <section class="model-visibility-action" data-testid="model-visibility-action">
-    <Show when={!hidden()}><ProductButton loading={busy()} onClick={() => void hide()}>{message('modelVisibility.hide')}</ProductButton></Show>
+    <Show when={!hidden()}><ProductButton icon={EyeOff} loading={busy()} onClick={() => void hide()}>{message('modelVisibility.hide')}</ProductButton></Show>
     <Show when={error()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
   </section>
 }

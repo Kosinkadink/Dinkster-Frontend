@@ -29,8 +29,8 @@ describe('Log scope', () => {
     expect(root.textContent).toContain('Connected to backend')
     expect(productSelect(root, 'log-scope').dataset['selectedId']).toBe('app')
     await chooseProductOption(root, 'log-scope', 'run')
-    expect(productSelect(root, 'execution-log-run-select').textContent).toBe('No run')
-    expect(root.querySelector('[data-testid="execution-log-empty"]')?.textContent).toContain('No run chosen')
+    expect(root.querySelector('[data-testid="execution-log-run-select"]')).toBeNull()
+    expect(root.querySelector('[data-testid="execution-log-empty"]')?.textContent).toContain('No runs yet')
     expect(root.querySelector('[data-testid="execution-log-node-select"]')).toBeNull()
     expect(root.querySelector('[data-testid="execution-log-panel"] [role="group"]')).toBeNull()
     setActive(populated())
@@ -421,6 +421,8 @@ describe('ExecutionLogPanel', () => {
   it('pinning a run in the selector shows that run instead of the active one', async () => {
     const pinned = entry({
       key: 'c0:run-2',
+      queuedAt: 6_000,
+      workflowName: 'Newer workflow',
       ref: { connection: asConnectionId('c0'), prompt: asPromptId('run-2') },
       logs: [{ level: 'info', message: 'from pinned run', timestamp: 2_000, seq: 1 }],
     })
@@ -428,6 +430,14 @@ describe('ExecutionLogPanel', () => {
     const [executions] = createSignal<readonly ExecutionState[]>([activeRun, pinned])
     const root = mount({ executions, active: () => activeRun })
     await flush()
+    expect(rowsOf(root)[0]!.textContent).toContain('from pinned run')
+    productSelect(root, 'execution-log-run-select').click()
+    await flush()
+    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.getAttribute('data-option-id')))
+      .toEqual(['c0:run-2', activeRun.key])
+    document.querySelector<HTMLElement>(`[data-option-id="${activeRun.key}"]`)!.click()
+    await flush()
+    expect(rowsOf(root)[0]!.textContent).toContain('loading checkpoint')
     await chooseProductOption(root, 'execution-log-run-select', 'c0:run-2')
     const rows = rowsOf(root)
     expect(rows).toHaveLength(1)

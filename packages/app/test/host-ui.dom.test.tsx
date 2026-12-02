@@ -33,6 +33,12 @@ describe('host UI renderer', () => {
     const button = () => root.querySelector('button')!
     expect(button().textContent).toBe('Capture frame')
     expect(button().classList.contains('product-button')).toBe(true)
+    expect(button().querySelector('svg')).toBeNull()
+    setOptions({ display_name: 'Capture frame', command: 'fixture.capture', icon: 'download' })
+    expect(button().querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+    expect(button().querySelector('svg path')?.getAttribute('d')).toContain('M12 15V3')
+    setOptions({ display_name: 'Capture frame', command: 'fixture.capture', icon: 'not-a-known-icon' })
+    expect(button().querySelector('svg')).toBeNull()
     button().click()
     expect(run).toHaveBeenCalledWith({ value: null, target })
     setOptions({ display_name: 'Capture frame', command: 'fixture.capture', disabled: true })

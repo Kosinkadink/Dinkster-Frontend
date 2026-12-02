@@ -19,6 +19,7 @@ import {
   CircleAlert,
   Download,
   Ellipsis,
+  Grid2X2,
   LayoutList,
   PanelLeft,
   PanelBottom,
@@ -46,6 +47,7 @@ import {
   ProductSignInControl,
   ProductBrandMark,
   ProductCodeBlock,
+  ProductCommandBlock,
   ProductCopyValue,
   ProductCountStrip,
   ProductDisclosure,
@@ -74,6 +76,7 @@ import {
   ProductLoading,
   ProductMenu,
   ProductNotice,
+  ProductRefusal,
   ProductPanelMessage,
   ProductProgress,
   ProductProjectFacts,
@@ -125,7 +128,9 @@ import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
 import { BoardContinuationGallery } from './board-continuation.js'
+import { BoardTakesGallery } from './board-takes.js'
 import { BoardPresenceGallery } from './board-presence.js'
+import { BoardLinesGallery } from './board-lines.js'
 import { ResultPicturesGallery } from './result-pictures.js'
 import { NodeSearchGallery } from './node-search.js'
 import { SettingsGallery } from './settings.js'
@@ -179,7 +184,9 @@ function Section(props: {
 function SegmentedStates() {
   const [scope, setScope] = createSignal('all')
   const [range, setRange] = createSignal('day')
+  const [view, setView] = createSignal('list')
   return (
+    <>
     <Section title="Unavailable choices" components="ProductSegmented">
       <div><ProductSegmented label="Runs scope" value={scope()} onChange={setScope} options={[
         { value: 'workflow', label: 'This workflow', disabled: 'A page is in front, not a workflow.' },
@@ -195,6 +202,13 @@ function SegmentedStates() {
         { value: 'all', label: 'All workflows' },
       ]} /></div>
     </Section>
+    <Section title="File views" components="ProductSegmented">
+      <ProductSegmented label="File view" value={view()} onChange={setView} options={[
+        { value: 'list', label: 'List', icon: LayoutList },
+        { value: 'grid', label: 'Grid', icon: Grid2X2 },
+      ]} />
+    </Section>
+    </>
   )
 }
 
@@ -203,6 +217,7 @@ function Gallery() {
   const [brushColor, setBrushColor] = createSignal(canvasPaintTokens.editor.painter.initialColor)
   const [toast, setToast] = createSignal<{ readonly message: string }>()
   const [error, setError] = createSignal(true)
+  const [refusal, setRefusal] = createSignal<{ x: number; y: number }>()
   const [dialog, setDialog] = createSignal(false)
   const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'working' | 'failed'>('one')
   const [wideDialog, setWideDialog] = createSignal(false)
@@ -258,7 +273,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-lines', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -273,6 +288,8 @@ function Gallery() {
         title={
           route() === '#settings-section'
             ? 'Settings groups'
+            : route() === '#board-lines'
+            ? 'Board lines'
             : route() === '#board-presence'
             ? 'Workflow presence'
             : route() === '#form-actions'
@@ -291,6 +308,8 @@ function Gallery() {
             ? 'Resize surfaces'
             : route() === '#search-field'
             ? 'Search field'
+            : route() === '#refusals'
+            ? 'Pointer refusals'
             : route() === '#toasts'
             ? 'Toast stack'
             : route() === '#signed-out'
@@ -305,7 +324,7 @@ function Gallery() {
             ? 'Fixed examples drawn by the canvas renderer the editor uses, without a backend.'
             : 'The live shared components. Use a pointer or keyboard to inspect hover, focus and pressed states.'
         }
-        table={route() === '#lists' || route() === '#canvas' || route() === '#search' || route() === '#board' || route() === '#board-cards' || route() === '#board-results' || route() === '#board-continuation' || route() === '#node-search' || route() === '#settings'}
+        table={route() === '#lists' || route() === '#canvas' || route() === '#search' || route() === '#board' || route() === '#board-cards' || route() === '#board-results' || route() === '#board-lines' || route() === '#board-continuation' || route() === '#node-search' || route() === '#settings'}
       >
         <Show
           when={!loading()}
@@ -503,7 +522,7 @@ function Gallery() {
                 </ProductPanel>
                 <ProductNotice tone="error">Setup failed. Check the connection, then try again.</ProductNotice>
                 <ProductNotice tone="status">Checking the installation...</ProductNotice>
-                <ProductNotice tone="status" action={<ProductTextButton label="Check again" onClick={() => setActivity('Checking the installation...')} />}>Checking the installation...</ProductNotice>
+                <ProductNotice tone="status" action={<ProductTextButton label="Check again" pending={activity() === 'Checking the installation...'} onClick={() => setActivity('Checking the installation...')} />}>Checking the installation...</ProductNotice>
                 <ProductPanel fill="quiet">
                   <ProductNotice tone="warning" detail="Stop it, then check again.">Another Dinkster installation is running.</ProductNotice>
                 </ProductPanel>
@@ -682,8 +701,12 @@ function Gallery() {
             <Match when={route() === '#board-results'}>
               <BoardResultsGallery />
             </Match>
+            <Match when={route() === '#board-lines'}>
+              <BoardLinesGallery />
+            </Match>
             <Match when={route() === '#board-continuation'}>
               <BoardContinuationGallery />
+              <BoardTakesGallery />
             </Match>
             <Match when={route() === '#board-presence'}>
               <BoardPresenceGallery />
@@ -1381,6 +1404,18 @@ function Gallery() {
                 <ProductPanelMessage message="No packs installed" />
               </Section>
             </Match>
+            <Match when={route() === '#refusals'}>
+              <Section title="Pointer refusals" components="ProductRefusal">
+                <ProductButton onClick={(event) => setRefusal({ x: event.clientX, y: event.clientY })}>Show pointer refusal</ProductButton>
+                <Show when={refusal()} keyed>{(point) => <ProductRefusal balanced ref={(element) => queueMicrotask(() => {
+                  const box = element.getBoundingClientRect()
+                  element.style.left = `${Math.max(12, Math.min(point.x, window.innerWidth - box.width - 12))}px`
+                  element.style.top = `${Math.max(12, Math.min(point.y, window.innerHeight - box.height - 12))}px`
+                })} onDismiss={() => setRefusal(undefined)}>
+                  Desktop is still working. Try again when it is done.
+                </ProductRefusal>}</Show>
+              </Section>
+            </Match>
             <Match when={route() === '#toasts'}>
               <Section title="Toast stack" components="ProductToastStack, ProductFixesNotice">
                 <ToastGallery />
@@ -1526,6 +1561,12 @@ function Gallery() {
                   value="dk_sample_not_a_credential_abcdefghijklmnopqrstuvwxyz0123456789_abcdefghijklmnopqrstuvwxyz0123456789"
                   onCopied={() => complete('Copied.')}
                 />
+              </Section>
+              <Section title="Terminal commands" components="ProductCommandBlock">
+                <p>Run these in a terminal, in order.</p>
+                <ProductCommandBlock value="sudo apt install apparmor-profiles" />
+                <ProductCommandBlock value="sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap" />
+                <ProductCommandBlock value="sudo apparmor_parser -r /etc/apparmor.d/bwrap" />
               </Section>
               <Section title="Recovery codes" components="ProductCodeBlock">
                 <ProductCodeBlock

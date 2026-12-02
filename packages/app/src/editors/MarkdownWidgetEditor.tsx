@@ -1,4 +1,5 @@
 import { createMemo, createSignal, onCleanup, Show, type Component } from 'solid-js'
+import { Check, Eye, Pencil, X } from 'lucide-solid'
 import { ProductButton, ProductTextArea } from '../ProductControls.js'
 import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
 import { Markdown } from '../help/Markdown.js'
@@ -48,11 +49,11 @@ const MarkdownImplementation: Component<WidgetEditorImplementationProps> = (prop
       </ProductField>
     </Show>
     <ProductActionFooter>
-      <ProductButton type="button" onClick={props.close}>{message('common.cancel')}</ProductButton>
+      <ProductButton icon={X} type="button" onClick={props.close}>{message('common.cancel')}</ProductButton>
       <Show when={!readonly}>
-        <ProductButton type="button" onClick={() => editing() ? setEditing(false) : edit()}>{message(editing() ? 'markdownWidget.preview' : 'markdownWidget.edit')}</ProductButton>
+        <ProductButton icon={editing() ? Eye : Pencil} labels={[message('markdownWidget.preview'), message('markdownWidget.edit')]} type="button" onClick={() => editing() ? setEditing(false) : edit()}>{message(editing() ? 'markdownWidget.preview' : 'markdownWidget.edit')}</ProductButton>
         <Show when={editing()}>
-          <ProductButton type="button" variant="primary" onClick={commit}>{message('markdownWidget.commit')}</ProductButton>
+          <ProductButton icon={Check} type="button" variant="primary" onClick={commit}>{message('markdownWidget.commit')}</ProductButton>
         </Show>
       </Show>
     </ProductActionFooter>

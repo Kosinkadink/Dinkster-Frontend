@@ -1,7 +1,9 @@
-import { Show, createEffect, onCleanup, onMount } from 'solid-js'
+import { Show, createEffect, createMemo, onCleanup, onMount } from 'solid-js'
 import { canvasPaintTokens, createRegistryPainter, defaultTokens, multilineWidgetHeight, widgetValueText, type LayoutRow } from '@dinkster/canvas'
 import type { Json, WidgetRegistry } from '@dinkster/core'
 import { appViewWidgetPresentation, type ParamRow } from './app-view-rows.js'
+import { Markdown } from './help/Markdown.js'
+import { parseMarkdown } from './help/markdownParser.js'
 
 export function AppWidgetPreview(props: {
   readonly row: Extract<ParamRow, { kind: 'live' }>
@@ -14,11 +16,9 @@ export function AppWidgetPreview(props: {
     const rows = Number.isFinite(resolved.rows) ? Math.max(1, Math.floor(resolved.rows)) : 1
     return { ...resolved, rows }
   }
-  const summary = () => {
-    const resolved = presentation()
-    return props.row.spec === undefined || resolved === undefined || !['core.markdown', 'core.compositor'].includes(resolved.view.id)
-      ? undefined : `${props.row.label}. ${widgetValueText(props.registry, resolved.view.id, props.row.value ?? null, props.row.spec) ?? ''}`
-  }
+  const markdown = createMemo(() => presentation()?.view.id === 'core.markdown'
+    ? parseMarkdown(typeof props.row.value === 'string' ? props.row.value : '') : [])
+  const compositorName = () => props.row.spec?.options['display_name'] ?? 'Compositor'
   let canvas: HTMLCanvasElement | undefined
   let observer: ResizeObserver | undefined
 
@@ -101,15 +101,22 @@ export function AppWidgetPreview(props: {
   return (
     <Show when={presentation()}>
       {(resolved) => (
-        <canvas
-          ref={canvas}
-          class="app-view-widget-preview"
-          data-testid="app-view-widget-preview"
-          data-widget-view={resolved().view.id}
-          aria-hidden={summary() === undefined ? true : undefined}
-          role={summary() === undefined ? undefined : 'img'}
-          aria-label={summary()}
-        />
+        <Show when={resolved().view.id === 'core.markdown'} fallback={
+          <Show when={resolved().view.id === 'core.compositor'} fallback={
+            <canvas
+              ref={canvas}
+              class="app-view-widget-preview"
+              data-testid="app-view-widget-preview"
+              data-widget-view={resolved().view.id}
+              aria-hidden="true"
+            />
+          }><p class="app-view-readonly" data-widget-view="core.compositor">
+            <Show when={props.row.label !== compositorName()}><span>{String(compositorName())}</span></Show>
+            {widgetValueText(props.registry, 'core.compositor', props.row.value ?? null, props.row.spec!)}
+          </p></Show>
+        }>
+          <div class="app-view-markdown" data-widget-view="core.markdown"><Markdown blocks={markdown()} /></div>
+        </Show>
       )}
     </Show>
   )

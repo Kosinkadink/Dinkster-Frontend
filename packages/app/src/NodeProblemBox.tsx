@@ -5,9 +5,12 @@
  */
 
 import { ProblemBox, type ProblemBoxViewLine } from '@dinkster/ui'
+import X from 'lucide-solid/icons/x'
+import Download from 'lucide-solid/icons/download'
+import FolderOpen from 'lucide-solid/icons/folder-open'
 import { useAppMessage } from './locale.js'
 import type { ProblemBoxAction, ProblemBoxLine } from './problem-box.js'
-import { problemFixLabel, problemFixLabels } from './problem-fixes.js'
+import { problemFixIcon, problemFixLabel, problemFixLabels } from './problem-fixes.js'
 
 export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: ReturnType<typeof useAppMessage>): readonly ProblemBoxViewLine[] {
   const actionLabel = (action: ProblemBoxAction): string => action === 'set-secret'
@@ -37,10 +40,12 @@ export function problemBoxViewLines(lines: readonly ProblemBoxLine[], message: R
       : line.message,
     ...(line.problem?.diagnostic.accessibleDescription === undefined ? {} : { accessibleDescription: line.problem.diagnostic.accessibleDescription }),
     actions: line.fix === undefined
-      ? line.actions.map((action) => ({ id: action, label: actionLabel(action) }))
+      ? line.actions.map((action) => ({ id: action, label: actionLabel(action),
+        icon: action === 'dismiss-run' ? X : action === 'review-model' ? Download : action === 'model-storage' ? FolderOpen : undefined }))
       : [{
         id: line.fix.state === 'stale' ? 'check-problem-fix' : 'apply-problem-fix',
         label: problemFixLabel(line.fix, message),
+        icon: problemFixIcon(line.fix),
         labels: problemFixLabels(line.fix, message),
         disabled: line.fix.state === 'storing',
       }],

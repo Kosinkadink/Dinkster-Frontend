@@ -4,6 +4,7 @@ import { createPageLoad, ProductByteSizeInput, ProductConfirmation, ProductDialo
 import { useAppMessage } from './locale.js'
 import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import CircleX from 'lucide-solid/icons/circle-x'
 
 export function LibraryStorageSettings(props: {
   readonly connection: Pick<DinksterConnection, 'fetchLibraryStorage' | 'updateLibraryStorageLimit' | 'clearLibraryStorage' | 'fetchModelSettings' | 'updateModelSettings' | 'principalGeneration'>
@@ -239,7 +240,7 @@ export function LibraryStorageSettings(props: {
     </Show>
     <Show when={status() && !status()?.policyAvailable}><ProductTextButton label={message('storageSettings.refresh')} onClick={() => { void refresh() }} /></Show>
     <Show when={confirmClear()}><ProductDialog title={message('storageSettings.confirmTitle')} onDismiss={() => setConfirmClear(false)}>
-      <ProductConfirmation consequence={message('storageSettings.confirmDescription', { size: bytes(status()?.reclaimableBytes ?? null) })} actionLabel={message('storageSettings.clear')} intent="remove"
+      <ProductConfirmation consequence={message('storageSettings.confirmDescription', { size: bytes(status()?.reclaimableBytes ?? null) })} actionIcon={CircleX} actionLabel={message('storageSettings.clear')} intent="remove"
         pending={clearing()} pendingMessage={message('storageSettings.clearing')}
         onCancel={() => setConfirmClear(false)} onConfirm={() => { void clear() }} />
     </ProductDialog></Show>

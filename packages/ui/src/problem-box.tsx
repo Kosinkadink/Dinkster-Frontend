@@ -10,6 +10,7 @@ import { createEffect, For, onCleanup, onMount, Show } from 'solid-js'
 import CircleX from 'lucide-solid/icons/circle-x'
 import Info from 'lucide-solid/icons/info'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+import type { LucideIcon } from 'lucide-solid'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { ProductTextButton } from './controls.js'
 
@@ -18,6 +19,7 @@ export type ProblemBoxKind = 'error' | 'warning' | 'info'
 export interface ProblemBoxViewAction {
   readonly id: string
   readonly label: string
+  readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
   readonly disabled?: boolean
 }
@@ -186,6 +188,7 @@ export function ProblemLines(props: {
                   {(id) => {
                     const action = () => line().actions.find((candidate) => candidate.id === id)!
                     return <ProductTextButton
+                      icon={action().icon}
                       label={action().label}
                       labels={action().labels}
                       data-testid={`problem-box-${id}`}

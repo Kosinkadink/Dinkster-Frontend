@@ -55,7 +55,7 @@ export function requestFetch(fetchFn: FetchLike): FetchLike {
     } finally {
       init?.signal?.removeEventListener('abort', onAbort)
     }
-    if (!response.ok) {
+    if (!response.ok && response.status !== 304 && !init?.expectedStatuses?.includes(response.status)) {
       const failure = new RequestFailure(method, path, response.status)
       failures.set(response, failure)
       report(failure)

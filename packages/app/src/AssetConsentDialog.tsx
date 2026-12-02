@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import type { MissingAsset } from '@dinkster/client'
+import { Check, Folder, X } from 'lucide-solid'
 import type { AppState } from './app-state.js'
 import { useAssetDecisionViewport } from './asset-decision-viewport.js'
 import { formatByteSize } from './collections.js'
@@ -100,7 +101,7 @@ export function AssetConsentDialog(props: { app: AppState }) {
                 <Show when={asset.destination}>{(destination) => <span class="asset-decision-fact" data-testid="asset-consent-destination"><span>{message('assetConsent.fact.destination')}</span><code>{destination()}</code></span>}</Show>
                 <Show when={asset.detail}><small class="asset-decision-warning">{asset.detail}</small></Show>
               </label><Show when={asset.disabledLocations?.length}>
-                <div class="asset-decision-source-details"><For each={asset.disabledLocations}>{(location) => <ProductButton disabled={request()?.busy === true || !request()?.enableLocation} onClick={() => void request()?.enableLocation?.(location)}>{message('assetConsent.enableFolder', { folder: location })}</ProductButton>}</For></div>
+                <div class="asset-decision-source-details"><For each={asset.disabledLocations}>{(location) => <ProductButton icon={Folder} disabled={request()?.busy === true || !request()?.enableLocation} onClick={() => void request()?.enableLocation?.(location)}>{message('assetConsent.enableFolder', { folder: location })}</ProductButton>}</For></div>
               </Show></div>
             </li>
           }}</For>
@@ -108,8 +109,8 @@ export function AssetConsentDialog(props: { app: AppState }) {
         <Show when={selectable().length === 0 && request()?.assets.some((asset) => !asset.disabledLocations?.length)}><ProductNotice tone="warning">{message('assetConsent.notice.unresolvable')}</ProductNotice></Show>
         <Show when={request()?.busy}><ProductNotice tone="status" testId="asset-consent-progress">{request()?.enablingLocation ? message('assetConsent.enablingFolder', { folder: request()!.enablingLocation! }) : message('assetConsent.notice.busy')}</ProductNotice></Show>
         <ProductActionFooter status={<span role="status" aria-live="polite" data-testid="asset-consent-selection-status">{selectionStatus()}</span>}>
-          <ProductButton data-testid="asset-consent-cancel" onClick={dismiss}>{message(request()?.busy ? 'assetConsent.action.dismiss' : 'assetConsent.action.cancel')}</ProductButton>
-          <Show when={request()?.retry !== undefined}><ProductButton variant="primary" data-testid="asset-consent-acquire" disabled={request()?.busy === true || selected().size === 0} onClick={() => void request()?.retry?.([...selected()])}>
+          <ProductButton icon={X} labels={[message('assetConsent.action.dismiss'), message('assetConsent.action.cancel')]} data-testid="asset-consent-cancel" onClick={dismiss}>{message(request()?.busy ? 'assetConsent.action.dismiss' : 'assetConsent.action.cancel')}</ProductButton>
+          <Show when={request()?.retry !== undefined}><ProductButton icon={Check} labels={[message('assetConsent.action.enabling'), message('assetConsent.action.acquiring'), message('assetConsent.action.acquire')]} variant="primary" data-testid="asset-consent-acquire" disabled={request()?.busy === true || selected().size === 0} onClick={() => void request()?.retry?.([...selected()])}>
             {message(request()?.enablingLocation ? 'assetConsent.action.enabling' : request()?.busy ? 'assetConsent.action.acquiring' : 'assetConsent.action.acquire')}
           </ProductButton></Show>
         </ProductActionFooter>

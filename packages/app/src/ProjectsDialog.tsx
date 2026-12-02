@@ -1,4 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import Pencil from 'lucide-solid/icons/pencil'
+import Plus from 'lucide-solid/icons/plus'
+import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right'
+import FolderOpen from 'lucide-solid/icons/folder-open'
 import type { DinksterConnection, LibraryProject } from '@dinkster/client'
 import { uuidv4 } from '@dinkster/core'
 import { PageLoadError, ProductButton as SharedProductButton, ProductErrorBanner, ProductPanelMessage, ProductTextButton, ProductToast } from '@dinkster/ui'
@@ -166,9 +170,9 @@ export function ProjectsDialog(props: {
             </Show>}>
               <ProductActionFooter>
                 <Show when={accountAvailable() && project.uid}><SharedProductButton disabled={busy()} onClick={() => { setNotification(undefined); setAccountProjectId(project.id) }}>{message('projectAccount.title')}</SharedProductButton></Show>
-                <ProductButton size="compact" type="button" disabled={busy()} onClick={() => { setRenameDraft(project.name); setRenamingId(project.id) }}>Rename</ProductButton>
-                <Show when={props.onOpenWindow}><ProductButton size="compact" type="button" disabled={busy()} onClick={() => props.onOpenWindow!(project.id)}>New window</ProductButton></Show>
-                <ProductButton size="compact" type="button" disabled={busy() || project.id === activeProjectId()} onClick={() => props.onSwitch(project.id)}>Switch</ProductButton>
+                <ProductButton icon={Pencil} size="compact" type="button" disabled={busy()} onClick={() => { setRenameDraft(project.name); setRenamingId(project.id) }}>Rename</ProductButton>
+                <Show when={props.onOpenWindow}><ProductButton icon={Plus} size="compact" type="button" disabled={busy()} onClick={() => props.onOpenWindow!(project.id)}>New window</ProductButton></Show>
+                <ProductButton icon={ArrowLeftRight} size="compact" type="button" disabled={busy() || project.id === activeProjectId()} onClick={() => props.onSwitch(project.id)}>Switch</ProductButton>
               </ProductActionFooter>
             </ProductListRow>
           </li>
@@ -176,7 +180,7 @@ export function ProjectsDialog(props: {
       </ul>
       <ProductActionFooter>
         <ProductTextInput ref={newProjectName} type="text" placeholder="New project name" aria-label="New project name" value={draft()} disabled={loading() || busy()} onInput={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === 'Enter') create() }} />
-        <ProductButton type="button" variant="primary" data-testid="projects-create" loading={busy()} disabled={loading() || error() !== undefined || draft().trim().length === 0} onClick={create}>Create project</ProductButton>
+        <ProductButton icon={FolderOpen} type="button" variant="primary" data-testid="projects-create" loading={busy()} disabled={loading() || error() !== undefined || draft().trim().length === 0} onClick={create}>Create project</ProductButton>
       </ProductActionFooter>
     </div>
   )

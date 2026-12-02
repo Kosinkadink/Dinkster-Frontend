@@ -17,11 +17,12 @@ import DraftingCompass from 'lucide-solid/icons/drafting-compass'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Search from 'lucide-solid/icons/search'
 import X from 'lucide-solid/icons/x'
-import { parseAssetTypeId, parseListTypeId, parseStreamTypeId } from '@dinkster/core'
+import { nodeSearchWordMatches, parseAssetTypeId, parseListTypeId, parseStreamTypeId } from '@dinkster/core'
 import { ProductIcon, ProductSwitch } from './controls.js'
 import { ProductShortcut } from './shortcut.js'
 import { ProductContextMenu, type ProductMenuItem } from './menu.js'
 import { scrollTabRow } from './tab-scroll.js'
+import { visibleAnchor } from './anchor-visibility.js'
 
 /** A kind of result, shown as a named tab; Tab steps through them. */
 export interface ProductSearchKind {
@@ -36,6 +37,8 @@ export interface ProductSearchRow {
   /** Unique across the whole list; names the row to the caller. */
   readonly key: string
   readonly title: string
+  /** Near-miss node name words use the same mark as exact query letters. */
+  readonly fuzzyTitle?: boolean
   readonly icon?: LucideIcon
   /**
    * `result` is a found thing; `more` opens the rest of its group; `folder`
@@ -85,7 +88,7 @@ export interface ProductSearchHint {
 export interface ProductSearchChip {
   readonly label: string
   readonly name: string
-  readonly direction: 'takes' | 'gives'
+  readonly direction?: 'takes' | 'gives'
   /** The wire's paint, supplied by the caller from its type palette. */
   readonly color?: string
   readonly shape?: 'circle' | 'diamond'
@@ -176,16 +179,21 @@ export function productSearchStep(
 
 /**
  * Where `query`'s words appear in `text`, as [start, end) ranges in order.
- * Each word is found once, at its first place not already taken.
+ * Exact words mark their typed letters; near misses optionally mark whole name words.
  */
 export function productSearchMarks(
   text: string,
   query: string,
+  fuzzy = false,
 ): readonly (readonly [number, number])[] {
   const lower = text.toLocaleLowerCase()
   const ranges: [number, number][] = []
   for (const word of query.toLocaleLowerCase().split(/\s+/u)) {
     if (word === '') continue
+    if (fuzzy && !lower.includes(word)) {
+      ranges.push(...nodeSearchWordMatches(text, word).map(([start, end]): [number, number] => [start, end]))
+      continue
+    }
     let from = 0
     for (;;) {
       const start = lower.indexOf(word, from)
@@ -198,14 +206,22 @@ export function productSearchMarks(
       from = start + 1
     }
   }
-  return ranges.sort((a, b) => a[0] - b[0])
+  ranges.sort((a, b) => a[0] - b[0])
+  if (!fuzzy) return ranges
+  const merged: [number, number][] = []
+  for (const [start, end] of ranges) {
+    const last = merged.at(-1)
+    if (last !== undefined && start <= last[1]) last[1] = Math.max(last[1], end)
+    else merged.push([start, end])
+  }
+  return merged
 }
 
-export function ProductSearchText(props: { text: string; query: string }) {
+export function ProductSearchText(props: { text: string; query: string; fuzzy?: boolean | undefined }) {
   const parts = () => {
     const out: { text: string; marked: boolean }[] = []
     let at = 0
-    for (const [start, end] of productSearchMarks(props.text, props.query)) {
+    for (const [start, end] of productSearchMarks(props.text, props.query, props.fuzzy)) {
       if (start > at) out.push({ text: props.text.slice(at, start), marked: false })
       out.push({ text: props.text.slice(start, end), marked: true })
       at = end
@@ -366,29 +382,38 @@ export function ProductSearch(props: {
   })
   /**
    * Stay level with the results while the preview fits. Height can move it
-   * up or shrink its drawing, but only insufficient width hides it.
+   * up or shrink its drawing, but an offscreen current row has no preview.
    */
   const placeFloating = () => {
     const panel = floating
     if (panel === undefined || list === undefined) return
+    const key = current()
+    const row = key === undefined ? null : list.querySelector<HTMLElement>(`#${CSS.escape(optionId(key))}`)
     const box = root.getBoundingClientRect()
     const results = list.querySelector<HTMLElement>('.dinkster-search-group') ?? list
     const gap = parseFloat(getComputedStyle(panel).left) - box.width
     const room = document.documentElement.clientWidth - FLOATING_EDGE_GAP - (box.right + gap)
     panel.style.width = `${Math.min(FLOATING_WIDEST, Math.max(FLOATING_NARROWEST, room))}px`
-    panel.dataset['fits'] = String(room >= FLOATING_NARROWEST)
-    const height = document.documentElement.clientHeight - FLOATING_EDGE_GAP * 2
+    panel.dataset['fits'] = String(room >= FLOATING_NARROWEST && row !== null && visibleAnchor(row) !== undefined)
+    const topEdge = Math.max(FLOATING_EDGE_GAP, box.top)
+    const height = document.documentElement.clientHeight - FLOATING_EDGE_GAP - topEdge
     const drawing = panel.querySelector<HTMLElement>('.dinkster-search-node-drawing')
     if (drawing !== null) {
       const words = panel.getBoundingClientRect().height - drawing.getBoundingClientRect().height
       drawing.style.maxHeight = `${Math.max(1, Math.floor(height - words))}px`
     }
-    const top = Math.max(FLOATING_EDGE_GAP, Math.min(
-      results.getBoundingClientRect().top,
+    const top = Math.max(topEdge, Math.min(
+      Math.max(list.getBoundingClientRect().top, results.getBoundingClientRect().top),
       document.documentElement.clientHeight - FLOATING_EDGE_GAP - panel.getBoundingClientRect().height,
     ))
     panel.style.top = `${top - box.top}px`
   }
+  createEffect(() => {
+    current()
+    props.groups
+    props.preview
+    queueMicrotask(placeFloating)
+  })
   let floatingObserver: ResizeObserver | undefined
   onMount(() => {
     if (props.autofocus) queueMicrotask(() => input.focus())
@@ -436,7 +461,7 @@ export function ProductSearch(props: {
         </Show>
         <span class="dinkster-search-row-title">
           <Show when={kind() === 'result'} fallback={row.title}>
-            <ProductSearchText text={row.title} query={props.markQuery ?? props.query} />
+            <ProductSearchText text={row.title} query={props.markQuery ?? props.query} fuzzy={row.fuzzyTitle} />
           </Show>
           <Show when={row.note}>
             {(note) => <span class="dinkster-search-row-note"> <ProductSearchText text={note()} query={props.markQuery ?? props.query} /></span>}
@@ -562,7 +587,9 @@ export function ProductSearch(props: {
           <For each={props.chips}>
             {(chip) => (
               <span class="dinkster-search-chip" role="group" aria-label={chip.name} data-tooltip-label={chip.name}>
-                <ProductSearchTypeLabel label={chip.label} direction={chip.direction} color={chip.color} shape={chip.shape} />
+                <Show when={chip.direction} fallback={<span>{chip.label}</span>}>
+                  {(direction) => <ProductSearchTypeLabel label={chip.label} direction={direction()} color={chip.color} shape={chip.shape} />}
+                </Show>
                 <button
                   type="button"
                   class="dinkster-search-chip-remove"
@@ -641,7 +668,10 @@ export function ProductSearch(props: {
             class="dinkster-search-list"
             role="listbox"
             aria-label={props.label}
-            onScroll={() => { for (const window of windows) window.update() }}
+            onScroll={() => {
+              for (const window of windows) window.update()
+              queueMicrotask(placeFloating)
+            }}
           >
             <For each={groups.filter((group) => group.rows.length > 0 || group.note !== undefined)}>
               {(group) => {

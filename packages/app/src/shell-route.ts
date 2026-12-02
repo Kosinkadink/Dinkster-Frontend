@@ -37,6 +37,7 @@ export interface ProjectInstallation {
 /** The always-on process's status fields the shell reads. */
 export interface HomeStatus {
   readonly role: 'home'
+  readonly homeId?: string
   readonly state: string
   readonly detail?: string
   readonly installationFrontend?: string
@@ -83,9 +84,9 @@ export function openPath(
 }
 
 /** The status of the always-on process serving this page, or undefined when none does. */
-export async function readHomeStatus(): Promise<HomeStatus | undefined> {
+export async function readHomeStatus(signal?: AbortSignal): Promise<HomeStatus | undefined> {
   try {
-    const response = await fetchRequest('/supervisor/status', { cache: 'no-store' })
+    const response = await fetchRequest('/supervisor/status', { cache: 'no-store', ...(signal ? { signal } : {}) })
     if (!response.ok) return undefined
     const status = (await response.json()) as { role?: unknown }
     return status.role === 'home' ? (status as HomeStatus) : undefined

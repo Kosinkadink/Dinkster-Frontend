@@ -1,4 +1,5 @@
 import { For, Match, Switch, createSignal, type JSX } from 'solid-js'
+import { ProductCommandBlock } from '@dinkster/ui'
 import { VideoPreview } from '../VideoPreview.js'
 import type { MarkdownBlock, MarkdownInline } from './markdownParser.js'
 
@@ -47,7 +48,11 @@ const Block = (props: { readonly value: MarkdownBlock; readonly assets: Markdown
       </Switch>
     }}</Match>
     <Match when={props.value.kind === 'paragraph' ? props.value : undefined}>{(value) => <p><Inlines values={value().children} assets={props.assets} /></p>}</Match>
-    <Match when={props.value.kind === 'code' ? props.value : undefined}>{(value) => <pre><code class={value().language ? `language-${value().language}` : undefined}>{value().text}</code></pre>}</Match>
+    <Match when={props.value.kind === 'code' ? props.value : undefined}>{(value) => <Switch fallback={<pre><code class={value().language ? `language-${value().language}` : undefined}>{value().text}</code></pre>}>
+      <Match when={['sh', 'shell', 'bash', 'zsh', 'console', 'powershell', 'pwsh', 'cmd', 'bat'].includes(value().language?.toLowerCase() ?? '')}>
+        <ProductCommandBlock value={value().text} />
+      </Match>
+    </Switch>}</Match>
     <Match when={props.value.kind === 'quote' ? props.value : undefined}>{(value) => <blockquote><Blocks values={value().children} assets={props.assets} /></blockquote>}</Match>
     <Match when={props.value.kind === 'list' ? props.value : undefined}>{(value) => (
       <Switch>

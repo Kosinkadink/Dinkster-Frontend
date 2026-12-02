@@ -8,6 +8,7 @@
 .status-connection:not([data-state='connected'], [data-state='no-engine']) .status-connection-dot { background: var(--dinkster-warning-foreground); }
 .status-connection[data-state='failed'] { color: var(--dinkster-danger-foreground); }
 .status-connection[data-state='failed'] .status-connection-dot { background: var(--dinkster-danger-foreground); }
+.status-connection[data-recovery] { color: var(--dinkster-text-secondary); }
 .status-connection[data-state='no-engine'] .status-connection-dot { background: var(--dinkster-text-muted); }
 .status-problems[data-severity='error'] { color: var(--dinkster-danger-foreground); }
 .status-problems[data-severity='warning'] { color: var(--dinkster-warning-foreground); }

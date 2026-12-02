@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
 import X from 'lucide-solid/icons/x'
+import Folder from 'lucide-solid/icons/folder'
+import Hammer from 'lucide-solid/icons/hammer'
 import {
   ProductButton, ProductErrorBanner, ProductField, ProductFieldError, ProductIconButton, ProductPanel,
   ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
@@ -69,7 +71,7 @@ function SourceFields(props: {
       error={props.errors[`${props.prefix}.location`] ?? (props.prefix === 'editor' ? '' : props.errors[props.prefix]) ?? ''}
       controls={kind() === 'folder' && (props.onChoose || props.liveLabel && props.value.location.trim()) ? <div class="dinkster-stack">
         <div class="dinkster-actions">
-          <Show when={props.onChoose}><ProductTextButton label={message('installations.move.chooseFolder')}
+          <Show when={props.onChoose}><ProductTextButton icon={Folder} label={message('installations.move.chooseFolder')}
             disabled={props.busy} onClick={async () => {
               try {
                 const chosen = await props.onChoose?.(props.value.location)
@@ -197,8 +199,8 @@ export function InstallationDevelopment(props: {
         <Show when={editorKind() !== 'released'}><SourceFields prefix="editor" kind={editorKind() as 'folder' | 'git' | 'dev'} value={editor()} busy={busy()} errors={errors()}
           onChange={(value) => { edited(); setEditor(value) }} onChoose={folderChooser.available() ? choose : undefined} /></Show>
       </ProductProjectSection></ProductPanel>
-      <div class="dinkster-actions setup-actions"><ProductButton disabled={busy()} onClick={props.onDismiss}>{message('setup.cancel')}</ProductButton>
-        <ProductButton type="submit" fill="solid">{message('installations.development.build')}</ProductButton></div>
+      <div class="dinkster-actions setup-actions"><ProductButton icon={X} disabled={busy()} onClick={props.onDismiss}>{message('setup.cancel')}</ProductButton>
+        <ProductButton icon={Hammer} type="submit" fill="solid">{message('installations.development.build')}</ProductButton></div>
     </form>
     <folderChooser.Dialog />
   </div>

@@ -67,7 +67,7 @@ export interface SchemaRegistry {
   readonly composing?: true
 }
 
-export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
+export type FetchLike = (url: string, init?: RequestInit & { readonly expectedStatuses?: readonly number[] }) => Promise<Response>
 
 export type SubmitResult =
   | {

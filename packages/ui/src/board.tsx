@@ -10,6 +10,7 @@ import {
   type JSX,
 } from 'solid-js'
 import ArrowRight from 'lucide-solid/icons/arrow-right'
+import Circle from 'lucide-solid/icons/circle'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Images from 'lucide-solid/icons/images'
 import MousePointer2 from 'lucide-solid/icons/mouse-pointer-2'
@@ -23,11 +24,14 @@ import Square from 'lucide-solid/icons/square'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Type from 'lucide-solid/icons/type'
 import Undo2 from 'lucide-solid/icons/undo-2'
+import CopyCheck from 'lucide-solid/icons/copy-check'
+import Columns2 from 'lucide-solid/icons/columns-2'
 import Workflow from 'lucide-solid/icons/workflow'
 import {
   BOARD_MIN_SIDE,
   boardDropSection,
   boardPaintOrder,
+  semanticDesignTokens,
   sectionMembers,
   type BoardAsset,
   type BoardCardItem,
@@ -36,6 +40,7 @@ import {
   type BoardRect,
   type BoardSession,
 } from '@dinkster/core'
+import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import {
   clampScale,
   touchNavViewport,
@@ -259,6 +264,8 @@ export function ProductBoardCard(props: {
 
 /** Working actions below one selected result; both menu entrances share one list. */
 export function ProductBoardResultBar(props: {
+  readonly differences?: readonly { readonly name: string; readonly value: string }[] | undefined
+  readonly onUseValues?: (() => void) | undefined
   readonly continuation?: {
     readonly kind: BoardMediaItem['kind']
     readonly recent: readonly ProductMenuItem[]
@@ -269,8 +276,17 @@ export function ProductBoardResultBar(props: {
   readonly onRemove: () => void
   readonly actionsRef?: ((open: () => void) => void) | undefined
 }) {
-  return <div class="dinkster-board-result-bar" onPointerDown={(event) => event.stopPropagation()}
+  return <div class="dinkster-board-take" onPointerDown={(event) => event.stopPropagation()}
     onKeyDown={(event) => event.stopPropagation()}>
+    <Show when={props.differences?.length}>
+      <dl class="dinkster-board-take-values"><For each={props.differences}>{(field) => <div>
+        <dt>{field.name.toLowerCase()}</dt><dd data-tooltip-label={field.value} data-tooltip-visible-label>{field.value}</dd>
+      </div>}</For></dl>
+    </Show>
+    <div class="dinkster-board-result-bar">
+    <Show when={props.onUseValues}>{(use) => <ProductButton intent="add" onClick={use()}>
+      <ProductIcon icon={CopyCheck} />Use these values
+    </ProductButton>}</Show>
     <Show when={props.continuation}>{(continuation) => <>
       <ProductMenu label="Continue with" icon={ArrowRight} fill="quiet"
         heading={`Workflows that take a ${continuation().kind}`}
@@ -282,16 +298,24 @@ export function ProductBoardResultBar(props: {
         ]} />
       <span class="dinkster-board-result-divider" role="separator" />
     </>}</Show>
-    <Show when={props.onOpenWorkflow}>{(open) => <ProductButton fill="quiet"
-      onClick={open()}><ProductIcon icon={Workflow} />Open workflow</ProductButton>}</Show>
     <ProductMenu label="Result actions" icon={Ellipsis} iconOnly fill="quiet"
       ref={(control) => props.actionsRef?.(control.open)}
-      items={[{ label: 'Remove from board', icon: Trash2, onSelect: props.onRemove }]} />
+      items={[
+        ...(props.onOpenWorkflow ? [{ label: 'Open workflow', icon: Workflow, onSelect: props.onOpenWorkflow }] : []),
+        { label: 'Remove from board', icon: Trash2, onSelect: props.onRemove },
+      ]} />
+    </div>
   </div>
 }
 
 export interface ProductBoardProps {
   readonly store: BoardSession
+  readonly sectionRun?: (id: string) => {
+    readonly progress?: string | undefined
+    readonly onRun: () => void
+    readonly onRunAll: () => void
+    readonly onStop: () => void
+  }
   readonly fill?: boolean
   readonly start?: {
     readonly message: string
@@ -324,13 +348,16 @@ export interface ProductBoardProps {
     item: Accessor<BoardCardItem>,
     remove: () => void,
     inputPosition: (key: string, offset: number | undefined, value: () => unknown) => void,
+    draggedResult: Accessor<BoardMediaItem | undefined>,
   ) => JSX.Element
+  readonly onWireResult?: (itemId: string, cardId: string, inputKey: string) => void
   readonly result?: (
     item: Accessor<BoardMediaItem>,
     select: (id: string) => void,
     remove: () => void,
     actionsRef: (open: () => void) => void,
   ) => JSX.Element
+  readonly onCompare?: ((items: readonly BoardMediaItem[]) => void) | undefined
   /** Absent when the source kind is unavailable; cancellation resolves without an id. */
   readonly onAddCard?: {
     readonly workflow?: (point: {
@@ -644,6 +671,17 @@ export function ProductBoard(props: ProductBoardProps) {
   useFieldFocus()
   const [document, setDocument] = createSignal(props.store.doc)
   const [selected, setSelected] = createSignal<string>()
+  const [secondSelected, setSecondSelected] = createSignal<string>()
+  const select = (id: string | undefined) => {
+    setSelected(id)
+    setSecondSelected(undefined)
+  }
+  const compared = createMemo(() => {
+    const first = document().items[selected() ?? '']
+    const second = document().items[secondSelected() ?? '']
+    return first?.kind === 'picture' && second?.kind === 'picture' ? [first, second] : undefined
+  })
+  const [wire, setWire] = createSignal<{ item: BoardMediaItem; x: number; y: number }>()
   const [inputPositions, setInputPositions] = createSignal<ReadonlyMap<string, { offset: number; value: () => unknown }>>(new Map())
   const [editingSection, setEditingSection] = createSignal<string>()
   const [editingNote, setEditingNote] = createSignal<string>()
@@ -822,7 +860,14 @@ export function ProductBoard(props: ProductBoardProps) {
     resize?: BoardCorner,
   ) => {
     if (event.button !== 0) return
-    setSelected(item.id)
+    if (event.shiftKey && props.onCompare && item.kind === 'picture' &&
+      document().items[selected() ?? '']?.kind === 'picture' && selected() !== item.id) {
+      setSecondSelected(secondSelected() === item.id ? undefined : item.id)
+      event.stopPropagation()
+      event.preventDefault()
+      return
+    }
+    select(item.id)
     if (
       (event.target as Element).closest(
         'input, textarea, button, select, [role="menu"]',
@@ -871,7 +916,7 @@ export function ProductBoard(props: ProductBoardProps) {
     )
       return
     surface.focus({ preventScroll: true })
-    setSelected(undefined)
+    select(undefined)
     setEditingNote(undefined)
     if (tool() !== 'select' && event.button === 0) {
       event.preventDefault()
@@ -937,7 +982,7 @@ export function ProductBoard(props: ProductBoardProps) {
     const board = document()
     const groups = new Map<
       string,
-      { readonly card: string; readonly places: readonly BoardRect[] }
+      { readonly card: string; readonly places: readonly { readonly id: string; readonly rect: BoardRect }[] }
     >(
       Object.entries(board.runs ?? {}).map(([job, run]) => [
         job,
@@ -945,12 +990,15 @@ export function ProductBoard(props: ProductBoardProps) {
           card: run.card,
           places: run.items.flatMap((id) => {
             const item = board.items[id]
-            return item && 'asset' in item ? [itemRect(item)] : []
+            return item && 'asset' in item ? [{ id, rect: itemRect(item) }] : []
           }),
         },
       ]),
     )
-    for (const run of props.pendingRuns ?? []) groups.set(run.job, run)
+    for (const run of props.pendingRuns ?? []) groups.set(run.job, {
+      card: run.card,
+      places: run.places.map((rect, index) => ({ id: `${run.job}-${index}`, rect })),
+    })
     return [...groups].flatMap(([job, run]) => {
       const card = board.items[run.card]
       if (
@@ -960,24 +1008,26 @@ export function ProductBoard(props: ProductBoardProps) {
       )
         return []
       const from = itemRect(card)
-      const first = run.places[0]!
-      const x = first.x
       const startX = from.x + from.width
       const startY = from.y + from.height / 2
-      const endY = first.y + first.height / 2
-      const bend = (startX + x) / 2
-      return [
-        {
+      return run.places.map(({ id, rect }) => {
+        const x = rect.x
+        const endY = rect.y + rect.height / 2
+        const bend = (startX + x) / 2
+        return {
           job,
+          from: card.id,
+          to: id,
+          x,
+          y: endY,
           path: `M ${startX} ${startY} C ${bend} ${startY}, ${bend} ${endY}, ${x} ${endY}`,
-        },
-      ]
+        }
+      })
     })
   })
   const continuations = createMemo(() => Object.values(document().items).flatMap((card) => {
     if (card.kind !== 'workflow' && card.kind !== 'blueprint') return []
-    const reference = card.continuedFrom
-    if (!reference) return []
+    return (card.continuedFrom ?? []).flatMap((reference) => {
     const origin = document().items[reference.itemId]
     if (!origin || !('asset' in origin)) return []
     const position = inputPositions().get(JSON.stringify([card.id, reference.inputKey]))
@@ -992,8 +1042,38 @@ export function ProductBoard(props: ProductBoardProps) {
     const startY = from.y + from.height / 2
     const endY = to.y + position.offset
     const bend = (startX + to.x) / 2
-    return [{ id: card.id, path: `M ${startX} ${startY} C ${bend} ${startY}, ${bend} ${endY}, ${to.x} ${endY}` }]
+    return [{ id: JSON.stringify([card.id, reference.inputKey]), from: origin.id, to: card.id, x: to.x, y: endY,
+      path: `M ${startX} ${startY} C ${bend} ${startY}, ${bend} ${endY}, ${to.x} ${endY}` }]
+    })
   }))
+  const tracedLines = createMemo(() => {
+    const lines = [...history(), ...continuations()]
+    const traced = new Set<(typeof lines)[number]>()
+    const id = selected()
+    if (!id) return traced
+    // Walk each direction independently: a selected result does not trace unused siblings.
+    for (const direction of ['from', 'to'] as const) {
+      const adjacent = new Map<string, (typeof lines)[number][]>()
+      for (const line of lines) {
+        const key = line[direction]
+        const group = adjacent.get(key) ?? []
+        group.push(line)
+        adjacent.set(key, group)
+      }
+      const pending = [id]
+      const visited = new Set<string>()
+      while (pending.length) {
+        const current = pending.pop()!
+        if (visited.has(current)) continue
+        visited.add(current)
+        for (const line of adjacent.get(current) ?? []) {
+          traced.add(line)
+          pending.push(line[direction === 'from' ? 'to' : 'from'])
+        }
+      }
+    }
+    return traced
+  })
   let touches:
     | readonly [{ x: number; y: number }, { x: number; y: number }]
     | undefined
@@ -1082,7 +1162,7 @@ export function ProductBoard(props: ProductBoardProps) {
             return
           }
           setEditingSection(undefined)
-          setSelected(undefined)
+          select(undefined)
           setTool('select')
           surface.focus({ preventScroll: true })
           return
@@ -1133,7 +1213,22 @@ export function ProductBoard(props: ProductBoardProps) {
         <g
           transform={`translate(${camera().x} ${camera().y}) scale(${camera().scale})`}
         >
-          <For each={boardPaintOrder(document()).map((item) => item.id)}>
+          <For each={['sections', 'items'] as const}>{(layer) => <>
+          <Show when={layer === 'items'}>
+          <g class="dinkster-board-lines" aria-hidden="true">
+            <For each={history()}>{(line) => <g data-traced={tracedLines().has(line)}>
+              <path class="dinkster-board-history" data-board-history={line.job} d={line.path} />
+              <circle cx={line.x - 2.6} cy={line.y} r="2.6" />
+            </g>}</For>
+            <For each={continuations()}>{(line) => <g data-traced={tracedLines().has(line)}>
+              <path data-board-continuation={line.id} d={line.path} />
+              <circle cx={line.x - 2.6} cy={line.y} r="2.6" />
+            </g>}</For>
+          </g>
+          </Show>
+          <For each={boardPaintOrder(document())
+            .filter((item) => (item.kind === 'section') === (layer === 'sections'))
+            .map((item) => item.id)}>
             {(id) => {
               const item = () => document().items[id]!
               const initialItem = item()
@@ -1173,7 +1268,7 @@ export function ProductBoard(props: ProductBoardProps) {
                     class="dinkster-board-item"
                     data-board-item={id}
                     data-kind={item().kind}
-                    data-selected={selected() === id}
+                    data-selected={selected() === id || secondSelected() === id}
                     data-drop-target={
                       preview()?.moving &&
                       document().items[preview()!.id] !== undefined &&
@@ -1218,8 +1313,38 @@ export function ProductBoard(props: ProductBoardProps) {
                             else next.set(positionKey, { offset, value })
                             return next
                           })
-                        })
+                        }, () => wire()?.item)
                       }
+                    </Show>
+                    <Show when={props.onWireResult && 'asset' in item()}>
+                      <div class="dinkster-board-result-handle">
+                        <ProductIconButton icon={Circle} label="Drag result to a field"
+                          onPointerDown={(event) => {
+                            if (event.button !== 0) return
+                            event.preventDefault()
+                            event.stopPropagation()
+                            const result = item() as BoardMediaItem
+                            setSelected(id)
+                            surface.focus({ preventScroll: true })
+                            setWire({ item: result, ...point(event.clientX, event.clientY) })
+                            let target: HTMLElement | undefined
+                            const update = (next: PointerEvent) => {
+                              target?.removeAttribute('data-board-result-over')
+                              target = globalThis.document.elementFromPoint(next.clientX, next.clientY)?.closest<HTMLElement>('[data-board-result-target]') ?? undefined
+                              if (!surface.contains(target ?? null)) target = undefined
+                              target?.setAttribute('data-board-result-over', 'true')
+                              setWire({ item: result, ...point(next.clientX, next.clientY) })
+                            }
+                            gesture(event, update, (commit) => {
+                              const cardId = target?.closest<HTMLElement>('[data-board-item]')?.dataset['boardItem']
+                              const inputKey = target?.dataset['boardResultTarget']
+                              target?.removeAttribute('data-board-result-over')
+                              setWire(undefined)
+                              if (commit && cardId && inputKey && props.store.doc.items[id] === result)
+                                props.onWireResult?.(id, cardId, inputKey)
+                            })
+                          }} />
+                      </div>
                     </Show>
                     <Show
                       when={((item) => item.kind === 'picture' && item)(item())}
@@ -1290,11 +1415,14 @@ export function ProductBoard(props: ProductBoardProps) {
                           onPointerDown={(event) => {
                             event.stopPropagation()
                             setSelected(id)
-                            if (!(event.target as Element).closest('input'))
+                            if (!(event.target as Element).closest('input, button'))
                               surface.focus({ preventScroll: true })
                           }}
-                          onDblClick={() => setEditingSection(id)}
+                          onDblClick={(event) => {
+                            if (!(event.target as Element).closest('button')) setEditingSection(id)
+                          }}
                         >
+                          <span class="dinkster-board-section-title">
                           <Show
                             when={editingSection() === id}
                             fallback={section().name}
@@ -1328,23 +1456,65 @@ export function ProductBoard(props: ProductBoardProps) {
                               }}
                             />
                           </Show>
+                          </span>
+                          <Show when={props.sectionRun?.(id)}>{(run) => <>
+                            <Show when={run().progress}>{(progress) => <span class="dinkster-metadata" role="status">{progress()}</span>}</Show>
+                            <ProductButton intent={run().progress ? 'neutral' : 'add'} onClick={() => run().progress ? run().onStop() : run().onRun()}>
+                              <ProductIcon icon={run().progress ? Square : Play} />
+                              {run().progress ? 'Stop' : 'Run'}
+                            </ProductButton>
+                            <ProductMenu label={`More for ${section().name}`} iconOnly icon={Ellipsis}
+                              items={[{ label: 'Run all', icon: Play, onSelect: () => run().onRunAll() }]} />
+                          </>}</Show>
                         </div>
                       )}
                     </Show>
-                    <Show when={selected() === id}>
-                      <Show when={((item) => 'asset' in item && item)(item())}>
+                    <Show when={selected() === id || secondSelected() === id}>
+                      <Show when={selected() === id && ((item) => 'asset' in item && item)(item())}>
                         {(media) => (
-                          <div class="dinkster-board-result-caption">
-                            <div class="dinkster-board-caption">
-                              {media().asset.name}
+                          <div class="dinkster-board-result-caption"
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onKeyDown={(event) => event.stopPropagation()}
+                            ref={(caption) => {
+                              const place = () => {
+                                const scale = camera().scale
+                                const bounds = surface.getBoundingClientRect()
+                                const anchor = element.getBoundingClientRect()
+                                const placement = placeFloatingSurface({
+                                  surface: { width: caption.offsetWidth * scale, height: caption.offsetHeight * scale },
+                                  anchor, bounds, direction: 'inline',
+                                  margin: semanticDesignTokens.space[8], gap: semanticDesignTokens.space[16] * scale,
+                                })
+                                caption.style.left = `${(placement.left - anchor.left) / scale}px`
+                                caption.style.top = `${(placement.top - anchor.top) / scale}px`
+                              }
+                              createEffect(() => { camera(); item(); queueMicrotask(place) })
+                              const resize = new ResizeObserver(place)
+                              onMount(() => { resize.observe(caption); resize.observe(surface); place() })
+                              onCleanup(() => resize.disconnect())
+                            }}>
+                            <Show when={!compared()}><div class="dinkster-board-caption">
+                              <span class="dinkster-board-caption-name" data-tooltip-label={media().asset.name} data-tooltip-visible-label>{media().asset.name}</span>
                               <Show when={facts()}>
                                 {(value) => <span>{value()}</span>}
                               </Show>
-                            </div>
-                            {props.result?.(media, setSelected, () => {
+                            </div></Show>
+                            <Show when={!compared()} fallback={<div class="dinkster-board-take"><div class="dinkster-board-result-bar">
+                              <ProductButton intent="add" onClick={() => props.onCompare?.(compared()!)}>
+                                <ProductIcon icon={Columns2} />Compare
+                              </ProductButton>
+                              <span class="dinkster-board-result-divider" role="separator" />
+                              <ProductMenu label="Selected results actions" icon={Ellipsis} iconOnly fill="quiet"
+                                items={[{ label: 'Remove from board', icon: Trash2, onSelect: () => {
+                                  props.store.dispatch({ command: 'board.item.remove', params: { ids: compared()!.map((item) => item.id) } })
+                                  select(undefined)
+                                } }]} />
+                            </div></div>}>
+                            {props.result?.(media, select, () => {
                               props.store.dispatch({ command: 'board.item.remove', params: { ids: [id] } })
-                              setSelected(undefined)
+                              select(undefined)
                             }, (open) => { openActions = open })}
+                            </Show>
                           </div>
                         )}
                       </Show>
@@ -1412,6 +1582,7 @@ export function ProductBoard(props: ProductBoardProps) {
               )
             }}
           </For>
+          </>}</For>
           <For each={props.pendingRuns ?? []}>
             {(run) => (
               <For each={run.places}>
@@ -1441,17 +1612,13 @@ export function ProductBoard(props: ProductBoardProps) {
               </For>
             )}
           </For>
-          <For each={continuations()}>{(line) => <path class="dinkster-board-history"
-            data-board-continuation={line.id} d={line.path} />}</For>
-          <For each={history()}>
-            {(line) => (
-              <path
-                class="dinkster-board-history"
-                data-board-history={line.job}
-                d={line.path}
-              />
-            )}
-          </For>
+          <Show when={wire()}>{(drag) => {
+            const from = () => itemRect(drag().item)
+            const start = () => from().x + from().width
+            const middle = () => from().y + from().height / 2
+            const bend = () => (start() + drag().x) / 2
+            return <path class="dinkster-board-wire" d={`M ${start()} ${middle()} C ${bend()} ${middle()}, ${bend()} ${drag().y}, ${drag().x} ${drag().y}`} />
+          }}</Show>
         </g>
       </svg>
       <Show when={Object.keys(document().items).length === 0}>

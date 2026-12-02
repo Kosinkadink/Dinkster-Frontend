@@ -73,9 +73,9 @@ test('two windows converge tab operations and restore the durable inventory', as
   await waitForWorkspaceReady(second)
   await expect.poll(() => tabIds(second)).toEqual(await tabIds(page))
 
-  const created = await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as { createWorkflow(): { id: string } }
-    return app.createWorkflow().id
+  const created = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app as unknown as { createWorkflow(): Promise<{ id: string }> }
+    return (await app.createWorkflow()).id
   })
   await expect.poll(() => tabIds(second)).toContain(created)
   await Promise.all([page, second].map((current) => expect.poll(() => current.evaluate((id) => {
@@ -169,11 +169,11 @@ test('pagehide stages the latest document while another window holds the persist
     })
   })
 
-  const edited = await page.evaluate(() => {
+  const edited = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
-      createWorkflow(): { id: string; store: { doc: { root: string }; dispatch(invocation: unknown): unknown } }
+      createWorkflow(): Promise<{ id: string; store: { doc: { root: string }; dispatch(invocation: unknown): unknown } }>
     }
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     tab.store.dispatch({
       command: 'node.add',
       params: { graphId: tab.store.doc.root, type: 'TestNode', position: { x: 0, y: 0 } },
@@ -364,9 +364,9 @@ test('a reconnect fallback cannot overwrite a fresher document at the same works
   // same-origin discovery (a conclusive v1 answer seeds two-node fixture
   // workflows; anything else opens one blank tab), so the node counts
   // asserted below are only stable for a document this test owns.
-  const edited = await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as { createWorkflow(): { id: string } }
-    return app.createWorkflow().id
+  const edited = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app as unknown as { createWorkflow(): Promise<{ id: string }> }
+    return (await app.createWorkflow()).id
   })
   await expect.poll(() => tabIds(stale)).toContain(edited)
   await Promise.all([page, stale].map((current) => expect.poll(() => current.evaluate((id) => {

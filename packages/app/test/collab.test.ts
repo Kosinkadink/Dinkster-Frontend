@@ -1401,7 +1401,7 @@ describe('join and convergence', () => {
     expect(await app.shareActiveTab()).toBeUndefined()
     const shared = activeTab(app)
     const sessionId = app.collabFor(shared.id)!.descriptor.sessionId
-    app.createWorkflow() // focus elsewhere
+    await app.createWorkflow() // focus elsewhere
     expect(app.activeTab()!.id).not.toBe(shared.id)
     expect(await app.joinCollabSession(sessionId)).toBeUndefined()
     expect(app.activeTab()!.id).toBe(shared.id)

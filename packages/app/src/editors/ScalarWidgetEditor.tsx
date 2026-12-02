@@ -23,6 +23,7 @@ import { ProductSlider } from '../ProductSlider.js'
 import { ProductButton } from '../ProductControls.js'
 import { ColorWidgetEditor } from './ColorWidgetEditor.js'
 import { InRowFieldImplementation } from './InRowFieldEditor.js'
+import { rowPlacement, visibleCanvas } from './row-placement.js'
 import { createTextCompletions, type TextControl } from './text-completions.js'
 import {
   WidgetEditorController,
@@ -32,7 +33,7 @@ import {
 } from '../WidgetEditorController.js'
 import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
 import { Icon } from '../Icon.js'
-import { canvasBaselineRow, devicePixelSnap, domFirstBaseline, editorScreenAnchor } from '../widget-editor-position.js'
+import { canvasBaselineRow, devicePixelSnap, domFirstBaseline } from '../widget-editor-position.js'
 import { parseNumericCommit, parsePrimitiveListCommit, resolveTextCommit, widgetCommitError } from '../widget-commit.js'
 
 export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
@@ -179,13 +180,15 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
   onCleanup(() => host.bindClickAway?.(undefined))
 
   if (isInNodeTextEditor(ed)) {
-    // The canvas draws at the viewport offset rounded to device pixels.
+    const bounds = visibleCanvas(host.boundary)
     const anchor = () => {
       const viewport = host.viewport()
       const ratio = window.devicePixelRatio || 1
-      return editorScreenAnchor(ed.rect, { ...viewport, x: Math.round(viewport.x * ratio) / ratio, y: Math.round(viewport.y * ratio) / ratio })
+      return rowPlacement({ rect: ed.rect, look: 'original', nodeTop: ed.rect.y, nodeBottom: ed.rect.y + ed.rect.height },
+        { ...viewport, x: Math.round(viewport.x * ratio) / ratio, y: Math.round(viewport.y * ratio) / ratio },
+        bounds(), { width: 0, height: 0 }).screen
     }
-    const scale = () => host.viewport().scale
+    const scale = () => Math.max(1, host.viewport().scale)
     const [snap, setSnap] = createSignal({ x: 0, y: 0 })
     const [lift, setLift] = createSignal({ label: 0, text: 0 })
     const box = defaultTokens.multilineText
@@ -193,8 +196,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     let root: HTMLDivElement | undefined
     let label!: HTMLSpanElement
     let field!: HTMLTextAreaElement
-    // The label and the first line of text move onto the very rows the
-    // canvas painted them on, so opening the box moves no pixel of either.
+    // Match the canvas baseline while keeping zoomed-out text readable.
     const align = () => {
       if (root === undefined) return
       setSnap(devicePixelSnap(root))
@@ -226,7 +228,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     // same way and following the scroll, in node units.
     const [scroll, setScroll] = createSignal<{ readonly top: number; readonly height: number } | undefined>(undefined)
     const measureScroll = (): void => {
-      const track = ed.rect.height - box.labelHeight
+      const track = anchor().height / scale() - box.labelHeight
       const visible = track - box.padding * 2
       const content = field.scrollHeight / scale() - box.padding * 2
       if (content <= visible + 0.5) {
@@ -277,7 +279,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
         <ProductFieldError testId="widget-commit-error">{message.text}</ProductFieldError>
       </aside>
     }
-    return <div ref={(el) => { root = el; queueMicrotask(align) }} class="widget-editor widget-editor-in-node" data-testid="widget-editor" data-editor-target="input" data-editor-mode="STRING" data-editor-surface="in-node" role="dialog" aria-label={`Edit ${ed.label} STRING`} style={{ left: `${anchor().x + snap().x}px`, top: `${anchor().y + snap().y}px`, width: `${anchor().width}px`, height: `${anchor().height}px`, 'border-radius': `${4 * scale()}px`, '--box-label': `${box.labelHeight * scale()}px`, '--box-padding': `${box.padding * scale()}px`, '--box-scrollbar-width': `${box.scrollbarWidth * scale()}px`, '--box-scrollbar-inset': `${box.scrollbarInset * scale()}px`, '--box-track-height': `${(ed.rect.height - box.labelHeight) * scale()}px`, '--box-thumb-top': `${(scroll()?.top ?? 0) * scale()}px`, '--box-thumb-height': `${(scroll()?.height ?? 0) * scale()}px`, '--box-edge-left': `${(ed.rect.width - edge.width) / 2 * scale()}px`, '--box-edge-top': `${(ed.rect.height + (ed.rowInsetY ?? 0) - edge.bottomOffset) * scale()}px`, '--box-edge-width': `${edge.width * scale()}px`, '--box-edge-height': `${edge.height * scale()}px`, '--box-edge-radius': `${edge.radius * scale()}px` }}>
+    return <div ref={(el) => { root = el; queueMicrotask(align) }} class="widget-editor widget-editor-in-node" data-testid="widget-editor" data-editor-target="input" data-editor-mode="STRING" data-editor-surface="in-node" role="dialog" aria-label={`Edit ${ed.label} STRING`} style={{ left: `${anchor().x + snap().x}px`, top: `${anchor().y + snap().y}px`, width: `${anchor().width}px`, height: `${anchor().height}px`, 'border-radius': `${4 * scale()}px`, '--box-label': `${box.labelHeight * scale()}px`, '--box-padding': `${box.padding * scale()}px`, '--box-scrollbar-width': `${box.scrollbarWidth * scale()}px`, '--box-scrollbar-inset': `${box.scrollbarInset * scale()}px`, '--box-track-height': `${anchor().height - box.labelHeight * scale()}px`, '--box-thumb-top': `${(scroll()?.top ?? 0) * scale()}px`, '--box-thumb-height': `${(scroll()?.height ?? 0) * scale()}px`, '--box-edge-left': `${(anchor().width - edge.width * scale()) / 2}px`, '--box-edge-top': `${anchor().height + ((ed.rowInsetY ?? 0) - edge.bottomOffset) * scale()}px`, '--box-edge-width': `${edge.width * scale()}px`, '--box-edge-height': `${edge.height * scale()}px`, '--box-edge-radius': `${edge.radius * scale()}px` }}>
       <div class="widget-editor-in-node-surface"><span ref={label} class="widget-editor-in-node-label" style={{ width: '100%', height: `${box.labelHeight * scale()}px`, 'font-family': defaultTokens.fontFamily, 'font-size': `${defaultTokens.fontSize * scale()}px`, 'padding-left': `${6 * scale()}px`, position: 'relative', top: `${-lift().label}px` }}>{ed.label}</span>
         <textarea spellcheck={spellcheck()} aria-label={`Edit ${ed.label}`} aria-autocomplete="list" aria-controls={open() ? interaction.listboxId : undefined} aria-describedby={open() ? interaction.statusId : undefined} aria-expanded={open()} aria-activedescendant={interaction.activeOptionId(entries())} ref={(el) => { field = el; completions.anchor(el); queueMicrotask(() => { shown = el.value; placeCaret(el) }) }} value={String(ed.initial ?? '')} style={{ 'font-family': defaultTokens.fontFamily, 'font-size': `${box.fontSize * scale()}px`, 'line-height': `${box.lineHeight * scale()}px`, padding: `${box.padding * scale() - lift().text}px ${box.padding * scale()}px ${box.padding * scale() + lift().text}px ${box.textInset * scale()}px`, width: `calc(100% - ${box.scrollbarInset * scale()}px)`, 'align-self': 'flex-start', 'scrollbar-gutter': 'stable', '--multiline-scrollbar-width': `${box.scrollbarWidth * scale()}px` }} onInput={(event) => completionHandlers.input(event as InputEvent & { currentTarget: TextControl })} onClick={(event) => requestCompletions(event.currentTarget, '')} onKeyUp={(event) => { if (entries().length === 0 && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) requestCompletions(event.currentTarget, '') }} onBlur={(event) => commit(event.currentTarget)} onKeyDown={multilineKeyDown} />
         {/* Text scrolled into the padding is hidden, as the canvas clips it. */}

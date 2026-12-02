@@ -110,6 +110,7 @@ describe('workflow tabs', () => {
     input = await start()
     input.value = 'By blur'
     input.blur()
+    await Promise.resolve()
     expect(view.rename).toHaveBeenLastCalledWith(tabs[0], 'By blur')
     input = await start()
     input.value = 'Cancelled'
@@ -117,6 +118,7 @@ describe('workflow tabs', () => {
     input = await start()
     input.value = '   '
     input.blur()
+    await Promise.resolve()
     expect(view.rename).toHaveBeenCalledTimes(2)
     expect(view.root.querySelector('input')).toBeNull()
     view.root.querySelector('[data-tab-id="two"] .tab-title')!
@@ -125,6 +127,20 @@ describe('workflow tabs', () => {
     view.root.querySelector('[data-tab-id="one"] svg')!
       .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     expect(view.root.querySelector('input')).toBeNull()
+    view.rename.mockReturnValue('A workflow with this name already exists.')
+    for (const leave of ['Escape', 'blur'] as const) {
+      input = await start()
+      input.value = 'Taken'
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+      expect(document.querySelector('[role="alert"]')?.textContent).toBe('A workflow with this name already exists.')
+      if (leave === 'Escape') input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      else input.blur()
+      await Promise.resolve()
+      expect(view.root.querySelector('input')).toBeNull()
+      expect(document.querySelector('[role="alert"]')).toBeNull()
+      expect(view.root.querySelector('[data-tab-id="one"] .tab-title')?.textContent).toBe('One')
+    }
     view.dispose()
   })
 
@@ -152,6 +168,7 @@ describe('workflow tabs', () => {
     expect(input.value).toBe('')
     expect(input.placeholder).toBe('Board')
     input.blur()
+    await Promise.resolve()
     expect(rename).not.toHaveBeenCalled()
     input = (await start())!
     input.value = 'My draft'
@@ -166,6 +183,7 @@ describe('workflow tabs', () => {
     input.value = 'Refused draft'
     setCanEdit(false)
     input.blur()
+    await Promise.resolve()
     expect(root.querySelector('.tab-title')?.textContent).toBe('My draft')
     expect(await start()).toBeNull()
     root.querySelector('[data-tab-id="board"]')!
@@ -279,13 +297,13 @@ describe('workflow tabs', () => {
     try {
       open('templates')
       expect([...root.querySelectorAll('[data-item-id]')].map((row) => row.getAttribute('data-item-id')))
-        .toEqual(['workflow.close', 'workflow.closeOthers'])
+        .toEqual(['workflow.close'])
       root.querySelector('[data-testid="context-menu"]')!.dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
       )
       open('board')
       expect([...root.querySelectorAll('[data-item-id]')].map((row) => row.getAttribute('data-item-id')))
-        .toEqual(['workflow.share', 'workflow.close', 'workflow.closeOthers'])
+        .toEqual(['workflow.share', 'workflow.close'])
       root.querySelector('[data-item-id="workflow.share"]')!.dispatchEvent(
         new MouseEvent('mousedown', { bubbles: true, cancelable: true }),
       )
@@ -355,24 +373,24 @@ describe('workflow tabs', () => {
     view.dispose()
   })
 
-  it('disables the live previews submenu on a frozen execution snapshot tab', () => {
+  it('omits the live previews submenu on a frozen execution snapshot tab', () => {
     const set = vi.fn()
     const view = fixture({ mode: () => undefined, set })
     view.root.querySelector<HTMLElement>('[data-tab-id="two"]')!.dispatchEvent(
       new MouseEvent('contextmenu', { clientX: 120, clientY: 40, bubbles: true, cancelable: true }),
     )
 
-    expect(view.root.querySelector('[data-item-id="workflow.previews"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(view.root.querySelector('[data-item-id="workflow.previews"]')).toBeNull()
     view.dispose()
   })
 
-  it('disables Share when the targeted workflow cannot be shared', () => {
+  it('omits Share when the targeted workflow cannot be shared', () => {
     const view = fixture()
     view.root.querySelector<HTMLElement>('[data-tab-id="two"]')!.dispatchEvent(
       new MouseEvent('contextmenu', { clientX: 120, clientY: 40, bubbles: true, cancelable: true }),
     )
 
-    expect(view.root.querySelector('[data-item-id="workflow.share"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(view.root.querySelector('[data-item-id="workflow.share"]')).toBeNull()
     view.dispose()
   })
 

@@ -12,6 +12,8 @@ import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Folder from 'lucide-solid/icons/folder'
+import X from 'lucide-solid/icons/x'
+import type { LucideIcon } from 'lucide-solid'
 import { ProductFacts } from './account.js'
 import {
   ProductButton,
@@ -25,6 +27,7 @@ import { ProductMenu } from './menu.js'
 
 interface RowAction {
   readonly label: string
+  readonly icon?: LucideIcon | undefined
   readonly onClick: () => void
   readonly disabled?: boolean
 }
@@ -178,6 +181,7 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
         <Show when={needs()}>
           {(entry) => (
             <ProductTextButton
+              icon={entry().action.icon}
               label={entry().action.label}
               disabled={entry().action.disabled === true}
               onClick={() => entry().action.onClick()}
@@ -200,6 +204,7 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
             <Show when={entry().factsAction}>
               {(action) => (
                 <ProductTextButton
+                  icon={action().icon}
                   label={action().label}
                   disabled={action().disabled === true}
                   onClick={action().onClick}
@@ -224,6 +229,7 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
               <Show when={entry().stop}>
                 {(stop) => (
                   <ProductTextButton
+                    icon={stop().icon}
                     label={stop().label}
                     disabled={stop().disabled === true}
                     onClick={() => stop().onClick()}
@@ -239,6 +245,7 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
           <div class="dinkster-model-download-failure" role="alert">
             <span>{entry().reason}</span>
             <ProductTextButton
+              icon={entry().action.icon}
               label={entry().action.label}
               disabled={entry().action.disabled === true}
               onClick={() => entry().action.onClick()}
@@ -426,12 +433,13 @@ export function ProductModelDownloads(props: {
           {props.footer}
         </p>
         <div class="dinkster-actions">
-          <ProductButton onClick={props.onClose}>
+          <ProductButton icon={X} onClick={props.onClose}>
             {props.closeLabel}
           </ProductButton>
           <Show when={props.primary}>
             {(primary) => (
               <ProductButton
+                icon={primary().icon}
                 fill="solid"
                 disabled={primary().disabled === true}
                 onClick={() => primary().onClick()}

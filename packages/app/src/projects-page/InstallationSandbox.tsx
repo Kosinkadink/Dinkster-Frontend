@@ -1,4 +1,7 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
+import Wrench from 'lucide-solid/icons/wrench'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Check from 'lucide-solid/icons/check'
 import {
   createPageLoad, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner,
   ProductField, ProductList, ProductListRow, ProductMiddleText, ProductNotice, ProductPageLoad, ProductPanel,
@@ -7,6 +10,7 @@ import {
 import { requestFailure, requestFetch } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
+import { SandboxRemediation, sandboxRemediationCommands } from '../SandboxRemediation.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -123,6 +127,11 @@ export function InstallationSandbox(props: {
               : detail.startsWith('Install an engine before') ? 'engineMissing'
               : detail.startsWith('The selected engine could not report') ? 'engineReport'
               : status.platform === 'macos' ? 'macos' : 'failed'
+            const commands = sandboxRemediationCommands(detail)
+            const help = () => <>
+              <Show when={optionalUnavailable || commands.length}><p class="dinkster-description">{message(`installations.sandbox.cause.${cause}`)}<Show when={commands.length}> {message('installations.sandbox.runCommands')}</Show></p></Show>
+              <SandboxRemediation detail={detail} />
+            </>
             return <div class="dinkster-stack">
             <div class={optionalUnavailable ? 'dinkster-project-section-header' : 'dinkster-actions'}>
               <Show when={switchAvailable && !changing() && !readiness.pending() && !readiness.error()}>
@@ -137,23 +146,22 @@ export function InstallationSandbox(props: {
             <Show when={windows && !status.available}>
               <p class="dinkster-description">{message('installations.sandbox.windowsUnavailable')}</p>
               <Show when={props.onSetupWsl && !changing() && !readiness.pending()}><div class="dinkster-actions">
-                <ProductButton onClick={() => props.onSetupWsl?.()}>{message('installations.sandbox.setupWsl')}</ProductButton>
+                <ProductButton icon={Wrench} onClick={() => props.onSetupWsl?.()}>{message('installations.sandbox.setupWsl')}</ProductButton>
               </div></Show>
             </Show>
             <Show when={optionalUnavailable}>
               <ProductDisclosure title={message('installations.sandbox.makeAvailable')}>
                 <div class="dinkster-stack">
-                  <p class="dinkster-description">{message(`installations.sandbox.cause.${cause}`)}</p>
-                  <Show when={detail}><p class="dinkster-description">{detail}</p></Show>
-                  <Show when={!changing() && !readiness.pending()}><div class="dinkster-actions"><ProductButton onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></div></Show>
+                  {help()}
+                  <Show when={!changing() && !readiness.pending()}><div class="dinkster-actions"><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></div></Show>
                 </div>
               </ProductDisclosure>
             </Show>
             <Show when={!status.available && !windows && status.sandboxPacks}>
               <ProductNotice tone="warning">{message(`installations.sandbox.cause.${cause}`)}</ProductNotice>
               <Show when={status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.blocked')}</p></Show>
-              <Show when={detail}><ProductDisclosure title={message('setup.details')}><p class="dinkster-description">{detail}</p></ProductDisclosure></Show>
-              <Show when={!changing() && !readiness.pending()}><ProductButton onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
+              <Show when={detail}><ProductDisclosure title={message('setup.details')}>{help()}</ProductDisclosure></Show>
+              <Show when={!changing() && !readiness.pending()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
             </Show>
             <Show when={status.sandboxPacks && !(windows && !status.available)}>
               <ProductPageLoad page={packs} read={readPacks} loadingLabel={message('installations.sandbox.packsLoading')}>
@@ -178,6 +186,7 @@ export function InstallationSandbox(props: {
               <div class="dinkster-installation-restart">
                 <p class="dinkster-description">{message('installations.sandbox.nextStart')}</p>
                 <Show when={!changing() && !readiness.pending() && !props.restartDisabled}><ProductButton
+                  icon={RotateCw}
                   onClick={async () => { await props.onRestart?.(); await refresh() }}>{message('installations.restart.action')}</ProductButton></Show>
               </div>
             </Show>
@@ -263,7 +272,7 @@ function InternetAddresses(props: {
               placeholder={message('installations.sandbox.addressHint')}
               onInput={(event) => { setAddress(event.currentTarget.value); setFieldError(undefined) }} />
           </Show>
-          <Show when={!changing() && !page.pending() && !page.error()}><ProductButton type="submit">{message('installations.sandbox.allow')}</ProductButton></Show>
+          <Show when={!changing() && !page.pending() && !page.error()}><ProductButton icon={Check} type="submit">{message('installations.sandbox.allow')}</ProductButton></Show>
         </div>}
       </ProductField>
     </form>

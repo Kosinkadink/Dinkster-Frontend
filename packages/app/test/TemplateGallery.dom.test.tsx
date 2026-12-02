@@ -99,6 +99,7 @@ describe('TemplatesPage', () => {
   it('waits for folder settings before drawing the catalog answer', async () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
+    vi.spyOn(backend.connection, 'listLibrary').mockResolvedValue({ records: [] })
     backend.templatesEnabled.set(true)
     let refresh!: () => void
     vi.spyOn(backend.connection, 'onMountsChanged').mockImplementation((listener) => {
@@ -115,7 +116,7 @@ describe('TemplatesPage', () => {
     }
     let answer!: (value: typeof settings) => void
     vi.spyOn(backend.connection, 'fetchModelSettings').mockReturnValue(new Promise((resolve) => { answer = resolve }))
-    vi.spyOn(backend.connection, 'fetchTemplateBody').mockResolvedValue(app.createWorkflow().store.doc)
+    vi.spyOn(backend.connection, 'fetchTemplateBody').mockResolvedValue((await app.createWorkflow()).store.doc)
     const host = document.createElement('div')
     document.body.append(host)
     const dispose = render(() => <TemplatesPage app={app} onOpen={async () => true}
@@ -162,7 +163,7 @@ describe('TemplatesPage', () => {
       ] })
       let otherAnswer!: (value: typeof settings) => void
       vi.spyOn(other.connection, 'fetchModelSettings').mockReturnValue(new Promise((resolve) => { otherAnswer = resolve }))
-      vi.spyOn(other.connection, 'fetchTemplateBody').mockResolvedValue(app.createWorkflow().store.doc)
+      vi.spyOn(other.connection, 'fetchTemplateBody').mockResolvedValue((await app.createWorkflow()).store.doc)
       app.setTabTarget(app.activeTab()!.id, other.id)
       await vi.waitFor(() => expect(otherAnswer).toBeDefined())
       expect(host.textContent).not.toContain('Replacement starter')
@@ -181,6 +182,7 @@ describe('TemplatesPage', () => {
   it('selects without opening, searches across groups and opens with missing models', async () => {
     const app = new AppState()
     const backend = app.libraryBackend()!
+    vi.spyOn(backend.connection, 'listLibrary').mockResolvedValue({ records: [] })
     backend.templatesEnabled.set(true)
     let refresh!: () => void
     vi.spyOn(backend.connection, 'onMountsChanged').mockImplementation((listener) => {
@@ -205,7 +207,7 @@ describe('TemplatesPage', () => {
     }
     backend.registry.set({ ...backend.registry.get()!, resolve: (type) => type === schema.type ? schema : undefined,
       schemas: new Map([[schema.type, schema]]) })
-    const workflow = app.createWorkflow().store.doc
+    const workflow = (await app.createWorkflow()).store.doc
     const vae = { digest: `blake3:${'a'.repeat(64)}`, name: 'VAE', size: 2097152,
       mediaType: 'application/octet-stream', virtualPath: 'models/VAE' }
     const otherVae = { ...vae, digest: `blake3:${'b'.repeat(64)}` }

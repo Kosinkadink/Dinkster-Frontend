@@ -180,20 +180,29 @@ describe('the one app shell', () => {
     expect(location.search).toBe('')
     expect(view.disposed).toEqual([])
 
+    const editor = view.root.querySelector('[data-testid="app-shell-editor"] main')!
     view.shell.openProject('film')
-    await vi.waitFor(() => expect(view.editors).toEqual(['film', 'film']))
-    expect(view.disposed).toEqual(['film'])
-    await vi.waitFor(() => expect(view.recorded).toEqual(['film', 'film']))
+    await vi.waitFor(() => expect(view.page()).toBeNull())
+    expect(view.root.querySelector('[data-testid="app-shell-editor"] main')).toBe(editor)
+    expect(view.disposed).toEqual([])
+    expect(view.recorded).toEqual(['film'])
+    view.shell.showProjects()
+    await vi.waitFor(() => expect(view.page()).not.toBeNull())
+    view.shell.returnToEditor()
+    expect(view.shell.view()).toEqual({ kind: 'editor', projectId: 'film' })
+    expect(view.shell.opening()).toBeUndefined()
+    await vi.waitFor(() => expect(view.page()).toBeNull())
+    expect(view.root.querySelector('[data-testid="app-shell-editor"] main')).toBe(editor)
     view.shell.showProjects()
     await vi.waitFor(() => expect(view.page()).not.toBeNull())
 
     // Another project on the open installation replaces the editor without a page load.
     view.shell.openProject('teapot')
-    await vi.waitFor(() => expect(view.editors).toEqual(['film', 'film', 'teapot']))
-    expect(view.disposed).toEqual(['film', 'film'])
+    await vi.waitFor(() => expect(view.editors).toEqual(['film', 'teapot']))
+    expect(view.disposed).toEqual(['film'])
     expect(view.opened).toHaveLength(1)
     expect(view.navigated).toEqual([])
-    await vi.waitFor(() => expect(view.recorded).toEqual(['film', 'film', 'teapot']))
+    await vi.waitFor(() => expect(view.recorded).toEqual(['film', 'teapot']))
   })
 
   it('keeps the top bar and icon bar on screen while switching projects, as a copy nothing can reach', async () => {
