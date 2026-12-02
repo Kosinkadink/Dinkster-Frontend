@@ -2701,7 +2701,6 @@
   "projects.outputs.empty": "还没有输出",
   "projects.outputs.hide": "隐藏",
   "projects.outputs.show": "显示",
-  "projects.outputs.hidden": "已在此页面隐藏",
   "projects.new.title": "新建项目",
   "projects.new.name": "名称",
   "projects.new.create": "创建",

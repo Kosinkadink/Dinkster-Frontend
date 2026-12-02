@@ -979,14 +979,11 @@ export function ProjectsView(props: {
                   />
                 }
               >
-                <span class="dinkster-actions">
-                  <span class="dinkster-metadata">{message('projects.outputs.hidden')}</span>
-                  <ProductTextButton
-                    label={message('projects.outputs.show')}
-                    icon={Eye}
-                    onClick={() => toggleOutputs(project().id)}
-                  />
-                </span>
+                <ProductTextButton
+                  label={message('projects.outputs.show')}
+                  icon={Eye}
+                  onClick={() => toggleOutputs(project().id)}
+                />
               </Show>
             </Show>
           }

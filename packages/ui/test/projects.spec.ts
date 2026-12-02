@@ -328,7 +328,7 @@ test('latest outputs hide and show per project', async ({ page }) => {
   const outputs = page.getByRole('region', { name: 'Latest outputs' })
   await expect(outputs.getByRole('button', { name: /Output 1/ })).toBeVisible()
   await outputs.getByRole('button', { name: 'Hide', exact: true }).click()
-  await expect(outputs.getByText('Hidden on this page')).toBeVisible()
+  await expect(outputs.getByRole('button', { name: 'Show', exact: true })).toBeVisible()
   await expect(outputs.getByRole('button', { name: /Output 1/ })).toHaveCount(0)
   await page.getByRole('option', { name: /Teapot product shots/ }).click()
   await expect(outputs.getByRole('button', { name: /Output 1/ })).toBeVisible()

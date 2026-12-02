@@ -714,14 +714,11 @@ export function ProjectsGallery() {
                 />
               }
             >
-              <span class="dinkster-actions">
-                <span class="dinkster-metadata">Hidden on this page</span>
-                <ProductTextButton
-                  label="Show"
-                  icon={Eye}
-                  onClick={toggleOutputs}
-                />
-              </span>
+              <ProductTextButton
+                label="Show"
+                icon={Eye}
+                onClick={toggleOutputs}
+              />
             </Show>
           </Show>
         }
