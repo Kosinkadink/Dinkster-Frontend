@@ -145,7 +145,7 @@ function ColorEditingExampleCard(props: {
         if (current.arriving !== undefined)
           renderer.setCompanions(
             wiredColorCompanions(
-              colorFieldDraft(current.arriving, current.stored, current.stored, false).enter,
+              colorFieldDraft(current.arriving, current.stored, false).enter,
             ),
           )
         renderer.setOpenRow(open() ? { nodeId: node.id, valueKey: 'color' } : undefined)
@@ -176,7 +176,6 @@ function ColorEditingExampleCard(props: {
   const draft = () =>
     colorFieldDraft(
       example().text ?? '',
-      example().stored,
       example().lastValid ?? example().stored,
       withOpacity(),
     )
@@ -255,8 +254,7 @@ function ColorEditingExampleCard(props: {
             : {})}
         pending={current.pending === true}
         droppedOpacity={result.droppedOpacity}
-        enter={{ verb: result.invalid || result.enter === current.stored ? 'keeps' : 'stores', color: result.enter }}
-        {...(result.invalid ? { preview: result.live } : {})}
+        picked={result.live}
         saved={current.stored}
         savedHidden={result.live === current.stored}
         {...(defaultColor() === undefined ? {} : { defaultColor: defaultColor()! })}
@@ -272,7 +270,7 @@ function ColorEditingExampleCard(props: {
   const focusSide = createMemo(() => {
     const current = example()
     if (current.arriving !== undefined) {
-      const used = colorFieldDraft(current.arriving, current.stored, current.stored, false)
+      const used = colorFieldDraft(current.arriving, current.stored, false)
       return (
         <CanvasSidePart messages={<CanvasColorArriving arriving={current.arriving} used={used.enter} />} />
       )
