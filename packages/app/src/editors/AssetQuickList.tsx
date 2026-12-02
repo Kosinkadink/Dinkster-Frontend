@@ -140,7 +140,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
         event.preventDefault(); props.close(); props.moveRow?.(event.shiftKey ? -1 : 1)
       }
     }}>
-    <CanvasRowField look={props.look} rowWidth={props.placement().rowWidth} rowScale={props.placement().rowScale} place={props.placement().place} zoomed={props.placement().rowScale > 1}
+    <CanvasRowField wholeLabel look={props.look} rowWidth={props.placement().rowWidth} rowScale={props.placement().rowScale} place={props.placement().place} zoomed={props.placement().rowScale > 1}
       label={props.labelAbove ? '' : ed.label} value={query()} onInput={setQuery} inputLabel={ed.label} placeholder={message('assets.quickList.placeholder')}
       inputRef={(element) => { setInput(element); queueMicrotask(() => element.focus()) }} />
     <CanvasRowPopup row={props.placement().screen} bounds={props.bounds()} scale={props.placement().rowScale} width={props.placement().panelWidth}>

@@ -547,6 +547,8 @@ export function CanvasRowField(
     mark?: JSX.Element
     /** Keep the canvas row's subgraph mark before its name while editing. */
     subgraphMark?: boolean
+    /** Keep the name whole; a longer value scrolls in the space left and fades at its cut edge. */
+    wholeLabel?: boolean
   },
 ) {
   let fill: HTMLDivElement | undefined
@@ -605,11 +607,12 @@ export function CanvasRowField(
       const gap = canvasPaintTokens.widget.labelValueGap
       const separation = Math.max(0, gap - parseFloat(font.paddingRight) - parseFloat(controlStyle.paddingLeft))
       const available = Math.max(0, row.clientWidth - reserve - namePadding - controlPadding - separation)
-      const floor = rowLabelFloor(ctx, props.label)
       const nameWidth = Math.ceil(measureWidth(ctx, props.label))
+      const floor = props.wholeLabel ? nameWidth : rowLabelFloor(ctx, props.label)
       ctx.font = `${controlStyle.fontWeight} ${controlStyle.fontSize} ${controlStyle.fontFamily}`
       const value = (props.value || props.placeholder || '').split('\n')[0]!
       const valueWidth = Math.min(measureWidth(ctx, value), rowValueWidth(ctx, props.label, value, available, nameWidth, floor))
+      if (props.wholeLabel) input.dataset.cut = String(measureWidth(ctx, value) > valueWidth)
       const initial = props.initialValue ?? props.value
       const openingWidth = opening ? Math.min(measureWidth(ctx, initial),
         rowValueWidth(ctx, props.label, initial, available, nameWidth, floor)) : 0

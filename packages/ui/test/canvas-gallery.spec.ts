@@ -101,6 +101,13 @@ test('Field names use the unused room before their drawn values', async ({ page 
   expect(typed[5]).toBe(typed[2])
   expect(typed[2]!.length).toBeLessThan(idle.length)
   for (let index = 1; index < typed.length; index++) expect(typed[index]!.length).toBeLessThanOrEqual(typed[index - 1]!.length)
+  await page.evaluate(() => (window as typeof window & {
+    rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
+  }).rowLabelsFixture.mountTyping(true))
+  const whole = (await label.textContent())!
+  await input.fill('1'.repeat(80))
+  await expect(label).toHaveText(whole)
+  await expect(input).toHaveAttribute('data-cut', 'true')
 })
 
 test('import wording follows phase changes without resizing the node', async ({ page }) => {
