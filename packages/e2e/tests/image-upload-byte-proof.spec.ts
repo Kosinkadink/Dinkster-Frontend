@@ -215,7 +215,6 @@ test('real ASSET Upload preserves a greater-than-256-KiB PNG through graph, vaul
   expect(pageRecord).toEqual({ length: png.length, sha256 })
   await openDocument(page, 'widget-image-byte-proof', false)
   await openLoadImageAssetEditor(page)
-  await selectProductOption(page, page.getByTestId('upload-destination-mount'), 'output')
   const upload = waitForUpload(page, '/api/assets/media')
   await page.getByTestId('asset-editor').locator('input[type=file]').setInputFiles({
     name: 'widget-byte-proof.png', mimeType: 'image/png', buffer: png,

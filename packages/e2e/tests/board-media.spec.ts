@@ -52,8 +52,8 @@ test('Board asset quick lists browse, clear and undo without starting a Board ge
   await expect(selected).toHaveAttribute('aria-selected', 'true')
   const before = await page.evaluate(() => window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.doc)
   await selected.click()
-  await expect(page.getByTestId('asset-apply')).toHaveText('Use none')
-  await page.getByTestId('asset-apply').click()
+  await expect(page.getByTestId('asset-clear')).toHaveText('Clear')
+  await page.getByTestId('asset-clear').click()
   await expect(picker).toHaveCount(0)
   await expect(field).toContainText('Choose video')
   expect(await page.evaluate((id) => {

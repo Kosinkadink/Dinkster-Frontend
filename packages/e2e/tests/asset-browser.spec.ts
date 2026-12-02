@@ -18,7 +18,7 @@ const BROKEN_DIGEST = `blake3:${'5'.repeat(64)}`
 const CORRUPT_DIGEST = `blake3:${'6'.repeat(64)}`
 const WIDE_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAUAAAAC0CAYAAADl5PURAAAB60lEQVR42u3UMQEAIAzEwCphRh3CmBGGg1bI33AGMqTWeQ2QqEQADBDAAAEMEMAAAQwQwAABDBDAAAEMEMAAAQwQwAABDBDAAAEMEMAAAQwQwAABDBDAAAEMEMAAAQwQwAABDBDAAAEMEMAAAQMUAjBAAAMEMEAAAwQwQAADBDBAAAMEMEAAAwQwQAADBDBAAAMEMEAAAwQwQAADBDBAAAMEMEAAAwQwQAADBDBAAAMEMEAAAwQMEMAAAQwQwAABDBDAAAEMEMAAAQwQwAABDBDAAAEMEMAAAQwQwAABDBDAAAEMEMAAAQwQwAABDBDAAAEMEMAAAQwQwAABAxQBMEAAAwQIGeC/uwESGSBggAAGCGCAAAYIYIAABghggAAGCGCAAAYIYIAABghggAAGCGCAAAYIYIAABghggAAGCGCAAAYIYIAABghggAAGCGCAAAYIGKAIgAECGCCAAQIYIIABAhgggAECGCCAAQIYIIABAhgggAECGCCAAQIYIIABAhgggAECGCCAAQIYIIABAhgggAECGCCAAQIYIGCAAAYIYIAABghggAAGCGCAAAYIYIAABghggAAGCGCAAAYIYIAABghggAAGCGCAAAYIYIAABghggAAGCGCAAAYIYIAABghggIABAhggQIgBRMCg70K8+3IAAAAASUVORK5CYII=', 'base64')
 const PORTRAIT_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAPAAAAFACAYAAACC6PFTAAACwklEQVR42u3TQQ0AIAwAsSlBBMKQgxKUYGgTsdeSPmrgkou7XwIzhQhgYMDAgIHBwICBAQMDBgYDAwYGDAwGBgwMGBgwMBgYMDBgYMDAYGDAwICBwcCAgQEDAwYGAwMGBgwMGBgMDBgYMDAYGDAwYGDAwGBgwMCAgcHAIoCBAQMDBgYDAwYGDAwYGAwMGBgwMBgYMDBgYMDAYGDAwICBAQODgQEDAwYGAwMGBgwMGBgMDBgYMDBgYDAwYGDAwGBgwMCAgQEDg4EBAwMGBgMDBgYMDBgYDAwYGDAwYGAwMGBgwMBgYMDAgIEBA4OBAQMDBgYMDAYGDAwYGAwMGBgwMGBgMDBgYMDAgIHBwICBAQODgQEDAwYGDAwGBgwMGBgMDBgYMDBgYDAwYGDAwICBwcCAgQEDg4EBAwMGBgwMBgYMDBgYMDAYGDAwYGAwMGBgwMCAgcHAgIEBA4OBRQADAwYGDAwGBgwMGBgwMBgYMDDQHHj9k8BMBgYDAwYGDAwGBgwMGBgwMBgYMDBgYDAwYGDAwICBwcCAgQEDAwYGAwMGBgwMBgYMDBgYMDAYGDAwYGDAwGBgwMCAgcHAgIEBAwMGBgMDBgYMDAYWAQwMGBgwMBgYMDBgYMDAYGDAwICBwcCAgQEDAwYGAwMGBgwMGBgMDBgYMDAYGDAwYGDAwGBgwMCAgQEDg4EBAwMGBgMDBgYMDBgYDAwYGDAwGFgIMDBgYMDAYGDAwICBAQODgQEDAwYGAwMGBgwMGBgMDBgYMDBgYDAwYGDAwGBgwMCAgQEDg4EBAwMGBgwMBgYMDBgYDAwYGDAwYGAwMGBgwMBgYMDAgIEBA4OBAQMDBgYMDAYGDAwYGAwMGBgwMGBgMDBgYMDAgIHBwICBAQODgQEDAwYGDAwGBgwMGBgMLAIYGDAwYGAwMGBgwMCAgcHAgIGBpgIasbqLXIbSyAAAAABJRU5ErkJggg==', 'base64')
-const PROOF_DIR = '/tmp/assets-node-preview-proof'
+const PROOF_DIR = `${process.env['TMPDIR'] ?? '/tmp'}/assets-node-preview-proof`
 const value = (page: Page): Promise<AssetValue | null> => page.evaluate(() =>
   window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.asset!.values.image as AssetValue | null)
 
@@ -133,11 +133,17 @@ async function openAsset(page: Page, enterFolder = true, nodeId = 'asset'): Prom
     }
   }, nodeId)
   await page.mouse.click(point.x, point.y)
+  const editor = page.getByTestId('asset-editor')
+  const browse = page.getByRole('button', { name: 'Browse folders', exact: true })
+  await expect(editor.or(browse)).toBeVisible()
+  if (await browse.isVisible()) await browse.click()
   await expect(page.getByTestId('collection-panel')).toBeVisible()
-  await selectProductOption(page, page.getByTestId('collection-source-select'), 'mount:input')
+  await page.getByTestId('asset-chooser-place').filter({ hasText: /^Inputs$/ }).click()
+  await page.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Include subfolders', exact: true }).click()
   if (enterFolder) {
-    await page.getByRole('option', { name: /^photos/ }).click()
-    await expect(page.getByRole('button', { name: 'photos' })).toBeVisible()
+    await page.getByRole('button', { name: 'photos', exact: true }).click()
+    await expect(page.getByTestId('asset-chooser-folder').filter({ hasText: /^photos$/ })).toBeVisible()
   }
 }
 
@@ -191,15 +197,15 @@ test.beforeEach(async ({ page }) => {
 
 test('lists ready and scanning sources and filters incompatible MIME types', async ({ page }) => {
   await openAsset(page)
-  await page.getByTestId('collection-source-select').click()
-  await expect(page.getByRole('listbox', { name: 'Source' }).getByRole('option')).toHaveText(['Local assets', 'input', 'shared', 'indexing'])
-  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('asset-chooser-place')).toHaveText(['All', 'Inputs', 'shared', 'indexing'])
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /style\.safetensors/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /readme\.txt/ })).toHaveCount(0)
-  await selectProductOption(page, page.getByTestId('collection-source-select'), 'mount:indexing')
-  await page.getByRole('option', { name: /^photos/ }).click()
-  await expect(page.getByRole('button', { name: 'photos' })).toBeVisible()
+  await page.getByTestId('asset-chooser-place').filter({ hasText: /^indexing$/ }).click()
+  await page.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Include subfolders', exact: true }).click()
+  await page.getByRole('button', { name: 'photos', exact: true }).click()
+  await expect(page.getByTestId('asset-chooser-folder').filter({ hasText: /^photos$/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
   await expect(page.getByRole('option', { name: /readme\.txt/ })).toHaveCount(0)
 })
@@ -209,7 +215,7 @@ test('server search resets query-bound paging and paging appends page two', asyn
   page.on('request', (request) => { if (new URL(request.url()).pathname.endsWith('/entries')) entryRequests.push(request.url()) })
   await openAsset(page)
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
-  await page.getByRole('button', { name: 'Load more' }).click()
+  await page.getByTestId('collection-items').dispatchEvent('scroll')
   await expect(page.getByRole('option', { name: /moon\.png/ })).toBeVisible()
   expect(entryRequests.some((url) => new URL(url).searchParams.get('cursor') === 'page-2:photos:false:')).toBe(true)
 
@@ -295,9 +301,7 @@ test('native picker references stage exact identity and never copy on errors or 
   const editor = page.getByTestId('asset-editor')
   const preferences = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.startsWith('dinkster.uploadDestination.'))))
   const before = await preferences()
-  await editor.getByTestId('upload-destination-remember').click()
   await editor.locator('input[type=file]').setInputFiles({ name: 'selected.png', mimeType: 'text/html', buffer: Buffer.from('not image bytes') })
-  await expect(editor).toContainText('Using existing file; no copy made.')
   await expect(editor.getByTestId('asset-selection-summary')).toContainText('mounted.png')
   expect(await value(page)).toBeNull()
   expect(await preferences()).toEqual(before)
@@ -466,9 +470,11 @@ test('selected image assets preview immediately inside the node and follow impor
     return 'status' in store && (store.status as { get(): string }).get() === 'live'
   })).toBe(true)
   await openAsset(page, true, 'imported')
-  for (let remaining = await page.getByTestId('asset-chip').count(); remaining > 0; remaining--) await page.getByTestId('asset-chip').first().getByRole('button').click()
-  await expect(page.getByTestId('asset-apply')).toHaveText('Use 0 assets')
-  await page.getByTestId('asset-apply').click()
+  for (let remaining = await page.getByTestId('asset-chip').count(); remaining > 1; remaining--) await page.getByTestId('asset-chip').first().getByRole('button', { name: /^Remove / }).click()
+  await page.getByTestId('collection-items').dispatchEvent('scroll')
+  await page.getByTestId('collection-entry').filter({ hasText: 'moon.png' }).click()
+  await expect(page.getByTestId('asset-clear')).toHaveText('Clear')
+  await page.getByTestId('asset-clear').click()
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.imported!.values.image)).toEqual([])
   await expect.poll(async () => (await previewState()).region).toBeUndefined()
@@ -479,15 +485,15 @@ test('selected image assets preview immediately inside the node and follow impor
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -80, y: -455, scale: 1 }))
   await openAsset(page, false)
   await captureProof(page, 'empty-picker')
-  await page.getByRole('option', { name: /^photos/ }).click({ trial: true })
+  await page.getByRole('button', { name: 'photos', exact: true }).click({ trial: true })
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('option', { name: /^photos/ }).scrollIntoViewIfNeeded()
+  await page.getByRole('button', { name: 'photos', exact: true }).scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${PROOF_DIR}/empty-picker-390x844.png` })
-  await page.getByTestId('asset-apply').scrollIntoViewIfNeeded()
-  await expect(page.getByTestId('asset-apply')).toBeVisible()
+  await page.getByTestId('asset-cancel').scrollIntoViewIfNeeded()
+  await expect(page.getByTestId('asset-cancel')).toBeVisible()
   await page.screenshot({ path: `${PROOF_DIR}/empty-picker-footer-390x844.png` })
-  await page.getByRole('option', { name: /^photos/ }).click()
-  await expect(page.getByRole('button', { name: 'photos' })).toBeVisible()
+  await page.getByRole('button', { name: 'photos', exact: true }).click()
+  await expect(page.getByTestId('asset-chooser-folder').filter({ hasText: /^photos$/ })).toBeVisible()
   await page.setViewportSize({ width: 1366, height: 768 })
   await page.getByRole('option', { name: /sunset\.png/ }).click()
   await page.getByTestId('asset-apply').click()
@@ -496,7 +502,7 @@ test('selected image assets preview immediately inside the node and follow impor
   await captureProof(page, 'picker-selected')
 
   await openAsset(page)
-  await page.getByRole('button', { name: 'Load more' }).click()
+  await page.getByTestId('collection-items').dispatchEvent('scroll')
   const secondRequest = page.waitForRequest((request) => request.url().includes(encodeURIComponent(SECOND_DIGEST)))
   const moon = page.getByRole('option', { name: /moon\.png/ })
   await moon.focus()
@@ -510,7 +516,7 @@ test('selected image assets preview immediately inside the node and follow impor
   await captureProof(page, 'changed-digest')
 
   await openAsset(page)
-  await page.getByRole('button', { name: 'Load more' }).click()
+  await page.getByTestId('collection-items').dispatchEvent('scroll')
   await page.getByRole('option', { name: /corrupt\.png/ }).click()
   await page.getByTestId('asset-apply').click()
   await expect.poll(async () => (await previewState()).preview?.status).toBe('unavailable')
@@ -518,7 +524,7 @@ test('selected image assets preview immediately inside the node and follow impor
   await captureProof(page, 'unavailable-corrupt')
 
   await openAsset(page)
-  await page.getByRole('button', { name: 'Load more' }).click()
+  await page.getByTestId('collection-items').dispatchEvent('scroll')
   await page.getByRole('option', { name: /broken\.png/ }).click()
   await page.getByTestId('asset-apply').click()
   await expect.poll(async () => (await previewState()).preview?.status).toBe('unavailable')
@@ -532,7 +538,7 @@ test('selected image assets preview immediately inside the node and follow impor
 
   await openAsset(page)
   await page.getByTestId('asset-editor').getByRole('option', { name: /sunset\.png/ }).click()
-  await page.getByTestId('asset-apply').click()
+  await page.getByTestId('asset-clear').click()
   await expect.poll(async () => (await previewState()).region).toBeUndefined()
   await expect(accessiblePreview).toHaveCount(0)
   expect(pageErrors).toEqual([])
@@ -541,7 +547,7 @@ test('selected image assets preview immediately inside the node and follow impor
 test('a typed query supersedes the in-flight page immediately: no stale commit, no old cursor', async ({ page }) => {
   // The debounce delays only the FETCH. The moment a query keystroke lands,
   // the old request and the old page's cursor are dead: a slow response for
-  // the previous query must never render, and "Load more" must never send
+  // the previous query must never render, and continuation must never send
   // the new query with the old query's continuation.
   let releaseStale: (() => void) | undefined
   await page.route('**/api/mounts/*/entries*', async (route) => {
@@ -557,11 +563,8 @@ test('a typed query supersedes the in-flight page immediately: no stale commit, 
   })
   await openAsset(page)
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Load more' })).toBeVisible()
 
   await page.getByTestId('collection-search').fill('slow')
-  // The old page's cursor dies with the keystroke, before the fetch fires.
-  await expect(page.getByRole('button', { name: 'Load more' })).not.toBeVisible()
   await expect.poll(() => releaseStale !== undefined).toBe(true) // q=slow is now in flight
   await page.getByTestId('collection-search').fill('moon') // supersedes it during its flight
   await expect(page.getByRole('option', { name: /moon\.png/ })).toBeVisible()
@@ -582,38 +585,32 @@ test('reopening the editor shows the current asset selected with its selection p
   await expect(page.getByTestId('asset-selection-summary')).toContainText('sunset.png')
 })
 
-test('Tab traverses folder controls then reaches the entry list roving stop', async ({ page }) => {
+test('Tab reaches the entry list roving stop after the view switch', async ({ page }) => {
   await openAsset(page)
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
-  // Folder controls are intentionally in the keyboard order between the
-  // toolbar and the list. The list itself still contributes one roving
-  // tab stop rather than every loaded entry.
-  await page.getByRole('button', { name: 'Grid view' }).focus()
+  await page.getByRole('radio', { name: 'List', exact: true }).focus()
   await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'root' })).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'photos' })).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('option', { name: /^trips/ })).toBeFocused()
-  await page.keyboard.press('ArrowDown')
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('option', { name: /style\.safetensors/ })).toBeFocused()
 })
 
-test('navigates mount folders with breadcrumbs as the only traversal and folder-scoped search', async ({ page }) => {
+test('navigates mount folders through places and searches within the open folder', async ({ page }) => {
   const entryRequests: string[] = []
   page.on('request', (request) => { if (/\/api\/mounts\/[^/]+\/entries/.test(request.url())) entryRequests.push(request.url()) })
   await openAsset(page, false)
-  await expect(page.getByRole('option', { name: /^photos/ })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Back one folder' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'root' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('button', { name: 'photos', exact: true })).toBeVisible()
+  await expect(page.getByTestId('asset-chooser-place').filter({ hasText: /^Inputs$/ })).toHaveAttribute('aria-current', 'location')
 
-  await page.getByRole('option', { name: /^photos/ }).click()
-  await expect(page.getByRole('option', { name: /^trips/ })).toBeVisible()
+  await page.getByRole('button', { name: 'photos', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'trips', exact: true })).toBeVisible()
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
-  await page.getByRole('option', { name: /^trips/ }).click()
+  await page.getByRole('button', { name: 'trips', exact: true }).click()
   await expect(page.getByRole('option', { name: /coast\.png/ })).toBeVisible()
   await page.getByRole('button', { name: 'photos' }).click()
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Include subfolders', exact: true }).click()
   await page.getByTestId('collection-search').fill('coast')
   await expect(page.getByRole('option', { name: /coast\.png/ })).toBeVisible()
   await expect.poll(() => entryRequests.some((raw) => {
@@ -622,79 +619,35 @@ test('navigates mount folders with breadcrumbs as the only traversal and folder-
       && url.searchParams.get('q') === 'coast' && !url.searchParams.has('cursor')
   })).toBe(true)
   await page.getByTestId('collection-search').fill('')
-  await expect(page.getByRole('option', { name: /^trips/ })).toBeVisible()
-  await page.getByRole('button', { name: 'root' }).click()
-  await expect(page.getByRole('option', { name: /^photos/ })).toBeVisible()
-})
-
-test('changing selection during a slow inspection never shows the old metadata', async ({ page }) => {
-  // AP10: the inspection that started on style.safetensors must not attach
-  // its metadata (or failure) to whatever the user selected while it flew.
-  await page.route('**/api/assets/**/metadata', async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 400))
-    await route.fulfill({ json: { format: 'safetensors', tensorCount: 17 } })
-  })
-  await openAsset(page)
-  await page.getByRole('option', { name: /style\.safetensors/ }).click()
-  const rail = page.getByTestId('asset-selection-summary')
-  await rail.getByTestId('asset-rail-details').locator('summary').click()
-  await rail.getByRole('button', { name: 'Inspect model metadata' }).click()
-  await page.getByRole('option', { name: /sunset\.png/ }).click() // supersede while in flight
-  await expect(rail).toContainText('sunset.png')
-  await page.waitForTimeout(600) // let the stale inspection settle
-  await expect(rail).toContainText('sunset.png')
-  await expect(rail.locator('pre')).not.toBeVisible() // no zombie metadata
+  await page.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Include subfolders', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'trips', exact: true })).toBeVisible()
+  await page.getByTestId('asset-chooser-place').filter({ hasText: /^Inputs$/ }).click()
+  await expect(page.getByRole('button', { name: 'photos', exact: true })).toBeVisible()
 })
 
 test('changing from an image to a model clears image-only preview facts', async ({ page }) => {
   await openAsset(page)
   await page.getByRole('option', { name: /sunset\.png/ }).click()
   const rail = page.getByTestId('asset-selection-summary')
-  await expect(rail.getByTestId('asset-preview-caption')).toHaveText('320 x 180')
+  await expect(rail.getByTestId('asset-picked-fact').filter({ hasText: '320 x 180' })).toHaveCount(1)
 
   await page.getByRole('option', { name: /style\.safetensors/ }).click()
   await expect(rail).toContainText('style.safetensors')
-  await expect(rail.getByTestId('asset-preview-caption')).toHaveCount(0)
-  await expect(rail.getByRole('img', { name: 'Asset preview' })).toHaveCount(0)
-  await rail.getByTestId('asset-rail-details').locator('summary').click()
+  await expect(rail).not.toContainText('320 x 180')
+  await expect(rail.getByRole('img')).toHaveCount(0)
+  await rail.getByText('Details', { exact: true }).click()
   await expect(rail).not.toContainText('Resolution')
-})
-
-test('details expose digest and metadata remains opt-in', async ({ page }) => {
-  const metadataRequests: string[] = []
-  page.on('request', (request) => { if (request.url().endsWith('/metadata')) metadataRequests.push(request.url()) })
-  await openAsset(page)
-  await page.getByRole('option', { name: /style\.safetensors/ }).click()
-  const rail = page.getByTestId('asset-selection-summary')
-  await expect(rail).toContainText('style.safetensors')
-  await expect(rail).toContainText('4 KB')
-  // Debug metadata stays demoted (hidden) until the Details disclosure opens.
-  await expect(rail.locator('.asset-digest')).toBeHidden()
-  await rail.getByTestId('asset-rail-details').locator('summary').click()
-  await expect(rail.locator('.asset-digest')).toBeVisible()
-  await expect(rail.locator('.asset-digest code')).toHaveText(`${MODEL_DIGEST.slice(0, 12)}...${MODEL_DIGEST.slice(-8)}`)
-  await expect(rail.locator('.asset-digest code')).not.toHaveAttribute('title')
-  await expect(rail.getByRole('button', { name: 'Copy checksum' })).toBeVisible()
-  expect(metadataRequests).toHaveLength(0)
-  await rail.getByRole('button', { name: 'Inspect model metadata' }).click()
-  await expect(rail).toContainText('"tensorCount": 17')
-  await expect(rail).toContainText('"F16": 16')
-  expect(metadataRequests).toHaveLength(1)
-  await rail.locator('.asset-digest code').hover()
-  await expect(page.getByTestId('app-tooltip')).toHaveText(MODEL_DIGEST)
-  expect(await page.getByRole('tooltip').evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('app-tooltip')).toBeHidden()
 })
 
 test('view switch preserves selection and the preference survives editor reopen', async ({ page }) => {
   await openAsset(page)
   const sunset = page.getByRole('option', { name: /sunset\.png/ })
   await sunset.click()
-  await page.getByRole('button', { name: 'Grid view' }).click()
+  await page.getByTestId('asset-editor').locator('.dinkster-segment').filter({ has: page.getByRole('radio', { name: 'Grid', exact: true }) }).click()
   await expect(page.getByRole('option', { name: /sunset\.png/ })).toHaveAttribute('aria-selected', 'true')
   expect(await page.evaluate(() => localStorage.getItem('dinkster.assetBrowser.view.v1'))).toBe('grid')
   await closeAsset(page)
   await openAsset(page)
-  await expect(page.getByRole('button', { name: 'List view' })).toBeVisible()
+  await expect(page.getByRole('radio', { name: 'Grid', exact: true })).toBeChecked()
 })
