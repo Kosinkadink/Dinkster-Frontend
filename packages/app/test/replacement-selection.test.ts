@@ -2284,6 +2284,64 @@ describe('replace a node or selection', () => {
   })
 
   it.each([
+    ['counted shrink', false, 1, 'input'],
+    ['counted full keep', false, 3, 'input'],
+    ['structured shrink', true, 1, 'input'],
+    ['counted shrink', false, 1, 'output'],
+    ['counted full keep', false, 3, 'output'],
+    ['structured shrink', true, 1, 'output'],
+  ] as const)('keeps compatible exposed members through %s (structured=%s, count=%s, %s) and one Undo', (_name, structured, count, direction) => {
+    const integer = (id: string, value: number): InputSpec => ({
+      ...input(id, 'INT'), widget: { widgetType: 'INT', options: {}, default: value },
+    })
+    const group = (id: string, formula: string): BodyRow => ({
+      kind: 'group', id,
+      ...(structured ? { member: [direction === 'input' ? input('amount', 'FLOAT') : output('amount', 'FLOAT')] }
+        : { value: direction === 'input' ? input('amount', 'FLOAT') : output('amount', 'FLOAT') }),
+      keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 },
+      grows: { count: formula }, minMembers: 0, maxMembers: 8,
+    })
+    const old = schema('old', [integer('count', 3), group('items', 'count')])
+    const target = schema('target', [integer('quantity', count), group('entries', 'quantity')])
+    const remote = schema('remote', [output('value', 'FLOAT'), input('first', 'FLOAT'), input('last', 'FLOAT')])
+    const suffix = structured ? '.amount' : ''
+    const keep = direction === 'input' ? link('keep', 'source', 'value', 'instance', `public.item0${suffix}`)
+      : link('keep', 'instance', `public.item0${suffix}`, 'source', 'first')
+    const drop = direction === 'input' ? link('drop', 'source', 'value', 'instance', `public.item2${suffix}`)
+      : link('drop', 'instance', `public.item2${suffix}`, 'source', 'last')
+    const test = fixture([old, target, remote], { old: 'old' }, [], {
+      nodes: { old: { id: 'old', type: 'old', values: { count: 3 }, dynamic: {} } },
+      boundary: { body: [{ kind: direction, id: 'public', binds: { kind: 'construct', node: 'old', port: 'items' } }] },
+    }, {
+      root: 'parent',
+      graphs: { parent: {
+        id: 'parent', name: 'Caller', nextOrdinal: 0, nets: {}, reroutes: {},
+        nodes: {
+          instance: { id: 'instance', type: '#g0', values: {} },
+          source: { id: 'source', type: 'remote', values: {} },
+        },
+        links: { keep, drop },
+      } },
+    })
+    const plan = test.replace(['old'], target)
+    expect(plan.rowLosses).toEqual([])
+    expect(plan.losses).toEqual([])
+    expect(plan.callerLosses.map(({ wire }) => wire.id)).toEqual(count === 3 ? [] : ['drop'])
+    expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([
+      { kind: direction, id: 'public', binds: { kind: 'construct', node: 'n100', port: 'entries' } },
+    ])
+    expect(test.store.doc.graphs.parent!.links).toEqual(count === 3 ? { keep, drop } : { keep })
+    const topology = effectiveOccurrenceTopology(test.store.doc, documentResolver(test.store.doc,
+      (type) => [old, target, remote].find((item) => item.type === type)), { instancePath: [], node: asNodeId('instance') })!
+    expect(topology.projectedParentLinks.map((wire) => direction === 'input' ? wire.to.endpoint : wire.from.endpoint)).toEqual([
+      { node: 'n100', port: `entries.item0${suffix}` },
+      ...(count === 3 ? [{ node: 'n100', port: `entries.item2${suffix}` }] : []),
+    ])
+    test.undo()
+    expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
+  })
+
+  it.each([
     ['a', undefined, undefined],
     ['b', undefined, undefined],
     ['a', 'a', undefined],
