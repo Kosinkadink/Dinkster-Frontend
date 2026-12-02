@@ -29,7 +29,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('list input repair actions', () => {
   it.each((['repeat-items', 'use-one-item', 'put-in-list'] as const).flatMap((action) =>
-    ['link', 'net'].map((delivery) => ({ action, delivery }))))('$action repairs only the refused $delivery delivery and undoes in one step', async ({ action, delivery }: { action: ListInputRepair; delivery: string }) => {
+    ['link', 'net', 'nested-link', 'nested-net'].map((delivery) => ({ action, delivery }))))('$action repairs only the refused $delivery delivery and undoes in one step', async ({ action, delivery }: { action: ListInputRepair; delivery: string }) => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
     const scalar = action === 'put-in-list'
     let initial = loadDocument({
@@ -45,13 +45,19 @@ describe('list input repair actions', () => {
       view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 0 } },
         target: { position: { x: 500, y: 80 } }, other: { position: { x: 500, y: 500 } } } } } },
     }).document!
-    if (delivery === 'net') {
+    if (delivery.endsWith('net')) {
       const graph = initial.graphs.root!
       const { bad, good } = graph.links
       initial = loadDocument({ ...initial, graphs: { root: { ...graph, links: {}, nets: {
         shared: { id: 'shared', name: 'Shared values', source: bad!.from, sinks: [bad!.to, good!.to] },
       } } } }).document!
     }
+    const nested = delivery.startsWith('nested')
+    if (nested) initial = loadDocument({ ...initial, root: 'outer', graphs: { ...initial.graphs,
+      root: { ...initial.graphs.root!, boundary: { body: [] } },
+      outer: { id: 'outer', name: 'Outer', nodes: { frame: { id: 'frame', type: '#root', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
+    } }).document!
     const app = createWorkflowApp(schemas)
     await app.openDocument(initial, 'Repair list input')
     const tab = app.activeTab()!
@@ -60,9 +66,11 @@ describe('list input repair actions', () => {
       resolveNode: (node) => documentNodeResolver(tab.store.doc, resolve)('root', node),
     })
       .diagnostics.find((diagnostic) => diagnostic.code === (scalar ? 'solve.scalarIntoList' : 'solve.listIntoScalar'))
-    const diagnostic = refusal()!
+    const diagnostic = { ...refusal()!, ...(nested ? { anchor: { ...refusal()!.anchor,
+      occurrence: { instancePath: ['frame'], node: 'target' } } } : {}) } as Diagnostic
     expect(diagnostic).toBeDefined()
-    expect(listInputActions(tab.store.doc, () => undefined, diagnostic)).toEqual(scalar ? [] : ['repeat-items'])
+    expect(listInputActions(tab.store.doc, (type) => type.startsWith('dinkster.utilities.') ? undefined : resolve(type), diagnostic))
+      .toEqual(scalar ? [] : ['repeat-items'])
     const before = tab.store.doc
     app.repairListInput(tab, diagnostic, action)
     expect(refusal()).toBeUndefined()
@@ -70,11 +78,14 @@ describe('list input repair actions', () => {
       connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
     expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
     expect(tab.store.doc.graphs.root!.links.good).toEqual(before.graphs.root!.links.good)
-    if (delivery === 'net') expect(tab.store.doc.graphs.root!.nets.shared?.sinks).toContainEqual({ node: 'other', port: 'value' })
+    if (delivery.endsWith('net')) expect(tab.store.doc.graphs.root!.nets.shared?.sinks).toContainEqual({ node: 'other', port: 'value' })
     if (action === 'use-one-item') expect(Object.values(tab.store.doc.graphs.root!.nodes).find((node) =>
       node.type === 'dinkster.utilities.get_item_from_list')?.values.index).toBe(0)
     if (action === 'repeat-items') expect(Object.values(tab.store.doc.graphs.root!.nodes).find((node) => node.region)?.region)
       .toMatchObject({ kind: 'repeat', elementPorts: ['value'] })
+    const repaired = tab.store.doc
+    app.repairListInput(tab, diagnostic, action)
+    expect(tab.store.doc).toBe(repaired)
     tab.store.undo()
     expect(tab.store.doc.graphs).toEqual({ ...before.graphs,
       root: { ...before.graphs.root!, nextOrdinal: tab.store.doc.graphs.root!.nextOrdinal },

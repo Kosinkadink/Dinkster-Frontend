@@ -1,6 +1,6 @@
 import {
   asNodeId, buildGraphConnectivity, defaultValuesOf, documentNodeResolver, elaborateInterface, elabInputsOf,
-  EMPTY_CONNECTIVITY, initialDynamicStateOf, isPortEndpoint, isWidgetTapRef,
+  EMPTY_CONNECTIVITY, initialDynamicStateOf, isPortEndpoint, isWidgetTapRef, solveOccurrenceTypes,
   type CommandInvocation, type Diagnostic, type Json, type LinkEndpoint, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import { resolveNodeOccurrence } from './problem-display.js'
@@ -62,6 +62,9 @@ export function listInputNames(document: WorkflowDocument, resolve: SchemaResolv
 export function listInputActions(document: WorkflowDocument, resolve: SchemaResolver, diagnostic: Diagnostic): readonly ListInputRepair[] {
   const target = listInputTarget(document, diagnostic)
   if (target?.from === undefined) return []
+  const current = solveOccurrenceTypes(document, resolve, target.graph.id, target.instancePath)
+  if (!current?.diagnostics.some((item) => listInputDirection(item) === listInputDirection(diagnostic)
+    && item.anchor?.port?.node === target.node.id && item.anchor.port.port === target.port)) return []
   return listInputDirection(diagnostic) === 'list'
     ? ['repeat-items', ...(resolve(getItemType) === undefined ? [] : ['use-one-item' as const])]
     : resolve(createListType) === undefined ? [] : ['put-in-list']
