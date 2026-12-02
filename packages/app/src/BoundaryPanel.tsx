@@ -64,6 +64,7 @@ import {
   ProductIcon,
   ProductLink,
   ProductField,
+  ProductTextArea as UiTextArea,
   ProductTextInput as UiTextInput,
   type BoundaryTreeDrag,
   type BoundaryTreeDrop,
@@ -1307,9 +1308,10 @@ export function BoundaryPanel(props: { app: AppState }) {
                 error={notice()?.key === `show:${id()}` ? notice()!.text : ''}
               >
                 {(attributes) => (
-                  <UiTextInput
+                  <UiTextArea
                     {...attributes}
-                    density="panel"
+                    rows={1}
+                    spellcheck={false}
                     data-language="formula"
                     data-testid="boundary-show-formula"
                     value={drafts()[`show:${id()}`] ?? row().item.visible?.formula ?? ''}
