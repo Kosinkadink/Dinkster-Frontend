@@ -5252,6 +5252,8 @@ export class CanvasRenderer {
         const type = pins.every((pin) => JSON.stringify(pin.type) === first)
           ? pins[0]!.type
           : { kind: 'wildcard' } as const
+        // Keeps the one-value-or-list shape the open node draws when every pin it stands for has it.
+        const acceptsList = pins.every((pin) => pin.direction === 'in' && pin.acceptsList === true && pin.dynamicSlot === undefined)
         const point = edgePinPoint(t, direction, direction === 'in' ? node.x : node.x + l.width, node.y + l.headerHeight / 2)
         paintTypedPin(
           ctx,
@@ -5263,6 +5265,7 @@ export class CanvasRenderer {
           direction === 'in' && !pins.some(isConnected),
           direction,
           pinRadius,
+          acceptsList,
         )
       }
       paintAggregate('in')
