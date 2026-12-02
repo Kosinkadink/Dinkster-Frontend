@@ -321,6 +321,8 @@ export interface WidgetDescriptorSpec {
   readonly remote?: RemoteSourceSpec
   /** Ordered choices authored on an occurrence, independently of its selected value. */
   readonly editableOptions?: true
+  /** Reserve static option labels in the node's automatic width. */
+  readonly fitOptions?: true
   /** With editableOptions: the hidden list<STRING> input the compiler fills with the authored options. */
   readonly optionsInput?: string
   /** Schema-declared text completion vocabulary (wire 36). */

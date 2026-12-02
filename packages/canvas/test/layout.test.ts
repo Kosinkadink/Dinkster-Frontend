@@ -815,18 +815,21 @@ describe('sizing', () => {
     }
   })
 
-  it('auto width fits titles and static options but stays clamped', () => {
+  it('auto width fits titles and opted-in static options but stays clamped', () => {
     const short = doLayout([output('x')], 'A')
     const long = doLayout([output('x')], 'A very long node display name indeed')
     expect(long.width).toBeGreaterThan(short.width)
     const absurd = doLayout([output('x')], 'x'.repeat(500))
     expect(absurd.width).toBe(defaultTokens.nodeMaxAutoWidth)
 
-    const combo = (options: string[]) => schemaOf([widget('ratio', {
-      widget: { widgetType: 'COMBO', options: { options } },
+    const combo = (options: string[], fitOptions?: true) => schemaOf([widget('ratio', {
+      widget: { widgetType: 'COMBO', options: { options }, fitOptions },
     })])
     const narrow = layoutNode(combo(['1:1']), nodeData, defaultTokens, measure, widgetMeasure)
-    const ratios = combo(['1:1', '2:3 (Portrait Photo)', '9:16 (Portrait Widescreen)'])
+    const choices = ['1:1', '2:3 (Portrait Photo)', '9:16 (Portrait Widescreen)']
+    const ordinary = layoutNode(combo(choices), nodeData, defaultTokens, measure, widgetMeasure)
+    expect(ordinary.width).toBe(narrow.width)
+    const ratios = combo(choices, true)
     const first = layoutNode(ratios, { ...nodeData, values: { ratio: '1:1' } }, defaultTokens, measure, widgetMeasure)
     const selected = layoutNode(ratios, { ...nodeData, values: { ratio: '2:3 (Portrait Photo)' } }, defaultTokens, measure, widgetMeasure)
     expect(first.width).toBeGreaterThan(narrow.width)

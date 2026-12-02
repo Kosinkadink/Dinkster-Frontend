@@ -2394,8 +2394,8 @@ export function layoutNode(
         content = Math.max(content, measure(row.label, 'label') + measure(shown, 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
       }
-      if (row.kind === 'widget') {
-        // Static options fit without changing node width when the selection changes.
+      if (row.kind === 'widget' && (row.selector !== undefined || row.spec.fitOptions === true)) {
+        // Structural choices and opted-in fields fit without widening ordinary lists.
         const options = normalizedComboOptions(row.spec)
         if (options.length > 0) {
           const valueWidth = Math.max(...options.map((option) => measure(option.label, 'value')))
