@@ -49,16 +49,20 @@ try {
       const app = window.__dinksterTest.app
       app.storageOpenRequest.set({ id: app.backends.get()[0].id, hiddenModels: true })
       window.providerFrames = []
+      window.settingsPositions = []
       window.stopProviderFrames = false
       const frame = () => {
         const answer = document.querySelector('[data-testid="model-provider"] .dinkster-page-load-answer')
         if (answer) window.providerFrames.push(answer.textContent)
+        const provider = document.querySelector('[data-testid="model-provider"]')
+        const form = document.querySelector('[data-testid="model-settings"] form')
+        if (provider && form) window.settingsPositions.push(form.offsetTop - provider.offsetTop)
         if (!window.stopProviderFrames) requestAnimationFrame(frame)
       }
       requestAnimationFrame(frame)
     })
     const provider = page.getByTestId('model-provider')
-    await expect(provider).toBeVisible()
+    const settings = page.getByTestId('model-settings')
     if (mode === 'before') {
       await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toBeVisible()
       await expect(provider).not.toContainText('Signed in on this engine.')
@@ -68,7 +72,9 @@ try {
       })
       await page.screenshot({ path: `${out}/${name}-premature-actions.png` })
     } else if (delay) {
-      await expect(provider.getByRole('status').filter({ hasText: /^Loading$/ })).toBeVisible()
+      await expect(settings.getByRole('status').filter({ hasText: /^Loading folders\.\.\.$/ })).toBeVisible()
+      await expect(provider).toHaveCount(0)
+      await expect(settings.locator('form')).toHaveCount(0)
       await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toHaveCount(0)
       await page.screenshot({ path: `${out}/${name}-loading.png` })
     }
@@ -76,6 +82,9 @@ try {
       await expect(provider.getByRole('alert')).toBeVisible()
       await expect(provider).not.toContainText('Private')
       await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toHaveCount(0)
+      await provider.evaluate(element => {
+        for (let parent = element.parentElement; parent; parent = parent.parentElement) parent.scrollTop = 0
+      })
       await page.screenshot({ path: `${out}/${name}-failure.png` })
       if (mode === 'permission') await expect(provider.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
       else { retry = true; await provider.getByRole('button', { name: 'Try again', exact: true }).click() }
@@ -86,7 +95,11 @@ try {
       await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toBeEnabled()
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
       if (mode !== 'before') expect(await page.evaluate(() => new Set(window.providerFrames).size)).toBe(1)
+      if (!['before', 'failure'].includes(mode)) expect(await page.evaluate(() => [...new Set(window.settingsPositions)])).toHaveLength(1)
       if (mode === 'connected' || mode === 'expired' || mode === 'before') await expect(provider.getByRole('button', { name: 'Forget sign-in', exact: true })).toBeVisible()
+      await provider.evaluate(element => {
+        for (let parent = element.parentElement; parent; parent = parent.parentElement) parent.scrollTop = 0
+      })
       await page.screenshot({ path: `${out}/${name}-settled.png` })
       await page.evaluate(() => { window.stopProviderFrames = true })
       if (mode === 'refresh') {
@@ -94,6 +107,10 @@ try {
         const input = provider.locator('input[type="password"]')
         await input.fill('synthetic-private-canary')
         await input.evaluate(element => { window.providerInput = element })
+        await settings.getByRole('button', { name: 'Refresh folders', exact: true }).click()
+        await expect(settings.locator('.dinkster-page-load').first()).toHaveAttribute('aria-busy', 'false')
+        await expect(input).toHaveValue('synthetic-private-canary')
+        expect(await input.evaluate(element => element === window.providerInput)).toBe(true)
         reread = true
         await provider.getByRole('button', { name: 'Check sign-in status', exact: true }).click()
         await expect(input).toBeDisabled()
@@ -114,6 +131,8 @@ try {
         await expect(provider.getByRole('alert')).toHaveCount(0)
         await expect(input).toHaveCount(0)
       }
+      await settings.getByRole('button', { name: 'Add model folder', exact: true }).scrollIntoViewIfNeeded()
+      await page.screenshot({ path: `${out}/${name}-folder-tail.png` })
     }
     await page.waitForTimeout(350)
     await page.evaluate(() => { window.stopProviderFrames = true })

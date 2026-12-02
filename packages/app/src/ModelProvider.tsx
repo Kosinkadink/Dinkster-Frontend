@@ -13,7 +13,7 @@ import { pageLoadFailure } from './request-failure.js'
 export type ModelProviderConnection = Pick<DinksterConnection, 'fetchModelProvider' | 'saveModelProviderToken' |
   'forgetModelProvider' | 'startModelProviderSignIn' | 'pollModelProviderSignIn' | 'cancelModelProviderSignIn'>
 
-export function ModelProvider(props: { readonly connection: ModelProviderConnection; readonly backendUrl?: string; readonly onChanged?: () => void }) {
+export function ModelProvider(props: { readonly connection: ModelProviderConnection; readonly backendUrl?: string; readonly initialStatus?: Promise<ModelProviderStatus>; readonly onChanged?: () => void }) {
   const message = useAppMessage()
   const strings = useProductStrings()
   const page = createPageLoad<ModelProviderStatus | undefined>()
@@ -29,13 +29,13 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   let timer: ReturnType<typeof setTimeout> | undefined
   let active: ModelProviderSignIn | undefined
   let connection: ModelProviderConnection
-  const readStatus = async (initial = false) => {
+  const readStatus = async (initial = false, supplied?: Promise<ModelProviderStatus>) => {
     if (!initial && (working() || active)) return page.value()
     const owner = generation
     const target = connection
     setError(false)
     try {
-      const value = await target.fetchModelProvider()
+      const value = await (supplied ?? target.fetchModelProvider())
       if (owner !== generation) return page.value()
       if (!initial) { setForgetting(false); setFallback(false); props.onChanged?.() }
       return value
@@ -73,11 +73,12 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   createEffect(() => {
     const next = props.connection
     const backend = props.backendUrl
+    const supplied = props.initialStatus
     void backend
     generation++
     connection = next
     setToken(''); setFlow(undefined); setBusy(false); setError(false); setFallback(false); setForgetting(false)
-    untrack(() => { void page.load(() => readStatus(true), { retainValue: false }) })
+    untrack(() => { void page.load(() => readStatus(true, supplied), { retainValue: false }) })
     onCleanup(() => { generation++; stop(); setToken('') })
   })
   const perform = async (action: () => Promise<ModelProviderStatus>) => {

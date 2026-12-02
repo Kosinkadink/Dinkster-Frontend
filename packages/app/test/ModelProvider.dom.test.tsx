@@ -2,6 +2,7 @@ import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ModelProvider, type ModelProviderConnection } from '../src/ModelProvider.js'
+import { ModelSettings } from '../src/ModelSettings.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.useRealTimers() })
 
@@ -27,9 +28,20 @@ it('masks and clears private input, confirms forgetting, and never starts a mode
   connection.fetchModelProvider = () => new Promise((resolve) => { finishStatus = resolve })
   const save = connection.saveModelProviderToken
   connection.saveModelProviderToken = async (token) => { supplied = token; return save(token) }
-  const dispose = render(() => <ModelProvider connection={connection} backendUrl="https://remote.example" />, root)
+  const settings = {
+    settings: { version: 1 as const, locations: [], downloadLocation: null },
+    locations: [], revision: 'first', project: 'default', changesAllowed: true,
+    restartRequired: false, pendingRemovals: [],
+  }
+  const folders = {
+    fetchModelSettings: async () => settings, onMountsChanged: () => () => {},
+    updateModelSettings: async () => settings, setModelLocationEnabled: async () => settings,
+  }
+  const dispose = render(() => <ModelSettings connection={folders} providerConnection={connection} backendLabel="Engine" backendUrl="https://remote.example" />, root)
   try {
-    expect(root.querySelector('button')).toBeNull()
+    await Promise.resolve(); await Promise.resolve()
+    expect(root.querySelector('[data-testid="model-provider"]')).toBeNull()
+    expect(root.querySelector('form')).toBeNull()
     finishStatus({ provider: 'huggingface', configured: false })
     await vi.waitFor(() => expect(button('Use an access token instead').disabled).toBe(false))
     const firstAnswer = root.textContent
