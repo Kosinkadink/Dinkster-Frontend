@@ -65,6 +65,7 @@ import { createTransactionBuilder } from '../commands/contract.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import { planReplacement } from '../replace/plan.js'
 import type { ReplacementRule } from '../replace/model.js'
+import { parseDinksterSchema } from '../schema/dinkster-wire.js'
 
 // -- litegraph wire shapes (loose: this is foreign, hostile JSON) ------------
 
@@ -755,10 +756,19 @@ export function importLitegraph(
   if (!ingress.ok) return { diagnostics: [imp('error', 'import.notJson', `workflow rejected: ${ingress.reason}`)] }
   const ambiguous = new Set<string>()
   const bySource = new Map<string, ComfyTranslation>()
+  const sourceDiagnostics: Diagnostic[] = []
   for (const record of translations) {
     const source = record.source ?? record.rule.from
     if (bySource.has(source)) ambiguous.add(source)
-    bySource.set(source, record)
+    if (record.rule.sourceBody === undefined) bySource.set(source, record)
+    else {
+      const decoded = parseDinksterSchema(record.rule.from, { body: record.rule.sourceBody })
+      if (decoded.schema === undefined) {
+        sourceDiagnostics.push(imp('warning', 'import.translation.sourceBody', `${source}: invalid historical source body; node kept for review`))
+        continue
+      }
+      bySource.set(source, { ...record, interfaces: [...(record.interfaces ?? [record.schema]), decoded.schema] })
+    }
   }
   for (const source of ambiguous) bySource.delete(source)
   const historical = historicalSourcesOf(ingress.value as JsonObject, bySource, resolve)
@@ -777,7 +787,7 @@ export function importLitegraph(
     importLitegraphGraph(graph, localResolve, definitions, upgrades, primitives))
   if (!result.document) return result
   let document = result.document
-  const diagnostics = [...result.diagnostics]
+  const diagnostics = [...sourceDiagnostics, ...result.diagnostics]
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
     if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`))
   }
