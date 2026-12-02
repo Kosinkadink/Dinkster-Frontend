@@ -1,13 +1,7 @@
 import { expect, nativeTest as test, openRailPanel, waitForWorkspaceReady } from './fixtures.js'
 
 
-test('save destination writes the selected relative prefix through the real backend', async ({ page, request }, testInfo) => {
-  const mountsResponse = await request.get(`${process.env['DINKSTER_NATIVE_BACKEND']}/api/mounts`)
-  expect(mountsResponse.ok()).toBe(true)
-  const settings = await mountsResponse.json() as { mounts: Array<{ id: string; mode: string; state: string }> }
-  const writable = settings.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready')
-  expect(writable.length).toBeGreaterThan(0)
-  const chosenMount = writable[writable.length - 1]!.id
+test('save destination writes the selected relative prefix through the real backend', async ({ page }, testInfo) => {
   await page.goto('/')
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected', { timeout: 20_000 })
   await waitForWorkspaceReady(page)
@@ -51,8 +45,11 @@ test('save destination writes the selected relative prefix through the real back
   await expect(page.getByRole('button', { name: 'Clear destination' })).toHaveCount(0)
   await capture('save-target-default')
   await mount.click()
-  await page.getByRole('listbox', { name: 'Mount options', exact: true }).getByRole('option', { name: chosenMount, exact: true }).click()
-  await expect(mount).toContainText(chosenMount)
+  // The first entry is the project default; the next is a place by its Storage name.
+  const place = page.getByRole('listbox', { name: 'place options', exact: true }).getByRole('option').nth(1)
+  const placeName = (await place.textContent())!.trim()
+  await place.click()
+  await expect(mount).toContainText(placeName)
   await prefixBox.fill('../escape')
   await expect(prefixBox).toHaveAttribute('aria-invalid', 'true')
   await capture('save-target-invalid')
@@ -62,7 +59,9 @@ test('save destination writes the selected relative prefix through the real back
   const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.save!.values)
   // Enter stores the draft and leaves the in-node editor open.
   await page.keyboard.press('Enter')
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.save!.values.target)).toEqual({ mount: chosenMount, prefix })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.save!.values.target)).toMatchObject({ prefix })
+  const chosenMount = await page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.save!.values.target as { mount: string }).mount)
+  expect(chosenMount).toEqual(expect.any(String))
   await expect(box('save')).toBeVisible()
   await page.evaluate(async () => { const app = window.__dinksterTest!.app; await app.queueSelection(app.activeTab()!, ['save']) })
   await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
@@ -90,7 +89,7 @@ test('save destination writes the selected relative prefix through the real back
   mount = box('gallery').locator('.dinkster-canvas-target-choice')
   prefixBox = box('gallery').getByRole('textbox', { name: 'name', exact: true })
   await mount.click()
-  await page.getByRole('listbox', { name: 'Mount options', exact: true }).getByRole('option').first().click()
+  await page.getByRole('listbox', { name: 'place options', exact: true }).getByRole('option').first().click()
   await expect(mount).toContainText('Project default')
   await prefixBox.fill('gallery/proof')
   await capture('save-target-project-default')

@@ -37,7 +37,7 @@ async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill
     window.__dinksterTest!.app.registerSchemas([
       { type: 'SaveImage', displayName: 'Save image', category: 'test', source: 'v3', isOutputNode: true, body: [image, target(false), { kind: 'input', id: 'quality', type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: { min: 1, max: 100 }, default: 90 } }] },
       { type: 'Gallery', displayName: 'Gallery', category: 'test', source: 'v3', isOutputNode: true, body: [image, target(true)] },
-      { type: 'TargetSource', displayName: 'Target source', category: 'test', source: 'v3', isOutputNode: false, body: [{ kind: 'exports', id: 'target', type: { kind: 'concrete', name: 'dinkster.save_target' } }] },
+      { type: 'TargetSource', displayName: 'Target source', category: 'test', source: 'v3', isOutputNode: false, body: [{ kind: 'output', id: 'target', type: { kind: 'concrete', name: 'dinkster.save_target' } }] },
     ] as never)
     await window.__dinksterTest!.app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'save-target-box', root: 'g0',
