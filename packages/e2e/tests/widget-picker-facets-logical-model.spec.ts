@@ -15,7 +15,7 @@ async function installRoutes(page: Page): Promise<void> {
   ]
   await page.route('**/api/models/settings?*', (route) => route.fulfill({ json: {
     locations: [{ id: 'models', path: '/models', mode: 'read', visibility: 'always-on', enabled: true, active: true, mounts: ['models'] }],
-    settings: { version: 1, downloadLocation: null, locations: [] }, revision: '1', project: 'default',
+    settings: { version: 1, downloadLocation: null, locations: [{ id: 'models', path: '/models', mode: 'read', visibility: 'always-on' }] }, revision: '1', project: 'default',
     changesAllowed: false, restartRequired: false, pendingRemovals: [],
   } }))
   await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts, importMount: 'comfy-input' } }))

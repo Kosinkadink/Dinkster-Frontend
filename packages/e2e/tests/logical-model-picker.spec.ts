@@ -32,7 +32,7 @@ async function installRoutes(page: Page): Promise<void> {
   const imports = { id: 'imports', path: '/imports', mode: 'readwrite', state: 'ready', kind: 'media/image' }
   await page.route('**/api/models/settings?*', (route) => route.fulfill({ json: {
     locations: ['left', 'right'].map((id) => ({ id, path: `/${id}`, mode: 'read', visibility: 'always-on', enabled: true, active: true, mounts: [id] })),
-    settings: { version: 1, downloadLocation: null, locations: [] }, revision: '1', project: 'default',
+    settings: { version: 1, downloadLocation: null, locations: ['left', 'right'].map((id) => ({ id, path: `/${id}`, mode: 'read', visibility: 'always-on' })) }, revision: '1', project: 'default',
     changesAllowed: false, restartRequired: false, pendingRemovals: [],
   } }))
   await page.route('**/api/mounts**', async (route) => {
@@ -158,7 +158,7 @@ test('groups model versions and stages exact assets before applying', async ({ p
   const selection = modelEditor.getByTestId('asset-selection-summary')
   await expect(selection).toContainText('alpha.safetensors')
   await selection.getByTestId('asset-picked-model').getByText('Details', { exact: true }).click()
-  const providers = selection.getByText('Model folder', { exact: true }).locator('..')
+  const providers = selection.getByText('model folder', { exact: true }).locator('..')
   await expect(providers).toContainText('left')
   await expect(providers).toContainText('right')
   await page.screenshot({ path: test.info().outputPath('model-selection-details.png') })
