@@ -802,7 +802,7 @@
   "modelVisibility.empty": "此项目没有单独隐藏的模型。",
   "modelVisibility.show": "在此项目中显示",
   "modelVisibility.hide": "在此项目中隐藏",
-  "modelVisibility.hidden": "已从此项目隐藏：{name}",
+  "modelVisibility.hidden": "已在此项目中隐藏：{name}",
   "modelVisibility.undo": "显示",
   "modelVisibility.error": "无法更改模型可见性。请刷新并重新选择当前文件后重试。",
   "modelSettings.title": "模型管理",
