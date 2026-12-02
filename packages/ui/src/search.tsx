@@ -374,12 +374,15 @@ export function ProductSearch(props: {
       for (const window of windows) window.reveal(key)
       const row = list?.querySelector<HTMLElement>(`#${CSS.escape(optionId(key))}`)
       if (row === undefined || row === null) return
-      const bounds = row.getBoundingClientRect()
-      const top = list.getBoundingClientRect().top + list.clientTop
-      const bottom = top + list.clientHeight
       // Reveal results without scrolling the host and dismissing its menus.
-      if (bounds.top < top) list.scrollTop += bounds.top - top
-      else if (bounds.bottom > bottom) list.scrollTop += bounds.bottom - bottom
+      // The results around the list also scroll when a notice crowds it.
+      for (const scroller of [list, list.parentElement!]) {
+        const bounds = row.getBoundingClientRect()
+        const top = scroller.getBoundingClientRect().top + scroller.clientTop
+        const bottom = top + scroller.clientHeight
+        if (bounds.top < top) scroller.scrollTop += bounds.top - top
+        else if (bounds.bottom > bottom) scroller.scrollTop += bounds.bottom - bottom
+      }
     })
   })
   /**

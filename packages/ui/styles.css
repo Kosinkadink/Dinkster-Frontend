@@ -2519,6 +2519,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-search-body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; }
 .dinkster-search[data-preview='beside'] .dinkster-search-body { grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr); }
 .dinkster-search-results { display: grid; grid-area: 1 / 1; grid-template-rows: auto minmax(0, 1fr); min-height: 0; }
+/* When a notice leaves too little height, the notice and at least one list row scroll together inside the results instead of spilling over the hints. */
+.dinkster-search-results:has(> .dinkster-search-notice) { grid-template-rows: auto minmax(calc(var(--dinkster-navigation-row-height) + 2 * var(--dinkster-space-8)), 1fr); overflow-y: auto; }
 .dinkster-search-notice { grid-area: 1 / 1; padding: var(--dinkster-space-12); }
 .dinkster-search-list { display: grid; grid-area: 2 / 1; align-content: start; gap: var(--dinkster-space-4); min-height: 0; overflow: auto; padding: var(--dinkster-space-8); }
 .dinkster-search-group { display: grid; gap: 2px; }
