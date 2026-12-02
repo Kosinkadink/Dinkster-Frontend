@@ -1970,7 +1970,6 @@
   "problemBox.largeWholeNumberInput": "大整数只能连到整数输入。",
   "problemBox.largeWholeNumberExact": "此引擎无法精确保留此大整数。",
   "problemBox.numberKindUnknown": "此引擎无法判断此数字是整数还是小数。",
-  "problemBox.folderKindLost": "此引擎无法保留此文件夹的种类。",
   "problemBox.fileSourceLost": "此引擎无法保留此文件的来源。",
   "problemBox.extraInputNeedsType": "此额外输入需要先设置类型才能保存值。",
   "problemBox.bypassLoop": "通过被绕过的节点传递值形成了循环。",
