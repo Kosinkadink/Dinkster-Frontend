@@ -3317,7 +3317,9 @@ export class InteractionController {
     // batch commits both.
     const docLinks = fanOut.filter((link) => link.netId === undefined)
     const netIds = [...new Set(fanOut.flatMap((link) => (link.netId !== undefined ? [link.netId] : [])))]
-    const effectiveLinks = fanOut.flatMap((link) => link.effectiveIdentities ?? (link.effectiveIdentity === undefined ? [] : [link.effectiveIdentity]))
+    // Boundary wires edit their definition binding, even when the scene also
+    // projects parent deliveries through that binding.
+    const effectiveLinks = fanOut.filter((link) => !link.boundary).flatMap((link) => link.effectiveIdentities ?? (link.effectiveIdentity === undefined ? [] : [link.effectiveIdentity]))
     // A fan-out mixing occurrence-owned and definition-owned links cannot be
     // re-sourced atomically by either command path; an all-definition fan-out
     // stays on the ordinary link.rewireSource path even while drilled.
@@ -5170,21 +5172,33 @@ export class InteractionController {
           }
           return
         }
-        // Only ordinary links disconnect on an empty drop; a net always has
-        // a source, so net deliveries in the fan-out snap back unchanged.
+        // Boundary wires unbind rather than naming synthetic ids as document
+        // links. A net always has a source, so its deliveries snap back.
         if (g.moveSource.linkIds.length === 0) return
         const moved = new Set(g.moveSource.linkIds)
         const freedNodes = scene.links.flatMap((link) =>
-          moved.has(link.id) && link.to.kind === 'port' ? [link.to.node] : [],
+          moved.has(link.id) && !link.boundary && link.to.kind === 'port' ? [link.to.node] : [],
         )
         this.host.dispatch(
           composeBatch(
             graphId,
             [],
-            g.moveSource.linkIds.map((linkId) => ({
-              command: 'link.disconnect',
-              params: { graphId, linkId },
-            } as CommandInvocation)),
+            g.moveSource.linkIds.map((linkId): CommandInvocation => {
+              const link = scene.links.find((link) => link.id === linkId)!
+              const { from, to } = link
+              if (link.boundary && (from.kind === 'port' || from.kind === 'widgetTap')) {
+                const itemId = to.kind === 'boundary' ? to.item : to.kind === 'port' ? to.port : undefined
+                const source = scene.nodes.find((node) => node.id === from.node)?.source
+                if (itemId !== undefined) return {
+                  command: 'boundary.unbind',
+                  params: { graphId: link.source?.graphId ?? graphId, side: 'outputs', itemId,
+                    node: source?.nodeId ?? from.node,
+                    ...(from.kind === 'widgetTap' ? { tap: from.input } : { port: from.port }),
+                  },
+                }
+              }
+              return { command: 'link.disconnect', params: { graphId, linkId } }
+            }),
             freedNodes,
           ),
         )
