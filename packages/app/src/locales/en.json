@@ -1033,6 +1033,8 @@
   "assets.models.moreTypes": "{count, plural, one {# more type} other {# more types}}",
   "assets.models.fileLabel": "file",
   "assets.models.folderLabel": "model folder",
+  "assets.models.showHidden": "Show hidden",
+  "assets.models.hiddenFact": "Hidden in this project",
   "assets.notice.noOutput": "No output mount is set.",
   "assets.readingFolder": "Reading folder...",
   "assets.order.label": "Sort files",
