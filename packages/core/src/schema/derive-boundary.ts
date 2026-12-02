@@ -43,6 +43,8 @@ import { applyUse, choiceScopeRows, framesNamesOf, isRowId, keyPosition, memberK
 import { Formula, FormulaRefused, type FormulaScope } from '../mirror/formula.js'
 import { allRowsOf, canonicalTypeIdOf, inputsOf, isNumberWidget, scopeRowsOf, typeExprFromTypeId } from './model.js'
 import { solveGraphTypes } from './solve.js'
+import { normalizedComboOptions } from './combo-options.js'
+import { t } from '../i18n/index.js'
 import type {
   BodyRow,
   ChoiceSpec,
@@ -913,8 +915,9 @@ export function deriveBoundarySchema(
   const displayNameOf = (
     item: BoundaryItem,
     inner: InputSpec | OutputSpec,
+    drawn?: string,
   ): { displayName: string } => ({
-    displayName: item.displayName ?? inner.displayName ?? generatedBoundaryLabel(item),
+    displayName: item.displayName ?? drawn ?? inner.displayName ?? generatedBoundaryLabel(item),
   })
 
   // One owner per construct: a construct shown whole owns every row in it.
@@ -1247,7 +1250,8 @@ export function deriveBoundarySchema(
     items.push({
       ...inherited,
       id: item.id,
-      ...displayNameOf(item, inner),
+      // An unlabelled row reads as its pin reads on the inner node: `a`, not its path `values.a`.
+      ...displayNameOf(item, inner, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.spec.displayName),
       ...tooltipOf(item, inner),
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
       ...outerScopesOf(inner, item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id),
@@ -1318,7 +1322,7 @@ export function deriveBoundarySchema(
       items.push({
         kind: 'output',
         id: item.id,
-        ...displayNameOf(item, inner),
+        ...displayNameOf(item, inner, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === inner.id)?.spec.displayName),
         ...tooltipOf(item, inner),
         type: freshenType(inner.type, binding.node, typeBindingsFor(node)),
       })
@@ -1349,7 +1353,7 @@ export function deriveBoundarySchema(
     items.push({
       ...inherited,
       id: item.id,
-      ...displayNameOf(item, inner),
+      ...displayNameOf(item, inner, elabOutputsOf(interfaceOf(node)).find((output) => output.spec.id === item.binds.port)?.spec.displayName),
       ...tooltipOf(item, inner),
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
       ...outerScopesOf(inner, item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id),
@@ -1372,6 +1376,21 @@ export function deriveBoundarySchema(
   }
 
   currentItem = undefined
+  // Unlabelled rows whose names would read the same on one side take a plain
+  // number after the first: `a`, `a 2`. A typed label is kept as typed.
+  for (const side of ['inputs', 'outputs'] as const) {
+    const kind = side === 'inputs' ? 'input' : 'output'
+    const sideItems = new Map(boundaryItems(def.boundary, side).map((item) => [item.id, item]))
+    const used = new Set([...sideItems.values()].flatMap((item) => item.displayName !== undefined ? [item.displayName] : []))
+    for (const [index, row] of items.entries()) {
+      if (row.kind !== kind || sideItems.get(row.id)?.displayName !== undefined) continue
+      const base = row.displayName ?? row.id
+      let name = base
+      for (let ordinal = 2; used.has(name); ordinal++) name = `${base} ${ordinal}`
+      used.add(name)
+      if (name !== base) items[index] = { ...row, displayName: name }
+    }
+  }
   // Output-node status: any active inner output node makes
   // the instance one (partial-execution scoping descends through instances).
   // Runtime capabilities aggregate the same way. Nested subgraphs compose
@@ -1606,6 +1625,32 @@ export function numberFieldRange(input: InputSpec | undefined): { readonly min?:
   const min = bound(widget.options['min'])
   const max = bound(widget.options['max'])
   return { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) }
+}
+
+/**
+ * A row's condition in plain words, naming inputs as the subgraph node shows
+ * them and a dropdown's value by its label. Undefined when the formula does
+ * not read or is beyond what words can say.
+ */
+export function boundaryConditionWords(schema: Pick<NodeSchema, 'body'>, formula: string): string | undefined {
+  let parsed: Formula
+  try {
+    parsed = Formula.parse(formula, boundaryConditionScope(schema))
+  } catch (error) {
+    if (error instanceof FormulaRefused) return undefined
+    throw error
+  }
+  const specOf = (name: string) => inputsOf(schema as NodeSchema).find((spec) => spec.id === name)
+  return parsed.words(
+    (name) => specOf(name)?.displayName ?? name,
+    (name, value) => {
+      if (typeof value === 'boolean') return t(value ? 'formula.words.value.true' : 'formula.words.value.false')
+      if (value === null) return t('formula.words.value.none')
+      const widget = specOf(name)?.widget
+      const plain = typeof value === 'bigint' ? Number(value) : value
+      return (widget === undefined ? undefined : normalizedComboOptions(widget).find((option) => option.value === plain)?.label) ?? String(value)
+    },
+  )
 }
 
 /**
