@@ -382,7 +382,7 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
       await expect(storage.getByTestId('hidden-models')).toBeInViewport()
     } else {
       await expect(storage.getByTestId('model-settings')).toHaveCount(0)
-      await expect(storage.getByRole('heading', { name: 'Model folders', exact: true })).toBeVisible()
+      await expect(storage.locator('.storage-places-heading')).toBeVisible()
     }
     await page.screenshot({ path: test.info().outputPath(`${status}-settings.png`) })
     expect(writes.filter((path) => path !== '/api/models/presence')).toEqual([])

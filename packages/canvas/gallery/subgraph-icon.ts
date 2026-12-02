@@ -68,12 +68,11 @@ const detail: Graph = {
   panels: { inputs: 0, outputs: 650 },
 }
 
-const instance = (x: number, y: number, title?: string): NodeEntry => ({
+const instance = (x: number, y: number, definition = 'detail'): NodeEntry => ({
   type: upscale,
-  instanceOf: 'detail',
+  instanceOf: definition,
   x,
   y,
-  ...(title ? { title } : {}),
   values: { scale: 2, strength: 0.4 },
 })
 
@@ -109,29 +108,30 @@ export function subgraphIconGallery(
   const two = subgraphBadge(2)
   return [
     {
-      caption: 'The mark alone at the right end of the title bar of a subgraph node used once, and the same node with a long name, cut before the mark.',
+      caption: 'The mark alone at the right end of the title bar of a subgraph node used once, and an independent definition with a long name, cut before the mark.',
       scene: scene({
-        root: { nodes: { single: instance(0, 20), long: instance(240, 20, 'Upscale and sharpen the whole image twice') } },
+        root: { nodes: { single: instance(0, 20), long: instance(240, 20, 'longDetail') } },
         detail,
+        longDetail: { ...detail, name: 'Upscale and sharpen the whole image twice' },
       }),
       badges: { single: [one], long: [one] },
     },
     {
       caption: 'The mark with a count: two subgraph nodes of one definition.',
-      scene: scene({ root: { nodes: { a: instance(0, 20, 'Upscale pass A'), b: instance(240, 20, 'Upscale pass B') } }, detail }),
+      scene: scene({ root: { nodes: { a: instance(0, 20), b: instance(240, 20) } }, detail }),
       badges: { a: [two], b: [two] },
     },
     {
       caption: 'Fields shown on the subgraph node, entered through it: the cyan mark before Scale on the Inputs panel and on the Upscale node inside, and on the Strength Primitive whose value the subgraph node sends.',
       scene: joined(
-        scene({ root: { nodes: { entered: instance(0, 260, 'Upscale pass') } }, detail }),
-        scene({ root: { nodes: { entered: instance(0, 260, 'Upscale pass') } }, detail }, { graph: 'detail', through: 'entered' }),
+        scene({ root: { nodes: { entered: instance(0, 260) } }, detail }),
+        scene({ root: { nodes: { entered: instance(0, 260) } }, detail }, { graph: 'detail', through: 'entered' }),
       ),
       badges: { entered: [one] },
     },
     {
       caption: 'One selected subgraph node: its toolbox has Open subgraph and Flatten subgraph, and no Create subgraph button.',
-      scene: scene({ root: { nodes: { picked: instance(0, 60, 'Upscale pass') } }, detail }),
+      scene: scene({ root: { nodes: { picked: instance(0, 60) } }, detail }),
       badges: { picked: [one] },
       overlay: { selection: new Set(['picked']) },
       toolbox: toolboxRow([

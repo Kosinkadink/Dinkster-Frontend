@@ -2075,9 +2075,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       const driven = drivenByGraph.get(graph.id)!.get(owner.nodeId)?.get(owner.valueKey)
       if (driven !== undefined) wiredFields[row.valueKey] = driven.kind === 'literal' ? { value: driven.value } : {}
     }
-    const fieldsSubtitle = outsideRows.size === 0
-      ? undefined
-      : ownerNode === undefined ? 'defaults' : `of ${ownerNode.title ?? (input.resolve(ownerNode.type)?.displayName ?? def.name)}`
+    const boundarySubtitle = `of ${def.name}`
 
     const boundaryLabel = (
       item: BoundaryItem,
@@ -2136,11 +2134,11 @@ export function buildScene(input: BuildSceneInput): Scene {
       type: { kind: 'concrete', name: 'INT' },
       regionIndex: true,
     }]
-    const inputsLayout = layoutBoundaryNode('inputs', [...slotsOf(boundaryItems(def.boundary, 'inputs'), 'inputs'), ...regionIndexSlots], input.tokens, measure, fieldsSubtitle)
+    const inputsLayout = layoutBoundaryNode('inputs', [...slotsOf(boundaryItems(def.boundary, 'inputs'), 'inputs'), ...regionIndexSlots], input.tokens, measure, boundarySubtitle)
     const untilSlots: BoundarySlotInfo[] = ownerNode?.region?.kind !== 'repeat' ? [] : [{
       id: REGION_UNTIL_SLOT, label: 'until', type: { kind: 'concrete', name: 'BOOLEAN' }, regionUntil: true,
     }]
-    const outputsLayout = layoutBoundaryNode('outputs', [...slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), ...untilSlots], input.tokens, measure)
+    const outputsLayout = layoutBoundaryNode('outputs', [...slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), ...untilSlots], input.tokens, measure, boundarySubtitle)
 
     // Default positions hug the content bounds; a persisted position wins.
     let minX = Infinity

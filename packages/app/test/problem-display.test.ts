@@ -503,6 +503,31 @@ describe('problemDisplay', () => {
 })
 
 describe('groupNodeProblems', () => {
+  it('lists the inner list refusal once without losing the canvas error or unrelated faults', () => {
+    const doc = subgraphDocument()
+    const workflow: WorkflowDocument = { ...doc, graphs: { ...doc.graphs,
+      inner: { ...doc.graphs.inner!, boundary: boundaryOf([
+        { id: 'incoming', binds: { kind: 'port', node: asNodeId('nested'), port: asPortId('model') } },
+      ], []) },
+    } }
+    for (const code of ['solve.listIntoScalar', 'solve.scalarIntoList']) {
+      const outer = diag('error', 'schema', code, 'Outer refusal', {
+        refs: [{ graphId: 'g0', nodeId: 'instance', portId: 'incoming', direction: 'input' }],
+        anchor: { occurrence: { instancePath: [], node: asNodeId('instance') } },
+      })
+      const inner = diag('error', 'schema', code, 'Inner refusal', {
+        refs: [{ graphId: 'inner', nodeId: 'nested', portId: 'model', direction: 'input' }],
+        anchor: { occurrence: { instancePath: [asNodeId('instance')], node: asNodeId('nested') } },
+      })
+      const unrelated = { ...outer, refs: [{ ...outer.refs![0]!, portId: 'another' }] }
+      const listed = groupNodeProblems([outer, inner, unrelated], workflow, 'g0', [])
+      expect(listed.flatMap((group) => group.lines.map((line) => line.diagnostic))).toEqual([unrelated, inner])
+      expect(groupNodeProblems([outer], workflow, 'g0', []).flatMap((group) => group.lines)).toHaveLength(1)
+      expect(deriveProblemProjection({ document: workflow, diagnostics: [outer, inner], graphId: 'inner',
+        instancePath: ['instance'] }).nodes.nested?.some((line) => line.diagnostic === inner)).toBe(true)
+    }
+  })
+
   it.each([false, true])('shows one selected-type cause on both surfaces, reversed=%s', (reversed) => {
     const refs = [{ graphId: 'g0', nodeId: 'n5-a1b2', portId: 'model', direction: 'input' as const }]
     const data = { sourceNode: 'producer', sourcePort: 'latent' }

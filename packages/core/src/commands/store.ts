@@ -882,14 +882,16 @@ export function replayHistoryOps(
   const survivingOccurrences = new Set([...occurrenceKeys].filter(ownerSurvives))
   for (const op of ops) {
     let effective: PatchOp = op
+    // A graph removed by this transaction has no surviving allocation scope.
+    const graphLeaves = op.path[0] === 'graphs' && op.path.length >= 2 && !survivingGraphs.has(op.path[1] as string)
     // Cursor-shaped path AND number-typed op: a construct literally named
     // 'seq' also matches the path shape, but its value is an object -
     // that case must NOT be skipped here (its remove is a real removal)
     // and falls through to the structural dynamic-subtree handling.
     const isNumericCursorOp =
-      isAllocationCursor(op.path) &&
+      !graphLeaves && isAllocationCursor(op.path) &&
       (op.op === 'remove' ? typeof op.oldValue === 'number' : typeof op.value === 'number')
-    const dynPos = isNumericCursorOp ? 'outside' : dynamicShapePosition(op.path)
+    const dynPos = isNumericCursorOp || graphLeaves ? 'outside' : dynamicShapePosition(op.path)
     let viewPos = isNumericCursorOp || dynPos !== 'outside' ? 'outside' : viewGraphShapePosition(op.path)
     // No preservation for a view graph whose semantic graph is absent
     // from this batch's final membership - the recorded op stands.
@@ -901,7 +903,7 @@ export function replayHistoryOps(
         : occurrenceTopologyShapePosition(op.path)
     if (occurrencePos === 'topology' && !survivingOccurrences.has(op.path[1] as string)) occurrencePos = 'outside'
     const actorMapPos =
-      !isNumericCursorOp &&
+      !graphLeaves && !isNumericCursorOp &&
       dynPos === 'outside' &&
       viewPos === 'outside' &&
       occurrencePos === 'outside' &&
