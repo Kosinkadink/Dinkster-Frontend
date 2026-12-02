@@ -9343,7 +9343,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             image_a: streamed.image_a.length > 0 ? streamed.image_a : arrivingImages().image_a,
             image_b: streamed.image_b.length > 0 ? streamed.image_b : arrivingImages().image_b }
         }
-        const [pictureSource, setPictureSource] = createSolidSignal<MediaPictureSource>()
+        const [pictureSource, setPictureSource] = createSolidSignal<MediaPictureSource & { owner: string }>()
+        const pictureOwner = () => {
+          const at = valueTarget()
+          return at && JSON.stringify([at.tab.id, at.tab.store.doc.lineage, at.target.graphId, at.target.nodeId])
+        }
         let pictureKey: string | undefined
         let pictureRequest = 0
         onCleanup(() => { pictureRequest++ })
@@ -9403,7 +9407,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const backend = props.app.backendForTab(at.tab)
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
-          const key = source && JSON.stringify([backend.id, backend.fileFacts.generation.get(), source])
+          const owner = pictureOwner()!
+          const key = JSON.stringify([owner, backend.id, backend.fileFacts.generation.get(), source])
           if (key === pictureKey) return
           pictureKey = key
           const request = ++pictureRequest
@@ -9417,7 +9422,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             if (typeof media === 'string') return
             const count = media.frames?.length ?? facts.frames
             const duration = count !== undefined && media.fps ? count / media.fps : facts.duration
-            setPictureSource({ src: backend.connection.assetUrl(source.asset.digest), video: source.rendition === 'video', media,
+            setPictureSource({ owner, src: backend.connection.assetUrl(source.asset.digest), video: source.rendition === 'video', media,
               sourceFps: facts.fps, count, duration })
           })
         })
@@ -9462,7 +9467,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         createEffect(() => {
           const source = pictureSource(), editor = mediaPicture()
-          if (!source || !editor) return
+          if (!source || !editor || source.owner !== pictureOwner()) return
           const facts = item()?.row.viewId === 'core.crop'
             ? { last_width: source.media.width, last_height: source.media.height }
             : { last_fps: source.media.fps, last_duration: source.duration }
