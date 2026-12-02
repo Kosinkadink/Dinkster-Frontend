@@ -88,7 +88,6 @@ async function installLoopExecution(page: Page): Promise<void> {
 test('loop outputs render per item while the run is active', async ({ page }) => {
   await mockBackend(page)
   await mockProjectPacks(page)
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app !== undefined)).toBe(true)

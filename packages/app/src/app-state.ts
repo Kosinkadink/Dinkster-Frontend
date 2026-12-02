@@ -8269,9 +8269,10 @@ export class AppState {
       this.drainLegacyBooleans() // immediate when schemas are already loaded
       this.drainSchemaDiagnostics()
       if (legacy && importBackend?.protocol === 'dinkster') void this.offerImportAssetResolution(tab, importBackend, digestHints)
-      const planBackend = importVia ?? this.backendForTab(tab)
-      if (planBackend.protocol === 'dinkster' && planBackend.connection.status.get() === 'connected') {
-        void this.planOpenedWorkflow(tab, planBackend)
+      const needsBackend = importVia ?? this.backendForTab(tab)
+      if (needsBackend.protocol === 'dinkster' && needsBackend.connection.status.get() === 'connected' &&
+        Object.values(tab.store.doc.graphs).some((graph) => Object.keys(graph.nodes).length > 0)) {
+        void this.checkProjectNeeds(needsBackend, undefined, undefined, true)
       }
       return tab
     } }
@@ -8566,34 +8567,6 @@ export class AppState {
       if (this.projectPackInstallations.get(backend) === 'applying') this.projectPackInstallations.delete(backend)
     }
     await this.refreshBackendSchemas(backend)
-  }
-
-  private async planOpenedWorkflow(tab: Tab, backend: Extract<Backend, { protocol: 'dinkster' }>): Promise<void> {
-    const document = tab.store.doc
-    if (Object.values(document.graphs).every((graph) => Object.keys(graph.nodes).length === 0)) return
-    void this.checkProjectNeeds(backend, undefined, undefined, true)
-    const revision = tab.store.revision
-    const bytes = JSON.stringify(document)
-    const stillOwned = () => {
-      const live = this.liveTabContinuing(tab.store)
-      return live !== undefined && tab.store.revision === revision &&
-        JSON.stringify(live.store.doc) === bytes && this.backends.get().includes(backend)
-    }
-    try {
-      const plan = await backend.connection.planWorkflowRequirements(document)
-      if (!stillOwned() || (plan.packs.length === 0 && plan.assets.length === 0 && plan.errors.length === 0)) return
-      this.reportProblems(tab.id, [diag(
-        'warning', 'validation', 'workflow.requirements',
-        `Requirements: ${plan.packs.length} packs, ${plan.assets.length} assets, ${plan.errors.length} errors.`,
-        { data: { ...plan } },
-      )])
-    } catch (error) {
-      if (!stillOwned()) return
-      this.reportProblems(tab.id, [diag(
-        'warning', 'validation', 'workflow.requirementsUnavailable',
-        failureMessage(error, 'Workflow requirement plan unavailable.'),
-      )])
-    }
   }
 
   private legacyAssetReferences(tab: Tab, backend: Backend, includeModels: boolean): readonly ImportAssetReference[] {
