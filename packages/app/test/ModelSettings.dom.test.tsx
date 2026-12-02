@@ -54,7 +54,7 @@ it('switches whole locations, preserves read-only category roots, and removes re
     expect(state.settings.locations[2]).toEqual({ id: 'archive', path: '/archive/checkpoints', kind: 'model/checkpoint', mode: 'read', visibility: 'default-on' })
     expect(state.settings.downloadLocation).toBeNull()
     expect(state.settings.readFoldersWhileRunning).toBe(true)
-    expect(root.textContent).toContain('Restart the engine')
+    await vi.waitFor(() => expect(root.textContent).toContain('Restart the engine'))
     const removeButton = [...root.querySelectorAll<HTMLButtonElement>('[data-model-location="studio"] .project-folder-actions button')].find((button) => button.textContent === 'Remove shared location')!
     removeButton.click()
     expect(root.textContent).toContain('No model files will be deleted')
@@ -68,7 +68,9 @@ it('switches whole locations, preserves read-only category roots, and removes re
 it('edits access explicitly, preserves the shared visibility, and ignores canceled native folder choices', async () => {
   let state = structuredClone(initial)
   let selected: string | undefined
-  window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: false }), chooseDirectory: async () => selected }
+  let finishCapabilities!: (value: { nativeFolderChoice: boolean; reveal: boolean }) => void
+  const capabilities = new Promise<{ nativeFolderChoice: boolean; reveal: boolean }>((resolve) => { finishCapabilities = resolve })
+  window.dinksterDesktop = { fileCapabilities: () => capabilities, chooseDirectory: async () => selected }
   const connection: ComponentProps<typeof ModelSettings>['connection'] = {
     onMountsChanged: () => () => {}, fetchModelSettings: async () => state,
     setModelLocationEnabled: vi.fn(), updateModelSettings: async (settings) => {
@@ -81,7 +83,14 @@ it('edits access explicitly, preserves the shared visibility, and ignores cancel
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)!
   const path = () => root.querySelector<HTMLInputElement>('#model-location-path')!
   try {
+    await Promise.resolve(); await Promise.resolve()
+    expect(root.querySelector('form')).toBeNull()
+    expect(root.textContent).not.toContain('/existing/checkpoints')
+    finishCapabilities({ nativeFolderChoice: true, reveal: false })
     await vi.waitFor(() => expect(button('Choose folder')).toBeDefined())
+    const firstAnswer = root.querySelector('form')!.textContent
+    await Promise.resolve(); await Promise.resolve()
+    expect(root.querySelector('form')!.textContent).toBe(firstAnswer)
     button('Edit model folder').click()
     expect(path().value).toBe('/existing/checkpoints')
     expect(root.querySelector<HTMLInputElement>('#model-location-id')!.readOnly).toBe(true)
@@ -95,6 +104,7 @@ it('edits access explicitly, preserves the shared visibility, and ignores cancel
     button('Save model folder').click()
     await vi.waitFor(() => expect(state.settings.downloadLocation).toBe('studio'))
     expect(state.settings.locations[0]).toEqual({ id: 'studio', path: '/second/checkpoints', mode: 'readwrite', kind: 'model/checkpoint', visibility: 'opt-in' })
+    await vi.waitFor(() => expect(button('Edit model folder').disabled).toBe(false))
     button('Edit model folder').click()
     root.querySelector<HTMLButtonElement>('[aria-label="Allow downloads into this folder"]')!.click()
     button('Save model folder').click()
@@ -120,7 +130,7 @@ it('refuses a stale open editor after a shared update and preserves its draft un
     expect(document.querySelector('[role="listbox"]')).not.toBeNull()
     state = structuredClone(state)
     notify()
-    await Promise.resolve(); await Promise.resolve()
+    await vi.waitFor(() => expect(root.querySelector('[aria-busy="true"]')).toBeNull())
     expect(document.querySelector('[role="listbox"]')).not.toBeNull()
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     button('Edit model folder').click()
@@ -131,7 +141,7 @@ it('refuses a stale open editor after a shared update and preserves its draft un
     expect(button('Save model folder').disabled).toBe(false)
     state = { ...state, revision: 'changed-elsewhere' }
     notify()
-    await Promise.resolve(); await Promise.resolve()
+    await vi.waitFor(() => expect(root.querySelector('[aria-busy="true"]')).toBeNull())
     button('Save model folder').click()
     await vi.waitFor(() => expect(root.textContent).toContain('changed while you were editing'))
     expect(saves).toBe(0)
