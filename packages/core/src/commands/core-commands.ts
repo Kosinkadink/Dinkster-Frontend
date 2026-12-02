@@ -151,6 +151,8 @@ function regionFromJson(value: Json | undefined): RegionContract | undefined {
   const region = value as unknown as RegionContract
   return {
     kind: region.kind,
+    ...(region.countPort !== undefined ? { countPort: region.countPort } : {}),
+    ...(region.untilOutput !== undefined ? { untilOutput: region.untilOutput } : {}),
     ...(region.elementPorts !== undefined ? { elementPorts: [...region.elementPorts] } : {}),
     ...(region.statePorts !== undefined ? { statePorts: [...region.statePorts] } : {}),
     ...(region.outputRoles !== undefined ? { outputRoles: structuredClone(region.outputRoles) } : {}),
@@ -213,9 +215,148 @@ const nodeAdd: CommandDefinition = {
 // region occurrence contract edits
 // ---------------------------------------------------------------------------
 
+function removeRegionCountInput(graphId: string, nodeId: string, port: string, tx: TransactionBuilder, context: CommandExecutionContext): readonly Diagnostic[] {
+  const def = tx.current.graphs[graphId]!
+  const target = { node: asNodeId(nodeId), port: asPortId(port) }
+  removeDriver(def, graphId, target, tx)
+  for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
+    for (const [id, link] of Object.entries(topology.links)) {
+      if (link.to.kind === 'body'
+        ? topology.bodyGraph === graphId && sameEndpoint(link.to.endpoint, target)
+        : occurrenceBoundaryTargets(tx.current, link.to, graphId, target))
+        tx.remove(['occurrenceTopologies', key, 'links', id])
+    }
+  }
+  for (const item of boundaryItems(def.boundary, 'inputs')) {
+    for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+      if (binding.kind !== 'port' || binding.node !== nodeId || binding.port !== port) continue
+      const diagnostics = executeCommand(BOUNDARY_COMMANDS.find((command) => command.id === 'boundary.unbind')!,
+        tx.current, { graphId, side: 'inputs', itemId: item.id, node: nodeId, port }, tx, context)
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+    }
+  }
+  return []
+}
+
+const regionSetRepeat: CommandDefinition = {
+  id: 'region.setRepeat',
+  run(doc, params, tx, context) {
+    if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' ||
+        typeof params.enabled !== 'boolean' || (params.elementPorts !== undefined &&
+          (!Array.isArray(params.elementPorts) || params.elementPorts.some((id) => typeof id !== 'string'))))
+      return [err('params.invalid', 'region.setRepeat: expected graphId, nodeId, enabled and optional elementPorts')]
+    const node = doc.graphs[params.graphId]?.nodes[params.nodeId]
+    const bodyId = node && subgraphDefIdOf(node.type)
+    const body = bodyId === undefined ? undefined : doc.graphs[bodyId]
+    if (!node || !body) return [err('subgraph.missing', 'Repeat requires a subgraph node')]
+    const { graphId, nodeId } = params
+    if (params.enabled) {
+      if (node.region?.kind === 'repeat') return []
+      const elementPorts = [...new Set(params.elementPorts as string[] | undefined ?? [])]
+      const inputs = new Set(boundaryItems(body.boundary, 'inputs').map((item) => String(item.id)))
+      if (elementPorts.some((id) => !inputs.has(id)))
+        return [err('boundary.itemMissing', 'Repeat each item inputs must be entering pins')]
+      tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], { kind: 'repeat',
+        ...(elementPorts.length > 0 ? { elementPorts } : { countPort: '$times' }),
+      })
+      if (node.values.$times === undefined) tx.set(['graphs', graphId, 'nodes', nodeId, 'values', '$times'], 2)
+      return []
+    }
+    if (node.region === undefined) return []
+    const bodyInputs = new Set(boundaryItems(body.boundary, 'inputs').map((item) => String(item.id)))
+    const countPorts = new Set([
+      ...(node.region.countPort === undefined ? [] : [node.region.countPort]),
+      ...(node.region.kind === 'repeat' ? ['$times'] : []),
+    ])
+    for (const port of countPorts) {
+      if (bodyInputs.has(port)) continue
+      const diagnostics = removeRegionCountInput(graphId, nodeId, port, tx, context)
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+      if (node.values[port] !== undefined) tx.remove(['graphs', graphId, 'nodes', nodeId, 'values', port])
+    }
+    for (const [key, topology] of Object.entries(tx.current.occurrenceTopologies ?? {})) {
+      let parent = doc.graphs[doc.root]
+      for (const hop of topology.owner.instancePath) {
+        const childId = parent?.nodes[hop] && subgraphDefIdOf(parent.nodes[hop]!.type)
+        parent = childId === undefined ? undefined : doc.graphs[childId]
+      }
+      if (parent?.id !== graphId || topology.owner.node !== nodeId) continue
+      for (const [id, link] of Object.entries(topology.links)) {
+        if ([link.from, link.to].some((endpoint) => endpoint.kind === 'body' &&
+            isPortEndpoint(endpoint.endpoint) && endpoint.endpoint.node === '$region'))
+          tx.remove(['occurrenceTopologies', key, 'links', id])
+      }
+    }
+    tx.remove(['graphs', graphId, 'nodes', nodeId, 'region'])
+    return []
+  },
+}
+
+const regionSetCarriedPair: CommandDefinition = {
+  id: 'region.setCarriedPair',
+  run(doc, params, tx, context) {
+    if (!isObj(params) || typeof params.inputId !== 'string' || typeof params.carried !== 'boolean' ||
+        (typeof params.outputId !== 'string' && !(params.carried && isPortRef(params.from))))
+      return [err('params.invalid', 'region.setCarriedPair: expected inputId, carried and outputId or from')]
+    const found = regionNode(doc, params, 'region.setCarriedPair')
+    if (Array.isArray(found)) return found
+    const { graphId, nodeId, region } = found as { graphId: string; nodeId: string; region: RegionContract }
+    if (region.kind !== 'repeat') return [err('region.notRepeating', 'Carry to next round requires Repeat')]
+    const node = doc.graphs[graphId]!.nodes[nodeId]!
+    const childId = subgraphDefIdOf(node.type)
+    const child = childId === undefined ? undefined : doc.graphs[childId]
+    const input = boundaryItems(child?.boundary, 'inputs').find((item) => item.id === params.inputId)
+    if (!input || !child) return [err('boundary.itemMissing', 'Carry to next round requires an entering pin')]
+    if (params.carried && region.elementPorts?.includes(params.inputId))
+      return [err('region.eachItemCannotCarry', 'An each item pin cannot carry a value to the next round')]
+    let outputId = params.outputId
+    if (params.carried && isPortRef(params.from)) {
+      const from = params.from
+      const outputs = boundaryItems(child.boundary, 'outputs')
+      const paired = outputs.find((item) => {
+        const role = region.outputRoles?.[item.id]
+        return role?.kind === 'state' && role.statePort === params.inputId
+      })
+      const matches = outputs.filter((item) => item.binds.kind === 'port' &&
+        item.binds.node === from.node && item.binds.port === from.port && item.id !== region.untilOutput)
+      const last = matches.filter((item) => region.outputRoles?.[item.id]?.kind === 'last')
+      const reuse = paired ?? (matches.length === 1 ? matches[0] : last.length === 1 ? last[0] : undefined)
+      const diagnostics = executeCommand(BOUNDARY_COMMANDS.find((command) =>
+        command.id === (reuse === undefined ? 'boundary.addItem' : 'boundary.setBinding'))!, tx.current, {
+        graphId: child.id, side: 'outputs', node: from.node, port: from.port,
+        ...(reuse === undefined ? { displayName: input.displayName ?? input.id } : { itemId: reuse.id }),
+      }, tx, context)
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+      outputId = reuse?.id ?? boundaryItems(tx.current.graphs[child.id]?.boundary, 'outputs').at(-1)!.id
+    }
+    const output = boundaryItems(tx.current.graphs[child.id]?.boundary, 'outputs').find((item) => item.id === outputId)
+    if (!output) return [err('boundary.itemMissing', 'Carry to next round requires a leaving pin')]
+    if (params.carried && region.untilOutput === outputId)
+      return [err('region.untilCannotCarry', 'The until pin cannot carry a value to the next round')]
+    const states = new Set(region.statePorts ?? [])
+    const roles = { ...(region.outputRoles ?? {}) }
+    // Replacing a pair leaves its old right pin as a last-value output.
+    for (const [id, role] of Object.entries(roles)) {
+      if (role.kind === 'state' && (role.statePort === params.inputId || id === outputId)) {
+        states.delete(role.statePort)
+        roles[id] = { kind: 'last' }
+      }
+    }
+    if (params.carried) {
+      states.add(params.inputId)
+      roles[output.id] = { kind: 'state', statePort: params.inputId }
+    } else roles[output.id] = { kind: 'last' }
+    const next = { ...region, outputRoles: roles } as Record<string, Json>
+    if (states.size > 0) next.statePorts = [...states]
+    else delete next.statePorts
+    tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next)
+    return []
+  },
+}
+
 const regionSetPortRole: CommandDefinition = {
   id: 'region.setPortRole',
-  run(doc, params, tx) {
+  run(doc, params, tx, context) {
     if (!isObj(params) || params.side !== 'input' || typeof params.portId !== 'string' || params.portId.length === 0)
       return [err('params.invalid', "region.setPortRole: params must be {graphId, nodeId, side:'input', portId, role}")]
     const found = regionNode(doc, params, 'region.setPortRole')
@@ -242,6 +383,15 @@ const regionSetPortRole: CommandDefinition = {
     if (elements.length === 0) delete next.elementPorts
     if (states.length === 0) delete next.statePorts
     if (Object.keys(outputRoles).length === 0) delete next.outputRoles
+    if (region.kind === 'repeat') {
+      if (elements.length > 0 && region.countPort !== undefined) {
+        const diagnostics = removeRegionCountInput(graphId, nodeId, region.countPort, tx, context)
+        if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+        delete next.countPort
+      } else if (elements.length === 0 && region.countPort === undefined) {
+        next.countPort = '$times'
+      }
+    }
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
     return []
   },
@@ -1313,6 +1463,7 @@ const netDisconnectInput: CommandDefinition = {
     const graphId = params.graphId as string
     let touched = false
     for (const [netId, net] of Object.entries(def.nets)) {
+      if (params.netId !== undefined && params.netId !== netId) continue
       const kept = net.sinks.filter((s) => !samePortRef(s, target))
       if (kept.length !== net.sinks.length) {
         removeNetDeliverySuppressions(graphId, netId, [target], tx)
@@ -2713,6 +2864,8 @@ const rerouteRemove: CommandDefinition = {
 
 export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeAdd,
+  regionSetRepeat,
+  regionSetCarriedPair,
   regionSetPortRole,
   regionSetOutputRole,
   regionSetContinueOutput,

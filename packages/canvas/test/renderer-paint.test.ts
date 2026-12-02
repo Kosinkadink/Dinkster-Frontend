@@ -6,7 +6,7 @@
  * file owns "given those flags, the right pixels get the right color".
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, companionSourcesOf, compile, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, companionSourcesOf, compile, coreCommandRegistry, DocumentStore, documentResolver, loadDocument, occurrenceDynamicView, parseDinksterSchema, type InputSpec, type Json, type NodeSchema, type WidgetKind, type WidgetRegistry, type WidgetView, type WorkflowDocument } from '@dinkster/core'
 import { buildScene, GROUP_HEADER_HEIGHT, REROUTE_RADIUS, REROUTE_SOCKET_OFFSET, REROUTE_SOCKET_RADIUS, type Scene, type SceneNode } from '../src/scene.js'
 import { paintToolboxIcon } from '../src/icons.js'
 import { createRegistryPainter } from '../src/registry-painter.js'
@@ -15,8 +15,9 @@ import { createSaveTargetScene } from '../gallery/save-target-box.js'
 import { canvasGridLayer, CanvasRenderer, dropTargetKey, PIN_DIAMOND_SCALE, PIN_SLICE_DIVIDER_SCREEN_PX, sceneVisualBounds, type CompanionDisplay, type PresenceActor } from '../src/renderer.js'
 import { BYPASSED_BADGE, ERROR_BADGE, hitTestBadge, MUTED_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, outputRowKey, SUBGRAPH_BADGE, subgraphBadge } from '../src/badges.js'
 import { hitTest, hitTestPin, hoveredNodeAt } from '../src/hit.js'
+import { commandForScene } from '../src/interaction.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasColorsForTheme, canvasPaintTokens, canvasTypePaintForTheme, defaultTokens, typeColor, type DesignTokens } from '../src/tokens.js'
-import { projectNodeLayoutHeight, TITLE_START, widgetChromeRect, withPreviewRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
+import { layoutBoundaryNode, projectNodeLayoutHeight, TITLE_START, widgetChromeRect, withPreviewRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import type { NodePreview } from '../src/previews.js'
 
 // Crisp edges center a side pin on the node's 1 px border, half a pixel
@@ -163,7 +164,7 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
 
-it('keeps an unrelated node above frame edge names and gives it the covered frame hits', () => {
+it.each([false, true])('keeps an unrelated node above frame names and fields and gives it covered hits (Repeat: %s)', (repeat) => {
   const type = { kind: 'concrete' as const, name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'in', type, optional: true },
@@ -173,23 +174,25 @@ it('keeps an unrelated node above frame edge names and gives it the covered fram
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-stacking', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
       outer: { id: 'outer', type: 'Pass', title: 'Unrelated node', values: {} },
-      frame: { id: 'frame', type: '#body', values: {} },
+      frame: { id: 'frame', type: '#body', values: repeat ? { $times: 3 } : {},
+        ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) },
     }, links: {}, nets: {}, reroutes: {} },
     body: { id: 'body', name: 'Open frame', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} } },
       links: {}, nets: {}, reroutes: {}, boundary: { body: [
         { kind: 'input', id: 'entering', displayName: 'Entering', binds: { kind: 'port', node: 'inner', port: 'in' } },
+        { kind: 'output', id: 'leaving', displayName: 'Leaving', binds: { kind: 'port', node: 'inner', port: 'out' } },
       ] } },
   }, view: { graphs: { root: { nodes: { frame: { position: { x: 300, y: 100 }, frame: { open: true } },
     outer: { position: { x: 0, y: 0 } } } }, body: { nodes: { inner: { position: { x: 60, y: 50 } } } } } } }).document!
   const built = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
   const outer = built.nodes.find((node) => node.id === 'outer')!
   const baseFrame = built.nodes.find((node) => node.id === 'frame')!
+  const pin = baseFrame.layout.pins.find((pin) => pin.portId === 'entering')!
   const field = outer.layout.rows.find((row) => row.kind === 'widget')!
   const row = { ...field, label: 'Frame count', inset: defaultTokens.padX, width: defaultTokens.nodeMinWidth,
-    y: baseFrame.layout.pins[0]!.y + defaultTokens.rowHeight }
-  const frame = { ...baseFrame, layout: { ...baseFrame.layout, rows: [row] } }
+    y: pin.y + defaultTokens.rowHeight }
+  const frame = { ...baseFrame, layout: { ...baseFrame.layout, rows: [...baseFrame.layout.rows, row] } }
   const original = { ...built, nodes: built.nodes.map((node) => node.id === frame.id ? frame : node) }
-  const pin = frame.layout.pins[0]!
   for (const last of [false, true]) for (const selected of ['frame', 'outer']) {
     const placed = { ...outer, x: frame.x - 40, y: frame.y + pin.y - 20 }
     const rest = original.nodes.filter((node) => node.id !== outer.id)
@@ -206,6 +209,22 @@ it('keeps an unrelated node above frame edge names and gives it the covered fram
         call.args[1] === placed.y && call.args[2] === placed.layout.width && call.args[3] === placed.layout.height)
       expect(labelAt).toBeGreaterThanOrEqual(0)
       expect(outerAt).toBeGreaterThan(labelAt)
+      if (repeat) {
+        const row = frame.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.side === 'out')!
+        if (row.kind !== 'widget') throw new Error('Missing Repeat field')
+        const fieldAt = calls.findIndex((call) => call.method === 'fillRect' &&
+          call.args[0] === frame.x + row.inset && call.args[1] === frame.y + row.y &&
+          call.args[2] === row.width)
+        expect(fieldAt).toBeGreaterThanOrEqual(0)
+        expect(outerAt).toBeGreaterThan(fieldAt)
+        const fieldX = frame.x + row.inset + row.width! / 2
+        const fieldY = frame.y + row.y + row.height / 2
+        expect(hitTest(original, fieldX, fieldY).kind).toBe('widget')
+        const coveredScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
+          ? { ...node, x: fieldX - 30, y: fieldY - 10 } : node) }
+        const covered = hitTest(coveredScene, fieldX, fieldY)
+        expect(covered.kind === 'header' ? covered.node.id : covered.kind).toBe('outer')
+      }
       const hit = hitTest(scene, frame.x, frame.y + pin.y)
       expect(hit.kind === 'header' ? hit.node.id : hit.kind).toBe('outer')
       expect(hitTestPin(scene, frame.x, frame.y + pin.y)).toBeUndefined()
@@ -237,23 +256,34 @@ it('keeps an unrelated node above frame edge names and gives it the covered fram
   }
 })
 
-it('keeps held body wires attached to the live inside faces of their frame rings', () => {
+it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and whole wires at their release positions (%s)', (mode) => {
+  const repeat = mode !== 'plain'
+  const ports = mode === 'carried' ? ['', '2', '3'] : ['']
   const type = { kind: 'concrete' as const, name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
-    body: [{ kind: 'input', id: 'in', type, optional: true }, { kind: 'output', id: 'out', type }] }
+    body: ports.flatMap((suffix) => [{ kind: 'input' as const, id: `in${suffix}`, type, optional: true },
+      { kind: 'output' as const, id: `out${suffix}`, type }]) }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'held-frame-wire', root: 'root', graphs: {
-    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body', values: {} } }, links: {}, nets: {}, reroutes: {} },
-    body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} } }, links: {}, nets: {}, reroutes: {},
-      boundary: { body: [
-        { kind: 'input', id: 'input', binds: { kind: 'port', node: 'inner', port: 'in' } },
-        { kind: 'output', id: 'output', binds: { kind: 'port', node: 'inner', port: 'out' } },
-      ] } },
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body',
+      values: repeat ? { $times: 3, ...(mode === 'carried' ? { input: 1, input2: 2, input3: 3 } : {}) } : {},
+      ...(repeat ? { region: { kind: 'repeat', countPort: '$times', ...(mode === 'carried' ? {
+        statePorts: ports.map((suffix) => `input${suffix}`),
+        outputRoles: Object.fromEntries(ports.map((suffix) => [`output${suffix}`, { kind: 'state', statePort: `input${suffix}` }])),
+      } : {}) } } : {}) } }, links: {}, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: 'Pass', values: {} },
+      ...(mode === 'fan-out' ? { other: { id: 'other', type: 'Pass', values: {} } } : {}) }, links: {}, nets: {}, reroutes: {},
+      boundary: { body: ports.flatMap((suffix) => [
+        { kind: 'input', id: `input${suffix}`, binds: { kind: 'port', node: 'inner', port: `in${suffix}` },
+          ...(mode === 'fan-out' ? { alsoBinds: [{ kind: 'port', node: 'other', port: `in${suffix}` }] } : {}) },
+        { kind: 'output', id: `output${suffix}`, binds: { kind: 'port', node: 'inner', port: `out${suffix}` } },
+      ]) } },
   }, view: { graphs: { root: { nodes: { frame: { position: { x: 400, y: 200 }, frame: { open: true } } } },
-    body: { nodes: { inner: { position: { x: 80, y: 70 } } } } } } }).document!
+    body: { nodes: { inner: { position: { x: 80, y: 70 } },
+      ...(mode === 'fan-out' ? { other: { position: { x: 360, y: 250 } } } : {}) } } } } }).document!
   const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
   const frame = scene.nodes.find((node) => node.id === 'frame')!
   const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
-  for (const [dx, dy] of [[-260, -120], [400, 200]] as const) {
+  for (const [dx, dy] of [[-260, -120], [400, 200], [-10, 15]] as const) {
     const { ctx, calls } = recordingCtx()
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     try {
@@ -262,12 +292,27 @@ it('keeps held body wires attached to the live inside faces of their frame rings
       renderer.setOverlay({ dragOffsets: new Map([[inner.id, { dx, dy }]]) })
       renderer.renderNow()
       const held = renderer.nodeForPaint(frame)
+      const store = new DocumentStore(document, coreCommandRegistry())
+      store.dispatch(commandForScene(scene, { command: 'node.move', params: { graphId: 'root',
+        positions: { [inner.id]: { x: inner.x + dx, y: inner.y + dy } } } }, document))
+      const released = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+        tokens: defaultTokens, measure, widgetMeasure }).nodes.find((node) => node.id === frame.id)!
+      expect(held.layout.pins).toEqual(released.layout.pins)
+      expect(held.layout.rows).toEqual(released.layout.rows)
+      expect({ x: held.x, y: held.y, width: held.layout.width, height: held.layout.height }).toEqual({
+        x: released.x, y: released.y, width: released.layout.width, height: released.layout.height,
+      })
       for (const link of scene.links.filter((link) => link.boundary)) {
         const entering = link.from.kind === 'port' && link.from.node === frame.id
-        const ringX = held.x + (entering ? 0 : held.layout.width)
-        const ringY = entering ? link.y1 : link.y2
-        const nodeX = (entering ? link.x2 : link.x1) + dx
-        const nodeY = (entering ? link.y2 : link.y1) + dy
+        const edge = entering ? link.from : link.to
+        const pin = released.layout.pins.find((pin) => pin.direction === (entering ? 'in' : 'out') &&
+          edge.kind === 'port' && pin.portId === edge.port)!
+        const ringX = released.x + (pin.innerX ?? pin.x ?? (entering ? 0 : released.layout.width))
+        const ringY = released.y + pin.y
+        const endpoint = entering ? link.to : link.from
+        const moving = endpoint.kind === 'port' && endpoint.node === inner.id
+        const nodeX = (entering ? link.x2 : link.x1) + (moving ? dx : 0)
+        const nodeY = (entering ? link.y2 : link.y1) + (moving ? dy : 0)
         const curves = calls.flatMap((call, index) => call.method === 'bezierCurveTo' ? [{ start: calls[index - 1], end: call }] : [])
         expect(curves.some(({ start, end }) => start?.method === 'moveTo' &&
           start.args[0] === (entering ? ringX : nodeX) && start.args[1] === (entering ? ringY : nodeY) &&
@@ -1937,6 +1982,32 @@ const nodeBorder = (calls: PaintCall[], node: SceneNode): PaintCall | undefined 
 const ERR = defaultTokens.colors.error
 
 describe('diagnostic paint on the live renderer', () => {
+  it.each([
+    ['error', ERR],
+    ['warning', PROBLEM_WARNING_BADGE.color],
+  ] as const)('a frame pin with a %s changes its name, not its dot or outline', (kind, color) => {
+    const base = nodeOf(fixtureScene('clean'), 'c1')
+    const frame: SceneNode = { ...base, frame: { graphId: 'body', instancePath: ['c1'], depth: 0,
+      offsetX: 0, offsetY: 0, stripHeight: 0, headerExtra: 0 }, layout: { ...base.layout, rows: [],
+      pins: [
+        { portId: 'value', address: { port: 'value' }, direction: 'in', type: typed('FLOAT'), label: 'Entering', y: 60 },
+        { portId: 'value', address: { port: 'value' }, direction: 'out', type: typed('FLOAT'), label: 'Leaving', y: 90 },
+      ] } }
+    const scene = emptyScene({ nodes: [frame] })
+    const ordinary = paint(scene)
+    const marked = paintWith(scene, (renderer) => renderer.setRowMarks({ c1: { [outputRowKey('value')]: kind } }))
+    expect(marked.find((call) => call.method === 'fillText' && call.args[0] === 'Leaving')?.fillStyle).toBe(color)
+    expect(marked.find((call) => call.method === 'fillText' && call.args[0] === 'Entering')?.fillStyle).toBe(defaultTokens.colors.label)
+    expect(marked.filter((call) => call.method === 'arc' || call.method === 'roundRect')).toEqual(
+      ordinary.filter((call) => call.method === 'arc' || call.method === 'roundRect'))
+    const cleared = paintWith(scene, (renderer) => {
+      renderer.setRowMarks({ c1: { [outputRowKey('value')]: kind } })
+      renderer.setRowMarks({})
+      renderer.setBadges({ c1: [PROBLEM_ERROR_BADGE] })
+    })
+    expect(cleared.find((call) => call.method === 'fillText' && call.args[0] === 'Leaving')?.fillStyle).toBe(defaultTokens.colors.label)
+  })
+
   it.each([false, true])('dims a disabled field once with its problem outline at full strength (read-only %s)', (readOnly) => {
     const base = nodeOf(fixtureScene('clean'), 'c1')
     const node: SceneNode = { ...base, node: { ...base.node, values: { radius: 12 } }, layout: {
@@ -2012,6 +2083,20 @@ describe('diagnostic paint on the live renderer', () => {
       call.method === 'roundRect' && call.args[0] === chrome.x && call.args[1] === chrome.y && call.args[2] === chrome.width)
     expect(outline).toBeGreaterThanOrEqual(0)
     expect(paintedAfter(calls, outline, 'stroke')?.strokeStyle).toBe(PROBLEM_WARNING_BADGE.color)
+    for (const side of ['inputs', 'outputs'] as const) {
+      const layout = layoutBoundaryNode(side, [{ id: 'value', label: 'Value', type: typed('FLOAT') }], defaultTokens, measure)
+      const boundary = { side, x: 200, y: 100, layout }
+      const rowKey = side === 'inputs' ? 'value' : outputRowKey('value')
+      const marked = paintWith(emptyScene({ boundaryNodes: [boundary] }), (renderer) => {
+        renderer.setRowMarks({ [`@boundary:${side}`]: { [rowKey]: 'error' } })
+      })
+      const chrome = widgetChromeRect(boundary.x + defaultTokens.padX, boundary.y + layout.rows[0]!.y,
+        layout.width - defaultTokens.padX * 2, layout.rows[0]!.height, defaultTokens.rowGeometry.fieldInsetY)
+      const outline = marked.findIndex((call) => call.method === 'roundRect' && call.args[0] === chrome.x &&
+        call.args[1] === chrome.y && call.args[2] === chrome.width && call.args[3] === chrome.height)
+      expect(outline).toBeGreaterThanOrEqual(0)
+      expect(paintedAfter(marked, outline, 'stroke')?.strokeStyle).toBe(ERR)
+    }
   })
 
   it.each([66, 300, 1200])('bounds panned drawing work for %i nodes without rebuilding link lookups', (count) => {
@@ -2596,6 +2681,32 @@ describe('node chrome paint on the live renderer', () => {
     expect(folded.layout.preview).toMatchObject({ compact: true, folded: true, height: defaultTokens.previewCaptionHeight })
     expect(folded.layout.height).toBe(before.layout.height)
     expect(folded.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
+  })
+
+  it('widens a node showing several pictures to fit their caption controls, and leaves wide nodes alone', () => {
+    const scene = fixtureScene('withMismatch')
+    const image = {} as CanvasImageSource
+    const layoutOf = (width: number, preview: NodePreview) => {
+      const { ctx } = recordingCtx()
+      const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+      const node = nodeOf(scene, 'img')
+      renderer.setScene({ ...scene, nodes: scene.nodes.map((candidate) => candidate.id === node.id
+        ? { ...node, layout: { ...node.layout, width, minWidth: Math.min(width, node.layout.minWidth) } }
+        : candidate) })
+      renderer.setNodePreviews({ [node.id]: preview })
+      const layout = nodeOf(renderer.getScene(), node.id).layout
+      renderer.dispose()
+      return layout
+    }
+    const picture = { image, width: 480, height: 240, captionControls: true as const, download: { src: 'blob:x', name: 'x.png' } }
+    const single = layoutOf(100, { ...picture, count: 1, index: 0 })
+    const several = layoutOf(100, { ...picture, count: 12, index: 0 })
+    expect(several.minWidth).toBeGreaterThan(single.minWidth)
+    expect(several.width).toBe(several.minWidth)
+    expect(several.preview!.width).toBeGreaterThan(single.preview!.width)
+    expect(layoutOf(600, { ...picture, count: 12, index: 0 }).width).toBe(600)
+    // Without host controls a counted picture keeps today's smallest width.
+    expect(layoutOf(100, { image, width: 480, height: 240, count: 12, index: 0 }).minWidth).toBe(single.minWidth)
   })
 
   it('suppresses the text region when an image preview is active', () => {

@@ -27,7 +27,7 @@ test('asset folder paths omit whole folders at desktop and phone widths', async 
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 })
     for (const [index, pattern] of [
-      /^\/mnt(?:\/renders)?(?:\/campaigns)?\/\.\.\.(?:\/evening-portraits-from-the-mountain-cabin)?\/portrait\.png$/,
+      /^\/mnt(?:\/renders(?:\/campaigns)?\/\.\.\.|\/\.\.\.(?:\/campaigns)?)(?:\/evening-portraits-from-the-mountain-cabin)?\/portrait\.png$/,
       /^C:\\renders(?:\\campaigns)?\\\.\.\.(?:\\evening-portraits-from-the-mountain-cabin)?\\portrait\.png$/,
     ].entries()) {
       const code = codes.nth(index)

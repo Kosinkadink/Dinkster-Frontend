@@ -287,7 +287,11 @@
   color: var(--dinkster-text-secondary);
   font-size: var(--dinkster-type-metadata-size);
 }
-.app-preview-count { color: var(--dinkster-text-secondary); }
+.app-preview-count { color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); font-variant-numeric: tabular-nums; }
+.app-preview-actions > .app-preview-count { padding-inline: var(--dinkster-space-4); }
+/* A picture's stepping, download and open actions, at the right of the card's heading row. */
+.app-preview-actions { display: flex; flex: none; align-items: center; gap: var(--dinkster-space-4); margin-left: auto; }
+.app-preview-actions > .app-preview-action:is(.product-button, .dinkster-button) { width: var(--dinkster-control-compact-height); min-width: 0; padding: 0; }
 .app-preview-download {
   align-self: center;
   margin: 8px;

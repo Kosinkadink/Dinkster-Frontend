@@ -146,7 +146,11 @@ export function resolveDynamicAddress(
 
 /** Occurrence-local repetition contract for a subgraph instance. */
 export interface RegionContract {
-  readonly kind: 'map' | 'fold' | 'while'
+  readonly kind: 'map' | 'fold' | 'while' | 'repeat'
+  /** Occurrence-owned whole-number input used instead of element lists. */
+  readonly countPort?: string
+  /** Boundary output checked after the round; true stops repetition. */
+  readonly untilOutput?: string
   /** Boundary input ids receiving one list element per iteration. */
   readonly elementPorts?: readonly string[]
   /** Boundary input ids carrying loop state. */
@@ -181,12 +185,17 @@ export function regionContractShapeProblems(value: unknown): readonly RegionShap
   }
   const region = value as Record<string, unknown>
   const problems: RegionShapeProblem[] = []
-  const known = new Set(['kind', 'elementPorts', 'statePorts', 'outputRoles', 'continueOutput', 'binding', 'maxIterations', 'cachePolicy'])
+  const known = new Set(['kind', 'countPort', 'untilOutput', 'elementPorts', 'statePorts', 'outputRoles', 'continueOutput', 'binding', 'maxIterations', 'cachePolicy'])
   for (const key of Object.keys(region)) {
     if (!known.has(key)) problems.push({ field: `.${key}`, message: 'unknown region property' })
   }
-  if (region.kind !== 'map' && region.kind !== 'fold' && region.kind !== 'while') {
-    problems.push({ field: '.kind', message: "expected one of 'map'|'fold'|'while'" })
+  if (region.kind !== 'map' && region.kind !== 'fold' && region.kind !== 'while' && region.kind !== 'repeat') {
+    problems.push({ field: '.kind', message: "expected one of 'map'|'fold'|'while'|'repeat'" })
+  }
+  for (const field of ['countPort', 'untilOutput'] as const) {
+    if (region[field] !== undefined && (typeof region[field] !== 'string' || region[field].length === 0)) {
+      problems.push({ field: `.${field}`, message: 'expected a non-empty string' })
+    }
   }
   for (const field of ['elementPorts', 'statePorts'] as const) {
     const ports = region[field]

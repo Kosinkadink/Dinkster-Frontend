@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   asNodeId, asPortId, compile, coreCommandRegistry, deriveBoundarySchema, documentResolver, DocumentStore, loadDocument, occurrenceDynamicView,
-  parseDinksterSchema, type DinksterWireSchema,
-  type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument,
+  parseDinksterSchema, planOccurrenceLinkCommand, type DinksterWireSchema,
+  type CommandInvocation, type Json, type NodeSchema, type TypeExpr, type WorkflowDocument,
   boundaryOf,
   boundaryItems,
 } from '@dinkster/core'
@@ -660,6 +660,53 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(Object.keys(store.doc.graphs.root!.nodes)).toEqual(['first', 'second'])
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
+})
+
+it('keeps a Repeat body stationary when its count strip frame grows or is resized', () => {
+  const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-growth', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+      frame: { id: 'frame', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 2, nets: {}, reroutes: {}, links: {}, nodes: {
+      moving: { id: 'moving', type: 'Amount', values: {} }, still: { id: 'still', type: 'Amount', values: {} },
+    }, boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'moving', port: 'out' } }] } },
+  }, view: { graphs: {
+    root: { nodes: { frame: { position: { x: 300, y: 180 }, frame: { open: true } } } },
+    body: { nodes: { moving: { position: { x: 40, y: 30 } }, still: { position: { x: 360, y: 120 } } } },
+  } } })
+  const document = loaded.document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, (type) => type === 'Amount' ? schema : undefined),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const before = scene()
+  const frame = before.nodes.find((node) => node.id === 'frame')!
+  const moving = before.nodes.find((node) => node.source?.nodeId === 'moving')!
+  const still = before.nodes.find((node) => node.source?.nodeId === 'still')!
+  expect(frame.frame!.stripHeight).toBeGreaterThan(0)
+  expect(store.dispatch(commandForScene(before, commandForScene(before, { command: 'node.move', params: {
+    graphId: 'root', positions: { [moving.id]: { x: moving.x - 210, y: moving.y - 150 } },
+  } }))).ok).toBe(true)
+  const grown = scene()
+  const grownFrame = grown.nodes.find((node) => node.id === frame.id)!
+  expect(grown.nodes.find((node) => node.id === moving.id)).toMatchObject({ x: moving.x - 210, y: moving.y - 150 })
+  expect(grown.nodes.find((node) => node.id === still.id)).toMatchObject({ x: still.x, y: still.y })
+  expect(grownFrame.y).toBe(moving.y - 150 - frame.layout.headerHeight - frame.frame!.padding!.y - frame.frame!.stripHeight)
+  expect(grownFrame.y + grownFrame.layout.height).toBe(frame.y + frame.layout.height)
+  expect(store.undo()).toBe(true)
+  expect(scene()).toEqual(before)
+  expect(store.dispatch(commandForScene(before, commandForScene(before, { command: 'view.setNodeSize', params: {
+    graphId: 'root', nodeId: frame.id, position: { x: frame.x - 90, y: frame.y - 70 },
+    size: { width: frame.layout.width + 90, height: frame.layout.height + 70 },
+  } }))).ok).toBe(true)
+  const resized = scene()
+  expect(resized.nodes.find((node) => node.id === frame.id)).toMatchObject({ x: frame.x - 90, y: frame.y - 70,
+    layout: { width: frame.layout.width + 90, height: frame.layout.height + 70 } })
+  expect(resized.nodes.find((node) => node.id === moving.id)).toMatchObject({ x: moving.x, y: moving.y })
+  expect(resized.nodes.find((node) => node.id === still.id)).toMatchObject({ x: still.x, y: still.y })
+  expect(store.undo()).toBe(true)
+  expect(scene()).toEqual(before)
 })
 
 it('moves and resizes persisted groups inside nested frames without adopting covered nodes', () => {
@@ -2056,6 +2103,385 @@ describe('context menus', () => {
 })
 
 describe('occurrence region index pins', () => {
+  it('connects lists through Repeat edges without implicitly repeating ordinary nodes', () => {
+    const int: TypeExpr = { kind: 'concrete', name: 'INT' }
+    const list: TypeExpr = { kind: 'list', element: int }
+    const resolve = (type: string): NodeSchema | undefined => type.startsWith('#') ? undefined : {
+      type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
+      body: type === 'ClosedList' ? [{ kind: 'section', id: 'box', collapsedByDefault: true,
+        rows: [{ kind: 'output', id: 'result', type: list }] }] : [
+        { kind: 'input', id: 'value', type: type === 'List' ? list : int, optional: false },
+        { kind: 'output', id: 'result', type: type === 'List' ? list : int },
+        ...(type === 'Tap' ? [{ kind: 'input' as const, id: 'number', type: int, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } }] : []),
+      ],
+    }
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-list-crossing', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+        loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        source: { id: 'source', type: 'List', values: {} }, sink: { id: 'sink', type: 'List', values: {} },
+        plain: { id: 'plain', type: 'Scalar', values: {} },
+        closed: { id: 'closed', type: 'ClosedList', values: {} },
+      }, links: {}, nets: {}, reroutes: {} },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Tap', values: { number: 3 } } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+    }, view: { graphs: {
+      root: { nodes: { source: { position: { x: -400, y: 100 } }, loop: { position: { x: 0, y: 0 }, frame: { open: true } },
+        sink: { position: { x: 1000, y: 100 } }, plain: { position: { x: -400, y: 500 } },
+        closed: { position: { x: -400, y: 800 } } } },
+      body: { nodes: { work: { position: { x: 100, y: 150 } } } },
+    } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
+      const result = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      return result
+    } })
+    const drag = (fromId: string, toId: string, reverse = false, mode: 'pin' | 'tap' | 'rewire' | 'fanout' = 'pin') => {
+      const scene = sceneOf()
+      harness.replaceScene(scene)
+      const point = (id: string, direction: 'in' | 'out') => {
+        const node = scene.nodes.find((n) => n.id === id || n.source?.nodeId === id)!
+        const pin = node.layout.pins.find((p) => p.direction === direction &&
+          (p.widgetTap === true) === (direction === 'out' && mode === 'tap'))
+        if (pin === undefined) {
+          const row = node.layout.rows.find((row) => row.kind === 'section' && row.collapsed)!
+          return { x: node.x + node.layout.width / 2, y: node.y + row.y + row.height / 2 }
+        }
+        return { x: node.x + (pin.x ?? (direction === 'out' ? node.layout.width : 0)), y: node.y + pin.y }
+      }
+      const a = point(fromId, 'out'), b = point(toId, 'in')
+      const [start, end] = mode === 'rewire' || mode === 'fanout' ? [point('sink', 'in'), b] : reverse ? [b, a] : [a, b]
+      const extra = { altKey: mode === 'fanout' }
+      harness.fire('pointermove', start.x, start.y)
+      harness.fire('pointermove', start.x, start.y)
+      harness.fire('pointerdown', start.x, start.y, extra)
+      harness.fire('pointermove', end.x, end.y, extra)
+      harness.fire('pointerup', end.x, end.y, extra)
+    }
+    drag('source', 'plain')
+    expect(store.doc).toEqual(document)
+    const expectUndone = () => {
+      expect(store.doc.graphs.root!.nodes).toEqual(document.graphs.root!.nodes)
+      expect(store.doc.graphs.root!.links).toEqual({})
+      expect(store.doc.graphs.body).toEqual(document.graphs.body)
+      expect(store.doc.view).toEqual(document.view)
+    }
+    for (const reverse of [false, true]) {
+      drag('source', 'work', reverse)
+      expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', elementPorts: ['value'] })
+      expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+        { from: { node: 'source', port: 'result' }, to: { node: 'loop', port: 'value' } },
+      ])
+      expect(store.undo()).toBe(true)
+      expectUndone()
+      drag('work', 'sink', reverse)
+      expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'result' } },
+      ])
+      expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+        { from: { node: 'loop', port: 'result' }, to: { node: 'sink', port: 'value' } },
+      ])
+      expect(store.undo()).toBe(true)
+      expectUndone()
+    }
+    for (const mode of ['rewire', 'fanout'] as const) {
+      drag('source', 'sink')
+      const connected = store.doc
+      drag('source', 'work', false, mode)
+      expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', elementPorts: ['value'] })
+      expect(Object.values(store.doc.graphs.root!.links).some((link) => 'node' in link.to && link.to.node === 'sink')).toBe(mode === 'fanout')
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.root!.links).toEqual(connected.graphs.root!.links)
+      expect(store.doc.graphs.body).toEqual(connected.graphs.body)
+      expect(store.undo()).toBe(true)
+      expectUndone()
+    }
+    drag('closed', 'work', true)
+    expect(store.doc.graphs.root!.nodes.loop!.region).toEqual({ kind: 'repeat', elementPorts: ['value'] })
+    expect(store.undo()).toBe(true)
+    expectUndone()
+    for (const role of ['gather', 'last'] as const) {
+      expect(store.dispatch({ command: 'boundary.addItem', params: {
+        graphId: 'body', side: 'outputs', node: 'work', tap: 'number', itemId: 'tapped',
+      } }).ok).toBe(true)
+      expect(store.dispatch({ command: 'region.setOutputRole', params: {
+        graphId: 'root', nodeId: 'loop', outputId: 'tapped', role,
+      } }).ok).toBe(true)
+      for (const reverse of [false, true]) {
+        drag('work', role === 'last' ? 'plain' : 'sink', reverse, 'tap')
+        expect(Object.values(store.doc.graphs.root!.links).map(({ from }) => from)).toEqual([{ node: 'loop', port: 'tapped' }])
+        expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toHaveLength(1)
+        expect(store.undo()).toBe(true)
+      }
+      expect(store.undo()).toBe(true)
+      expect(store.undo()).toBe(true)
+      expectUndone()
+    }
+    drag('source', 'work')
+    expect(store.dispatch({ command: 'region.setPortRole', params: {
+      graphId: 'root', nodeId: 'loop', side: 'input', portId: 'value', role: 'broadcast',
+    } }).ok).toBe(true)
+    const broadcast = store.doc
+    drag('source', 'work')
+    expect(store.doc).toEqual(broadcast)
+    drag('work', 'sink')
+    expect(store.dispatch({ command: 'region.setOutputRole', params: {
+      graphId: 'root', nodeId: 'loop', outputId: 'result', role: 'last',
+    } }).ok).toBe(true)
+    const last = store.doc
+    drag('work', 'sink')
+    expect(store.doc).toEqual(last)
+    drag('work', 'plain', true)
+    expect(store.doc.graphs.root!.nodes.loop!.region?.outputRoles).toEqual({ result: { kind: 'last' } })
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toHaveLength(1)
+    expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toContainEqual({
+      from: { node: 'loop', port: 'result' }, to: { node: 'plain', port: 'value' },
+    })
+    harness.controller.dispose()
+  })
+
+  it('edits a Repeat crossing from either inner socket with the boundary commands and one-step undo', () => {
+    const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', source: 'v3', category: 'test', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', optional: false, type: { kind: 'concrete', name: 'FLOAT' } },
+        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'FLOAT' } },
+      ] }
+    const resolve = (type: string) => type === 'Pass' ? schema : undefined
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'inner-sockets', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+        loop: { id: 'loop', type: '#body', values: { feed: [2, 7] }, region: { kind: 'repeat', elementPorts: ['feed'] } },
+      }, links: {}, nets: {}, reroutes: {} },
+      body: { id: 'body', name: 'Body', nextOrdinal: 2, nodes: {
+        first: { id: 'first', type: 'Pass', values: {} }, second: { id: 'second', type: 'Pass', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, boundary: { body: [
+        { kind: 'input', id: 'feed', binds: { kind: 'port', node: 'first', port: 'value' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'first', port: 'result' } },
+      ] } },
+    }, view: { graphs: {
+      root: { nodes: { loop: { position: { x: 20, y: 30 }, frame: { open: true } } } },
+      body: { nodes: { first: { position: { x: 0, y: 50 } }, second: { position: { x: 400, y: 200 } } } },
+    } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+    })
+    const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
+      const result = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      return result
+    } })
+    for (const side of ['inputs', 'outputs'] as const) for (const reverse of [false, true]) {
+      harness.replaceScene(sceneOf())
+      const scene = sceneOf()
+      const frame = scene.nodes.find((node) => node.id === 'loop')!
+      const inner = frame.layout.pins.find((pin) => pin.portId === (side === 'inputs' ? 'feed' : 'result'))!
+      const body = scene.nodes.find((node) => node.source?.nodeId === 'second')!
+      const pin = body.layout.pins.find((pin) => pin.direction === (side === 'inputs' ? 'in' : 'out'))!
+      const a = { x: frame.x + inner.innerX!, y: frame.y + inner.y }
+      const b = { x: body.x + (pin.x ?? (pin.direction === 'in' ? 0 : body.layout.width)), y: body.y + pin.y }
+      const [from, to] = reverse ? [b, a] : [a, b]
+      harness.fire('pointerdown', from.x, from.y)
+      harness.fire('pointermove', to.x, to.y)
+      harness.fire('pointerup', to.x, to.y)
+      const item = boundaryItems(store.doc.graphs.body!.boundary, side)[0]!
+      if (side === 'inputs') expect(item.alsoBinds).toEqual([{ kind: 'port', node: 'second', port: 'value' }])
+      else expect(item.binds).toEqual({ kind: 'port', node: 'second', port: 'result' })
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.body).toEqual(document.graphs.body)
+    }
+    harness.replaceScene(sceneOf())
+    const inputPoint = (id: string) => {
+      const node = sceneOf().nodes.find((node) => node.source?.nodeId === id)!
+      return { x: node.x, y: node.y + node.layout.pins.find((pin) => pin.direction === 'in')!.y }
+    }
+    const first = inputPoint('first')
+    const second = inputPoint('second')
+    harness.fire('pointerdown', first.x, first.y)
+    harness.fire('pointermove', second.x, second.y)
+    harness.fire('pointerup', second.x, second.y)
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'second', port: 'value' })
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.body).toEqual(document.graphs.body)
+    harness.replaceScene(sceneOf())
+    const frame = sceneOf().nodes.find((node) => node.id === 'loop')!
+    const output = frame.layout.pins.find((pin) => pin.portId === 'result')!
+    harness.fire('pointerdown', frame.x + output.innerX!, frame.y + output.y)
+    harness.fire('pointermove', 1400, 1000)
+    harness.fire('pointerup', 1400, 1000)
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.body).toEqual(document.graphs.body)
+    harness.controller.dispose()
+  })
+
+  it.each(['outer', 'inner', 'entered', 'nested-entered'])('carries and unplugs a body output without removing its Repeat pair (%s)', (mode) => {
+    const entered = mode.endsWith('entered')
+    const parentGraph = mode === 'nested-entered' ? 'container' : 'root'
+    const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', source: 'v3', category: 'test', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', optional: false, type: { kind: 'concrete', name: 'FLOAT' } },
+        { kind: 'output', id: 'result', displayName: 'Updated value', type: { kind: 'concrete', name: 'FLOAT' } },
+      ] }
+    const resolve = (type: string) => type === 'Pass' ? schema : undefined
+    const base = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'carry-drag', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+        loop: { id: 'loop', type: '#body', values: { feed: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        sibling: { id: 'sibling', type: '#body', values: { feed: 7 }, region: { kind: 'repeat', countPort: '$times' } },
+      }, links: {}, nets: {}, reroutes: {} },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { work: { id: 'work', type: 'Pass', values: {} } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [
+          { kind: 'input', id: 'feed', displayName: 'Starting value', binds: { kind: 'port', node: 'work', port: 'value' } },
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'result' } },
+        ] } },
+    }, view: { graphs: { root: { nodes: { loop: { position: { x: 20, y: 30 }, frame: { open: true } },
+      sibling: { position: { x: 900, y: 30 } } } }, body: { nodes: { work: { position: { x: 0, y: 50 } } } } } } }).document!
+    const document = mode !== 'nested-entered' ? base : loadDocument({ ...base, graphs: {
+      ...base.graphs, container: { ...base.graphs.root!, id: 'container', boundary: { body: [] } },
+      root: { ...base.graphs.root!, nodes: { outer: { id: 'outer', type: '#container', values: {} } } },
+    } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root', resolve: documentResolver(store.doc, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      ...(entered ? { occurrence: { owner: { instancePath: parentGraph === 'root' ? [] : [asNodeId('outer')],
+        node: asNodeId('loop') }, plannerAvailable: true } } : {}),
+    })
+    const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
+      const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      return outcome
+    } })
+    const scene = sceneOf()
+    const frame = entered ? scene.boundaryNodes.find((node) => node.side === 'inputs')!
+      : scene.nodes.find((node) => node.id === 'loop')!
+    const entry = frame.layout.pins.find((pin) => pin.portId === 'feed')!
+    const work = scene.nodes.find((node) => entered ? node.id === 'work' : node.source?.nodeId === 'work')!
+    const result = work.layout.pins.find((pin) => pin.direction === 'out')!
+    const from = { x: work.x + (result.x ?? work.layout.width), y: work.y + result.y }
+    const to = { x: frame.x + (entered ? frame.layout.width : mode === 'inner' ? entry.innerX! : entry.x ?? 0), y: frame.y + entry.y }
+    harness.fire('pointerdown', from.x, from.y)
+    harness.fire('pointermove', to.x, to.y)
+    harness.fire('pointerup', to.x, to.y)
+    expect(store.doc.graphs[parentGraph]!.nodes.loop!.region).toEqual({ kind: 'repeat', countPort: '$times',
+      statePorts: ['feed'], outputRoles: { result: { kind: 'state', statePort: 'feed' } } })
+    expect(store.doc.graphs[parentGraph]!.nodes.sibling).toEqual(document.graphs[parentGraph]!.nodes.sibling)
+    expect(store.doc.graphs.body).toEqual(document.graphs.body)
+    const paired = store.doc
+    const pairedScene = sceneOf()
+    const outputs = entered ? pairedScene.boundaryNodes.find((node) => node.side === 'outputs')!
+      : pairedScene.nodes.find((node) => node.id === 'loop')!
+    const output = outputs.layout.pins.find((pin) => pin.portId === 'result')!
+    harness.replaceScene(pairedScene)
+    const x = outputs.x + (entered ? 0 : output.innerX!)
+    const y = outputs.y + output.y
+    harness.fire('pointerdown', x, y)
+    harness.fire('pointermove', -500, 800)
+    harness.fire('pointerup', -500, 800)
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
+      { kind: 'output', id: 'result', displayName: 'Updated value', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
+    ])
+    expect(store.doc.graphs[parentGraph]).toEqual(paired.graphs[parentGraph])
+    expect(sceneOf().links.some((link) => link.boundary && link.to.kind === 'boundary' && link.to.item === 'result')).toBe(false)
+    const run = compile({ document: store.doc, revision: store.revision, resolve, scope: { kind: 'full' },
+      connection: 'test' as never, schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(run.ok).toBe(false)
+    expect(!run.ok && run.diagnostics).toContainEqual(expect.objectContaining({ code: 'compile.input.missing', blocksExecution: true,
+      anchor: expect.objectContaining({ port: { node: 'loop', port: 'result' } }) }))
+    expect(!run.ok && run.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['compile.input.missing'])
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(paired)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(document)
+    harness.controller.dispose()
+  })
+
+  it.each([false, true])('authors and disconnects occurrence-local Until with real commands (entered=%s)', (entered) => {
+    const schema: NodeSchema = { type: 'Check', displayName: 'Check size', source: 'v3', category: 'test', isOutputNode: false,
+      body: [{ kind: 'output', id: 'done', type: { kind: 'concrete', name: 'BOOLEAN' } }] }
+    const resolve = (type: string) => type === 'Check' ? schema : undefined
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'until', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 2, nodes: {
+        loop: { id: 'loop', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+        other: { id: 'other', type: '#body', values: {} },
+      }, links: {}, nets: {}, reroutes: {} },
+      body: { id: 'body', name: 'Body', nextOrdinal: 2, nodes: { check: { id: 'check', type: 'Check', values: {} } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'check', port: 'done' } },
+        ] } },
+    }, view: { graphs: {
+      root: { nodes: { loop: { position: { x: 20, y: 30 }, frame: { open: true } } } },
+      body: { nodes: { check: { position: { x: 0, y: 50 } } } },
+    } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root',
+      resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('loop') }, plannerAvailable: true } } : {}),
+    })
+    const harness = interactionHarness(sceneOf(), { dispatchOccurrenceMutation: (intention) => {
+      const plan = planOccurrenceLinkCommand(store.doc, resolve, { ...intention, command: `occurrence.link.${intention.kind}` })
+      expect(plan).toBeDefined()
+      const outcome = store.dispatch(plan!.invocation)
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      return outcome
+    } })
+    const source = sceneOf().nodes.find((node) => entered ? node.id === 'check' : node.source?.nodeId === 'check')!
+    const geometry = () => sceneOf().nodes.map((node) => ({
+      id: node.id, x: node.x, y: node.y, width: node.layout.width, height: node.layout.height,
+      controls: node.layout.pins.filter((pin) => pin.repeatControl !== undefined).map((pin) => ({
+        id: pin.portId, x: pin.x, y: pin.y,
+      })),
+    }))
+    const originalGeometry = geometry()
+    const untilPoint = () => {
+      const scene = sceneOf()
+      const node = entered ? scene.boundaryNodes.find((node) => node.side === 'outputs')! : scene.nodes.find((node) => node.id === 'loop')!
+      const pin = node.layout.pins.find((pin) => entered ? pin.regionUntil : pin.repeatControl === 'until')!
+      return { x: node.x + (entered ? 0 : pin.x!), y: node.y + pin.y }
+    }
+    for (const reverse of [false, true]) {
+      const a = { x: source.x + source.layout.width, y: source.y + source.layout.pins[0]!.y }
+      const b = untilPoint()
+      const [from, to] = reverse ? [b, a] : [a, b]
+      harness.replaceScene(sceneOf())
+      harness.fire('pointerdown', from.x, from.y)
+      harness.fire('pointermove', to.x, to.y)
+      harness.fire('pointerup', to.x, to.y)
+      expect(Object.values(store.doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))).toMatchObject([
+        { from: { kind: 'body', endpoint: { node: 'check', port: 'done' } }, to: { kind: 'body', endpoint: { node: '$region', port: 'until' } } },
+      ])
+      expect(store.doc.graphs.body).toEqual(document.graphs.body)
+      expect(store.doc.graphs.root!.nodes.other).toEqual(document.graphs.root!.nodes.other)
+      expect(geometry()).toEqual(originalGeometry)
+      harness.replaceScene(sceneOf())
+      const end = untilPoint()
+      harness.fire('pointerdown', end.x, end.y)
+      harness.fire('pointermove', 1000, 1000)
+      harness.fire('pointermove', end.x, end.y)
+      harness.fire('pointerup', end.x, end.y)
+      expect(Object.values(store.doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))).toHaveLength(1)
+      harness.replaceScene(sceneOf())
+      harness.fire('pointerdown', end.x, end.y)
+      harness.fire('pointermove', 1000, 1000)
+      harness.fire('pointerup', 1000, 1000)
+      expect(Object.values(store.doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))).toEqual([])
+      expect(geometry()).toEqual(originalGeometry)
+      expect(store.undo()).toBe(true)
+      expect(Object.values(store.doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))).toHaveLength(1)
+      expect(geometry()).toEqual(originalGeometry)
+      expect(store.undo()).toBe(true)
+    }
+    harness.controller.dispose()
+  })
+
   it('connects the derived region index through the occurrence planner in either drag direction', () => {
     const regionScene = (): Scene => {
       const scene = interactionScene() as any

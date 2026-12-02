@@ -938,6 +938,7 @@ describe('recorded stream replay', () => {
       iteration: 1,
       state: 'running',
     })
+    expect(store.get(execution)!.roundFinishedAt).toEqual({ 'r[0]': 3 })
     store.apply({
       kind: 'regionFinished',
       execution,

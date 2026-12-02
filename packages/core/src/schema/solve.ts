@@ -338,6 +338,7 @@ export function solveGraphTypes(
   const wholeListInputs = new Map<NodeId, Set<string>>()
   const inputLabels = new Map<NodeId, Map<string, string>>()
   const outputLabels = new Map<NodeId, Map<string, string>>()
+  const dormantInputs = new Map<NodeId, (port: string) => boolean>()
   const schemas = new Map<NodeId, NodeSchema>()
   const nodeTitles = new Map<NodeId, string>()
   const knownOutputs = new Map<NodeId, Set<string>>()
@@ -351,6 +352,10 @@ export function solveGraphTypes(
     schemas.set(node.id, schema)
     nodeTitles.set(node.id, node.title ?? schema.displayName)
     const e = elaborateInterface(schema, node, connectivityOf(node.id), options)
+    dormantInputs.set(node.id, (port) => {
+      const census = elaborateInterface(schema, node, connectivityOf(node.id), { ...options, includeDormant: true, inputPort: port, inputContext: e })
+      return elabInputsOf(census).some((item) => item.address.port === port && item.inactiveOption === true)
+    })
     const inputs = new Map<string, TypeExpr>()
     const outputs = new Map<string, TypeExpr>()
     const slotBindings: {
@@ -565,7 +570,7 @@ export function solveGraphTypes(
         // The node elaborated but this port does not currently exist
         // (inactive branch, removed member, renamed schema port).
         diagnostics.push(
-          problem('info', 'solve.portMissing', missing, fromType === undefined ? fromSide : 'input', `${capitalized(rowLabel(missing, fromType === undefined ? fromSide : 'input'))} no longer exists on this node, but a wire is still connected to it.`, {
+          problem(fromType !== undefined && !dormantInputs.get(missing.node)?.(missing.port) ? 'error' : 'warning', 'solve.portMissing', missing, fromType === undefined ? fromSide : 'input', `This node no longer has the ${fromType === undefined ? fromSide : 'input'} "${missing.port}". A wire is still connected to it.`, {
             anchor: source.kind === 'link' ? { link: source.id, port: missing } : { port: missing },
           }),
         )
@@ -898,7 +903,7 @@ export function solveGraphTypes(
     if (toType === undefined) {
       if (portTypes.has(projected.to.node)) {
         diagnostics.push(
-          problem('info', 'solve.portMissing', projected.to, 'input', `${capitalized(rowLabel(projected.to, 'input'))} no longer exists on this node, but a wire is still connected to it.`, {
+          problem(dormantInputs.get(projected.to.node)?.(projected.to.port) ? 'warning' : 'error', 'solve.portMissing', projected.to, 'input', `This node no longer has the input "${projected.to.port}". A wire is still connected to it.`, {
             anchor: { port: projected.to },
           }),
         )

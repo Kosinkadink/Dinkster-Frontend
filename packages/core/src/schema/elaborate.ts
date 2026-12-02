@@ -203,6 +203,7 @@ export type ElaboratedOrigin =
       readonly variants?: readonly { readonly key: string; readonly type: TypeExpr }[]
       readonly selected?: string
       readonly typeTemplateId?: string
+      readonly defaulted?: true
     }
   /** A row a type choice reveals: its shared rows and the chosen variant's. */
   | { readonly kind: 'dependent'; readonly construct: string; readonly variant?: string }
@@ -898,6 +899,9 @@ function slotTypeOf(choice: TypeChoiceSpec): TypeExpr {
   if (choice.type !== undefined) return choice.type
   const variants = choice.variants ?? []
   if (variants.length === 1) return variants[0]!.type
+  const single = variants.find((variant) => variant.type.kind === 'concrete')?.type
+  if (variants.length === 2 && single !== undefined && variants.some((variant) =>
+    variant.type.kind === 'list' && canonicalTypeIdOf(variant.type.element) === canonicalTypeIdOf(single))) return single
   if (variants.length > 1 && variants.every((variant) => variant.type.kind === 'concrete')) {
     const names = [...new Set(variants.map((variant) => (variant.type as Extract<TypeExpr, { kind: 'concrete' }>).name))]
     return names.length === 1 ? { kind: 'concrete', name: names[0]! } : { kind: 'union', names }
@@ -2074,7 +2078,10 @@ function elaboratePass(
       const { code, message, inactive } = row.unavailable
       if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
       problems.add(path)
-      diagnostics.push(diag(inactive ? 'info' : 'warning', 'schema', code, message, { refs: [{ portId: path, direction: row.kind }] }))
+      diagnostics.push(diag(inactive ? 'info' : 'warning', 'schema', code, message, {
+        refs: [{ portId: path, direction: row.kind }],
+        ...(row.unavailable.source === undefined ? {} : { data: { boundarySource: row.unavailable.source } }),
+      }))
       if (row.kind === 'input') {
         // Inert rendering must not edit or evaluate the retained declaration.
         emitInput({ kind: 'input', id: row.id, type: row.type, optional: true, sent: false,
@@ -2725,8 +2732,10 @@ function elaboratePass(
       return
     }
     const variants = row.variants.map(({ key, type }) => ({ key, type }))
-    // On a subgraph node that shows the type choice whole, the default is the definition's pick.
-    const key = stateOf(path)?.selected ?? (shownWhole(scope) ? row.default : undefined)
+    const defaulted = row.default !== undefined && !stored(path) && !shownWhole(scope)
+    const key = defaulted
+      ? row.default
+      : stateOf(path)?.selected ?? row.default
     const variant = row.variants.find((item) => item.key === key)
     if (key !== undefined && variant === undefined) {
       // A stored variant the pack no longer has is no pick; opening clears it.
@@ -2742,7 +2751,9 @@ function elaboratePass(
     if (variant !== undefined && active && inRun) choices[path] = variant.key
     if ((variant !== undefined && active) || row.required || view || census || linked(path)) {
       emitInput(
-        { ...base, type: variant?.type ?? base.type, optional: variant === undefined || !active ? !row.required : false },
+        { ...base, type: defaulted ? base.type : variant?.type ?? base.type,
+          ...((defaulted || variant === undefined) && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
+          optional: variant === undefined || !active ? !row.required : false },
         path,
         (variant === undefined && !census && !linked(path)) || (!active && !row.required) ? { ...scope, dormant: true } : scope,
         undefined,
@@ -2753,6 +2764,7 @@ function elaboratePass(
             variants,
             ...(variant !== undefined ? { selected: variant.key } : {}),
             ...(row.typeVariable !== undefined ? { typeTemplateId: row.typeVariable } : {}),
+            ...(defaulted ? { defaulted: true } : {}),
           },
         },
       )

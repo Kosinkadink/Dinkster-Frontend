@@ -87,6 +87,8 @@ export interface NodePreview {
   readonly index?: number
   /** Space below the picture for the host's saved-file caption strip. */
   readonly savedCaptionHeight?: number
+  /** The host draws this picture's stepping, Download and Open in its caption row. */
+  readonly captionControls?: true
   /** Recipe-proven imagery retained from an older run, or a locally
    * computed mirror estimate standing in until real output arrives. */
   readonly state?: 'cached' | 'estimate'
@@ -203,5 +205,30 @@ export function searchNodePreviewViewport(node: { readonly width: number; readon
     x: (width - node.width * scale) / 2,
     y: inset,
     scale,
+  }
+}
+
+/**
+ * Geometry of a picture's caption row when the host draws its controls:
+ * where they may start (after the arrow and "Preview" label), and how wide
+ * the chevrons, count and icon buttons are together. Widths of text come
+ * from `labelWidth` and `countWidth`, measured in the caption's fonts.
+ */
+export function pictureCaptionControls(
+  captionHeight: number,
+  labelWidth: number,
+  parts: { readonly countWidth?: number | undefined; readonly download: boolean; readonly open: boolean },
+): { readonly start: number; readonly width: number } {
+  const caption = canvasPaintTokens.preview.caption
+  const controls = caption.controls
+  const button = captionHeight - controls.buttonInset * 2
+  const items = [
+    ...(parts.countWidth === undefined ? [] : [button, parts.countWidth + controls.countPadding * 2, button]),
+    ...(parts.download ? [button] : []),
+    ...(parts.open ? [button] : []),
+  ]
+  return {
+    start: caption.padLeft + canvasPaintTokens.node.section.arrowHalfWidth * 2 + caption.gap + labelWidth + caption.gap,
+    width: items.reduce((sum, item) => sum + item, 0) + Math.max(0, items.length - 1) * controls.gap + controls.buttonInset,
   }
 }

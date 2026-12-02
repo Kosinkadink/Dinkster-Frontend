@@ -3,12 +3,16 @@ import type { NodePreview } from '@dinkster/canvas'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { requestFetch, requestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
+import { ProductIcon } from '@dinkster/ui'
+import type { LucideIcon } from 'lucide-solid'
 
 export function PreviewDownload(props: {
   readonly download: NonNullable<NodePreview['download']>
   readonly class: string
   readonly label: string
   readonly testId?: string
+  /** Draws only this icon; the label becomes the name and tooltip. */
+  readonly icon?: LucideIcon
 }) {
   let request: AbortController | undefined
   let url: string | undefined
@@ -56,7 +60,13 @@ export function PreviewDownload(props: {
   }
   return <>
     <a class={`dinkster-button ${props.class}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
-      aria-disabled={busy()} onClick={(event) => void save(event)}>{busy() ? 'Downloading...' : props.label}</a>
+      data-icon-only={props.icon === undefined ? undefined : ''}
+      aria-label={props.icon === undefined ? undefined : busy() ? 'Downloading...' : props.label}
+      data-tooltip-label={props.icon === undefined ? undefined : props.label}
+      aria-busy={busy() ? 'true' : undefined}
+      aria-disabled={busy()} onClick={(event) => void save(event)}>
+      <Show when={props.icon} fallback={busy() ? 'Downloading...' : props.label}>{(icon) => <ProductIcon icon={icon()} />}</Show>
+    </a>
     <Show when={error()}><span role="alert">{error()}</span></Show>
   </>
 }

@@ -44,12 +44,14 @@ import {
   matchBypassInput,
   netSinkKey,
   netViewPositions,
+  normalizedComboOptions,
   occurrenceDynamicView,
   outerConstructAddress,
   portAddressKey,
   portRefKey,
   projectedParentTypes,
   regionBoundaryLabels,
+  repeatPinChoices,
   resolveBoundaryRoute,
   resolveWidgetRepresentation,
   outputsOf,
@@ -82,6 +84,7 @@ import {
   type OccurrenceLinkEndpoint,
   type OccurrenceRef,
   type PortRef,
+  type RegionContract,
   type RerouteTrace,
   type SchemaResolver,
   type TypeExpr,
@@ -94,6 +97,7 @@ import {
   insetRowStack,
   layoutBoundaryNode,
   REGION_INDEX_SLOT,
+  REGION_UNTIL_SLOT,
   TITLE_START,
   layoutNode,
   memberSpans,
@@ -302,7 +306,9 @@ export interface SceneNode {
     readonly depth: number
     readonly offsetX: number
     readonly offsetY: number
-    readonly padding?: { readonly x: number; readonly y: number }
+    readonly stripHeight: number
+    readonly headerExtra?: number
+    readonly padding?: { readonly x: number; readonly y: number; readonly bottom?: number }
   }
   readonly layout: NodeLayout
   readonly node: NodeData
@@ -334,7 +340,7 @@ export interface SceneNode {
   /** '#<defId>' instance nodes get the subgraph badge. */
   readonly isSubgraph: boolean
   /** Presentation-only projection of an occurrence-local repetition contract. */
-  readonly regionKind?: 'map' | 'fold' | 'while'
+  readonly regionKind?: 'map' | 'fold' | 'while' | 'repeat'
   /** Set when the document resolver has no schema for the node type. */
   readonly unrecognized?: true
   /** Set when the node's schema could not be resolved (rendered as an error shell). */
@@ -606,7 +612,12 @@ export interface Scene {
    * event log, or every rebuild would duplicate entries.
    */
   readonly diagnostics: readonly Diagnostic[]
-  readonly occurrence?: { readonly owner: OccurrenceRef; readonly bodyGraph: GraphDefId }
+  readonly occurrence?: {
+    readonly owner: OccurrenceRef
+    readonly bodyGraph: GraphDefId
+    readonly parentGraph?: GraphDefId
+    readonly region?: RegionContract
+  }
 }
 
 /** Full rendered bounds used when creating a group or explicitly dropping an item. */
@@ -2084,7 +2095,8 @@ export function buildScene(input: BuildSceneInput): Scene {
     const markLabels = new Map<string, string>()
     const slotsOf = (items: readonly BoundaryItem[], side: 'inputs' | 'outputs'): BoundarySlotInfo[] => {
       const defaults = defaultBoundaryLabels(items)
-      const roles = ownerNode?.region === undefined ? undefined : regionBoundaryLabels(items, ownerNode.region, side)
+      const roles = ownerNode?.region === undefined || ownerNode.region.kind === 'repeat'
+        ? undefined : regionBoundaryLabels(items, ownerNode.region, side)
       return items.map((item) => {
         const spec =
           side === 'inputs'
@@ -2119,12 +2131,15 @@ export function buildScene(input: BuildSceneInput): Scene {
 
     const regionIndexSlots: BoundarySlotInfo[] = ownerNode?.region === undefined ? [] : [{
       id: REGION_INDEX_SLOT,
-      label: 'Index',
+      label: ownerNode.region.kind === 'repeat' ? 'counter' : 'round',
       type: { kind: 'concrete', name: 'INT' },
       regionIndex: true,
     }]
     const inputsLayout = layoutBoundaryNode('inputs', [...slotsOf(boundaryItems(def.boundary, 'inputs'), 'inputs'), ...regionIndexSlots], input.tokens, measure, fieldsSubtitle)
-    const outputsLayout = layoutBoundaryNode('outputs', slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), input.tokens, measure)
+    const untilSlots: BoundarySlotInfo[] = ownerNode?.region?.kind !== 'repeat' ? [] : [{
+      id: REGION_UNTIL_SLOT, label: 'until', type: { kind: 'concrete', name: 'BOOLEAN' }, regionUntil: true,
+    }]
+    const outputsLayout = layoutBoundaryNode('outputs', [...slotsOf(boundaryItems(def.boundary, 'outputs'), 'outputs'), ...untilSlots], input.tokens, measure)
 
     // Default positions hug the content bounds; a persisted position wins.
     let minX = Infinity
@@ -2180,6 +2195,21 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(to.type !== undefined ? { toType: to.type } : {}),
           typeName: 'INT',
           ...(c.effectiveIdentity !== undefined ? { effectiveIdentity: c.effectiveIdentity } : {}),
+        })
+      }
+    }
+
+    const untilPin = outputsLayout.pins.find((pin) => pin.regionUntil === true)
+    if (untilPin !== undefined) {
+      for (const c of connections) {
+        if (!isPortEndpoint(c.to) || c.to.node !== DINKSTER_REGION_PSEUDO_NODE || c.to.port !== 'until') continue
+        const from = endPoint(c.from, 'out')
+        if (!from) continue
+        links.push({ id: c.id, from: from.end,
+          to: { kind: 'boundary', side: 'outputs', item: REGION_UNTIL_SLOT },
+          x1: from.x, y1: from.y, x2: outputsNode.x, y2: outputsNode.y + untilPin.y,
+          ...(from.type === undefined ? {} : { fromType: from.type }), toType: untilPin.type, typeName: 'BOOLEAN',
+          ...(c.effectiveIdentity === undefined ? {} : { effectiveIdentity: c.effectiveIdentity }),
         })
       }
     }
@@ -2391,7 +2421,10 @@ export function buildScene(input: BuildSceneInput): Scene {
     ...(typeAcceptance === undefined ? {} : { typeAcceptance }),
     ...(graphView?.groupMembership === undefined ? {} : { groupMembership: graphView.groupMembership }),
     diagnostics: [...solverDiagnostics, ...(effective?.diagnostics ?? []), ...fieldDiagnostics.values()],
-    ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id } } : {}),
+    ...(input.occurrence !== undefined ? { occurrence: { owner: input.occurrence.owner, bodyGraph: def.id,
+      ...(ownerGraph === undefined ? {} : { parentGraph: ownerGraph.id }),
+      ...(ownerNode?.region === undefined ? {} : { region: ownerNode.region }),
+    } } : {}),
   }
   if (input.layoutGeneration !== undefined && input.occurrence === undefined && input.occurrenceView === undefined && view !== undefined) {
     positionedSceneCache.set(def, {
@@ -2421,7 +2454,7 @@ export function buildScene(input: BuildSceneInput): Scene {
 export function frameBoundsForMoves(
   scene: Scene,
   moves: ReadonlyMap<string, { readonly dx: number; readonly dy: number }>,
-  paddings: ReadonlyMap<string, { readonly x: number; readonly y: number }> = new Map(),
+  paddings: ReadonlyMap<string, { readonly x: number; readonly y: number; readonly bottom?: number }> = new Map(),
 ): ReadonlyMap<string, { readonly x: number; readonly y: number; readonly width: number; readonly height: number }> {
   const bounds = new Map<string, { x: number; y: number; width: number; height: number }>()
   const items = [
@@ -2437,15 +2470,17 @@ export function frameBoundsForMoves(
     const padding = paddings.get(frame.id) ?? frame.frame!.padding!
     const dx = Math.max(0, padding.x - frame.frame!.padding!.x)
     const dy = Math.max(0, padding.y - frame.frame!.padding!.y)
+    const bottomPadding = padding.bottom ?? padding.y
+    const bottomGrowth = Math.max(0, bottomPadding - (frame.frame!.padding!.bottom ?? frame.frame!.padding!.y))
     const geometry = children.map((node) => {
       const grown = bounds.get(node.id)
       const move = moves.get(node.id)
       return grown ?? { x: node.x + (move?.dx ?? 0), y: node.y + (move?.dy ?? 0), width: node.width, height: node.height }
     })
     const x = Math.min(frame.x - dx, ...geometry.map((item) => item.x - padding.x))
-    const y = Math.min(frame.y - dy, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight))
+    const y = Math.min(frame.y - dy, ...geometry.map((item) => item.y - padding.y - frame.layout.headerHeight - frame.frame!.stripHeight))
     const right = Math.max(frame.x + frame.layout.width + dx, ...geometry.map((item) => item.x + item.width + padding.x))
-    const bottom = Math.max(frame.y + frame.layout.height + dy, ...geometry.map((item) => item.y + item.height + padding.y))
+    const bottom = Math.max(frame.y + frame.layout.height + bottomGrowth, ...geometry.map((item) => item.y + item.height + bottomPadding))
     bounds.set(frame.id, { x, y, width: right - x, height: bottom - y })
   }
   return bounds
@@ -2453,6 +2488,22 @@ export function frameBoundsForMoves(
 
 /** Project body geometry, never copy its nodes into the parent definition. */
 function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
+  scene = { ...scene, nodes: scene.nodes.map((node) => {
+    const region = node.node.region
+    if (region?.kind !== 'repeat') return node
+    return { ...node, layout: { ...node.layout,
+      rows: node.layout.rows.map((row) => row.kind === 'widget' && row.inputId === '$lists'
+        ? { ...row, repeatBinding: true as const, derivedValue: region.binding ?? 'zip' } : row),
+      pins: node.layout.pins.map((pin) => {
+      if (pin.widgetTap) return pin
+      const role = region.outputRoles?.[pin.portId]?.kind ?? 'gather'
+      const entering = scene.links.find((link) => link.drivesValue !== false && link.to.kind === 'port' &&
+        link.to.node === node.id && link.to.port === pin.portId)?.fromType
+      const type = pin.direction === 'in' ? entering ?? pin.type
+        : (role === 'gather' || role === 'compact') && pin.type.kind === 'list' ? pin.type.element : pin.type
+      return { ...pin, repeatChoice: repeatPinChoices(region, pin.direction, pin.portId, type) }
+    }) } }
+  }) }
   const open = scene.nodes.filter((node) => node.isSubgraph &&
     input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame?.open === true &&
     input.document.view.graphs[input.graphId]?.nodes[node.id]?.collapsed !== true)
@@ -2477,23 +2528,43 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       occurrenceView: occurrenceDynamicView(input.document, input.resolve, instancePath,
         path.length === 0 ? input.graphId : input.document.root),
     })
+    const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
     const pad = Math.max(input.tokens.padX * 2,
-      ...node.layout.pins.map((pin) => Math.min(input.tokens.nodeMinWidth, input.measure(pin.label ?? '', 'label')) + input.tokens.padX * 2))
+      ...node.layout.pins.filter((pin) => pin.portId !== countPort)
+        .map((pin) => Math.min(input.tokens.nodeMinWidth, input.measure(pin.label ?? '', 'label')) + input.tokens.padX * 2))
+    const wallWidth = node.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
+    const edgePad = pad + wallWidth
     const geometry = [...body.nodes.map((child) => ({ x: child.x, y: child.y, width: child.layout.width, height: child.layout.height })),
       ...body.groups, ...body.reroutes.map((r) => ({ ...r, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 }))]
     const left = Math.min(0, ...geometry.map((item) => item.x))
     const top = Math.min(0, ...geometry.map((item) => item.y))
     const right = Math.max(0, ...geometry.map((item) => item.x + item.width))
     const bottom = Math.max(0, ...geometry.map((item) => item.y + item.height))
+    const verticalPad = input.tokens.padX * 2
+    const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
+    const stripHeight = stripRow?.kind === 'widget'
+      ? stripRow.height + stripRow.inset - input.tokens.rowGeometry.fieldInsetY : 0
+    const repeatInset = node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
+    const headerExtra = repeatInset * 2
+    const headerHeight = node.layout.headerHeight + headerExtra
+    const stripWidth = stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
+      ? input.measure(stripRow.label, 'label') + canvasPaintTokens.widget.labelWidthPadding
+        + Math.max(...normalizedComboOptions(stripRow.spec).map((choice) => input.measure(choice.label, 'value')))
+        + canvasPaintTokens.widget.textPadding * 2 + input.tokens.rowGeometry.stepperZone
+      : node.layout.minWidth - stripRow.inset * 2
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
     const origin = {
-      x: Math.max(view?.origin?.x ?? 0, pad - left),
-      y: Math.max(view?.origin?.y ?? 0, node.layout.headerHeight + pad - top),
+      x: Math.max(view?.origin?.x ?? 0, edgePad - left),
+      y: Math.max(view?.origin?.y ?? 0, node.layout.headerHeight + verticalPad - top),
     }
     const offsetX = node.x + origin.x
     const offsetY = node.y + origin.y
-    const minWidth = Math.max(node.layout.minWidth, origin.x + right + pad)
-    const minHeight = origin.y + bottom + pad
+    const minWidth = Math.max(node.layout.minWidth, stripWidth + (stripRow?.kind === 'widget' ? stripRow.inset * 2 : 0), origin.x + right + edgePad)
+    const carriedPairs = node.regionKind === 'repeat'
+      ? Object.values(node.node.region?.outputRoles ?? {}).filter((role) => role.kind === 'state').length : 0
+    const returnRoom = carriedPairs === 0 ? 0 : canvasPaintTokens.region.returnLine.inset
+      + carriedPairs * canvasPaintTokens.region.returnLine.trackGap
+    const minHeight = origin.y + bottom + verticalPad + returnRoom
     const width = Math.max(minWidth, view?.width ?? 0)
     const height = Math.max(minHeight, view?.height ?? 0)
     const scopedId = (kind: string, id: string): string => JSON.stringify(['frame', node.id, kind, id])
@@ -2510,21 +2581,62 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       }
       if (link.to.kind === 'boundary') pinY.set(`out:${link.to.item}`, link.y1 + offsetY - node.y)
     }
+    const carriedInputs = new Set(node.node.region?.kind === 'repeat'
+      ? node.node.region.statePorts ?? [] : [])
     const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')
-      .filter((item) => item.wireHidden === true && !scene.links.some((link) =>
+      .filter((item) => item.wireHidden === true && !carriedInputs.has(item.id) && !scene.links.some((link) =>
         link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
       .map((item) => item.id as string))
-    const frame: SceneNode = { ...node,
-      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, padding: { x: pad, y: pad } },
-      layout: { ...node.layout, width, height, minWidth, minHeight, rows: [], boxes: [], lines: [],
+    const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
+      frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra,
+        padding: { x: edgePad, y: verticalPad, bottom: verticalPad + returnRoom } },
+      layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,
+        minHeight: minHeight + stripHeight + headerExtra, rows: [], boxes: [], lines: [],
         pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
-          y: pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + pad, pin.y),
+          ...(wallWidth === 0 ? {} : {
+            x: pin.direction === 'in' ? 0 : width,
+            ...(pin.direction === 'in' && pin.portId === countPort ? {} : {
+              innerX: pin.direction === 'in' ? wallWidth : width - wallWidth,
+              innerType: body.boundaryNodes.find((panel) => panel.side === (pin.direction === 'in' ? 'inputs' : 'outputs'))
+                ?.layout.pins.find((inner) => inner.portId === pin.portId)?.type ?? pin.type,
+            }),
+          }),
+          y: pin.direction === 'in' && pin.portId === countPort ? headerHeight + (stripRow?.height ?? 0) / 2
+            : (pinY.get(`${pin.direction}:${pin.portId}`) ?? Math.max(node.layout.headerHeight + verticalPad, pin.y)) + stripHeight + headerExtra,
         })),
       },
     }
     frameSceneInputs.set(frame.frame!, input)
     // Closed-node previews and minimization do not occupy the opened body.
     const layout = { ...frame.layout }
+    if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
+      portId: REGION_INDEX_SLOT, address: { port: REGION_INDEX_SLOT }, label: 'counter',
+      direction: 'out', repeatControl: 'round', x: wallWidth,
+      y: headerHeight + stripHeight + verticalPad,
+      type: { kind: 'concrete', name: 'INT' },
+    }, {
+      portId: REGION_UNTIL_SLOT, address: { port: REGION_UNTIL_SLOT }, label: 'until',
+      direction: 'in', repeatControl: 'until', x: width - wallWidth,
+      y: headerHeight + stripHeight + verticalPad,
+      type: { kind: 'concrete', name: 'BOOLEAN' },
+    }]
+    layout.rows = layout.pins.flatMap((pin): LayoutRow[] => {
+      if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) return []
+      const width = wallWidth - canvasPaintTokens.region.markInset * 2
+      const key = `$repeat:${pin.direction}:${pin.portId}`
+      return [{ kind: 'widget', inputId: key, valueKey: key, address: pin.address, label: '', rows: 1,
+        repeatPin: { side: pin.direction, port: pin.portId },
+        y: pin.y - canvasPaintTokens.region.markHeight / 2,
+        height: canvasPaintTokens.region.markHeight, width,
+        inset: pin.direction === 'in' ? canvasPaintTokens.region.markInset
+          : frame.layout.width - wallWidth + canvasPaintTokens.region.markInset,
+        type: { kind: 'concrete', name: 'COMBO' }, viewId: 'core.select', socketless: true, unsent: true,
+        derivedValue: pin.repeatChoice.value,
+        spec: { widgetType: 'COMBO', default: pin.repeatChoice.choices[0]!.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
+      }]
+    })
+    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: headerHeight,
+      width: stripWidth }, ...layout.rows]
     delete layout.preview
     delete layout.textOutput
     delete layout.minimized
@@ -2545,15 +2657,17 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     })))
     for (const link of body.links) {
       const { from, to } = link
-      const fromPin = from.kind === 'boundary' ? frame.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === from.item) : undefined
-      const toPin = to.kind === 'boundary' ? frame.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === to.item) : undefined
+      const fromPin = from.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === from.item &&
+        (pin.direction === 'in' || pin.repeatControl === 'round')) : undefined
+      const toPin = to.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === to.item &&
+        (pin.direction === 'out' || pin.repeatControl === 'until')) : undefined
       links.push({ ...link, id: scopedId('link', link.id), from: scopedEnd(link.from), to: scopedEnd(link.to),
         source: { graphId: link.source?.graphId ?? graphId, id: link.source?.id ?? link.id,
           frameId: link.source === undefined ? node.id : scopedId('node', link.source.frameId),
           offsetX: (link.source?.offsetX ?? 0) + offsetX, offsetY: (link.source?.offsetY ?? 0) + offsetY },
-        x1: fromPin ? frame.x : link.x1 + offsetX,
+        x1: fromPin ? frame.x + (fromPin.innerX ?? fromPin.x ?? 0) : link.x1 + offsetX,
         y1: fromPin ? frame.y + fromPin.y : link.y1 + offsetY,
-        x2: toPin ? frame.x + width : link.x2 + offsetX,
+        x2: toPin ? frame.x + (toPin.innerX ?? toPin.x ?? width) : link.x2 + offsetX,
         y2: toPin ? frame.y + toPin.y : link.y2 + offsetY,
       })
     }
@@ -2585,8 +2699,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const outPin = fromEnd.kind === 'port' && from?.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === fromEnd.port)
     const inPin = toEnd.kind === 'port' && to?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === toEnd.port)
     return { ...link,
-      ...(outPin && from ? { x1: from.x + from.layout.width, y1: from.y + outPin.y } : {}),
-      ...(inPin && to ? { x2: to.x, y2: to.y + inPin.y } : {}),
+      ...(outPin && from ? { x1: from.x + (outPin.x ?? from.layout.width), y1: from.y + outPin.y } : {}),
+      ...(inPin && to ? { x2: to.x + (inPin.x ?? 0), y2: to.y + inPin.y } : {}),
     }
   }) }
 }

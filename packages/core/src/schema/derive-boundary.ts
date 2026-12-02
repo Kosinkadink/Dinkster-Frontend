@@ -665,6 +665,7 @@ export function deriveBoundarySchema(
   resolve: SchemaResolver,
   region?: RegionContract,
   resolveInnerNode: (node: NodeData) => NodeSchema | undefined = (node) => resolve(node.type),
+  untilConnected = false,
 ): DeriveResult {
   const schemas = new WeakMap<NodeData, NodeSchema | undefined>()
   const resolveNode = (node: NodeData): NodeSchema | undefined => {
@@ -675,11 +676,11 @@ export function deriveBoundarySchema(
   const unavailable = new Map<string, NonNullable<InputSpec['unavailable']>>()
   const knownTypes = new Map<string, TypeExpr>()
   let currentItem: BoundaryItem | undefined
-  const fail = (code: string, msg: string): void => {
+  const fail = (code: string, msg: string, source?: NonNullable<InputSpec['unavailable']>['source']): void => {
     const inactive = code === 'boundary.branchInactive' || code === 'boundary.slotDisconnected'
     const message = `[${graph.id}] ${msg}`
     if (currentItem !== undefined && (unavailable.get(currentItem.id) === undefined || unavailable.get(currentItem.id)?.inactive === true)) {
-      unavailable.set(currentItem.id, { code, message, ...(inactive ? { inactive: true } : {}) })
+      unavailable.set(currentItem.id, { code, message, ...(inactive ? { inactive: true } : {}), ...(source === undefined ? {} : { source }) })
     }
     diags.push(diag(inactive ? 'info' : 'error', 'schema', code, message,
       currentItem === undefined ? undefined : { refs: [{ graphId: graph.id, portId: currentItem.id }] }))
@@ -854,14 +855,14 @@ export function deriveBoundarySchema(
     typeBindingsFor(node)
     const result = resolveBoundaryRoute(schema, binds, expectedSide, node.values, node.dynamic, slotTypeBindings.get(node)?.choices)
     if (!result.ok) {
-      fail(result.code, `${describe}: ${result.message}`)
+      fail(result.code, `${describe}: ${result.message}`, { graphId: graph.id, nodeId: node.id })
       return undefined
     }
     const route = result.route
     if (route.terminal.kind === 'port') {
       if (currentItem !== undefined && !knownTypes.has(currentItem.id)) knownTypes.set(currentItem.id, freshenType(route.terminal.slot.type, binds.node, typeBindingsFor(node, route)))
       if (route.terminal.slot.unavailable !== undefined) {
-        fail(route.terminal.slot.unavailable.code, `${describe}: ${route.terminal.slot.unavailable.message}`)
+        fail(route.terminal.slot.unavailable.code, `${describe}: ${route.terminal.slot.unavailable.message}`, route.terminal.slot.unavailable.source)
         if (!route.terminal.slot.unavailable.inactive) return undefined
         inactiveBindings.add(binds)
       }
@@ -893,7 +894,7 @@ export function deriveBoundarySchema(
         fail('boundary.slotDisconnected', `${describe} binds '${binds.port}' beneath type choice '${hop.constructPath}', which is not connected inside the definition`)
       } else if (hop.kind === 'member' && !(node.dynamic?.[hop.familyPath]?.members ?? []).includes(hop.member) &&
           typeof hop.spec.grows !== 'object') {
-        fail('boundary.memberMissing', `${describe}: member '${hop.member}' of group '${hop.familyPath}' is not stored on the node`)
+        fail('boundary.memberMissing', `${describe}: member '${hop.member}' of group '${hop.familyPath}' is not stored on the node`, { graphId: graph.id, nodeId: node.id })
         return undefined
       }
     }
@@ -1394,7 +1395,7 @@ export function deriveBoundarySchema(
   let derivedItems = items
   if (region !== undefined) {
     const items = derivedItems as (InputSpec | OutputSpec)[]
-    if (!boundaryItems(def.boundary, 'outputs').some((output) => output.id !== region.continueOutput) && !isOutputNode) {
+    if (!boundaryItems(def.boundary, 'outputs').some((output) => output.id !== region.continueOutput && output.id !== region.untilOutput) && !isOutputNode) {
       fail('doc.region.outputRequired', 'region requires an exported boundary output or a declared output node')
     }
     const elements = new Set(region.elementPorts ?? [])
@@ -1411,7 +1412,7 @@ export function deriveBoundarySchema(
     for (const item of items) {
       if (item.kind === 'input') {
         const roleLabel = inputRoleLabels.get(item.id)
-        const named = explicitInputLabels.has(item.id) || roleLabel === undefined ? item : { ...item, displayName: roleLabel }
+        const named = region.kind === 'repeat' || explicitInputLabels.has(item.id) || roleLabel === undefined ? item : { ...item, displayName: roleLabel }
         if (elements.has(item.id)) {
           if (item.widget !== undefined) {
             fail('doc.region.elementPromoted', `region element input '${item.id}' cannot promote a scalar widget`)
@@ -1424,7 +1425,7 @@ export function deriveBoundarySchema(
         continue
       }
       const sourceType: TypeExpr = item.isList === true ? { kind: 'list', element: item.type } : item.type
-      if (item.id === region.continueOutput) {
+      if (item.id === region.continueOutput || item.id === region.untilOutput) {
         const severity = regionSourceMismatch(sourceType, { kind: 'concrete', name: 'BOOLEAN' })
         if (severity !== undefined) {
           diags.push(diag(severity, 'schema', 'doc.region.continueNotBoolean', `[${def.id}] region continue output '${item.id}' is not statically BOOLEAN`))
@@ -1433,7 +1434,7 @@ export function deriveBoundarySchema(
       }
       const role = Object.hasOwn(outputRoles, item.id) ? outputRoles[item.id] : undefined
       const roleLabel = outputRoleLabels.get(item.id)
-      const named = explicitOutputLabels.has(item.id) || roleLabel === undefined ? item : { ...item, displayName: roleLabel }
+      const named = region.kind === 'repeat' || explicitOutputLabels.has(item.id) || roleLabel === undefined ? item : { ...item, displayName: roleLabel }
       if (role === undefined || role.kind === 'gather' || role.kind === 'compact') {
         if (canonicalTypeIdOf(sourceType) === undefined) {
           const roleName = role?.kind ?? 'gather'
@@ -1467,6 +1468,21 @@ export function deriveBoundarySchema(
         const { isList: _isList, ...withoutLegacyList } = named
         projected.push({ ...withoutLegacyList, type: carriedType ?? sourceType })
       }
+    }
+    if (region.kind === 'repeat' && region.countPort !== undefined) {
+      projected.unshift({ kind: 'input', id: region.countPort, displayName: region.untilOutput === undefined && !untilConnected ? 'times' : 'at most',
+        type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', default: 2, options: { min: 0, step: 1, precision: 0 } },
+      })
+    } else if (region.kind === 'repeat' && elements.size > 1) {
+      projected.unshift({ kind: 'input', id: '$lists', displayName: 'lists',
+        type: { kind: 'concrete', name: 'COMBO' }, optional: true, socketless: true, sent: false,
+        widget: { widgetType: 'COMBO', default: 'zip', options: { options: [
+          { value: 'zip', label: 'side by side' },
+          { value: 'cross', label: 'every combination' },
+          { value: 'broadcast', label: 'repeat the last item' },
+        ] } },
+      })
     }
     derivedItems = projected
   }
@@ -1546,13 +1562,17 @@ export function deriveBoundarySchema(
     })
   }
 
+  const body = arrangedBody(def.boundary?.body ?? [], derivedItems)
+  const repeatRow = region?.kind === 'repeat'
+    ? derivedItems.find((row) => 'id' in row && row.id === (region.countPort ?? '$lists')) : undefined
+  if (repeatRow !== undefined) body.unshift(repeatRow)
   return {
     schema: {
       type: `#${def.id}`,
       displayName: def.name,
       category: 'subgraph',
       source: 'subgraph',
-      body: arrangedBody(def.boundary?.body ?? [], derivedItems),
+      body,
       isOutputNode,
       ...(emitsPreviews ? { emitsPreviews: true } : {}),
       ...(mayExpandGraph ? { mayExpandGraph: true } : {}),

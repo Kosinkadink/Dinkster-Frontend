@@ -250,7 +250,7 @@ export const colorEditingGroups: readonly {
       },
       {
         id: 'invalid',
-        caption: 'Typed cc6x after picking #cc6633. The preview, ring and bar hold #cc6633; Enter keeps the stored #3366cc.',
+        caption: 'Typed cc6x after picking #cc6633. Picked, the preview, ring and bar hold #cc6633; Enter stores that color.',
         stored: '#3366cc',
         text: 'cc6x',
         lastValid: '#cc6633',
@@ -265,7 +265,7 @@ export const colorEditingGroups: readonly {
       },
       {
         id: 'empty',
-        caption: 'Cleared the text. An empty color is not a color: Enter keeps the stored color and the last valid point stays.',
+        caption: 'Cleared the text. An empty color is not a color: Picked holds the last valid color, which Enter stores.',
         stored: '#3366cc',
         text: '',
         lastValid: '#3366cc',

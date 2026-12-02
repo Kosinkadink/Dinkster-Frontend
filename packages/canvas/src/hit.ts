@@ -56,6 +56,7 @@ export type Hit =
       /** Flattened port id (view lookup). Document identity is pin.address. */
       readonly portId: string
       readonly direction: 'in' | 'out'
+      readonly innerFace?: boolean
       /** Pin center, world coords. */
       readonly x: number
       readonly y: number
@@ -180,6 +181,7 @@ export type Hit =
       readonly y: number
       readonly type: TypeExpr
       readonly regionIndex?: true
+      readonly regionUntil?: true
       /** True when the label row, rather than the physical pin, was hit. */
       readonly row?: true
     }
@@ -308,7 +310,8 @@ function memberRemoveAt(node: SceneNode, wx: number, wy: number): MemberRemoval 
 export function minimizeArrowRect(node: SceneNode): { x: number; y: number; width: number; height: number } {
   const { left, target } = canvasPaintTokens.node.minimizeArrow
   const size = Math.min(target, node.layout.headerHeight)
-  return { x: node.x + left, y: node.y + (node.layout.headerHeight - size) / 2, width: size, height: size }
+  const inset = node.frame !== undefined && node.regionKind === 'repeat' ? canvasPaintTokens.region.inset : 0
+  return { x: node.x + left + inset, y: node.y + (node.layout.headerHeight - size) / 2, width: size, height: size }
 }
 
 /**
@@ -409,6 +412,7 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
             type: slot.type,
             row: true,
             ...(slot.regionIndex ? { regionIndex: true } : {}),
+            ...(slot.regionUntil ? { regionUntil: true } : {}),
           }
         }
       }
@@ -947,8 +951,17 @@ export function hitTestPin(
     for (const pin of node.layout.pins) {
       if (pin.widgetTap === true || pin.stacked === true || pin.lineHidden === true || pin.kept !== undefined) continue
       if (pinRevealed && !pinRevealed(node, pin)) continue
-      const px = pin.direction === 'in' ? node.x : node.x + node.layout.width
+      const px = node.x + (pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width))
       const py = node.y + pin.y
+      if (pin.innerX !== undefined) {
+        const innerX = node.x + pin.innerX
+        const d = Math.hypot(wx - innerX, wy - py)
+        if (d <= bestDist && (best === undefined || d < bestDist)) {
+          bestDist = d
+          best = { kind: 'pin', node, portId: pin.portId, innerFace: true,
+            direction: pin.direction === 'in' ? 'out' : 'in', x: innerX, y: py, type: pin.innerType ?? pin.type, pin }
+        }
+      }
       const d = Math.hypot(wx - px, wy - py)
       if (d <= bestDist && (best === undefined || d < bestDist)) {
         bestDist = d
@@ -976,7 +989,7 @@ export function hitTestBoundaryPin(
       const d = Math.hypot(wx - px, wy - py)
       if (d <= bestDist) {
         bestDist = d
-        best = { kind: 'boundary-pin', bnode, item: pin.portId, direction: pin.direction, x: px, y: py, type: pin.type, ...(pin.regionIndex ? { regionIndex: true } : {}) }
+        best = { kind: 'boundary-pin', bnode, item: pin.portId, direction: pin.direction, x: px, y: py, type: pin.type, ...(pin.regionIndex ? { regionIndex: true } : {}), ...(pin.regionUntil ? { regionUntil: true } : {}) }
       }
     }
   }
@@ -998,5 +1011,5 @@ export function pinPosition(
 ): { x: number; y: number } | undefined {
   const pin = node.layout.pins.find((p) => p.portId === portId && p.direction === direction && (p.widgetTap === true) === widgetTap)
   if (!pin) return undefined
-  return { x: direction === 'in' ? node.x : node.x + node.layout.width, y: node.y + pin.y }
+  return { x: node.x + (pin.x ?? (direction === 'in' ? 0 : node.layout.width)), y: node.y + pin.y }
 }
