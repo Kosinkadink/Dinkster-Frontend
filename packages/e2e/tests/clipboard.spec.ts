@@ -172,6 +172,225 @@ test('copying inside an open frame preserves its local topology on the parent ca
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body)).toEqual(before.body)
 })
 
+test('copy and paste combine drawn surfaces without duplicate shared nodes or wall wires', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'CopyValue', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', name: 'FLOAT' } }],
+    }, {
+      type: 'CopyPreview', displayName: 'Preview', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'FLOAT' }, optional: false }],
+    }])
+    return app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'mixed-clipboard', root: 'g0',
+      graphs: {
+        g0: { id: 'g0', name: 'Root', nextOrdinal: 20, nodes: {
+          frame: { id: 'frame', type: '#body', values: {} },
+          nested: { id: 'nested', type: '#wrapper', values: {} },
+          n0: { id: 'n0', type: 'CopyValue', values: { label: 'outside' } },
+          n1: { id: 'n1', type: 'CopyPreview', values: { label: 'outside preview' } },
+        }, links: {
+          l0: { id: 'l0', from: { node: 'n0', port: 'value' }, to: { node: 'n1', port: 'value' } },
+          wall: { id: 'wall', from: { node: 'n0', port: 'value' }, to: { node: 'frame', port: 'wall' } },
+        }, nets: {}, reroutes: {} },
+        body: { id: 'body', name: 'Body', nextOrdinal: 10, nodes: {
+          n0: { id: 'n0', type: 'CopyValue', values: { label: 'inside' } },
+          n1: { id: 'n1', type: 'CopyPreview', values: { label: 'inside preview' } },
+          wall: { id: 'wall', type: 'CopyPreview', values: { label: 'wall' } },
+        }, links: {
+          l0: { id: 'l0', from: { node: 'n0', port: 'value' }, to: { reroute: 'r0' } },
+          l1: { id: 'l1', from: { reroute: 'r0' }, to: { node: 'n1', port: 'value' } },
+        }, nets: {}, reroutes: { r0: { id: 'r0' } }, boundary: { body: [
+          { kind: 'input', id: 'wall', displayName: 'From outside', binds: { kind: 'port', node: 'wall', port: 'value' } },
+        ] } },
+        wrapper: { id: 'wrapper', name: 'Nested body', nextOrdinal: 1, nodes: {
+          shared: { id: 'shared', type: '#body', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+      },
+      view: { graphs: {
+        g0: { nodes: {
+          frame: { position: { x: 60, y: 100 }, frame: { open: true } },
+          nested: { position: { x: 900, y: 100 }, frame: { open: true } },
+          n0: { position: { x: 100, y: 650 } }, n1: { position: { x: 490, y: 690 } },
+        } },
+        body: { nodes: {
+          n0: { position: { x: 40, y: 100 } }, n1: { position: { x: 410, y: 130 } },
+          wall: { position: { x: 410, y: 330 } },
+        }, reroutes: { r0: { position: { x: 350, y: 270 } } },
+        groups: { group: { id: 'group', title: 'Inner group', bounds: { x: 20, y: 65, width: 700, height: 255 } } } },
+        wrapper: { nodes: { shared: { position: { x: 30, y: 70 }, frame: { open: true } } } },
+      } },
+    }, 'Mixed selection Copy')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.graphId === 'body').length)).toBe(6)
+  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  const addresses = await page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return {
+      first: scene.nodes.filter((node) => node.source?.instancePath[0] === 'frame').map((node) => node.id),
+      shared: scene.nodes.filter((node) => node.source?.graphId === 'body' && node.source.instancePath[0] !== 'frame').map((node) => node.id),
+      bends: scene.reroutes.map((point) => point.id), groups: scene.groups.map((group) => group.id),
+    }
+  })
+  // The same local IDs in root and body must remain distinct; a repeated body drawing must not.
+  const cases = [
+    { nodes: ['n0', 'n1', ...addresses.first], bends: [addresses.bends[0]!], groups: [addresses.groups[0]!], count: 5, links: 3, frames: 0 },
+    { nodes: ['n0', 'frame', ...addresses.first], bends: [addresses.bends[0]!], groups: [addresses.groups[0]!], count: 2, links: 1, frames: 1 },
+    { nodes: ['n0', ...addresses.first, ...addresses.shared], bends: addresses.bends, groups: addresses.groups, count: 4, links: 2, frames: 0 },
+    { nodes: ['n0', addresses.first[0]!, addresses.shared[1]!], bends: [], groups: [], count: 3, links: 0, frames: 0 },
+    { nodes: ['n0', 'frame', ...addresses.shared], bends: [addresses.bends[1]!], groups: [addresses.groups[1]!], count: 5, links: 3, frames: 1 },
+  ]
+  for (const [index, selected] of cases.entries()) {
+    const positions = await page.evaluate(({ nodes, bends, groups }) => {
+      const renderer = window.__dinksterTest!.renderer!
+      renderer.setViewport({ x: 0, y: 0, scale: 0.6 })
+      window.__dinksterTest!.controller!.setSelection(nodes, [], bends, groups)
+      return renderer.getScene().nodes.filter((node) => nodes.includes(node.id)).map((node) => ({
+        id: node.source?.nodeId ?? node.id, graph: node.source?.graphId ?? 'g0', x: node.x, y: node.y,
+      }))
+    }, selected)
+    await page.evaluate(() => navigator.clipboard.writeText('not copied'))
+    if (index === 0) await page.screenshot({ path: testInfo.outputPath('mixed-copy-selection.png') })
+    await page.keyboard.press('Control+c')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('not copied')
+    await page.mouse.move(800, 700)
+    await page.keyboard.press('Control+v')
+    await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes).length))
+      .toBe(4 + selected.count)
+    const pasted = await page.evaluate(() => {
+      const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+      const ids = [...window.__dinksterTest!.controller!.getSelection()]
+      return {
+        nodes: ids.map((id) => ({ data: doc.graphs.g0!.nodes[id]!, view: doc.view.graphs.g0!.nodes[id]! })),
+        links: Object.entries(doc.graphs.g0!.links).filter(([id]) => id !== 'l0' && id !== 'wall').map(([, link]) => link),
+        bends: Object.values(doc.view.graphs.g0!.reroutes ?? {}),
+        groups: Object.values(doc.view.graphs.g0!.groups ?? {}),
+        selectedGroups: [...window.__dinksterTest!.controller!.getGroupSelection()],
+        selectedBends: [...window.__dinksterTest!.controller!.getRerouteSelection()],
+      }
+    })
+    expect(pasted.nodes).toHaveLength(selected.count)
+    expect(pasted.links).toHaveLength(selected.links)
+    expect(pasted.nodes.filter((item) => item.data.type.startsWith('#'))).toHaveLength(selected.frames)
+    expect(pasted.bends).toHaveLength(index === 1 || index === 3 ? 0 : 1)
+    expect(pasted.groups).toHaveLength(index === 1 || index === 3 ? 0 : 1)
+    expect(pasted.selectedGroups).toEqual(pasted.groups.map((group) => group.id))
+    const nodeRef = (label: string) => ({ node: pasted.nodes.find((item) => item.data.values.label === label)!.data.id, port: 'value' })
+    const expectedLinks = []
+    if (index === 0) expectedLinks.push({ from: nodeRef('outside'), to: nodeRef('outside preview') })
+    if (selected.frames > 0) expectedLinks.push({ from: nodeRef('outside'),
+      to: { node: pasted.nodes.find((item) => item.data.type === '#body')!.data.id, port: 'wall' } })
+    if (pasted.bends.length > 0) {
+      const bend = { reroute: pasted.selectedBends[0]! }
+      expectedLinks.push({ from: nodeRef('inside'), to: bend }, { from: bend, to: nodeRef('inside preview') })
+    }
+    expect(pasted.links.map(({ from, to }) => JSON.stringify({ from, to })).sort()).toEqual(expectedLinks.map((link) => JSON.stringify(link)).sort())
+    const outside = pasted.nodes.find((item) => item.data.values.label === 'outside')!
+    expect(outside.view.position!.x).toBeGreaterThan(1000)
+    const inside = pasted.nodes.find((item) => item.data.values.label === 'inside')
+    if (inside !== undefined) {
+      const source = positions.find((item) => item.graph === 'body' && item.id === 'n0')!
+      const root = positions.find((item) => item.graph === 'g0' && item.id === 'n0')!
+      expect(inside.view.position!.x - outside.view.position!.x).toBeCloseTo(source.x - root.x)
+      expect(inside.view.position!.y - outside.view.position!.y).toBeCloseTo(source.y - root.y)
+    }
+    if (index === 0) {
+      await page.evaluate(() => {
+        const renderer = window.__dinksterTest!.renderer!
+        const ids = window.__dinksterTest!.controller!.getSelection()
+        const nodes = renderer.getScene().nodes.filter((node) => ids.has(node.id))
+        renderer.setViewport({ x: 100 - Math.min(...nodes.map((node) => node.x)) * 0.85,
+          y: 120 - Math.min(...nodes.map((node) => node.y)) * 0.85, scale: 0.85 })
+      })
+      await page.screenshot({ path: testInfo.outputPath('mixed-copy-paste.png') })
+      const drag = await page.evaluate(() => {
+        const renderer = window.__dinksterTest!.renderer!
+        const controller = window.__dinksterTest!.controller!
+        const group = renderer.getScene().groups.find((item) => controller.getGroupSelection().has(item.id))!
+        const viewport = renderer.getViewport()
+        const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+        return { x: rect.left + (group.x + group.width - 40) * viewport.scale + viewport.x,
+          y: rect.top + (group.y + 10) * viewport.scale + viewport.y }
+      })
+      await page.mouse.move(drag.x, drag.y)
+      await page.mouse.down()
+      await page.mouse.move(drag.x + 34, drag.y + 51, { steps: 5 })
+      await page.mouse.up()
+      const moved = await page.evaluate(() => {
+        const view = window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!
+        return {
+          nodes: [...window.__dinksterTest!.controller!.getSelection()].map((id) => view.nodes[id]!.position!),
+          bend: Object.values(view.reroutes ?? {})[0]!.position!,
+          group: Object.values(view.groups ?? {})[0]!.bounds,
+        }
+      })
+      for (const [index, position] of moved.nodes.entries()) {
+        expect(position.x - pasted.nodes[index]!.view.position!.x).toBeCloseTo(40, 1)
+        expect(position.y - pasted.nodes[index]!.view.position!.y).toBeCloseTo(60, 1)
+      }
+      expect(moved.bend.x - pasted.bends[0]!.position!.x).toBeCloseTo(40, 1)
+      expect(moved.bend.y - pasted.bends[0]!.position!.y).toBeCloseTo(60, 1)
+      expect(moved.group.x - pasted.groups[0]!.bounds.x).toBeCloseTo(40, 1)
+      expect(moved.group.y - pasted.groups[0]!.bounds.y).toBeCloseTo(60, 1)
+      await page.keyboard.press('Control+z')
+    }
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => page.evaluate(() => {
+      const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
+      return { nodes: graph.nodes, links: graph.links, nets: graph.nets, reroutes: graph.reroutes }
+    })).toEqual({ nodes: before.graphs.g0!.nodes, links: before.graphs.g0!.links,
+      nets: before.graphs.g0!.nets, reroutes: before.graphs.g0!.reroutes })
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body)).toEqual(before.graphs.body)
+  }
+  expect(await page.evaluate((before) => {
+    const doc = structuredClone(before)
+    doc.graphs.body!.links = {}
+    doc.graphs.body!.nets = { named: { id: 'named', name: 'Value',
+      source: { node: 'n0', port: 'value' }, sinks: [{ node: 'n1', port: 'value' }] } }
+    return window.__dinksterTest!.app.openDocument(doc, 'Mixed named-wire Copy')
+  }, before)).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.graphId === 'body').length)).toBe(6)
+  for (const sameSurface of [true, false]) {
+    await page.evaluate((sameSurface) => {
+      const scene = window.__dinksterTest!.renderer!.getScene()
+      const source = scene.nodes.find((node) => node.source?.instancePath[0] === 'frame' && node.source.nodeId === 'n0')!
+      const sink = scene.nodes.find((node) => node.source?.graphId === 'body' &&
+        (node.source.instancePath[0] === 'frame') === sameSurface && node.source.nodeId === 'n1')!
+      window.__dinksterTest!.controller!.setSelection(['n0', source.id, sink.id])
+      window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.6 })
+    }, sameSurface)
+    await page.evaluate(() => navigator.clipboard.writeText('not copied'))
+    await page.keyboard.press('Control+c')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('not copied')
+    await page.mouse.move(800, 700)
+    await page.keyboard.press('Control+v')
+    await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes).length)).toBe(7)
+    const pasted = await page.evaluate(() => {
+      const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
+      return { nets: Object.values(graph.nets), nodes: graph.nodes }
+    })
+    expect(pasted.nets).toHaveLength(1)
+    const net = pasted.nets[0]!
+    expect(pasted.nodes[net.source.node]!.values.label).toBe('inside')
+    expect(net.sinks).toHaveLength(sameSurface ? 1 : 0)
+    if (sameSurface) expect(pasted.nodes[net.sinks[0]!.node]!.values.label).toBe('inside preview')
+    await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const ids = window.__dinksterTest!.controller!.getSelection()
+      const nodes = renderer.getScene().nodes.filter((node) => ids.has(node.id))
+      renderer.setViewport({ x: 100 - Math.min(...nodes.map((node) => node.x)) * 0.6,
+        y: 120 - Math.min(...nodes.map((node) => node.y)) * 0.6, scale: 0.6 })
+    })
+    await page.screenshot({ path: testInfo.outputPath(`named-copy-${sameSurface ? 'same' : 'separate'}.png`) })
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nets))).toEqual([])
+  }
+})
+
 test('copying and extracting an expanded frame keep its containing group on root and nested surfaces', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   expect(await page.evaluate(() => window.__dinksterTest!.app.openDocument({

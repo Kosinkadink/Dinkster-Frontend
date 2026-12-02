@@ -57,7 +57,6 @@ test.beforeEach(async ({ page }) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'problem-box-fixture', schemaWire: 2 }, nodes: {},
   } }))
-  await page.route('**/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
 })
@@ -386,7 +385,7 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
       await expect(storage.getByRole('heading', { name: 'Model folders', exact: true })).toBeVisible()
     }
     await page.screenshot({ path: test.info().outputPath(`${status}-settings.png`) })
-    expect(writes.filter((path) => !['/api/models/presence', '/api/workflows/plan'].includes(path))).toEqual([])
+    expect(writes.filter((path) => path !== '/api/models/presence')).toEqual([])
     expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
   })
 }

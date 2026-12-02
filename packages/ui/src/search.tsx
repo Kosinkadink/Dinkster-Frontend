@@ -646,17 +646,26 @@ export function ProductSearch(props: {
           <div class="dinkster-search-kinds">
             <div role="tablist" aria-label={props.label} class="dinkster-search-tabs" on:wheel={scrollTabRow}>
               <For each={props.kinds ?? []}>
-                {(kind) => (
+                {(kind, index) => (
                   <button
                     type="button"
                     role="tab"
                     class="dinkster-search-tab"
                     aria-selected={kind.id === props.kind}
                     aria-controls={listId}
-                    tabindex="-1"
+                    tabindex={kind.id === (props.kind ?? props.kinds?.[0]?.id) ? 0 : -1}
                     data-kind={kind.id}
                     onPointerDown={(event) => event.preventDefault()}
                     onClick={() => props.onKind?.(kind.id)}
+                    onKeyDown={(event) => {
+                      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+                      event.preventDefault()
+                      const kinds = props.kinds!
+                      const next = event.key === 'Home' ? 0 : event.key === 'End' ? kinds.length - 1
+                        : (index() + (event.key === 'ArrowRight' ? 1 : -1) + kinds.length) % kinds.length
+                      props.onKind?.(kinds[next]!.id)
+                      queueMicrotask(() => root.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus())
+                    }}
                   >
                     {kind.label}
                     <Show when={kind.count !== undefined}>

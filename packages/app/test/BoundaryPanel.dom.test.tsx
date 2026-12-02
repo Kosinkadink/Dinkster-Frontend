@@ -625,16 +625,21 @@ describe('BoundaryPanel rows and settings', () => {
     unmount()
   })
 
-  it('keeps an output off the line of the pin above it with Force its own row', async () => {
-    const { tab, root, unmount } = await mountPanel()
+  it('names an inner pin in From as the node draws it, never by its stored id', async () => {
+    // Like Math Expression's INT output: a pin with no display name draws its id in lowercase words.
+    const schema: NodeSchema = { ...blend, body: blend.body.map((row) => row.kind === 'output'
+      ? { kind: 'output', id: 'IMAGE_OUT', type: { kind: 'concrete', name: 'IMAGE' } }
+      : row) }
+    const document = blendDocument()
+    const sub = document.graphs.sub!
+    const workflow: WorkflowDocument = { ...document, graphs: { ...document.graphs, sub: { ...sub, boundary: {
+      body: sub.boundary!.body.map((row) => row.kind === 'output'
+        ? { ...row, binds: { kind: 'port', node: asNodeId('n1'), port: asPortId('IMAGE_OUT') } }
+        : row),
+    } } } }
+    const { root, unmount } = await mountPanel({ schema, document: workflow })
     select(root, 'out')
-    const own = root.querySelector<HTMLInputElement>('[data-testid="boundary-own-row"]')!
-    expect(own.checked).toBe(false)
-    own.checked = true
-    own.dispatchEvent(new Event('change', { bubbles: true }))
-    await idle(root)
-    expect(tab.store.doc.graphs.sub!.boundary!.body.at(-1)).toMatchObject({ kind: 'output', id: 'out', ownRow: true })
-    expect(root.querySelector<HTMLInputElement>('[data-testid="boundary-own-row"]')!.checked).toBe(true)
+    expect(root.querySelector('[data-testid="boundary-show-on-canvas"]')?.textContent).toBe('image out on Blend')
     unmount()
   })
 

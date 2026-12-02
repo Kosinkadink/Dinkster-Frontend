@@ -3,7 +3,7 @@ import { validateClipboardRecords, validateDocumentShape, validateGraphDefShape,
 import { groupAllocationFloor } from './group-alloc.js'
 import { actorCursorOf, formatAllocatedId, isPortEndpoint, isRerouteRef, isValidActorId, isWidgetTapRef, occurrenceKey, sameOccurrenceRef, samePortRef, type LinkEndpoint, type OccurrenceRef, type PortRef } from './ids.js'
 import { graphAllocator } from './commands/alloc.js'
-import type { CommandDefinition, CommandInvocation, TransactionBuilder } from './commands/contract.js'
+import { createTransactionBuilder, type CommandDefinition, type CommandInvocation, type TransactionBuilder } from './commands/contract.js'
 import { diag, type Diagnostic } from './diagnostics.js'
 import { NET_VIEWS_EXT_KEY, netViewKey, netViewPositions, netViewToJson, parseNetViewPosition, updateNetViewPositions, type NetViewPosition } from './format/net-views.js'
 import { routeMatchesOwnerChain, subgraphDefIdOf } from './invariants.js'
@@ -570,6 +570,85 @@ export function serializeSelection(
   }
 }
 
+/** Combine drawn surfaces using the same ID/topology remapping as paste, without editing the source. */
+export function serializeSurfaceSelections(
+  doc: WorkflowDocument,
+  surfaces: readonly {
+    readonly graphId: string
+    readonly nodes: readonly string[]
+    readonly reroutes: readonly string[]
+    readonly groups: readonly string[]
+    readonly offset: { readonly x: number; readonly y: number }
+    readonly membership: GroupMembership
+  }[],
+): DinksterClipboardEnvelope | undefined {
+  let graphId = 'clipboard'
+  while (doc.graphs[graphId] !== undefined) graphId += '_'
+  const graph: GraphDef = { id: graphId as GraphDef['id'], name: 'Clipboard', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 }
+  const tx = createTransactionBuilder({
+    ...doc,
+    root: graph.id,
+    graphs: { ...doc.graphs, [graphId]: graph },
+    view: { ...doc.view, graphs: { ...doc.view.graphs, [graphId]: { nodes: {} } } },
+    occurrenceTopologies: {},
+  })
+  for (const sourceGraph of new Set(surfaces.map((surface) => surface.graphId))) {
+    const appearances = surfaces.filter((surface) => surface.graphId === sourceGraph)
+    const nodes = new Map<string, { readonly x: number; readonly y: number }>()
+    const reroutes = new Map<string, { readonly x: number; readonly y: number }>()
+    const groups = new Map<string, { readonly x: number; readonly y: number }>()
+    const links = new Set<string>()
+    const membership = { nodes: {}, reroutes: {}, groups: {}, boundary: {} }
+    for (const surface of appearances) {
+      const selected = serializeSelection(doc, sourceGraph, surface, '', surface.membership)
+      if (selected === undefined) return undefined
+      for (const [ids, offsets] of [[surface.nodes, nodes], [surface.reroutes, reroutes], [surface.groups, groups]] as const)
+        for (const id of ids) if (!offsets.has(id)) offsets.set(id, surface.offset)
+      for (const raw of selected.links) links.add((raw as unknown as LinkData).id)
+      for (const kind of ['nodes', 'reroutes', 'groups'] as const)
+        Object.assign(membership[kind], selected.groupMembership?.[kind])
+    }
+    const envelope = serializeSelection(doc, sourceGraph, { nodes: nodes.keys(), reroutes: reroutes.keys(), groups: groups.keys() }, '', membership)
+    if (envelope === undefined) return undefined
+    const translate = (items: DinksterClipboardEnvelope['nodes'], offsets: typeof nodes) => items.map((item) => {
+      const id = (item.data as unknown as { id: string }).id
+      const offset = offsets.get(id)!
+      const view = item.view as Record<string, Json>
+      const position = positionOf(view)!
+      return { ...item, view: { ...view, position: { x: position.x + offset.x, y: position.y + offset.y } } }
+    })
+    const placed = {
+      ...envelope,
+      nodes: translate(envelope.nodes, nodes),
+      reroutes: translate(envelope.reroutes, reroutes),
+      groups: envelope.groups.map((raw) => {
+        const group = raw as Record<string, Json>
+        const offset = groups.get(group.id as string)!
+        const bounds = group.bounds as Record<string, Json>
+        return { ...group, bounds: { ...bounds, x: Number(bounds.x) + offset.x, y: Number(bounds.y) + offset.y } }
+      }),
+      // Never invent a wire between endpoints selected in different drawings.
+      links: envelope.links.filter((raw) => links.has((raw as unknown as LinkData).id)),
+      // Uncopied sources belong to their original surface, not the detached graph's ID namespace.
+      ...(envelope.nets === undefined ? {} : { nets: envelope.nets
+        .filter((raw) => nodes.has((raw as unknown as ClipboardNetRecord).source.node))
+        .map((raw) => {
+          const net = raw as unknown as ClipboardNetRecord
+          return { ...net, sinks: net.sinks.filter((sink) => appearances.some((surface) =>
+            surface.nodes.includes(net.source.node) && surface.nodes.includes(sink.node))) } as unknown as Json
+        }) }),
+    }
+    const failures = materialize(tx, graphId, tx.current.graphs[graphId]!, placed, 0, 0, [])
+    if (failures.length > 0) return undefined
+  }
+  const combined = tx.current.graphs[graphId]!
+  return serializeSelection(tx.current, graphId, {
+    nodes: Object.keys(combined.nodes),
+    reroutes: Object.keys(combined.reroutes),
+    groups: Object.keys(tx.current.view.graphs[graphId]?.groups ?? {}),
+  })
+}
+
 interface DefinitionPastePlan {
   readonly ids: ReadonlyMap<string, string>
   readonly retainedOccurrenceOwners?: ReadonlySet<string>
@@ -799,6 +878,7 @@ export interface ClipboardPastePlan {
   readonly invocation: CommandInvocation
   readonly nodeIds: readonly string[]
   readonly rerouteIds: readonly string[]
+  readonly groupIds: readonly string[]
 }
 
 /**
@@ -904,6 +984,7 @@ export function planClipboardPaste(
   // (group-alloc.ts), same exhaustion boundary as materialize.
   const groupFloor = groupAllocationFloor(doc, graphId)
   if (normalized.groups.length > Number.MAX_SAFE_INTEGER - groupFloor) return undefined
+  const groupIds = normalized.groups.map((_, index) => `grp${groupFloor + index}`)
   const nodeIds = normalized.nodes.map(() => formatAllocatedId('n', ordinal++, actor))
   const rerouteIds = normalized.reroutes.map(() => formatAllocatedId('r', ordinal++, actor))
   const pasteEnvelope = connectInputs && normalized.version >= 2
@@ -932,6 +1013,7 @@ export function planClipboardPaste(
     invocation,
     nodeIds,
     rerouteIds,
+    groupIds,
   }
 }
 

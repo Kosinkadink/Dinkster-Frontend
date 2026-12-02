@@ -35,8 +35,8 @@ test('Enter chooses the current row: "more" opens the rest of its group, a comma
   await expect(search.getByRole('group', { name: /^Nodes/ }).getByRole('option')).toHaveCount(8)
   await expect(current(search)).toHaveText(/Image List to Batch/)
 
-  const switchRow = search.getByRole('option', { name: /Live sampling previews/ })
-  const toggle = switchRow.getByRole('switch', { name: 'Live sampling previews' })
+  const switchRow = search.getByRole('option', { name: /Live previews/ })
+  const toggle = switchRow.getByRole('switch', { name: 'Live previews' })
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await switchRow.hover()
   await expect(switchRow).toHaveAttribute('aria-selected', 'true')
@@ -90,7 +90,7 @@ test('the preview floats beside the list on a node or blueprint row and is gone 
   await search.getByRole('option', { name: /Upscale image 2x\s*Blueprint/ }).hover()
   await expect(preview.getByRole('heading')).toHaveText('Upscale image 2x')
   expect((await preview.boundingBox())!.y).toBe(panel.y)
-  for (const name of [/Live sampling previews/, /Image to video\s*Film grain tests/, /Image to video\s*Edited/, /5 more nodes/]) {
+  for (const name of [/Live previews/, /Image to video\s*Film grain tests/, /Image to video\s*Edited/, /5 more nodes/]) {
     await search.getByRole('option', { name }).hover()
     await expect(preview).toHaveCount(0)
   }
