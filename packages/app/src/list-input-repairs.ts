@@ -5,6 +5,9 @@ import {
 } from '@dinkster/core'
 import { resolveNodeOccurrence } from './problem-display.js'
 
+const getItemType = 'dinkster.utilities.get_item_from_list'
+const createListType = 'dinkster.utilities.create_list'
+
 export type ListInputRepair = 'repeat-items' | 'use-one-item' | 'put-in-list'
 
 export function listInputDirection(diagnostic: Diagnostic): 'list' | 'single' | undefined {
@@ -60,8 +63,8 @@ export function listInputActions(document: WorkflowDocument, resolve: SchemaReso
   const target = listInputTarget(document, diagnostic)
   if (target?.from === undefined) return []
   return listInputDirection(diagnostic) === 'list'
-    ? ['repeat-items', ...(resolve('dinkster.utilities.get_item_from_list') === undefined ? [] : ['use-one-item' as const])]
-    : resolve('dinkster.utilities.create_list') === undefined ? [] : ['put-in-list']
+    ? ['repeat-items', ...(resolve(getItemType) === undefined ? [] : ['use-one-item' as const])]
+    : resolve(createListType) === undefined ? [] : ['put-in-list']
 }
 
 /** Insertion and the two replacement deliveries are one undoable command. */
@@ -71,7 +74,7 @@ export function listInputInsertion(document: WorkflowDocument, resolve: SchemaRe
   if (!listInputActions(document, resolve, diagnostic).includes(action)) return undefined
   const target = listInputTarget(document, diagnostic)!
   const graphId = target.graph.id
-  const type = action === 'use-one-item' ? 'dinkster.utilities.get_item_from_list' : 'dinkster.utilities.create_list'
+  const type = action === 'use-one-item' ? getItemType : createListType
   const schema = resolve(type)!
   const dynamic = initialDynamicStateOf(schema)
   const node = { id: asNodeId(nodeId), type, values: defaultValuesOf(schema) as Record<string, Json>, dynamic }
