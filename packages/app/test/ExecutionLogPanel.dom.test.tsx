@@ -104,6 +104,7 @@ function mount(props: {
   executions?: () => readonly ExecutionState[]
   active?: () => ExecutionState | undefined
   onFocusNode?: (execution: ExecutionState, id: string) => void
+  onShowProjects?: () => void
   filterRequest?: () => { readonly runtimeNodeIds: readonly string[]; readonly token: number } | undefined
   onFilterApplied?: (token: number) => void
 }): HTMLElement {
@@ -116,6 +117,7 @@ function mount(props: {
       active={active}
       nodeTitle={(_execution, id) => `Title of ${id}`}
       {...(props.onFocusNode !== undefined ? { onFocusNode: props.onFocusNode } : {})}
+      {...(props.onShowProjects !== undefined ? { onShowProjects: props.onShowProjects } : {})}
       {...(props.filterRequest !== undefined ? { filterRequest: props.filterRequest } : {})}
       {...(props.onFilterApplied !== undefined ? { onFilterApplied: props.onFilterApplied } : {})}
     />
@@ -211,6 +213,28 @@ describe('executionLogRows', () => {
 })
 
 describe('ExecutionLogPanel', () => {
+  it('offers Projects for an installation mismatch, not for an ordinary run error', async () => {
+    const normalizer = new DinksterNormalizer(asConnectionId('c0'))
+    const [active, setActive] = createSignal<ExecutionState>()
+    const onShowProjects = vi.fn()
+    const root = mount({ active, onShowProjects })
+    for (const kind of ['project-environment', 'internal']) {
+      const store = new ExecutionStore()
+      for (const event of normalizer.normalize({ type: 'job_state', jobId: 'run-1',
+        state: 'failed', error: { kind, message: 'Project "Portrait" runs on another installation. Open Projects, then open "Portrait" to run it there.' },
+      })) store.apply(event)
+      setActive(store.get({ connection: asConnectionId('c0'), prompt: asPromptId('run-1') }))
+      await flush()
+      const button = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Projects')
+      if (kind === 'project-environment') {
+        expect(root.textContent).toContain('Project "Portrait" runs on another installation.')
+        expect(button).toBeDefined()
+        button!.click()
+        expect(onShowProjects).toHaveBeenCalledOnce()
+      } else expect(button).toBeUndefined()
+    }
+  })
+
   it('updates one progress line at its original position and settles it on success or stopping', async () => {
     const [active, setActive] = createSignal(entry({
       nodes: { sampler: { state: 'running' } },

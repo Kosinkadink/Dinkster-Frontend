@@ -96,6 +96,7 @@ export interface ExecutionLogPanelProps {
   /** Focus/center the node on canvas. */
   readonly onFocusNode?: (execution: ExecutionState, runtimeNodeId: string) => void
   readonly canFocusNode?: (execution: ExecutionState, runtimeNodeId: string) => boolean
+  readonly onShowProjects?: () => void
   /**
    * External ask to show one scene node's rows, as the set of runtime ids
    * attributed to it; the token distinguishes repeats.
@@ -357,7 +358,14 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                     <Show when={runtime().currentInputs}><pre class="traceback">{JSON.stringify(runtime().currentInputs, null, 2)}</pre></Show>
                   </>}</Show>}
                 >
-                  <Show when={row().progress} fallback={<span classList={{ 'execution-log-console': row().rewriteId !== undefined }}>{row().message}</span>}>{(progress) => {
+                  <Show when={row().progress} fallback={<>
+                    <span classList={{ 'execution-log-console': row().rewriteId !== undefined }}>{row().message}</span>
+                    <Show when={row().runtime?.exceptionType === 'project-environment' && props.onShowProjects}>
+                      {' '}<ProductButton variant="ghost" size="compact" onClick={() => props.onShowProjects?.()}>
+                        {message('shell.panel.projects.title')}
+                      </ProductButton>
+                    </Show>
+                  </>}>{(progress) => {
                     const count = (lowercase = false) => progress().total !== undefined && progress().total! > 0
                       ? message(lowercase ? 'executionLog.progress.phaseCount' : 'executionLog.progress.count', { step: progress().step ?? 0, total: progress().total! })
                       : message(lowercase ? 'executionLog.progress.phaseStep' : 'executionLog.progress.step', { step: progress().step ?? 0 })
