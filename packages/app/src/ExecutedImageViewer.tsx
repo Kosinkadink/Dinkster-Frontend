@@ -69,8 +69,10 @@ export function ViewerImage(props: {
 }) {
   const [url, setUrl] = createSolidSignal(props.image.load === undefined ? props.image.url : '')
   const [color, setColor] = createSolidSignal<string>()
+  const [ready, setReady] = createSolidSignal(false)
   createEffect(() => {
     const image = props.image
+    setReady(false)
     if (image.load === undefined) { setUrl(image.url); return }
     const controller = new AbortController()
     let ownedUrl: string | undefined
@@ -103,9 +105,10 @@ export function ViewerImage(props: {
     })
   })
   return <>
-    <Show when={url()} fallback={<span role="status">Loading image...</span>}>
+    <Show when={!ready()}><span class="output-image-pending" aria-hidden="true" /></Show>
+    <Show when={url()}>
       <img src={url()} alt={props.alt} classList={{ fit: props.fit === true }} style={props.style}
-        onLoad={(event) => props.onLoad?.(event.currentTarget)} onError={() => props.onError()} />
+        onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
     <Show when={color()}>{(label) => <span class="output-preview-color">Preview color: {label()} (display only)</span>}</Show>
   </>

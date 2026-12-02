@@ -18,6 +18,7 @@ export function CollectionImage(props: {
   const [visible, setVisible] = createSignal(props.loading === 'eager')
   const [failed, setFailed] = createSignal(false)
   const [rendered, setRendered] = createSignal<string>()
+  const [loaded, setLoaded] = createSignal<string>()
   onMount(() => {
     visibilityObserver ??= new IntersectionObserver((entries) => {
       for (const entry of entries)
@@ -44,6 +45,7 @@ export function CollectionImage(props: {
     const direct = props.entry.thumbUrl
     const render = direct === undefined ? props.entry.thumbRender : undefined
     setRendered(undefined)
+    setLoaded(undefined)
     setFailed(false)
     if (render === undefined || !visible()) return
     let live = true
@@ -54,8 +56,15 @@ export function CollectionImage(props: {
       () => { if (live) { setFailed(true); props.onError?.() } },
     )
   })
-  return <span ref={host} class="collection-image"><Show when={!failed() ? props.entry.thumbUrl ?? rendered() : undefined} fallback={props.fallback}>
-    {(url) => <img class={props.class} src={url()} alt={props.alt} loading={props.loading ?? 'lazy'} decoding="async"
-      onError={() => { setFailed(true); props.onError?.() }} onLoad={props.onLoad} />}
-  </Show></span>
+  return <span ref={host} class="collection-image">
+    <Show when={!failed() && (props.entry.thumbUrl !== undefined || props.entry.thumbRender !== undefined)} fallback={props.fallback}>
+      <Show when={props.entry.thumbUrl ?? rendered()} fallback={<span class={props.class} classList={{ 'collection-image-pending': true }} aria-hidden="true" />}>
+        {(url) => <img class={props.class} classList={{ 'collection-image-pending': loaded() !== url() }} src={url()} alt={props.alt} loading={props.loading ?? 'lazy'} decoding="async"
+          onError={() => { setFailed(true); props.onError?.() }} onLoad={(event) => {
+            setLoaded(event.currentTarget.getAttribute('src') ?? undefined)
+            props.onLoad?.(event)
+          }} />}
+      </Show>
+    </Show>
+  </span>
 }

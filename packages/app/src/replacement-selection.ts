@@ -1,11 +1,13 @@
 import {
   admittedInputType,
   allRowsOf,
+  asLinkId,
   asNodeId,
   asPortId,
   asRerouteId,
   boundaryItems,
   buildGraphConnectivity,
+  buildRerouteIndex,
   catalogTypesCompatible,
   canonicalJson,
   canonicalTypeIdOf,
@@ -35,6 +37,7 @@ import {
   scopeRowsOf,
   solveGraphTypes,
   subgraphDefIdOf,
+  traceEndpoint,
   typesCompatible,
   type BoundaryBinding,
   type CommandInvocation,
@@ -122,6 +125,192 @@ interface ReplacementRowLoss {
   readonly side: 'inputs' | 'outputs'
   readonly itemId: string
   readonly label: string
+}
+
+/** Reconsider original deliveries on each pass so a leader can restore a port. */
+function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: SchemaResolver, excluded: ReadonlySet<string>) {
+  const originalConnectivity = buildGraphConnectivity(before)
+  const originalIndex = buildRerouteIndex(initial)
+  const producer = (from: LinkEndpoint): PortRef | undefined => {
+    const traced = traceEndpoint(initial, from, originalIndex)
+    return traced.kind === 'output' ? traced.ref : undefined
+  }
+  const original = new Map(Object.values(before.nodes).flatMap((node) => {
+    const schema = resolve(node.type)
+    return schema === undefined || excluded.has(node.id) ||
+      !allRowsOf(schema.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice')
+      ? [] : [[node.id, elaborateInterface(schema, node, originalConnectivity(node.id), { promoteGhosts: false })] as const]
+  }))
+  let graph = initial
+  let ports = new Map<string, string | undefined>()
+  const visited = new Set<string>()
+  for (let pass = 0; pass < DEFAULT_ELAB_BUDGET.maxItems; pass++) {
+    const key = canonicalJson([graph.links, graph.nets] as unknown as Json)
+    if (visited.has(key)) return { graph, ports, stable: false }
+    visited.add(key)
+    const connectivity = buildGraphConnectivity(graph)
+    const solved = solveGraphTypes(graph, resolve, { promoteGhosts: false })
+    const mappings = new Map<string, string | undefined>()
+    const address = (node: string, direction: string, port: string) => JSON.stringify([node, direction, port])
+    const mappedPins = new Map<string, { before: ElaboratedInput | ElaboratedOutput; after: ElaboratedInput | ElaboratedOutput }>()
+    const interfaces = new Map<string, ReturnType<typeof elaborateInterface>>()
+    const inputAt = (ref: PortRef): ElaboratedInput | undefined => {
+      const node = graph.nodes[ref.node]
+      const schema = node === undefined ? undefined : resolve(node.type)
+      if (node === undefined || schema === undefined) return undefined
+      let elaborated = interfaces.get(node.id)
+      if (elaborated === undefined) {
+        elaborated = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
+        interfaces.set(node.id, elaborated)
+      }
+      return elaborated.items.find((pin): pin is ElaboratedInput => pin.kind === 'input' && pin.address.port === ref.port)
+    }
+    const compatible = (from: TypeExpr, to: TypeExpr) => {
+      const acceptance = resolve.typeAcceptance?.()
+      return acceptance === undefined ? typesCompatible(from, to) : catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to)
+    }
+    for (const [id, previous] of original) {
+      const node = graph.nodes[id]
+      const schema = node === undefined ? undefined : resolve(node.type)
+      if (schema === undefined || node === undefined) continue
+      const next = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
+      if (next.diagnostics.some((item) => item.severity === 'error')) return { graph, ports, stable: false }
+      if (canonicalJson((previous.choices ?? {}) as unknown as Json) === canonicalJson((next.choices ?? {}) as unknown as Json)) continue
+      for (const direction of ['input', 'output'] as const) {
+        const pins = (items: typeof next.items) => items.filter((pin): pin is ElaboratedInput | ElaboratedOutput =>
+          pin.kind === direction && pin.kept === undefined && pin.origin.kind !== 'selector' &&
+          (pin.kind !== 'input' || (pin.spec.hidden !== true && pin.spec.socketless !== true)) &&
+          (pin.kind !== 'output' || pin.wireable !== false))
+        const oldPins = pins(previous.items).filter((pin) => {
+          const port = pin.address.port
+          return (
+            Object.values(initial.links).some((wire) => {
+            const end = direction === 'input' ? wire.to : wire.from
+            return isPortEndpoint(end) && end.node === id && end.port === port
+          }) || Object.values(initial.nets).some((net) => direction === 'output'
+            ? net.source.node === id && net.source.port === port
+            : net.sinks.some((sink) => sink.node === id && sink.port === port))
+          )
+        })
+        const targets = pins(next.items)
+        const options = oldPins.map((pin) =>
+          targets
+          .map((target, index) => ({ target, index }))
+          .filter(({ target }) => {
+              if (
+                target.address.port === pin.address.port &&
+                canonicalJson(target.spec.type as unknown as Json) === canonicalJson(pin.spec.type as unknown as Json)
+              )
+                return true
+              const targetType = solved.portTypeOf(node.id, direction, target.address.port) ?? target.spec.type
+              const accepts = (other: TypeExpr, acceptsList = false) => {
+                const from = direction === 'input' ? other : targetType
+                const to = direction === 'input'
+              ? admittedInputType(targetType, target.kind === 'input' && target.spec.acceptsList === true, cardinalityOf(from))
+              : admittedInputType(other, acceptsList, cardinalityOf(from))
+                const acceptance = resolve.typeAcceptance?.()
+                return acceptance === undefined
+              ? typesCompatible(from, to)
+              : (catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to))
+              }
+              const neighbors: boolean[] = []
+              for (const wire of Object.values(initial.links)) {
+                const from = producer(wire.from)
+                const end = direction === 'input' ? wire.to : from
+                if (end === undefined || !isPortEndpoint(end) || end.node !== id || end.port !== pin.address.port) continue
+                const other = direction === 'input' ? from : wire.to
+                if (other !== undefined && isPortEndpoint(other))
+                  neighbors.push(accepts(
+                    solved.portTypeOf(other.node, direction === 'input' ? 'output' : 'input', other.port) ?? pin.spec.type,
+                    direction === 'output' && inputAt(other)?.spec.acceptsList === true,
+                  ))
+              }
+              for (const net of Object.values(initial.nets)) {
+                if (direction === 'output' && net.source.node === id && net.source.port === pin.address.port)
+                  neighbors.push(...net.sinks.map((sink) => accepts(
+                    solved.portTypeOf(sink.node, 'input', sink.port) ?? pin.spec.type, inputAt(sink)?.spec.acceptsList === true,
+                  )))
+                if (direction === 'input' && net.sinks.some((sink) => sink.node === id && sink.port === pin.address.port))
+                  neighbors.push(accepts(solved.portTypeOf(net.source.node, 'output', net.source.port) ?? pin.spec.type))
+              }
+              return neighbors.length === 0 ? accepts(pin.spec.type) : direction === 'output' ? neighbors.some(Boolean) : neighbors.every(Boolean)
+            })
+            .sort((a, b) => Number(b.target.spec.id === pin.spec.id) - Number(a.target.spec.id === pin.spec.id)),
+        )
+        const assigned = new Map<number, number>()
+        const match = (index: number, seen: Set<number>): boolean => {
+          const available = options[index]!.find(({ index: target }) => !seen.has(target) && !assigned.has(target))
+          if (available !== undefined) {
+            assigned.set(available.index, index)
+            return true
+          }
+          for (const { index: target } of options[index]!) {
+            if (seen.has(target)) continue
+            seen.add(target)
+            const owner = assigned.get(target)
+            if (owner === undefined || match(owner, seen)) {
+              assigned.set(target, index)
+              return true
+            }
+          }
+          return false
+        }
+        // Reserve exact names before filling spare accepting slots.
+        for (const [index, pin] of oldPins.entries()) {
+          const exact = options[index]!.find(({ target }) => target.address.port === pin.address.port)
+          if (exact !== undefined && !assigned.has(exact.index)) assigned.set(exact.index, index)
+        }
+        for (let index = 0; index < oldPins.length; index++)
+          if (![...assigned.values()].includes(index)) match(index, new Set())
+        for (const [index, pin] of oldPins.entries()) {
+          const target = [...assigned].find(([, owner]) => owner === index)?.[0]
+          mappings.set(address(id, direction, pin.address.port), target === undefined ? undefined : targets[target]!.address.port)
+          if (target !== undefined) mappedPins.set(address(id, direction, pin.address.port), { before: pin, after: targets[target]! })
+        }
+      }
+    }
+    const endpoint = (end: LinkEndpoint, direction: 'input' | 'output'): LinkEndpoint | undefined => {
+      if (!isPortEndpoint(end)) return end
+      const key = address(end.node, direction, end.port)
+      if (!mappings.has(key)) return end
+      const port = mappings.get(key)
+      return port === undefined ? undefined : { ...end, port: asPortId(port) }
+    }
+    const retainsDelivery = (from: LinkEndpoint, to: LinkEndpoint): boolean => {
+      const source = producer(from)
+      if (source === undefined || !isPortEndpoint(to)) return true
+      const pin = mappedPins.get(address(source.node, 'output', source.port))
+      if (pin === undefined || (pin.before.address.port === pin.after.address.port &&
+        canonicalJson(pin.before.spec.type as unknown as Json) === canonicalJson(pin.after.spec.type as unknown as Json))) return true
+      const sink = endpoint(to, 'input')
+      if (sink === undefined || !isPortEndpoint(sink)) return false
+      const fromType = solved.portTypeOf(source.node, 'output', pin.after.address.port) ?? pin.after.spec.type
+      const target = inputAt(sink)
+      const toType = solved.portTypeOf(sink.node, 'input', sink.port) ?? target?.spec.type
+      return toType === undefined || compatible(fromType, admittedInputType(toType,
+        target?.kind === 'input' && target.spec.acceptsList === true, cardinalityOf(fromType)))
+    }
+    graph = {
+      ...initial,
+      links: Object.fromEntries(Object.entries(initial.links).flatMap(([id, wire]) => {
+        const from = endpoint(wire.from, 'output')
+        const to = endpoint(wire.to, 'input')
+        return from === undefined || to === undefined || !retainsDelivery(wire.from, wire.to) ? [] : [[id, { ...wire, from, to }]]
+      })),
+      nets: Object.fromEntries(Object.entries(initial.nets).flatMap(([id, net]) => {
+        const source = endpoint(net.source, 'output')
+        if (source === undefined || !isPortEndpoint(source)) return []
+        const sinks = net.sinks.flatMap((sink) => {
+          const to = endpoint(sink, 'input')
+          return to !== undefined && isPortEndpoint(to) && retainsDelivery(net.source, sink) ? [to] : []
+        })
+        return [[id, { ...net, source, sinks }]]
+      })),
+    }
+    ports = mappings
+    if (canonicalJson([graph.links, graph.nets] as unknown as Json) === key) return { graph, ports, stable: true }
+  }
+  return { graph, ports, stable: false }
 }
 
 function materializeReplacementPin(
@@ -216,6 +405,20 @@ export function replacementSlotMappings(
   readonly rowLosses: readonly ReplacementRowLoss[]
   readonly callerUnbinds: readonly CommandInvocation[]
   readonly callerNets: readonly { readonly graphId: string; readonly netId: string }[]
+  readonly remoteMappings?: readonly {
+    readonly graphId: string
+    readonly node: string
+    readonly port: string
+    readonly target: string
+    readonly direction: 'input' | 'output'
+  }[]
+  readonly occurrenceMappings?: readonly {
+    readonly owner: string
+    readonly node: string;
+    readonly port: string
+    readonly target: string | null
+    readonly direction: 'input' | 'output'
+  }[]
   readonly callerLosses: readonly {
     readonly graphId: string
     readonly scene: Scene
@@ -1308,6 +1511,17 @@ export function replacementSlotMappings(
       [item.binds, ...(item.alsoBinds ?? [])].some((binding) => 'node' in binding && selection.has(binding.node)),
     )
   const trialCommands = projectsReplacementState ? coreCommandRegistry() : undefined
+  const remoteBaseline = (source: GraphDef): GraphDef => ({
+    ...source,
+    nodes: { ...source.nodes, ...callerContexts.get(source)?.nodes },
+    links: {
+      ...source.links,
+      ...callerContexts.get(source)?.links,
+      ...Object.fromEntries((occurrenceOutputs.get(source) ?? []).map(({ id, from, to }) => [id, { id: asLinkId(id), from, to }])),
+    },
+    nets: { ...source.nets, ...callerContexts.get(source)?.nets },
+    reroutes: { ...source.reroutes, ...callerContexts.get(source)?.reroutes },
+  })
   const acceptsMappings = (proposed: readonly ReplacementSlotMapping[]): boolean | undefined => {
     if (baselines.length === 0 || !proposed.every((item) => item.wires.every(solvableWire)) || !unresolvedInputsRemoved(proposed))
       return undefined
@@ -1410,6 +1624,11 @@ export function replacementSlotMappings(
             })),
           },
         }
+      }
+      if (hasRemoteChoices) {
+        const rematched = rematchRemoteChoices(remoteBaseline(source), trial, trialResolve, selection)
+        if (!rematched.stable) return undefined
+        trial = rematched.graph
       }
       const baseConnectivity = buildGraphConnectivity(trial)
       if (
@@ -1612,7 +1831,11 @@ export function replacementSlotMappings(
               (item.kind !== 'output' || item.wireable !== false),
           )
       const stored = structuredClone(dynamic)
-      for (const target of targets) targetPins.set(`${direction}:${target.address.port}`, { target, stored })
+      for (const target of targets)
+        targetPins.set(`${direction}:${target.address.port}`, {
+          target,
+          stored,
+        })
       const candidates = ordered.map((group) =>
         targets
           .map((target, index) => ({ target, index }))
@@ -1779,12 +2002,177 @@ export function replacementSlotMappings(
   }
   const rowLosses = rowLossesFor(mappings)
   const callerLosses = callerLossesFor(rowLosses, mappings, dynamic)
+  const remoteMappings: {
+    graphId: string; node: string; port: string; target: string; direction: 'input' | 'output'
+  }[] = []
+  const occurrenceMappings: {
+    owner: string
+    node: string
+    port: string
+    target: string | null
+    direction: 'input' | 'output'
+  }[] = []
+  if (stable && hasRemoteChoices) {
+    const prospectiveTx = createTransactionBuilder(document)
+    const invocation = replacementSelectionInvocation(
+      graph,
+      selection,
+      schema,
+      `n${graph.nextOrdinal}`,
+      { x: 0, y: 0 },
+      {
+        mappings,
+        dynamic,
+        constructs,
+        ...callerLosses,
+        losses: [],
+        stable: true,
+      },
+    )!
+    if (
+      executeCommand(coreCommandRegistry().get(invocation.command)!, document, invocation.params, prospectiveTx, { kind: 'initial' }).some(
+        (item) => item.severity === 'error',
+      )
+    )
+      stable = false
+    for (const before of reachableDefinitions) {
+      const initial = prospectiveTx.current.graphs[before.id]!
+      const resolver = documentResolver(prospectiveTx.current, trialResolve)
+      const remote = rematchRemoteChoices(before, initial, resolver, before.id === graph.id ? selection : new Set())
+      const remoteScene = buildScene({
+        document,
+        graphId: before.id,
+        resolve: documentResolver(document, resolve),
+        tokens: defaultTokens,
+        measure: (text) => text.length * 6,
+        widgetMeasure: () => undefined,
+      })
+      stable &&= remote.stable
+      for (const [key, target] of remote.ports) {
+        const [node, direction, port] = JSON.parse(key) as [string, 'input' | 'output', string]
+        if (target !== undefined && target !== port) remoteMappings.push({ graphId: before.id, node, direction, port, target })
+      }
+      for (const [id, wire] of Object.entries(initial.links)) {
+        const next = remote.graph.links[id]
+        if (next === undefined) {
+          const drawn = remoteScene.links.find((item) => item.id === id)
+          if (drawn === undefined) stable = false
+          else
+            callerLosses.callerLosses.push({
+              graphId: before.id,
+              scene: remoteScene,
+              wire: drawn,
+              incoming: false,
+            })
+        }
+      }
+      for (const [id, net] of Object.entries(initial.nets)) {
+        const next = remote.graph.nets[id]
+        if (next === undefined) {
+          callerLosses.callerNets.push({ graphId: before.id, netId: id })
+          for (const wire of remoteScene.links.filter((wire) => wire.netId === id))
+            callerLosses.callerLosses.push({
+              graphId: before.id,
+              scene: remoteScene,
+              wire,
+              incoming: false,
+            })
+        } else {
+          for (const sink of net.sinks) {
+            const target = next.sinks.find((candidate) => candidate.node === sink.node && candidate.port === sink.port)
+            if (target !== undefined) continue
+            const mapped = remote.ports.get(JSON.stringify([sink.node, 'input', sink.port]))
+            if (mapped !== undefined && next.sinks.some((candidate) => candidate.node === sink.node && candidate.port === mapped)) continue
+            const drawn = remoteScene.links.find(
+              (wire) => wire.netId === id && wire.to.kind === 'port' &&
+            wire.to.node === sink.node && wire.to.port === sink.port,
+            )
+            if (drawn === undefined) stable = false
+            else
+              callerLosses.callerLosses.push({
+                graphId: before.id,
+                scene: remoteScene,
+                wire: drawn,
+                incoming: true,
+              })
+          }
+        }
+      }
+    }
+    for (const source of occurrenceGraphs) {
+      const owner = occurrenceOwners.get(source)!
+      const initial = trialGraph(mappings, dynamic, source)
+      const remote = rematchRemoteChoices(source, initial, trialResolve, selection)
+      if (!remote.stable) stable = false
+      const localScene = buildScene({
+        document,
+        graphId: graph.id,
+        resolve: documentResolver(document, resolve),
+        tokens: defaultTokens,
+        measure: (text) => text.length * 6,
+        widgetMeasure: () => undefined,
+        occurrence: { owner, plannerAvailable: true },
+      })
+      const effective = effectiveOccurrenceTopology(document, documentResolver(document, resolve), owner)
+      for (const [key, target] of remote.ports) {
+        const [node, direction, port] = JSON.parse(key) as [string, 'input' | 'output', string]
+        if (target === port) continue
+        const side = direction === 'input' ? 'to' : 'from'
+        const deliveries = effective.links.filter((wire) => {
+          const end = wire[side].endpoint
+          return isPortEndpoint(end) && end.node === node && end.port === port
+        })
+        // A shared delivery needs the same replacement in every use.
+        if (deliveries.some((wire) => wire.identity.kind !== 'occurrence')) {
+          const rootTarget = rematchRemoteChoices(graph, trialGraph(mappings), trialResolve, selection).ports.get(key)
+          if (rootTarget !== target) stable = false
+        }
+        if (!deliveries.some((wire) => wire.identity.kind === 'occurrence')) continue
+        occurrenceMappings.push({
+          owner: occurrenceKey(owner),
+          node,
+          port,
+          target: target ?? null,
+          direction,
+        })
+      }
+      for (const [index, delivery] of effective.links.entries()) {
+        const id = `replacement-trial-${index}`
+        if (initial.links[id] === undefined || remote.graph.links[id] !== undefined) continue
+        if (delivery.identity.kind !== 'occurrence') continue
+        const drawn = localScene.links.find(
+          (wire) => canonicalJson(wire.effectiveIdentity as unknown as Json) === canonicalJson(delivery.identity as unknown as Json),
+        )
+        const disconnect = planOccurrenceLinkCommand(document, documentResolver(document, resolve), {
+          command: 'occurrence.link.disconnect',
+          owner,
+          bodyGraph: graph.id,
+          link: delivery.identity,
+        })?.invocation
+        if (drawn === undefined || disconnect === undefined) stable = false
+        else if (
+          !callerLosses.callerLosses.some(
+            (loss) => loss.disconnect !== undefined && canonicalJson(loss.disconnect.params) === canonicalJson(disconnect.params),
+          )
+        )
+          callerLosses.callerLosses.push({
+            graphId: graph.id,
+            scene: localScene,
+            wire: drawn,
+            incoming: false,
+            disconnect,
+          })
+      }
+    }
+  }
   return {
     mappings,
     losses: losses.filter((wire) => !belongsToLostRow(wire, rowLosses)),
     dynamic,
     constructs,
     ...callerLosses,
+    remoteMappings,
+    occurrenceMappings,
     stable:
       stable &&
       callerLosses.stable &&
@@ -1822,7 +2210,7 @@ export function replacementSelectionInvocation(
   if (!plan.stable) return undefined
   const invocations: CommandInvocation[] = [
     // Snapshot-backed occurrence commands run before the definition changes.
-    ...plan.callerLosses.flatMap((loss) => loss.disconnect === undefined ? [] : [loss.disconnect]),
+    ...plan.callerLosses.flatMap((loss) => (loss.disconnect === undefined ? [] : [loss.disconnect])),
     {
       command: 'node.add',
       params: {
@@ -1856,7 +2244,8 @@ export function replacementSelectionInvocation(
     if (disconnect !== undefined) continue
     if (wire.boundary) continue
     if (wire.netId !== undefined && removedCallerNets.has(`${callerGraph}:${wire.netId}`)) continue
-    if (wire.netId === undefined) invocations.push({ command: 'graph.deleteItems', params: { graphId: callerGraph, linkIds: [wire.id] } })
+    if (wire.netId === undefined)
+      invocations.push({ command: 'graph.deleteItems', params: { graphId: callerGraph, linkIds: [wire.id] } })
     else if (incoming && wire.to.kind === 'port')
       invocations.push({ command: 'net.disconnectInput', params: { graphId: callerGraph, to: { node: wire.to.node, port: wire.to.port } } })
     else if (!removedCallerNets.has(`${callerGraph}:${wire.netId}`)) {
@@ -1945,7 +2334,12 @@ export function replacementSelectionInvocation(
     params: {
       graphId,
       nodeIds: [...selection],
-      replacement: { nodeId, mappings: plan.mappings.map(({ node, port, target, direction }) => ({ node, port, target, direction })) },
+      replacement: {
+        nodeId,
+        mappings: plan.mappings.map(({ node, port, target, direction }) => ({ node, port, target, direction })),
+        remoteMappings: (plan.remoteMappings ?? []) as unknown as Json,
+        occurrenceMappings: (plan.occurrenceMappings ?? []) as unknown as Json,
+      },
     },
   })
   return { command: 'batch', params: { invocations } as unknown as Json }
