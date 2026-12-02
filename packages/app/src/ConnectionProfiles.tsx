@@ -9,10 +9,11 @@ import {
 import { canonicalBackendUrl } from './app-state.js'
 import { desktopBridge, type DesktopConnectionCredentials } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
-import { ProductButton, ProductTextButton } from '@dinkster/ui'
+import { ProductButton } from '@dinkster/ui'
 import { ProductTextInput } from './ProductControls.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { scopedStorageKey } from './projects.js'
+import Trash2 from 'lucide-solid/icons/trash-2'
 
 /** Profile identities stay intact because desktop credentials are keyed by profile id. */
 export function createConnectionProfiles() {
@@ -135,7 +136,7 @@ export function ConnectionCredentialControls(props: {
     <For each={profiles()}>{(profile) => <div data-profile={profile.id}>
       <Show when={props.connections.hasCredential(profile.id)}><span class="backend-badge" data-testid="profile-credential-badge">{message('connectionProfiles.badge.tokenInKeychain')}</span></Show>
       <Show when={props.connections.custody()}><ProductActionFooter>
-        <Show when={props.connections.hasCredential(profile.id)}><ProductTextButton intent="remove" data-testid="profile-token-clear" disabled={props.connections.busy()} onClick={() => { void props.connections.clearToken(profile) }} label={message('connectionProfiles.action.clearToken')} /></Show>
+        <Show when={props.connections.hasCredential(profile.id)}><ProductButton density="panel" icon={Trash2} intent="remove" data-testid="profile-token-clear" disabled={props.connections.busy()} onClick={() => { void props.connections.clearToken(profile) }}>{message('connectionProfiles.action.clearToken')}</ProductButton></Show>
       </ProductActionFooter></Show>
     </div>}</For>
     <form class="connection-profile-token-editor" onSubmit={(event) => { event.preventDefault(); void save() }}>

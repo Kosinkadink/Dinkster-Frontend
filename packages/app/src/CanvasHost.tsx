@@ -257,6 +257,7 @@ import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
 import { boundaryItems } from '@dinkster/core'
+import Undo2 from 'lucide-solid/icons/undo-2'
 
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
 
@@ -5612,7 +5613,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           plan.rowLosses.length === 0 ? 'palette.replace.removed' : wireCount === 0 ? 'palette.replace.rowsRemoved' : 'palette.replace.mixedRemoved', {
           count: wireCount, rows: plan.rowLosses.length,
         }), {
-          tone: 'info', action: { label: message('command.edit.undo'), onSelect: () => {
+          tone: 'info', action: { label: message('command.edit.undo'), icon: Undo2, onSelect: () => {
             if (tab.execution === undefined && tab.store === store && store.revision === revision && activeTab() === tab && currentGraphId(tab) === graphId &&
               (viewInstancePath(tab) ?? []).join('/') === owner.pathKey && store.undo()) controller.setSelection([...nodeIds])
           } },

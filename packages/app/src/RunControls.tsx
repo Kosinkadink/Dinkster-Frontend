@@ -2,7 +2,7 @@ import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { ExecutionState } from '@dinkster/client'
 import { executionKey, formatNumber, formatRelativeTime, t } from '@dinkster/core'
-import { ProductCancelButton, ProductMenu, ProductProgress, ProductRunActivity, ProductTextButton } from '@dinkster/ui'
+import { ProductCancelButton, ProductMenu, ProductProgress, ProductRunActivity, ProductButton as SharedButton } from '@dinkster/ui'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Clock from 'lucide-solid/icons/clock'
@@ -15,6 +15,7 @@ import { ExecutionOpenButton, executionProgress, executionStatusLabel, type Exec
 import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
+import Copy from 'lucide-solid/icons/copy'
 
 /** Names a node of a run by its runtime id, as the canvas does. */
 export type RunNodeTitle = (entry: ExecutionState, runtimeId: string) => string
@@ -261,7 +262,7 @@ export function RunDetails(props: {
     </dl>
     <Show when={props.onCopyDetails || props.onPin}>
       <div class="run-details-actions">
-        <Show when={props.onCopyDetails}>{(copy) => <ProductTextButton label={message('library.detail.copy')} onClick={() => copy()()} />}</Show>
+        <Show when={props.onCopyDetails}>{(copy) => <SharedButton density="panel" icon={Copy} onClick={() => copy()()}>{message('library.detail.copy')}</SharedButton>}</Show>
         <Show when={props.onPin}>{(pin) => <ProductButton icon={Pin} size="compact" data-testid="execution-pin" aria-pressed={props.pinned === true} onClick={() => pin()()}>{message('runs.pin')}</ProductButton>}</Show>
       </div>
     </Show>

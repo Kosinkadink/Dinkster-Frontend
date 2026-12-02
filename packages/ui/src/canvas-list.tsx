@@ -13,7 +13,9 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens } from '@dinkster/canvas'
+import type { LucideIcon } from 'lucide-solid'
 import { createListPointer } from './list-pointer.js'
+import { ProductButton } from './controls.js'
 import {
   CanvasRowField,
   canvasSideLayout,
@@ -82,10 +84,11 @@ export interface CanvasListOption {
   readonly disabled?: boolean
 }
 
-/** A text action at the foot of a list or on its status line. */
+/** A small filled action at the foot of a list or on its status line. */
 export interface CanvasListAction {
   readonly id: string
   readonly label: string
+  readonly icon: LucideIcon
   readonly disabled?: boolean
   readonly onClick: () => void
 }
@@ -349,9 +352,9 @@ export function CanvasRowList(
     else input.setAttribute('aria-activedescendant', optionId(index))
   })
   const action = (item: CanvasListAction) => (
-    <button
-      type="button"
-      class="dinkster-canvas-list-action"
+    <ProductButton
+      density="panel"
+      icon={item.icon}
       data-action={item.id}
       data-focused={props.focusedAction === item.id}
       disabled={props.frozen === true || item.disabled === true}
@@ -360,7 +363,7 @@ export function CanvasRowList(
       onClick={() => item.onClick()}
     >
       {item.label}
-    </button>
+    </ProductButton>
   )
   const page = (direction: -1 | 1, count: number) => (
     <button

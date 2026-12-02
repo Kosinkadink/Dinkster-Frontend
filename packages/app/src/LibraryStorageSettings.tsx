@@ -1,10 +1,12 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, LibraryStorage, ModelSettingsState } from '@dinkster/client'
-import { createPageLoad, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductFieldError, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductFieldError, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 import CircleX from 'lucide-solid/icons/circle-x'
+import Eraser from 'lucide-solid/icons/eraser'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
 
 export function LibraryStorageSettings(props: {
   readonly connection: Pick<DinksterConnection, 'fetchLibraryStorage' | 'updateLibraryStorageLimit' | 'clearLibraryStorage' | 'fetchModelSettings' | 'updateModelSettings' | 'principalGeneration'>
@@ -210,7 +212,7 @@ export function LibraryStorageSettings(props: {
           <dl class="dinkster-settings-facts"><For each={byteFields}>{(field) => <div>
             <dt>{message(`storageSettings.${field}`)}</dt>
             <dd><Show when={field !== 'reclaimableBytes' || loaded()[field] !== null}><output id={`library-storage-${field}`}>{bytes(loaded()[field])}</output></Show>
-              <Show when={field === 'reclaimableBytes' && canClear() && !busy() && !load().page.pending()}><ProductTextButton label={message('storageSettings.clear')} onClick={() => setConfirmClear(true)} /></Show>
+              <Show when={field === 'reclaimableBytes' && canClear() && !busy() && !load().page.pending()}><ProductButton density="panel" icon={Eraser} onClick={() => setConfirmClear(true)}>{message('storageSettings.clear')}</ProductButton></Show>
             </dd>
           </div>}</For></dl>
           <For each={loaded().blocked}>{(reason) => <p class="dinkster-settings-note">{blockedReason(reason)}</p>}</For>
@@ -238,7 +240,7 @@ export function LibraryStorageSettings(props: {
         </ProductSettingsSection>
       </>}
     </Show>
-    <Show when={status() && !status()?.policyAvailable}><ProductTextButton label={message('storageSettings.refresh')} onClick={() => { void refresh() }} /></Show>
+    <Show when={status() && !status()?.policyAvailable}><ProductButton density="panel" icon={RotateCw} onClick={() => { void refresh() }}>{message('storageSettings.refresh')}</ProductButton></Show>
     <Show when={confirmClear()}><ProductDialog title={message('storageSettings.confirmTitle')} onDismiss={() => setConfirmClear(false)}>
       <ProductConfirmation consequence={message('storageSettings.confirmDescription', { size: bytes(status()?.reclaimableBytes ?? null) })} actionIcon={CircleX} actionLabel={message('storageSettings.clear')} intent="remove"
         pending={clearing()} pendingMessage={message('storageSettings.clearing')}
