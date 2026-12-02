@@ -1935,7 +1935,6 @@
   "problemBox.largeWholeNumberInput": "A large whole number can only go into a whole-number input.",
   "problemBox.largeWholeNumberExact": "This engine cannot keep this large whole number exact.",
   "problemBox.numberKindUnknown": "This engine cannot tell if this number is whole or decimal.",
-  "problemBox.folderKindLost": "This engine cannot keep which kind of folder this is.",
   "problemBox.fileSourceLost": "This engine cannot keep where this file came from.",
   "problemBox.extraInputNeedsType": "This extra input needs a type before it can hold a value.",
   "problemBox.bypassLoop": "Passing values through bypassed nodes makes a loop.",

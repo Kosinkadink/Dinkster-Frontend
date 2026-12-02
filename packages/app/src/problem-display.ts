@@ -528,7 +528,6 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'compile.tap.decimalIntNonConcreteTarget': 'problemBox.largeWholeNumberInput',
   'compile.value.decimalIntUnsupported': 'problemBox.largeWholeNumberExact',
   'compile.value.numericUnionUnsupported': 'problemBox.numberKindUnknown',
-  'compile.value.mountUnionUnsupported': 'problemBox.folderKindLost',
   'compile.value.assetSourceUnsupported': 'problemBox.fileSourceLost',
   'compile.value.additionalInputType': 'problemBox.extraInputNeedsType',
   'compile.bypass.cycle': 'problemBox.bypassLoop',
