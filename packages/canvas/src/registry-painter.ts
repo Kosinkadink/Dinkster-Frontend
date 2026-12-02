@@ -102,6 +102,7 @@ const RAISED_ROW_ICONS: Readonly<Record<string, NonNullable<ToolboxButton['icon'
   'core.boundingBox': 'crop',
   'core.painter': 'palette',
   'core.imageCompare': 'columns-2',
+  'core.videoFrames': 'film',
   'core.saveTarget': 'folder-output',
   'core.mount': 'folder-output',
   'core.videoEdit': 'film',
