@@ -112,8 +112,10 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
       seen.add(key)
     }
     const typeConflict = diagnostic.code === 'solve.varConflict' || diagnostic.code === 'compile.typeVariableConflict'
+    const wireMismatch = diagnostic.code === 'solve.linkMismatch' || diagnostic.code === 'compile.inputTypeMismatch' ||
+      diagnostic.code === 'solve.listIntoScalar' || diagnostic.code === 'solve.scalarIntoList'
     const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
-    if (!typeConflict && rule === undefined) return true
+    if (!typeConflict && !wireMismatch && rule === undefined) return true
     const occurrence = diagnostic.anchor?.occurrence
     const ref = diagnostic.refs?.find((entry) => entry.nodeId !== undefined)
     const resolved = occurrence === undefined || document === undefined ? undefined : resolveNodeOccurrence(document, occurrence)
@@ -121,8 +123,10 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
     const graph = resolved?.graphId ?? ref?.graphId
     if (node === undefined || graph === undefined) return true
     const key = JSON.stringify([graph, occurrence?.instancePath ?? [], node, diagnostic.severity,
-      ...(typeConflict
-        ? ['type-conflict', diagnostic.anchor?.port?.port ?? ref?.portId,
+      ...(typeConflict || wireMismatch
+        ? [typeConflict ? 'type-conflict' : diagnostic.code === 'compile.inputTypeMismatch' ? 'solve.linkMismatch' : diagnostic.code,
+          diagnostic.anchor?.port?.port ?? ref?.portId,
+          ...(wireMismatch ? [diagnostic.data?.['sourceNode'], diagnostic.data?.['sourcePort']] : []),
           diagnostic.data?.['nodeMessage'] ?? diagnostic.message]
         : ['rule', rule])])
     if (seen.has(key)) return false
