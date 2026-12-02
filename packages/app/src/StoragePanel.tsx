@@ -4,13 +4,16 @@ import { canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
 import { formatByteProgress, formatByteSize, semanticTokensForTheme } from '@dinkster/core'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import GripVertical from 'lucide-solid/icons/grip-vertical'
+import ListOrdered from 'lucide-solid/icons/list-ordered'
 import Download from 'lucide-solid/icons/download'
 import Check from 'lucide-solid/icons/check'
 import Plus from 'lucide-solid/icons/plus'
 import Upload from 'lucide-solid/icons/upload'
 import Lock from 'lucide-solid/icons/lock'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { createPageLoad, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast, type ProductMenuItem } from '@dinkster/ui'
+import { createPageLoad, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast, type ProductMenuItem } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
@@ -99,7 +102,7 @@ export function StorageFolders(props: {
   const [restartPending, setRestartPending] = createSignal(false)
   const [restartError, setRestartError] = createSignal(false)
   const [confirmRestart, setConfirmRestart] = createSignal(false)
-  const [editing, setEditing] = createSignal<'model' | 'models' | 'add-model' | 'folders'>()
+  const [editing, setEditing] = createSignal<'model' | 'models' | 'add-model' | 'folders' | 'order'>()
   const [editModel, setEditModel] = createSignal<string>()
   const [leaving, setLeaving] = createSignal<{ readonly id: string; readonly model: boolean; readonly saving?: boolean; readonly location?: string }>()
   const [replacement, setReplacement] = createSignal('')
@@ -328,17 +331,19 @@ export function StorageFolders(props: {
     await connection.updateMountAccess(id, mode, current.revision)
   })
   const useFolder = (id: string) => void perform(() => props.connection.updateProjectFolders([...selected().map((row) => row.id), id], settings()?.outputMount ?? null))
-  const move = (id: string, direction: number) => {
-    const order = selected().map((row) => row.id)
-    const visible = folders().map((row) => row.id)
-    const index = visible.indexOf(id)
-    const target = index + direction
-    if (index < 0 || target < 0 || target >= visible.length) return
-    const from = order.indexOf(id)
-    const to = order.indexOf(visible[target]!)
-    ;[order[from], order[to]] = [order[to]!, order[from]!]
-    void perform(() => props.connection.updateProjectFolders(order, settings()?.outputMount ?? null))
+  /** Puts `ids` into the slots they already hold in `all`, so rows the Order view does not show keep their places. */
+  const reslot = <T,>(all: readonly T[], id: (row: T) => string, ids: readonly string[]) => {
+    const next = [...all]
+    all.flatMap((row, index) => ids.includes(id(row)) ? [index] : [])
+      .forEach((slot, index) => { next[slot] = all.find((row) => id(row) === ids[index])! })
+    return next
   }
+  const orderModels = (ids: readonly string[]) => {
+    const state = models()!
+    void perform(() => props.connection.updateModelSettings({ ...state.settings, locations: reslot(state.settings.locations, (row) => row.id, ids) }, state.revision))
+  }
+  const orderMounts = (ids: readonly string[]) => void perform(() => props.connection.updateProjectFolders(
+    reslot(selected().map((row) => row.id), (id) => id, ids), settings()?.outputMount ?? null))
   const leave = () => {
     const target = leaving()
     if (!target) return
@@ -479,8 +484,6 @@ export function StorageFolders(props: {
       else if (mount.id === settings()?.outputMount) { setReplacement(''); setLeaving({ id: mount.id, model: false, saving: true }) }
       else changeAccess(mount.id, 'read')
     } },
-    { label: message('projectFolders.up'), disabled: disabled() || folders()[0]?.id === mount.id, onSelect: () => move(mount.id, -1) },
-    { label: message('projectFolders.down'), disabled: disabled() || folders().at(-1)?.id === mount.id, onSelect: () => move(mount.id, 1) },
     { label: message('storagePanel.readAgain'), disabled: disabled() || mount.state === 'restart-required', onSelect: () => { void perform(() => props.connection.retryMount(mount.id)) } },
     'separator',
     { label: message('projectFolders.remove'), intent: 'remove', disabled: disabled(), onSelect: () => {
@@ -648,6 +651,37 @@ export function StorageFolders(props: {
   const placeRow = (place: Place, color: string | undefined, used: boolean) => place.location
     ? modelRow(place.location, place.mount, color, used)
     : folderRow(place.mount!, used, color)
+  // The model downloads folder is read first whatever its place in the list, so it is pinned at the top.
+  const modelOrder = createMemo(() => {
+    const download = models()?.settings.downloadLocation
+    const rows = usedModels().map((location): OrderRow => ({
+      id: location.id, name: placeName({ location }), pinned: location.id === download,
+      detail: location.id === download ? message('storagePanel.downloads') : <FolderPath value={location.path} />,
+      size: location.id === download ? undefined : placeBytes({ location }),
+    }))
+    return [...rows.filter((row) => row.pinned), ...rows.filter((row) => !row.pinned)]
+  })
+  const otherOrder = createMemo(() => placesOf(usedModels(), folders()).filter((place) => !place.location).map((place): OrderRow => ({
+    id: place.mount!.id, name: placeName(place), detail: <Show when={path(place.mount!)}>{(value) => <FolderPath value={value()} />}</Show>,
+    size: placeBytes(place),
+  })))
+  const orderPage = () => <>
+    <nav class="storage-order-path">
+      <ProductIconButton icon={ChevronLeft} label={message('storagePanel.backToStorage')} onClick={() => setEditing(undefined)} />
+      <ProductButton fill="quiet" onClick={() => setEditing(undefined)}>{message('storagePanel.title')}</ProductButton>
+      <ProductIcon icon={ChevronRight} />
+      <strong aria-current="page">{message('storagePanel.order')}</strong>
+    </nav>
+    <p class="dinkster-description">{message('storagePanel.orderNote')}</p>
+    <Show when={modelOrder().length > 0}>
+      <OrderList label={message('storagePanel.orderModelFolders')} rows={modelOrder()} disabled={busy() || models()?.changesAllowed !== true}
+        moveLabel={(place) => message('storagePanel.orderMove', { place })} onReorder={orderModels} />
+    </Show>
+    <Show when={otherOrder().length > 0}>
+      <OrderList label={message('storagePanel.orderOtherPlaces')} rows={otherOrder()} disabled={disabled()}
+        moveLabel={(place) => message('storagePanel.orderMove', { place })} onReorder={orderMounts} />
+    </Show>
+  </>
   const addItems = (): MenuEntry[] => [
     ...(models()?.changesAllowed ? [{ label: message('storagePanel.addModelFolder'), disabled: busy(), onSelect: () => setEditing('add-model') }] : []),
     ...(settings()?.mountChangesAllowed ? [{ label: message('storagePanel.addMount'), disabled: busy(), onSelect: () => setEditing('folders') }] : []),
@@ -666,7 +700,10 @@ export function StorageFolders(props: {
           onCancel={() => setConfirmRestart(false)} onConfirm={() => { void restart(true) }} /></Show>
         <div class="storage-places-heading">
           <span class="dinkster-metadata">{usedPlaces().length > 0 ? placeTotal() : ''}</span>
-          <Show when={addItems().length > 0}><ProductMenu intent="add" icon={Plus} label={message('storagePanel.add')} items={addItems()} align="end" /></Show>
+          <span class="storage-places-actions">
+            <Show when={usedPlaces().length > 1}><ProductButton icon={ListOrdered} onClick={() => setEditing('order')}>{message('storagePanel.order')}</ProductButton></Show>
+            <Show when={addItems().length > 0}><ProductMenu intent="add" icon={Plus} label={message('storagePanel.add')} items={addItems()} align="end" /></Show>
+          </span>
         </div>
         <Show when={usedPlaces().length > 0} fallback={<Show when={models()}><ProductPanelMessage message={message('storagePanel.noPlaces')} /></Show>}>
           <ProductCountStrip label={message('storagePanel.places')} segments={placeBar()} legend={false} />
@@ -679,7 +716,8 @@ export function StorageFolders(props: {
         </ProductDisclosure></Show>
       </>}>
         {(editor) => <>
-          <ProductTextButton icon={ChevronLeft} label={message('storagePanel.title')} onClick={() => { setEditing(undefined); void load() }} />
+          <Show when={editor() === 'order'}>{orderPage()}</Show>
+          <Show when={editor() !== 'order'}><ProductTextButton icon={ChevronLeft} label={message('storagePanel.title')} onClick={() => { setEditing(undefined); void load() }} /></Show>
           <Show when={editor() === 'model'}><ProductSection title={message('modelSettings.edit')}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
           <Show when={editor() === 'add-model'}><ProductSection title={message('storagePanel.addModelFolder')}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
           <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendLabel="" backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { void load() }} /></Show>
@@ -688,5 +726,84 @@ export function StorageFolders(props: {
       </Show>
     </ProductPageLoad>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
+  </div>
+}
+
+type OrderRow = { readonly id: string; readonly name: string; readonly detail: JSX.Element; readonly size?: number | undefined; readonly pinned?: boolean }
+
+/** One group of the Order view: rows move by dragging their handle or with the arrow keys on it. */
+function OrderList(props: {
+  readonly label: string
+  readonly rows: readonly OrderRow[]
+  readonly disabled: boolean
+  readonly moveLabel: (place: string) => string
+  readonly onReorder: (ids: readonly string[]) => void
+}) {
+  const movable = () => props.rows.filter((row) => !row.pinned).map((row) => row.id)
+  const [draft, setDraft] = createSignal<readonly string[]>()
+  const [dragged, setDragged] = createSignal<string>()
+  let grab = 0
+  // A dropped order shows until the saved order arrives, so rows do not jump back while it is saved.
+  createEffect(() => { props.rows; if (untrack(dragged) === undefined) setDraft(undefined) })
+  const order = () => draft() ?? movable()
+  const row = (id: string) => props.rows.find((candidate) => candidate.id === id)!
+  const handles = () => !props.disabled && movable().length > 1
+  const moved = (ids: readonly string[], id: string, index: number) => {
+    const next = ids.filter((candidate) => candidate !== id)
+    next.splice(Math.max(0, Math.min(index, next.length)), 0, id)
+    return next
+  }
+  const finish = () => {
+    if (dragged() === undefined) return
+    list.querySelector<HTMLElement>('[data-dragging]')?.style.removeProperty('translate')
+    setDragged(undefined)
+    const next = draft()
+    if (next && next.join('\n') !== movable().join('\n')) props.onReorder(next)
+    else setDraft(undefined)
+  }
+  let list!: HTMLUListElement
+  const item = (current: OrderRow, handle: JSX.Element) => <li class="storage-order-row" data-order-id={current.id} data-pinned={current.pinned ? '' : undefined} data-dragging={dragged() === current.id ? 'true' : undefined}>
+    <span class="storage-order-handle">{handle}</span>
+    <span class="storage-order-text"><strong>{current.name}</strong><span class="dinkster-metadata">{current.detail}</span></span>
+    <Show when={current.size !== undefined}><span class="dinkster-metadata storage-order-size">{formatByteSize(current.size!)}</span></Show>
+  </li>
+  return <div class="storage-order-group">
+    <h3 class="storage-order-heading">{props.label}</h3>
+    <ul class="storage-order-list" aria-label={props.label} ref={list}
+      onPointerMove={(event) => {
+        const id = dragged()
+        if (id === undefined) return
+        // Slots are read without the lifted row's transform.
+        const top = list.getBoundingClientRect().top
+        const target = ([...list.children] as HTMLElement[]).filter((element) => element.dataset['pinned'] === undefined)
+          .findIndex((element) => event.clientY < top + element.offsetTop + element.offsetHeight)
+        const next = moved(order(), id, target < 0 ? order().length - 1 : target)
+        if (next.join('\n') !== order().join('\n')) setDraft(next)
+        const element = list.querySelector<HTMLElement>(`[data-order-id="${CSS.escape(id)}"]`)!
+        // The lifted row follows the pointer from the slot it currently holds.
+        element.style.translate = `0 ${event.clientY - grab - top - element.offsetTop}px`
+      }}
+      onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}>
+      <For each={props.rows.filter((current) => current.pinned)}>{(current) => item(current, <ProductIcon icon={Download} />)}</For>
+      <For each={order()}>{(id, index) => item(row(id), <Show when={handles()}>
+        <ProductIconButton icon={GripVertical} label={props.moveLabel(row(id).name)}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+            event.preventDefault()
+            const next = moved(order(), id, index() + (event.key === 'ArrowUp' ? -1 : 1))
+            if (next.join('\n') === order().join('\n')) return
+            setDraft(next)
+            props.onReorder(next)
+          }}
+          onPointerDown={(event) => {
+            if (event.button !== 0) return
+            event.preventDefault()
+            event.currentTarget.focus()
+            grab = event.clientY - event.currentTarget.closest('li')!.getBoundingClientRect().top
+            list.setPointerCapture(event.pointerId)
+            setDragged(id)
+          }} />
+      </Show>)}</For>
+    </ul>
   </div>
 }

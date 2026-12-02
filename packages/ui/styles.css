@@ -80,6 +80,23 @@
 .storage-places-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-8); min-width: 0; margin-bottom: var(--dinkster-space-8); }
 /* The panel keeps Add's word at every width, unlike toolbar menus. */
 .storage-places-heading .dinkster-menu-trigger > .dinkster-menu-label { display: inline; }
+.storage-places-actions { display: flex; align-items: center; gap: var(--dinkster-space-8); }
+/* The Order view reads as a page inside Storage, like the canvas path. */
+.storage-order-path { display: flex; align-items: center; gap: var(--dinkster-space-4); min-width: 0; }
+.storage-order-path > .dinkster-icon { flex: none; color: var(--dinkster-text-muted); }
+.storage-order-path > .dinkster-button { color: var(--dinkster-text-primary); }
+.storage-order-path > strong { font-weight: var(--dinkster-weight-bold); }
+.storage-order-group { display: grid; gap: var(--dinkster-space-4); min-width: 0; }
+.storage-order-heading { margin: var(--dinkster-space-8) 0 0; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); font-weight: var(--dinkster-weight-bold); letter-spacing: 0.04em; text-transform: uppercase; }
+.storage-order-list { position: relative; display: grid; gap: var(--dinkster-space-4); margin: 0; padding: 0; list-style: none; }
+.storage-order-row { display: flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; min-height: calc(var(--dinkster-space-32) + var(--dinkster-space-8)); padding: var(--dinkster-space-4) var(--dinkster-space-12) var(--dinkster-space-4) var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-raised); }
+.storage-order-row[data-dragging='true'] { position: relative; z-index: 1; background: var(--dinkster-surface-selected); box-shadow: var(--dinkster-elevation-high); }
+.storage-order-handle { display: flex; flex: none; justify-content: center; width: var(--dinkster-space-32); color: var(--dinkster-text-muted); }
+.storage-order-handle > .dinkster-button { cursor: grab; touch-action: none; }
+.storage-order-row[data-dragging='true'] .storage-order-handle > .dinkster-button { cursor: grabbing; }
+.storage-order-text { display: grid; flex: 1; min-width: 0; }
+.storage-order-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.storage-order-size { flex: none; font-variant-numeric: tabular-nums; }
 .storage-place-title { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; }
 .storage-place-color { flex: none; width: var(--dinkster-space-8); height: var(--dinkster-space-8); }
 .storage-place-facts { display: flex; justify-content: space-between; align-items: baseline; gap: var(--dinkster-space-8); min-width: 0; }
