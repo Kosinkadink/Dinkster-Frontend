@@ -39,7 +39,7 @@ describe('media before a run', () => {
         { kind: 'choice', id: 'frames', required: true, shared: [], default: 'off', options: [
           { key: 'off', rows: [] },
           { key: 'on', rows: [
-            { kind: 'input', id: 'start', type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {}, default: 0 } },
+            { kind: 'input', id: 'start', type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {}, default: 2 } },
             { kind: 'editor', id: 'window', widget: { widgetType: 'TEST_WINDOW', options: {}, reads: { video: 'file' }, writes: { start: 'frames.start' } } },
           ] },
         ] },
@@ -64,6 +64,11 @@ describe('media before a run', () => {
       expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video',
         edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
       expect(mediaBeforeRun(graph('off'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video', edits: [] })
+      // With nothing stored, the nested field reads its own default.
+      const fresh = graph('on')
+      delete (fresh.nodes['load']!.values as Record<string, unknown>)['frames.start']
+      expect(mediaBeforeRun(fresh, resolve, { nodeId: 'read', inputId: 'video' })?.edits).toEqual([
+        { kind: 'frames', start: 2, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }])
     } finally {
       dispose()
     }

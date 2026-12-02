@@ -1,4 +1,4 @@
-import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, optionRows, outputsOf, parseTypedLiteralWire, scopeRowsOf, type AssetRef, type EditorSpec, type GraphDef, type Json, type NodeSchema, type OptionRow } from '@dinkster/core'
+import { asNodeId, asPortId, companionSourceOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, isAssetRefValue, optionRows, outputsOf, parseTypedLiteralWire, scopeRowsOf, type AssetRef, type EditorSpec, type GraphDef, type Json, type NodeSchema, type OptionRow, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -106,10 +106,15 @@ function passThroughEditor(schema: NodeSchema, selected: (path: string) => strin
  * on the way; undefined when only a run knows what arrives there.
  */
 export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined, at: { readonly nodeId: string; readonly inputId: string }): MediaBeforeRun | undefined {
-  const defaultValue = (id: string, input: string): Json | undefined => {
+  // An unwired field with nothing stored holds what the node shows for it: an
+  // automatic field's value in use, else its widget's default, in the scope
+  // the node's choices make active.
+  const defaultValue = (id: string, tap: string): Json | undefined => {
     const node = graph.nodes[id]
     const schema = node === undefined ? undefined : resolve(node.type)
-    return schema === undefined ? undefined : (defaultValuesOf(schema) as Readonly<Record<string, Json>>)[input]
+    const input = schema === undefined ? undefined : elabInputsOf(elaborateInterface(schema, node!)).find((item) => valueKeyOf(item) === tap)
+    if (input === undefined) return undefined
+    return input.derivedValue ?? input.automatic?.value ?? (input.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget))
   }
   const literal = (nodeId: string, tap: string): Json | undefined => {
     const source = companionSourceOf(graph, { node: asNodeId(nodeId), tap: asPortId(tap) }, undefined, defaultValue, resolve)
