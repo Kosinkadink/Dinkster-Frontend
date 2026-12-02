@@ -285,7 +285,15 @@ export function ProductModelList(props: ProductModelListProps) {
               onToggle: toggle,
             }
           : { onActivate: activate })}
-        title={<span class="dinkster-model-name">{title()}</span>}
+        title={
+          <span
+            class="dinkster-model-name"
+            data-tooltip-label={factsLine() ? title() : undefined}
+            data-tooltip-visible-label={factsLine() ? '' : undefined}
+          >
+            {title()}
+          </span>
+        }
         description={
           summary() ? (
             <span class="dinkster-model-summary" data-state={version().state}>
@@ -396,7 +404,15 @@ export function ProductModelList(props: ProductModelListProps) {
           tabIndex={tabStop() === modelKey(model()) ? 0 : -1}
           leading={<RowIcon />}
           action={<RowMenu modelId={model().id} name={model().name} />}
-          title={<span class="dinkster-model-name">{model().name}</span>}
+          title={
+            <span
+              class="dinkster-model-name"
+              data-tooltip-label={props.factsLine === true ? model().name : undefined}
+              data-tooltip-visible-label={props.factsLine === true ? '' : undefined}
+            >
+              {model().name}
+            </span>
+          }
           description={[
             model().kind,
             installed() < model().versions.length ? strings.modelInstalled

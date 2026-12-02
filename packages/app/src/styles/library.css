@@ -930,6 +930,10 @@
 .asset-models .dinkster-models > .dinkster-list > .dinkster-row:hover { background: var(--dinkster-interaction-hover); }
 .asset-models .dinkster-models .dinkster-row-copy { gap: 0; }
 .asset-models .dinkster-models .dinkster-model-name { font-weight: var(--dinkster-weight-regular); }
+/* A model's name, its facts and its file are one line each, cut at the end. */
+.asset-models .dinkster-models .dinkster-row-copy > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+.asset-models .dinkster-models .dinkster-model-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-model-file { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .asset-models .dinkster-models .dinkster-row-main > .dinkster-icon + .dinkster-icon { color: var(--dinkster-text-secondary); }
 /* As in the Library, rows out of view skip layout, so about 2,000 models scroll without a pause. */
 .asset-models .dinkster-models > .dinkster-list > .dinkster-row {

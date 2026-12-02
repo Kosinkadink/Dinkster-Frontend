@@ -213,8 +213,13 @@ export function createModelInventory(options: ModelInventoryOptions) {
   const modelKey = (model: LogicalModel) => JSON.stringify([model.kind, model.logicalId])
   const versionFile = (model: LogicalModel, variant: LogicalModelVariant) =>
     localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || jobFor(model, variant)?.file || logicalModelVariantName(variant)
-  /** One list row per model; `age` names a version's file time when the row shows it. */
-  const rows = (models: readonly LogicalModel[], kindLabel: (kind: string) => string, age?: (modifiedAt: number) => string): readonly ProductModel[] => models.map((model) => ({
+  /**
+   * One list row per model. `age` names a version's file time when the row
+   * shows it; `fileText` shows a version's file as one line of text cut at
+   * its end, in place of the path that keeps its end.
+   */
+  const rows = (models: readonly LogicalModel[], kindLabel: (kind: string) => string,
+    options: { readonly age?: (modifiedAt: number) => string; readonly fileText?: boolean } = {}): readonly ProductModel[] => models.map((model) => ({
     id: modelKey(model), name: model.displayName, kind: kindLabel(model.kind),
     versions: model.variants.map((variant) => {
       const job = jobFor(model, variant)
@@ -227,7 +232,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
         id: versionKey(variant), name,
         ...(variant.size !== undefined ? { size: formatByteSize(variant.size) } : {}),
         ...(variant.precision ? { precision: variant.precision } : {}),
-        ...(age && installed && item?.modifiedAt !== undefined ? { age: age(item.modifiedAt) } : {}),
+        ...(options.age && installed && item?.modifiedAt !== undefined ? { age: options.age(item.modifiedAt) } : {}),
         state: installed ? 'installed' : job?.status === 'failed' || job?.status === 'cancelled'
           ? 'not-downloaded' : job?.status === 'downloading' ? 'downloading' : 'checking',
         ...(!installed && job?.status === 'downloading' && job.size > 0 ? { progress: job.received / job.size } : {}),
@@ -235,7 +240,9 @@ export function createModelInventory(options: ModelInventoryOptions) {
           ? message('library.models.downloadProgress', { percent: Math.round(job.received / job.size * 100), ...formatByteProgress(job.received, job.size) })
           : formatByteSize(job.received) } : {}),
         facts: [
-          ...(installed ? [{ label: message('library.models.file'), get value() { return <FolderPath value={file} /> } }]
+          ...(installed ? [{ label: message('library.models.file'), get value() { return options.fileText
+            ? <span class="asset-model-file" data-tooltip-label={file} data-tooltip-visible-label>{file}</span>
+            : <FolderPath value={file} /> } }]
             : [{ label: message('library.models.file'), value: message('assets.logicalModel.notDownloaded') }]),
           { label: message('library.models.folder'), value: providersFor(variant).map((location) => location.id).join(', ') },
           ...(aliases.length ? [{ label: message('library.models.aliases'), get value() { return <For each={aliases}>{(alias) => <FolderPath value={alias} />}</For> } }] : []),

@@ -45,7 +45,7 @@ export function AssetModels(props: {
       .sort((left, right) => left.label.localeCompare(right.label))
   })
   const rows = createMemo(() => models.rows(type() === '' ? matching() : matching().filter((model) => model.kind === type()),
-    rowTypeLabel, assetAgeLabel))
+    rowTypeLabel, { age: assetAgeLabel, fileText: true }))
   const places = () => [{ id: '', label: message('assets.models.all') },
     ...models.locations().map((location) => ({ id: location.id, label: location.id }))]
   const failure = () => models.loadFailed() ?? models.partialError()
