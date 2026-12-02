@@ -129,8 +129,9 @@ describe('ProblemsPanel browser interactions', () => {
         'Model input \u9700\u8981\u4e00\u4e2a\u5217\u8868\uff0c\u4f46\u8fde\u63a5\u5230\u5b83\u7684\u662f\u4e00\u4e2a\u503c\u3002']],
     ] as const) {
       setLocale(locale)
-      for (const root of [panel.root, box]) {
-        for (const sentence of sentences) expect(root.textContent?.split(sentence)).toHaveLength(3)
+      // Problems lists the engine's repeat of a list refusal the editor already shows once.
+      for (const [root, count] of [[panel.root, 1], [box, 2]] as const) {
+        for (const sentence of sentences) expect(root.textContent?.split(sentence)).toHaveLength(count + 1)
         expect(root.textContent).not.toContain('Engine log details')
       }
     }

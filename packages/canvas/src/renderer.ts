@@ -1941,10 +1941,14 @@ export class CanvasRenderer {
     const boxes: { x1: number; y1: number; x2: number; y2: number }[] = []
     const off = (id: string) => this.overlay.dragOffsets?.get(id) ?? ZERO_OFFSET
     const rerouteRadius = detailRadius(REROUTE_RADIUS, this.viewport.scale, this.getDetailLevel())
-    for (const node of this.scene.nodes) {
-      if (!this.overlay.selection?.has(node.id)) continue
-      const o = off(node.id)
-      boxes.push({ x1: node.x + o.dx, y1: node.y + o.dy, x2: node.x + o.dx + node.layout.width, y2: node.y + o.dy + node.layout.height })
+    const tabsShown = this.getDetailLevel() !== 'overview'
+    for (const sceneNode of this.scene.nodes) {
+      if (!this.overlay.selection?.has(sceneNode.id)) continue
+      const o = off(sceneNode.id)
+      // The box goes around the node's tabs, never through them.
+      const node = this.nodeForPaint(sceneNode)
+      const b = (tabsShown ? this.badgedNodeBounds(node) : undefined) ?? { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }
+      boxes.push({ x1: b.x + o.dx, y1: b.y + o.dy, x2: b.x + o.dx + b.width, y2: b.y + o.dy + b.height })
     }
     for (const node of this.scene.boundaryNodes) {
       const id = boundarySceneId(node.side)
@@ -4100,9 +4104,8 @@ export class CanvasRenderer {
   /** Core mode tabs follow the theme; other badges carry their own color. */
   private badgeColor(badge: NodeBadge): string {
     const t = this.tokens
-    return badge.id === MUTED_BADGE.id ? t.colors.mutedBadge
-      : badge.id === BYPASSED_BADGE.id ? t.colors.bypassedBadge
-        : badge.id === LAST_RUN_BADGE.id ? t.colors.label : badge.color
+    return badge.id === BYPASSED_BADGE.id ? t.colors.bypassedBadge
+      : badge.id === MUTED_BADGE.id || badge.id === LAST_RUN_BADGE.id ? t.colors.label : badge.color
   }
 
   /** The title bar's minimize arrow: down on an open node, right on a minimized one. */
@@ -4130,7 +4133,9 @@ export class CanvasRenderer {
 
   /**
    * A tab: a tint of its color as fill, a 1 px line and the icon and words in
-   * that color. The title mark is the same look over the title bar.
+   * that color; a neutral-ground tab is a neutral gray fill with no line, and
+   * hovering lightens that fill. The title mark is the same look over the
+   * title bar.
    */
   private drawBadgeTabs(ctx: CanvasRenderingContext2D, node: SceneNode, entries: readonly BadgePlacement[]): void {
     const t = this.tokens
@@ -4142,6 +4147,9 @@ export class CanvasRenderer {
       const hover = hovered?.nodeId === node.id && hovered.badgeId === badge.id
       const title = badge.placement === 'title'
       const color = this.badgeColor(badge)
+      // Muted arrives through the node decoration contract, which carries no neutralGround.
+      const neutral = badge.neutralGround === true || badge.id === MUTED_BADGE.id
+      const frame = neutral ? t.colors.label : color
       const ground = title ? t.colors.nodeHeader : t.colors.canvasBackground
       const neutralWords = tintHex(t.colors.title, color, paint.textMix)
       const words = badge.pressed ? t.colors.pressedIcon : neutralWords
@@ -4149,11 +4157,13 @@ export class CanvasRenderer {
       ctx.globalAlpha = 1
       ctx.beginPath()
       ctx.roundRect(x + paint.stroke / 2, y + paint.stroke / 2, width - paint.stroke, height - paint.stroke, canvasPaintTokens.badge.radius)
-      ctx.fillStyle = tintHex(ground, color, hover ? paint.hoverFillMix : paint.fillMix)
+      ctx.fillStyle = tintHex(ground, frame, hover ? paint.hoverFillMix : paint.fillMix)
       ctx.fill()
-      ctx.lineWidth = paint.stroke
-      ctx.strokeStyle = hover ? neutralWords : tintHex(ground, color, paint.lineMix)
-      ctx.stroke()
+      if (!neutral) {
+        ctx.lineWidth = paint.stroke
+        ctx.strokeStyle = hover ? neutralWords : tintHex(ground, color, paint.lineMix)
+        ctx.stroke()
+      }
       ctx.clip()
       ctx.fillStyle = words
       ctx.textBaseline = 'middle'

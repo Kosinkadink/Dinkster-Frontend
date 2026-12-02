@@ -2115,7 +2115,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-run-controls-topbar { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; min-height: 44px; padding: 0 var(--dinkster-space-12); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-frame); }
 .dinkster-run-controls-list { top: 8px; right: 8px; left: 8px; width: auto; }
 .dinkster-run-controls-picture { display: block; width: 100%; height: 100%; background: var(--dinkster-border-subtle); }
-.dinkster-run-controls-picture[data-tone='1'] { background: var(--dinkster-surface-selected); }
 .dinkster-run-controls-panel { position: absolute; inset: 8px; overflow: auto; padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-panel); }
 
 /* Run rows: one line each (ring or clock, or a finished run's thumbnail; name; percent or place in line; snowflake; X), grouped under quiet section titles. */
@@ -2133,8 +2132,13 @@ button.dinkster-row-main { cursor: pointer; }
 .run-row-mark[data-status='running'] > svg { animation: dinkster-spin calc(var(--dinkster-motion-standard) * 4) linear infinite; }
 @media (prefers-reduced-motion: reduce) { .run-row-mark[data-status='running'] > svg { animation: none !important; } }
 .run-row-mark > svg { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
-.run-row-thumbnail { display: block; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-inset); }
-.run-row-thumbnail > .run-thumbnail { width: 100%; height: 100%; border-radius: 0; object-fit: cover; }
+/* A finished run's square: its first picture with "+N" for the outputs after it, or an icon for what it made. */
+.run-row-thumbnail { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-inset); }
+.run-row-thumbnail > .run-thumbnail, .run-row-thumbnail > img { width: 100%; height: 100%; border-radius: 0; object-fit: cover; }
+.run-row-thumbnail > [role='status'], .run-row-thumbnail > .output-preview-color { display: none; }
+.run-row-thumbnail-icon { display: inline-flex; color: var(--dinkster-text-secondary); }
+.run-row-thumbnail-icon[data-status='error'] { color: var(--dinkster-danger-foreground); }
+.run-row-thumbnail-count { position: absolute; right: 2px; bottom: 2px; padding: 0 var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); font-size: var(--dinkster-type-metadata-size); line-height: 16px; font-variant-numeric: tabular-nums; }
 .run-row-text { display: grid; flex: 1; min-width: 0; }
 .run-row-name { min-width: 0; overflow: hidden; color: var(--dinkster-text-primary); text-overflow: ellipsis; white-space: nowrap; }
 .run-row-line button.run-row-name { display: block; min-height: 0; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer; }
