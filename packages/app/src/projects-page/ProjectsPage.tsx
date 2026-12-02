@@ -919,6 +919,7 @@ export function ProjectsView(props: {
         />
         <ProductProjectSection
           title={message('projects.workflows.title')}
+          asideAfterTitle
           aside={<Show when={workflows()?.length}><span class="dinkster-metadata">{workflows()!.length}</span></Show>}
         />
         </Show>
@@ -965,6 +966,7 @@ export function ProjectsView(props: {
             </Show>
         <ProductProjectSection
           title={message('projects.outputs.title')}
+          asideAfterTitle
           aside={
             <Show when={(outputs()?.length ?? 0) > 0}>
               <Show
@@ -977,14 +979,11 @@ export function ProjectsView(props: {
                   />
                 }
               >
-                <span class="dinkster-actions">
-                  <span class="dinkster-metadata">{message('projects.outputs.hidden')}</span>
-                  <ProductTextButton
-                    label={message('projects.outputs.show')}
-                    icon={Eye}
-                    onClick={() => toggleOutputs(project().id)}
-                  />
-                </span>
+                <ProductTextButton
+                  label={message('projects.outputs.show')}
+                  icon={Eye}
+                  onClick={() => toggleOutputs(project().id)}
+                />
               </Show>
             </Show>
           }

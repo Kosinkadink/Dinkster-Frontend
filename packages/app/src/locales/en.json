@@ -2702,7 +2702,6 @@
   "projects.outputs.empty": "No outputs yet",
   "projects.outputs.hide": "Hide",
   "projects.outputs.show": "Show",
-  "projects.outputs.hidden": "Hidden on this page",
   "projects.new.title": "New project",
   "projects.new.name": "Name",
   "projects.new.create": "Create",
