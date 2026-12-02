@@ -134,7 +134,6 @@ import {
   resolveImportedNodePacks,
   semanticHashOf,
   validateDocumentShape,
-  type PreviewAnimation,
   type CommandInvocation,
   type CommandOutcome,
   type AssetRef,
@@ -11574,7 +11573,6 @@ export class AppState {
       lease.markPosted()
       const submitted = await backend.connection.submit(artifact, { ...identity, previews: resolvePreviewPolicy(
         artifact.snapshot, artifact.provenance, this.settings.get<PreviewMode>('execution.previews'),
-        this.settings.get<PreviewAnimation>('execution.previewAnimation'),
       ) })
       const install = (ok: Extract<DinksterSubmitResult, { ok: true }>): ExecutionRef | undefined => {
         if (this.disposed) return undefined
@@ -11764,7 +11762,6 @@ export class AppState {
           result.artifact.snapshot,
           result.artifact.provenance,
           this.settings.get<PreviewMode>('execution.previews'),
-          this.settings.get<PreviewAnimation>('execution.previewAnimation'),
         ),
       })
       if (this.disposed) return
