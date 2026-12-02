@@ -45,6 +45,18 @@ describe('audio recording in the chooser', () => {
     expect(save.mock.calls[0]![0]).toMatchObject({ name: 'recording.webm', type: 'audio/webm' })
     expect(done).toHaveBeenCalledOnce()
   })
+  it('stops at a limit lowered while recording', async () => {
+    mount(); await flush()
+    const input = root.querySelector('input')!
+    input.value = '2'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new FocusEvent('blur', { bubbles: true }))
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(save).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(save).toHaveBeenCalledOnce()
+    expect(root.querySelector('[data-testid="audio-recording-time"]')!.textContent).toBe('0:02 / 0:02')
+  })
   it('keeps the clip after a failed upload and saves the same file again', async () => {
     save.mockResolvedValueOnce(false)
     mount(); await flush()

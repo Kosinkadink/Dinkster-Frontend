@@ -139,13 +139,15 @@ export function AudioRecorder(props: {
       }
       recorder.start(250)
       const started = Date.now()
+      // The limit is read on every tick so a limit edited while recording takes effect.
       clock = setInterval(() => {
-        setElapsed(Math.min(limit(), Math.floor((Date.now() - started) / 1000)))
+        const seconds = (Date.now() - started) / 1000
+        setElapsed(Math.min(limit(), Math.floor(seconds)))
         if (level) setPeaks((previous) => [...previous, level()].slice(-BARS))
+        if (seconds >= limit()) stop()
       }, 100)
       setState('recording')
       void discover()
-      timer = setTimeout(() => { stop() }, limit() * 1000)
     } catch (error) {
       if (!live || generation !== request) return
       const name = error instanceof Error ? error.name : ''
