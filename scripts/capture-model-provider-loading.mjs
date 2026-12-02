@@ -2,7 +2,7 @@ import { chromium, expect } from '../packages/e2e/node_modules/@playwright/test/
 import { mkdirSync, writeFileSync, statfsSync } from 'node:fs'
 
 const [url, out, mode = 'connected'] = process.argv.slice(2)
-if (!url || !out || !['connected', 'disconnected', 'expired', 'failure', 'permission', 'refresh', 'before'].includes(mode)) throw new Error('Usage: node scripts/capture-model-provider-loading.mjs <test-mode-app-url> <new-output-directory> [connected|disconnected|expired|failure|permission|refresh|before]')
+if (!url || !out || !['connected', 'disconnected', 'expired', 'failure', 'permission', 'refresh', 'before', 'downloads'].includes(mode)) throw new Error('Usage: node scripts/capture-model-provider-loading.mjs <test-mode-app-url> <new-output-directory> [connected|disconnected|expired|failure|permission|refresh|before|downloads]')
 for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'DINKSTER_HOME', 'XDG_DATA_HOME', 'TMPDIR']) if (!process.env[key]) throw new Error(`${key} must name lane-local state`)
 if (process.env.CUDA_VISIBLE_DEVICES !== '' || process.env.DINKSTER_ACCELERATOR !== 'cpu') throw new Error('CPU isolation required')
 const disk = statfsSync(out.substring(0, out.lastIndexOf('/')))
@@ -45,9 +45,18 @@ try {
     })
     await page.goto(url)
     await expect.poll(() => page.evaluate(() => !!window.__dinksterTest?.app.backends.get().length)).toBe(true)
-    await page.evaluate(() => {
+    await page.evaluate((downloads) => {
       const app = window.__dinksterTest.app
-      app.storageOpenRequest.set({ id: app.backends.get()[0].id, hiddenModels: true })
+      const backend = app.backends.get()[0]
+      if (downloads) app.assetConsent.set({
+        assets: [], busy: false, workflowTitle: 'Provider loading check',
+        providerConnection: backend.connection, providerBackendUrl: backend.baseUrl,
+        models: [
+          { requirement: { name: 'Needs sign-in', kind: 'model/checkpoint' }, pending: false, plan: { status: 'credential-required', provider: 'huggingface' } },
+          { requirement: { name: 'Already available', kind: 'model/checkpoint' }, pending: false, plan: { status: 'local' } },
+        ],
+      })
+      else app.storageOpenRequest.set({ id: backend.id, hiddenModels: true })
       window.providerFrames = []
       window.settingsPositions = []
       window.stopProviderFrames = false
@@ -60,9 +69,39 @@ try {
         if (!window.stopProviderFrames) requestAnimationFrame(frame)
       }
       requestAnimationFrame(frame)
-    })
+    }, mode === 'downloads')
     const provider = page.getByTestId('model-provider')
     const settings = page.getByTestId('model-settings')
+    if (mode === 'downloads') {
+      const dialog = page.getByRole('dialog')
+      await dialog.getByRole('button', { name: 'Sign in', exact: true }).click()
+      await page.evaluate(() => {
+        window.downloadPositions = []
+        const sample = () => {
+          const rows = document.querySelectorAll('.dinkster-model-download-row')
+          const provider = document.querySelector('[data-testid="model-provider"]')
+          if (rows[1] && provider) window.downloadPositions.push(rows[1].getBoundingClientRect().top - provider.getBoundingClientRect().top)
+          if (!window.stopProviderFrames) requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+      })
+      if (delay) {
+        await expect(provider.getByRole('status').filter({ hasText: /^Loading$/ })).toBeVisible()
+        await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toHaveCount(0)
+        await page.screenshot({ path: `${out}/${name}-loading.png` })
+      }
+      await expect(provider).toContainText('Not signed in on this engine.')
+      await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toBeEnabled()
+      await page.waitForTimeout(350)
+      await page.screenshot({ path: `${out}/${name}-settled.png` })
+      const positions = await page.evaluate(() => { window.stopProviderFrames = true; return window.downloadPositions })
+      expect(errors).toEqual([])
+      const video = page.video()
+      await context.close()
+      results.push({ name, video: await video.path(), errors, layoutPositions: positions })
+      writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 2))
+      continue
+    }
     if (mode === 'before') {
       await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toBeVisible()
       await expect(provider).not.toContainText('Signed in on this engine.')
