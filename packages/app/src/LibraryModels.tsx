@@ -95,7 +95,7 @@ export function LibraryModels(props: {
           cached[index] = { ...source, page: async () => ({ items }) }
         }
       }))
-      const items = (await Promise.all(cached.map((source) => source.page()))).flatMap((page) => page.items)
+      const items = (await Promise.all(cached.map((source) => source.page({ query: '', limit: 200 })))).flatMap((page) => page.items)
       const kinds = [...new Set(items.flatMap((item) => item.kind?.startsWith('model/') ? [item.kind] : []))]
       const adapters = await Promise.all(kinds.map((value) => localMountScanAdapter(cached, value, [], { signal: abort.signal })))
       if (!current()) return
