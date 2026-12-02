@@ -252,10 +252,14 @@ export function LibraryModels(props: {
           ...(installed ? [{ label: message('library.models.file'), get value() {
             const paths = [...new Set((observedByDigest().get(JSON.stringify([model.kind, variant.digest])) ?? []).map((item) => {
               const mount = mounts().find((candidate) => item.source.id === `mount:${candidate.id}`)
+              const location = locations().find((candidate) => candidate.mounts.includes(mount?.id ?? ''))
+              const root = location?.path.replaceAll('\\', '/').replace(/\/$/, '')
+              const mounted = mount?.path?.replaceAll('\\', '/').replace(/\/$/, '')
+              const folder = root && mounted?.startsWith(`${root}/`) ? mounted.slice(root.length + 1) : ''
               const relative = item.virtualPath?.replace(/^mounts\/[^/]+\//, '') ?? item.name
-              return mount?.path ? `${mount.path.replace(/[\\/]$/, '')}/${relative}` : item.virtualPath ?? relative
+              return folder ? `${folder}/${relative}` : relative
             }))]
-            return <For each={paths}>{(path) => <FolderPath value={path} />}</For>
+            return <For each={paths}>{(path) => <span class="library-model-file" dir="ltr">{path}</span>}</For>
           } }]
             : [{ label: message('library.models.file'), value: message('assets.logicalModel.notDownloaded') }]),
           { label: message('library.models.folder'), value: providersFor(variant).map((location) => location.id).join(', ') },
