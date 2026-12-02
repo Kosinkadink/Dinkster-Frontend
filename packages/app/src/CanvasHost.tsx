@@ -2518,6 +2518,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   interface NetPromptState {
     readonly x: number
     readonly y: number
+    readonly tab: Tab
+    readonly graphId: string
     readonly mode: 'create' | 'rename'
     /** create: the output being promoted. */
     readonly source?: { readonly node: string; readonly port: string }
@@ -2530,10 +2532,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const netPromptCommit = (name: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = netPrompt()
     const tab = activeTab()
-    if (!p || !tab || isReadOnlyTab(tab)) return
+    if (!p || !tab || tab !== p.tab || isReadOnlyTab(tab)) return
     const trimmed = name.trim()
     if (trimmed.length === 0) return
-    const graphId = currentGraphId(tab)
+    const graphId = p.graphId
     if (p.mode === 'create' && p.source) {
       return props.app.dispatchTo(tab, {
         command: 'net.create',
@@ -3701,9 +3703,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const targetSceneNode = 'nodeId' in target ? menuScene.nodes.find((node) => node.id === target.nodeId) : undefined
       const source = targetSceneNode?.source
       const groupSource = target.kind === 'group' ? menuScene.groups.find((group) => group.id === target.groupId)?.source : undefined
-      const editGraphId = source?.graphId ?? groupSource?.graphId ?? currentGraphId(tab)
-      const editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId }
+      const netLinkSource = target.kind === 'link' && target.netId !== undefined
+        ? menuScene.links.find((link) => link.id === target.linkId)?.source : undefined
+      const editGraphId = source?.graphId ?? groupSource?.graphId ?? netLinkSource?.graphId ?? currentGraphId(tab)
+      let editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId }
         : groupSource !== undefined && target.kind === 'group' ? { ...target, groupId: groupSource.id } : target
+      if (netLinkSource !== undefined && editTarget.kind === 'link') {
+        const to = editTarget.to
+        editTarget = { ...editTarget, linkId: netLinkSource.id,
+          to: 'node' in to ? { ...to, node: menuScene.nodes.find((node) => node.id === to.node)?.source?.nodeId ?? to.node } : to }
+      }
       // Schema display name of a node target: menu items (Reset Name) need it
       // to distinguish a real rename from an equal-to-original title.
       const targetNode = editTarget.kind === 'node'
@@ -4867,19 +4876,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     function toggleSelectedNodes(tab: Tab, selectedIds: readonly string[]): void {
-      const graphId = currentGraphId(tab)
-      const def = tab.store.doc.graphs[graphId]
-      const nodeIds = selectedIds.filter((id) => def?.nodes[id] !== undefined)
-      if (nodeIds.length === 0) return
-      const view = tab.store.doc.view.graphs[graphId]?.nodes
-      props.app.dispatchTo(tab, {
+      const selected = scene.nodes.filter((node) => selectedIds.includes(node.id))
+      if (selected.length === 0) return
+      props.app.dispatchTo(tab, commandForScene(scene, {
         command: 'view.setNodeCollapsed',
         params: {
-          graphId,
-          nodeIds,
-          collapsed: toggledSelectionCollapsed(nodeIds.map((id) => view?.[id]?.collapsed === true)),
+          graphId: currentGraphId(tab),
+          nodeIds: selected.map((node) => node.id),
+          collapsed: toggledSelectionCollapsed(selected.map((node) => node.layout.minimized === true)),
         },
-      })
+      }))
     }
 
     // Shell-implemented menu actions (see the MenuRegistry contract for the
@@ -5020,6 +5026,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setNetPrompt({
           x: m.x,
           y: m.y,
+          tab: m.tab,
+          graphId: m.editGraphId,
           mode: 'create',
           source: { node, port },
           initial: '',
@@ -5032,10 +5040,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           params && typeof params === 'object' && !Array.isArray(params)
             ? (params as JsonObject)['netId']
             : undefined
-        if (!tab || typeof netId !== 'string') return
-        const net = tab.store.doc.graphs[currentGraphId(tab)]?.nets[netId]
+        if (!tab || tab !== m.tab || typeof netId !== 'string') return
+        const net = tab.store.doc.graphs[m.editGraphId]?.nets[netId]
         if (!net) return
-        setNetPrompt({ x: m.x, y: m.y, mode: 'rename', netId, initial: net.name })
+        setNetPrompt({ x: m.x, y: m.y, tab: m.tab, graphId: m.editGraphId, mode: 'rename', netId, initial: net.name })
       },
       groupSelection: () => {
         if (refuseFrozenEdit()) return

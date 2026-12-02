@@ -173,6 +173,22 @@ test('nested retained wires stay listed and marked through every subgraph view',
   })
   await expect.poll(badgeKinds).toMatchObject({ saved: expect.arrayContaining(['core.problem.error']), caller: expect.arrayContaining(['core.problem.error']) })
   await page.screenshot({ path: testInfo.outputPath('nested-top.png'), animations: 'disabled' })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'caller', open: true } })
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 40, scale: 0.8 })
+  })
+  await expect.poll(() => problems(page).getByTestId('problem-box-line').allTextContents()).toEqual(initial)
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const controls = renderer.getScene().nodes.find((node) => node.source?.nodeId === 'controls')
+    return controls && renderer.getNodeBadgeLayout(controls).map((entry) => entry.badge.id)
+  })).toContain('core.problem.error')
+  await page.screenshot({ path: testInfo.outputPath('nested-open-frame.png'), animations: 'disabled' })
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'caller', open: false } })
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
   const savedMark = await subgraphMarkPoint(page, 'saved')
   await page.mouse.dblclick(savedMark.x, savedMark.y)
   await expect.poll(() => problems(page).getByTestId('problem-box-line').allTextContents()).toEqual(initial)
