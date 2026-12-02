@@ -14,7 +14,6 @@ import { ModalSurface } from './ModalSurface.js'
 import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { VideoPreview } from './VideoPreview.js'
 import { AudioTransport } from './AudioTransport.js'
-import { fileVideoInspection, type VideoNodePreview } from './video-preview.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
@@ -61,9 +60,6 @@ export function executionOutputProvenance(
     },
   }
 }
-
-/** The engine's facts for a saved file, by digest: size, frame count, frame rate and length. */
-export type ViewerVideoFacts = (digest: string) => Promise<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined>
 
 const clamp = (value: number, count: number): number => Math.max(0, Math.min(Math.trunc(value), Math.max(0, count - 1)))
 
@@ -133,7 +129,6 @@ function ViewerMedia(props: {
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
   readonly onDuration: (seconds: number) => void
   readonly onError: (message?: string) => void
-  readonly videoFacts?: ViewerVideoFacts | undefined
 }) {
   const kind = () => props.item.mediaType.startsWith('video/') ? 'video' as const : 'audio' as const
   const [media, setMedia] = createSolidSignal<NodePreview>()
@@ -143,17 +138,12 @@ function ViewerMedia(props: {
     setMedia(undefined)
     const controller = new AbortController()
     let ownedUrl: string | undefined
-    // A saved video's frame rate from the engine lets the player step its frames.
-    const facts = kind() === 'video' && item.digest !== undefined && props.videoFacts !== undefined
-      ? props.videoFacts(item.digest).catch(() => undefined)
-      : Promise.resolve(undefined)
     void fetch(item.url, { signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error(`Media unavailable: ${response.status}`)
       const blob = new Blob([await response.arrayBuffer()], { type: item.mediaType })
-      const videoInspection = fileVideoInspection(await facts)
       if (controller.signal.aborted) return
       ownedUrl = URL.createObjectURL(blob)
-      setMedia({ kind: kind(), mime: item.mediaType, src: ownedUrl, ...(videoInspection === undefined ? {} : { videoInspection }) } as VideoNodePreview)
+      setMedia({ kind: kind(), mime: item.mediaType, src: ownedUrl })
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) props.onError(failureMessage(error, 'Media unavailable.'))
     })
@@ -208,7 +198,6 @@ export function ExecutedImageViewer(props: {
   readonly initialMode?: 'single' | 'grid' | 'side-by-side'
   readonly provenance: ExecutionOutputProvenance
   readonly backendUrl?: string | undefined
-  readonly videoFacts?: ViewerVideoFacts | undefined
   readonly onRequestClose: () => void
 }) {
   const pageZoom = Math.max(1, Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1)
@@ -291,8 +280,6 @@ export function ExecutedImageViewer(props: {
     }
   }
   const page = (delta: number): void => select(index() + delta)
-  let previousButton: HTMLButtonElement | undefined
-  let nextButton: HTMLButtonElement | undefined
   createEffect(() => {
     if (index() >= count()) setIndex(Math.max(0, count() - 1))
   })
@@ -327,12 +314,6 @@ export function ExecutedImageViewer(props: {
       testId="output-viewer"
       style={{
         '--output-page-zoom': String(pageZoom),
-        // The shown video's shape, which sizes its picture so the controls sit right under it.
-        ...(() => {
-          const image = current()
-          const size = image !== undefined && isPlayableMedia(image.mediaType) ? naturalSizes().get(image.key) : undefined
-          return size === undefined ? {} : { '--viewer-video-aspect': `${size.width} / ${size.height}` }
-        })(),
         width: `min(1120px, calc(100vw / ${pageZoom} - 24px))`,
         height: `min(820px, calc(100vh / ${pageZoom} - 24px))`,
       }}
@@ -355,14 +336,9 @@ export function ExecutedImageViewer(props: {
         </Show>
         <Show when={mode() === 'single'}>
           <Show when={count() > 1}>
-          {/* An end has no button there rather than a greyed one; pressing up to an end keeps focus on the other button. */}
-          <Show when={index() > 0}>
-            <ProductButton ref={previousButton} icon={ChevronLeft} size="compact" type="button" aria-label="Previous image" onClick={() => { page(-1); if (index() <= 0) queueMicrotask(() => nextButton?.focus()) }}>Previous</ProductButton>
-          </Show>
+          <ProductButton icon={ChevronLeft} size="compact" type="button" aria-label="Previous image" disabled={index() <= 0} onClick={() => page(-1)}>Previous</ProductButton>
           <span data-testid="output-viewer-position" aria-live="polite">{index() + 1} / {count()}</span>
-          <Show when={index() < count() - 1}>
-            <ProductButton ref={nextButton} icon={ChevronRight} size="compact" type="button" aria-label="Next image" onClick={() => { page(1); if (index() >= count() - 1) queueMicrotask(() => previousButton?.focus()) }}>Next</ProductButton>
-          </Show>
+          <ProductButton icon={ChevronRight} size="compact" type="button" aria-label="Next image" disabled={index() >= count() - 1} onClick={() => page(1)}>Next</ProductButton>
           </Show>
           <Show when={!currentPlays()}>
           <ProductButton size="compact" type="button" aria-label="Fit image" aria-pressed={scale() === 'fit'} onClick={() => setScale('fit')}>Fit</ProductButton>
@@ -419,7 +395,7 @@ export function ExecutedImageViewer(props: {
                     <ViewerMedia item={image}
                       onDimensions={(size) => { if (size.width > 0 && size.height > 0) setNaturalSizes((current) => new Map([...current].slice(-63)).set(image.key, size)) }}
                       onDuration={(seconds) => setLengths((current) => new Map([...current].slice(-63)).set(image.key, seconds))}
-                      onError={(message) => markFailed(image.key, message)} videoFacts={props.videoFacts} />
+                      onError={(message) => markFailed(image.key, message)} />
                   </Show>
                 </Show>
               </div>

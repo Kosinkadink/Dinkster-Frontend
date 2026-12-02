@@ -90,9 +90,6 @@
 /* A video fills the stage with its controls; a sound's transport sits across it at its own height. The checkerboard is for pictures. */
 .output-viewer-single .output-viewer-stage[data-media] { overflow: hidden; place-items: stretch; padding: 0; background: var(--dinkster-surface-canvas); }
 .output-viewer-stage[data-media='audio'] { align-content: center; padding: var(--dinkster-space-12); }
-/* The picture keeps the video's shape, so the scrub line and buttons sit right under it; the pair is centred in the stage. */
-.output-viewer-stage[data-media='video'] .video-preview { justify-content: center; }
-.output-viewer-stage[data-media='video'] .video-preview-picture { flex: 0 1 auto; aspect-ratio: var(--viewer-video-aspect, 16 / 9); }
 .output-viewer-toolbar:empty { display: none; }
 .output-viewer-stage img { display: block; height: auto; }
 .output-viewer-stage img.fit { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }

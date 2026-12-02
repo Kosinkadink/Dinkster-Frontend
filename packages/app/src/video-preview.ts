@@ -30,23 +30,6 @@ export const videoInspectionOf = (preview: NodePreview): VideoInspection | undef
 const positive = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 
-/** A saved file's engine facts, as an inspection that steps the video element at the file's frame rate. */
-export function fileVideoInspection(
-  facts: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined,
-): VideoInspection | undefined {
-  const fps = facts?.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
-  if (fps === undefined) return undefined
-  return {
-    fps,
-    ...(facts?.duration === undefined ? {} : { duration: facts.duration }),
-    ...(facts?.width === undefined || facts.height === undefined ? {} : { width: facts.width, height: facts.height }),
-    ...(facts?.frames === undefined ? {} : { frameCount: facts.frames, frameCountKind: 'exact' }),
-    index: 0, count: 1, canSelectFrame: false,
-    request: async () => ({ available: false, status: 406, reason: 'unadvertised-rendition', error: 'A saved file has no frame pictures' }),
-    select: async () => { throw new Error('A saved file is one video') },
-  }
-}
-
 export function videoTiming(meta: Readonly<Record<string, unknown>> | undefined): {
   readonly duration?: number; readonly fps?: number; readonly frameCount?: number; readonly frameCountKind?: string
   readonly width?: number; readonly height?: number

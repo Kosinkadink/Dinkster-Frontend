@@ -274,8 +274,6 @@ describe('ExecutedImageViewer', () => {
     root.querySelector<HTMLButtonElement>('[aria-label="Next image"]')!.click()
     await settle()
     expect(stage().querySelector('.audio-transport')).not.toBeNull()
-    // At the last item Next is not drawn, and focus moves to Previous.
-    expect(root.querySelector('[aria-label="Next image"]')).toBeNull()
     expect(stage().querySelector('video')).toBeNull()
     expect(created.map((blob) => blob.type)).toContain('audio/wav')
     expect(revoke).toHaveBeenCalledWith('blob:media-1')
@@ -285,7 +283,6 @@ describe('ExecutedImageViewer', () => {
     root.querySelector<HTMLButtonElement>('[aria-label="Previous image"]')!.click()
     await settle()
     expect(stage().querySelector('img')).not.toBeNull()
-    expect(root.querySelector('[aria-label="Previous image"]')).toBeNull()
     expect(labels()).toContain('Fit image')
     root.querySelector<HTMLButtonElement>('[aria-label="Show all images"]')!.click()
     await settle()
