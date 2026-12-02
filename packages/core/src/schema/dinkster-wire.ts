@@ -2046,7 +2046,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       }
     }
     case 'typeChoice': {
-      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', ...COMMON_FIELDS], where)
+      rejectUnknownFields(entry, ['kind', 'id', 'variants', 'type', 'rows', 'required', 'typeVariable', 'default', ...COMMON_FIELDS], where)
       const id = wireRowId(entry['id'], `${where}.id`)
       if ((entry['variants'] === undefined) === (entry['type'] === undefined)) {
         throw new Error(`${where}: type choice ${id} declares exactly one of variants and type`)
@@ -2071,6 +2071,10 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       if (variants !== undefined && variants.length === 0) throw new Error(`${where}: type choice ${id} needs at least one variant`)
       const typeVariable = wireOptionalString(entry['typeVariable'], `${where}.typeVariable`)
       if (typeof entry['required'] !== 'boolean') throw new Error(`${where}.required must be a boolean`)
+      const defaultKey = wireOptionalString(entry['default'], `${where}.default`)
+      if (defaultKey !== undefined && (!entry['required'] || !keys.has(defaultKey))) {
+        throw new Error(`${where}.default must name a variant of a required type choice`)
+      }
       return {
         kind: 'typeChoice',
         id,
@@ -2079,6 +2083,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
         rows: decodeRows(nodeType, entry['rows'] ?? [], `${where}.rows`, diags),
         required: entry['required'],
         ...(typeVariable !== undefined ? { typeVariable } : {}),
+        ...(defaultKey !== undefined ? { default: defaultKey } : {}),
       }
     }
     case 'described': {
