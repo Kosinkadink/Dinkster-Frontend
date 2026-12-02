@@ -115,12 +115,6 @@ export function ModelsGallery() {
           onDownload={(modelId, versionId) =>
             setAction(`Download models: ${modelId}, ${versionId}`)
           }
-          onShowFolder={(modelId, versionId) =>
-            setAction(`Show folder: ${modelId}, ${versionId}`)
-          }
-          onCopyName={(modelId, versionId) =>
-            setAction(`Copy name: ${modelId}, ${versionId}`)
-          }
           onHide={(modelId, versionId) =>
             setAction(`Confirm hide: ${modelId}, ${versionId}`)
           }

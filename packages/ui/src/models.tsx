@@ -17,8 +17,6 @@ import { ProductList, ProductListRow } from './layout.js'
 import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductProgress } from './messages.js'
 import { useProductStrings } from './strings.js'
-import Copy from 'lucide-solid/icons/copy'
-import ExternalLink from 'lucide-solid/icons/external-link'
 import EyeOff from 'lucide-solid/icons/eye-off'
 
 export interface ProductModelVersion {
@@ -68,8 +66,6 @@ export interface ProductModelListProps {
   /** Installed activation only; browse callers can commit through their own action. */
   readonly onChoose?: (modelId: string, versionId: string) => void
   readonly onDownload?: (modelId: string, versionId: string) => void
-  readonly onShowFolder?: (modelId: string, versionId: string) => void
-  readonly onCopyName?: (modelId: string, versionId: string) => void
   readonly onHide?: (modelId: string, versionId: string) => void
   /** Replaces only an opened installed version's actions; undefined keeps defaults. */
   readonly renderActions?: (modelId: string, versionId: string) => JSX.Element
@@ -225,12 +221,7 @@ export function ProductModelList(props: ProductModelListProps) {
       props.inlineDetails !== false &&
       (Boolean(version().facts?.length) ||
         (version().state === 'installed' &&
-          Boolean(
-            props.onShowFolder ||
-              props.onCopyName ||
-              props.onHide ||
-              props.renderActions,
-          )))
+          Boolean(props.onHide || props.renderActions)))
     const actions = createMemo(() =>
       props.inlineDetails !== false && open() && version().state === 'installed'
         ? props.renderActions?.(model().id, version().id)
@@ -382,24 +373,6 @@ export function ProductModelList(props: ProductModelListProps) {
             when={actions() !== undefined}
             fallback={
               <div class="dinkster-model-actions">
-                <Show when={props.onShowFolder}>
-                  <ProductButton
-                    density="panel"
-                    icon={ExternalLink}
-                    onClick={() => act(props.onShowFolder)}
-                  >
-                    {strings.modelShowFolder}
-                  </ProductButton>
-                </Show>
-                <Show when={props.onCopyName}>
-                  <ProductButton
-                    density="panel"
-                    icon={Copy}
-                    onClick={() => act(props.onCopyName)}
-                  >
-                    {strings.modelCopyName}
-                  </ProductButton>
-                </Show>
                 <Show when={props.onHide}>
                   <div class="dinkster-model-hide">
                     <ProductButton
