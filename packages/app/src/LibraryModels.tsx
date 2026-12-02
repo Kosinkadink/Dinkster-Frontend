@@ -173,9 +173,19 @@ export function LibraryModels(props: {
   createEffect(() => {
     if (settings() && folder() !== '' && !locations().some((location) => location.id === folder())) setFolder('')
   })
+  const observedByDigest = createMemo(() => {
+    const indexed = new Map<string, AssetBrowserItem[]>()
+    for (const item of observed()) {
+      const key = JSON.stringify([item.kind, item.digest])
+      const entries = indexed.get(key)
+      if (entries) entries.push(item)
+      else indexed.set(key, [item])
+    }
+    return indexed
+  })
   const localRef = (model: LogicalModel, variant: LogicalModelVariant) => {
     const providers = new Set(providersFor(variant).flatMap((location) => location.mounts.map((mount) => `mount:${mount}`)))
-    const item = observed().find((candidate) => candidate.kind === model.kind && candidate.digest === variant.digest && providers.has(candidate.source.id))
+    const item = observedByDigest().get(JSON.stringify([model.kind, variant.digest]))?.find((candidate) => providers.has(candidate.source.id))
     return item ? committableAssetRef(item) : undefined
   }
   const currentJobs = createMemo(() => [...new Map(jobs().map((job) => [
