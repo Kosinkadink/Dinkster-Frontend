@@ -1832,7 +1832,7 @@ describe('DockZoneHost', () => {
   })
 
   // Clipping is measured from the tablist's real layout, which the DOM test
-  // environment does not compute; stub the strip's and tabs' boxes and drive
+  // environment does not compute; stub the strip's and tab titles' boxes and drive
   // the panels-change re-measure path the component uses for content changes.
   function renderClippableZone(
     overrides: Partial<Parameters<typeof DockZoneHost>[0]> = {},
@@ -1860,7 +1860,7 @@ describe('DockZoneHost', () => {
     let left = 4
     tabs.forEach((tab, index) => {
       const width = 72 + index * 12
-      vi.spyOn(tab, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, 0, width, 32))
+      vi.spyOn(tab.querySelector('.tab-title')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, 0, width, 32))
       left += width + 4
     })
     let clientWidth = 100

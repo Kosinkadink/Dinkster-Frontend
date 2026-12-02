@@ -399,8 +399,10 @@ function DockZoneSection(props: {
       const bounds = tablist.getBoundingClientRect()
       const left = bounds.left + tablist.clientLeft
       const right = left + tablist.clientWidth
+      // A tab counts as out of view once its title or badge is cut; its
+      // padding alone may be cut at an edge.
       for (const tab of renderedTabs(tablist)) {
-        const rect = tab.getBoundingClientRect()
+        const rect = (tab.querySelector('.tab-title') ?? tab).getBoundingClientRect()
         if (rect.left < left - 0.5 || rect.right > right + 0.5) next.add(tab.dataset['tabId']!)
       }
     }
