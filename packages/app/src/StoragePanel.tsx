@@ -563,9 +563,11 @@ export function StorageFolders(props: {
           action={<Show when={props.onRestart && !restartPending()}><ProductTextButton label={message(restartError() ? 'common.tryAgain' : 'shell.engine.restart')} disabled={busy()} onClick={() => { void restart() }} /></Show>} /></Show>
         <Show when={confirmRestart()}><EngineRestartConfirmation
           onCancel={() => setConfirmRestart(false)} onConfirm={() => { void restart(true) }} /></Show>
-        <div class="storage-group-heading"><h3>{message('storagePanel.models')}</h3><Show when={models()?.changesAllowed}><ProductTextButton icon={Folder} disabled={busy()} onClick={() => setEditing('add-model')} label={message('storagePanel.add')} /></Show></div>
-        <Show when={usedModels().length > 0}><ProductList label={message('storagePanel.models')} variant="grouped"><For each={usedModels()}>{modelRow}</For></ProductList></Show>
-        <Show when={usedModels().length === 0}><ProductPanelMessage message={message('storagePanel.noModels')} /></Show>
+        <Show when={models()}>
+          <div class="storage-group-heading"><h3>{message('storagePanel.models')}</h3><Show when={models()?.changesAllowed}><ProductTextButton icon={Folder} disabled={busy()} onClick={() => setEditing('add-model')} label={message('storagePanel.add')} /></Show></div>
+          <Show when={usedModels().length > 0}><ProductList label={message('storagePanel.models')} variant="grouped"><For each={usedModels()}>{modelRow}</For></ProductList></Show>
+          <Show when={usedModels().length === 0}><ProductPanelMessage message={message('storagePanel.noModels')} /></Show>
+        </Show>
         <div class="storage-group-heading"><h3>{message('storagePanel.folders')}</h3><Show when={settings()?.mountChangesAllowed}><ProductTextButton icon={Folder} disabled={busy()} onClick={() => setEditing('folders')} label={message('storagePanel.add')} /></Show></div>
         <Show when={folders().length > 0}><ProductList label={message('storagePanel.folders')} variant="grouped"><For each={folders()}>{(mount) => folderRow(mount, true)}</For></ProductList></Show>
         <Show when={folders().length === 0}><ProductPanelMessage message={message('storagePanel.noProjectFolders')} /></Show>

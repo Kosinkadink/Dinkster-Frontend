@@ -162,6 +162,8 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   status.set('connected')
   await vi.waitFor(() => expect(root.textContent).toContain('Operator access is needed'))
   expect(notice()).toBeNull()
+  expect(root.textContent).not.toContain('No model folders used by this project.')
+  expect([...root.querySelectorAll('h3')].map((heading) => heading.textContent)).not.toContain('Model folders')
 })
 
 it('assigns uppercase children with unique valid ids and refuses stale undo without losing another folder', async () => {

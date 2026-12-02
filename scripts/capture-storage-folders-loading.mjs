@@ -2,7 +2,7 @@ import { chromium, expect } from '../packages/e2e/node_modules/@playwright/test/
 import { mkdirSync, writeFileSync, statfsSync } from 'node:fs'
 
 const [url, out, mode = 'capture'] = process.argv.slice(2)
-if (!url || !out || !['capture', 'probe', 'refresh', 'isolation', 'overlap', 'before'].includes(mode)) throw new Error('Usage: node scripts/capture-storage-folders-loading.mjs <app-url> <new-output-directory> [capture|probe|refresh|isolation|overlap|before]')
+if (!url || !out || !['capture', 'probe', 'refresh', 'isolation', 'overlap', 'before', 'operator'].includes(mode)) throw new Error('Usage: node scripts/capture-storage-folders-loading.mjs <app-url> <new-output-directory> [capture|probe|refresh|isolation|overlap|before|operator]')
 for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'DINKSTER_HOME', 'XDG_DATA_HOME', 'TMPDIR']) {
   if (!process.env[key]) throw new Error(`${key} must name a lane-local directory`)
 }
@@ -13,8 +13,8 @@ mkdirSync(out)
 const browser = await chromium.launch({ args: ['--disable-gpu'] })
 const results = []
 try {
-  const variants = mode === 'capture' ? [[1440, 0], [1440, 1000], [700, 1000]] : mode === 'before' ? [[1440, 1000], [700, 1000]] : [[1440, 0], [700, 0]]
-  for (const [width, delay] of variants) for (const state of ['refresh', 'isolation', 'overlap', 'before'].includes(mode) ? ['ready'] : ['ready', 'empty', 'failure', 'operator']) {
+  const variants = ['capture', 'operator'].includes(mode) ? [[1440, 0], [1440, 1000], [700, 1000]] : mode === 'before' ? [[1440, 1000], [700, 1000]] : [[1440, 0], [700, 0]]
+  for (const [width, delay] of variants) for (const state of mode === 'operator' ? ['operator'] : ['refresh', 'isolation', 'overlap', 'before'].includes(mode) ? ['ready'] : ['ready', 'empty', 'failure', 'operator']) {
     const name = `${width}-${delay}-${state}`
     const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: 'no-preference', ...(mode !== 'probe' ? { recordVideo: { dir: out } } : {}) })
     const page = await context.newPage()
@@ -142,7 +142,11 @@ try {
     else {
       await expect(panel.locator('[data-mount-id="references"]')).toContainText('17 files')
       if (state === 'ready') await expect(panel.locator('[data-model-location="studio"]')).toBeVisible()
-      else await expect(panel.locator('[data-model-location]')).toHaveCount(0)
+      else {
+        await expect(panel.locator('[data-model-location]')).toHaveCount(0)
+        await expect(panel.getByRole('heading', { name: 'Model folders', exact: true })).toHaveCount(0)
+        await expect(panel).not.toContainText('No model folders used by this project.')
+      }
     }
     if (mode === 'probe') await page.clock.runFor(250)
     else await page.waitForTimeout(500)
