@@ -345,6 +345,50 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
       nets: before.graphs.g0!.nets, reroutes: before.graphs.g0!.reroutes })
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body)).toEqual(before.graphs.body)
   }
+  expect(await page.evaluate((before) => {
+    const doc = structuredClone(before)
+    doc.graphs.body!.links = {}
+    doc.graphs.body!.nets = { named: { id: 'named', name: 'Value',
+      source: { node: 'n0', port: 'value' }, sinks: [{ node: 'n1', port: 'value' }] } }
+    return window.__dinksterTest!.app.openDocument(doc, 'Mixed named-wire Copy')
+  }, before)).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.graphId === 'body').length)).toBe(6)
+  for (const sameSurface of [true, false]) {
+    await page.evaluate((sameSurface) => {
+      const scene = window.__dinksterTest!.renderer!.getScene()
+      const source = scene.nodes.find((node) => node.source?.instancePath[0] === 'frame' && node.source.nodeId === 'n0')!
+      const sink = scene.nodes.find((node) => node.source?.graphId === 'body' &&
+        (node.source.instancePath[0] === 'frame') === sameSurface && node.source.nodeId === 'n1')!
+      window.__dinksterTest!.controller!.setSelection(['n0', source.id, sink.id])
+      window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.6 })
+    }, sameSurface)
+    await page.evaluate(() => navigator.clipboard.writeText('not copied'))
+    await page.keyboard.press('Control+c')
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('not copied')
+    await page.mouse.move(800, 700)
+    await page.keyboard.press('Control+v')
+    await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes).length)).toBe(7)
+    const pasted = await page.evaluate(() => {
+      const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
+      return { nets: Object.values(graph.nets), nodes: graph.nodes }
+    })
+    expect(pasted.nets).toHaveLength(1)
+    const net = pasted.nets[0]!
+    expect(pasted.nodes[net.source.node]!.values.label).toBe('inside')
+    expect(net.sinks).toHaveLength(sameSurface ? 1 : 0)
+    if (sameSurface) expect(pasted.nodes[net.sinks[0]!.node]!.values.label).toBe('inside preview')
+    await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const ids = window.__dinksterTest!.controller!.getSelection()
+      const nodes = renderer.getScene().nodes.filter((node) => ids.has(node.id))
+      renderer.setViewport({ x: 100 - Math.min(...nodes.map((node) => node.x)) * 0.6,
+        y: 120 - Math.min(...nodes.map((node) => node.y)) * 0.6, scale: 0.6 })
+    })
+    await page.screenshot({ path: testInfo.outputPath(`named-copy-${sameSurface ? 'same' : 'separate'}.png`) })
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nets))).toEqual([])
+  }
 })
 
 test('copying and extracting an expanded frame keep its containing group on root and nested surfaces', async ({ page }) => {

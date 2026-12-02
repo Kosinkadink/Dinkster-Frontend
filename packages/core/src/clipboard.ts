@@ -630,7 +630,13 @@ export function serializeSurfaceSelections(
       // Never invent a wire between endpoints selected in different drawings.
       links: envelope.links.filter((raw) => links.has((raw as unknown as LinkData).id)),
       // Uncopied sources belong to their original surface, not the detached graph's ID namespace.
-      ...(envelope.nets === undefined ? {} : { nets: envelope.nets.filter((raw) => nodes.has((raw as unknown as ClipboardNetRecord).source.node)) }),
+      ...(envelope.nets === undefined ? {} : { nets: envelope.nets
+        .filter((raw) => nodes.has((raw as unknown as ClipboardNetRecord).source.node))
+        .map((raw) => {
+          const net = raw as unknown as ClipboardNetRecord
+          return { ...net, sinks: net.sinks.filter((sink) => appearances.some((surface) =>
+            surface.nodes.includes(net.source.node) && surface.nodes.includes(sink.node))) } as unknown as Json
+        }) }),
     }
     const failures = materialize(tx, graphId, tx.current.graphs[graphId]!, placed, 0, 0, [])
     if (failures.length > 0) return undefined
