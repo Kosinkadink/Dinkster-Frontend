@@ -1,5 +1,8 @@
 import {
   documentResolver,
+  documentNodeResolver,
+  deriveBoundarySchema,
+  elabOutputsOf,
   expandLifecycleSelectionFromGroups,
   hasSemanticLifecycleSelection,
   lifecycleCanonicalHash,
@@ -47,6 +50,30 @@ export function repeatExtractInvocation(document: WorkflowDocument, graphId: str
     { kind: 'initial', schemaResolverFor: () => resolve })
   if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return { diagnostics }
   const nodeId = Object.keys(tx.current.graphs[graphId]!.nodes).find((id) => document.graphs[graphId]!.nodes[id] === undefined)!
+  const occurrence = tx.current.graphs[graphId]!.nodes[nodeId]!
+  const bodyId = subgraphDefIdOf(occurrence.type)!
+  const body = tx.current.graphs[bodyId]!
+  const exports: CommandInvocation[] = []
+  const resolver = documentResolver(tx.current, resolve)
+  const nodeResolver = documentNodeResolver(tx.current, resolve)
+  if (deriveBoundarySchema(body, resolver, occurrence.region).diagnostics.some((item) => item.code === 'doc.region.outputRequired')) {
+    // A terminal selection still needs a result to make its Repeat body executable.
+    const connectivity = buildGraphConnectivity(body)
+    for (const node of Object.values(body.nodes)) {
+      const schema = nodeResolver(bodyId, node)
+      if (schema === undefined) continue
+      for (const output of elabOutputsOf(elaborateInterface(schema, node, connectivity(node.id)))) {
+        if (connectivity(node.id).isOutputConnected(output.address.port)) continue
+        const invocation: CommandInvocation = { command: 'boundary.addItem', params: {
+          graphId: bodyId, side: 'outputs', node: node.id, port: output.address.port,
+        } }
+        const errors = executeCommand(coreCommandRegistry().get(invocation.command)!, tx.current, invocation.params!, tx,
+          { kind: 'initial', schemaResolverFor: () => resolve })
+        if (errors.some((item) => item.severity === 'error')) return { diagnostics: errors }
+        exports.push(invocation)
+      }
+    }
+  }
   const projected = sceneOf(tx.current)
   const frame = projected.nodes.find((node) => node.id === nodeId)!
   const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
@@ -54,7 +81,8 @@ export function repeatExtractInvocation(document: WorkflowDocument, graphId: str
   planned = { ...planned, params: { ...planned.params as JsonObject, repeatFrameOrigin: origin } }
   const room = repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
     (planned.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2)
-  return { diagnostics, invocation: room === undefined ? planned : { command: 'batch', params: { invocations: [planned, room] as unknown as Json[] } } }
+  const invocations = [planned, ...exports, ...(room === undefined ? [] : [room])]
+  return { diagnostics, invocation: invocations.length === 1 ? planned : { command: 'batch', params: { invocations: invocations as unknown as Json[] } } }
 }
 
 /** Clear a newly created Repeat frame without moving its body or breaking a side's arrangement. */
