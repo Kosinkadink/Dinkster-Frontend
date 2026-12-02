@@ -219,7 +219,7 @@ test('copying an expanded frame keeps its containing group on root and nested su
       const groupId = tab.store.doc.view.graphs.g0!.groupMembership!.nodes[id]!
       const group = bridge.renderer!.getScene().groups.find((group) => group.id === groupId)!
       const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-      return { id, position: tab.store.doc.view.graphs.g0!.nodes[id]!.position,
+      return { id, position: tab.store.doc.view.graphs.g0!.nodes[id]!.position!,
         x: rect.left + (group.x + group.width / 2) * 0.5, y: rect.top + (group.y + 10) * 0.5 }
     })
     await page.mouse.move(pasted.x, pasted.y)

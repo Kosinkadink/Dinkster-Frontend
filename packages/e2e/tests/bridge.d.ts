@@ -250,6 +250,7 @@ interface DinksterBridgeTab {
               }
             >
             reroutes?: Record<string, { position: { x: number; y: number } }>
+            groupMembership?: import('@dinkster/core').GroupMembership
             groups?: Record<
               string,
               {
