@@ -24,6 +24,13 @@ import {
   problemBoxGallery,
   type ProblemBoxGalleryCard,
 } from '../../canvas/gallery/problem-box.js'
+import type { LucideIcon } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import Download from 'lucide-solid/icons/download'
+import FileSearch from 'lucide-solid/icons/file-search'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import Pencil from 'lucide-solid/icons/pencil'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { ProblemBox, ProductPanel } from '../src/index.js'
 import { ProblemsGallery } from './problems.js'
 import { deriveProblemProjection } from '../../app/src/problem-display.js'
@@ -37,6 +44,14 @@ import { registerAutomaticFixSettings } from '../../app/src/automatic-fixes.js'
 
 /** Room under the nodes for their tabs, and under the lowest box, in px. */
 const TAB_ROOM = 24
+
+/** The icons the app's problem box gives these actions. */
+const actionIcon = (label: string): LucideIcon | undefined => label === 'Edit field' ? Pencil
+  : label === 'Download models' ? Download
+  : label === 'Locate or replace' ? FileSearch
+  : label === 'Open model management' || label === 'Open Storage' ? FolderOpen
+  : label === 'Check again' ? RotateCw
+  : label.startsWith('Use ') ? Check : undefined
 
 interface PlacedBox {
   readonly box: ProblemBoxGalleryCard['boxes'][number]
@@ -188,7 +203,7 @@ function ProblemBoxCard(props: {
               label={`Problems of ${placed.box.nodeTitle}`}
               lines={placed.box.lines.map((line) => ({
                 ...line,
-                actions: line.actions.map((action) => ({ id: action.label, ...action })),
+                actions: line.actions.map((action) => ({ id: action.label, icon: actionIcon(action.label), ...action })),
               }))}
               {...(highlighted()[placed.box.nodeId] === undefined ? {} : { highlighted: highlighted()[placed.box.nodeId]! })}
               x={placed.x}
@@ -271,6 +286,7 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
               <ProductPanel>
                 <ProblemsPanel app={app} diagnostics={() => [item, other]} compatSkips={() => []} fixes={{
                   forProblem: (problem) => ({ label: problem === item ? 'Use the last item' : offered ? 'Use 10000' : 'Edit field',
+                    icon: problem === item || offered ? Check : Pencil,
                     labels: problem === item ? ['Use the last item', 'Storing...', 'Check again']
                       : offered ? ['Use 10000', 'Storing...', 'Check again'] : [], run: () => {} }),
                   all: () => offered ? { label: 'Fix all', labels: ['Fix all', 'Storing...'], run: () => {} } : undefined,
@@ -299,7 +315,7 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
           return <figure class="dinkster-canvas-example dinkster-problem-fixes-example" data-testid={`save-target-fix-${state}`}>
             <ProductPanel>
               <ProblemsPanel app={app} diagnostics={() => [item]} compatSkips={() => []} fixes={{
-                forProblem: () => ({ label, labels: [t('problemFix.useProjectDefaultForAll'), t('problemFix.storing'),
+                forProblem: () => ({ label, icon: actionIcon(label), labels: [t('problemFix.useProjectDefaultForAll'), t('problemFix.storing'),
                   t('problemFix.checkAgain'), t('problems.action.modelStorage')], disabled: state === 'storing', run: () => {} }),
                 all: () => state === 'offered' || state === 'storing' ? {
                   label: t(state === 'storing' ? 'problemFix.storing' : 'problemFix.fixAll'),
