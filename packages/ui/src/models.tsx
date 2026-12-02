@@ -45,8 +45,6 @@ export interface ProductModel {
   readonly id: string
   readonly name: string
   readonly kind: string
-  /** The line under a model with several versions, in place of its type. */
-  readonly facts?: string
   readonly versions: readonly ProductModelVersion[]
 }
 
@@ -78,8 +76,14 @@ export interface ProductModelListProps {
    * details draws no fold arrow.
    */
   readonly factsLine?: boolean
-  /** A selected version, and a model holding one, carry a check at the right. */
-  readonly check?: boolean
+  /**
+   * A model in `selected` shows a check at the right in place of its age,
+   * size or version count, unless it is downloading or waiting to be; a
+   * model with several versions shows it when one of them is selected.
+   */
+  readonly checkSelected?: boolean
+  /** Leaves the type out of the line under each name, for a list of one type. */
+  readonly hideKind?: boolean
   /** The menu on the row under the pointer; versionId is absent on a model with several versions. No items, no button. */
   readonly menu?: (modelId: string, versionId: string | undefined) => readonly ProductMenuItem[]
 }
@@ -175,6 +179,11 @@ export function ProductModelList(props: ProductModelListProps) {
     event.preventDefault()
     controls.get(key)?.button.focus()
   }
+  const CheckMark = () => (
+    <span class="dinkster-model-check">
+      <ProductIcon icon={Check} />
+    </span>
+  )
   const RowIcon = () => (
     <Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
   )
@@ -268,7 +277,7 @@ export function ProductModelList(props: ProductModelListProps) {
     const factsLine = () => props.factsLine === true && !propsRow.grouped
     const summary = () =>
       [
-        propsRow.grouped ? undefined : model().kind,
+        propsRow.grouped || props.hideKind === true ? undefined : model().kind,
         version().precision !== title() ? version().precision : undefined,
         factsLine() && !progressing() && !downloadable() ? version().size : undefined,
         progressing() ? undefined : (version().message ?? stateLabel()),
@@ -317,17 +326,14 @@ export function ProductModelList(props: ProductModelListProps) {
           ) : undefined
         }
         trailing={
-          !downloadable() ? (
-            <>
-              <span class="dinkster-model-size">
-                {progressing()
-                  ? (version().message ?? stateLabel())
-                  : factsLine() ? version().age : version().size}
-              </span>
-              <Show when={props.check === true && selected()}>
-                <span class="dinkster-model-check"><ProductIcon icon={Check} /></span>
-              </Show>
-            </>
+          props.checkSelected === true && selected() && !progressing() && !downloadable() ? (
+            <CheckMark />
+          ) : !downloadable() ? (
+            <span class="dinkster-model-size">
+              {progressing()
+                ? (version().message ?? stateLabel())
+                : factsLine() ? version().age : version().size}
+            </span>
           ) : undefined
         }
         action={
@@ -398,11 +404,8 @@ export function ProductModelList(props: ProductModelListProps) {
     const open = () => expandedModels().has(model().id)
     const installed = () =>
       model().versions.filter((version) => version.state === 'installed').length
-    const holdsSelected = () =>
-      props.check === true &&
-      model().versions.some((version) =>
-        props.selected?.some((item) => item.modelId === model().id && item.versionId === version.id),
-      )
+    const anySelected = () =>
+      props.selected?.some((item) => item.modelId === model().id) ?? false
     return (
       <Show
         when={model().versions.length > 1}
@@ -429,7 +432,7 @@ export function ProductModelList(props: ProductModelListProps) {
             </span>
           }
           description={[
-            model().facts ?? model().kind,
+            props.hideKind === true ? '' : model().kind,
             installed() < model().versions.length ? strings.modelInstalled
               .replace('{installed}', String(installed()))
               .replace('{total}', String(model().versions.length)) : '',
@@ -437,17 +440,16 @@ export function ProductModelList(props: ProductModelListProps) {
             .filter(Boolean)
             .join(props.factsLine === true ? ', ' : ' - ')}
           trailing={
-            <>
+            props.checkSelected === true && anySelected() ? (
+              <CheckMark />
+            ) : (
               <span class="dinkster-model-size">
                 {strings.modelVersions.replace(
                   '{count}',
                   String(model().versions.length),
                 )}
               </span>
-              <Show when={holdsSelected()}>
-                <span class="dinkster-model-check"><ProductIcon icon={Check} /></span>
-              </Show>
-            </>
+            )
           }
           expanded={open()}
           onToggle={(expanded) =>

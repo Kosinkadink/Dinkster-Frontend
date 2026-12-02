@@ -5,7 +5,7 @@ import { ProductLoading, ProductModelList, ProductPanelMessage, type ProductMode
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { useAppMessage } from '../locale.js'
 import { ASSET_FAMILY_ICONS } from '../asset-browser/asset-tiles.js'
-import { AssetPlaceMenu, assetPlaceWord } from '../asset-browser/control-bar.js'
+import { AssetPlaceMenu, assetPlaceLabel } from '../asset-browser/control-bar.js'
 import { createModelInventory } from '../asset-browser/model-inventory.js'
 
 /**
@@ -39,20 +39,15 @@ export function AssetQuickModels(props: {
       return found !== undefined && models.localRef(found.model, found.variant)?.digest === digest ? [{ modelId: row.id, versionId: version.id }] : []
     }))
   })
-  // One version: its size. Several: the version in use (or the first) and its
-  // size, or how many are installed when one is not downloaded.
-  const lines = createMemo((): readonly ProductModel[] => rows().map((row) => {
-    if (row.versions.length === 1) return { ...row, versions: row.versions.map(({ precision: _precision, ...version }) => version) }
-    const installed = row.versions.filter((version) => version.state === 'installed')
-    const inUse = row.versions.find((version) => selected().some((item) => item.modelId === row.id && item.versionId === version.id)) ?? installed[0]
-    return { ...row, facts: installed.length < row.versions.length || inUse === undefined ? '' : [inUse.name, inUse.size].filter(Boolean).join(', ') }
-  }))
+  // A model with one version says only its size, not its precision.
+  const lines = createMemo((): readonly ProductModel[] => rows().map((row) => row.versions.length === 1
+    ? { ...row, versions: row.versions.map(({ precision: _precision, ...version }) => version) } : row))
   const places = () => [{ id: '', label: message('assets.place.all') },
-    ...models.locations().map((location) => ({ id: location.id, label: assetPlaceWord(message, location.id) }))]
+    ...models.locations().map((location) => ({ id: location.id, label: assetPlaceLabel(location.id, message) }))]
   const failure = () => models.loadFailed() ?? models.partialError()
   return <div class="asset-models asset-quick-models" data-testid="asset-quick-models" aria-busy={models.loading()}>
     <div class="asset-control-row asset-quick-top">
-      <AssetPlaceMenu wordOnly places={places()} allId="" selectedId={folder()} folder="" onFolder={() => {}} onSelect={setFolder} />
+      <AssetPlaceMenu placeIcon={false} places={places()} allId="" selectedId={folder()} folder="" onFolder={() => {}} onSelect={setFolder} />
     </div>
     <Show when={failure()} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message} />}</Show>
     <div class="asset-quick-model-rows">
@@ -60,7 +55,7 @@ export function AssetQuickModels(props: {
         <Show when={lines().length > 0} fallback={<Show when={!models.loadFailed()}>
           <ProductEmptyState title={message(props.query() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
         </Show>}>
-          <ProductModelList label={message('assets.kind.models')} models={lines()} icon={ASSET_FAMILY_ICONS.model} factsLine check
+          <ProductModelList label={message('assets.kind.models')} models={lines()} icon={ASSET_FAMILY_ICONS.model} factsLine hideKind checkSelected
             inlineDetails={false} selected={selected()} onChoose={(modelId, versionId) => {
               const found = models.resolve(shown(), modelId, versionId)
               props.onPick(found === undefined ? undefined : models.localRef(found.model, found.variant))

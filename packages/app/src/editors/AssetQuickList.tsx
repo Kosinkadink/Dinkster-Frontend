@@ -13,7 +13,7 @@ import { FileName } from '../FileName.js'
 import { Icon } from '../Icon.js'
 import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { AssetCard, AssetRow, assetFacts, createAssetPreview } from '../asset-browser/asset-tiles.js'
-import { AssetPlaceMenu, AssetViewSwitch, assetPlaceWord, readAssetSort } from '../asset-browser/control-bar.js'
+import { AssetPlaceMenu, AssetViewSwitch, assetPlaceLabel, assetSort } from '../asset-browser/control-bar.js'
 import { committableAssetRef, mediaKindForAccept } from '../asset-browser/helpers.js'
 import { mountAssetSource, mountAssetSources } from '../asset-browser/mountAssetSource.js'
 import { AssetModifiedTime } from '../asset-browser/presentation.js'
@@ -113,7 +113,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
     const ids = mounts.map((mount) => mount.id.slice('mount:'.length))
     return [mountAssetSource(backend.connection, ids), ...mounts].map((adapter) => ({
       ...assetCollectionSource(adapter, { assetUrl, ...(kind === undefined ? {} : { fixedKind: kind }) }),
-      label: adapter.id === 'all-mounts' ? message('assets.place.all') : assetPlaceWord(message, adapter.label),
+      label: adapter.id === 'all-mounts' ? message('assets.place.all') : assetPlaceLabel(adapter.label, message),
       folders: false,
     }))
   })
@@ -151,12 +151,12 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
           <Show when={adapters() !== undefined} fallback={<p role="status">{message('assets.quickList.loading')}</p>}>
             <Show when={sources().length > 0} fallback={<p>{message('assets.quickList.empty')}</p>}>
               <CollectionPanel sources={sources()} initialSourceId="all-mounts"
-                search={{ query, input }} recursive sort={readAssetSort()} pageSize={24} pagination="scroll" hideCount
+                search={{ query, input }} recursive sort={assetSort()} pageSize={24} pagination="scroll" hideCount
                 modeKey={`dinkster.asset-quick-view:${kind ?? 'file'}`} defaultMode={kind === 'media/image' ? 'grid' : 'list'}
                 navigation={(controls) => {
                   createEffect(() => setMode(controls.mode()))
                   return <div class="asset-control-row asset-quick-top">
-                    <AssetPlaceMenu wordOnly places={sources().map((source) => ({ id: source.id, label: source.label }))} allId="all-mounts"
+                    <AssetPlaceMenu placeIcon={false} places={sources().map((source) => ({ id: source.id, label: source.label }))} allId="all-mounts"
                       selectedId={controls.selectedId()} folder="" onFolder={() => {}} onSelect={(id) => controls.select(id)} />
                     <AssetViewSwitch iconOnly mode={controls.mode()} onMode={controls.setMode} />
                   </div>
@@ -168,7 +168,9 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
                   </AssetRow>}>
                     <span class="asset-quick-picture" onPointerEnter={() => setPointed(entry())}
                       onPointerLeave={() => { if (pointed() === entry()) setPointed(undefined) }}>
-                      <AssetCard entry={entry()} assetUrl={assetUrl} pictureOnly picked={matchesStoredAsset(entry()) ? true : undefined} />
+                      <AssetCard entry={entry()} assetUrl={assetUrl} pictureOnly picked={matchesStoredAsset(entry()) ? true : undefined}>
+                        <span class="dinkster-visually-hidden">{entry().title}</span>
+                      </AssetCard>
                     </span>
                   </Show>
                 }}
