@@ -218,9 +218,9 @@ export function pickedRgba(picked: PickedColor): RgbaColor {
 
 /** What an open color field's text means: what the live square shows and what leaving stores. */
 export interface ColorFieldDraft {
-  /** The text is not a color, so leaving keeps the stored color. */
+  /** The text is not a color, so the picker holds its last valid color. */
   readonly invalid: boolean
-  /** The code leaving the field would store, or the stored code it keeps. */
+  /** The code leaving the field stores. */
   readonly enter: string
   /** The text had an opacity that this field does not keep. */
   readonly droppedOpacity: boolean
@@ -230,11 +230,11 @@ export interface ColorFieldDraft {
 
 /**
  * An open color field's draft. `lastValid` is the last color the edit had,
- * held while the text is half typed; `stored` is the field's saved code.
+ * held while the text is half typed and stored when leaving the field.
  */
-export function colorFieldDraft(text: string, stored: string, lastValid: string, withOpacity: boolean): ColorFieldDraft {
+export function colorFieldDraft(text: string, lastValid: string, withOpacity: boolean): ColorFieldDraft {
   const result = resolveColorText(text, withOpacity)
-  if (result.kind === 'invalid') return { invalid: true, enter: stored, droppedOpacity: false, live: lastValid }
+  if (result.kind === 'invalid') return { invalid: true, enter: lastValid, droppedOpacity: false, live: lastValid }
   return { invalid: false, enter: result.code, droppedOpacity: result.droppedOpacity, live: result.code }
 }
 

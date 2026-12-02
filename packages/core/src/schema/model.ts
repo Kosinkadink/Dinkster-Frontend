@@ -568,7 +568,7 @@ interface PortSpecBase {
   readonly outer?: OuterScope
   readonly visibleWhen?: readonly ScopedVisibility[]
   /** Derived boundary row with no executable route; its pin is presentation only. */
-  readonly unavailable?: { readonly code: string; readonly message: string; readonly inactive?: true }
+  readonly unavailable?: { readonly code: string; readonly message: string; readonly inactive?: true; readonly source?: { readonly graphId: string; readonly nodeId: string } }
   /** Alpha handling at this port; undefined is the default 'preserve'. */
   readonly alphaPolicy?: AlphaPolicy
   readonly maskPolarity?: MaskPolarity
