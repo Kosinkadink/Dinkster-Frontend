@@ -60,7 +60,6 @@ test('proves product upload control and hidden workflow picker lifecycle', async
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { instance: 'audit-f4-proof', jobs: [] } })
   })
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.route('/api/settings', (route) => route.fulfill({ json: { categories: { granted: [], available: [] }, settings: {} } }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: catalog }))
