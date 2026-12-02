@@ -68,8 +68,11 @@ export function CollectionPanel(props: {
   /** A host-owned path replaces the default source, breadcrumb and view controls. */
   readonly navigation?: (controls: {
     readonly selectedId: () => string
-    readonly select: (id: string) => void
+    /** Opens a source, at one of its folders when given. */
+    readonly select: (id: string, folder?: string) => void
     readonly folder: () => string
+    /** The folder rows of the open page, when the host draws them (hostFolders). */
+    readonly folders: () => readonly CollectionEntry[]
     readonly navigate: (path: string) => void
     readonly query: () => string
     readonly mode: () => CollectionViewMode
@@ -77,6 +80,12 @@ export function CollectionPanel(props: {
     readonly firstLoadFailed: () => boolean
   }) => JSX.Element
   readonly recursive?: boolean
+  /** The host draws folder rows itself, through navigation's folders, instead of in the list. */
+  readonly hostFolders?: boolean
+  /** Host-owned filter values sent with every page, such as the kind of file. */
+  readonly hostFilters?: Readonly<Record<string, string>>
+  /** Hide the "N of M" count under the list. */
+  readonly hideCount?: boolean
   readonly virtualize?: boolean
   readonly sort?: CollectionPageRequest['sort']
   /** Optional entry activation (open frozen view, insert blueprint, ...). */
@@ -119,11 +128,12 @@ export function CollectionPanel(props: {
   readonly populatedTitle?: string
   /** Replace row contents while retaining selection, paging, keyboard navigation and guarded actions. */
   readonly entryContent?: (entry: () => CollectionEntry, selected: () => boolean,
-    scope: { readonly sourceId: () => string; readonly folder: () => string }) => JSX.Element
+    scope: { readonly sourceId: () => string; readonly folder: () => string; readonly mode: () => CollectionViewMode }) => JSX.Element
   /**
    * localStorage key persisting the grid/list mode. Scope is the host's
    * decision: a shared key makes the same surface feel the same across
-   * embeddings. Absent = mode is ephemeral.
+   * embeddings. Absent = mode is ephemeral. A changed key reads its own
+   * stored mode, or defaultMode.
    */
   readonly modeKey?: string
   /** Search prominence and Assets-local state presentation. */
@@ -184,11 +194,16 @@ export function CollectionPanel(props: {
   const message = useAppMessage()
   const storage = safeLocalStorage()
   const [sourceId, setSourceId] = createSolidSignal(props.initialSourceId ?? props.sources[0]?.id ?? '')
-  const [mode, setModeSignal] = createSolidSignal<CollectionViewMode>(
-    props.listOnly === true ? 'list' : props.modeKey !== undefined
-      ? readCollectionViewMode(storage, props.modeKey, props.defaultMode ?? 'list')
-      : props.defaultMode ?? 'list',
-  )
+  const initialMode = (): CollectionViewMode => props.listOnly === true ? 'list' : props.modeKey !== undefined
+    ? readCollectionViewMode(storage, props.modeKey, props.defaultMode ?? 'list')
+    : props.defaultMode ?? 'list'
+  const [mode, setModeSignal] = createSolidSignal<CollectionViewMode>(initialMode())
+  let modeKey = props.modeKey
+  createEffect(() => {
+    if (props.modeKey === modeKey) return
+    modeKey = props.modeKey
+    setModeSignal(untrack(initialMode))
+  })
   const [localQuery, setQuery] = createSolidSignal('')
   const query = () => props.search?.query() ?? localQuery()
   const [folder, setFolder] = createSolidSignal('')
@@ -266,10 +281,14 @@ export function CollectionPanel(props: {
   // always show, and adapters may retain informational disabled rows.
   // This is capability filtering of a page the SOURCE already ranked -
   // never a substitute for source-owned query filtering.
+  const listedItems = (): readonly CollectionEntry[] =>
+    props.hostFolders === true ? items().filter((entry) => entry.folder === undefined) : items()
+  const hostFolderEntries = (): readonly CollectionEntry[] =>
+    props.hostFolders === true ? items().filter((entry) => entry.folder !== undefined) : []
   const visibleItems = (): readonly CollectionEntry[] =>
     props.pick
-      ? items().filter((entry) => entry.folder !== undefined || props.pick!.pickable(entry) || props.pick!.visible?.(entry) === true)
-      : items()
+      ? listedItems().filter((entry) => entry.folder !== undefined || props.pick!.pickable(entry) || props.pick!.visible?.(entry) === true)
+      : listedItems()
 
   const visibleChildren = (entry: CollectionEntry): readonly CollectionEntry[] =>
     (entry.children ?? []).filter((child) => !props.pick || props.pick.pickable(child) || props.pick.visible?.(child) === true)
@@ -361,12 +380,13 @@ export function CollectionPanel(props: {
     if (error() !== undefined) return { ...common, kind: 'error', message: error()?.message }
     if (loading()) return pageLoad.loading() ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
+    if (hostFolderEntries().length > 0) return undefined
     if (common.query !== '' || activeFilters().length > 0) return { ...common, kind: 'no-match' }
     return { ...common, kind: 'empty' }
   }
 
   const firstLoadFailed = (): boolean => error() !== undefined && visibleItems().length === 0
-  const showCount = (): boolean => !firstLoadFailed() && total() !== undefined && items().filter((entry) => entry.folder === undefined).length < total()!
+  const showCount = (): boolean => props.hideCount !== true && !firstLoadFailed() && total() !== undefined && items().filter((entry) => entry.folder === undefined).length < total()!
 
   const searchDescription = (): string => {
     const state = panelState()
@@ -425,7 +445,7 @@ export function CollectionPanel(props: {
     const req = {
       query: query().trim(),
       limit: props.pageSize ?? PAGE_SIZE,
-      filters: filters(),
+      filters: { ...filters(), ...props.hostFilters },
       signal: controller.signal,
       ...(props.recursive !== undefined ? { recursive: props.recursive } : {}),
       ...(props.sort !== undefined ? { sort: props.sort } : {}),
@@ -508,7 +528,7 @@ export function CollectionPanel(props: {
   createEffect(() => {
     const q = query()
     const s = sourceId()
-    const f = JSON.stringify(filters())
+    const f = JSON.stringify([filters(), props.hostFilters])
     folder()
     props.recursive
     props.sort
@@ -534,11 +554,11 @@ export function CollectionPanel(props: {
     controller?.abort()
   })
 
-  const switchSource = (id: string): void => {
+  const switchSource = (id: string, path = ''): void => {
     batch(() => {
       pendingInitialSelection = undefined
       setSourceId(id)
-      setFolder('')
+      setFolder(path)
       setSelectedId(undefined)
     })
   }
@@ -752,7 +772,7 @@ export function CollectionPanel(props: {
         </Show>
       </div>
       </>}>
-        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), { sourceId, folder })}
+        {(render) => render()(() => p.entry, () => p.entry.id === selectedId(), { sourceId, folder, mode })}
       </Show>
       <Show when={(p.entry.children ?? []).length > 0}>
         <ProductButton size="compact"
@@ -1011,7 +1031,7 @@ export function CollectionPanel(props: {
       </div>
       </Show>
 
-      {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, navigate: navigateFolder, query, mode, setMode, firstLoadFailed })}
+      {props.navigation?.({ selectedId: sourceId, select: switchSource, folder, folders: hostFolderEntries, navigate: navigateFolder, query, mode, setMode, firstLoadFailed })}
       <Show when={source()?.folders === true && props.navigation === undefined && !firstLoadFailed()}>
         <nav class="collection-folders" data-testid="collection-folders" aria-label={message('collection.folder.ariaLabel')}>
           <button type="button" aria-current={folder() === '' ? 'page' : undefined} onClick={() => navigateFolder('')}>{message('collection.folder.root')}</button>

@@ -8,9 +8,12 @@ import {
   onMount,
 } from 'solid-js'
 import Download from 'lucide-solid/icons/download'
+import Ellipsis from 'lucide-solid/icons/ellipsis'
+import type { LucideIcon } from 'lucide-solid'
 import { ProductFacts } from './account.js'
-import { ProductTextButton } from './controls.js'
+import { ProductIcon, ProductTextButton } from './controls.js'
 import { ProductList, ProductListRow } from './layout.js'
+import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductProgress } from './messages.js'
 import { useProductStrings } from './strings.js'
 
@@ -28,6 +31,8 @@ export interface ProductModelVersion {
     | 'unavailable'
   readonly progress?: number | undefined
   readonly message?: string
+  /** When the file was last changed, in words; shown at the right with `factsLine`. */
+  readonly age?: string
   readonly facts?: readonly {
     readonly label: string
     readonly value: JSX.Element
@@ -62,6 +67,16 @@ export interface ProductModelListProps {
   readonly onHide?: (modelId: string, versionId: string) => void
   /** Replaces only an opened installed version's actions; undefined keeps defaults. */
   readonly renderActions?: (modelId: string, versionId: string) => JSX.Element
+  /** A small icon before each model's name. */
+  readonly icon?: LucideIcon
+  /**
+   * The size joins the type on the line under the name ("Checkpoint, 6.5 GB")
+   * and a version's age sits at the right. A model that opens only to its
+   * details draws no fold arrow.
+   */
+  readonly factsLine?: boolean
+  /** The menu on the row under the pointer; versionId is absent on a model with several versions. No items, no button. */
+  readonly menu?: (modelId: string, versionId: string | undefined) => readonly ProductMenuItem[]
 }
 
 export interface ProductModelListHandle {
@@ -155,6 +170,29 @@ export function ProductModelList(props: ProductModelListProps) {
     event.preventDefault()
     controls.get(key)?.button.focus()
   }
+  const RowIcon = () => (
+    <Show when={props.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
+  )
+  function RowMenu(propsMenu: {
+    modelId: string
+    versionId?: string
+    name: string
+  }) {
+    const items = () =>
+      props.menu?.(propsMenu.modelId, propsMenu.versionId) ?? []
+    return (
+      <Show when={items().length > 0}>
+        <ProductMenu
+          label={`${strings.modelActions}: ${propsMenu.name}`}
+          icon={Ellipsis}
+          iconOnly
+          fill="quiet"
+          align="end"
+          items={items()}
+        />
+      </Show>
+    )
+  }
   function Version(propsRow: {
     model: ProductModel
     version: ProductModelVersion
@@ -222,10 +260,12 @@ export function ProductModelList(props: ProductModelListProps) {
       })
       activate()
     }
+    const factsLine = () => props.factsLine === true && !propsRow.grouped
     const summary = () =>
       [
         propsRow.grouped ? undefined : model().kind,
         version().precision !== title() ? version().precision : undefined,
+        factsLine() && !progressing() && !downloadable() ? version().size : undefined,
         progressing() ? undefined : (version().message ?? stateLabel()),
       ]
         .filter(Boolean)
@@ -235,6 +275,8 @@ export function ProductModelList(props: ProductModelListProps) {
         ref={(button) => register(key(), button, () => act(props.onSelect))}
         tabIndex={tabStop() === key() ? 0 : -1}
         pressed={selected()}
+        quietFold={props.factsLine === true}
+        leading={propsRow.grouped ? undefined : <RowIcon />}
         {...(hasDetails()
           ? {
               get expanded() {
@@ -243,7 +285,15 @@ export function ProductModelList(props: ProductModelListProps) {
               onToggle: toggle,
             }
           : { onActivate: activate })}
-        title={<span class="dinkster-model-name">{title()}</span>}
+        title={
+          <span
+            class="dinkster-model-name"
+            data-tooltip-label={factsLine() ? title() : undefined}
+            data-tooltip-visible-label={factsLine() ? '' : undefined}
+          >
+            {title()}
+          </span>
+        }
         description={
           summary() ? (
             <span class="dinkster-model-summary" data-state={version().state}>
@@ -266,12 +316,14 @@ export function ProductModelList(props: ProductModelListProps) {
             <span class="dinkster-model-size">
               {progressing()
                 ? (version().message ?? stateLabel())
-                : version().size}
+                : factsLine() ? version().age : version().size}
             </span>
           ) : undefined
         }
         action={
-          downloadable() ? (
+          !propsRow.grouped && !downloadable() ? (
+            <RowMenu modelId={model().id} versionId={version().id} name={title()} />
+          ) : downloadable() ? (
             <div class="dinkster-model-download">
               <ProductTextButton
                 icon={Download}
@@ -350,7 +402,17 @@ export function ProductModelList(props: ProductModelListProps) {
         <ProductListRow
           ref={(button) => register(modelKey(model()), button)}
           tabIndex={tabStop() === modelKey(model()) ? 0 : -1}
-          title={<span class="dinkster-model-name">{model().name}</span>}
+          leading={<RowIcon />}
+          action={<RowMenu modelId={model().id} name={model().name} />}
+          title={
+            <span
+              class="dinkster-model-name"
+              data-tooltip-label={props.factsLine === true ? model().name : undefined}
+              data-tooltip-visible-label={props.factsLine === true ? '' : undefined}
+            >
+              {model().name}
+            </span>
+          }
           description={[
             model().kind,
             installed() < model().versions.length ? strings.modelInstalled
@@ -358,7 +420,7 @@ export function ProductModelList(props: ProductModelListProps) {
               .replace('{total}', String(model().versions.length)) : '',
           ]
             .filter(Boolean)
-            .join(' - ')}
+            .join(props.factsLine === true ? ', ' : ' - ')}
           trailing={
             <span class="dinkster-model-size">
               {strings.modelVersions.replace(
