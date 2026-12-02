@@ -279,6 +279,7 @@ import { EditorSplitStore } from './editor-split-store.js'
 import { setPanelOpen } from './panel-location.js'
 import { PanelRegistry, type PanelDescriptor } from './panels.js'
 import { resolveNodeOccurrence } from './problem-display.js'
+import { problemWireRemoval } from './problem-box.js'
 import { ShellLayout } from './shell-layout.js'
 import { pollSupervisor } from './supervisor-poll.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from './settings.js'
@@ -3273,7 +3274,7 @@ export class AppState {
   private modelReview: AbortController | undefined
   readonly importAssetResolution: Signal<ImportAssetResolutionRequest | undefined> = createSignal<ImportAssetResolutionRequest | undefined>(undefined)
   /**
-   * Live solver diagnostics for the graph currently on the canvas (type
+   * Live solver diagnostics for the current workflow (type
    * mismatches, stale DynamicSlot specializations, ...). Unlike the owned
    * reports and snapshots in `problems`, this is DERIVED state: CanvasHost
    * replaces it wholesale on every scene rebuild, so entries appear while
@@ -4873,6 +4874,7 @@ export class AppState {
         this.markTabDirty(id)
         this.schedulePersistTabs()
         this.refreshWorkflowAssets(tab)
+        if (this.problemWireChecks.has(tab.store)) this.refreshProblemWires(tab)
         if (this.registryForTab(tab)?.unreadableNodes?.size) this.reportUnresolvedTypes(tab)
       })
       this.persistWatchers.set(id, { tab, unsubscribe: () => { stopDocument(); stopNoticeEdits() } })
@@ -7256,6 +7258,28 @@ export class AppState {
       'view.setNodeVideo', 'view.setNodeColor', 'view.setGroupColor', 'view.setWidgetRepresentation',
       'view.setBookmark', 'view.clearBookmark',
     ].includes(invocation.command)
+  }
+
+  private readonly problemWireChecks = new WeakSet<DocumentSession>()
+
+  private refreshProblemWires(tab: Tab): void {
+    const result = this.compileTabCached(tab)
+    if (result === undefined) return
+    const wireProblem = (diagnostic: Diagnostic): boolean => ['compile.port.unknownInput', 'compile.port.unknownOutput', 'compile.tap.secret'].includes(diagnostic.code)
+    const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
+    this.problems.update((problems) => [
+      ...problems.filter((problem) => problem.owner !== tab.id || !wireProblem(problem)),
+      ...diagnostics.filter(wireProblem).map((diagnostic) => ({ ...diagnostic, owner: tab.id })),
+    ])
+  }
+
+  removeProblemWires(tab: Tab, diagnostic: Diagnostic): void {
+    if (isReadOnlyTab(tab)) { this.refuseFrozenEdit(tab); return }
+    const resolve = this.registryForTab(tab)?.resolve
+    const removal = resolve === undefined ? undefined : problemWireRemoval(tab.store.doc, resolve, diagnostic)
+    if (removal === undefined) return
+    this.problemWireChecks.add(tab.store)
+    void this.dispatchTo(tab, removal.invocation)
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */

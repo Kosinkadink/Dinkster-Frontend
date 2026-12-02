@@ -245,9 +245,9 @@ describe('solver problems in the reader\'s words', () => {
     expect(problem?.message).toBe('Decode: Samples needs a value, but Load image may send nothing.')
   })
 
-  it('does not expose an unknown connected port id', () => {
+  it('identifies the missing connected input', () => {
     const problem = pair(source(image), named('Decode', [])).diagnostics.find((diagnostic) => diagnostic.code === 'solve.portMissing')
-    expect(problem?.message).toBe('Decode: A connected input no longer exists on this node, but a wire is still connected to it.')
+    expect(problem?.message).toBe('Decode: This node no longer has the input "target_internal". A wire is still connected to it.')
   })
 
   it('names an outer input rather than claiming the receiving node sends its own value', () => {
@@ -1046,15 +1046,15 @@ describe('unknown endpoints', () => {
     expect(s.diagnostics.filter((d) => d.code === 'solve.linkMismatch')).toEqual([])
   })
 
-  it('a link to a not-currently-elaborated port is unknown plus an info diagnostic', () => {
+  it('a link to a missing input is unknown plus an error diagnostic', () => {
     const def = defOf({
       nodes: { img: { type: 'ImageSrc' }, sw: { type: 'Switch' } },
       links: { l0: { from: ['img', 'out'], to: ['sw', 'nope'] } },
     })
     const s = solveGraphTypes(def, resolve)
     expect(s.linkVerdicts.get('l0' as never)).toBe('unknown')
-    const info = s.diagnostics.find((d) => d.code === 'solve.portMissing')
-    expect(info?.severity).toBe('info')
+    const problem = s.diagnostics.find((d) => d.code === 'solve.portMissing')
+    expect(problem?.severity).toBe('error')
   })
 })
 

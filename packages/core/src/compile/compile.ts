@@ -2369,7 +2369,7 @@ function compileImpl(
         } else if (tapped && tapped !== 'muted' && tapped.some((entry) => entry.input.spec.secret === true)) {
           const field = tapped.find((entry) => entry.input.spec.secret === true)!.input.spec
           diags.push(diag('error', 'compile', 'compile.tap.secret', 'A secret-name row cannot pass its value on', {
-            anchor: anchorOf(path, link.from.node), data: { inputName: field.displayName ?? field.id, secret: true },
+            anchor: anchorOf(path, link.from.node), data: { input: link.from.tap, inputName: field.displayName ?? field.id, secret: true },
           }))
           continue
         } else if (tapped && tapped !== 'muted' && tapped.some((i) => canonicalTypeIdOf(i.input.spec.type) === undefined)) {

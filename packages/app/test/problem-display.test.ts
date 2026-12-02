@@ -9,6 +9,9 @@ import {
   asPortId,
   asPromptId,
   compile,
+  coreCommandRegistry,
+  DocumentStore,
+  effectiveOccurrenceTopology,
   solveGraphTypes,
   DinksterNormalizer,
   diag,
@@ -18,7 +21,7 @@ import {
 import { outputRowKey } from '@dinkster/canvas'
 import { ExecutionStore } from '@dinkster/client'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveNodeProblems, deriveProblemProjection, executionProblemDiagnostics, groupNodeProblems, uniqueProblemDiagnostics, problemDisplay } from '../src/problem-display.js'
-import { problemBoxLines } from '../src/problem-box.js'
+import { problemBoxLines, problemWireRemoval } from '../src/problem-box.js'
 import '../src/locale.js'
 
 const schema: NodeSchema = {
@@ -237,10 +240,45 @@ describe('problemDisplay', () => {
       expect(problemDisplay(diagnostic!, doc, { resolve }), scenario).toBe(expected)
       expect(line!.message, scenario).not.toMatch(/\[|StoredWork|current_value|fixture-only/u)
       expect(diagnostic!.message).not.toBe(expected)
+      const removal = problemWireRemoval(doc, resolve, diagnostic!)
+      if (scenario === 'input' || outputGone || scenario === 'tap-secret') {
+        expect(removal?.count, scenario).toBe(many ? 2 : 1)
+        const store = new DocumentStore(doc, coreCommandRegistry([], resolve))
+        expect(store.dispatch(removal!.invocation).ok, scenario).toBe(true)
+        expect(Object.keys(store.doc.graphs.g0!.links).sort(), scenario).toEqual(scenario === 'input'
+          ? ['delivery'] : many ? ['unrelated'] : [])
+        expect(store.doc.graphs.g0!.nodes, scenario).toEqual(doc.graphs.g0!.nodes)
+        if (scenario === 'output-net') expect(store.doc.graphs.g0!.nets.fanout!.sinks).toEqual([])
+        expect(problemWireRemoval(store.doc, resolve, diagnostic!), scenario).toBeUndefined()
+        expect(store.undo(), scenario).toBe(true)
+        expect(store.doc, scenario).toEqual(doc)
+
+        const nested: WorkflowDocument = { ...doc, root: asGraphDefId('root'), graphs: { ...doc.graphs,
+          root: { id: asGraphDefId('root'), name: 'Root', nextOrdinal: 3, nodes: {
+            first: { id: asNodeId('first'), type: '#g0', values: {} },
+            second: { id: asNodeId('second'), type: '#g0', values: {} },
+          }, links: {}, nets: {}, reroutes: {} },
+          g0: { ...doc.graphs.g0!, boundary: { body: [] } },
+        } }
+        const first = { instancePath: [asNodeId('first')], node: asNodeId('work') }
+        const nestedDiagnostic = { ...diagnostic!, anchor: { occurrence: first } }
+        const local = problemWireRemoval(nested, resolve, nestedDiagnostic)
+        expect(local?.count, scenario).toBe(many ? 2 : 1)
+        const localStore = new DocumentStore(nested, coreCommandRegistry([], resolve))
+        expect(localStore.dispatch(local!.invocation), scenario).toMatchObject({ ok: true })
+        expect(localStore.doc.graphs, scenario).toEqual(nested.graphs)
+        expect(problemWireRemoval(localStore.doc, resolve, nestedDiagnostic), scenario).toBeUndefined()
+        expect(problemWireRemoval(localStore.doc, resolve, { ...nestedDiagnostic,
+          anchor: { occurrence: { ...first, instancePath: [asNodeId('second')] } } })?.count, scenario).toBe(many ? 2 : 1)
+        expect(effectiveOccurrenceTopology(localStore.doc, resolve, { instancePath: [], node: asNodeId('first') }).links.length, scenario)
+          .toBe(Object.keys(doc.graphs.g0!.links).length + (scenario === 'output-net' ? 1 : 0) - (many ? 2 : 1))
+        expect(localStore.undo(), scenario).toBe(true)
+        expect(localStore.doc, scenario).toEqual(nested)
+      } else expect(removal, scenario).toBeUndefined()
       if (scenario === 'input' || outputGone) {
         const live = solveGraphTypes(doc.graphs.g0!, resolve).diagnostics
         expect(live.some((entry) => entry.code === 'solve.portMissing')).toBe(true)
-        expect(uniqueProblemDiagnostics(live, doc)).toEqual(live)
+        expect(uniqueProblemDiagnostics(live, doc)).toEqual([live[0]])
         for (const combined of [[...live, ...diagnostics], [...diagnostics, ...live]]) {
           const groups = groupNodeProblems(combined, doc, 'g0', [])
           expect(groups).toHaveLength(1)
@@ -670,7 +708,7 @@ describe('deriveNodeProblems', () => {
     expect(problemDisplay(graphless, document(), registry)).toContain('Node "KSampler" (n5-a1b2)')
   })
 
-  it('projects an occurrence-only badge only into its exact subgraph instance', () => {
+  it('projects an occurrence badge onto its ancestors but not another instance', () => {
     const anchored = diag('warning', 'compile', 'compile.input.missing', 'missing', {
       blocksExecution: true,
       anchor: { occurrence: { instancePath: [asNodeId('instance')], node: asNodeId('nested') } },
@@ -682,10 +720,23 @@ describe('deriveNodeProblems', () => {
     })['nested']?.[0]?.diagnostic).toEqual(anchored)
     expect(deriveNodeProblems({
       document: doc, graphId: 'g0', instancePath: [], diagnostics: [anchored],
-    })).toEqual({})
+    })).toEqual({ instance: [{ kind: 'error', diagnostic: anchored }] })
     expect(deriveNodeProblems({
       document: doc, graphId: 'inner', instancePath: ['other-instance'], diagnostics: [anchored],
     })).toEqual({})
+    const sharedDoc: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, g0: { ...doc.graphs.g0!,
+      nodes: { ...doc.graphs.g0!.nodes, second: { id: asNodeId('second'), type: '#inner', values: {} } },
+    } } }
+    const second = { ...anchored, anchor: { occurrence: { instancePath: [asNodeId('second')], node: asNodeId('nested') } } }
+    const perUse = { ...second, message: 'Only this use has no value.' }
+    const grouped = groupNodeProblems([anchored, second, perUse], sharedDoc, 'g0', [])
+    expect(grouped.map((group) => ({ path: group.instancePath, places: group.places, messages: group.lines.map((line) => line.diagnostic.message) })))
+      .toEqual([
+        { path: ['instance'], places: 2, messages: ['missing'] },
+        { path: ['second'], places: undefined, messages: ['Only this use has no value.'] },
+      ])
+    expect(deriveNodeProblems({ document: sharedDoc, graphId: 'g0', instancePath: [], diagnostics: [anchored, second, perUse] }).second)
+      .toHaveLength(2)
   })
 
   it('projects a port anchor to its exact input row and rejects wrong-graph occurrences', () => {

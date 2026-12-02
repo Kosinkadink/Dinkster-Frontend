@@ -10,7 +10,7 @@ import { outputRowKey } from '@dinkster/canvas'
 import { problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
 import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPreparationProgress } from '@dinkster/client'
-import { currentGraphId, diagnosticFocusTarget, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
+import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
 import { compilerProblemMessage, groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { failureMessage } from './request-failure.js'
@@ -269,7 +269,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const prefix = group.nodeId === undefined || line.row === undefined ? undefined : `${group.nodeId}.${line.row}: `
         return prefix !== undefined && line.diagnostic.message.startsWith(prefix)
           ? line.diagnostic.message.slice(prefix.length) : line.diagnostic.message
-      }).map((line) => {
+      }, isReadOnlyTab(tab) ? undefined : { document: doc, resolve, ...(group.nodeId === undefined ? {} : {
+        occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) },
+      }) }).map((line) => {
         const key = line.problem.diagnostic.data?.['problemFixKey']
         return typeof key === 'string' ? { ...line, key } : line
       }).sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error'))
@@ -293,12 +295,13 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         parentGraph = child === undefined ? undefined : doc.graphs[child]
       }
       const containingGroup = groupId === undefined ? undefined : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
-      const context = [...parents, ...(containingGroup === undefined ? [] : [containingGroup])].join(' / ') ||
+      const context = (group.places === undefined ? [...parents, ...(containingGroup === undefined ? [] : [containingGroup])].join(' / ') : graph?.name) ||
         (group.graphId === doc.root ? undefined : graph?.name)
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
       return { key: group.key, title: node?.title || schema?.displayName ||
         (unreadable === undefined ? node?.type : unreadable.displayName ?? message('executionLog.field.node')) || message('problems.scope.workflow'),
-        ...(context === undefined ? {} : { context: message('problems.inGroup', { group: context }) }), lines: view }
+        ...(context === undefined ? {} : { context: message('problems.inGroup', { group: context }) }),
+        ...(group.places === undefined ? {} : { detail: message('problems.places', { count: group.places }) }), lines: view }
     })
   })
   const diagnosticFor = (group: NodeProblemGroup, diagnostic = group.lines[0]?.diagnostic): Diagnostic | undefined => {
@@ -356,7 +359,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           const diagnostic = diagnosticFor(group, problem.diagnostic)!
           const tab = diagnosticFocusTarget(props.app.tabs.get(), props.app.activeTabId.get(), diagnostic)?.tab
           if (tab === undefined) return
-          if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
+          if (action === 'remove-wires') props.app.removeProblemWires(tab, diagnostic)
+          else if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
           else if (action === 'model-management' || action === 'model-storage') props.app.openModelStorage(tab, diagnostic)
           else if (action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') {
             activateProblem(props.app, diagnostic, line.row === undefined ? {} : { openField: line.row })

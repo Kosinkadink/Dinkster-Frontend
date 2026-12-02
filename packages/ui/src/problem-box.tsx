@@ -12,7 +12,7 @@ import Info from 'lucide-solid/icons/info'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import type { LucideIcon } from 'lucide-solid'
 import { canvasPaintTokens } from '@dinkster/canvas'
-import { ProductTextButton } from './controls.js'
+import { ProductButton, ProductTextButton, type ProductRole } from './controls.js'
 
 export type ProblemBoxKind = 'error' | 'warning' | 'info'
 
@@ -22,6 +22,7 @@ export interface ProblemBoxViewAction {
   readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
   readonly disabled?: boolean
+  readonly intent?: ProductRole
 }
 
 export interface ProblemBoxViewLine {
@@ -187,14 +188,19 @@ export function ProblemLines(props: {
                 <For each={line().actions.map((action) => action.id)}>
                   {(id) => {
                     const action = () => line().actions.find((candidate) => candidate.id === id)!
-                    return <ProductTextButton
+                    return <Show when={action().intent === 'remove'} fallback={<ProductTextButton
                       icon={action().icon}
                       label={action().label}
                       labels={action().labels}
                       data-testid={`problem-box-${id}`}
                       disabled={action().disabled}
                       onClick={() => props.onAction?.(line(), id)}
-                    />
+                    />}>
+                      <ProductButton intent="remove" fill="solid" density="panel"
+                        icon={action().icon} labels={action().labels}
+                        data-testid={`problem-box-${id}`} disabled={action().disabled}
+                        onClick={() => props.onAction?.(line(), id)}>{action().label}</ProductButton>
+                    </Show>
                   }}
                 </For>
               </div>

@@ -71,14 +71,23 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
     const port = direction === undefined ? undefined : diagnostic.data?.[direction]
     if (typeof port !== 'string') return []
     return diagnosticNodeTargets(diagnostic, document).filter((target) => target.graphId !== undefined)
-      .map((target) => JSON.stringify([target.graphId, target.nodeId, direction, port]))
+      .flatMap((target) => [
+        JSON.stringify([target.graphId, target.nodeId, direction, port]),
+        JSON.stringify([target.graphId, target.nodeId, direction, port, target.instancePath]),
+      ])
   }))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
     const boundary = boundaryCause(diagnostic)
     if (diagnostic.severity === 'warning' && boundary !== undefined && blockingBoundaries.has(boundary)) return false
     if (diagnostic.code === 'solve.portMissing' && diagnostic.refs?.some((ref) =>
-      missingPorts.has(JSON.stringify([ref.graphId, ref.nodeId, ref.direction, ref.portId])))) return false
+      missingPorts.has(JSON.stringify([ref.graphId, ref.nodeId, ref.direction, ref.portId,
+        ...(diagnostic.anchor?.occurrence === undefined ? [] : [diagnostic.anchor.occurrence.instancePath])])))) return false
+    if (diagnostic.code === 'solve.portMissing') {
+      const key = JSON.stringify([diagnostic.code, diagnostic.refs, diagnostic.anchor?.occurrence])
+      if (seen.has(key)) return false
+      seen.add(key)
+    }
     const missingPort = diagnostic.code === 'compile.port.unknownInput' ? diagnostic.data?.['input']
       : diagnostic.code === 'compile.port.unknownOutput' ? diagnostic.data?.['output'] : undefined
     if (typeof missingPort === 'string' && diagnostic.anchor?.occurrence !== undefined) {
@@ -271,9 +280,11 @@ export function deriveProblemProjection(args: {
     : resolveNodeOccurrence(args.document, { node: asNodeId(ownerId), instancePath: ownerPath.map(asNodeId) })
   const boundary = args.document?.graphs[args.graphId]?.boundary
   const seen = new Set<string>()
+  const groups = args.document === undefined ? [] : groupNodeProblems(args.diagnostics, args.document, args.graphId, args.instancePath, false)
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
     const nodeIds = new Map<string, string>()
+    const ancestors = new Set<string>()
     const targets = diagnosticNodeTargets(diagnostic, args.document)
     for (const target of targets) {
       if (target.source === 'ref') {
@@ -302,6 +313,18 @@ export function deriveProblemProjection(args: {
         nodeIds.set(node.id, source.nodeId)
       }
     }
+    if (args.document !== undefined && args.instancePath !== undefined) {
+      for (const group of groups) {
+        if (!group.lines.some((line) => line.diagnostic === diagnostic)) continue
+        const path = group.instancePath
+        if (path === undefined || path.length <= args.instancePath.length ||
+          !args.instancePath.every((id, index) => id === path[index])) continue
+        const nodeId = path[args.instancePath.length]!
+        if (args.document.graphs[args.graphId]?.nodes[nodeId] === undefined) continue
+        nodeIds.set(nodeId, nodeId)
+        ancestors.add(nodeId)
+      }
+    }
     const kind = problemKindOf(diagnostic)
     if (owner !== undefined && ownerId !== undefined &&
       subgraphDefIdOf(args.document!.graphs[owner.graphId]!.nodes[ownerId]!.type) === args.graphId &&
@@ -321,13 +344,13 @@ export function deriveProblemProjection(args: {
       }
     }
     for (const [sceneId, nodeId] of nodeIds) {
-      const row = diagnosticRow(diagnostic, nodeId, (_node, port) => args.portSideOf?.(sceneId, port))
+      const row = ancestors.has(sceneId) ? undefined : diagnosticRow(diagnostic, nodeId, (_node, port) => args.portSideOf?.(sceneId, port))
       // A failed node rule reaches the view from the editor and from compile,
       // whose copy prefixes the node's name; the rule's index names the cause.
       const rule = diagnostic.code === 'node.rule.failed' ? diagnostic.data?.['rule'] : undefined
       const key = JSON.stringify(rule === undefined
-        ? [sceneId, row ?? null, diagnostic.code, diagnostic.message]
-        : [sceneId, diagnostic.code, rule])
+        ? [sceneId, row ?? null, diagnostic.code, diagnostic.message, diagnostic.anchor?.occurrence]
+        : [sceneId, diagnostic.code, rule, diagnostic.anchor?.occurrence])
       if (seen.has(key)) continue
       seen.add(key)
       ;(lines[sceneId] ??= []).push({ kind, diagnostic, ...(row === undefined ? {} : { row }) })
@@ -500,12 +523,13 @@ export interface NodeProblemGroup {
   readonly graphId: string
   readonly nodeId?: string
   readonly instancePath?: readonly string[]
+  readonly places?: number
   readonly lines: readonly NodeProblemLine[]
 }
 
-/** One block per node occurrence; diagnostics without a node stay visible together. */
+/** Shared findings count once in Problems; canvas projection retains every occurrence. */
 export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: WorkflowDocument, graphId: string,
-  instancePath: readonly string[] | undefined): readonly NodeProblemGroup[] {
+  instancePath: readonly string[] | undefined, mergeShared = true): readonly NodeProblemGroup[] {
   const groups = new Map<string, NodeProblemGroup & { lines: NodeProblemLine[] }>()
   const paths = new Map<string, readonly string[][]>()
   const visit = (id: string, path: readonly string[], parents: ReadonlySet<string>): void => {
@@ -545,7 +569,29 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
       groups.set(key, group)
     }
   }
-  return [...groups.values()].map((group) => ({ ...group,
+  let result: readonly NodeProblemGroup[] = [...groups.values()]
+  if (mergeShared) {
+    const findings = new Map<string, { group: NodeProblemGroup; line: NodeProblemLine }[]>()
+    for (const group of result) for (const line of group.lines) {
+      const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, line.row, line.kind,
+        line.diagnostic.code, line.diagnostic.data?.['nodeMessage'] ?? line.diagnostic.message])
+      const entries = findings.get(key) ?? []
+      entries.push({ group, line })
+      findings.set(key, entries)
+    }
+    const merged = new Map<string, NodeProblemGroup & { lines: NodeProblemLine[] }>()
+    for (const entries of findings.values()) {
+      entries.sort((a, b) => (a.group.instancePath?.length ?? 0) - (b.group.instancePath?.length ?? 0))
+      const { group, line } = entries[0]!
+      const places = [...new Set(entries.map((entry) => JSON.stringify(entry.group.instancePath)))].sort()
+      const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, places])
+      const block = merged.get(key) ?? { ...group, key, ...(places.length > 1 ? { places: places.length } : {}), lines: [] }
+      block.lines.push(line)
+      merged.set(key, block)
+    }
+    result = [...merged.values()]
+  }
+  return result.map((group) => ({ ...group,
     lines: [...group.lines].sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error')),
   })).sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
 }
