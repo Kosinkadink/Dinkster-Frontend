@@ -355,7 +355,7 @@ describe('BoundaryPanel rows and settings', () => {
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.click()
     const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')].filter((option) => option.closest('[data-testid="boundary-panel"]') === null)
     expect(options.map((option) => option.textContent)).toEqual([
-      'Always', 'When image is plugged in', 'When mask is plugged in', 'When mode is plugged in', 'When mode is as is', 'When mode is screen',
+      'Always', 'When image is plugged in', 'When mask is plugged in', 'When mode is plugged in', 'When mode is as is', 'When mode is screen', 'Its own rule',
     ])
     options[2]!.click()
     await idle(root)
@@ -371,9 +371,40 @@ describe('BoundaryPanel rows and settings', () => {
     unmount()
   })
 
+  it('shows the Formula box only on Its own rule, with the rule in plain words', async () => {
+    const { tab, root, unmount } = await mountPanel()
+    select(root, 'strength')
+    const choice = () => root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.textContent
+    const box = () => root.querySelector<HTMLInputElement>('[data-testid="boundary-show-formula"]')
+    const rule = () => root.querySelector<HTMLElement>('[data-testid="boundary-show-rule"]')
+    const setVisible = (formula: string) =>
+      expect(tab.store.dispatch({ command: 'boundary.setVisible', params: { graphId: 'sub', itemId: 'strength', formula } }).ok).toBe(true)
+    expect(choice()).toBe('Always')
+    expect(box()).toBeNull()
+    setVisible('linked(mask)')
+    expect(choice()).toBe('When mask is plugged in')
+    expect(box()).toBeNull()
+    setVisible('mode == "screen"')
+    expect(choice()).toBe('When mode is screen')
+    expect(box()).toBeNull()
+
+    setVisible('not linked(mask) or (mode != "as is" and linked(image))')
+    expect(choice()).toBe('Its own rule')
+    expect(box()!.value).toBe('not linked(mask) or (mode != "as is" and linked(image))')
+    expect(rule()!.textContent).toBe('When mask is not plugged in or (mode is not as is and image is plugged in)')
+    setVisible('not (linked(mask) and mode == "screen")')
+    expect(rule()!.textContent).toBe('When mask is not plugged in or mode is not screen')
+    setVisible('len(mode) > 2')
+    expect(box()!.value).toBe('len(mode) > 2')
+    expect(rule()).toBeNull()
+    unmount()
+  })
+
   it('edits one Show condition, preserving saved state for invalid and cancelled drafts', async () => {
     const { app, tab, root, unmount } = await mountPanel()
     select(root, 'strength')
+    root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'Its own rule')!.click()
     const input = () => root.querySelector<HTMLInputElement>('[data-testid="boundary-show-formula"]')!
     const draft = (value: string) => {
       input().focus()
@@ -425,6 +456,10 @@ describe('BoundaryPanel rows and settings', () => {
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.click()
     ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'When image is plugged in')!.click()
     await idle(root)
+    expect(itemOf(app, 'strength')!.visible).toEqual({ formula: 'linked(image)' })
+    expect(root.querySelector('[data-testid="boundary-show-formula"]')).toBeNull()
+    root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.click()
+    ;[...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'Its own rule')!.click()
     expect(input().value).toBe('linked(image)')
     draft('')
     input().blur()
@@ -463,7 +498,8 @@ describe('BoundaryPanel rows and settings', () => {
     expect(problem.getAttribute('role')).toBe('alert')
     expect(problem.dataset.code).toBe('boundary.visibleBroken')
     expect(problem.textContent).toContain('reads an input that is no longer on the subgraph node')
-    expect(root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.textContent).toBe('When linked(mask)')
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="boundary-show-select"]')!.textContent).toBe('Its own rule')
+    expect(root.querySelector<HTMLInputElement>('[data-testid="boundary-show-formula"]')!.value).toBe('linked(mask)')
     expect(app.boundaryFocus.get()?.item).toBe('strength')
     unmount()
   })
@@ -570,7 +606,7 @@ describe('BoundaryPanel rows and settings', () => {
     Object.defineProperty(tab, 'execution', { value: { backendId: 'proof', executionId: 'proof' }, configurable: true })
     app.tabs.set([...app.tabs.get()])
     expect(root.querySelector('[data-testid="boundary-frozen"]')?.getAttribute('role')).toBe('status')
-    for (const testId of ['boundary-name-input', 'boundary-help-input', 'boundary-show-formula', 'boundary-show-select', 'boundary-remove']) {
+    for (const testId of ['boundary-name-input', 'boundary-help-input', 'boundary-show-select', 'boundary-remove']) {
       expect([testId, root.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`)?.disabled]).toEqual([testId, true])
     }
     expect(root.querySelector('[data-testid="boundary-show-on-canvas"]')!.hasAttribute('disabled')).toBe(false)

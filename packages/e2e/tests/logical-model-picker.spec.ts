@@ -21,6 +21,7 @@ const mountEntries = {
 } as const
 
 async function installRoutes(page: Page): Promise<void> {
+  await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/api/assets/catalog?*', (route) => route.fulfill({ status: 503, body: 'Catalog offline' }))
   await page.route('**/api/nodes*', (route) => void route.fulfill({ json: {
     schemaVersion: 1,
@@ -28,12 +29,14 @@ async function installRoutes(page: Page): Promise<void> {
     dinkster: { version: 'test', schemaWire: 2 },
     nodes: {},
   } }))
+  const imports = { id: 'imports', path: '/imports', mode: 'readwrite', state: 'ready', kind: 'media/image' }
   await page.route('**/api/mounts**', async (route) => {
     const url = new URL(route.request().url())
     if (url.pathname === '/api/mounts') {
       await route.fulfill({ json: { mounts: [
         { id: 'left', mode: 'read', state: 'ready' },
         { id: 'right', mode: 'read', state: 'ready' },
+        imports,
       ] } })
       return
     }
@@ -41,7 +44,12 @@ async function installRoutes(page: Page): Promise<void> {
       await route.fulfill({ json: { mounts: [
         { id: 'left', path: '/left', mode: 'read', state: 'ready' },
         { id: 'right', path: '/right', mode: 'read', state: 'ready' },
-      ] } })
+        imports,
+      ], activeMounts: [imports], importMount: 'imports' } })
+      return
+    }
+    if (url.pathname === '/api/mounts/imports/entries') {
+      await route.fulfill({ json: { entries: [] } })
       return
     }
     const match = url.pathname.match(/^\/api\/mounts\/(left|right)\/entries$/)

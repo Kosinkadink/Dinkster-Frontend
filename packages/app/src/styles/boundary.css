@@ -43,6 +43,8 @@
 .boundary-tree-settings .product-number-field { padding-block: 0; }
 .boundary-tree-settings .product-number-steppers button { min-height: 0; height: 100%; min-width: var(--dinkster-input-canvas-height); }
 .boundary-tree-setting-value .boundary-default-number { flex: none; width: 9rem; }
+/* A rule of its own wraps and grows with its text, starting one row high. */
+.boundary-tree-settings .dinkster-textarea[data-language='formula'] { min-height: var(--dinkster-input-canvas-height); max-height: none; padding-block: var(--dinkster-space-4); overflow-wrap: anywhere; }
 /* Limits are typed, so they drop the steppers to keep both on one line. */
 .boundary-tree-setting-value .boundary-limit { flex: none; width: 4.75rem; }
 .boundary-limit .product-number-steppers { display: none; }
