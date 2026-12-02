@@ -14,7 +14,7 @@ import { definitionPick, occurrenceDynamicView } from '../src/compile/occurrence
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
 import { boundaryOf } from '../src/format/document.js'
 import type { BoundaryItem, WorkflowDocument } from '../src/format/document.js'
-import { asConnectionId, asNodeId } from '../src/ids.js'
+import { asConnectionId, asGraphDefId, asNodeId } from '../src/ids.js'
 import type { BodyRow, ChoiceSpec, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeExpr } from '../src/schema/model.js'
 import { withPrimitives } from './fixtures/primitive-schemas.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
@@ -168,7 +168,7 @@ describe('unavailable boundary routes', () => {
             inputs: command === 'boundary.addItem' ? [] : [{ id: 'in', binds: { kind: 'port', node: 'batch', port: 'images.image1' } }],
             outputs: [{ id: 'out', binds: { kind: 'port', node: 'batch', port: 'out' } }],
           } },
-      }), occurrenceTopologies: {} }
+      }), occurrenceTopologies: { s: { owner: { instancePath: [], node: asNodeId('s') }, bodyGraph: asGraphDefId('sub'), links: {}, nextOrdinal: 1 } } }
       const store = new DocumentStore(initial, coreCommandRegistry())
       const before = store.doc
       expect(store.dispatch({ command, params: {
