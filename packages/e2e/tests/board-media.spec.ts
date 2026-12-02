@@ -44,7 +44,7 @@ test('Board asset quick lists browse, clear and undo without starting a Board ge
   const field = board.locator('.dinkster-asset-field')
   await expect(field).toContainText(asset.name)
   await field.click()
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const picker = page.getByTestId('asset-editor')
   await expect(picker).toBeVisible()
   await picker.locator('.dinkster-segment').filter({ has: page.getByRole('radio', { name: 'List', exact: true }) }).click()

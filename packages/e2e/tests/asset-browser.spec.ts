@@ -134,7 +134,7 @@ async function openAsset(page: Page, enterFolder = true, nodeId = 'asset'): Prom
   }, nodeId)
   await page.mouse.click(point.x, point.y)
   const editor = page.getByTestId('asset-editor')
-  const browse = page.getByRole('button', { name: 'Browse folders', exact: true })
+  const browse = page.getByRole('button', { name: 'Browse', exact: true })
   await expect(editor.or(browse)).toBeVisible()
   if (await browse.isVisible()) await browse.click()
   await expect(page.getByTestId('collection-panel')).toBeVisible()

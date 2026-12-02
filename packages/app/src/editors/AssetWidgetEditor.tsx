@@ -45,7 +45,7 @@ import { activeProjectId } from '../projects.js'
 import { ModalSurface } from '../ModalSurface.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
 import { tabDocumentUnchanged } from '../widget-editor-anchor.js'
-import { AssetQuickList, assetQuickListAllowed, type AssetQuickListProps } from './AssetQuickList.js'
+import { AssetQuickList, assetQuickListAllowed, assetSelectionHoldsFile, type AssetQuickListProps } from './AssetQuickList.js'
 import type { Backend } from '../app-state.js'
 import type { WidgetEditorState } from '../WidgetEditorController.js'
 import { rowPlacement, visibleCanvas } from './row-placement.js'
@@ -137,6 +137,8 @@ export interface AssetFilePickerProps {
   setRequestClose: (handler: (close: () => void) => void) => void
   commitImportedFile?: boolean | undefined
   readonly visible?: boolean
+  /** Opens recording a sound, as when Record on a node opened the chooser. */
+  readonly record?: boolean
 }
 
 /** What the open place of the middle column is, as the picker reads it. */
@@ -168,7 +170,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const [assetSelectedModel, setAssetSelectedModel] = createSolidSignal<LogicalModelPickDetail | undefined>(undefined)
   const [assetError, setAssetError] = createSolidSignal<string | undefined>(undefined)
   const [assetUploading, setAssetUploading] = createSolidSignal(false)
-  const [recording, setRecording] = createSolidSignal(false)
+  const [recording, setRecording] = createSolidSignal(props.record === true)
   const [refreshTick, setRefreshTick] = createSolidSignal(0)
   const uploadBackend = props.backend()
   const project = activeProjectId()
@@ -1033,7 +1035,7 @@ export interface AssetPickerProps extends Omit<AssetFilePickerProps,
   readonly title?: string
   readonly state: AssetFilePickerProps['state'] & Pick<WidgetEditorState, 'label'>
   readonly quickList?: Omit<AssetQuickListProps,
-    'state' | 'backend' | 'uploadLimits' | 'close' | 'commitValue' | 'commitPending' | 'commitError' | 'browse' | 'add'>
+    'state' | 'backend' | 'close' | 'commitValue' | 'commitPending' | 'commitError' | 'browse' | 'add'>
   readonly commitPending: () => boolean
   readonly commitError: () => string | undefined
   readonly sourceAuthority?: () => unknown
@@ -1047,14 +1049,14 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
   const [picker, setPicker] = createSolidSignal(props.quickList === undefined || ed.stagedFile !== undefined ||
     !assetQuickListAllowed(ed.spec, ed.declaredType, ed.mergeableTypes))
   const [file, setFile] = createSolidSignal<File>()
+  const [record, setRecord] = createSolidSignal(false)
   const accept = (): readonly string[] => {
     const value = ed.spec?.options['accept']
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
   }
   const kind = () => typeof ed.spec?.kind === 'string' && ed.spec.kind !== '' ? ed.spec.kind : mediaKindForAccept(accept())
   const [dismissBlocked, setDismissBlocked] = createSolidSignal(false)
-  const fileSelectionAllowed = () => kind() === 'model/vae' && ed.declaredType?.kind === 'union' &&
-    ed.declaredType.names.includes('ASSET')
+  const fileSelectionAllowed = () => assetSelectionHoldsFile(kind(), ed.declaredType)
   const initialFiles = ed.spec?.selection !== true || (fileSelectionAllowed() && isAssetRef(ed.initial))
   const [browseFiles, setBrowseFiles] = createSolidSignal(initialFiles)
   const [filesVisited, setFilesVisited] = createSolidSignal(initialFiles)
@@ -1073,9 +1075,8 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
   }
   return <Show when={picker()} fallback={
     <AssetQuickList {...props.quickList!} state={ed} backend={props.backend()}
-      {...(props.uploadLimits === undefined ? {} : { uploadLimits: props.uploadLimits })}
       close={props.close} commitValue={props.commitValue} commitPending={props.commitPending} commitError={props.commitError}
-      browse={() => setPicker(true)} add={(chosen) => {
+      browse={(recording) => { setRecord(recording === true); setPicker(true) }} add={(chosen) => {
         if (props.onFileImport !== undefined) {
           props.onFileImport(chosen)
           props.close()
@@ -1097,6 +1098,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
         </Show>
         <AssetFilePicker {...props} state={file() === undefined ? ed : { ...ed, stagedFile: file()! }}
           visible={browseFiles()}
+          record={record()}
           commitImportedFile={file() !== undefined}
           setDismissBlocked={bindDismissBlocked}
           setRequestClose={(handler) => { requestClose = handler }}

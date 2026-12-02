@@ -121,6 +121,7 @@ test('groups model versions and stages exact assets before applying', async ({ p
   })
 
   await openWidget(page, 'model', 'model')
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const modelEditor = page.getByTestId('asset-editor')
   await expect(modelEditor).toBeVisible()
   const models = modelEditor.getByRole('list', { name: 'Models', exact: true })
@@ -183,7 +184,7 @@ test('groups model versions and stages exact assets before applying', async ({ p
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision + 1)
 
   await openWidget(page, 'media', 'image')
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const mediaEditor = page.getByTestId('asset-editor')
   await expect(mediaEditor).toBeVisible()
   await expect(mediaEditor.getByTestId('collection-panel')).toBeVisible()

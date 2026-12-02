@@ -3286,8 +3286,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (editorOpen && isInside(event, '[data-editor-surface="choice-options"]')) return
       // So does the open mount list in a save target's box: it closes before the box.
       if (editorOpen && isInside(event, '.dinkster-canvas-target-choice[aria-expanded="true"]')) return
-      // A shared type menu owns the first Escape and restores its trigger focus.
-      if (paletteOpen && isInside(event, '.dinkster-menu-popover')) return
+      // A shared menu, such as a type menu or a file list's place menu, owns
+      // the first Escape and restores its trigger focus.
+      if ((paletteOpen || editorOpen) && isInside(event, '.dinkster-menu-popover')) return
       // A suggestion surface is part of the live text editor, not a
       // request to close that editor. Let its target handler close only the
       // surface; the ordinary host-owned editor Escape path resumes once the
