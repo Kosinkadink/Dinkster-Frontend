@@ -11,6 +11,7 @@ import type { AssetSourceAdapter } from '../asset-browser/types.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductActionFooter } from '../ProductForm.js'
 import { failureMessage } from '../request-failure.js'
+import { useAppMessage } from '../locale.js'
 
 export function ImagePlacePicker(props: {
   readonly connection: DinksterConnection
@@ -19,6 +20,7 @@ export function ImagePlacePicker(props: {
   readonly commit: (value: Json) => void
   readonly close: () => void
 }) {
+  const message = useAppMessage()
   const initial = typeof props.initial === 'string' ? /^mounts\/([^/]+)(?:\/(.*))?$/.exec(props.initial) : null
   const [sources, setSources] = createSignal<readonly AssetSourceAdapter[]>([])
   const [place, setPlace] = createSignal<{ source: string; folder: string; count: number }>()
@@ -30,7 +32,7 @@ export function ImagePlacePicker(props: {
     onCleanup(() => { live = false })
     void mountAssetSources(props.connection, 'media/image').then((value) => {
       if (live) setSources(value)
-    }).catch((reason) => { if (live) setError(failureMessage(reason, 'Could not load image places')) })
+    }).catch((reason) => { if (live) setError(failureMessage(reason, message('assets.place.loadFailed'))) })
   })
   const navigate = (source: string, folder: string) => {
     request?.abort()
@@ -45,17 +47,17 @@ export function ImagePlacePicker(props: {
       if (!abort.signal.aborted && props.current() && page.total !== undefined) {
         setPlace({ source, folder, count: page.total })
       }
-    }).catch((reason) => { if (!abort.signal.aborted) setError(failureMessage(reason, 'Could not count images')) })
+    }).catch((reason) => { if (!abort.signal.aborted) setError(failureMessage(reason, message('assets.place.countFailed'))) })
   }
   return <div class="widget-editor asset-editor widget-modal-editor">
     <Show when={error()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
     <div class="asset-editor-body">
-      <section class="asset-browser-section" aria-label="Image places">
+      <section class="asset-browser-section" aria-label={message('assets.place.label')}>
         <CollectionPanel sources={sources().map((source) => assetCollectionSource(source, { fixedKind: 'media/image' }))}
           {...(initial === null ? {} : { initialSourceId: `mount:${initial[1]}`, initialFolder: initial[2] ?? '' })}
           recursive={false}
           variant="select" defaultMode="grid" searchPriority="primary"
-          searchLabel="Search images" searchPlaceholder="Search images"
+          searchLabel={message('assets.place.search')} searchPlaceholder={message('assets.place.search')}
           navigation={(controls) => {
             createEffect(() => navigate(controls.selectedId(), controls.folder()))
             return <AssetBrowserNavigation sources={sources().map((source) => assetCollectionSource(source, { fixedKind: 'media/image' }))}
@@ -68,11 +70,11 @@ export function ImagePlacePicker(props: {
       </section>
     </div>
     <ProductActionFooter>
-      <ProductButton onClick={props.close}>Cancel</ProductButton>
+      <ProductButton onClick={props.close}>{message('choiceList.cancel')}</ProductButton>
       <ProductButton variant="primary" disabled={!place() || place()!.count === 0} onClick={() => {
         const selected = place()
         if (selected && props.current()) props.commit(`mounts/${selected.source.slice(6)}${selected.folder ? `/${selected.folder}` : ''}`)
-      }}>Use all {place()?.count ?? 0} images</ProductButton>
+      }}>{message('assets.place.useAll', { count: place()?.count ?? 0 })}</ProductButton>
     </ProductActionFooter>
   </div>
 }

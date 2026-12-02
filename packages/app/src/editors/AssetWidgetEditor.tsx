@@ -1223,6 +1223,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
 }
 
 export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
+  const message = useAppMessage()
   const Implementation: Component<WidgetEditorImplementationProps> = (implementation) => {
     const ed = props.ed
     const backend = props.app.backendForTab(ed.tab)
@@ -1258,7 +1259,7 @@ export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
       moveRow: (direction: 1 | -1) => { if (ed.target.kind === 'input') props.moveRow?.(ed.target, direction) },
     }
     if (ed.spec?.place === true) {
-      return <ModalSurface title="Choose image place" modalId="image-place" onRequestClose={implementation.close}>
+      return <ModalSurface title={message('assets.place.title')} modalId="image-place" onRequestClose={implementation.close}>
         <ImagePlacePicker connection={backend.connection} current={unchanged} initial={ed.initial}
           close={implementation.close} commit={(value) => { void implementation.commitValue(value) }} />
       </ModalSurface>
