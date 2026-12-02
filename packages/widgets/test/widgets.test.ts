@@ -174,7 +174,7 @@ describe('workflow swatches', () => {
 
 describe('compact FLOAT precision', () => {
   it.each([
-    [1, 0, '0.0'],
+    [1, 0, '0'],
     [0.1, 0, '0.0'],
     [0.01, 0, '0.00'],
     [1e-5, -1.2, '-1.20000'],
@@ -188,7 +188,7 @@ describe('compact FLOAT precision', () => {
     [1e-5, -0.000000102, '-0.000000102'],
     [0.1, -0, '0.0'],
     [2.5e-3, 9007199254740991, '9007199254740991.0000'],
-    [1e3, 1e21, '1000000000000000000000.0'],
+    [1e3, 1e21, '1000000000000000000000'],
   ])('formats step %s and value %s as %s without changing the value', (step, value, expected) => {
     const before = value
     expect(formatCompactFloat(value, spec('FLOAT', { step }))).toBe(expected)
@@ -199,6 +199,9 @@ describe('compact FLOAT precision', () => {
     expect(formatWidgetValue(1.3, spec('FLOAT', { step: 0.1 }))).toBe('1.3')
     expect(formatWidgetValue(1.3, spec('FLOAT', { step: 0.01 }))).toBe('1.30')
     expect(formatWidgetValue(8, spec('FLOAT', { step: 0.1 }))).toBe('8.0')
+    expect(formatWidgetValue(80, spec('FLOAT', { step: 1 }))).toBe('80')
+    expect(formatWidgetValue(80.25, spec('FLOAT', { step: 1 }))).toBe('80.25')
+    expect(formatWidgetValue(80, spec('FLOAT', { step: 1, precision: 2 }))).toBe('80.00')
     expect(formatWidgetValue(8.7, spec('INT', { step: 1 }))).toBe('9')
   })
 
