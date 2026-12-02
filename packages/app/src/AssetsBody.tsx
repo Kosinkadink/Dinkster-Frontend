@@ -180,7 +180,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
       </div>
     }}</For>
     <Show when={!discoveryError() || mounts().length > 0}>
-      <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" recursive={recursive()} sort={sort()}
+      <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={sort()}
         drag={{
           enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
           start: (entry, event, owner) => {

@@ -22,7 +22,7 @@
  * - entry.ref stays OPAQUE: only the host's pick handler consumes it.
  */
 
-import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
 import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
@@ -77,6 +77,7 @@ export function CollectionPanel(props: {
     readonly firstLoadFailed: () => boolean
   }) => JSX.Element
   readonly recursive?: boolean
+  readonly virtualize?: boolean
   readonly sort?: CollectionPageRequest['sort']
   /** Optional entry activation (open frozen view, insert blueprint, ...). */
   readonly onActivate?: (sourceId: string, entry: CollectionEntry) => void
@@ -277,8 +278,56 @@ export function CollectionPanel(props: {
   const firstPartyPacks = () => props.groupPacks ? visibleItems().filter((entry) => isDinksterPack(entry.id)) : []
   const otherItems = () => props.groupPacks ? visibleItems().filter((entry) => !isDinksterPack(entry.id)) : visibleItems()
   const entryKeys = createMemo(() => otherItems().map((entry) => JSON.stringify([sourceId(), entry.owner, entry.id])))
-  const entryPageSize = () => props.pagination === 'scroll' ? props.pageSize ?? PAGE_SIZE : Math.max(entryKeys().length, 1)
+  let itemsEl: HTMLDivElement | undefined
+  const [viewportTop, setViewportTop] = createSolidSignal(0)
+  const [viewportHeight, setViewportHeight] = createSolidSignal(800)
+  const [viewportWidth, setViewportWidth] = createSolidSignal(0)
+  const [columns, setColumns] = createSolidSignal(1)
+  const [pageHeights, setPageHeights] = createSolidSignal<ReadonlyMap<number, number>>(new Map())
+  const [rowHeight, setRowHeight] = createSolidSignal(40)
+  const [focusedPage, setFocusedPage] = createSolidSignal<number>()
+  const entryPageSize = () => props.pagination === 'scroll'
+    ? Math.ceil((props.pageSize ?? PAGE_SIZE) / columns()) * columns()
+    : Math.max(entryKeys().length, 1)
   const entryPages = createMemo(() => Array.from({ length: Math.ceil(entryKeys().length / entryPageSize()) }, (_, index) => index))
+  const selectedPage = createMemo(() => {
+    const index = otherItems().findIndex((entry) => entry.id === selectedId())
+    return index < 0 ? -1 : Math.floor(index / entryPageSize())
+  })
+  const estimatedHeight = (page: number) => Math.ceil(Math.min(entryPageSize(), entryKeys().length - page * entryPageSize()) / columns()) * rowHeight() - (mode() === 'grid' ? 8 : 0)
+  const pageOffsets = createMemo(() => {
+    let offset = 0
+    return entryPages().map((page) => {
+      const top = offset
+      offset += (pageHeights().get(page) ?? estimatedHeight(page)) + (mode() === 'grid' ? 8 : 0)
+      return { top, bottom: offset }
+    })
+  })
+  const pageMounted = (page: number) => !props.virtualize || page === 0 || page === selectedPage() || page === focusedPage()
+    || (pageOffsets()[page]!.bottom >= viewportTop() - 800 && pageOffsets()[page]!.top <= viewportTop() + viewportHeight() + 800)
+  const updateViewport = () => {
+    if (!props.virtualize || !itemsEl) return
+    batch(() => {
+      setColumns(mode() === 'grid' ? getComputedStyle(itemsEl!).gridTemplateColumns.split(' ').length : 1)
+      setViewportTop(itemsEl!.scrollTop)
+      setViewportHeight(itemsEl!.clientHeight || 800)
+      setViewportWidth(itemsEl!.clientWidth)
+    })
+  }
+  const observeViewport = (element: HTMLDivElement) => {
+    itemsEl = element
+    if (!props.virtualize) return
+    const observer = new ResizeObserver(updateViewport)
+    observer.observe(element)
+    queueMicrotask(updateViewport)
+    onCleanup(() => observer.disconnect())
+  }
+  createEffect(() => {
+    if (!props.virtualize) return
+    sourceId(); folder(); query(); mode(); viewportWidth(); columns()
+    setPageHeights(new Map())
+    queueMicrotask(updateViewport)
+  })
   const packsOpen = () => query().trim() !== '' || (packsExpanded() ?? otherItems().length === 0)
 
   // A non-pickable parent with visible pickable/informational children is a
@@ -496,6 +545,17 @@ export function CollectionPanel(props: {
 
   const focusEntry = (id: string | undefined, focus = true, reveal = true): void => {
     if (id === undefined) return
+    if (props.virtualize && reveal) {
+      const index = otherItems().findIndex((entry) => entry.id === id || entry.children?.some((child) => child.id === id))
+      if (index >= 0) {
+        const page = Math.floor(index / entryPageSize())
+        if (!pageMounted(page)) {
+          setFocusedPage(page)
+          if (itemsEl) itemsEl.scrollTop = pageOffsets()[page]!.top
+          updateViewport()
+        }
+      }
+    }
     const entry = [...rootEl?.querySelectorAll<HTMLElement>('[data-entry]') ?? []]
       .find((element) => element.dataset.entry === id)
     if (entry == null) return
@@ -982,11 +1042,12 @@ export function CollectionPanel(props: {
         >
           <div
             id={resultsId}
+            ref={observeViewport}
             classList={{ 'collection-items': true, grid: mode() === 'grid', list: mode() === 'list', 'dinkster-list-rows': mode() === 'list' }}
             data-testid="collection-items"
             data-mode={mode()}
             role="listbox"
-            onScroll={(event) => loadNearEnd(event.currentTarget)}
+            onScroll={(event) => { setViewportTop(event.currentTarget.scrollTop); loadNearEnd(event.currentTarget) }}
             aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}
             aria-multiselectable={props.pick?.multi === true ? 'true' : undefined}
           >
@@ -995,7 +1056,32 @@ export function CollectionPanel(props: {
                 <Show when={packsOpen()}><For each={firstPartyPacks()}>{(entry) => <Entry entry={entry} child />}</For></Show>
               </DinksterPackGroup>
             </Show>
-            <For each={entryPages()}>{(page) => <div class="collection-item-page" role="presentation">
+            <For each={entryPages()}>{(page) => {
+              let element!: HTMLDivElement
+              createEffect(() => {
+                if (props.virtualize) element.style.height = !pageMounted(page)
+                  ? `${pageHeights().get(page) ?? estimatedHeight(page)}px` : ''
+              })
+              onMount(() => {
+                if (!props.virtualize) return
+                const observer = new ResizeObserver(([entry]) => {
+                  if (!entry || !pageMounted(page)) return
+                  const height = entry.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height
+                  if (height <= 0) return
+                  // The unfinished last page can still grow on the next response.
+                  if ((page + 1) * entryPageSize() < entryKeys().length)
+                    setPageHeights((previous) => new Map(previous).set(page, height))
+                  if (selectedPage() !== page) {
+                    const first = element.querySelector<HTMLElement>('[data-entry]')
+                    if (first) setRowHeight(first.getBoundingClientRect().height + (mode() === 'grid' ? 8 : 0))
+                  }
+                })
+                observer.observe(element)
+                onCleanup(() => observer.disconnect())
+              })
+              return <div ref={element} class="collection-item-page" classList={{ 'collection-virtual-page': props.virtualize === true }} role="presentation"
+                onFocusIn={() => setFocusedPage(page)}>
+            <Show when={pageMounted(page)}>
             <For each={entryKeys().slice(page * entryPageSize(), (page + 1) * entryPageSize())}>
               {(key) => {
                 const [, , id] = JSON.parse(key) as [string, string | null, string]
@@ -1019,7 +1105,8 @@ export function CollectionPanel(props: {
                 </Show>
               }}
             </For>
-            </div>}</For>
+            </Show>
+            </div>}}</For>
           </div>
         </Show>
         <Show when={(props.detailPlacement !== 'inline' || mode() === 'grid') && (!loading() && !firstLoadFailed() || visibleItems().length > 0)}>

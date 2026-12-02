@@ -251,7 +251,7 @@ describe('Assets dock body', () => {
     const requests: URL[] = []
     const mounts = [
       { id: 'input', mode: 'read', state: 'ready', entryCount: 2 },
-      { id: 'output', mode: 'readwrite', state: 'ready', entryCount: 61 },
+      { id: 'output', mode: 'readwrite', state: 'ready', entryCount: 121 },
       { id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint', entryCount: 5 },
       { id: 'missing', mode: 'read', state: 'failed', entryCount: 20 },
     ]
@@ -261,11 +261,12 @@ describe('Assets dock body', () => {
       fetchFn: async (url) => {
         const request = new URL(url); requests.push(request)
         if (request.pathname === '/api/mounts') return new Response(JSON.stringify({ mounts, outputMount: 'output', activeOutputMount: 'output' }))
-        const page = request.searchParams.has('cursor') ? { entries: [entry('last.bin')], total: 61 }
+        const page = request.searchParams.get('cursor') === 'last' ? { entries: [entry('last.bin')], total: 121 }
+          : request.searchParams.has('cursor') ? { entries: Array.from({ length: 60 }, (_, index) => entry(`middle-${index}.bin`)), cursor: 'last', total: 121 }
           : request.pathname.includes('/output/') ? { entries: [entry('direct.bin')], total: 1,
             folders: request.searchParams.get('recursive') === 'false' && request.searchParams.get('path') === '' ? ['photos', 'empty', 'unknown'] : [],
             folderCounts: { photos: 3, empty: 0, unknown: '4' } }
-            : { entries: Array.from({ length: 60 }, (_, index) => entry(`newest-${index}.bin`)), cursor: 'more', total: 61 }
+            : { entries: Array.from({ length: 60 }, (_, index) => entry(`newest-${index}.bin`)), cursor: 'more', total: 121 }
         return new Response(JSON.stringify(page))
       },
     })
@@ -273,7 +274,7 @@ describe('Assets dock body', () => {
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     try {
       await vi.waitFor(() => expect(root.querySelectorAll('[data-entry]')).toHaveLength(60))
-      expect(root.querySelector('[data-testid="collection-total"]')?.textContent).toBe('Showing 60 of 61 files')
+      expect(root.querySelector('[data-testid="collection-total"]')?.textContent).toBe('Showing 60 of 121 files')
       const first = requests.find((request) => request.pathname === '/api/mounts/entries')!
       expect(first.searchParams.getAll('mount')).toEqual(['input', 'output'])
       expect(first.searchParams.get('sort')).toBe('newest')
@@ -284,15 +285,19 @@ describe('Assets dock body', () => {
       const viewport = root.querySelector<HTMLElement>('[data-testid="collection-items"]')!
       Object.defineProperties(viewport, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 } })
       viewport.scrollTop = 800; viewport.dispatchEvent(new Event('scroll'))
-      await vi.waitFor(() => expect(root.textContent).toContain('last.bin'))
-      expect(root.querySelectorAll('[data-entry]')).toHaveLength(61)
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-total"]')?.textContent).toBe('Showing 120 of 121 files'))
+      viewport.dispatchEvent(new Event('scroll'))
+      await vi.waitFor(() => expect(root.querySelector('.collection-footer')).toBeNull())
+      expect(root.textContent).not.toContain('last.bin')
       expect(document.activeElement).toBe(boundary)
       boundary.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('middle-0.bin'))
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
       await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('last.bin'))
       expect(root.querySelector('.collection-footer')).toBeNull()
       root.querySelector<HTMLButtonElement>('[data-testid="asset-source-select"]')!.click()
       expect(document.querySelector('[data-option-id="mount:input"]')?.textContent).toBe('input 2')
-      expect(document.querySelector('[data-option-id="mount:output"]')?.textContent).toBe('output 61')
+      expect(document.querySelector('[data-option-id="mount:output"]')?.textContent).toBe('output 121')
       expect(document.querySelector('[data-option-id="mount:models"]')).toBeNull()
       expect(document.querySelector('[data-option-id="mount:missing"]')).toBeNull()
       document.querySelector<HTMLElement>('[data-option-id="mount:output"]')!.click()

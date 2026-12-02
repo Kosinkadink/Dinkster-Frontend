@@ -562,6 +562,14 @@
 
 .collection-item-page { display: contents; }
 
+.collection-item-page.collection-virtual-page { display: block; flex: none; overflow-anchor: none; }
+.collection-items.grid > .collection-virtual-page {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: 8px;
+}
+
 .collection-items.grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
