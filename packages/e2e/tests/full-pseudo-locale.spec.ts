@@ -42,11 +42,13 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await page.waitForFunction(() => window.__dinksterTest?.app !== undefined)
-  await page.getByRole('button', { name: 'New workflow', exact: true }).click()
+  await page.getByRole('button', { name: 'New tab', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).click()
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await page.getByTestId('rail-toggle').click()
   await page.getByTestId('settings-button').click()
+  await page.getByRole('button', { name: 'Open as tab', exact: true }).click()
 
   const dialog = page.locator('.dinkster-settings')
   const search = dialog.getByRole('combobox', { name: 'Search settings', exact: true })
@@ -63,7 +65,7 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
       title: tab.title,
     }
   })
-  const backendStatusBeforeLocale = await page.getByTestId('status-connection').getAttribute('aria-label')
+  const backendStatusBeforeLocale = await page.getByTestId('status-connection').getAttribute('data-state')
   expect(backendStatusBeforeLocale).not.toBeNull()
   const requestsBeforeLocale = { schemas: schemaRequests, diagnostics: diagnosticRequests }
 
@@ -97,8 +99,9 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await expect(retainedSearch).toHaveAttribute('placeholder', pseudo['settingsDialog.search.placeholder']!)
   await expect(dialog.getByRole('heading', { level: 1 })).toHaveText(pseudo['settingsDialog.search.regionAria']!)
   await expect(dialog.locator('.dinkster-search-row-title')).toContainText(pseudo['settings.canvas.grid.visible']!)
-  await expect(dialog.locator('.dinkster-search-row-detail')).toContainText('canvas.grid.visible')
-  await expect(page.getByTestId('status-connection')).toHaveAttribute('aria-label', backendStatusBeforeLocale!)
+  await expect(dialog.getByRole('switch', { name: pseudo['settings.canvas.grid.visible']!, exact: true })).toBeVisible()
+  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', backendStatusBeforeLocale!)
+  await expect(page.getByTestId('status-connection')).toHaveAccessibleName(`${pseudo['shell.status.local']!}: ${pseudo[`shell.status.connection.${backendStatusBeforeLocale}`]!}`)
   expect({ schemas: schemaRequests, diagnostics: diagnosticRequests }).toEqual(requestsBeforeLocale)
   expect(await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.tabs.get()[0]!
@@ -112,7 +115,7 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   expect(await auditLayout(page, '.dinkster-settings-main')).toEqual([])
   await page.screenshot({ path: evidencePath('issue-457', 'full-pseudo-locale-wide.png'), fullPage: true })
 
-  await page.getByRole('button', { name: pseudo['shell.workflowTabs.close']!.replace('{title}', english['shell.panel.settings.title']!), exact: true }).click()
+  await page.getByRole('button', { name: pseudo['shell.workflowTabs.close']!.replace('{title}', pseudo['shell.panel.settings.title']!), exact: true }).click()
   await page.getByRole('tab', { name: /^Untitled/ }).last().click()
   await expect(page.getByTestId('app-view-arrange-toggle')).toContainText(pseudo['appView.arrange']!)
   await expect(page.getByTestId('app-view-empty')).toContainText(pseudo['appView.empty']!)
@@ -124,7 +127,7 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await expect(page.locator('[data-item-id="workflow.open"]')).toContainText(pseudo['command.workflow.open']!)
   await page.getByTestId('dinkster-menu-button').click()
   await page.getByTestId('views-switcher').click()
-  await page.getByRole('menuitemradio', { name: 'Graph' }).click()
+  await page.getByRole('menuitemradio', { name: pseudo['canvas.viewControls.active.graph']!, exact: true }).click()
   const canvas = page.getByTestId('graph-canvas')
   const box = (await canvas.boundingBox())!
   await canvas.dispatchEvent('dblclick', {
