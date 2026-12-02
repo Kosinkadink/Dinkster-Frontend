@@ -110,7 +110,7 @@ export function listInputInsertion(document: WorkflowDocument, resolve: SchemaRe
       target.link === undefined
         ? { command: 'net.disconnectInput', params: { graphId, netId: target.net!.id, to: { node: target.node.id, port: target.port } } }
         : { command: 'link.disconnect', params: { graphId, linkId: target.link.id } },
-      { command: 'link.connect', params: { graphId, from: target.from!, to: { node: nodeId, port: input } } },
+      { command: 'link.connect', params: { graphId, from: target.from as unknown as Json, to: { node: nodeId, port: input } } },
     ]
   }
   return { command: 'batch', params: { invocations: [
