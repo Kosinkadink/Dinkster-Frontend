@@ -129,6 +129,8 @@ export interface ReplacementLink {
 export interface ReplacementCase {
   /** Guard; omitted means 'always'. First matching case wins. */
   readonly when?: ReplacementPredicate
+  /** A loss the matched replacement must show without blocking execution. */
+  readonly warning?: string
   /** Target node type. */
   readonly to: string
   /** Helper nodes keyed by case-local structural id. */
@@ -393,10 +395,11 @@ const isReplacementLink = (v: unknown): v is ReplacementLink =>
 
 const isCase = (v: unknown): v is ReplacementCase => {
   if (!isObj(v)) return false
-  const allowed = new Set(['when', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies'])
+  const allowed = new Set(['when', 'warning', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies'])
   if (Object.keys(v).some((key) => !allowed.has(key))) return false
   if (typeof v.to !== 'string' || v.to.length === 0) return false
   if (v.when !== undefined && !isPredicate(v.when)) return false
+  if (v.warning !== undefined && typeof v.warning !== 'string') return false
   if (
     v.nodes !== undefined &&
     !(
