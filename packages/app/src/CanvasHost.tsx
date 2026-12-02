@@ -28,6 +28,7 @@ import {
   InteractionController,
   commandForScene,
   linkDropDestination,
+  placementDestination,
   boundaryFieldNode,
   nodesInGroup,
   partialExecutionButtons,
@@ -594,9 +595,13 @@ export function rerouteDropInvocations(
   ]
 }
 
-function placedSceneNodeId(frame: SceneNode | undefined, nodeId: string): string {
-  return frame?.frame === undefined ? nodeId : frame.frame.instancePath.slice(-frame.frame.depth - 1)
-    .reduceRight((id, parent) => JSON.stringify(['frame', parent, 'node', id]), nodeId)
+function placedSceneItemId(frame: SceneNode | undefined, itemId: string, scene: Scene | undefined, kind = 'node'): string {
+  let id = itemId
+  while (frame?.frame !== undefined) {
+    id = JSON.stringify(['frame', frame.source?.nodeId ?? frame.id, kind, id])
+    frame = scene?.nodes.find((node) => node.id === frame!.source?.frameId)
+  }
+  return id
 }
 
 /**
@@ -616,7 +621,7 @@ export function linkDropInvocations(
   if (target === undefined) return []
   const destination = drop.destination
   const frame = destination?.frameId === undefined ? undefined : scene?.nodes.find((node) => node.id === destination.frameId)
-  const sceneNodeId = placedSceneNodeId(frame, nodeId)
+  const sceneNodeId = placedSceneItemId(frame, nodeId, scene)
   const newEnd = {
     node: sceneNodeId,
     port: target.port,
@@ -5244,11 +5249,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       bp: NonNullable<PaletteEntry['blueprint']>,
       p: { worldX: number; worldY: number; linkDrop?: LinkDropContext },
       graphId = currentGraphId(tab),
+      frame?: SceneNode,
     ): Promise<void> => {
       if (isReadOnlyTab(tab)) return
       const backend = props.app.backendForTab(tab)
       const ownerRegistry = props.app.registryForTab(tab)
       const frozenState = tab.execution
+      const navigationGraphId = currentGraphId(tab)
+      const target = captureLifecycleTarget(tab, navigationGraphId)
       // Graph INCARNATION latch: graph ids are reusable (an undo of an
       // import frees 'g<n>' for the next import to re-key onto), so the id
       // string matching again after the fetch does not prove the gesture's
@@ -5265,10 +5273,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? blueprintBodies.load(backend.connection, bp.packId, bp.descriptor.id, bp.descriptor.digest)
             : blueprintBodies.loadWith(bp.descriptor.digest, () => fetchSavedBlueprintBody(backend.connection, bp.descriptor.digest)),
           graphId,
+          navigationGraphId,
           position: { x: Math.round(p.worldX), y: Math.round(p.worldY) },
           tabStillOpen: () => props.app.tabs.get().includes(tab),
           currentGraphId: () => currentGraphId(tab),
-          graphStillOwned: () => !graphRetired,
+          graphStillOwned: () => !graphRetired && (frame === undefined ||
+            renderer.getScene().nodes.some((node) => node.id === frame.id && node.frame?.graphId === graphId)),
           ownerStillCurrent: () =>
             props.app.backendForTab(tab) === backend &&
             props.app.registryForTab(tab) === ownerRegistry &&
@@ -5283,7 +5293,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           },
           dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
           onInserted: (nodeId) => {
-            if (activeTab() === tab) controller.setSelection([nodeId])
+            target.selectNodes([placedSceneItemId(frame, nodeId, renderer.getScene())])
             const type = 'packId' in bp ? `blueprint:${bp.packId}/${bp.descriptor.id}` : `blueprint:saved/${bp.recordId}`
             setRecentNodeTypes((items) => [type, ...items.filter((item) => item !== type)].slice(0, 8))
           },
@@ -5294,6 +5304,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (failure) props.app.reportProblems(tab.id, [failure])
       } finally {
         unsubscribe()
+        target.dispose()
       }
     }
 
@@ -5321,7 +5332,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     const commitPaletteEntry = async (
       entry: PaletteEntry,
-      p: PaletteAnchor,
+      p: PaletteAnchor & { readonly destination?: LinkDropContext['destination'] },
       owner?: { readonly tab: Tab; readonly graphId: string },
       startValues?: Readonly<Record<string, Json>>,
       wire?: GhostLink,
@@ -5330,7 +5341,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const tab = owner?.tab ?? activeTab()
       if (!tab) return
       const visibleGraphId = owner?.graphId ?? currentGraphId(tab)
-      const destination = p.linkDrop?.destination
+      const destination = p.linkDrop?.destination ?? p.destination ?? placementDestination(renderer.getScene(), { x: p.worldX, y: p.worldY })
       const frame = destination?.frameId === undefined ? undefined
         : renderer.getScene().nodes.find((node) => node.id === destination.frameId)
       if (destination?.frameId !== undefined && frame?.frame?.graphId !== destination.graphId) return
@@ -5347,13 +5358,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const invocations = rerouteDropInvocations(graphId, expectedId, { x: Math.round(p.worldX), y: Math.round(p.worldY) }, p.linkDrop)
           if (invocations.length > 0) outcome = await props.app.dispatchEditTo(tab, { command: 'batch', params: { invocations } as unknown as Json })
         } else {
-          outcome = await props.app.dispatchEditTo(tab, { command: 'reroute.add', params: { graphId, position: { x: Math.round(p.worldX), y: Math.round(p.worldY) } } })
+          outcome = await props.app.dispatchEditTo(tab, { command: 'reroute.add', params: { graphId, position } })
         }
         if (outcome?.ok) setRecentNodeTypes((items) => [entry.type, ...items.filter((item) => item !== entry.type)].slice(0, 8))
         return
       }
       if (entry?.blueprint !== undefined) {
-        void insertBlueprint(tab, entry.blueprint, p, graphId)
+        void insertBlueprint(tab, entry.blueprint, { ...p, worldX: position.x, worldY: position.y }, graphId, frame)
         return
       }
       const reg = registry() ?? keptRegistry()
@@ -5388,7 +5399,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (p.linkDrop !== undefined && connect.length === 0) return
       const target = captureLifecycleTarget(tab, visibleGraphId)
       const selectionVersion = selVersion()
-      const placedId = placedSceneNodeId(frame, expectedId)
+      const placedId = placedSceneItemId(frame, expectedId, renderer.getScene())
       if (p.splice !== undefined && connect.length > 0) renderer.setPlacementWire(placedId, { linkId: p.splice.linkId })
       else if (wire !== undefined) renderer.setPlacementWire(placedId, wire, ghost)
       try {
@@ -8165,7 +8176,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // updates when the invoking tab is still the active one.
       const tab = activeTab()
       if (!tab || refuseFrozenEdit()) return
-      const graphId = currentGraphId(tab)
+      const navigationGraphId = currentGraphId(tab)
+      const destination = anchor === undefined ? { graphId: navigationGraphId } : placementDestination(renderer.getScene(), anchor)
+      const graphId = destination.graphId
+      const frame = destination.frameId === undefined ? undefined : renderer.getScene().nodes.find((node) => node.id === destination.frameId)
+      const localAnchor = anchor === undefined ? undefined : { x: anchor.x - (frame?.frame?.offsetX ?? 0), y: anchor.y - (frame?.frame?.offsetY ?? 0) }
+      const target = captureLifecycleTarget(tab, navigationGraphId)
       // Graph INCARNATION latch (the AP7 blueprint contract): graph ids are
       // reusable after an undo-of-import, so the id matching again after
       // the read does not prove the gesture's graph survived. Watch the
@@ -8182,7 +8198,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             try { return await navigator.clipboard.readText() } catch { return clipboardFallback }
           },
           graphId,
-          anchor,
+          navigationGraphId,
+          anchor: localAnchor,
           connectInputs,
           // The session's own allocation scope, not the collab UI map: a
           // workspace-promoted tab is a shared session (actor-scoped id
@@ -8205,15 +8222,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           tabStillOpen: () => props.app.tabs.get().includes(tab),
           frozen: () => isReadOnlyTab(tab),
           currentGraphId: () => currentGraphId(tab),
-          graphStillOwned: () => !graphRetired,
+          graphStillOwned: () => !graphRetired && (frame === undefined ||
+            renderer.getScene().nodes.some((node) => node.id === frame.id && node.frame?.graphId === graphId)),
           doc: () => tab.store.doc,
           dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
           onPasted: (nodeIds, rerouteIds) => {
-            if (activeTab() === tab) controller.setSelection([...nodeIds], [], [...rerouteIds])
+            if (target.isCurrent()) controller.setSelection(nodeIds.map((id) => placedSceneItemId(frame, id, renderer.getScene())), [],
+              rerouteIds.map((id) => placedSceneItemId(frame, id, renderer.getScene(), 'reroute')))
           },
         })
       } finally {
         unsubscribe()
+        target.dispose()
       }
     }
 
@@ -8485,6 +8505,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       clearArmedPlacement()
       void commitPaletteEntry(placement.entry, {
         ...placement.anchor,
+        destination: placementDestination(renderer.getScene(), pointer),
         ...(drop === undefined ? {} : { linkDrop: { ...drop, destination: linkDropDestination(renderer.getScene(), pointer,
           drop.seeking === 'in' ? drop.fixedFrom : drop.fixedInto) } }),
         x: event.clientX - rect.left,

@@ -119,6 +119,109 @@ async function openPalette(page: Page, edge = false): Promise<void> {
 
 test.beforeEach(async ({ page }) => installPaletteFixture(page))
 
+test('paste and palette placement use the pointed frame body and the containing surface on its bar and wall', async ({ page, context }, testInfo) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1600, height: 1000 })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'PlacementAmount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', default: 7, options: {} } }],
+    }])
+    const result = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'pointer-placement', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Workflow', nextOrdinal: 10, nodes: {
+          first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+          copy: { id: 'copy', type: 'PlacementAmount', values: { amount: 7 } },
+        }, links: {}, nets: {}, reroutes: {} },
+        body: { id: 'body', name: 'Body', nextOrdinal: 20, nodes: {
+          inner: { id: 'inner', type: '#leaf', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+        leaf: { id: 'leaf', name: 'Leaf', nextOrdinal: 30, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+      },
+      view: { graphs: {
+        root: { nodes: {
+          first: { position: { x: 50, y: 100 }, frame: { open: true, width: 650, height: 650 } },
+          second: { position: { x: 850, y: 100 }, frame: { open: true, width: 650, height: 650 } },
+          copy: { position: { x: 50, y: 820 } },
+        } },
+        body: { nodes: { inner: { position: { x: 40, y: 60 }, frame: { open: true, width: 350, height: 280 } } } },
+      } },
+    }, 'Pointer placement')
+    if (result.length > 0) throw new Error(JSON.stringify(result))
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 })
+    window.__dinksterTest!.controller!.setSelection(['copy'])
+  })
+  await page.keyboard.press('Control+c')
+  const documentState = () => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return { view: doc.view, graphs: Object.fromEntries(Object.entries(doc.graphs).map(([id, graph]) => {
+      const { actorCursors: _, ...content } = graph
+      return [id, content]
+    })) }
+  })
+  const original = await documentState()
+  for (const action of ['paste', 'palette'] as const) {
+    for (const surface of ['body', 'bar', 'wall', 'nested-body', 'nested-bar', 'nested-wall', 'canvas']) {
+      const target = await page.evaluate((surface) => {
+        const scene = window.__dinksterTest!.renderer!.getScene()
+        const outer = scene.nodes.find((node) => node.id === 'first')!
+        const nested = surface.startsWith('nested-')
+        const frame = nested ? scene.nodes.find((node) => node.source?.frameId === 'first' && node.frame !== undefined)! : outer
+        const part = surface.replace('nested-', '')
+        const point = part === 'canvas' ? { x: 750, y: 810 }
+          : part === 'bar' ? { x: frame.x + frame.layout.width / 2, y: frame.y + frame.layout.headerHeight / 2 }
+          : part === 'wall' ? { x: frame.x + 1, y: frame.y + frame.layout.height - 90 }
+          : { x: frame.x + frame.layout.width - 145, y: frame.y + frame.layout.height - 90 }
+        const graphId = part === 'body' ? (nested ? 'leaf' : 'body') : nested ? 'body' : 'root'
+        const owner = graphId === 'leaf' ? frame : graphId === 'body' ? outer : undefined
+        return { point, graphId, offset: { x: owner?.frame?.offsetX ?? 0, y: owner?.frame?.offsetY ?? 0 } }
+      }, surface)
+      if (action === 'palette') {
+        await openPalette(page, true)
+        await page.getByTestId('palette-search').fill('Amount')
+        await page.getByTestId('palette-search').press('Enter')
+        await expect(page.getByTestId('node-palette')).not.toBeVisible()
+      }
+      const box = (await page.getByTestId('graph-canvas').boundingBox())!
+      await page.mouse.move(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
+      if (action === 'paste') await page.keyboard.press('Control+v')
+      else await page.mouse.click(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
+      await expect.poll(() => page.evaluate((graphId) => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graphId]!.nodes)
+        .filter((node) => node.type === 'PlacementAmount').length, target.graphId)).toBe(target.graphId === 'root' ? 2 : 1)
+      const placed = await page.evaluate(({ graphId }) => {
+        const bridge = window.__dinksterTest!
+        const tab = bridge.app.activeTab()!
+        const node = Object.values(tab.store.doc.graphs[graphId]!.nodes).find((node) => node.type === 'PlacementAmount' && node.id !== 'copy')!
+        return {
+          position: tab.store.doc.view.graphs[graphId]!.nodes[node.id]!.position,
+          drawings: bridge.renderer!.getScene().nodes.filter((item) => item.node === node).map((item) => ({ id: item.id, x: item.x, y: item.y, width: item.layout.width, header: item.layout.headerHeight })),
+          selected: [...bridge.controller!.getSelection()],
+          counts: Object.fromEntries(Object.entries(tab.store.doc.graphs).map(([id, graph]) => [id, Object.keys(graph.nodes).length])),
+        }
+      }, target)
+      expect(placed.counts).toEqual({ root: target.graphId === 'root' ? 4 : 3, body: target.graphId === 'body' ? 2 : 1, leaf: target.graphId === 'leaf' ? 1 : 0 })
+      expect(placed.drawings).toHaveLength(target.graphId === 'root' ? 1 : 2)
+      expect(placed.selected).toHaveLength(1)
+      const selected = placed.drawings.find((node) => placed.selected.includes(node.id))!
+      expect(selected).toBeDefined()
+      if (action === 'palette') {
+        expect(selected.x + selected.width / 2).toBeCloseTo(target.point.x, 0)
+        expect(selected.y + selected.header / 2).toBeCloseTo(target.point.y, 0)
+      } else {
+        expect(placed.position!.x).toBeCloseTo(target.point.x - target.offset.x, 3)
+        expect(placed.position!.y).toBeCloseTo(target.point.y - target.offset.y, 3)
+      }
+      await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}.png`), animations: 'disabled' })
+      await page.keyboard.press('Control+z')
+      await expect.poll(documentState).toEqual(original)
+    }
+  }
+})
+
 test('canvas search opens at the pointer with the global search surface and an app-wide backdrop', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.getByTestId('topbar-search').click()

@@ -47,6 +47,8 @@ export const pasteClipboardIntoTab = async (p: {
   readonly readText: () => Promise<string | undefined>
   /** Graph the gesture happened in, captured BEFORE the read. */
   readonly graphId: string
+  /** Visible graph owning navigation when the destination is an inline body. */
+  readonly navigationGraphId?: string
   /** Paste anchor in that graph's world coordinates. */
   readonly anchor: { readonly x: number; readonly y: number } | undefined
   /** Recreate valid v2 links feeding the copied targets. Ordinary paste is false. */
@@ -81,7 +83,7 @@ export const pasteClipboardIntoTab = async (p: {
   const text = await p.readText()
   // Ownership BEFORE payload checks (the AP6 discipline).
   if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId) return 'stale-graph'
+  if (!p.graphStillOwned() || p.currentGraphId() !== (p.navigationGraphId ?? p.graphId)) return 'stale-graph'
   if (p.frozen()) return 'frozen'
   if (text === undefined) return 'no-text'
   let parsed: unknown

@@ -858,7 +858,28 @@ export interface LinkDropContext {
   readonly fixedMaterialize?: MaterializeStep
 }
 
-/** A blank-edge drop or placement belongs to the far side from its fixed end. */
+/** A frame's bar and wall belong to its containing surface, not its body. */
+export function placementDestination(
+  scene: Scene,
+  point: { readonly x: number; readonly y: number },
+): NonNullable<LinkDropContext['destination']> {
+  const frame = scene.nodes.filter((node) => node.frame !== undefined &&
+    point.x >= node.x && point.x <= node.x + node.layout.width &&
+    point.y >= node.y && point.y <= node.y + node.layout.height)
+    .sort((a, b) => b.frame!.depth - a.frame!.depth)[0]
+  if (frame?.frame === undefined) return { graphId: scene.graphId }
+  const onShell = point.y <= frame.y + frame.layout.headerHeight ||
+    Math.min(point.x - frame.x, frame.x + frame.layout.width - point.x,
+      frame.y + frame.layout.height - point.y) <= PIN_HIT_RADIUS
+  const body = onShell
+    ? scene.nodes.find((node) => node.id === frame.source?.frameId)
+    : frame
+  return body?.frame === undefined
+    ? { graphId: scene.graphId }
+    : { graphId: body.frame.graphId, frameId: body.id }
+}
+
+/** A blank-edge drop belongs to the far side from its fixed end. */
 export function linkDropDestination(
   scene: Scene,
   point: { readonly x: number; readonly y: number },

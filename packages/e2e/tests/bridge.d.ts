@@ -8,7 +8,8 @@ interface DinksterBridgeSceneNode {
   x: number
   y: number
   node: { mode?: 'active' | 'muted' | 'bypassed' }
-  source?: { graphId: string; nodeId: string; instancePath: readonly string[] }
+  source?: { graphId: string; nodeId: string; instancePath: readonly string[]; frameId: string }
+  frame?: { graphId: string; offsetX: number; offsetY: number }
   color?: string
   virtual?: { text: string; format: 'plain' | 'markdown' }
   unrecognized?: true

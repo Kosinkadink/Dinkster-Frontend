@@ -3,6 +3,7 @@ import { validateClipboardRecords, validateDocumentShape, validateGraphDefShape,
 import { groupAllocationFloor } from './group-alloc.js'
 import { actorCursorOf, formatAllocatedId, isPortEndpoint, isRerouteRef, isValidActorId, isWidgetTapRef, occurrenceKey, sameOccurrenceRef, samePortRef, type LinkEndpoint, type OccurrenceRef, type PortRef } from './ids.js'
 import { graphAllocator } from './commands/alloc.js'
+import { ensureCommandViewGraph } from './commands/command-support.js'
 import type { CommandDefinition, CommandInvocation, TransactionBuilder } from './commands/contract.js'
 import { diag, type Diagnostic } from './diagnostics.js'
 import { NET_VIEWS_EXT_KEY, netViewKey, netViewPositions, netViewToJson, parseNetViewPosition, updateNetViewPositions, type NetViewPosition } from './format/net-views.js'
@@ -984,6 +985,7 @@ function materialize(
   // Allocation scope comes from the invocation (tx.actor), so materialize
   // mints exactly the ids planClipboardPaste predicted for the same actor.
   const alloc = graphAllocator(tx, graphId, graph)
+  ensureCommandViewGraph(tx, graphId)
   const nodeMap = new Map<string, string>()
   const rerouteMap = new Map<string, string>()
   const linkMap = new Map<string, string>()
