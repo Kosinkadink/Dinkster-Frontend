@@ -23,7 +23,7 @@ import { FolderPath } from './FolderPath.js'
 type NativeBackend = Extract<Backend, { protocol: 'dinkster' }>
 type MenuEntry = ProductMenuItem | 'separator'
 type ModelLocation = ModelSettingsState['locations'][number]
-type Place = { readonly key: string; readonly location?: ModelLocation; readonly mount?: MountDescriptor }
+type Place = { readonly location?: ModelLocation; readonly mount?: MountDescriptor }
 
 /** Stored names the engine creates; they read as words. A name the person gave is shown as given. */
 const placeWords = ['models', 'output', 'imports', 'input', 'downloads'] as const
@@ -378,11 +378,11 @@ export function StorageFolders(props: {
     const paired = new Set<string>()
     const pairs = locations.map((location): Place => {
       const mount = mounts.find((row) => !paired.has(row.id) && path(row) !== undefined && normalizedPath(path(row)!) === normalizedPath(location.path))
-      if (!mount) return { key: `model:${location.id}`, location }
+      if (!mount) return { location }
       paired.add(mount.id)
-      return { key: `model:${location.id}`, location, mount }
+      return { location, mount }
     })
-    return [...pairs, ...mounts.filter((row) => !paired.has(row.id)).map((mount): Place => ({ key: `mount:${mount.id}`, mount }))]
+    return [...pairs, ...mounts.filter((row) => !paired.has(row.id)).map((mount): Place => ({ mount }))]
   }
   const placeName = (place: Place) => {
     const id = place.location?.id ?? place.mount!.id
@@ -440,7 +440,7 @@ export function StorageFolders(props: {
           {(attributes) => <ProductSelect {...attributes} value={replacement()} disabled={busy()}
             options={[
               { label: message('storagePanel.chooseMount'), value: '', disabled: true },
-              ...replacements(id).map((row) => ({ label: placeName({ key: row.id, mount: row }), value: row.id })),
+              ...replacements(id).map((row) => ({ label: placeName({ mount: row }), value: row.id })),
             ]}
             onChange={setReplacement} />}
         </ProductField>
@@ -489,7 +489,7 @@ export function StorageFolders(props: {
     } },
   ]
   const modelRow = (location: ModelLocation, mount: MountDescriptor | undefined, color: string | undefined, used: boolean): JSX.Element => {
-    const place: Place = mount ? { key: `model:${location.id}`, location, mount } : { key: `model:${location.id}`, location }
+    const place: Place = mount ? { location, mount } : { location }
     const opened = () => openedModels().includes(location.id)
     const setOpened = (value: boolean) => setOpenedModels((ids) => value ? [...new Set([...ids, location.id])] : ids.filter((id) => id !== location.id))
     const observationKey = JSON.stringify([location.id, location.path])
@@ -630,7 +630,7 @@ export function StorageFolders(props: {
     </Show>
   }
   const folderRow = (mount: MountDescriptor, used: boolean, color: string | undefined) => {
-    const place: Place = { key: `mount:${mount.id}`, mount }
+    const place: Place = { mount }
     const size = () => placeBytes(place)
     return <Show when={leaving()?.model === false && leaving()?.id === mount.id} fallback={<ProductListRow dataAttributes={{ 'data-mount-id': mount.id }}
       title={placeTitle(place, color)} {...(used ? { onActivate: () => props.onOpenAssets(mount.id) } : {})}
