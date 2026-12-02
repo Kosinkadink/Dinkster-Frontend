@@ -94,6 +94,18 @@ The tab strip belongs to the center workspace column. It starts after both
 the icon sidebar and an open left dock, so those left-side regions own their
 full height and tabs never cover them.
 
+Back and Forward arrows sit directly left of the centered search box
+(`navigation-back`, `navigation-forward`; also the Go back and Go forward
+commands). The left panel, right panel, bottom panel and main tab area each
+keep their own history for the editor session (`navigation-history.ts`): a
+side panel records each change of the panel it shows, including opening and
+closing, and the tab area records each change of the active tab. The arrows
+act on the area last clicked or focused, or the one that last changed because
+of the user. Steps whose panel left the area or whose tab closed are skipped.
+The arrows are never dimmed; their one-line tooltip names the destination
+("Back to Backends"), and with nothing to go to a click only shows "Nothing to
+go back to".
+
 The **Dinkster** wordmark is the application menu. It uses the same grouped,
 keyboard-navigable menu idiom as canvas context menus: click or Enter opens,
 arrow keys move, Enter invokes, and Escape or an outside press closes. The

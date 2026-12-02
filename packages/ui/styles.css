@@ -683,6 +683,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-window-toolbar-brand > .dinkster-menu-anchor[data-project] { flex: 0 1 auto; min-width: 0; }
 .dinkster-window-toolbar-search { grid-column: 2; grid-row: 1; display: flex; align-items: center; min-width: 0; }
 .dinkster-window-toolbar-search > .dinkster-window-action { position: relative; width: 100%; max-width: var(--dinkster-toolbar-search-max-width); }
+.dinkster-window-toolbar-navigation { position: relative; display: flex; flex: none; align-items: center; gap: var(--dinkster-space-4); margin-right: var(--dinkster-space-8); }
 .dinkster-window-toolbar-search > .dinkster-window-action > .dinkster-button { width: 100%; border-color: var(--dinkster-border-subtle); background: transparent; }
 .dinkster-window-toolbar-search > .dinkster-window-action > .dinkster-button:hover { border-color: var(--dinkster-border-hover); }
 .dinkster-window-toolbar-search > .dinkster-window-action > .dinkster-button:is(:active, [aria-expanded='true']) { border-color: var(--dinkster-border-strong); }

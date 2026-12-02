@@ -17,6 +17,8 @@ import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from 
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
+import ArrowRight from 'lucide-solid/icons/arrow-right'
 import Check from 'lucide-solid/icons/check'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Images from 'lucide-solid/icons/images'
@@ -88,6 +90,7 @@ import { RegionIterationInspector } from './RegionIterationInspector.js'
 import { regionIterationInventory } from './region-iteration.js'
 import { ProductSelect } from './ProductSelect.js'
 import { BackendsPanel } from './BackendsPanel.js'
+import { createAreaNavigation, type NavigationDirection } from './navigation-history.js'
 import { StoragePanel } from './StoragePanel.js'
 import { ProjectsDialog } from './ProjectsDialog.js'
 import { activeProjectId, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
@@ -595,6 +598,50 @@ export function App(props: {
     if (context.kind === 'panel') return
     if (!visible.some((tab) => tab.id === activeTabId())) app.activeTabId.set(visible[0]?.id ?? '')
   })
+  const areaNavigation = createAreaNavigation({ dock: app.dock, panels: app.panels, activeTabId: app.activeTabId, openTabs: windowTabs })
+  onCleanup(() => areaNavigation.dispose())
+  const navigationChanged = useSignal(areaNavigation.changed)
+  const navigationFocused = useSignal(areaNavigation.focused)
+  const navigationLabel = (direction: NavigationDirection): string => {
+    navigationChanged(); navigationFocused(); windowTabs(); panelsTick(); dockLayoutState()
+    const place = areaNavigation.place(direction)
+    if (place === undefined) return message(direction < 0 ? 'shell.history.nothingBack' : 'shell.history.nothingForward')
+    const name = place.kind === 'title' ? place.title
+      : message(place.zone === 'left' ? 'shell.history.closedLeft' : place.zone === 'right' ? 'shell.history.closedRight' : 'shell.history.closedBottom')
+    return message(direction < 0 ? 'shell.history.back' : 'shell.history.forward', { place: name })
+  }
+  /** With nothing to go to, the arrow only shows its tooltip. */
+  const navigate = (direction: NavigationDirection, button?: HTMLElement): void => {
+    if (areaNavigation.go(direction) || button === undefined) return
+    const rect = button.getBoundingClientRect()
+    tooltips.show({ kind: 'dom', element: button, label: navigationLabel(direction) }, { x: rect.left + rect.width / 2, y: rect.bottom + 8, element: button }, undefined, true)
+  }
+  /** The area under a press or a focus move; elsewhere (bars, dialogs) leaves the focused area alone. */
+  const followNavigationFocus = (event: Event): void => {
+    const target = event.target instanceof Element ? event.target : undefined
+    const zone = target?.closest('[data-zone]')?.getAttribute('data-zone')
+    if (zone === 'left' || zone === 'right' || zone === 'bottom') areaNavigation.focused.set(zone)
+    else if (target?.closest('.canvas-pane')) areaNavigation.focused.set('tabs')
+  }
+  onMount(() => {
+    shellEl.addEventListener('pointerdown', followNavigationFocus, true)
+    shellEl.addEventListener('focusin', followNavigationFocus)
+    onCleanup(() => {
+      shellEl.removeEventListener('pointerdown', followNavigationFocus, true)
+      shellEl.removeEventListener('focusin', followNavigationFocus)
+    })
+  })
+  const unregisterNavigation = [
+    app.frontendDoors.command('navigation.back', {
+      get label() { return message('command.navigation.back') },
+      run: () => navigate(-1),
+    }),
+    app.frontendDoors.command('navigation.forward', {
+      get label() { return message('command.navigation.forward') },
+      run: () => navigate(1),
+    }),
+  ]
+  onCleanup(() => unregisterNavigation.forEach((dispose) => dispose()))
   const statusTrailingContributions = () => {
     hostUiTick()
     return app.hostUiContributions.list('status.trailing')
@@ -3594,6 +3641,10 @@ export function App(props: {
               />
             )}</Show>
           </Show>
+        </>}
+        navigation={<>
+          <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" onClick={(event) => navigate(-1, event.currentTarget)} />
+          <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" onClick={(event) => navigate(1, event.currentTarget)} />
         </>}
         search={<UniversalSearchTrigger shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
         actions={(narrow) => <>
