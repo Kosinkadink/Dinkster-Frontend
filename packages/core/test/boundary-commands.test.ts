@@ -283,7 +283,7 @@ describe('boundary item lifecycle commands', () => {
     // The choice is shown whole: it owns every row inside it.
     const store = makeStore(subDoc([]))
     expect(store.dispatch({ command: 'boundary.showOnSubgraphNode', params: { graphId: 'sub', node: 'n1', port: 'mode' } }).ok).toBe(true)
-    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual([{ kind: 'input', id: 'mode', binds: { kind: 'construct', node: 'n1', port: 'mode' } }])
+    expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual([{ kind: 'input', id: 'mode', displayName: 'Soft', binds: { kind: 'construct', node: 'n1', port: 'mode' } }])
     const shown = structuredClone(store.doc)
     const child = store.dispatch({ command: 'boundary.addItem', params: { graphId: 'sub', side: 'inputs', node: 'n1', port: 'mode.strength' } })
     expect(!child.ok && child.diagnostics[0]!.code).toBe('boundary.constructOwned')
@@ -519,7 +519,7 @@ describe('showing a field on the subgraph node', () => {
     expect(show(store, { node: 'weigh', port: 'weights' }).ok).toBe(true)
     expect(show(store, { node: 'modal', port: 'mode' }).ok).toBe(true)
     expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual([
-      { kind: 'input', id: 'weights', binds: { kind: 'construct', node: 'weigh', port: 'weights' } },
+      { kind: 'input', id: 'weights', displayName: 'Weights', binds: { kind: 'construct', node: 'weigh', port: 'weights' } },
       { kind: 'input', id: 'mode', binds: { kind: 'construct', node: 'modal', port: 'mode' } },
     ])
     const hide = store.dispatch({ command: 'boundary.setWireHidden', params: { graphId: 'sub', itemId: 'mode', hidden: true } })

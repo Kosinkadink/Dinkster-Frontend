@@ -117,7 +117,7 @@ function computeFit(ctx: CanvasRenderingContext2D, text: string, width: number):
     if (measureWidth(ctx, `${text.slice(0, mid)}${ELLIPSIS}`) <= width) lo = mid
     else hi = mid - 1
   }
-  return `${text.slice(0, lo)}${ELLIPSIS}`
+  return `${text.slice(0, lo).trimEnd()}${ELLIPSIS}`
 }
 
 /** Share the stem's room between its beginning and end, keeping the extension whole. */
@@ -135,7 +135,7 @@ export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidt
     const extension = dot > 0 ? characters.length - dot : 0
     const candidate = (kept: number): string => {
       const tail = extension + Math.floor((kept - extension) / 2)
-      return characters.slice(0, kept - tail).join('') + ELLIPSIS + characters.slice(-tail).join('')
+      return characters.slice(0, kept - tail).join('').trimEnd() + ELLIPSIS + characters.slice(-tail).join('')
     }
     let low = extension + 2
     let high = characters.length - 1
@@ -188,50 +188,23 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
   return lines
 }
 
-/** Readability floors: below these, a zone shows nothing useful. */
-const MIN_LABEL = canvasPaintTokens.widget.minLabelWidth
-const MIN_VALUE = canvasPaintTokens.widget.minValueWidth
-const LABEL_VALUE_GAP = canvasPaintTokens.widget.labelValueGap
-/** The label absorbs this multiple of its proportional deficit share: values
- * are what you read; full names live in the tooltip/editor. */
-const LABEL_BIAS = canvasPaintTokens.widget.labelWidthBias
+/** A shortened field name keeps three non-space characters before its dots. */
+export function rowLabelFloor(ctx: CanvasRenderingContext2D, label: string): number {
+  const letters = Array.from(label)
+  let count = 0
+  let end = 0
+  while (end < letters.length && count < 3) {
+    if (/\S/u.test(letters[end]!)) count++
+    end++
+  }
+  return Math.ceil(measureWidth(ctx, end < letters.length ? letters.slice(0, end).join('') + ELLIPSIS : label))
+}
 
-/**
- * Deficit-proportional label/value split for one widget row.
- *
- * When both natural widths fit, the label takes exactly what it needs and the
- * value gets the rest - no truncation. When they do not fit, each side gives
- * up space in proportion to its natural width (label biased to give up more),
- * clamped to readability floors. Pathologically narrow rows fall back to a
- * floor-proportional split so neither side vanishes entirely.
- *
- * With preserveValue enabled, a value that fits beside the label floor gets
- * its full natural width plus the label/value gap. The label gives up space
- * first, matching BaseWidget's default allocation policy. Values that cannot
- * fit keep the deficit-proportional behavior unchanged.
- *
- * Returns the label zone width; the value zone is usable minus label.
- */
-export function shareRowWidth(
-  usable: number,
-  naturalLabel: number,
-  naturalValue: number,
-  preserveValue = false,
-): number {
-  if (naturalLabel + naturalValue <= usable) return naturalLabel
-  if (preserveValue && naturalValue <= usable - MIN_LABEL - LABEL_VALUE_GAP) {
-    return Math.min(naturalLabel, usable - naturalValue - LABEL_VALUE_GAP)
-  }
-  const minLabel = Math.min(naturalLabel, MIN_LABEL)
-  const minValue = Math.min(naturalValue, MIN_VALUE)
-  if (usable <= minLabel + minValue) {
-    return usable * (minLabel / Math.max(1, minLabel + minValue))
-  }
-  const deficit = naturalLabel + naturalValue - usable
-  const labelShare = (naturalLabel * LABEL_BIAS) / (naturalLabel * LABEL_BIAS + naturalValue)
-  const label = naturalLabel - deficit * labelShare
-  const value = naturalValue - deficit * (1 - labelShare)
-  if (label < minLabel) return minLabel
-  if (value < minValue) return Math.min(naturalLabel, usable - minValue)
-  return label
+/** Do not cut a short name for a value that still cannot fit whole. */
+export function rowValueWidth(ctx: CanvasRenderingContext2D, label: string, value: string, available: number,
+  nameWidth = Math.ceil(measureWidth(ctx, label)), nameFloor = rowLabelFloor(ctx, label)): number {
+  const width = Math.max(0, available - nameFloor)
+  const besideName = Math.max(0, available - nameWidth)
+  return /^[\p{L}\p{N} ]{1,6}$/u.test(label) && measureWidth(ctx, value) > Math.floor(width)
+    && besideName >= rowLabelFloor(ctx, value) ? besideName : width
 }

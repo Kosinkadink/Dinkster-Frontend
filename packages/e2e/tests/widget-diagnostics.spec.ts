@@ -18,7 +18,7 @@
  * - every message names the visible node and field, while refs retain the
  *   storage address for focus and fixes
  */
-import { expect, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, openRailPanel, nativeTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const problems = (page: Page) => page.getByTestId('problems-panel')
 
@@ -117,7 +117,79 @@ test.beforeEach(async ({ page }) => {
   await waitForWorkspaceReady(page)
 })
 
-test('an additive nested combo field keeps the node editable and reports its named warning', async ({ page }, testInfo) => {
+test('nested retained wires stay listed and marked through every subgraph view', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1600, height: 950 })
+  const run = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([
+      { type: 'ProblemSource', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] },
+      { type: 'ProblemControls', displayName: 'Controls', category: 'test', source: 'v3', isOutputNode: true,
+        body: [{ kind: 'input', id: 'current', displayName: 'Current value', optional: true, type: { kind: 'concrete', name: 'INT' } }] },
+    ])
+    const empty = { links: {}, nets: {}, reroutes: {}, nextOrdinal: 5 }
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'nested-problem', root: 'root',
+      graphs: {
+        root: { ...empty, id: 'root', name: 'Workflow', nodes: {
+          saved: { id: 'saved', type: '#saved', title: 'Saved use', values: {} },
+          caller: { id: 'caller', type: '#inner', title: 'Caller', values: {} },
+        } },
+        saved: { ...empty, id: 'saved', name: 'Saved use', boundary: { body: [] }, nodes: {
+          caller: { id: 'caller', type: '#inner', title: 'Caller', values: {} },
+        } },
+        inner: { ...empty, id: 'inner', name: 'Caller', boundary: { body: [] }, nodes: {
+          source: { id: 'source', type: 'ProblemSource', values: {} },
+          controls: { id: 'controls', type: 'ProblemControls', values: {} },
+        }, links: {
+          first: { id: 'first', from: { node: 'source', port: 'out' }, to: { node: 'controls', port: 'old_count' } },
+          second: { id: 'second', from: { node: 'source', port: 'out' }, to: { node: 'controls', port: 'old_steps' } },
+        } },
+      },
+      view: { graphs: {
+        root: { nodes: { saved: { position: { x: 100, y: 150 } }, caller: { position: { x: 480, y: 150 } } } },
+        saved: { nodes: { caller: { position: { x: 180, y: 150 } } } },
+        inner: { nodes: { source: { position: { x: 80, y: 150 } }, controls: { position: { x: 430, y: 150 } } } },
+      } },
+    }, 'Subgraph problems')
+    app.settings.set('shell.layout.right.width', 580)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+    const result = app.compileTab(app.activeTab()!)
+    return result?.ok === false ? result.diagnostics : result
+  })
+  expect(run).toHaveLength(4)
+  expect(run).toEqual(expect.arrayContaining([expect.objectContaining({ severity: 'error', code: 'compile.port.unknownInput' })]))
+  await openRailPanel(page, 'Problems')
+  await expect(problemEntries(page, 'This node no longer has the input "old_count". A wire is still connected to it.')).toHaveCount(1)
+  await expect(problemEntries(page, 'This node no longer has the input "old_steps". A wire is still connected to it.')).toHaveCount(1)
+  await expect(problems(page).locator('.dinkster-problem-block-heading')).toHaveText('Controlsin Caller2 places')
+  await expect(page.getByTestId('status-problems')).toHaveText('2 problems')
+  await expect(page.getByTestId('status-problems')).toHaveAttribute('data-severity', 'error')
+  const initial = await problems(page).getByTestId('problem-box-line').allTextContents()
+  const badgeKinds = () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    return Object.fromEntries(renderer.getScene().nodes.map((node) => [node.id,
+      renderer.getNodeBadgeLayout(node).map((entry) => entry.badge.id)]))
+  })
+  await expect.poll(badgeKinds).toMatchObject({ saved: expect.arrayContaining(['core.problem.error']), caller: expect.arrayContaining(['core.problem.error']) })
+  await page.screenshot({ path: testInfo.outputPath('nested-top.png'), animations: 'disabled' })
+  const savedMark = await subgraphMarkPoint(page, 'saved')
+  await page.mouse.dblclick(savedMark.x, savedMark.y)
+  await expect.poll(() => problems(page).getByTestId('problem-box-line').allTextContents()).toEqual(initial)
+  await expect.poll(badgeKinds).toMatchObject({ caller: expect.arrayContaining(['core.problem.error']) })
+  await page.screenshot({ path: testInfo.outputPath('nested-container.png'), animations: 'disabled' })
+  const callerMark = await subgraphMarkPoint(page, 'caller')
+  await page.mouse.dblclick(callerMark.x, callerMark.y)
+  await expect.poll(() => problems(page).getByTestId('problem-box-line').allTextContents()).toEqual(initial)
+  await expect.poll(badgeKinds).toMatchObject({ controls: expect.arrayContaining(['core.problem.error']) })
+  await page.screenshot({ path: testInfo.outputPath('nested-entered.png'), animations: 'disabled' })
+  await problems(page).getByRole('group', { name: 'Controls', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.instancePath.get())).toEqual(['caller'])
+})
+
+test('an additive nested combo field keeps the node editable without a catalog warning in workflow Problems', async ({ page }, testInfo) => {
+  const warnings: string[] = []
+  page.on('console', (entry) => { if (entry.type() === 'warning') warnings.push(entry.text()) })
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'additive-widget-fixture', schemaWire: 2 },
     nodes: { TolerantWidgets: { body: [{ kind: 'input', id: 'choice', required: true,
@@ -137,7 +209,9 @@ test('an additive nested combo field keeps the node editable and reports its nam
     }, 'Additive widget field')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
-  await expect(problemEntries(page, 'Some field settings are not recognized by this version.')).toHaveCount(2)
+  await openRailPanel(page, 'Problems')
+  await expect.poll(() => warnings.some((text) => text.includes("unknown field 'futureHint'"))).toBe(true)
+  await expect(problems(page)).toContainText('No problems in this workflow')
   await openEditor(page, 'sample', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('cubic'); await search.press('ArrowDown'); await search.press('Enter')
@@ -146,7 +220,7 @@ test('an additive nested combo field keeps the node editable and reports its nam
   )).toBe('cubic')
   await openRailPanel(page, 'Problems')
   await expect(problems(page)).toBeVisible()
-  await expect(problemEntries(page, 'Some field settings are not recognized by this version.')).toHaveCount(2)
+  await expect(problems(page)).toContainText('No problems in this workflow')
   await page.setViewportSize({ width: 1600, height: 900 })
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('shell.layout.right.width', 560))
   await page.screenshot({ path: testInfo.outputPath('additive-widget-warning.png'), animations: 'disabled' })

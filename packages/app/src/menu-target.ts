@@ -64,8 +64,15 @@ export function memberRemovalInvocation(
 /** Flat item list (for keyboard nav); sep marks the first item of a later group. */
 export function menuFlat(groups: readonly ResolvedMenuGroup[]): { item: MenuItem; sep: boolean }[] {
   const out: { item: MenuItem; sep: boolean }[] = []
-  groups.forEach((g, gi) => {
-    g.items.forEach((item, ii) => out.push({ item, sep: gi > 0 && ii === 0 }))
+  groups.forEach((group) => {
+    const items = group.items.flatMap((item): MenuItem[] => {
+      if (item.disabled === true) return []
+      if (item.children === undefined) return [item]
+      const children = menuFlat([{ group: group.group, items: item.children }]).map((entry) => entry.item)
+      return children.length === 0 ? [] : [{ ...item, children }]
+    })
+    const separated = out.length > 0
+    items.forEach((item, index) => out.push({ item, sep: separated && index === 0 }))
   })
   return out
 }

@@ -3623,7 +3623,7 @@ describe('badge and toolbox paint on the live renderer', () => {
 
     expect(texts(paintWith(withRoom(200, '4 steps'), decorate))).toEqual(expect.arrayContaining([target.layout.title, '4 steps decorated']))
     // Too narrow for the whole suffix: it is cut, and the title stays whole.
-    expect(texts(paint(withRoom(60, 'twelve steps more')))).toEqual(expect.arrayContaining([target.layout.title, 'twelve ...']))
+    expect(texts(paint(withRoom(60, 'twelve steps more')))).toEqual(expect.arrayContaining([target.layout.title, 'twelve...']))
     // Fewer than three of its characters would show: dropped whole.
     const dropped = texts(paint(withRoom(30, 'twelve steps more')))
     expect(dropped).toContain(target.layout.title)

@@ -78,7 +78,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductSecretDialog } from '@dinkster/ui'
+import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -90,6 +90,7 @@ import {
   hasKnownLinkDropAnchorType,
   initialGroupMembership,
   buildRerouteIndex,
+  companionSourcesOf,
   portRefKey,
   initialDynamicStateOf,
   ruleProblemRefs,
@@ -184,7 +185,7 @@ import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './e
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
-import { composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
+import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
 import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from './blueprints.js'
@@ -203,7 +204,7 @@ import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCor
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
-import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
+import { ancestorPromotionMenuGroup, canvasMenuContext, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, resolveNodeMenuGroups, selectionLifecycleMenuGroups, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
@@ -1151,11 +1152,10 @@ export function NodeOutputPager(props: {
   readonly download?: NonNullable<NodePreview['download']> | undefined
   readonly savedPaths?: readonly string[] | undefined
   readonly onReveal?: (() => void) | undefined
-  readonly width?: number
-  readonly height?: number
   readonly rect: EditorWorldRect
   readonly scale: number
   readonly opacity?: number
+  readonly hovered?: boolean
   readonly canvas: HTMLCanvasElement
   readonly onPrevious: () => void
   readonly onNext: () => void
@@ -1214,6 +1214,7 @@ export function NodeOutputPager(props: {
       data-testid="node-output-pager"
       data-output-key={props.outputKey}
       data-media-kind={mediaKind()}
+      data-hovered={props.hovered ? '' : undefined}
       data-saved={savedPaths().length > 0 ? '' : undefined}
       style={style()}
       onWheel={(event) => forwardOverlayWheel(event, props.canvas)}
@@ -1221,8 +1222,8 @@ export function NodeOutputPager(props: {
         if (mediaKind() !== 'image' || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
         event.preventDefault()
         event.stopPropagation()
-        if (event.key === 'ArrowLeft' && props.index > 0) page(props.onPrevious)
-        if (event.key === 'ArrowRight' && props.index < props.count - 1) page(props.onNext)
+        if (event.key === 'ArrowLeft') page(props.onPrevious)
+        if (event.key === 'ArrowRight') page(props.onNext)
       }}
       onFocusIn={() => props.onActiveChange?.(true)}
       onFocusOut={(event) => {
@@ -1234,7 +1235,7 @@ export function NodeOutputPager(props: {
       <Show when={props.refusal === undefined}>
         <div class="node-output-pager-controls" role="group" aria-label={`${props.title} execution ${mediaKind()}s`}>
           <Show when={props.count > 1}>
-            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous ${mediaKind()} for ${props.title}`} disabled={props.index <= 0} onClick={() => page(props.onPrevious)}>Previous</ProductButton>
+            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous ${mediaKind()} for ${props.title}`} disabled={mediaKind() !== 'image' && props.index <= 0} onClick={() => page(props.onPrevious)} />
             <Show when={props.onOpen !== undefined} fallback={
               <span class="node-output-position node-output-label" aria-label={`${mediaKind()} ${props.index + 1} of ${props.count} for ${props.title}`}>
                 <span>{props.index + 1}/{props.count}</span>
@@ -1242,12 +1243,9 @@ export function NodeOutputPager(props: {
             }>
               <ProductButton size="compact" type="button" class="node-output-position" aria-label={`Open ${mediaKind()} ${props.index + 1} of ${props.count} for ${props.title}`} onClick={() => props.onOpen?.()}>
                 <span>{props.index + 1}/{props.count}</span>
-                <Show when={props.width !== undefined && props.height !== undefined}>
-                  <small>{props.width}x{props.height}</small>
-                </Show>
               </ProductButton>
             </Show>
-            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next ${mediaKind()} for ${props.title}`} disabled={props.index >= props.count - 1} onClick={() => page(props.onNext)}>Next</ProductButton>
+            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next ${mediaKind()} for ${props.title}`} disabled={mediaKind() !== 'image' && props.index >= props.count - 1} onClick={() => page(props.onNext)} />
           </Show>
           <Show when={props.count === 1 && props.onOpen !== undefined}>
             <ProductButton icon={Images} size="compact" type="button" class="node-output-position" aria-label={`Open image 1 of 1 for ${props.title}`} onClick={() => props.onOpen?.()}>Open image</ProductButton>
@@ -1426,6 +1424,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   let gestureRefusalTimer: ReturnType<typeof setTimeout> | undefined
   let cancelCanvasFileDrop: (() => void) | undefined
   let lastCanvasPointer: { readonly x: number; readonly y: number } | undefined
+  const [previewPointer, setPreviewPointer] = createSolidSignal<{ readonly x: number; readonly y: number }>()
   let canvasEl!: HTMLCanvasElement
   let minimapEl!: HTMLCanvasElement
   const tabs = useSignal(props.app.tabs)
@@ -1739,8 +1738,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly preview: EditorWorldRect
     readonly output: ExecutedImagePreview
     readonly download?: NodePreview['download']
-    readonly width?: number
-    readonly height?: number
   }[]>([])
   createEffect(() => {
     const live = new Set([
@@ -3409,7 +3406,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return item?.action !== undefined ? item as MenuActionItem : undefined
     }
     lifecycleSelectNodes = (ids) => controller.setSelection(ids)
-    /** A node's own menu buttons, run like body buttons; an off one says why. */
+    /** A node's own menu buttons share the body button availability rules. */
     const nodeMenuButtonGroups = (tab: Tab, target: MenuTarget, schema: NodeSchema | undefined): ResolvedMenuGroup[] => {
       if (target.kind !== 'node' || schema?.menu === undefined) return []
       const labels = renderer.getScene().nodes.find((node) => node.id === target.nodeId)?.elaborated?.menu
@@ -3510,15 +3507,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               action: { kind: 'host' as const, action: 'extractSubgraph' },
               disabled: isReadOnlyTab(tab) || !canExtractSubgraph(),
             },
-            // Repeating subgraphs keep the action pressable so its refusal is shown.
             ...(canFlattenSubgraph() ? [{
               id: 'core.subgraph.flatten',
               label: 'Flatten subgraph',
               icon: 'ungroup',
               ...(props.app.keybindings.combo('subgraph.flatten') ? { shortcut: props.app.keybindings.combo('subgraph.flatten')! } : {}),
               action: { kind: 'host' as const, action: 'flattenSubgraph' },
-              disabled: isReadOnlyTab(tab) || (flattenRefusal !== undefined &&
-                flattenRefusal.code !== 'subgraph.flatten.repeatUnsupported'),
+              disabled: isReadOnlyTab(tab) || flattenRefusal !== undefined,
             }] : []),
             // Saving reads the document only, so a frozen run view may save too.
             ...(canFlattenSubgraph() ? [{
@@ -3543,7 +3538,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         : submenu?.children !== undefined
           ? [{ group: `toolbox-${submenuId}`, items: submenu.children }]
           : []
-      if (groups.length === 0) {
+      if (menuFlat(groups).length === 0) {
         if (target.kind === 'saveTarget') {
           openCanvasMenu({ kind: 'node', nodeId: target.nodeId }, worldX, worldY)
           return
@@ -4771,6 +4766,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setMenu(undefined)
       if (!m || item.disabled) return
       if (activeTab() !== m.tab || currentGraphId(m.tab) !== m.graphId) return
+      canvasEl.focus()
       if ((item.id.startsWith('core.member.') || item.id.startsWith('core.widget.representation.') || item.id === 'core.widget.histogramVisibility') && refuseFrozenEdit()) return
       if (item.action.kind === 'command') {
         props.app.dispatchTo(m.tab, item.action.invocation)
@@ -5104,10 +5100,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const port = row.startsWith(outputRowKey('')) ? row.slice(outputRowKey('').length) : row
           return node.layout.pins.find((pin) => pin.portId === port)?.label ?? port
         }, (line) => {
+          const compilerMessage = compilerProblemMessage(line.diagnostic, tab.store.doc, props.app.registryForTab(tab))
+          if (compilerMessage !== undefined) return compilerMessage
           // Field checks name their place for Problems; the box names the row itself.
           const place = line.row === undefined ? undefined : `${nodeId}.${line.row}: `
           const text = line.diagnostic.message
           return place !== undefined && text.startsWith(place) ? text.slice(place.length) : text
+        }, isReadOnlyTab(tab) ? undefined : { document: tab.store.doc, resolve: props.app.registryForTab(tab)?.resolve ?? (() => undefined),
+          occurrence: { instancePath: (viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(nodeId) },
         }).map((line): ProblemBoxLine => {
           const fix = line.problem === undefined ? undefined : props.app.problemFixes.forProblem(tab, line.problem.diagnostic)
           return fix === undefined ? line : { ...line, key: fix.key, fix }
@@ -5222,13 +5222,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const keptNumberRows = createMemo(() => {
       docTick(); lookupTick(); registry(); adjustmentNotices()
       const tab = activeTab()
-      const graphId = tab && currentGraphId(tab)
-      const path = JSON.stringify(tab === undefined ? [] : viewInstancePath(tab) ?? [])
       return new Set(tab === undefined ? [] : props.app.scanTabProblemFixes(tab, tab.store.doc, { keptOnly: true })
-        .flatMap((fix) => fix.kind === 'number' && fix.part.graphId === graphId &&
-          JSON.stringify(fix.part.instancePath ?? []) === path ? [JSON.stringify([fix.part.nodeId, fix.valueKey])] : []))
+        .flatMap((fix) => fix.kind === 'number'
+          ? [JSON.stringify([fix.part.graphId, fix.part.instancePath ?? [], fix.part.nodeId, fix.valueKey])] : []))
     }, undefined, { equals: (a, b) => a.size === b.size && [...a].every((key) => b.has(key)) })
-    const numberIsKept = (nodeId: string, valueKey: string): boolean => keptNumberRows().has(JSON.stringify([nodeId, valueKey]))
+    const numberIsKept = (nodeId: string, valueKey: string, graphId = currentGraphId(activeTab()!), path = viewInstancePath(activeTab()!) ?? []): boolean =>
+      keptNumberRows().has(JSON.stringify([graphId, path, nodeId, valueKey]))
+
+    let workflowScenes: readonly { scene: Scene; path: readonly string[] }[] = []
 
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
     createEffect(() => {
@@ -5340,6 +5341,31 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return recordedAutomatic === undefined ? fresh
           : withRecordedAutomaticValues(fresh, untrack(() => props.app.executionForTab(tab)), path)
       })()
+      const resolve = documentResolver(doc, Object.assign((type: string) => props.app.virtualNodeSchema(type) ?? shown?.resolve(type), {
+        typeDisplayNames: shown?.typeDisplayNames,
+        typeAcceptance: () => shown?.resolve.typeAcceptance?.(),
+      }))
+      const checked: { scene: Scene; path: readonly string[] }[] = []
+      const visit = (id: string, into: readonly string[], parents: ReadonlySet<string>): void => {
+        if (parents.has(id)) return
+        const current = id === graphId && JSON.stringify(into) === JSON.stringify(path) ? built : buildScene({
+          document: doc, graphId: id, resolve, schemasPending: reg === undefined,
+          tokens: { ...defaultTokens, typeDisplayNames: shown?.typeDisplayNames }, measure, widgetMeasure,
+          seedControllerEnabled,
+          ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
+          ...(fileFacts === undefined ? {} : { fileFacts }),
+          storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey, id, into) &&
+            storedValueProblems(widgetRegistry(), id, row, value).some((d) => d.severity !== 'info'),
+          occurrenceView: occurrenceDynamicView(doc, resolve, into),
+        })
+        checked.push({ scene: current, path: into })
+        for (const node of Object.values(doc.graphs[id]?.nodes ?? {})) {
+          const child = subgraphDefIdOf(node.type)
+          if (child !== undefined) visit(child, [...into, node.id], new Set([...parents, id]))
+        }
+      }
+      visit(doc.root, [], new Set())
+      workflowScenes = checked
       const graphView = doc.view.graphs[graphId]
       sceneBuildContext = {
         sourceDocument: doc,
@@ -5617,16 +5643,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
      */
     // Each diagnostic refers to its field's value key, so the shared problem
     // projection outlines that row.
-    const widgetValueDiagnostics = (): Diagnostic[] => {
+    const widgetValueDiagnostics = (scene: Scene, path: readonly string[], companionInputs: CompanionSourceMap): Diagnostic[] => {
       const out: Diagnostic[] = []
       const tab = activeTab()
       const numberProblems = tab === undefined ? [] : props.app.problemFixes.diagnostics(tab).filter((problem) =>
         problem.code === 'automatic.numberOutsideLimits' && problem.refs?.[0]?.graphId === scene.graphId &&
-        JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(viewInstancePath(tab)))
+        JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(path))
       for (const node of scene.nodes) {
         for (const row of node.fieldRows ?? node.layout.rows) {
           if (row.kind !== 'widget' || row.selector !== undefined) continue
-          if (companionInputs.get(node.id)?.has(row.valueKey) || numberIsKept(node.id, row.valueKey)) continue
+          if (companionInputs.get(node.id)?.has(row.valueKey) || numberIsKept(node.id, row.valueKey, scene.graphId, path)) continue
           const problem = numberProblems.find((candidate) => candidate.refs?.[0]?.nodeId === node.id && candidate.refs[0].valueKey === row.valueKey)
           if (problem !== undefined) {
             out.push(problem)
@@ -5643,13 +5669,23 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     function refreshSceneDiagnostics(tab: Tab): void {
       const reg = props.app.registryForTab(tab)
-      const hasResidentMetadata = scene.nodes.some(({ node }) => {
+      const hasResidentMetadata = workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
         const schema = reg?.resolve(node.type)
         return node.type.startsWith('#') || schema?.residentAffinity !== undefined || schema?.unavailableReason !== undefined
-      })
+      }))
       const availabilityDiags = isReadOnlyTab(tab) || !hasResidentMetadata
         ? [] : props.app.previewAvailabilityDiagnostics(tab) ?? []
-      const widgetDiags = widgetValueDiagnostics()
+      const diagnostics = [...workflowScenes.flatMap(({ scene, path }) => diagnosticsForScene(tab, scene, path)), ...availabilityDiags, ...lastRunAutomatic]
+      setInstanceDiagnostics(diagnostics)
+      if (hostFocused()) props.app.solveDiagnostics.set(diagnostics)
+    }
+
+    function diagnosticsForScene(tab: Tab, scene: Scene, instancePath: readonly string[]): readonly Diagnostic[] {
+      const reg = props.app.registryForTab(tab)
+      const resolve = documentResolver(tab.store.doc, (type) => reg?.resolve(type))
+      const companionInputs = companionSourcesOf(tab.store.doc.graphs[scene.graphId]!, undefined, undefined, resolve,
+        { document: tab.store.doc, instancePath })
+      const widgetDiags = widgetValueDiagnostics(scene, instancePath, companionInputs)
       // A node's declared rules are checked as the user edits, so a failed
       // one is listed before the run is queued, under the same workflow
       // origin compile gives it. A rule whose check reads exactly one field
@@ -5657,7 +5693,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // projection outlines that row.
       const managedRules = isReadOnlyTab(tab) ? [] : props.app.problemFixes.diagnostics(tab).filter((problem) =>
         problem.code === 'node.rule.failed' && problem.refs?.[0]?.graphId === scene.graphId &&
-        JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(viewInstancePath(tab)))
+        JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(instancePath))
       const ruleDiags = scene.nodes.flatMap(({ node, elaborated }) =>
         (elaborated?.diagnostics ?? [])
           .filter((d) => d.code === 'node.rule.failed')
@@ -5675,7 +5711,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const text = message('mountWidget.missingWarning', { name, engine: props.app.backendForTab(tab).label })
           return [diag('warning', 'validation', 'mount.unavailable', `${node.layout.title}: ${text}`, {
             refs: [{ graphId: scene.graphId, nodeId: node.id, portId: row.inputId, valueKey: row.valueKey, direction: 'input' }],
-            anchor: { occurrence: { instancePath: (viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(node.id) } },
+            anchor: { occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node.id) } },
             data: { input: row.valueKey, nodeMessage: text },
           })]
         }))
@@ -5687,20 +5723,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return [diag('error', 'validation', 'secret.required.missing', typeof name === 'string' && name !== ''
             ? message('secretWidget.required', { name }) : message('secretWidget.unnamedMissing'), {
             refs: [{ graphId: scene.graphId, nodeId: node.id, portId: row.inputId, valueKey: row.valueKey, direction: 'input' }],
-            anchor: { occurrence: { instancePath: (viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(node.id) } },
+            anchor: { occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node.id) } },
             data: { input: row.valueKey },
           })]
         }))
-      const instancePath = viewInstancePath(tab)
-      const sceneDiags = [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...availabilityDiags, ...mountDiags, ...secretDiags, ...lastRunAutomatic].map((diagnostic) => {
+      return [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...mountDiags, ...secretDiags].map((diagnostic) => {
         const node = diagnostic.anchor?.port?.node ?? diagnostic.refs?.[0]?.nodeId
-        return instancePath !== undefined && node !== undefined && diagnostic.anchor?.occurrence === undefined &&
-          (diagnostic.code === 'solve.varConflict' || diagnostic.code === 'node.rule.failed')
+        return node !== undefined && diagnostic.anchor?.occurrence === undefined
           ? { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node) } } }
           : diagnostic
       })
-      setInstanceDiagnostics(sceneDiags)
-      if (hostFocused()) props.app.solveDiagnostics.set(sceneDiags)
     }
 
     createEffect(on(comparisonCompilesChanged, () => {
@@ -5757,8 +5789,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const boundExec = props.app.executionForTab(tab)
       const gid = currentGraphId(tab)
       const frozenView = isReadOnlyTab(tab)
-      const lastRun = frozenView ? [] : lastRunAutomaticDiagnostics({ scene, execution: boundExec, instancePath: viewInstancePath(tab) })
-      const lastRunKey = canonicalJson(lastRun.map((d) => [d.message, d.anchor?.port ?? null]))
+      const lastRun = frozenView ? [] : workflowScenes.flatMap(({ scene, path }) =>
+        lastRunAutomaticDiagnostics({ scene, execution: boundExec, instancePath: path }).map((diagnostic) => {
+          const port = diagnostic.anchor?.port
+          return port === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor,
+            occurrence: { instancePath: path.map(asNodeId), node: port.node } },
+          refs: [{ graphId: scene.graphId, nodeId: port.node, portId: port.port }] }
+        }))
+      const lastRunKey = canonicalJson(lastRun)
       if (lastRunKey !== lastRunAutomaticKey) {
         lastRunAutomatic = lastRun
         lastRunAutomaticKey = lastRunKey
@@ -6131,8 +6169,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ...(content?.download === undefined || (output.mediaKind !== undefined && output.mediaKind !== 'image')
                 ? {}
                 : { download: content.download }),
-              ...(content?.width === undefined ? {} : { width: content.width }),
-              ...(content?.height === undefined ? {} : { height: content.height }),
             }]
           : []
       })
@@ -6509,6 +6545,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...(renderer.getLensCapabilities().widgetRowAffordance?.(hit.node, hit.row) === undefined ? {} : { right: false }),
           },
           storedAtOpen: stored ?? null,
+          ...(hit.row.subgraphMark === undefined ? {} : { subgraphMark: true }),
           ...(hit.row.optional === true ? { optional: true as const } : {}),
           ...(hit.row.recordSelection === undefined ? {} : { recordSelectionDepth: hit.row.recordSelection.depth }),
           handOff: (popover = true) => setRowHandedOff(popover ? untrack(editor) : undefined),
@@ -6913,9 +6950,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     let lastClientPointer: { x: number; y: number } | undefined
     const rememberWindowPointer = (e: PointerEvent): void => {
       lastClientPointer = { x: e.clientX, y: e.clientY }
+      setPreviewPointer(e.target === canvasEl || (e.target instanceof Element && e.target.closest('.node-output-pager'))
+        ? lastClientPointer : undefined)
+    }
+    const forgetPreviewPointer = (e: PointerEvent): void => {
+      if (e.relatedTarget === null) setPreviewPointer(undefined)
     }
     window.addEventListener('pointermove', rememberWindowPointer, { capture: true, passive: true })
     window.addEventListener('pointerdown', rememberWindowPointer, { capture: true, passive: true })
+    window.addEventListener('pointerout', forgetPreviewPointer, { passive: true })
 
     const showArmedPlacement = (placement: ArmedPlacement, pointer: { x: number; y: number }): void => {
       const ghost = armedPlacementGhost(placement.displayName, pointer, placement.geometry)
@@ -7921,6 +7964,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       canvasEl.removeEventListener('pointerleave', forgetPointer)
       window.removeEventListener('pointermove', rememberWindowPointer, { capture: true })
       window.removeEventListener('pointerdown', rememberWindowPointer, { capture: true })
+      window.removeEventListener('pointerout', forgetPreviewPointer)
       canvasEl.removeEventListener('dragenter', onFileDragEnter)
       canvasEl.removeEventListener('dragover', onFileDragOver)
       canvasEl.removeEventListener('dragleave', onFileDragLeave)
@@ -8187,14 +8231,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
       <Show when={gestureRefusal()} keyed>
         {(refusal) => (
-          <div
-            class="gesture-refusal-toast"
+          <ProductRefusal
             data-testid="gesture-refusal-toast"
             data-refusal-id={refusal.id}
-            data-frozen={refusal.diagnostic.code === 'Frozen' ? '' : undefined}
-            data-wire={refusal.input === undefined ? undefined : ''}
+            compact={refusal.diagnostic.code === 'Frozen'}
+            balanced={refusal.input !== undefined}
             role={refusal.diagnostic.code === 'Frozen' ? 'status' : 'alert'}
             aria-description={refusal.diagnostic.accessibleDescription}
+            messageMaxHeight={refusal.contentMaxHeight}
+            onDismiss={() => setGestureRefusal(undefined)}
             style={{ left: `${refusal.x}px`, top: `${refusal.y}px`, 'max-height': `${refusal.maxHeight}px` }}
             ref={(element) => {
               if (refusal.input === undefined) return
@@ -8235,19 +8280,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               onCleanup(() => window.removeEventListener('resize', place))
             }}
           >
-            <span style={{ 'max-height': `${refusal.contentMaxHeight}px` }}>
-              <Show when={refusal.diagnostic.code === 'Frozen'} fallback={refusal.diagnostic.message}>
-                <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
-              </Show>
-            </span>
-            <ProductButton variant="ghost" size="compact"
-              type="button"
-              aria-label="Dismiss refusal message"
-              onClick={() => setGestureRefusal(undefined)}
-            >
-              <Icon icon={X} />
-            </ProductButton>
-          </div>
+            <Show when={refusal.diagnostic.code === 'Frozen'} fallback={refusal.diagnostic.message}>
+              <Icon icon={Snowflake} /> {message('frozen.refusal', { hint: refusal.diagnostic.message })}
+            </Show>
+          </ProductRefusal>
         )}
       </Show>
       <For each={visibleMediaPreviewIds()}>{(id) => {
@@ -8676,7 +8712,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           setOutputPages((current) => {
             const next = new Map(current)
             if (next.size >= 128 && !next.has(key)) next.delete(next.keys().next().value!)
-            next.set(key, Math.max(0, Math.min(index, currentItem.output.count - 1)))
+            const count = currentItem.output.count
+            next.set(key, currentItem.output.mediaKind === undefined || currentItem.output.mediaKind === 'image'
+              ? (index + count) % count
+              : Math.max(0, Math.min(index, count - 1)))
             return next
           })
         }
@@ -8692,13 +8731,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     outputKey={key}
                     refusal={current().output.refusal}
                     {...(current().output.mediaKind === undefined ? {} : { mediaKind: current().output.mediaKind })}
-                    {...(current().width === undefined ? {} : { width: current().width })}
-                    {...(current().height === undefined ? {} : { height: current().height })}
                     {...(current().download === undefined ? {} : { download: current().download })}
                     savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
                     rect={rect()}
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}
+                    hovered={(() => {
+                      const pointer = previewPointer()
+                      const area = rect()
+                      return pointer !== undefined && pointer.x >= area.x && pointer.x < area.x + area.width &&
+                        pointer.y >= area.y && pointer.y < area.y + area.height
+                    })()}
                     canvas={canvasEl}
                     onPrevious={() => page(current().output.index - 1)}
                     onNext={() => page(current().output.index + 1)}
@@ -9075,7 +9118,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   onAction={(line, action) => {
                     const open = problemBox()
                     if (!open) return
-                    if (action === 'check-problem-fix' || action === 'apply-problem-fix') {
+                    if (action === 'remove-wires') {
+                      const tab = activeTab()
+                      if (tab === undefined || open.owner !== problemBoxHost?.owner() || line.problem === undefined) return
+                      closeProblemBox()
+                      props.app.removeProblemWires(tab, { ...line.problem.diagnostic, anchor: {
+                        ...line.problem.diagnostic.anchor,
+                        occurrence: { instancePath: (viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(open.nodeId) },
+                      } })
+                    } else if (action === 'check-problem-fix' || action === 'apply-problem-fix') {
                       const tab = activeTab()
                       if (tab === undefined || open.owner !== problemBoxHost?.owner() || line.fix === undefined) return
                       if (action === 'check-problem-fix') props.app.problemFixes.recheck(tab, line.fix.key)

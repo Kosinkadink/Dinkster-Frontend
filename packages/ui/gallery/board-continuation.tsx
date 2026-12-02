@@ -8,6 +8,7 @@ export function BoardContinuationGallery() {
   const store = new BoardStore(emptyBoard())
   const [empty, setEmpty] = createSignal(false)
   const [requested, setRequested] = createSignal('No chooser requested')
+  const [running, setRunning] = createSignal(false)
   const input = { graphId: 'root', nodeId: 'source', inputId: 'picture' }
   const inputKey = JSON.stringify(['root', 'source', 'picture'])
   const sources: readonly CollectionEntry[] = [
@@ -15,6 +16,7 @@ export function BoardContinuationGallery() {
     { id: 'video', title: 'Image to video', kind: 'blueprint' },
   ]
   store.dispatch({ command: 'board.item.add', params: { items: [
+    { id: 'section', kind: 'section', name: 'Variations', rect: { x: 16, y: -40, width: 980, height: 560 } },
     { id: 'picture', kind: 'picture', asset: { digest: `blake3:${'a'.repeat(64)}`, name: 'Diner at night.jpg', mediaType: 'image/jpeg' },
       rect: { x: 40, y: 24, width: 310, height: 194 } },
     { id: 'sound', kind: 'sound', asset: { digest: `blake3:${'b'.repeat(64)}`, name: 'Reference chimes.wav', mediaType: 'audio/wav' },
@@ -28,6 +30,8 @@ export function BoardContinuationGallery() {
     <p class="dinkster-metadata" role="status">{requested()}</p>
     <ProductButton onClick={() => setEmpty((value) => !value)}>{empty() ? 'Show compatible sources' : 'Show no compatible sources'}</ProductButton>
     <ProductBoard store={store}
+      sectionRun={() => ({ progress: running() ? 'Running 1 of 2' : undefined,
+        onRun: () => setRunning(true), onRunAll: () => setRunning(true), onStop: () => setRunning(false) })}
       assetUrl={(asset) => asset.mediaType.startsWith('audio/') ? '/board/chimes.wav' : '/templates/diner.jpg'}
       viewControls={() => null}
       onWireResult={(itemId, cardId) => {

@@ -2,7 +2,7 @@ import { createEffect, createSignal, For, onCleanup, Show, type JSX } from 'soli
 import { Portal } from 'solid-js/web'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import type { MenuActionItem, MenuSubmenuItem, PreviewMode, ResolvedMenuGroup } from '@dinkster/core'
-import { createProductMenuPresence, ProductMenu, ProductRunIcon, scrollTabRow, type ProductMenuItem } from '@dinkster/ui'
+import { createProductMenuPresence, ProductMenu, ProductRefusal, ProductRunIcon, scrollTabRow, type ProductMenuItem } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import PanelsTopLeft from 'lucide-solid/icons/panels-top-left'
@@ -368,10 +368,11 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
                 }}
               />
               <Show when={renameError()}>{(error) => <Portal>
-                <div id={`rename-error-${tab.id}`} class="gesture-refusal-toast tab-rename-refusal" role="alert"
+                <ProductRefusal id={`rename-error-${tab.id}`} balanced
                   ref={(element) => {
                     const place = (): void => {
                       if (!renameInput) return
+                      element.style.maxWidth = `${window.innerWidth - 16}px`
                       const placement = placeFloatingSurface({
                         surface: element.getBoundingClientRect(), anchor: renameInput.getBoundingClientRect(),
                         bounds: { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight },
@@ -387,7 +388,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
                       window.removeEventListener('resize', place)
                       window.removeEventListener('scroll', place, true)
                     })
-                  }}><span>{error()}</span></div>
+                  }}>{error()}</ProductRefusal>
               </Portal>}</Show>
             </span>}>
             <button

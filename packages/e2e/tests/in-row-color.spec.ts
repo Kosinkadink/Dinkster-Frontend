@@ -78,23 +78,36 @@ test('typed colors: the code is selected, half-typed text holds the last color, 
     })
     expect(inside, control).toBe(true)
   }
-  // Text that is not a color keeps the last valid color in the preview, and
-  // leaving keeps the stored color.
+  // Text that is not a color keeps the picked color. An unchanged pick
+  // closes without writing the stored value again.
   await page.keyboard.type('#12')
   await expect(side(page)).toContainText('Not a color.')
-  await expect(side(page)).toContainText('Preview holds #336699')
+  await expect(side(page)).toContainText(/Picked\s*#336699/)
+  await expect(side(page)).not.toContainText(/Enter keeps|Enter stores|Preview holds/)
   await expect(field(page)).toHaveAttribute('aria-invalid', 'true')
   const before = await revision(page)
   await page.keyboard.press('Enter')
   await expect(field(page)).toHaveCount(0)
   expect(await value(page, 'fill')).toBe('#336699')
   expect(await revision(page)).toBe(before)
+  // Invalid text retains a different picked color, and Enter stores that
+  // color as one undoable edit rather than reverting to the saved one.
+  await open(page, 'fill')
+  await field(page).fill('#cc6633')
+  await field(page).fill('not-a-color')
+  await expect(side(page)).toContainText('Not a color.')
+  await expect(side(page)).toContainText(/Picked\s*#cc6633/)
+  await page.keyboard.press('Enter')
+  await expect(field(page)).toHaveCount(0)
+  expect(await value(page, 'fill')).toBe('#cc6633')
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
+  expect(await value(page, 'fill')).toBe('#336699')
   // A CSS name is stored as its code; one undo restores the color.
   await open(page, 'fill')
   // The saved color is listed beside the field only once the draft differs from it.
   await expect(page.locator('[data-color-link="saved"]')).toBeHidden()
   await page.keyboard.type('Tomato')
-  await expect(side(page)).toContainText('Enter stores #ff6347')
+  await expect(side(page)).toContainText(/Picked\s*#ff6347/)
   await expect(side(page)).toContainText(/Saved\s*#336699/)
   // The saved color is a link that puts it back in the field, storing nothing.
   const kept = await revision(page)
@@ -113,7 +126,7 @@ test('typed colors: the code is selected, half-typed text holds the last color, 
   // Another spelling of the stored color writes nothing.
   await open(page, 'fill')
   await page.keyboard.type('rgb(51, 102, 153)')
-  await expect(side(page)).toContainText('Enter keeps #336699')
+  await expect(side(page)).toContainText(/Picked\s*#336699/)
   const unchanged = await revision(page)
   await page.keyboard.press('Enter')
   await expect(field(page)).toHaveCount(0)
@@ -217,7 +230,7 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
   await open(page, 'fill')
   await page.keyboard.type('#11223344')
   await expect(side(page)).toContainText('This field does not use opacity.')
-  await expect(side(page)).toContainText('Enter stores #112233')
+  await expect(side(page)).toContainText(/Picked\s*#112233/)
   await page.keyboard.press('Enter')
   await expect.poll(() => value(page, 'fill')).toBe('#112233')
   // An integer color has no steppers: a click where a number's minus would
@@ -251,7 +264,7 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
   await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
   const savedLink = side(page).locator('[data-color-link="saved"] button')
   const savedFixed = await savedLink.boundingBox()
-  const reading = side(page).locator('.dinkster-canvas-side-reading')
+  const reading = side(page).locator('.dinkster-canvas-side-fact').first()
   const opening = (await side(page).boundingBox())!
   for (const control of ['square', 'hue', 'opacity', 'swatches']) {
     await page.keyboard.press('Alt+ArrowDown')
