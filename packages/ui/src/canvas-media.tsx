@@ -67,6 +67,12 @@ export function CanvasTrimStrip(props: {
   onEnd: (cancelled: boolean) => void
 }) {
   let svg!: SVGSVGElement
+  const [width, setWidth] = createSignal(1000)
+  onMount(() => {
+    const observer = new ResizeObserver(() => setWidth(svg.getBoundingClientRect().width || 1000))
+    observer.observe(svg)
+    onCleanup(() => observer.disconnect())
+  })
   let drag: { id: number; end: boolean } | undefined
   const move = (event: PointerEvent) => {
     if (!drag || drag.id !== event.pointerId || props.disabled) return
@@ -81,9 +87,9 @@ export function CanvasTrimStrip(props: {
     drag = undefined
     props.onEnd(event.type !== 'pointerup')
   }
-  const position = (value: number) => props.total > 0 ? value / props.total * 1000 : 0
+  const position = (value: number) => props.total > 0 ? value / props.total * width() : 0
   return <div class="dinkster-trim-strip">
-    <svg ref={svg} viewBox="0 0 1000 32" preserveAspectRatio="none" role="img" aria-label={props.label}
+    <svg ref={svg} viewBox={`0 0 ${width()} 24`} preserveAspectRatio="none" role="img" aria-label={props.label}
       onPointerDown={(event) => {
         if (props.disabled || event.button !== 0) return
         const handle = (event.target as Element).getAttribute('data-handle')
@@ -92,10 +98,10 @@ export function CanvasTrimStrip(props: {
         drag = { id: event.pointerId, end: handle === 'end' }
         svg.setPointerCapture(event.pointerId)
       }} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
-      <rect class="dinkster-trim-track" width="1000" height="32" />
-      <rect class="dinkster-trim-kept" x={position(props.start)} width={position(props.end - props.start)} height="32" />
+      <rect class="dinkster-trim-track" width={width()} y="4" height="16" />
+      <rect class="dinkster-trim-kept" x={position(props.start)} width={position(props.end - props.start)} y="4" height="16" />
       <For each={['start', 'end'] as const}>{(handle) => <rect class="dinkster-trim-handle" data-handle={handle}
-        x={Math.max(0, Math.min(976, position(props[handle]) - 12))} width="24" height="32" />}</For>
+        x={Math.max(0, Math.min(width() - 8, position(props[handle]) - 4))} width="8" height="24" />}</For>
     </svg>
     <div class="dinkster-trim-ruler"><For each={[0, 0.5, 1]}>{(at) => <span>{props.format(at * props.total)}</span>}</For></div>
   </div>

@@ -39,6 +39,7 @@ import {
   CanvasEditorSection,
   CanvasEditorSpace,
   CanvasRecorderStrip,
+  ProductButton,
   ProductSection,
   canvasEditorIcons,
   type CanvasCurveStrip,
@@ -306,13 +307,15 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
     }
     case 'core.trim': {
       const [window, setWindow] = createSignal({ start: 0.5, end: 2.5 })
+      const [playing, setPlaying] = createSignal(false)
       const frames = state()['frames'] === true
       const format = (value: number) => frames ? `${Math.round(value * 24)} frames` : `${value.toFixed(2)} s`
       return <>
         {picture(<Still kind="image-a" />)}
         <CanvasTrimStrip start={window().start} end={window().end} total={6} label="Trim picture" format={format}
           onMove={(start, end) => setWindow({ start, end })} onEnd={() => {}} />
-        <CanvasEditorButtons buttons={[{ label: 'Play', icon: canvasEditorIcons.play }]} />
+        <CanvasEditorLine><ProductButton fill="solid" labels={['Play', 'Pause']} icon={playing() ? canvasEditorIcons.pause : canvasEditorIcons.play}
+          onClick={() => setPlaying(!playing())}>{playing() ? 'Pause' : 'Play'}</ProductButton></CanvasEditorLine>
         <CanvasEditorNote>{format(window().start)} to {format(window().end)} of {format(6)}</CanvasEditorNote>
       </>
     }

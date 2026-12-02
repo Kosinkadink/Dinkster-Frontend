@@ -1,5 +1,5 @@
 import type { Json } from '@dinkster/core'
-import { CanvasCropOverlay, CanvasEditorControls, CanvasEditorLine, CanvasEditorNote, CanvasEditorPicture, CanvasMediaPicture, CanvasTrimStrip, ProductButton, type CanvasCropBox } from '@dinkster/ui'
+import { CanvasCropOverlay, CanvasEditorControls, CanvasEditorLine, CanvasEditorNote, CanvasEditorPicture, CanvasMediaPicture, CanvasTrimStrip, ProductButton, canvasEditorIcons, type CanvasCropBox } from '@dinkster/ui'
 import { Show, createEffect, createMemo, createSignal } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
@@ -67,7 +67,7 @@ export function CropSpace(props: MediaSpaceProps) {
   }
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
-      {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.notKnown') } : {})}>
+      {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
       <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video}
         sourceBox={source().media.box} frames={source().media.frames} sourceFps={source().sourceFps} fps={source().media.fps}
         playing={playing()} onFrame={setFrameIndex} onEnded={() => { setPlaying(false); setFrameIndex(0) }} onError={() => setFailed(true)}>
@@ -81,14 +81,16 @@ export function CropSpace(props: MediaSpaceProps) {
             const values = props.choice('set_by') === 'rectangle'
               ? [moved.x * across, moved.y * down, moved.width * across, moved.height * down]
               : [moved.x * across, moved.y * down, (1 - moved.x - moved.width) * across, (1 - moved.y - moved.height) * down]
-            props.commit(Object.fromEntries(parts().map((part, index) => [part, roundHalfUp(values[index]!)])))
+            const step = percent ? 0.1 : 1
+            props.commit(Object.fromEntries(parts().map((part, index) => [part, Number((roundHalfUp(values[index]! / step) * step).toFixed(1))])))
           }} />}</Show>
       </CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}>
-      <Show when={props.source?.video}><CanvasEditorLine><ProductButton fill="outline" disabled={failed()}
-        onClick={() => setPlaying(!playing())}>{message(playing() ? 'inNodeMedia.stop' : 'inNodeMedia.play')}</ProductButton></CanvasEditorLine></Show>
-      <CanvasEditorNote tone={!props.source || !known() ? 'muted' : undefined}>{note()}</CanvasEditorNote>
+      <Show when={props.source?.video}><CanvasEditorLine><ProductButton fill="solid" icon={playing() ? canvasEditorIcons.pause : canvasEditorIcons.play}
+        labels={[message('inNodeMedia.play'), message('inNodeMedia.pause')]} disabled={failed()}
+        onClick={() => setPlaying(!playing())}>{message(playing() ? 'inNodeMedia.pause' : 'inNodeMedia.play')}</ProductButton></CanvasEditorLine></Show>
+      <Show when={props.source}><CanvasEditorNote tone={!known() ? 'muted' : undefined}>{note()}</CanvasEditorNote></Show>
     </CanvasEditorControls>
   </>
 }
@@ -121,30 +123,31 @@ export function TrimSpace(props: MediaSpaceProps) {
     ? message('inNodeMedia.notKnown') : message('inNodeTrim.window', { start: format(draft()?.start ?? start()!), end: format(draft()?.end ?? end()!), total: format(total()!) })
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
-      {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.notKnown') } : {})}>
+      {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
       <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={true} sourceBox={source().media.box}
         frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()} playing={playing()}
         start={frames() ? draft()?.start ?? start() ?? 0 : (draft()?.start ?? start() ?? 0) * (fps() ?? 1)}
         end={frames() ? draft()?.end ?? end() ?? 0 : (draft()?.end ?? end() ?? 0) * (fps() ?? 1)}
         onEnded={() => setPlaying(false)} onError={() => setFailed(true)} />}</Show>
     </CanvasEditorPicture>
-    <CanvasEditorControls measured={props.measured}>
+    <CanvasEditorControls measured={props.measured}><Show when={props.source}>
       <CanvasTrimStrip start={draft()?.start ?? start() ?? 0} end={draft()?.end ?? end() ?? 0} total={total() ?? 0}
-        minimumSpan={frames() ? 1 : 0.001}
+        minimumSpan={frames() ? 1 : 0.01}
         disabled={fixed()} label={message('trimWidget.open')} format={format}
         onMove={(from, to) => {
           setPlaying(false)
-          const step = frames() ? 1 : 0.001
+          const step = frames() ? 1 : 0.01
           setDraft({ start: roundHalfUp(from / step) * step, end: roundHalfUp(to / step) * step })
         }} onEnd={(cancelled) => {
           const moved = draft()
           setDraft(undefined)
           if (!moved || cancelled || fixed()) return
-          props.commit({ [startPart()]: moved.start, [lengthPart()]: moved.end >= (total() ?? Infinity) ? 0 : Number((moved.end - moved.start).toFixed(3)) })
+          props.commit({ [startPart()]: moved.start, [lengthPart()]: moved.end >= (total() ?? Infinity) ? 0 : Number((moved.end - moved.start).toFixed(2)) })
         }} />
-      <CanvasEditorLine><ProductButton fill="outline" disabled={!props.source || failed() || !fps() || start() === undefined || end() === undefined}
-        onClick={() => setPlaying(!playing())}>{message(playing() ? 'inNodeMedia.stop' : 'inNodeMedia.play')}</ProductButton></CanvasEditorLine>
+      <CanvasEditorLine><ProductButton fill="solid" icon={playing() ? canvasEditorIcons.pause : canvasEditorIcons.play}
+        labels={[message('inNodeMedia.play'), message('inNodeMedia.pause')]} disabled={failed() || !fps() || start() === undefined || end() === undefined}
+        onClick={() => setPlaying(!playing())}>{message(playing() ? 'inNodeMedia.pause' : 'inNodeMedia.play')}</ProductButton></CanvasEditorLine>
       <CanvasEditorNote tone={!props.source ? 'muted' : undefined}>{note()}</CanvasEditorNote>
-    </CanvasEditorControls>
+    </Show></CanvasEditorControls>
   </>
 }
