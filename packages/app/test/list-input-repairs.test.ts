@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, compile, documentNodeResolver, documentResolver, loadDocument, messagePlainText, parseDinksterSchema, solveGraphTypes, solveOccurrenceTypes, t, tNames, type Diagnostic, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asNodeId, compile, documentNodeResolver, documentResolver, loadDocument, messagePlainText, parseDinksterSchema, solveGraphTypes, solveOccurrenceTypes, t, tNames, type Diagnostic, type WorkflowDocument } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { listInputActions, type ListInputRepair } from '../src/list-input-repairs.js'
 import { problemBoxLines } from '../src/problem-box.js'
@@ -56,15 +56,15 @@ describe('list input repair actions', () => {
       await app.openDocument(initial, 'Shared body')
       const tab = app.activeTab()!
       const resolve = app.registryForTab(tab)!.resolve
-      const path = ancestor ? ['left', 'inner'] : ['left']
+      const path = (ancestor ? ['left', 'inner'] : ['left']).map(asNodeId)
       const refusal = (node: string) => {
-        const hops = ancestor ? [node, 'inner'] : [node]
+        const hops = (ancestor ? [node, 'inner'] : [node]).map(asNodeId)
         const graph = hops.reduce((graph, hop) => tab.store.doc.graphs[graph.nodes[hop]!.type.slice(1)]!, tab.store.doc.graphs.outer!)
-        return solveOccurrenceTypes(tab.store.doc, resolve, graph.id, hops as never)!.diagnostics
+        return solveOccurrenceTypes(tab.store.doc, resolve, graph.id, hops)!.diagnostics
           .find((entry) => entry.code === (scalar ? 'solve.scalarIntoList' : 'solve.listIntoScalar'))
       }
-      const diagnostic = { ...refusal('left')!, anchor: { ...refusal('left')!.anchor,
-        occurrence: { instancePath: path, node: 'target' } } } as Diagnostic
+      const diagnostic: Diagnostic = { ...refusal('left')!, anchor: { ...refusal('left')!.anchor,
+        occurrence: { instancePath: path, node: asNodeId('target') } } }
       expect(refusal('right')).toBeDefined()
       tab.instancePath.set(path)
       tab.graphStack.set(ancestor ? ['outer', 'middle', 'body'] : ['outer', 'body'])
@@ -80,9 +80,9 @@ describe('list input repair actions', () => {
       for (const hop of path) stack.push(tab.store.doc.graphs[stack.at(-1)!]!.nodes[hop]!.type.slice(1))
       expect(tab.graphStack.get()).toEqual(stack)
       const repairedGraph = tab.store.doc.graphs[stack.at(-1)!]!
-      const target = Object.values(repairedGraph.nodes).find((node) => node.region)?.id ?? 'target'
+      const target = Object.values(repairedGraph.nodes).find((node) => node.region)?.id ?? asNodeId('target')
       const compiled = compile({ document: tab.store.doc, revision: 1, resolve: documentResolver(tab.store.doc, resolve),
-        scope: { kind: 'partial', targets: [{ instancePath: path, node: target }] } as never,
+        scope: { kind: 'partial', targets: [{ instancePath: path, node: target }] },
         connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
       expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
       tab.store.undo()
