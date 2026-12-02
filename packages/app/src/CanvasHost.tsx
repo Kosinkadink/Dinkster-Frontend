@@ -6153,10 +6153,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
      */
     // Each diagnostic refers to its field's value key, so the shared problem
     // projection outlines that row.
-    const widgetValueDiagnostics = (scene: Scene, path: readonly string[], companionInputs: CompanionSourceMap): Diagnostic[] => {
+    const widgetValueDiagnostics = (scene: Scene, path: readonly string[], companionInputs: CompanionSourceMap, managed: readonly Diagnostic[]): Diagnostic[] => {
       const out: Diagnostic[] = []
-      const tab = activeTab()
-      const numberProblems = tab === undefined ? [] : props.app.problemFixes.diagnostics(tab).filter((problem) =>
+      const numberProblems = managed.filter((problem) =>
         problem.code === 'automatic.numberOutsideLimits' && problem.refs?.[0]?.graphId === scene.graphId &&
         JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(path))
       for (const node of scene.nodes) {
@@ -6185,23 +6184,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }))
       const availabilityDiags = isReadOnlyTab(tab) || !hasResidentMetadata
         ? [] : props.app.previewAvailabilityDiagnostics(tab) ?? []
-      const diagnostics = [...workflowScenes.flatMap(({ scene, path }) => diagnosticsForScene(tab, scene, path)), ...availabilityDiags, ...lastRunAutomatic]
+      const managed = isReadOnlyTab(tab) ? [] : props.app.problemFixes.diagnostics(tab)
+      const diagnostics = [...workflowScenes.flatMap(({ scene, path }) => diagnosticsForScene(tab, scene, path, managed)), ...availabilityDiags, ...lastRunAutomatic]
       setInstanceDiagnostics(diagnostics)
       if (hostFocused()) props.app.solveDiagnostics.set(diagnostics)
     }
 
-    function diagnosticsForScene(tab: Tab, scene: Scene, instancePath: readonly string[]): readonly Diagnostic[] {
+    function diagnosticsForScene(tab: Tab, scene: Scene, instancePath: readonly string[], managed: readonly Diagnostic[]): readonly Diagnostic[] {
       const reg = props.app.registryForTab(tab)
       const resolve = documentResolver(tab.store.doc, (type) => reg?.resolve(type))
       const companionInputs = companionSourcesOf(tab.store.doc.graphs[scene.graphId]!, undefined, undefined, resolve,
         { document: tab.store.doc, instancePath })
-      const widgetDiags = widgetValueDiagnostics(scene, instancePath, companionInputs)
+      const widgetDiags = widgetValueDiagnostics(scene, instancePath, companionInputs, managed)
       // A node's declared rules are checked as the user edits, so a failed
       // one is listed before the run is queued, under the same workflow
       // origin compile gives it. A rule whose check reads exactly one field
       // is that field's problem: its ref names the field, so the problem
       // projection outlines that row.
-      const managedRules = isReadOnlyTab(tab) ? [] : props.app.problemFixes.diagnostics(tab).filter((problem) =>
+      const managedRules = managed.filter((problem) =>
         problem.code === 'node.rule.failed' && problem.refs?.[0]?.graphId === scene.graphId &&
         JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(instancePath))
       const ruleDiags = scene.nodes.flatMap(({ node, elaborated }) =>
