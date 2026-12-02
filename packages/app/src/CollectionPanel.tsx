@@ -294,7 +294,8 @@ export function CollectionPanel(props: {
     const index = otherItems().findIndex((entry) => entry.id === selectedId())
     return index < 0 ? -1 : Math.floor(index / entryPageSize())
   })
-  const estimatedHeight = (page: number) => Math.ceil(Math.min(entryPageSize(), entryKeys().length - page * entryPageSize()) / columns()) * rowHeight() - (mode() === 'grid' ? 8 : 0)
+  const estimatedHeight = (page: number) => Math.ceil(Math.min(entryPageSize(), entryKeys().length - page * entryPageSize()) / columns()) * rowHeight()
+    - (mode() === 'grid' ? 8 : page === entryPages().length - 1 ? 1 : 0)
   const pageOffsets = createMemo(() => {
     let offset = 0
     return entryPages().map((page) => {
