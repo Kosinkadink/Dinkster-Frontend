@@ -606,9 +606,8 @@ export function App(props: {
     navigationChanged(); navigationFocused(); windowTabs(); panelsTick(); dockLayoutState()
     const place = areaNavigation.place(direction)
     if (place === undefined) return message(direction < 0 ? 'shell.history.nothingBack' : 'shell.history.nothingForward')
-    const name = place.kind === 'title' ? place.title
-      : message(place.zone === 'left' ? 'shell.history.closedLeft' : place.zone === 'right' ? 'shell.history.closedRight' : 'shell.history.closedBottom')
-    return message(direction < 0 ? 'shell.history.back' : 'shell.history.forward', { place: name })
+    if (place.kind === 'closed') return message(place.zone === 'left' ? 'shell.history.closeLeft' : place.zone === 'right' ? 'shell.history.closeRight' : 'shell.history.closeBottom')
+    return message(direction < 0 ? 'shell.history.back' : 'shell.history.forward', { place: place.title })
   }
   /** With nothing to go to, the arrow only shows its tooltip. */
   const navigate = (direction: NavigationDirection, button?: HTMLElement): void => {
