@@ -631,12 +631,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (item) pickBrowsedAsset(item)
   }
 
-  /** A picked file as an entry, from the browsed item when there is one. */
+  /** A picked file as an entry, from the browsed item when there is one, else from the stored ref and the field's kind. */
   const pickedEntry = (ref: AssetRef): CollectionEntry => {
     const item = pickedItems().get(refKey(ref))
     const mount = /^mounts\/([^/]+)\//u.exec(ref.virtualPath)?.[1]
+    const kind = assetBrowseKind()
     return assetEntryOf(item ?? {
       id: ref.digest, name: ref.name, mediaType: ref.mediaType, size: ref.size, digest: ref.digest, virtualPath: ref.virtualPath,
+      ...(kind === undefined ? {} : { kind }),
       source: mount === undefined ? { id: 'all-assets', label: message('assets.source.all') } : { id: `mount:${mount}`, label: mount },
     }, assetUrl)
   }
