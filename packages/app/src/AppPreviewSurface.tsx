@@ -94,6 +94,10 @@ export function AppPreviewSurface(props: {
 
   const unavailable = (): boolean =>
     props.surface.preview?.status === 'unavailable' || props.surface.preview?.status === 'failed'
+  const videoPlayer = (): boolean => {
+    const preview = props.surface.preview
+    return preview?.kind === 'video' && preview.mime?.startsWith('image/') !== true
+  }
   const loadingLabel = (): string => {
     if (props.surface.preview?.statusMessage !== undefined) return props.surface.preview.statusMessage
     const raw = props.surface.preview?.kind
@@ -103,13 +107,13 @@ export function AppPreviewSurface(props: {
   }
   const countLabel = (): string | undefined => {
     const preview = props.surface.preview
-    if (preview?.kind === 'video' || props.actionsInHeading === true) return undefined
+    if (videoPlayer() || props.actionsInHeading === true) return undefined
     return (preview?.count ?? 0) > 1 ? `${(preview?.index ?? 0) + 1}/${preview!.count}` : undefined
   }
   const dimensionsLabel = (): string | undefined => {
     const preview = props.surface.preview
     if (preview === undefined || preview.status !== undefined) return undefined
-    if (preview.kind === 'video') return videoFacts()
+    if (videoPlayer()) return videoFacts()
     if (preview.kind === 'audio') {
       const whole = Math.floor(length())
       return whole > 0 ? `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}` : undefined
@@ -124,6 +128,7 @@ export function AppPreviewSurface(props: {
   createEffect(() => {
     const preview = props.surface.preview
     if (preview?.kind === 'audio') props.onMediaDownload?.(preview.src === undefined ? undefined : preview.download)
+    else if (preview?.kind === 'video' && !videoPlayer()) props.onMediaDownload?.(preview.download)
     else if (preview?.kind !== 'video' || preview.src === undefined) props.onMediaDownload?.(undefined)
   })
 
@@ -143,7 +148,7 @@ export function AppPreviewSurface(props: {
       <Show when={props.surface.preview}>
         {(preview) => (
           <>
-            <Show when={preview().src !== undefined && preview().kind === 'video'}>
+            <Show when={preview().src !== undefined && videoPlayer()}>
               <VideoPreview media={preview()} appView preferences={props.videoPreferences} autoplay={props.autoplay}
                 onPreferences={props.onVideoPreferences} onFacts={setVideoFacts}
                 onDownload={(download) => props.onMediaDownload?.(download)} />
@@ -151,7 +156,7 @@ export function AppPreviewSurface(props: {
             <Show when={preview().src !== undefined && preview().kind === 'audio'}>
               <AudioTransport media={preview()} onDuration={setLength} />
             </Show>
-            <Show when={preview().image !== undefined && preview().status === undefined && preview().kind !== 'video'}>
+            <Show when={preview().image !== undefined && preview().status === undefined && !videoPlayer()}>
               <canvas
                 ref={canvas}
                 class="app-preview-image"
@@ -171,12 +176,12 @@ export function AppPreviewSurface(props: {
                 <Show when={countLabel()}>
                   {(label) => <span class="app-preview-count">{label()}</span>}
                 </Show>
-                <Show when={preview().kind !== 'video' && preview().colorTransform}>
+                <Show when={!videoPlayer() && preview().colorTransform}>
                   {(label) => <span data-testid="app-preview-color-transform">Preview color: {label()}</span>}
                 </Show>
               </div>
             </Show>
-            <Show when={preview().kind !== 'video' && preview().kind !== 'audio' && props.actionsInHeading !== true && preview().download}>
+            <Show when={!videoPlayer() && preview().kind !== 'audio' && props.actionsInHeading !== true && preview().download}>
               {(download) => (
                 <PreviewDownload
                   class="app-preview-download"
