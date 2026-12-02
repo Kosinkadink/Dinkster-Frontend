@@ -16,9 +16,7 @@
           "id": "background",
           "type": {
             "kind": "concrete",
-            "types": [
-              "IMAGE"
-            ]
+            "types": ["IMAGE"]
           },
           "required": false,
           "tooltip": "Optional image used as background in the canvas and preview."
@@ -28,11 +26,7 @@
           "id": "bboxes",
           "type": {
             "kind": "union",
-            "types": [
-              "BOUNDING_BOX",
-              "ARRAY",
-              "STRING"
-            ]
+            "types": ["BOUNDING_BOX", "ARRAY", "STRING"]
           },
           "required": false,
           "tooltip": "Bounding boxes, elements, or a JSON string to initialize the canvas. A new upstream value initializes the canvas; edits made on the canvas take priority and are kept until the upstream value changes again.",
@@ -43,9 +37,7 @@
           "id": "width",
           "type": {
             "kind": "concrete",
-            "types": [
-              "INT"
-            ]
+            "types": ["INT"]
           },
           "required": true,
           "default": 1024,
@@ -62,9 +54,7 @@
           "id": "height",
           "type": {
             "kind": "concrete",
-            "types": [
-              "INT"
-            ]
+            "types": ["INT"]
           },
           "required": true,
           "default": 1024,
@@ -81,9 +71,7 @@
           "id": "editor_state",
           "type": {
             "kind": "concrete",
-            "types": [
-              "BOUNDING_BOXES"
-            ]
+            "types": ["BOUNDING_BOXES"]
           },
           "required": true,
           "default": [],
@@ -94,9 +82,7 @@
           "id": "last_incoming",
           "type": {
             "kind": "concrete",
-            "types": [
-              "BOUNDING_BOXES"
-            ]
+            "types": ["BOUNDING_BOXES"]
           },
           "default": []
         },
@@ -105,9 +91,7 @@
           "id": "preview",
           "type": {
             "kind": "concrete",
-            "types": [
-              "IMAGE"
-            ]
+            "types": ["IMAGE"]
           },
           "label": "preview"
         },
@@ -116,9 +100,7 @@
           "id": "bboxes",
           "type": {
             "kind": "concrete",
-            "types": [
-              "BOUNDING_BOX"
-            ]
+            "types": ["BOUNDING_BOX"]
           },
           "label": "bboxes"
         },
@@ -127,16 +109,12 @@
           "id": "elements",
           "type": {
             "kind": "concrete",
-            "types": [
-              "ARRAY"
-            ]
+            "types": ["ARRAY"]
           },
           "label": "elements"
         }
       ],
-      "searchTerms": [
-        "CreateBoundingBoxes"
-      ],
+      "searchTerms": ["CreateBoundingBoxes"],
       "replacements": [
         {
           "from": "CreateBoundingBoxes",
@@ -195,9 +173,7 @@
           "id": "image",
           "type": {
             "kind": "concrete",
-            "types": [
-              "ASSET"
-            ]
+            "types": ["ASSET"]
           },
           "required": true,
           "widget": {
@@ -222,9 +198,7 @@
           "id": "IMAGE",
           "type": {
             "kind": "concrete",
-            "types": [
-              "IMAGE"
-            ]
+            "types": ["IMAGE"]
           },
           "represents": {
             "input": "image",
@@ -236,9 +210,7 @@
           "id": "MASK",
           "type": {
             "kind": "concrete",
-            "types": [
-              "MASK"
-            ]
+            "types": ["MASK"]
           }
         }
       ],
@@ -288,9 +260,7 @@
           "id": "STRING",
           "type": {
             "kind": "concrete",
-            "types": [
-              "STRING"
-            ]
+            "types": ["STRING"]
           },
           "preview": true,
           "mirror": {
