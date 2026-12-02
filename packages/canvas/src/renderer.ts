@@ -4157,7 +4157,7 @@ export class CanvasRenderer {
       ctx.fillStyle = tintHex(ground, frame, hover ? paint.hoverFillMix : paint.fillMix)
       ctx.fill()
       ctx.lineWidth = paint.stroke
-      ctx.strokeStyle = hover ? neutralWords : tintHex(ground, frame, paint.lineMix)
+      ctx.strokeStyle = hover ? tintHex(t.colors.title, frame, paint.textMix) : tintHex(ground, frame, paint.lineMix)
       ctx.stroke()
       ctx.clip()
       ctx.fillStyle = words
