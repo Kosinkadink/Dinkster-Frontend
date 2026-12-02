@@ -150,6 +150,7 @@ import Copy from 'lucide-solid/icons/copy'
 import Crosshair from 'lucide-solid/icons/crosshair'
 import Folder from 'lucide-solid/icons/folder'
 import Globe from 'lucide-solid/icons/globe'
+import MemoryStick from 'lucide-solid/icons/memory-stick'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
@@ -586,7 +587,7 @@ function Gallery() {
                     <span>Flux model</span><span>3.0 GB</span>
                     <span class="dinkster-resource-model-action">
                       <span aria-hidden="true">Unload</span>
-                      <Show when={inUse} fallback={<ProductButton intent="remove" fill="quiet" data-resource-release>Unload</ProductButton>}>
+                      <Show when={inUse} fallback={<ProductButton density="panel" icon={MemoryStick}>Unload</ProductButton>}>
                         <span>In use</span>
                       </Show>
                     </span>
