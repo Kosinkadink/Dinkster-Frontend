@@ -362,7 +362,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                   <Show when={row().progress} fallback={<>
                     <span classList={{ 'execution-log-console': row().rewriteId !== undefined }}>{row().message}</span>
                     <Show when={row().runtime?.exceptionType === 'project-environment' && props.onShowProjects}>
-                      {' '}<SharedProductButton intent="neutral" fill="solid" icon={FolderOpen} onClick={() => props.onShowProjects?.()}>
+                      {' '}<SharedProductButton intent="neutral" icon={FolderOpen} onClick={() => props.onShowProjects?.()}>
                         {message('shell.panel.projects.title')}
                       </SharedProductButton>
                     </Show>
