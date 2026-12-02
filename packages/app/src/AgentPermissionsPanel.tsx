@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
 import type { Delegation, DinksterConnection, PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
-import { createPageLoad, ProductPageLoad, ProductSelect } from '@dinkster/ui'
+import { copyText, createPageLoad, ProductPageLoad, ProductSelect } from '@dinkster/ui'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -192,7 +192,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
               <button type="button" onClick={() => {
                 const current = generation
                 const copied = token()
-                void navigator.clipboard.writeText(copied).then(() => {
+                void copyText(copied).then(() => {
                   if (current === generation && copied === token()) setToken('')
                 }).catch(() => {
                   if (current === generation && copied === token()) setNotice(message('agentPermissions.clipboardUnavailable'))

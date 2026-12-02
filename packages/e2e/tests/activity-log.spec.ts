@@ -85,6 +85,33 @@ test.beforeEach(async ({ page }) => {
   await installFixture(page)
 })
 
+test('Log Copy writes the shown text without the async clipboard API and reports a refused copy', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.route(/\/api\/projects(?:\?.*)?$/, (route) => route.fulfill({ json: { items: [], cursor: null } }))
+  await page.goto('/')
+  await setEntries(page, [
+    { timestamp: Date.UTC(2026, 11, 2, 12, 30), severity: 'info', source: 'Local', message: 'Connected to engine' },
+    { timestamp: Date.UTC(2026, 11, 2, 12, 31), severity: 'warn', source: 'schema', message: 'First line\nSecond line' },
+  ])
+  await page.getByTestId('bottom-panel-toggle').click()
+  const clipboard = await page.evaluateHandle(() => navigator.clipboard)
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }))
+  const copy = page.getByTestId('log-copy').filter({ visible: true })
+  await copy.click()
+  await expect(copy).toHaveText('Copied')
+  const text = await clipboard.evaluate((value) => value.readText())
+  expect(text.split('\n')).toHaveLength(2)
+  expect(text.split('\n')[0]).toMatch(/^\d\d:\d\d:\d\d \| Local \| Info \| Connected to engine$/)
+  expect(text.split('\n')[1]).toMatch(/^\d\d:\d\d:\d\d \| schema \| Warning \| First line\\nSecond line$/)
+  await capture(page, 'lan-copy-success')
+  await page.evaluate(() => Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false }))
+  await copy.click()
+  await expect(copy).toHaveText('Copy')
+  await expect(page.getByText('The browser could not copy the log. Select and copy the text instead.', { exact: true })).toBeVisible()
+  expect(await clipboard.evaluate((value) => value.readText())).toBe(text)
+  await capture(page, 'lan-copy-refused')
+})
+
 test('selected log, problem and failure text keeps its normal color on neutral fill', async ({ page }, testInfo) => {
   await page.route('**/api/history?*', (route) => route.fulfill({ status: 503, body: 'History unavailable' }))
   await page.goto('/')

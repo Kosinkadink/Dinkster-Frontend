@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { widgetValueText } from '@dinkster/canvas'
-import { animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
+import { copyText, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -805,7 +805,7 @@ export function App(props: {
     if (sourceId === 'workflows' && actionId === 'copy-link') {
       if (entry.owner === undefined) return
       const backend = app.backends.get().find((candidate) => candidate.id === entry.owner)
-      void navigator.clipboard?.writeText(formatWorkflowDeepLink({
+      void copyText(formatWorkflowDeepLink({
         projectId: activeProjectId(),
         workflowId: entry.id,
         ...(backend && backend.baseUrl !== '' ? { backendUrl: backend.baseUrl } : {}),
@@ -1465,7 +1465,7 @@ export function App(props: {
     const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>()
     const reason = (): string | undefined => p.exec.status === 'error'
       ? p.exec.errors.map((error) => error.message).join(' ') || undefined : undefined
-    const copyDetails = () => { void navigator.clipboard?.writeText(JSON.stringify(p.exec, null, 2)) }
+    const copyDetails = () => { void copyText(JSON.stringify(p.exec, null, 2)) }
     const pin = () => {
       const tab = live()
       if (!tab) return
@@ -1865,7 +1865,7 @@ export function App(props: {
       } : undefined}
       onRunAgain={record()?.state === 'interrupted' && record()?.sourceDocument !== undefined ? act('resubmit') : undefined}
       onOpenWorkflow={record()?.sourceDocument !== undefined ? act('open') : undefined}
-      onCopyDetails={() => { if (p.entry.diagnostics !== undefined) void navigator.clipboard?.writeText(p.entry.diagnostics) }}
+      onCopyDetails={() => { if (p.entry.diagnostics !== undefined) void copyText(p.entry.diagnostics) }}
       onDelete={act('delete')} />
     return <div class="runs-stored-row" data-job={record()?.jobId ?? p.entry.id}>
       <div class="run-row-line">

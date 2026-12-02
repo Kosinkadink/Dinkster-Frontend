@@ -2019,30 +2019,6 @@ describe('context menus', () => {
     expect(menu).toHaveBeenCalledWith({ kind: 'empty' }, 50, 15, 50, 15)
   })
 
-  it('FR4 a pin revealed by the new selection is not the menu target', () => {
-    const menu = vi.fn()
-    const initial = interactionScene() as any
-    initial.nodes[0].layout.pins = [{
-      portId: 'amount', address: { port: 'amount' }, direction: 'in', x: 0, y: 22,
-      type: { kind: 'concrete', name: 'FLOAT' }, widgetBacked: true,
-    }]
-    let harness: ReturnType<typeof interactionHarness>
-    let current: Scene
-    harness = interactionHarness(initial, {
-      onSelectionChange: () => {
-        current = structuredClone(initial)
-        harness.renderer.setScene(current)
-      },
-      onContextMenu: menu,
-    })
-    const staleNode = initial.nodes[0]
-    harness.fire('contextmenu', 10, 32)
-    const hit = menu.mock.calls[0]![0]
-    expect(hit).toMatchObject({ kind: 'body', node: { id: 'n1' } })
-    expect(hit.node).toBe(current!.nodes[0])
-    expect(hit.node).not.toBe(staleNode)
-  })
-
   it('FR4 a graph switch never targets a same-id entity in the new graph', () => {
     const menu = vi.fn()
     let harness: ReturnType<typeof interactionHarness>
@@ -2638,8 +2614,11 @@ describe('node-body link drops', () => {
     hidden.fire('pointermove', laneDepthPoint.x, laneDepthPoint.y)
     expect((hidden.overlays.at(-1) as any).bodyDropNode).toBe('n2')
 
-    const revealed = interactionHarness(scene)
-    revealed.controller.setSelection(['n2'])
+    // A wire into the field keeps its pin shown.
+    const revealed = interactionHarness({
+      ...scene,
+      links: [{ id: 'l1', from: { kind: 'port', node: 'n1', port: 'out' }, to: { kind: 'port', node: 'n2', port: 'hiddenWidget' }, x1: 0, y1: 0, x2: 0, y2: 0 }],
+    })
     revealed.fire('pointerdown', 110, 32)
     revealed.fire('pointermove', laneDepthPoint.x, laneDepthPoint.y)
     expect((revealed.overlays.at(-1) as any).bodyDropNode).toBeUndefined()

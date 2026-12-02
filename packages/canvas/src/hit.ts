@@ -206,7 +206,7 @@ export interface HitOptions {
   readonly detailLevel?: CanvasDetailLevel
   /**
    * Whether a normally-hidden widget-backed input pin is currently revealed
-   * (connected, node selected/hovered, or a legal drop target) - the caller
+   * (connected, node hovered, or a legal drop target) - the caller
    * mirrors the renderer's paint suppression so an invisible pin never
    * swallows a hit aimed at what's actually painted there. Absent: every
    * pin is hit-testable (pure-geometry callers, tests).
