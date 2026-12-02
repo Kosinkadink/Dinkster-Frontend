@@ -923,6 +923,3 @@
 .asset-models .dinkster-models .dinkster-row-details > .dinkster-list > .dinkster-row[data-quiet-fold] > .dinkster-row-heading > .dinkster-row-main > .dinkster-icon:first-child { display: none; }
 /* Opened lines start under the name: past the fold arrow, the icon and their gaps. */
 .asset-models .dinkster-models > .dinkster-list > .dinkster-row > .dinkster-row-details { padding-inline-start: calc(var(--dinkster-space-16) * 2 + var(--dinkster-space-8) * 2); }
-/* A picked model row is filled and carries a check, with no bar at its edge. */
-.asset-chooser .asset-models .dinkster-models .dinkster-row:has(> .dinkster-row-heading > .dinkster-row-main[aria-pressed='true']) { background: var(--dinkster-accent-fill); }
-.asset-chooser .asset-models .dinkster-models .dinkster-row-main[aria-pressed='true']::before { content: none; }

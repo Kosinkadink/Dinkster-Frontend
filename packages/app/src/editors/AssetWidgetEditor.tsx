@@ -787,7 +787,6 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             </Show>
           }>
             {(ref) => <PickedFile entry={pickedEntry(ref)} assetUrl={assetUrl} measured={assetPreviewDims()} place={pickedPlace(ref)} path={pickedPath(ref)}
-              nameFirst={assetPreview()?.kind === 'audio'}
               {...(assetPreview() !== undefined || assetPreviewFailed() ? { picture: <PickedPicture /> } : {})} />}
           </Show>
         </Show>
@@ -909,7 +908,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           <ProductEmptyState title={message(modelQuery().trim() ? 'library.models.noMatch' : 'library.models.empty')} />
         </Show>}>
           <ProductModelList label={message('assets.models.title')} models={modelRows()} icon={ASSET_FAMILY_ICONS.model} factsLine
-            selected={selectedModelKeys()} inlineDetails={false} picking
+            selected={selectedModelKeys()} inlineDetails={false} checkSelected
             onSelect={(modelId, versionId) => setInspectedModel({ modelId, versionId })}
             onChoose={(modelId, versionId) => {
               const detail = modelDetail(modelId, versionId)
@@ -1019,7 +1018,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             uploadFiles(files)
           }} />
         <ProductButton icon={X} type="button" data-testid="asset-cancel" onClick={() => { if (recording()) { assetUploadAbort?.abort(); setRecording(false) } else abortAssetUploadAndClose() }}>{message('common.cancel')}</ProductButton>
-        <Show when={!recording()}>
+        <Show when={!recording() && canCommit()}>
           <ProductButton icon={Check} variant="accent" type="button" data-testid="asset-apply" disabled={assetUploading() || !canCommit()} onClick={commit}>
             {useLabel()}
           </ProductButton>

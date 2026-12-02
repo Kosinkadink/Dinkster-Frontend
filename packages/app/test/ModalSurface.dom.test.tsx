@@ -359,7 +359,7 @@ describe('ASSET widget modal integration', () => {
     try {
       await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(60))
       expect(root.querySelector('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search images')
-      expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')?.disabled).toBe(true)
+      expect(root.querySelector('[data-testid="asset-apply"]')).toBeNull()
       const first = requests.find((request) => request.pathname === '/api/mounts/entries')!
       expect(first.searchParams.getAll('mount')).toEqual(count === 1 ? ['pictures'] : ['pictures', 'archive'])
       expect(first.searchParams.get('sort')).toBe('newest')
@@ -934,7 +934,7 @@ describe('ASSET widget modal integration', () => {
     const mounted = catalogAssetEditor('model/checkpoint', undefined, initial)
     const choices = await modelChoices(mounted.root, 2)
 
-    expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')?.disabled).toBe(!stored)
+    expect(mounted.root.querySelector('[data-testid="asset-apply"]') !== null).toBe(stored)
     choices[0]!.click()
     await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-apply"]')?.textContent).toContain('Use checkpoint'))
     choices[0]!.click()
@@ -950,8 +950,7 @@ describe('ASSET widget modal integration', () => {
         params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: null },
       })
     } else {
-      expect(apply?.disabled).toBe(true)
-      apply!.click()
+      expect(apply).toBeNull()
       expect(mounted.dispatchTo).not.toHaveBeenCalled()
       expect(mounted.root.textContent).toContain('Cancel')
     }

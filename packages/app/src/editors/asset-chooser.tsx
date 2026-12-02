@@ -18,7 +18,7 @@ import { ProductButton } from '../ProductControls.js'
 import { useAppMessage, useModelKindLabel } from '../locale.js'
 import { assetEntryKindOf, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { AssetFolderRows, type AssetFolderRow } from '../asset-browser/control-bar.js'
-import { assetFamilyOf, AssetPicture, createAssetPreview, formatAssetLength, type AssetPreview } from '../asset-browser/asset-tiles.js'
+import { assetFamilyOf, AssetPicture, createAssetPreview, type AssetPreview } from '../asset-browser/asset-tiles.js'
 import { assetAgeLabel } from '../asset-browser/presentation.js'
 
 export interface ChooserPlace {
@@ -89,11 +89,10 @@ export function pickedFacts(entry: CollectionEntry, preview: AssetPreview | unde
   const width = measured?.width ?? preview?.width
   const height = measured?.height ?? preview?.height
   const pixels = width !== undefined && height !== undefined ? `${width} x ${height}` : undefined
-  const length = preview?.duration !== undefined ? formatAssetLength(preview.duration) : undefined
   const kind = assetEntryKindOf(entry)
   const first = family === 'image' ? join([pixels])
-    : family === 'video' ? join([pixels, length])
-      : family === 'audio' ? join([length])
+    : family === 'video' ? join([pixels])
+      : family === 'audio' ? ''
         : family === 'text' ? join([preview?.lineCount !== undefined ? lineLabel(preview.lineCount) : undefined])
           : family === 'model' && kind?.startsWith('model/') && kind !== 'model/other' ? typeLabel(kind) : ''
   const second = join([item?.size !== undefined ? formatByteSize(item.size) : undefined,
@@ -111,8 +110,6 @@ export function PickedFile(props: {
   readonly assetUrl: (digest: string) => string
   /** The picture or player; absent draws the shared picture (first lines, or the kind's icon). */
   readonly picture?: JSX.Element
-  /** Sounds put the name above the player. */
-  readonly nameFirst?: boolean
   readonly measured?: { readonly width: number; readonly height: number } | undefined
   /** "Imports" or "Inputs / faces". */
   readonly place?: string | undefined
@@ -126,11 +123,10 @@ export function PickedFile(props: {
   const facts = () => pickedFacts(props.entry, preview(), props.measured, typeLabel, (count) => message('assets.fact.lines', { count }))
   const name = () => <h3 class="asset-chooser-name"><FileName value={props.entry.title} /></h3>
   return <div ref={setElement} class="asset-chooser-picked-file" data-testid="asset-picked-file" data-family={assetFamilyOf(props.entry)}>
-    <Show when={props.nameFirst}>{name()}</Show>
     <div class="asset-chooser-picture">
       <Show when={props.picture} fallback={<AssetPicture entry={props.entry} preview={preview()} place="card" />}>{props.picture}</Show>
     </div>
-    <Show when={!props.nameFirst}>{name()}</Show>
+    {name()}
     <For each={facts()}>{(line) => <p class="asset-chooser-fact" data-testid="asset-picked-fact">{line}</p>}</For>
     <Show when={props.place}>{(place) => <p class="asset-chooser-fact" data-testid="asset-picked-place">{message('assets.chooser.in', { place: place() })}</p>}</Show>
     {props.children}
