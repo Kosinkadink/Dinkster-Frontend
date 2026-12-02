@@ -128,6 +128,7 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
       id === 'p-valley'
         ? [{
             asset: { digest: 'blake3:1', name: 'valley.png', size: 1, mediaType: 'image/png', virtualPath: 'valley.png' },
+            availability: 'available',
             aliases: [],
             observations: [],
           }]
@@ -1052,7 +1053,7 @@ it('shows the opening line on the opening row and cancels through the shell', as
   expect(navigation.cancelOpening).toHaveBeenCalledOnce()
 })
 
-it('loads Default details without retry when the initial account status arrives during the detail read', async () => {
+it('loads Default details and distinguishes missing output bytes from installation and preview failures', async () => {
   let finishAccount!: (response: Response) => void
   let finishNeeds!: (response: Response) => void
   const account = new Promise<Response>((resolve) => { finishAccount = resolve })
@@ -1067,7 +1068,16 @@ it('loads Default details without retry when the initial account status arrives 
       : path === '/supervisor/setup/active' ? { activeJob: null }
       : path === '/api/projects' ? { items: [project('default', 'Default', hoursAgo(1))], cursor: null }
       : path === '/api/library' ? { records: [] }
-      : path === '/api/projects/default/outputs' ? { assets: [], cursor: null }
+      : path === '/api/projects/default/outputs' ? { assets: [
+        { asset: { digest: `blake3:${'a'.repeat(64)}`, name: 'gone.png', size: 3, mediaType: 'image/png', virtualPath: 'gone.png' }, aliases: [], observations: [] },
+        { asset: { digest: `blake3:${'b'.repeat(64)}`, name: 'gone.wav', size: 4, mediaType: 'audio/wav', virtualPath: 'gone.wav' }, aliases: [], observations: [] },
+        { asset: { digest: `blake3:${'c'.repeat(64)}`, name: 'here.png', size: 5, mediaType: 'image/png', virtualPath: 'here.png' }, aliases: [], observations: [] },
+      ], cursor: null }
+      : path === '/api/assets/availability' ? { assets: [
+        { digest: `blake3:${'a'.repeat(64)}`, status: 'missing' },
+        { digest: `blake3:${'b'.repeat(64)}`, status: 'missing' },
+        { digest: `blake3:${'c'.repeat(64)}`, status: 'available' },
+      ] }
       : path === '/api/projects/default/usage' ? { outputs: 0, bytes: 0 }
       : path === '/supervisor/projects/default/installation' ? { root: stable.root }
       : {}, { status: path === '/api/nodes/provisional' ? 404 : 200 })
@@ -1085,6 +1095,22 @@ it('loads Default details without retry when the initial account status arrives 
     expect(document.body.textContent).not.toContain('Could not load project')
     expect(button('Try again')).toBeUndefined()
     expect(needsReads).toBe(1)
+    for (const name of ['gone.png', 'gone.wav']) {
+      const tile = document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
+      expect(tile.disabled).toBe(true)
+      expect(tile.textContent).toContain('File missing')
+      expect(tile.dataset.tooltipLabel).toBe('File missing')
+      expect(tile.querySelector('img')).toBeNull()
+      tile.click()
+    }
+    expect(navigation.openProject).not.toHaveBeenCalled()
+    const present = document.querySelector<HTMLButtonElement>('button[aria-label="here.png"]')!
+    present.querySelector('img')!.dispatchEvent(new Event('error'))
+    expect(present.disabled).toBe(false)
+    expect(present.textContent).not.toContain('File missing')
+    present.click()
+    expect(navigation.openProject).toHaveBeenCalledWith('default', stable, 'Default')
+    navigation.openProject.mockClear()
     button('Open')!.click()
     expect(navigation.openProject).toHaveBeenCalledWith('default', stable, 'Default')
   } finally { dispose() }
@@ -1158,12 +1184,12 @@ it('keeps outputs hidden for one project only, across page loads', async () => {
   expect(document.querySelector('[aria-label="valley.png"]')?.textContent).toContain('valley.png')
   button('Hide')!.click()
   expect(document.querySelector('[aria-label="valley.png"]')).toBeNull()
-  expect(document.body.textContent).toContain('Hidden on this page')
+  expect(button('Show')).not.toBeUndefined()
   first()
   document.body.replaceChildren()
   render(() => <ProjectsView shell={shell({ projectId: 'p-valley', line: 'Opening' })} source={source(projects)} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('Hidden on this page')
+  expect(button('Show')).not.toBeUndefined()
   expect(localStorage.getItem('dinkster.p.p-film.projectsPage.outputsHidden')).toBeNull()
 })
 

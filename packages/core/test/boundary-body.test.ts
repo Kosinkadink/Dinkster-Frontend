@@ -66,11 +66,11 @@ const arrange = (store: DocumentStore, body: readonly Json[]) =>
 const ids = (entries: readonly BoundaryEntry[]): unknown[] => entries.map((entry) =>
   entry.kind === 'section' ? { section: entry.id, rows: ids(entry.rows) } : entry.kind === 'line' ? { line: ids(entry.rows) } : entry.id)
 
-/** The Look face: result kept apart, a Look section holding a line of three fields. */
+/** The Look face: a Look section holding a line of three fields. */
 const lookBody: Json[] = [
   { kind: 'input', id: 'image' },
   { kind: 'input', id: 'mask' },
-  { kind: 'output', id: 'result', ownRow: true },
+  { kind: 'output', id: 'result' },
   { kind: 'section', id: 'look', displayName: 'Look', collapsedByDefault: true, rows: [
     { kind: 'line', rows: [{ kind: 'input', id: 'strength' }, { kind: 'input', id: 'radius' }, { kind: 'input', id: 'feather' }] },
   ] },
@@ -78,7 +78,7 @@ const lookBody: Json[] = [
 ]
 
 describe('boundary.arrange', () => {
-  it('sets sections, lines and own rows in one undo step without changing what runs', () => {
+  it('sets sections and lines in one undo step without changing what runs', () => {
     const store = storeOf(flat)
     const before = structuredClone(store.doc)
     const hash = semanticHashOf(store.doc)
@@ -89,7 +89,7 @@ describe('boundary.arrange', () => {
     const look = body[3] as Extract<BoundaryEntry, { kind: 'section' }>
     expect(look).toMatchObject({ displayName: 'Look', collapsedByDefault: true })
     expect((look.rows[0] as Extract<BoundaryEntry, { kind: 'line' }>).rows[0]).toEqual(input('strength', true))
-    expect(body[2]).toEqual({ ...output('result', 'IMAGE'), ownRow: true })
+    expect(body[2]).toEqual(output('result', 'IMAGE'))
     expect(semanticHashOf(store.doc)).toBe(hash)
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(before)
@@ -171,19 +171,19 @@ describe('where a new row lands', () => {
 })
 
 describe('the subgraph node schema follows the body', () => {
-  it('draws sections, lines and outputs kept apart where the boundary stores them', () => {
+  it('draws sections, lines and outputs where the boundary stores them', () => {
     const store = storeOf(flat)
     expect(arrange(store, lookBody).ok).toBe(true)
     const doc = store.doc
     const derived = deriveBoundarySchema(doc.graphs.sub!, documentResolver(doc, resolve))
     expect(derived.diagnostics.filter((d) => d.severity === 'error')).toEqual([])
     const shape = (rows: readonly unknown[]): unknown[] => rows.map((row) => {
-      const r = row as { kind: string; id?: string; rows?: unknown[]; ownRow?: true }
+      const r = row as { kind: string; id?: string; rows?: unknown[] }
       if (r.kind === 'section') return { section: r.id, rows: shape(r.rows!) }
       if (r.kind === 'row') return { line: shape(r.rows!) }
-      return r.ownRow ? `${r.id} (own row)` : r.id
+      return r.id
     })
-    expect(shape(derived.schema!.body)).toEqual(['image', 'mask', 'result (own row)',
+    expect(shape(derived.schema!.body)).toEqual(['image', 'mask', 'result',
       { section: 'look', rows: [{ line: ['strength', 'radius', 'feather'] }] }, 'preview'])
     const section = derived.schema!.body[3] as { displayName?: string; collapsedByDefault?: boolean }
     expect(section).toMatchObject({ displayName: 'Look', collapsedByDefault: true })

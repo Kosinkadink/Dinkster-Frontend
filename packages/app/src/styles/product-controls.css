@@ -41,6 +41,8 @@
 @media (prefers-reduced-motion: reduce) { .product-tab-mark { transition: none; } .product-tabpanel:not([hidden]) { animation: none; } }
 .product-tab:focus-visible,
 .product-tabpanel:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-focus); outline-offset: 1px; }
+/* Dock tabs sit outside .dinkster-root, whose pointer rule hides rings after a click; a clicked tab would otherwise look selected twice. */
+:root[data-control-focus='pointer'] :is(.product-tab, .product-tabpanel):focus-visible { outline: none; }
 .product-tab:disabled { color: var(--dinkster-text-disabled); cursor: default; }
 .product-tabpanel { padding: var(--dinkster-space-12); background: var(--dinkster-surface-inset); }
 

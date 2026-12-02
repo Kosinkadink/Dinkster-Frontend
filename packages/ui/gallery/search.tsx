@@ -165,7 +165,7 @@ const ITEMS: readonly Item[] = [
   { key: 'commands:library', kind: 'commands', title: 'Open workflow library', keys: ['Ctrl', 'O'] },
   { key: 'commands:cancel', kind: 'commands', title: 'Cancel current run' },
   { key: 'settings:minimap', kind: 'settings', title: 'Show minimap', detail: 'Canvas', toggle: true },
-  { key: 'settings:previews', kind: 'settings', title: 'Live sampling previews', note: 'preview images during sampling', detail: 'Runs', toggle: true },
+  { key: 'settings:previews', kind: 'settings', title: 'Live previews', note: 'show images on nodes while they run', detail: 'Runs', toggle: true },
   { key: 'settings:grid', kind: 'settings', title: 'Show dot grid', detail: 'Canvas', toggle: true },
   { key: 'settings:frame-rate', kind: 'settings', title: 'Show frame rate', detail: 'Advanced', toggle: false },
   { key: 'workflows:diner', kind: 'workflows', title: 'Diner establishing shot', detail: 'Film grain tests' },

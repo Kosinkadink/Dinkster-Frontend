@@ -1,5 +1,7 @@
 import { For, Show, createEffect, createSignal } from 'solid-js'
 import {
+  ArrowLeft,
+  ArrowRight,
   BookOpen,
   Blocks,
   Images,
@@ -178,6 +180,20 @@ export function EditorBarGallery() {
                 onOpenWindow={(id) => setActivity(`Opened ${id} in a window`)}
                 onAllProjects={() => setActivity('All projects opened')}
                 onNewProject={() => setActivity('New project opened')}
+              />
+            </>
+          }
+          navigation={
+            <>
+              <ProductIconButton
+                label="Back to Backends"
+                icon={ArrowLeft}
+                onClick={() => setActivity('Went back to Backends')}
+              />
+              <ProductIconButton
+                label="Nothing to go forward to"
+                icon={ArrowRight}
+                onClick={() => setActivity('Nothing to go forward to')}
               />
             </>
           }

@@ -105,7 +105,6 @@ nativeTest.beforeEach(async ({ page, request }, testInfo) => {
 
 nativeTest('record type refusals use display words and preserve the existing wire in both drag directions', async ({ page }) => {
   await mockProjectPacks(page)
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.reload()
   await waitForWorkspaceReady(page)
   for (const displayName of [undefined, 'Generation settings']) {
