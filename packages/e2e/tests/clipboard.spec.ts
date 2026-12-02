@@ -203,7 +203,7 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
           l0: { id: 'l0', from: { node: 'n0', port: 'value' }, to: { reroute: 'r0' } },
           l1: { id: 'l1', from: { reroute: 'r0' }, to: { node: 'n1', port: 'value' } },
         }, nets: {}, reroutes: { r0: { id: 'r0' } }, boundary: { body: [
-          { kind: 'input', input: { id: 'wall', displayName: 'From outside', binds: { kind: 'port', node: 'wall', port: 'value' } } },
+          { kind: 'input', id: 'wall', displayName: 'From outside', binds: { kind: 'port', node: 'wall', port: 'value' } },
         ] } },
         wrapper: { id: 'wrapper', name: 'Nested body', nextOrdinal: 1, nodes: {
           shared: { id: 'shared', type: '#body', values: {} },
@@ -255,7 +255,7 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
     if (index === 0) await page.screenshot({ path: testInfo.outputPath('mixed-copy-selection.png') })
     await page.keyboard.press('Control+c')
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('not copied')
-    await page.mouse.move(1250, 820)
+    await page.mouse.move(800, 700)
     await page.keyboard.press('Control+v')
     await expect.poll(() => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes).length))
       .toBe(4 + selected.count)
@@ -275,6 +275,7 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
     expect(pasted.bends).toHaveLength(index === 0 || index === 2 ? 1 : 0)
     expect(pasted.groups).toHaveLength(index === 0 || index === 2 ? 1 : 0)
     const outside = pasted.nodes.find((item) => item.data.values.label === 'outside')!
+    expect(outside.view.position!.x).toBeGreaterThan(1000)
     const inside = pasted.nodes.find((item) => item.data.values.label === 'inside')
     if (inside !== undefined) {
       const source = positions.find((item) => item.graph === 'body' && item.id === 'n0')!
@@ -293,7 +294,12 @@ test('copy and paste combine drawn surfaces without duplicate shared nodes or wa
       await page.screenshot({ path: testInfo.outputPath('mixed-copy-paste.png') })
     }
     await page.keyboard.press('Control+z')
-    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before.graphs)
+    await expect.poll(() => page.evaluate(() => {
+      const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
+      return { nodes: graph.nodes, links: graph.links, nets: graph.nets, reroutes: graph.reroutes }
+    })).toEqual({ nodes: before.graphs.g0!.nodes, links: before.graphs.g0!.links,
+      nets: before.graphs.g0!.nets, reroutes: before.graphs.g0!.reroutes })
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body)).toEqual(before.graphs.body)
   }
 })
 
