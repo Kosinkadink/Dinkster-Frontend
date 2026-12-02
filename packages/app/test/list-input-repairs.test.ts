@@ -29,7 +29,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('list input repair actions', () => {
   it.each((['repeat-items', 'use-one-item', 'put-in-list'] as const).flatMap((action) =>
-    ['link', 'net', 'nested-link', 'nested-net', 'occurrence', 'shared-occurrence', 'ancestor-occurrence', 'suppressed-occurrence', 'boundary', 'boundary-net', 'boundary-shared', 'boundary-primary', 'boundary-secondary'].map((delivery) => ({ action, delivery }))))('$action repairs only the refused $delivery delivery and undoes in one step', async ({ action, delivery }: { action: ListInputRepair; delivery: string }) => {
+    ['link', 'net', 'nested-link', 'nested-net', 'occurrence', 'shared-occurrence', 'ancestor-occurrence', 'suppressed-occurrence', 'exposed-occurrence', 'boundary', 'boundary-net', 'boundary-shared', 'boundary-primary', 'boundary-secondary', 'boundary-ancestor'].map((delivery) => ({ action, delivery }))))('$action repairs only the refused $delivery delivery and undoes in one step', async ({ action, delivery }: { action: ListInputRepair; delivery: string }) => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
     const scalar = action === 'put-in-list'
     let initial = loadDocument({
@@ -55,7 +55,7 @@ describe('list input repair actions', () => {
     const occurrence = delivery.endsWith('occurrence')
     const boundary = delivery.startsWith('boundary')
     const nested = delivery.startsWith('nested') || occurrence || boundary
-    const path = delivery === 'ancestor-occurrence' ? ['first', 'frame'] : nested ? ['frame'] : []
+    const path = delivery === 'ancestor-occurrence' || delivery === 'boundary-ancestor' ? ['first', 'frame'] : nested ? ['frame'] : []
     if (nested) initial = loadDocument({ ...initial, root: 'outer', graphs: { ...initial.graphs,
       root: { ...initial.graphs.root!, boundary: { body: [] } },
       outer: { id: 'outer', name: 'Outer', nodes: { frame: { id: 'frame', type: '#root', values: {} } },
@@ -84,6 +84,21 @@ describe('list input repair actions', () => {
         outer: { nodes: { source: initial.view.graphs.root!.nodes.source, other: initial.view.graphs.root!.nodes.other } },
       } } }).document!
     }
+    if (delivery === 'boundary-ancestor') {
+      const parent = initial.graphs.outer!
+      initial = loadDocument({ ...initial, root: 'top', graphs: { ...initial.graphs,
+        outer: { ...parent, nodes: { frame: parent.nodes.frame }, links: {}, boundary: { body: [
+          { kind: 'input', id: 'incoming', binds: { kind: 'port', node: 'frame', port: 'incoming' } },
+        ] } },
+        top: { id: 'top', name: 'Top', nextOrdinal: 9, reroutes: {}, nets: {}, nodes: {
+          first: { id: 'first', type: '#outer', values: {} },
+          second: { id: 'second', type: '#outer', values: { incoming: scalar ? [7] : 7 } },
+          source: parent.nodes.source, other: parent.nodes.other,
+        }, links: { ...parent.links,
+          bad: { id: 'bad', from: { node: 'source', port: 'out' }, to: { node: 'first', port: 'incoming' } },
+        } },
+      }, view: { graphs: { ...initial.view.graphs, outer: { nodes: {} }, top: initial.view.graphs.outer } } }).document!
+    }
     if (delivery === 'ancestor-occurrence') initial = loadDocument({ ...initial, root: 'top', graphs: { ...initial.graphs,
       outer: { ...initial.graphs.outer!, boundary: { body: [] } },
       top: { id: 'top', name: 'Top', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
@@ -93,13 +108,18 @@ describe('list input repair actions', () => {
     if (occurrence) {
       const { bad, ...links } = initial.graphs.root!.links
       initial = loadDocument({ ...initial, graphs: { ...initial.graphs,
-        root: { ...initial.graphs.root!, links: delivery === 'suppressed-occurrence' ? initial.graphs.root!.links : links },
+        root: { ...initial.graphs.root!, links: delivery === 'suppressed-occurrence' ? initial.graphs.root!.links : links,
+          ...(delivery === 'exposed-occurrence' ? { boundary: { body: [{ kind: 'output', id: 'out',
+            binds: { kind: 'port', node: 'source', port: 'out' } }] } } : {}) },
         ...(delivery === 'shared-occurrence' ? { outer: { ...initial.graphs.outer!, nodes: {
           ...initial.graphs.outer!.nodes, sibling: { id: 'sibling', type: '#root', values: {} },
         } } } : {}),
       }, occurrenceTopologies: { [path.join('.')]: { owner: { instancePath: path.slice(0, -1), node: 'frame' }, bodyGraph: 'root', nextOrdinal: 1,
         ...(delivery === 'suppressed-occurrence' ? { suppressedDeliveries: [{ kind: 'link', linkId: 'bad' }] } : {}),
-        links: { l0: { id: 'l0', from: { kind: 'body', endpoint: bad!.from }, to: { kind: 'body', endpoint: bad!.to } } } },
+        links: { l0: { id: 'l0', from: delivery === 'exposed-occurrence'
+          ? { kind: 'boundary', occurrence: { instancePath: [], node: 'frame' }, address: { port: 'out' },
+            route: [{ graph: 'root', boundaryId: 'out', binding: { kind: 'port', node: 'source', port: 'out' } }] }
+          : { kind: 'body', endpoint: bad!.from }, to: { kind: 'body', endpoint: bad!.to } } } },
       } }).document!
     }
     const app = createWorkflowApp(schemas)
@@ -133,6 +153,12 @@ describe('list input repair actions', () => {
       if (delivery === 'boundary-shared') {
         expect(tab.store.doc.graphs.root).toEqual(before.graphs.root)
         expect(tab.store.doc.graphs.outer!.nodes.sibling).toEqual(before.graphs.outer!.nodes.sibling)
+      }
+      if (delivery === 'boundary-ancestor') {
+        expect(tab.store.doc.graphs.root).toEqual(before.graphs.root)
+        expect(tab.store.doc.graphs.outer).toEqual(before.graphs.outer)
+        expect(tab.store.doc.graphs.top!.links).toEqual(before.graphs.top!.links)
+        expect(tab.store.doc.graphs.top!.nodes.second).toEqual(before.graphs.top!.nodes.second)
       }
     }
     if (delivery === 'shared-occurrence') {

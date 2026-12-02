@@ -2198,13 +2198,25 @@ const occurrenceLocalize: CommandDefinition = {
       const suppressed = topology.suppressedDeliveries?.filter((entry) => entry.kind === 'projectedLeg')
       if (suppressed?.length) tx.set(['occurrenceTopologies', key, 'suppressedDeliveries'], suppressed as unknown as Json)
       else if (topology.suppressedDeliveries !== undefined) tx.remove(['occurrenceTopologies', key, 'suppressedDeliveries'])
+      const bodyEndpoint = (endpoint: OccurrenceLinkEndpoint): LinkEndpoint | undefined => {
+        if (endpoint.kind === 'body') return endpoint.endpoint
+        const leg = endpoint.route.at(-1)
+        if (leg?.graph !== parentId) return undefined
+        const binding = leg.binding
+        if (binding.viaReroute !== undefined) return { reroute: binding.viaReroute }
+        if (binding.kind === 'port') return { node: binding.node, port: binding.port }
+        if (binding.kind === 'widgetTap') return { node: binding.node, tap: binding.tap }
+        return undefined
+      }
       for (const link of Object.values(topology.links)) {
-        if (link.from.kind !== 'body' || link.to.kind !== 'body' ||
-            isPortEndpoint(link.from.endpoint) && link.from.endpoint.node === '$region' ||
-            isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === '$region') continue
+        const from = bodyEndpoint(link.from)
+        const to = bodyEndpoint(link.to)
+        if (from === undefined || to === undefined ||
+            isPortEndpoint(from) && from.node === '$region' ||
+            isPortEndpoint(to) && to.node === '$region') continue
         const id = allocator.mint('l')
         tx.remove(['occurrenceTopologies', key, 'links', link.id])
-        tx.set(['graphs', parentId, 'links', id], { id, from: link.from.endpoint, to: link.to.endpoint,
+        tx.set(['graphs', parentId, 'links', id], { id, from, to,
           ...(link.ext === undefined ? {} : { ext: link.ext }) } as unknown as Json)
       }
       allocator.commit()
