@@ -4663,19 +4663,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     function toggleSelectedNodes(tab: Tab, selectedIds: readonly string[]): void {
-      const graphId = currentGraphId(tab)
-      const def = tab.store.doc.graphs[graphId]
-      const nodeIds = selectedIds.filter((id) => def?.nodes[id] !== undefined)
-      if (nodeIds.length === 0) return
-      const view = tab.store.doc.view.graphs[graphId]?.nodes
-      props.app.dispatchTo(tab, {
+      const selected = scene.nodes.filter((node) => selectedIds.includes(node.id))
+      if (selected.length === 0) return
+      props.app.dispatchTo(tab, commandForScene(scene, {
         command: 'view.setNodeCollapsed',
         params: {
-          graphId,
-          nodeIds,
-          collapsed: toggledSelectionCollapsed(nodeIds.map((id) => view?.[id]?.collapsed === true)),
+          graphId: currentGraphId(tab),
+          nodeIds: selected.map((node) => node.id),
+          collapsed: toggledSelectionCollapsed(selected.map((node) => node.layout.minimized === true)),
         },
-      })
+      }))
     }
 
     // Shell-implemented menu actions (see the MenuRegistry contract for the
