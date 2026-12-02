@@ -682,8 +682,21 @@ export function replacementSlotMappings(
           affectedDefinitions.add(caller.id)
       }
     }
-    const unbindCommands = (): CommandInvocation[] =>
-      [...unbinds.values()].map(({ graphId, side, itemId, binding }) => ({
+    const unbindCommands = (): CommandInvocation[] => [
+      // Gather is represented by no override. Clear removed output roles
+      // before unbinding their rows, without changing surviving region roles.
+      ...rows.filter((row) => row.side === 'outputs').flatMap((row) =>
+        reachableDefinitions.flatMap((caller) => Object.values(caller.nodes).flatMap((node): CommandInvocation[] => {
+          if (subgraphDefIdOf(node.type) !== (row.graphId ?? graph.id)) return []
+          const role = node.region?.outputRoles?.[row.itemId]
+          if (role === undefined || role.kind === 'state') return []
+          return [{
+            command: 'region.setOutputRole',
+            params: { graphId: caller.id, nodeId: node.id, outputId: row.itemId, role: 'gather' },
+          }]
+        })),
+      ),
+      ...[...unbinds.values()].map(({ graphId, side, itemId, binding }) => ({
         command: 'boundary.unbind',
         params: {
           graphId,
@@ -692,7 +705,8 @@ export function replacementSlotMappings(
           node: binding.node,
           ...(binding.kind === 'widgetTap' ? { tap: binding.tap } : { port: binding.port }),
         },
-      }))
+      })),
+    ]
     const callerNets: { graphId: string; netId: string }[] = []
     const callerLosses: { graphId: string; scene: Scene; wire: SceneLink; incoming: boolean; disconnect?: CommandInvocation }[] = []
     let prospective: WorkflowDocument | undefined

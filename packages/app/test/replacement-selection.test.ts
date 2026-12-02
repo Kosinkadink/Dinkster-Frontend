@@ -3153,15 +3153,17 @@ describe('replace a node or selection', () => {
     test.undo()
   })
 
-  it.each([false, true].flatMap((routed) => [false, true].flatMap((lossy) => [false, true].map((last) => ({ routed, lossy, last })))))(
-    'keeps repeated outputs despite unrelated caller errors, routed=$routed lossy=$lossy last=$last', ({ routed, lossy, last }) => {
-      const old = schema('old', [input('item', 'FLOAT'), output('kept', 'FLOAT'), output('dropped', 'FLOAT')])
-      const target = schema('target', [input('item', 'FLOAT'), output('kept', 'FLOAT'), ...(lossy ? [] : [output('dropped', 'FLOAT')])])
-      const sink = schema('sink', [input('value', 'FLOAT')])
+  it.each([false, true].flatMap((routed) => [false, true].flatMap((lossy) =>
+    (['gather', 'compact', 'last', 'flatten'] as const).map((role) => ({ routed, lossy, role })))))(
+    'keeps repeated outputs despite unrelated caller errors, routed=$routed lossy=$lossy role=$role', ({ routed, lossy, role }) => {
       const list = { kind: 'list' as const, element: { kind: 'concrete' as const, name: 'FLOAT' } }
+      const bodyOutput = (id: string) => ({ ...output(id, 'FLOAT'), ...(role === 'flatten' ? { type: list } : {}) })
+      const old = schema('old', [input('item', 'FLOAT'), bodyOutput('kept'), bodyOutput('dropped')])
+      const target = schema('target', [input('item', 'FLOAT'), bodyOutput('kept'), ...(lossy ? [] : [bodyOutput('dropped')])])
+      const sink = schema('sink', [{ ...input('value', 'FLOAT'), ...(role === 'flatten' ? { type: list } : {}) }])
+      const scalarSink = schema('scalarSink', [input('value', 'FLOAT')])
       const source = schema('source', [{ ...output('value', 'FLOAT'), type: list }])
-      const callerSink = schema('callerSink', [{ ...input('value', 'FLOAT'), ...(last ? {} : { type: list }) }])
-      const gatheredSink = schema('gatheredSink', [{ ...input('value', 'FLOAT'), type: list }])
+      const callerSink = schema('callerSink', [{ ...input('value', 'FLOAT'), ...(role === 'last' ? {} : { type: list }) }])
       const invalidSource = schema('invalidSource', [output('value', 'STRING')])
       const unrelated = link('unrelated', 'invalid', 'value', 'invalidSink', 'value')
       const unresolved = link('unresolvedWire', 'unresolved', 'value', 'unresolvedSink', 'value')
@@ -3170,7 +3172,7 @@ describe('replace a node or selection', () => {
       const tail = { id: 'tail', from: { reroute: 'r' }, to: { node: 'sink2', port: 'value' } }
       const callerKeep = link('callerKeep', 'instance', 'kept', 'sink', 'value')
       const callerDrop = link('callerDrop', 'instance', 'dropped', 'sink2', 'value')
-      const test = fixture([old, target, sink, source, callerSink, gatheredSink, invalidSource], { old: 'old', sink: 'sink', sink2: 'sink' },
+      const test = fixture([old, target, sink, scalarSink, source, callerSink, invalidSource], { old: 'old', sink: 'sink', sink2: 'sink' },
         [keep, drop, ...(routed ? [tail] : [])], {
           reroutes: routed ? { r: { id: 'r' } } : {},
           boundary: { body: [
@@ -3182,18 +3184,18 @@ describe('replace a node or selection', () => {
           root: 'parent', graphs: { parent: { id: 'parent', name: 'Repeated caller', nextOrdinal: 10,
             nodes: {
               instance: { id: 'instance', type: '#g0', values: {}, region: { kind: 'map', elementPorts: ['item'],
-                ...(last ? { outputRoles: { kept: { kind: 'last' } } } : {}),
+                ...(role === 'gather' ? {} : { outputRoles: { kept: { kind: role }, dropped: { kind: role } } }),
               } },
               source: { id: 'source', type: 'source', values: {} },
-              sink: { id: 'sink', type: 'callerSink', values: {} }, sink2: { id: 'sink2', type: 'gatheredSink', values: {} },
-              invalid: { id: 'invalid', type: 'invalidSource', values: {} }, invalidSink: { id: 'invalidSink', type: 'sink', values: {} },
-              unresolved: { id: 'unresolved', type: 'missing', values: {} }, unresolvedSink: { id: 'unresolvedSink', type: 'sink', values: {} },
+              sink: { id: 'sink', type: 'callerSink', values: {} }, sink2: { id: 'sink2', type: 'callerSink', values: {} },
+              invalid: { id: 'invalid', type: 'invalidSource', values: {} }, invalidSink: { id: 'invalidSink', type: 'scalarSink', values: {} },
+              unresolved: { id: 'unresolved', type: 'missing', values: {} }, unresolvedSink: { id: 'unresolvedSink', type: 'scalarSink', values: {} },
             },
             links: { incoming: link('incoming', 'source', 'value', 'instance', 'item'), callerKeep, callerDrop, unrelated, unresolvedWire: unresolved }, nets: {}, reroutes: {},
           } },
         }, { owner: { instancePath: [], node: 'instance' as never }, plannerAvailable: true })
       const caller = solveOccurrenceTypes(test.document,
-        (type) => [old, target, sink, source, callerSink, gatheredSink, invalidSource].find((item) => item.type === type), 'parent', [])!
+        (type) => [old, target, sink, scalarSink, source, callerSink, invalidSource].find((item) => item.type === type), 'parent', [])!
       expect(caller.linkVerdicts.get('unrelated' as never)).toBe('mismatch')
       expect(caller.linkVerdicts.get('unresolvedWire' as never)).toBe('unknown')
       const plan = test.replace(['old'], target)
@@ -3205,6 +3207,9 @@ describe('replace a node or selection', () => {
       if (routed) expect(test.store.doc.graphs.g0!.links.tail).toEqual(tail)
       expect(test.store.doc.graphs.parent!.links).toEqual({
         incoming: test.document.graphs.parent!.links.incoming, callerKeep, ...(lossy ? {} : { callerDrop }), unrelated, unresolvedWire: unresolved,
+      })
+      expect(test.store.doc.graphs.parent!.nodes.instance!.region).toEqual({ kind: 'map', elementPorts: ['item'],
+        ...(role === 'gather' ? {} : { outputRoles: { kept: { kind: role }, ...(lossy ? {} : { dropped: { kind: role } }) } }),
       })
       test.undo()
       expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
