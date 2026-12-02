@@ -84,7 +84,9 @@ const projectRecordedOutputs = (
   for (const outputId of outputIds) {
     const unmade = entries.filter(([, progress]) => progress.unmadeOutputs?.includes(outputId))
     if (unmade.length > 0) {
-      rows.push({ label: outputId, text: unmade.length === entries.length ? t('canvas.output.notMade') : 'varies', tone: 'muted' })
+      rows.push(unmade.length === entries.length
+        ? { label: outputId, text: t('canvas.output.notNeeded'), tone: 'unmade' }
+        : { label: outputId, text: 'varies', tone: 'muted' })
       continue
     }
     const recorded = entries.filter(([, progress]) => progress.outputs?.[outputId] !== undefined)

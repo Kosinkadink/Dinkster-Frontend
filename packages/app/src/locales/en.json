@@ -3253,5 +3253,5 @@
   "canvas.repeat.markHelp.compact": "The same, without rounds that gave nothing.",
   "canvas.repeat.markHelp.flatten": "Each round gives a list; they leave as one list.",
   "canvas.repeat.markHelp.last": "Only the final round's value.",
-  "canvas.output.notMade": "Not made: nothing used it"
+  "canvas.output.notNeeded": "not needed"
 }

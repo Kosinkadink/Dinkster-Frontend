@@ -41,7 +41,7 @@ describe('deriveDataPanels: output rows', () => {
     }
     expect(deriveDataPanels(args)['a']).toEqual([
       { label: 'fps', text: '24', tone: 'value' },
-      { label: 'images', text: 'Not made: nothing used it', tone: 'muted' },
+      { label: 'images', text: 'not needed', tone: 'unmade' },
     ])
     const mixed = { ...args, runtimeIdsOf: () => ['a', 'b'], execNodes: {
       ...args.execNodes, b: done({ images: { typeId: 'IMAGE' }, fps: { typeId: 'FLOAT', value: 24 } }),

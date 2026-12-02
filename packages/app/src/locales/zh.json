@@ -3249,5 +3249,5 @@
   "canvas.repeat.markHelp.compact": "同样收集，但跳过未产生值的轮次。",
   "canvas.repeat.markHelp.flatten": "每轮产生一个列表，合并为一个列表输出。",
   "canvas.repeat.markHelp.last": "仅输出最后一轮的值。",
-  "canvas.output.notMade": "未生成：没有地方使用它"
+  "canvas.output.notNeeded": "不需要"
 }
