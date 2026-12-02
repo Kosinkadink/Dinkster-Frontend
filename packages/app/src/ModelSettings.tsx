@@ -8,7 +8,7 @@ import Pencil from 'lucide-solid/icons/pencil'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import X from 'lucide-solid/icons/x'
 import Save from 'lucide-solid/icons/save'
-import type { DinksterConnection, ModelLocation, ModelSettingsState } from '@dinkster/client'
+import type { DinksterConnection, ModelLocation, ModelProviderStatus, ModelSettingsState } from '@dinkster/client'
 import { ProductButton, ProductCheckbox, ProductTextInput } from './ProductControls.js'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -33,6 +33,7 @@ export function ModelSettings(props: {
 }) {
   const message = useAppMessage()
   const page = createPageLoad<{ state: ModelSettingsState; nativeChoice: boolean } | undefined>()
+  const [providerStatus, setProviderStatus] = createSignal<Promise<ModelProviderStatus>>()
   const state = () => page.value()?.state
   const nativeChoice = () => page.value()?.nativeChoice ?? false
   const [busy, setBusy] = createSignal(false)
@@ -70,6 +71,7 @@ export function ModelSettings(props: {
         backendUrl !== undefined && bridge?.chooseDirectory
           ? bridge.fileCapabilities(new URL(backendUrl || '/', window.location.href).href).catch(() => undefined)
           : undefined,
+        providerStatus()?.catch(() => undefined),
       ])
       if (!current()) return page.value()
       if (state() === undefined && typeof props.editLocation === 'string') {
@@ -87,6 +89,7 @@ export function ModelSettings(props: {
   createEffect(() => {
     const connection = props.connection
     const backendUrl = props.backendUrl
+    const provider = props.variant === 'storage' ? undefined : props.providerConnection
     generation++
     read++
     setBusy(false)
@@ -96,7 +99,10 @@ export function ModelSettings(props: {
     void backendUrl
     onCleanup(connection.onMountsChanged(() => { if (!busy()) void load() }))
     onCleanup(() => { generation++; read++ })
-    untrack(() => { void page.load(readSettings, { retainValue: false }) })
+    untrack(() => {
+      setProviderStatus(provider?.fetchModelProvider())
+      void page.load(readSettings, { retainValue: false })
+    })
   })
   const perform = async (action: () => Promise<ModelSettingsState>): Promise<boolean> => {
     if (busy()) return false
@@ -209,9 +215,9 @@ export function ModelSettings(props: {
         <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
-      <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => props.onChanged?.()} />}</Show>
       <ProductPageLoad page={page} read={readSettings} loadingLabel={message('projectFolders.loading')}>
       <Show when={state()}>{(current) => <>
+        <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(providerStatus() === undefined ? {} : { initialStatus: providerStatus()! })} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => props.onChanged?.()} />}</Show>
         <p>{message('modelSettings.project', { project: current().project })}</p>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {

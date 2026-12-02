@@ -1,6 +1,84 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('Shift-disconnecting output fan-out at either subgraph wall restores every wire with one Undo', async ({ page }, testInfo) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'wire-removal-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const type = { kind: 'concrete', name: 'IMAGE' } as const
+    app.registerSchemas([{
+      type: 'Pass', displayName: 'Pass image', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'image', type, optional: false }, { kind: 'output', id: 'image', type }],
+    }])
+    return app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-wire-removal', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+          source: { id: 'source', type: 'Pass', values: {} }, box: { id: 'box', type: '#sub', values: {} },
+          sink: { id: 'sink', type: 'Pass', values: {} }, receiver: { id: 'receiver', type: 'Pass', values: {} },
+        }, links: {
+          wall: { id: 'wall', from: { node: 'source', port: 'image' }, to: { node: 'box', port: 'input' } },
+          ordinary: { id: 'ordinary', from: { node: 'source', port: 'image' }, to: { node: 'sink', port: 'image' } },
+          outgoing: { id: 'outgoing', from: { node: 'box', port: 'output' }, to: { node: 'receiver', port: 'image' } },
+        } },
+        sub: { id: 'sub', name: 'Image filter', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+          inner: { id: 'inner', type: 'Pass', values: {} }, target: { id: 'target', type: 'Pass', values: {} },
+        }, links: { ordinary: { id: 'ordinary', from: { node: 'inner', port: 'image' }, to: { node: 'target', port: 'image' } } },
+        boundary: { body: [
+          { kind: 'input', id: 'input', binds: { kind: 'port', node: 'inner', port: 'image' } },
+          { kind: 'output', id: 'output', binds: { kind: 'port', node: 'inner', port: 'image' } },
+        ] } },
+      },
+      view: { graphs: {
+        root: { nodes: { source: { position: { x: 60, y: 100 } }, box: { position: { x: 400, y: 100 }, frame: { open: true } }, sink: { position: { x: 60, y: 420 } }, receiver: { position: { x: 1150, y: 100 } } } },
+        sub: { nodes: { inner: { position: { x: 40, y: 80 } }, target: { position: { x: 330, y: 240 } } } },
+      } },
+    }, 'Subgraph wire removal')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(6)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
+  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
+  await page.screenshot({ path: testInfo.outputPath('wall-wires-before.png') })
+  for (const source of ['source', 'inner', 'entered']) {
+    if (source === 'entered') {
+      const mark = await subgraphMarkPoint(page, 'box')
+      await page.mouse.dblclick(mark.x, mark.y)
+      await expect(page.getByTestId('graph-breadcrumb')).toBeVisible()
+      await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.8 }))
+    }
+    const point = await page.evaluate((id) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((node) => node.id === id || node.source?.nodeId === id)!
+      const pin = node.layout.pins.find((pin) => pin.direction === 'out')!
+      const viewport = renderer.getViewport()
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: rect.left + viewport.x + (node.x + node.layout.width) * viewport.scale,
+        y: rect.top + viewport.y + (node.y + pin.y) * viewport.scale,
+        emptyX: rect.left + 950, emptyY: rect.top + 650 }
+    }, source === 'entered' ? 'inner' : source)
+    await page.keyboard.down('Shift')
+    await page.mouse.move(point.x, point.y)
+    await page.mouse.down()
+    await page.mouse.move(point.emptyX, point.emptyY, { steps: 8 })
+    await page.mouse.up()
+    await page.keyboard.up('Shift')
+    const graph = source === 'source' ? 'root' : 'sub'
+    await expect.poll(() => page.evaluate((graph) => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs[graph]!.links), graph)).toEqual(graph === 'root' ? ['outgoing'] : [])
+    if (graph === 'sub') expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.sub!.boundary!.body
+      .filter((entry) => entry.kind === 'output'))).toEqual([])
+    await page.screenshot({ path: testInfo.outputPath(`wall-${source}-after.png`) })
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before)
+  }
+  await page.screenshot({ path: testInfo.outputPath('wall-wires-one-undo.png') })
+})
+
 nativeTest('keyboard and menu mode changes across frames edit selected definitions atomically', async ({ page }, testInfo) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)

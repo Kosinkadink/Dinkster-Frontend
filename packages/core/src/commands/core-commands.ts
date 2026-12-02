@@ -2186,10 +2186,11 @@ const viewSetWidgetRepresentation: CommandDefinition = {
 // ---------------------------------------------------------------------------
 // view.setTextBoxLines {graphId, nodeId, inputId, lines: number | null}
 //
-// The height of one multiline text box, in whole lines. Pure view state:
-// it changes no value, wire, run, or cache key. Null returns the box to the
-// height its widget declares. Layout clamps the stored number to the text
-// box limits, so commands only require a positive whole number.
+// The height of one multiline text box, in lines; a dragged edge stores
+// parts of a line. Pure view state: it changes no value, wire, run, or cache
+// key. Null returns the box to the height its widget declares. Layout clamps
+// the stored number to the text box limits, so commands only require a
+// positive number.
 // ---------------------------------------------------------------------------
 
 const viewSetTextBoxLines: CommandDefinition = {
@@ -2200,11 +2201,11 @@ const viewSetTextBoxLines: CommandDefinition = {
       typeof params.nodeId !== 'string' ||
       typeof params.inputId !== 'string' ||
       params.inputId.length === 0 ||
-      (params.lines !== null && (typeof params.lines !== 'number' || !Number.isInteger(params.lines) || params.lines < 1))
+      (params.lines !== null && (typeof params.lines !== 'number' || !Number.isFinite(params.lines) || params.lines <= 0))
     ) {
       return [err(
         'params.invalid',
-        'view.setTextBoxLines: params must be {graphId, nodeId, inputId, lines: positive integer|null}',
+        'view.setTextBoxLines: params must be {graphId, nodeId, inputId, lines: positive number|null}',
       )]
     }
     const def = graphOf(doc, params.graphId)

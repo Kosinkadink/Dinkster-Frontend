@@ -33,10 +33,11 @@ export function useModelKindLabel(form: 'plural' | 'singular' = 'plural'): (kind
   const message = useAppMessage()
   return (kind) => {
     const name = kind.replace(/^model\//, '')
-    const canonical = ({ checkpoints: 'checkpoint', upscale_models: 'upscale', controlnets: 'controlnet', loras: 'lora' } as Record<string, string>)[name] ?? name
+    const canonical = ({ checkpoints: 'checkpoint', upscale_models: 'upscaler', upscale: 'upscaler', controlnets: 'controlnet', loras: 'lora' } as Record<string, string>)[name] ?? name
     const key = `${form === 'singular' ? 'models.kind' : 'storagePanel.kind'}.${canonical}`
     const label = message(key)
-    return label === key ? canonical.replaceAll('_', ' ').replaceAll('-', ' ') : label
+    const fallback = canonical.replaceAll('_', ' ').replaceAll('-', ' ')
+    return label === key ? fallback.charAt(0).toUpperCase() + fallback.slice(1) : label
   }
 }
 

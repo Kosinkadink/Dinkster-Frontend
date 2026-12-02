@@ -323,12 +323,15 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
       ...(schema?.description ? [schema.description] : []),
       ...(schema?.pack ? [translate('canvas.hover.node.pack', { name: pack?.displayName ?? schema.pack })] : []),
     ]
+    // The title is already on the node, so it repeats here only when painted cut.
+    const lines = unrecognized ? [translate('canvas.hover.node.unknown')]
+      : renamed ? [translate('canvas.hover.node.original', { title: originalTitle })] : []
+    const shown = opts.detailed && detail.length > 0
+    if (t.titleCut !== true && lines.length === 0 && !shown) return undefined
     return {
-      title: t.hit.node.layout.title,
-      lines: unrecognized
-        ? [translate('canvas.hover.node.unknown', { type: t.hit.node.node.type })]
-        : [...(renamed ? [translate('canvas.hover.node.original', { title: originalTitle })] : [t.hit.node.node.type]), ...(schema?.hasDocs === true ? [translate('nodeHelp.tooltip.full')] : [])],
-      ...(opts.detailed && detail.length ? { detail } : {}),
+      ...(t.titleCut === true ? { title: t.hit.node.layout.title } : {}),
+      lines,
+      ...(shown ? { detail } : {}),
     }
   }
   return undefined

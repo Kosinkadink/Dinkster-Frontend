@@ -6876,7 +6876,7 @@ describe('Inputs panel fields', () => {
     expect(harness.dispatched).toEqual([])
   })
 
-  it('inspects a wired multiline panel field beside its painted promotion mark', () => {
+  it('finds a wired multiline panel field\'s promotion mark where its name sits when typed into', () => {
     const doc = structuredClone(workflow()) as any
     doc.graphs.g1.boundary.body[1].wireHidden = true
     const original = panelScene(doc as WorkflowDocument, 'soft')
@@ -6894,13 +6894,16 @@ describe('Inputs panel fields', () => {
       onSubgraphMarkActivate: (item) => activated.push(item),
       onWiredWidgetActivate: (hit) => inspected.push(hit.row.valueKey),
     })
-    // This point is beside the arriving-value mark, inside the unwired text mark.
+    // The arriving text sits in the box, so the name and its mark stay on the box's top band.
     const x = panel.x + row.inset + 8
     const y = panel.y + row.y + 8
     harness.fire('pointerdown', x, y)
     harness.fire('pointerup', x, y)
+    expect(activated).toEqual(['radius'])
+    expect(inspected).toEqual([])
+    harness.fire('pointerdown', x, panel.y + row.y + row.height - 3)
+    harness.fire('pointerup', x, panel.y + row.y + row.height - 3)
     expect(inspected).toEqual(['radius'])
-    expect(activated).toEqual([])
     expect(harness.dispatched).toEqual([])
   })
 
@@ -6945,7 +6948,7 @@ describe('text box height', () => {
   }
   const lines = defaultTokens.multilineText.lineHeight
 
-  it('drags one box taller in whole lines while the node keeps its other rows and resize surplus', () => {
+  it('drags one box taller by the pixel while the node keeps its other rows and resize surplus', () => {
     const natural = sceneWith().nodes[0]!.layout
     const scene = sceneWith({ width: natural.width, height: natural.height + 50 })
     const first = scene.nodes[0]!.layout.rows[0]!
@@ -6955,20 +6958,20 @@ describe('text box height', () => {
     harness.fire('pointerdown', 60, edgeY)
     harness.fire('pointermove', 60, edgeY + 3 * lines + 4)
     expect(harness.overlays.at(-1)).toMatchObject({
-      textBoxLines: { nodeId: 'n1', valueKey: 'first', lines: 5 },
+      textBoxLines: { nodeId: 'n1', valueKey: 'first', lines: (5 * lines + 4) / lines },
       textBoxEdge: { nodeId: 'n1', valueKey: 'first' },
     })
     harness.fire('pointerup', 60, edgeY + 3 * lines + 4)
     // One undo step: the box's lines, and the node's stored height moved by
-    // the same three lines so the second box keeps its 50 px surplus.
+    // the same pixels so the second box keeps its 50 px surplus.
     expect(harness.dispatched).toEqual([{
       command: 'batch',
       params: {
         invocations: [
-          { command: 'view.setTextBoxLines', params: { graphId: 'g', nodeId: 'n1', inputId: 'first', lines: 5 } },
+          { command: 'view.setTextBoxLines', params: { graphId: 'g', nodeId: 'n1', inputId: 'first', lines: (5 * lines + 4) / lines } },
           {
             command: 'view.setNodeSize',
-            params: { graphId: 'g', nodeId: 'n1', size: { width: natural.width, height: natural.height + 50 + 3 * lines } },
+            params: { graphId: 'g', nodeId: 'n1', size: { width: natural.width, height: natural.height + 50 + 3 * lines + 4 } },
           },
         ],
       },
