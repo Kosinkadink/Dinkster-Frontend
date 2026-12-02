@@ -665,7 +665,7 @@ export function StorageFolders(props: {
         <Show when={confirmRestart()}><EngineRestartConfirmation
           onCancel={() => setConfirmRestart(false)} onConfirm={() => { void restart(true) }} /></Show>
         <div class="storage-places-heading">
-          <span class="dinkster-metadata">{placeTotal()}</span>
+          <span class="dinkster-metadata">{usedPlaces().length > 0 ? placeTotal() : ''}</span>
           <Show when={addItems().length > 0}><ProductMenu intent="add" icon={Plus} label={message('storagePanel.add')} items={addItems()} align="end" /></Show>
         </div>
         <Show when={usedPlaces().length > 0} fallback={<Show when={models()}><ProductPanelMessage message={message('storagePanel.noPlaces')} /></Show>}>
