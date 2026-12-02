@@ -35,7 +35,7 @@ import {
   normalizedComboOptions,
   resettableWidgetsOf,
   resolveWidgetRepresentation,
-  selectorBranchDisplay,
+  selectedMember,
   selectorMembersOf,
   t as translate,
   valueKeyOf,
@@ -169,7 +169,9 @@ export interface DynamicAnnotations {
     readonly variants: readonly { readonly key: string; readonly type: TypeExpr }[]
     readonly selected?: string
   }
-  /** Inactive branch of a document-time selector; display-only. */
+  /** The branch the stored pick of a document-time selector names; display-only. */
+  readonly picked?: true
+  /** Drawn faded: an unavailable row, or one kept only for its wire. */
   readonly inactive?: true
   /**
    * A row no longer part of the node, kept only for the wire on its output
@@ -732,7 +734,7 @@ export function memberAt(layout: NodeLayout, y: number): { construct: string; me
 export function memberRemovalAt(layout: NodeLayout, y: number): MemberRemoval | undefined {
   let best: { remove: MemberRemoval; height: number } | undefined
   for (const row of layout.rows) {
-    if ((row.kind !== 'member' && row.kind !== 'widget' && row.kind !== 'ports') || row.remove === undefined) continue
+    if ((row.kind !== 'member' && row.kind !== 'widget' && row.kind !== 'ports' && row.kind !== 'button') || row.remove === undefined) continue
     const box = row.kind === 'member' ? layout.boxes?.find((box) => box.id === row.memberId) : undefined
     const top = box?.y ?? row.y
     const height = box?.height ?? row.height
@@ -1341,12 +1343,15 @@ export function layoutNode(
 
   const elaborated = options.elaborated ?? elaborateInterface(schema, node)
   const items = elaborated.items
-  const selectorDisplay = schema.selector === undefined
+  // The server stays authoritative for the pick: a pick it would refuse, or
+  // one that arrives on a wire, marks no branch.
+  const pickedBranch = schema.selector === undefined ||
+      options.connectedPorts?.has(connectedPortKey('in', schema.selector.input)) === true
     ? undefined
-    : selectorBranchDisplay(
-        schema,
-        node.values,
+    : selectedMember(
+        schema.selector,
         selectorMembersOf(schema.selector, items.filter((item): item is ElaboratedInput => item.kind === 'input')),
+        node.values[schema.selector.input],
       )
   const advancedSectionId = 'advanced'
   const box = canvasPaintTokens.node.box
@@ -1491,7 +1496,8 @@ export function layoutNode(
       ...(item.origin.kind === 'member' || (item.ancestry?.length ?? 0) > 0 ? { familyMember: true } : {}),
       ...(frames !== undefined ? { materialize: frames } : {}),
       ...(dynamicSlot !== undefined ? { dynamicSlot } : {}),
-      ...(selectorDisplay?.[item.address.port] === 'inactive' || item.spec.unavailable !== undefined || item.kept !== undefined ? { inactive: true } : {}),
+      ...(pickedBranch !== undefined && item.address.port === pickedBranch ? { picked: true } : {}),
+      ...(item.spec.unavailable !== undefined || item.kept !== undefined ? { inactive: true } : {}),
       ...(item.kept !== undefined ? { kept: item.kept } : {}),
       ...(item.kind === 'input' && item.spec.acceptsList ? { acceptsList: true } : {}),
     }

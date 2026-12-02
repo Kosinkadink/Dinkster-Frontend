@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ButtonSpec, InputSpec, NodeData, NodeSchema, NoteSpec, OutputSpec } from '@dinkster/core'
 import { asNodeId, elaborateInterface, EMPTY_CONNECTIVITY, registerCatalog } from '@dinkster/core'
-import { layoutNode, rowSideEdges, TITLE_START, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, withCompactPreviewRegion, withPreviewRegion, withTextOutputRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
+import { connectedPortKey, layoutNode, rowSideEdges, TITLE_START, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, withCompactPreviewRegion, withPreviewRegion, withTextOutputRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import english from '../../app/src/locales/en.json'
 
@@ -674,29 +674,32 @@ describe('Switch branch display', () => {
     ...schemaOf([pick, branches(input('value', { optional: true, lazy: true }), ['a', 'b', 'c']), output('result')]),
     selector: { input: 'switch', group: 'branch' },
   })
-  const branchState = (values: NodeData['values']) => {
+  const branchState = (values: NodeData['values'], connectedPorts?: ReadonlySet<string>) => {
     const rows = layoutNode(
       selectorSchema(),
       { ...nodeData, values, dynamic: { branch: { members: ['c', 'a', 'b'] } } },
       defaultTokens,
       measure,
       widgetMeasure,
+      connectedPorts === undefined ? {} : { connectedPorts },
     ).rows
     return Object.fromEntries(rows.flatMap((row) =>
-      row.kind === 'ports' && row.input
-        ? [[row.input.portId, row.input.inactive === true ? 'inactive' : 'normal']]
+      row.kind === 'ports' && row.input?.portId.startsWith('branch.')
+        ? [[row.input.portId, row.input.inactive === true ? 'dimmed' : row.input.picked === true ? 'picked' : 'plain']]
         : [],
     ))
   }
 
-  it('dims every branch but the one the stored pick names', () => {
-    const only = (live: string) => Object.fromEntries(['a', 'b', 'c'].map((key) => [`branch.${key}`, key === live ? 'normal' : 'inactive']))
-    expect(branchState({ switch: 'a' })).toMatchObject(only('a'))
-    expect(branchState({ switch: 2 })).toMatchObject(only('b'))
-    expect(branchState({ switch: 'gone' })).toMatchObject(only('c'))
-    expect(branchState({})).toMatchObject(only('c'))
-    expect(branchState({ switch: 3 })).toMatchObject({ 'branch.a': 'normal', 'branch.b': 'normal', 'branch.c': 'normal' })
-    expect(branchState({ switch: true })).toMatchObject({ 'branch.a': 'normal', 'branch.b': 'normal', 'branch.c': 'normal' })
+  it('marks the branch the stored pick names and dims none', () => {
+    const only = (live: string) => Object.fromEntries(['a', 'b', 'c'].map((key) => [`branch.${key}`, key === live ? 'picked' : 'plain']))
+    const none = { 'branch.a': 'plain', 'branch.b': 'plain', 'branch.c': 'plain' }
+    expect(branchState({ switch: 'a' })).toEqual(only('a'))
+    expect(branchState({ switch: 2 })).toEqual(only('b'))
+    expect(branchState({ switch: 'gone' })).toEqual(only('c'))
+    expect(branchState({})).toEqual(only('c'))
+    expect(branchState({ switch: 3 })).toEqual(none)
+    expect(branchState({ switch: true })).toEqual(none)
+    expect(branchState({ switch: 'a' }, new Set([connectedPortKey('in', 'switch')]))).toEqual(none)
   })
 })
 
@@ -1045,38 +1048,6 @@ describe('manual size override', () => {
     expect(second.rows[1]).toMatchObject({ rows: 4, height: natural.rows[1]!.height + 2 * lines })
     expect(second.height).toBe(natural.height + 2 * lines)
     expect(second.minHeight).toBe(natural.height + 2 * lines)
-  })
-
-  it('does not give manual height surplus to an inactive core.text branch', () => {
-    const items: NodeSchema['body'] = [
-      input('switch', { type: { kind: 'union', names: ['INT', 'BOOLEAN'] }, optional: true }),
-      {
-        kind: 'group', id: 'branch', keys: { kind: 'named', names: ['active', 'inactive'] }, grows: 'link', minMembers: 1,
-        value: input('value', {
-          type: { kind: 'concrete', name: 'STRING' },
-          optional: true,
-          lazy: true,
-          widget: { widgetType: 'STRING', options: { multiline: true } },
-        }),
-      },
-      input('after'),
-    ]
-    const schema: NodeSchema = {
-      ...schemaOf(items),
-      selector: { input: 'switch', group: 'branch' },
-    }
-    const selected = { ...nodeData, values: { switch: 'active' }, dynamic: { branch: { members: ['active', 'inactive'] } } }
-    const natural = layoutNode(schema, selected, defaultTokens, measure, widgetMeasure)
-    const grown = layoutNode(schema, selected, defaultTokens, measure, widgetMeasure, {
-      size: { width: natural.width, height: natural.height + 61 },
-    })
-    const multilineHeight = defaultTokens.rowGeometry.fieldInsetY * 2 + defaultTokens.multilineText.labelHeight +
-      2 * defaultTokens.multilineText.lineHeight + 2 * defaultTokens.multilineText.padding
-    expect(grown.rows[1]).toMatchObject({ kind: 'section', sectionId: 'group:branch' })
-    expect(grown.rows[2]).toMatchObject({ kind: 'widget', inputId: 'branch.active', height: multilineHeight + 61 })
-    expect(grown.rows[3]).toMatchObject({ kind: 'widget', inputId: 'branch.inactive', height: multilineHeight, inactive: true })
-    expect(grown.rows[4]!.y - natural.rows[4]!.y).toBe(61)
-    expect(grown.pins.find((pin) => pin.portId === 'after')!.y - natural.pins.find((pin) => pin.portId === 'after')!.y).toBe(61)
   })
 
   it('leaves core.line and every following row at natural geometry when manually grown', () => {
