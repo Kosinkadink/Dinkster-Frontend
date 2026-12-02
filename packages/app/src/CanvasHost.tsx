@@ -9347,6 +9347,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
           const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
           const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node, undefined, {
+            fileFacts: props.app.backendForTab(at.tab).fileFacts.read,
             inputFacts: (path) => props.app.inputFactsForTab(at.tab, at.target.graphId, at.target.nodeId, path),
           })) : []
           const edit = videoFramesEdit({
@@ -9354,7 +9355,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               const id = parts.reads[part]
               if (!id) return undefined
               if (at.current.wiredParts.has(part)) return at.current.carriedParts[part]
-              const input = inputs.find((entry) => entry.spec.id === id)
+              const input = inputs.find((entry) => valueKeyOf(entry) === id)
               return (node?.values[id] ?? input?.automatic?.value ?? input?.derivedValue ??
                 (input?.spec.widget && effectiveWidgetDefault(input.spec.widget))) as Json | undefined
             },

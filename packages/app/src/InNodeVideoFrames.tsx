@@ -1,6 +1,6 @@
 import type { WidgetParts } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { isAssetRefValue, parseTypedLiteralWire } from '@dinkster/core'
+import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, parseTypedLiteralWire, type Json } from '@dinkster/core'
 import { CanvasEditorButtons, CanvasEditorControls, CanvasEditorLine, CanvasEditorNote, CanvasEditorPicture } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -28,7 +28,11 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: {
   const backend = app.backendForTab(tab)
   if (!inputId || !graph || !resolve || backend.protocol !== 'dinkster') return undefined
   const input = editorInputSource(app, tab, { ...at, inputId }, signal)
-  const literal = input?.kind === 'literal' ? parseTypedLiteralWire(input.value)?.value ?? input.value : undefined
+  const source = companionSourceOf(graph, { node: asNodeId(at.nodeId), tap: asPortId(inputId) }, undefined, (id, field) => {
+    const node = graph.nodes[id], schema = node && resolve(node.type)
+    return schema ? defaultValuesOf(schema)[field] as Json | undefined : undefined
+  }, resolve)
+  const literal = source?.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
   const chosen = isAssetRefValue(literal) ? { asset: literal, edits: [] } : mediaBeforeRun(graph, resolve, { nodeId: at.nodeId, inputId })
   if (chosen) {
     await backend.fileFacts.ensure(chosen.asset.digest)
