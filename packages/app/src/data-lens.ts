@@ -20,7 +20,7 @@
  */
 
 import { companionText, typeIdDisplayLabel, type DataPanelMap, type DataPanelRow, type SceneNode } from '@dinkster/canvas'
-import type { NodeActivity, NodeProgress, TypeDisplayNames } from '@dinkster/core'
+import { t, type NodeActivity, type NodeProgress, type TypeDisplayNames } from '@dinkster/core'
 
 /** Registered canvas lens ids. 'standard' is the default editing view. */
 export type CanvasLens = 'standard' | 'types' | 'data' | 'exposure'
@@ -76,12 +76,17 @@ const projectRecordedOutputs = (
   let stringOutputCount = 0
   const outputIds: string[] = []
   for (const [, progress] of entries) {
-    for (const outputId of Object.keys(progress.outputs ?? {})) {
+    for (const outputId of [...Object.keys(progress.outputs ?? {}), ...(progress.unmadeOutputs ?? [])]) {
       if (selectedOutputIds !== undefined && !selectedOutputIds.includes(outputId)) continue
       if (!outputIds.includes(outputId)) outputIds.push(outputId)
     }
   }
   for (const outputId of outputIds) {
+    const unmade = entries.filter(([, progress]) => progress.unmadeOutputs?.includes(outputId))
+    if (unmade.length > 0) {
+      rows.push({ label: outputId, text: unmade.length === entries.length ? t('canvas.output.notMade') : 'varies', tone: 'muted' })
+      continue
+    }
     const recorded = entries.filter(([, progress]) => progress.outputs?.[outputId] !== undefined)
     const summaries = recorded.map(([, progress]) => progress.outputs![outputId]!)
     const values = summaries.map((summary) => summary.value)

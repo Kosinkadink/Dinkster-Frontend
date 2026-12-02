@@ -57,7 +57,7 @@ const completed = (promptId: string, endedAt = 10): ExecutionState => ({
   artifact: artifact(promptId),
   status: 'completed',
   nodes: { producer: { state: 'done', executionArm: 'native', provider: 'vision.depth.v3',
-    pack: 'dinkster-vision-depth-anything-v3', worker: 'gpu-box', outputs: { value: { typeId: 'FLOAT', value: 7.5 } } } },
+    pack: 'dinkster-vision-depth-anything-v3', worker: 'gpu-box', outputs: { value: { typeId: 'FLOAT', value: 7.5 } }, unmadeOutputs: ['unused'] } },
   blockedNodes: {}, expandedNodes: {}, regions: {},
   outputs: { producer: {
     value: { typeId: 'FLOAT', fingerprint: 'scalar-fingerprint', value: 7.5 },
@@ -83,6 +83,7 @@ describe('execution result persistence', () => {
     const [saved] = loadExecutionResults(identity)
     expect(saved?.proof.prompt.producer?.outputIds).toEqual(['value', 'image'])
     expect(saved?.nodes.producer?.outputs?.value).toEqual({ typeId: 'FLOAT', value: 7.5 })
+    expect(saved?.nodes.producer?.unmadeOutputs).toEqual(['unused'])
     expect(saved?.nodes.producer).toMatchObject({ executionArm: 'native', provider: 'vision.depth.v3',
       pack: 'dinkster-vision-depth-anything-v3', worker: 'gpu-box' })
     expect(saved?.outputs.producer?.image).toEqual({ typeId: 'asset<media/image>', fingerprint: 'image-fingerprint',

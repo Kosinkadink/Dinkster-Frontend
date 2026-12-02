@@ -532,6 +532,8 @@ const decodeWorkspaceNodeProgress = (value: unknown): NodeProgress | undefined =
   const skipReason = value['skipReason']
   if (skipOrigin !== undefined && !workspaceString(skipOrigin)) return undefined
   if (skipReason !== undefined && typeof skipReason !== 'string') return undefined
+  const unmadeOutputs = value['unmadeOutputs'] === undefined ? undefined : workspaceStrings(value['unmadeOutputs'])
+  if (value['unmadeOutputs'] !== undefined && unmadeOutputs === undefined) return undefined
   const rawOutputs = value['outputs']
   let outputs: Readonly<Record<string, NodeOutputSummary>> | undefined
   if (rawOutputs !== undefined) {
@@ -556,6 +558,7 @@ const decodeWorkspaceNodeProgress = (value: unknown): NodeProgress | undefined =
     ...(skipOrigin === undefined ? {} : { skipOrigin }),
     ...(skipReason === undefined ? {} : { skipReason }),
     ...(outputs === undefined ? {} : { outputs }),
+    ...(unmadeOutputs === undefined ? {} : { unmadeOutputs }),
   }
 }
 

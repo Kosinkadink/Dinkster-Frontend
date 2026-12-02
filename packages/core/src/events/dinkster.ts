@@ -115,9 +115,8 @@ const scalar = (v: unknown): string | number | boolean | undefined =>
  * fragment, or {} when absent/malformed - a bad summary never blocks the
  * state transition.
  */
-function outputSummariesOf(v: unknown): { outputs?: Readonly<Record<string, NodeOutputSummary>> } {
-  const raw = rec(v)
-  if (raw === undefined) return {}
+function outputSummariesOf(v: unknown, unmade?: unknown): Pick<NodeProgress, 'outputs' | 'unmadeOutputs'> {
+  const raw = rec(v) ?? {}
   const out: Record<string, NodeOutputSummary> = {}
   for (const [outputId, entry] of Object.entries(raw)) {
     const e = rec(entry)
@@ -131,7 +130,13 @@ function outputSummariesOf(v: unknown): { outputs?: Readonly<Record<string, Node
       ...(value !== undefined ? { value } : {}),
     }
   }
-  return Object.keys(out).length > 0 ? { outputs: out } : {}
+  const unmadeOutputs = Array.isArray(unmade) && unmade.every((id) => typeof id === 'string' && id !== '')
+    ? [...new Set(unmade)].filter((id) => out[id] === undefined)
+    : undefined
+  return {
+    ...(Object.keys(out).length > 0 || unmadeOutputs !== undefined ? { outputs: out } : {}),
+    ...(unmadeOutputs === undefined ? {} : { unmadeOutputs }),
+  }
 }
 
 type Clock = () => number
@@ -368,11 +373,11 @@ export class DinksterNormalizer implements EventNormalizer {
       case 'node_started':
         return nodeState({ state: 'running', ...executionLocation })
       case 'node_cached':
-        return nodeState({ state: 'cached', ...executionLocation, ...outputSummariesOf(detail?.['outputs']) })
+        return nodeState({ state: 'cached', ...executionLocation, ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']) })
       case 'cache_miss':
         return this.normalizeCacheMiss(execution, timestamp, msg['nodeId'], detail)
       case 'node_finished':
-        return nodeState({ state: 'done', ...executionLocation, ...outputSummariesOf(detail?.['outputs']) })
+        return nodeState({ state: 'done', ...executionLocation, ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']) })
       case 'node_failed':
         return nodeState({ state: 'error', ...executionLocation })
       case 'node_skipped': {
@@ -853,6 +858,7 @@ function errorHints(value: unknown): readonly RuntimeErrorHint[] {
 export interface DinksterJobWire {
   readonly state?: unknown
   readonly nodeStates?: unknown
+  readonly unmadeOutputs?: unknown
   readonly executed?: unknown
   readonly cached?: unknown
   readonly skipped?: unknown
@@ -957,6 +963,12 @@ export function nodeStatesFromDinksterJob(job: DinksterJobWire): Record<string, 
       const summary = outputSummariesOf(perOutput)
       if (summary.outputs !== undefined) out[nodeId] = { ...existing, ...summary }
     }
+  }
+  const unmade = rec(job.unmadeOutputs)
+  for (const [nodeId, ids] of Object.entries(unmade ?? {})) {
+    const existing = out[nodeId]
+    if (existing === undefined || (existing.state !== 'done' && existing.state !== 'cached')) continue
+    out[nodeId] = { ...existing, ...outputSummariesOf(existing.outputs, ids) }
   }
   return out
 }
