@@ -31,10 +31,10 @@ function finish(detailOutputs: Record<string, unknown>, type = 'node_finished'):
 describe('inline scalar values on output summaries', () => {
   it('keeps unmade outputs separate from values for completed and cached nodes', () => {
     const normalizer = new DinksterNormalizer(CONN, () => 0)
-    for (const type of ['node_finished', 'node_cached']) {
+    for (const type of ['node_finished', 'node_cached', 'region_finished']) {
       const events = normalizer.normalize({
         type, clientId: 'client-a', jobId: 'job-1', runId: 'run-1', nodeId: 'n',
-        detail: { outputs: { fps: { typeId: 'FLOAT', value: 24 } }, unmadeOutputs: ['images'] },
+        detail: { iterations: 2, outputs: { fps: { typeId: 'FLOAT', value: 24 } }, unmadeOutputs: ['images'] },
       })
       const states = events.find((event) => event.kind === 'nodeStates')
       expect(states?.kind === 'nodeStates' && states.nodes['n']).toEqual({
