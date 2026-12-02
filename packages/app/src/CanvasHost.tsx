@@ -184,7 +184,7 @@ import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './e
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
-import { composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
+import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
 import { BlueprintBodyCache, blueprintFailureDiagnostic, fetchSavedBlueprintBody, insertBlueprintIntoTab, listSavedBlueprints, type SavedBlueprint } from './blueprints.js'
@@ -5096,6 +5096,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const port = row.startsWith(outputRowKey('')) ? row.slice(outputRowKey('').length) : row
           return node.layout.pins.find((pin) => pin.portId === port)?.label ?? port
         }, (line) => {
+          const compilerMessage = compilerProblemMessage(line.diagnostic, tab.store.doc, props.app.registryForTab(tab))
+          if (compilerMessage !== undefined) return compilerMessage
           // Field checks name their place for Problems; the box names the row itself.
           const place = line.row === undefined ? undefined : `${nodeId}.${line.row}: `
           const text = line.diagnostic.message

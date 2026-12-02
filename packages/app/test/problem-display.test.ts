@@ -4,6 +4,7 @@ import {
   asGraphDefId,
   asLineageId,
   asLinkId,
+  asNetId,
   asNodeId,
   asPortId,
   asPromptId,
@@ -128,6 +129,134 @@ describe('problemDisplay', () => {
     expect(compilerProblemMessage({ ...other, message: 'The selected output receives nothing.' }, doc, { resolve })).toBeUndefined()
     expect(uniqueProblemDiagnostics([...result.diagnostics, other], doc)).toHaveLength(2)
     expect(unique[0]!.message).toContain("no port 'removed_output' on 'StoredWork'")
+  })
+
+  it('explains retained wires, unused saved fields and values that cannot be passed on without exposing stored node names', () => {
+    const type = { kind: 'concrete', name: 'STRING' } as const
+    for (const scenario of ['input', 'output', 'output-many', 'output-net', 'field', 'bypass', 'known-empty', 'known-secret-empty', 'known-secret-saved', 'tap-empty', 'tap-secret'] as const) {
+      const secret = scenario.startsWith('known-secret') || scenario === 'tap-secret'
+      const known = scenario.startsWith('known-')
+      const outputGone = scenario.startsWith('output')
+      const many = scenario === 'output-many' || scenario === 'output-net'
+      const schemas: NodeSchema[] = [
+        { type: 'StoredWork', displayName: 'Update value', category: 'test', source: 'v3', isOutputNode: false, body: [
+          { kind: 'input', id: 'current_value', displayName: 'Saved value', type, optional: true, ...(secret ? { secret: true } : {}) },
+          { kind: 'output', id: 'available', displayName: 'Next value', type, ...(known ? { knownValue: { input: 'current_value' } } : {}) },
+        ] },
+        { type: 'Source', displayName: 'Read value', category: 'test', source: 'v3', isOutputNode: false, body: [{ kind: 'output', id: 'out', type }] },
+        { type: 'Sink', displayName: 'Result', category: 'test', source: 'v3', isOutputNode: true,
+          body: [{ kind: 'input', id: 'value', type, optional: false }] },
+      ]
+      const resolve = (key: string) => schemas.find((entry) => entry.type === key)
+      const doc: WorkflowDocument = { ...document(), graphs: {
+        g0: { id: asGraphDefId('g0'), name: 'Root', nextOrdinal: 5, nets: scenario === 'output-net' ? {
+          fanout: { id: asNetId('fanout'), name: 'Fan out', source: { node: asNodeId('work'), port: asPortId('old_output') },
+            sinks: [{ node: asNodeId('sink2'), port: asPortId('value') }] },
+        } : {}, reroutes: {}, nodes: {
+          work: { id: asNodeId('work'), type: 'StoredWork',
+            values: scenario === 'field' ? { old_field: 'unused' } : scenario === 'known-secret-saved' ? { current_value: 'fixture-only' } : {},
+            ...(scenario === 'bypass' ? { mode: 'bypassed' } : {}),
+          },
+          source: { id: asNodeId('source'), type: 'Source', values: {} },
+          sink: { id: asNodeId('sink'), type: 'Sink', values: {} },
+          ...(many ? {
+            sink2: { id: asNodeId('sink2'), type: 'Sink', values: {} },
+            sink3: { id: asNodeId('sink3'), type: 'Sink', values: {} },
+          } : {}),
+        }, links: {
+          delivery: { id: asLinkId('delivery'), from: scenario.startsWith('tap-')
+            ? { node: asNodeId('work'), tap: asPortId('current_value') }
+            : { node: asNodeId('work'), port: asPortId(outputGone ? 'old_output' : 'available') },
+          to: { node: asNodeId('sink'), port: asPortId('value') } },
+          ...(scenario === 'input' ? { incoming: { id: asLinkId('incoming'),
+            from: { node: asNodeId('source'), port: asPortId('out') }, to: { node: asNodeId('work'), port: asPortId('old_input') } } } : {}),
+          ...(scenario === 'output-many' ? { second: { id: asLinkId('second'),
+            from: { node: asNodeId('work'), port: asPortId('old_output') }, to: { node: asNodeId('sink2'), port: asPortId('value') } } } : {}),
+          ...(many ? { unrelated: { id: asLinkId('unrelated'),
+            from: { node: asNodeId('source'), port: asPortId('out') }, to: { node: asNodeId('sink3'), port: asPortId('value') } } } : {}),
+        } },
+      } }
+      const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+      const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
+      const [code, expected, severity] = scenario === 'input'
+        ? ['compile.port.unknownInput', 'This node no longer has the input "old_input". A wire is still connected to it.', 'error']
+        : outputGone
+          ? ['compile.port.unknownOutput', `This node no longer has the output "old_output". ${many ? '2 wires are' : 'A wire is'} still connected to it.`, 'error']
+        : scenario === 'field'
+          ? ['compile.value.unknownInput', 'This node no longer has the field "old_field". Its saved value is not used.', 'warning']
+        : scenario === 'bypass'
+          ? ['compile.bypass.unrouted', 'Next value: this node is bypassed and has no input that can pass through to this output.', 'warning']
+          : [scenario === 'tap-empty' ? 'compile.tap.novalue' : scenario === 'tap-secret' ? 'compile.tap.secret' : 'compile.knownValue.novalue',
+            `Saved value: ${secret ? 'a secret value is never passed on to another node.' : 'it has no value to pass on.'}`, 'error']
+      const diagnostic = diagnostics.find((entry) => entry.code === code)
+      expect(diagnostic, scenario).toBeDefined()
+      expect(diagnostic!.severity, scenario).toBe(severity)
+      const groups = groupNodeProblems(diagnostics, doc, 'g0', [])
+      const lines = groups.flatMap((group) => problemBoxLines(group.lines, [], () => '',
+        (line) => compilerProblemMessage(line.diagnostic, doc, { resolve }) ?? line.diagnostic.message))
+      const line = lines.find((entry) => entry.problem.diagnostic === diagnostic)
+      expect(line?.message, scenario).toBe(expected)
+      expect(problemDisplay(diagnostic!, doc, { resolve }), scenario).toBe(expected)
+      expect(line!.message, scenario).not.toMatch(/\[|StoredWork|current_value|fixture-only/u)
+      expect(diagnostic!.message).not.toBe(expected)
+      if (scenario === 'input' || outputGone) {
+        const live = solveGraphTypes(doc.graphs.g0!, resolve).diagnostics
+        expect(live.some((entry) => entry.code === 'solve.portMissing')).toBe(true)
+        expect(uniqueProblemDiagnostics(live, doc)).toEqual(live)
+        for (const combined of [[...live, ...diagnostics], [...diagnostics, ...live]]) {
+          const groups = groupNodeProblems(combined, doc, 'g0', [])
+          expect(groups).toHaveLength(1)
+          expect(groups[0]!.lines).toHaveLength(1)
+          expect(problemDisplay(groups[0]!.lines[0]!.diagnostic, doc, { resolve })).toBe(expected)
+        }
+      }
+    }
+    for (const scenario of ['input', 'output', 'dangling-input', 'dangling-output', 'member', 'fanout'] as const) {
+      const output = scenario.endsWith('output')
+      const gone = scenario.startsWith('dangling')
+      const schemas: NodeSchema[] = [
+        { type: 'StoredWork', displayName: 'Update value', category: 'test', source: 'v3', isOutputNode: false, body: [
+          { kind: 'input', id: 'current_value', displayName: 'Current value', type, optional: true },
+          { kind: 'output', id: 'available', displayName: 'Available result', type },
+          { kind: 'group', id: 'items', keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 }, grows: 'button', minMembers: 0,
+            value: { kind: 'input', id: 'value', type, optional: true } },
+        ] },
+        { type: 'Source', displayName: 'Read value', category: 'test', source: 'v3', isOutputNode: false, body: [{ kind: 'output', id: 'out', type }] },
+        { type: 'Sink', displayName: 'Result', category: 'test', source: 'v3', isOutputNode: true,
+          body: [{ kind: 'input', id: 'value', type, optional: true }] },
+      ]
+      const resolve = (key: string) => schemas.find((entry) => entry.type === key)
+      const doc: WorkflowDocument = { ...document(), graphs: {
+        g0: { id: asGraphDefId('g0'), name: 'Root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+          instance: { id: asNodeId('instance'), type: '#inner', values: {} },
+          source: { id: asNodeId('source'), type: 'Source', values: {} },
+          sink: { id: asNodeId('sink'), type: 'Sink', values: {} },
+        }, links: { delivery: { id: asLinkId('delivery'),
+          from: { node: asNodeId(output ? 'instance' : 'source'), port: asPortId(output ? 'exposed' : 'out') },
+          to: { node: asNodeId(output ? 'sink' : 'instance'), port: asPortId(output ? 'value' : 'exposed') },
+        } } },
+        inner: { id: asGraphDefId('inner'), name: 'Processing', nextOrdinal: 2, nets: {}, links: {}, reroutes: {}, nodes: {
+          work: { id: asNodeId('work'), type: 'StoredWork', title: 'Renamed worker', values: {} },
+          good: { id: asNodeId('good'), type: 'StoredWork', title: 'Good worker', values: {} },
+        }, boundary: { body: [{ kind: output ? 'output' : 'input', id: 'exposed', displayName: 'Shared value',
+          binds: { kind: 'port', node: asNodeId(gone ? 'gone' : scenario === 'fanout' ? 'good' : 'work'),
+            port: asPortId(scenario === 'fanout' ? 'current_value' : scenario === 'member' ? 'items.item0' : 'removed') },
+          ...(scenario === 'fanout' ? { alsoBinds: [{ kind: 'port' as const, node: asNodeId('work'), port: asPortId('removed') }] } : {}),
+        }] } },
+      } }
+      const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
+      const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
+      const groups = groupNodeProblems(diagnostics.filter((entry) => entry.code.startsWith('boundary.')), doc, 'g0', [])
+      const lines = groups.flatMap((group) => problemBoxLines(group.lines,
+        [{ key: output ? outputRowKey('exposed') : 'exposed', name: 'Shared value', field: false }], () => '',
+        (line) => compilerProblemMessage(line.diagnostic, doc, { resolve }) ?? line.diagnostic.message))
+      expect(lines, scenario).toHaveLength(1)
+      const message = gone ? 'the node it was connected to inside is gone.'
+        : scenario === 'member' ? 'the slot it fed on "Renamed worker" is no longer there.'
+        : output ? '"Renamed worker" no longer has the output that fed it.' : '"Renamed worker" no longer has the input it fed.'
+      expect(`${lines[0]!.rowName}: ${lines[0]!.message}`, scenario).toBe(`Shared value: ${message}`)
+      expect(lines[0]!.message, scenario).not.toMatch(/\[|StoredWork|exposed|removed|items\.lost|boundary|port/u)
+    }
   })
 
   it('keeps coded run warnings on their occurrence through replay and log eviction without failing the run', () => {

@@ -71,7 +71,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
     setLastValid(result.code)
     setHue(pickedColor(result.color, untrack(hue)).h)
   })
-  const draft = createMemo(() => colorFieldDraft(text(), storedCode ?? storedText, lastValid(), withOpacity))
+  const draft = createMemo(() => colorFieldDraft(text(), lastValid(), withOpacity))
   const point = createMemo((): CanvasColorPoint => pickedColor(parseColorText(draft().live)!, hue()))
 
   // The default first, then the colors stored in this workflow by use. They
@@ -116,19 +116,15 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
     setInvalid(undefined)
   }
 
-  // What leaving the field does now: close (nothing to store, or the text is
-  // not a color and the stored color stays), store, or stay open while a
-  // store is in flight or the value fails the check every value passes.
+  // Leaving stores the picker's color, including while text is incomplete.
+  // A pending or refused store keeps the editor open.
   const [invalid, setInvalid] = createSignal<string>()
   type Plan = { readonly kind: 'close' } | { readonly kind: 'blocked' } | { readonly kind: 'store'; readonly value: Json }
   const plan = (): Plan => {
     if (!live || props.commitPending()) return { kind: 'blocked' }
-    if (text() === storedText) return { kind: 'close' }
-    const result = resolveColorText(text(), withOpacity)
-    // Text that is not a color, or another spelling of the stored color,
-    // leaves the stored value as it is.
-    if (result.kind === 'invalid' || result.code === storedCode) return { kind: 'close' }
-    const value: Json = integer ? Number.parseInt(result.code.slice(1, 7), 16) : result.code
+    const code = draft().enter
+    if (code === storedCode) return { kind: 'close' }
+    const value: Json = integer ? Number.parseInt(code.slice(1, 7), 16) : code
     if (jsonSameValue(value, ed.initial ?? null)) return { kind: 'close' }
     const problem = widgetCommitError(host.app.widgetRegistryForTab(ed.tab).kind(spec.widgetType), value, spec)
     if (problem !== undefined) { setInvalid(problem); return { kind: 'blocked' } }
@@ -257,8 +253,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         {...(shown === undefined ? {} : { problem: shown, problemId })}
         pending={props.commitPending()}
         droppedOpacity={result.droppedOpacity}
-        enter={{ verb: shown !== undefined || result.enter === storedCode ? 'keeps' : 'stores', color: shown === undefined ? result.enter : storedCode ?? result.enter }}
-        {...(result.invalid ? { preview: result.live } : {})}
+        picked={result.live}
         {...(storedCode === undefined ? {} : { saved: storedCode, onSaved: () => { choose(storedCode); input?.focus() } })}
         savedHidden={!showsSaved()}
         {...(defaultCode === undefined ? {} : { defaultColor: defaultCode, onDefault: () => { choose(defaultCode); input?.focus() } })}

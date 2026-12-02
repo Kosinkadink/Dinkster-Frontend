@@ -142,9 +142,9 @@ describe('typed color text', () => {
     expect(resolveColorText('#3366cc', false)).toMatchObject({ kind: 'color', code: '#3366cc', droppedOpacity: false })
   })
 
-  it('holds the last valid color while the text is not a color, and keeps the stored one for Enter', () => {
-    expect(colorFieldDraft('cc6x', '#3366cc', '#cc6633', false)).toEqual({ invalid: true, enter: '#3366cc', droppedOpacity: false, live: '#cc6633' })
-    expect(colorFieldDraft('teal', '#3366cc', '#cc6633', false)).toEqual({ invalid: false, enter: '#008080', droppedOpacity: false, live: '#008080' })
+  it('holds the last valid color while the text is not a color, and stores it on Enter', () => {
+    expect(colorFieldDraft('cc6x', '#cc6633', false)).toEqual({ invalid: true, enter: '#cc6633', droppedOpacity: false, live: '#cc6633' })
+    expect(colorFieldDraft('teal', '#cc6633', false)).toEqual({ invalid: false, enter: '#008080', droppedOpacity: false, live: '#008080' })
   })
 
   it('keeps a grey, white or black at the hue the edit was at, and the RGB of a fully clear color', () => {
