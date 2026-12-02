@@ -77,7 +77,7 @@
 /* Leave room for centered loading at desktop width and below-facts loading on narrow screens. */
 .dinkster-project-detail-load-example { height: calc(var(--dinkster-space-32) * 23); }
 .storage-folders { display: grid; gap: var(--dinkster-space-8); min-width: 0; padding: var(--dinkster-space-12); }
-.storage-places-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-8); min-width: 0; }
+.storage-places-heading { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-8); min-width: 0; margin-bottom: var(--dinkster-space-8); }
 .storage-place-title { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; }
 .storage-place-color { flex: none; width: var(--dinkster-space-8); height: var(--dinkster-space-8); }
 .storage-place-facts { display: flex; justify-content: space-between; align-items: baseline; gap: var(--dinkster-space-8); min-width: 0; }
