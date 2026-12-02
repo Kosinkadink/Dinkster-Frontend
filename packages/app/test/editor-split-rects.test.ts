@@ -104,15 +104,23 @@ describe('splitRatioAtPointer', () => {
 
 describe('splitDropTargetAt', () => {
   const rects = computeSplitRects(split(group('g1'), group('g2')), region)
-  // g1 pane: 0..400 wide, 600 tall; bands: x = min(100, 160) = 100, y = min(150, 160) = 150
+  // g1 pane: 0..400 wide, 600 tall; bands are the outer thirds: x < 133.3 or >= 266.7, y < 200 or >= 400
 
   it('resolves edge bands, center, and the containing pane', () => {
-    expect(splitDropTargetAt(rects, 50, 300)).toEqual({ groupId: 'g1', zone: 'left' })
-    expect(splitDropTargetAt(rects, 350, 300)).toEqual({ groupId: 'g1', zone: 'right' })
-    expect(splitDropTargetAt(rects, 200, 50)).toEqual({ groupId: 'g1', zone: 'top' })
-    expect(splitDropTargetAt(rects, 200, 550)).toEqual({ groupId: 'g1', zone: 'bottom' })
-    expect(splitDropTargetAt(rects, 200, 300)).toEqual({ groupId: 'g1', zone: 'center' })
+    expect(splitDropTargetAt(rects, 120, 300)).toEqual({ groupId: 'g1', zone: 'left' })
+    expect(splitDropTargetAt(rects, 280, 300)).toEqual({ groupId: 'g1', zone: 'right' })
+    expect(splitDropTargetAt(rects, 200, 180)).toEqual({ groupId: 'g1', zone: 'top' })
+    expect(splitDropTargetAt(rects, 200, 420)).toEqual({ groupId: 'g1', zone: 'bottom' })
+    expect(splitDropTargetAt(rects, 140, 300)).toEqual({ groupId: 'g1', zone: 'center' })
+    expect(splitDropTargetAt(rects, 260, 300)).toEqual({ groupId: 'g1', zone: 'center' })
     expect(splitDropTargetAt(rects, 606, 300)).toEqual({ groupId: 'g2', zone: 'center' })
+  })
+
+  it('a wide canvas splits anywhere in its outer thirds, not only at the edge', () => {
+    const wide = computeSplitRects(group('g1'), { x: 0, y: 0, width: 1500, height: 900 })
+    expect(splitDropTargetAt(wide, 480, 450)).toEqual({ groupId: 'g1', zone: 'left' })
+    expect(splitDropTargetAt(wide, 1020, 450)).toEqual({ groupId: 'g1', zone: 'right' })
+    expect(splitDropTargetAt(wide, 750, 450)).toEqual({ groupId: 'g1', zone: 'center' })
   })
 
 })
