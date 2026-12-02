@@ -355,7 +355,9 @@ export class DinksterNormalizer implements EventNormalizer {
         }
         return [
           { kind: 'regionFinished', execution, timestamp, runtimeNodeId: nodeId, iterations },
-          ...nodeState({ state: 'done', ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']) }),
+          ...(detail?.['unmadeOutputs'] === undefined ? [] : nodeState({
+            state: 'done', ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']),
+          })),
         ]
       }
       case 'region_iteration_started':
