@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import type { AssetLocation, DinksterConnection } from '@dinkster/client'
 import { Copy, ExternalLink } from 'lucide-solid'
-import { PageLoadError, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import { copyText, PageLoadError, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
@@ -64,7 +64,7 @@ export function AssetFileLocation(props: {
     setBusy(true)
     setError('')
     try {
-      if (path !== undefined) await navigator.clipboard.writeText(path)
+      if (path !== undefined) await copyText(path)
       else if (canReveal()) {
         const bridge = desktopFileBridge()!
         if (location) await bridge.revealFile!(url, identity, location.storage === 'mount'

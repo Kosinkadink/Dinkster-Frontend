@@ -1,5 +1,5 @@
 import { createSignal, For, onCleanup, Show } from 'solid-js'
-import { ProductCommandBlock } from '@dinkster/ui'
+import { copyText, ProductCommandBlock } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import Eye from 'lucide-solid/icons/eye'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
@@ -128,7 +128,7 @@ export function NodeInstallPrompt(props: { readonly app: AppState; readonly requ
       }
       throw error
     }
-    await navigator.clipboard.writeText(command)
+    await copyText(command)
     try { backend() }
     catch (error) {
       if (!disposed && plan() === reviewed) {

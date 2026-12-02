@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component, type JSX } from 'solid-js'
 import { assetMultiSelect, formatByteSize, rankSearch, type CollectionEntry, type CollectionPageRequest, type Json, type JsonObject } from '@dinkster/core'
-import { ProductMenu, ProductModelList, ProductPanelMessage, ProductTextButton, type PageLoadError, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
+import { copyText, ProductMenu, ProductModelList, ProductPanelMessage, ProductTextButton, type PageLoadError, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
 import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
@@ -1001,7 +1001,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                   icon={Ellipsis} iconOnly fill="quiet" label={message('library.detail.actions')}
                   items={[{ label: message('library.detail.copy'), onSelect: () => {
                     const current = detail()
-                    void navigator.clipboard.writeText([
+                    void copyText([
                       `${message('assets.fact.name')}: ${current.modelName}`,
                       `${message('library.models.file')}: ${modelVersionFile(current.variant) || message('assets.logicalModel.notDownloaded')}`,
                       `${message('library.models.folder')}: ${[...new Set(current.variant.providers.map((provider) => provider.label))].join(', ')}`,
