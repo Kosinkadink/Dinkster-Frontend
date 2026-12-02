@@ -421,7 +421,7 @@ describe('Assets dock body', () => {
       listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready' }],
       listMountEntries: async (mount: string | undefined, request: { path?: string; recursive?: boolean; folders?: boolean }) => {
         requests.push({ mount, ...request })
-        const folders = ({ '': ['nested'], nested: ['middle'], 'nested/middle': ['leaf'] } as Record<string, string[]>)[request.path ?? ''] ?? []
+        const folders = ({ '': ['nested', 'b', 'c', 'd', 'e'], nested: ['middle'], 'nested/middle': ['leaf'] } as Record<string, string[]>)[request.path ?? ''] ?? []
         return { entries: [], folders, folderCounts: Object.fromEntries(folders.map((name) => [name, 1])) }
       },
       assetUrl: () => '',
@@ -431,6 +431,10 @@ describe('Assets dock body', () => {
     try {
       await vi.waitFor(() => expect(folderRow(root, 'nested')).toBeDefined())
       expect(place(root)).toBe('Inputs')
+      // Five folders are more than four: four rows, then one that opens the fifth.
+      expect(folderRows(root).map((row) => row.textContent)).toEqual(['nested1', 'b1', 'c1', 'd1'])
+      root.querySelector<HTMLButtonElement>('[data-testid="asset-folders-more"]')!.click()
+      await vi.waitFor(() => expect(folderRows(root)).toHaveLength(5))
       expect(requests.at(-1)).toMatchObject({ mount: 'input', path: '', recursive: true, folders: true })
       folderRow(root, 'nested')!.click()
       await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ mount: 'input', path: 'nested', recursive: true }))

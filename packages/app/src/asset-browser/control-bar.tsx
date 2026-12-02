@@ -191,7 +191,7 @@ export function AssetFolderRows(props: {
 }) {
   const [expanded, setExpanded] = createSignal(false)
   createEffect(() => { props.scope; setExpanded(false) })
-  const shown = () => expanded() || props.rows.length <= ROWS_SHOWN + 1 ? props.rows : props.rows.slice(0, ROWS_SHOWN)
+  const shown = () => expanded() || props.rows.length <= ROWS_SHOWN ? props.rows : props.rows.slice(0, ROWS_SHOWN)
   return <Show when={props.rows.length > 0}>
     <div class="asset-folders" role="list" aria-label={props.label}>
       <For each={shown()}>{(row) => <div role="listitem">

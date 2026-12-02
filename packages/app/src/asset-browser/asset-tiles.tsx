@@ -58,8 +58,6 @@ export interface AssetPreview {
   readonly lineCount?: number
 }
 
-/** Text larger than this shows its icon and size, not its lines. */
-const TEXT_PREVIEW_BYTES = 256 * 1024
 const TEXT_PREVIEW_LINES = 8
 const PREVIEW_CACHE_SIZE = 400
 
@@ -141,13 +139,28 @@ async function loadPreview(entry: CollectionEntry, family: AssetFamily, assetUrl
     const picture = URL.createObjectURL(body)
     return { picture, ...sourceSize(response.headers.get('X-Dinkster-Source-Size')), ...(Number.isFinite(duration) ? { duration } : {}) }
   }
-  if (family === 'text' && item?.size !== undefined && item.size <= TEXT_PREVIEW_BYTES) {
+  if (family === 'text') {
+    // Streamed, so a large file is counted without holding it: only the
+    // first lines are kept as text.
     const response = await fetch(assetUrl(digest), { signal })
-    if (!response.ok) throw new Error(`Text request failed (${response.status})`)
-    const text = await response.text()
-    const lines = text.split(/\r?\n/u)
-    if (lines.at(-1) === '') lines.pop()
-    return { lines: lines.slice(0, TEXT_PREVIEW_LINES), lineCount: lines.length }
+    if (!response.ok || response.body === null) throw new Error(`Text request failed (${response.status})`)
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let head = ''
+    let breaks = 0
+    let last = ''
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const chunk = decoder.decode(value, { stream: true })
+      if (chunk === '') continue
+      if (breaks < TEXT_PREVIEW_LINES) head += chunk
+      for (let at = chunk.indexOf('\n'); at >= 0; at = chunk.indexOf('\n', at + 1)) breaks++
+      last = chunk.at(-1)!
+    }
+    signal.throwIfAborted()
+    const lineCount = breaks + (last !== '' && last !== '\n' ? 1 : 0)
+    return { lines: head.split(/\r?\n/u).slice(0, Math.min(TEXT_PREVIEW_LINES, lineCount)), lineCount }
   }
   return {}
 }
