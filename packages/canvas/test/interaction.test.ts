@@ -6743,7 +6743,7 @@ describe('Inputs panel fields', () => {
   it('edits the defaults a new subgraph node starts with when entered from no node', () => {
     const store = new DocumentStore(workflow(), coreCommandRegistry())
     const scene = pressPlus(store)
-    expect(scene.boundaryNodes[0]!.layout.subtitle).toBe('defaults')
+    expect(scene.boundaryNodes[0]!.layout.subtitle).toBe('of Soften')
     expect(radiusOf(store, 'g1', 'inner')).toBe(5)
     expect(radiusOf(store, 'g0', 'soft')).toBe(6)
     expect(radiusOf(store, 'g0', 'strong')).toBe(12)

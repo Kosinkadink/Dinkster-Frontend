@@ -2345,8 +2345,8 @@ export function layoutNode(
   }
 
   // Width: pure function of content. A row in boxes needs its insets too.
-  const titleRenamed = node.title !== undefined && node.title !== schema.displayName
-  const title = node.title ?? schema.displayName
+  const title = schema.source === 'subgraph' ? schema.displayName : node.title ?? schema.displayName
+  const titleRenamed = title !== schema.displayName
   const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title')
   let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + tokens.padX + canvasPaintTokens.node.titleWidthPadding)
   let fieldDepth = 0

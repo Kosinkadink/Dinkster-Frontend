@@ -1284,6 +1284,19 @@ const nodeSetTitle: CommandDefinition = {
     const node = def.nodes[params.nodeId]
     if (!node)
       return [err('node.missing', `node.setTitle: unknown node '${params.nodeId}'`)]
+    const subgraphId = subgraphDefIdOf(node.type)
+    if (subgraphId !== undefined) {
+      const subgraph = doc.graphs[subgraphId]
+      if (!subgraph) return [err('graph.missing', `node.setTitle: unknown subgraph '${subgraphId}'`)]
+      if (params.title !== null) tx.set(['graphs', subgraphId, 'name'], params.title)
+      for (const graph of Object.values(doc.graphs)) {
+        for (const use of Object.values(graph.nodes)) {
+          if (use.type === node.type && use.title !== undefined)
+            tx.remove(['graphs', graph.id, 'nodes', use.id, 'title'])
+        }
+      }
+      return []
+    }
     const path = ['graphs', params.graphId as string, 'nodes', params.nodeId, 'title']
     if (params.title === null) {
       if (node.title !== undefined) tx.remove(path)
