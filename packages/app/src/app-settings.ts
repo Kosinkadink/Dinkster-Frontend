@@ -106,4 +106,11 @@ export function registerAppSettings(settings: SettingsRegistry): void {
     defaultValue: true,
     get description() { return t('settings.execution.mirrorPreviews.description') },
   })
+  settings.register({
+    id: 'execution.videoAutoplay',
+    get name() { return t('settings.execution.videoAutoplay.name') },
+    type: 'boolean',
+    defaultValue: true,
+    get description() { return t('settings.execution.videoAutoplay.description') },
+  })
 }

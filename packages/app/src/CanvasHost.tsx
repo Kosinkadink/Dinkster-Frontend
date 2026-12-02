@@ -1038,8 +1038,45 @@ export function NodeMediaOverlay(props: {
   readonly onActiveChange?: (active: boolean) => void
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: (preferences: VideoPreferences) => void
+  /** Whether a video starts by itself, from Settings. */
+  readonly autoplay?: boolean
+  /**
+   * The open preview's "Preview" heading row sits just above `rect`. It shows
+   * the video's size and frame rate or the sound's length, and Download while
+   * the pointer is over the preview or Download has keyboard focus.
+   */
+  readonly heading?: { readonly state?: string | undefined; readonly count?: string | undefined } | undefined
+  /** The pointer, in screen pixels, while it is over the canvas or a preview. */
+  readonly pointer?: { readonly x: number; readonly y: number } | undefined
 }) {
-  const style = () => ({ ...overlayClipStyle(props.rect, props.canvas), opacity: props.opacity ?? 1 })
+  const message = useAppMessage()
+  const caption = () => props.heading === undefined ? 0 : defaultTokens.previewCaptionHeight
+  // The overlay spans the heading row and the player, in screen pixels.
+  const area = (): EditorWorldRect => ({
+    x: props.rect.x, y: props.rect.y - caption() * props.scale,
+    width: props.rect.width, height: props.rect.height + caption() * props.scale,
+  })
+  const style = () => ({
+    ...overlayClipStyle(area(), props.canvas), opacity: props.opacity ?? 1,
+    '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
+  })
+  const [videoFacts, setVideoFacts] = createSolidSignal<string>()
+  const [length, setLength] = createSolidSignal(0)
+  const [videoDownload, setVideoDownload] = createSolidSignal<NonNullable<NodePreview['download']>>()
+  const [actionFocused, setActionFocused] = createSolidSignal(false)
+  const download = () => props.media.kind === 'video' ? videoDownload() : props.media.download
+  const facts = (): string | undefined => {
+    if (props.media.kind === 'audio') return length() > 0 ? mediaClock(length()) : undefined
+    return videoFacts()
+  }
+  const hovered = () => {
+    const pointer = props.pointer
+    const rect = area()
+    return pointer !== undefined && pointer.x >= rect.x && pointer.x < rect.x + rect.width && pointer.y >= rect.y && pointer.y < rect.y + rect.height
+  }
+  const actionsShown = () => hovered() || actionFocused() || globalThis.matchMedia?.('(hover: hover)').matches !== true
+  const headingLeft = () => pictureCaptionControls(defaultTokens.previewCaptionHeight,
+    previewHeadingTextWidth('Preview', previewHeadingFonts().label), { download: false, open: false }).start
   const forwardWheel = (event: WheelEvent): void => {
     event.preventDefault()
     props.canvas.dispatchEvent(new WheelEvent('wheel', {
@@ -1056,19 +1093,38 @@ export function NodeMediaOverlay(props: {
   }
   return (
     <div class="node-media-overlay" data-node-id={props.ownerId} data-media-kind={props.media.kind} style={style()} onWheel={forwardWheel}>
-      <NodeMediaWorld rect={props.rect} scale={props.scale}>
-        <Show when={props.media.kind !== 'video' && props.media.download}>
-          {(download) => <PreviewDownload class="node-output-download" download={download()} label="Download" />}
-        </Show>
-        <Show when={props.media.kind === 'video'} fallback={
-          <AudioTransport media={props.media} interactive onActiveChange={(active) => props.onActiveChange?.(active)} />
-        }>
-          <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
-            onActiveChange={props.onActiveChange} />
-        </Show>
+      <NodeMediaWorld rect={area()} scale={props.scale}>
+        <Show when={props.heading}>{(heading) =>
+          <div class="node-output-heading" role="group" aria-label={message('mediaPlayer.heading')}
+            data-actions-at-rest={actionsShown() ? undefined : ''}
+            style={{ left: `${headingLeft()}px`, height: `${caption()}px`, font: previewHeadingFonts().detail }}
+            onFocusIn={(event) => setActionFocused((event.target as Element).matches(':focus-visible'))}
+            onFocusOut={() => setActionFocused(false)}>
+            <Show when={heading().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
+            <Show when={heading().count}>{(count) => <span class="node-output-count">{count()}</span>}</Show>
+            <Show when={facts()}>{(text) => <span class="node-output-heading-detail" data-testid="media-heading-facts">{text()}</span>}</Show>
+            <Show when={download()}>
+              {(target) => <PreviewDownload class="node-output-heading-download" download={target()} label={message('appView.images.download')} icon={Download} />}
+            </Show>
+          </div>
+        }</Show>
+        <div class="node-media-body">
+          <Show when={props.media.kind === 'video'} fallback={
+            <AudioTransport media={props.media} interactive onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
+          }>
+            <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
+              autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload}
+              onActiveChange={props.onActiveChange} />
+          </Show>
+        </div>
       </NodeMediaWorld>
     </div>
   )
+}
+
+const mediaClock = (seconds: number): string => {
+  const whole = Math.max(0, Math.floor(seconds))
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
 /**
@@ -3248,10 +3304,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     createEffect(() => renderer.setTypeDisplayNames((registry() ?? keptRegistry())?.typeDisplayNames))
     createEffect(() => renderer.setRenamingNode(nodePrompt()?.nodeId))
     // A picture whose heading controls are mounted shows its count and size there.
-    createEffect(() => renderer.setPreviewHeadingControls(Object.fromEntries(visibleOutputPreviewKeys().flatMap((key) => {
-      const item = outputImagePreviewFor(key)
-      return item?.heading === undefined ? [] : [[item.id, true as const]]
-    }))))
+    // So does a video or a sound whose player is mounted, with its facts and Download.
+    createEffect(() => renderer.setPreviewHeadingControls(Object.fromEntries([
+      ...visibleOutputPreviewKeys().flatMap((key) => {
+        const item = outputImagePreviewFor(key)
+        return item?.heading === undefined ? [] : [[item.id, true as const]]
+      }),
+      ...visibleMediaPreviewIds().flatMap((id) => mediaPreviewById().get(id)?.media.kind === 'model3d' ? [] : [[id, true as const]]),
+    ])))
     createEffect(() => {
       const summaries = { ...editorSummaries() }
       const tab = activeTab()
@@ -7544,7 +7604,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const rememberWindowPointer = (e: PointerEvent): void => {
       lastClientPointer = { x: e.clientX, y: e.clientY }
       // Over the canvas or a preview's own controls, the pointer can be over a preview.
-      setPreviewPointer(e.target === canvasEl || (e.target instanceof Element && e.target.closest('.node-output-pager'))
+      setPreviewPointer(e.target === canvasEl || (e.target instanceof Element && e.target.closest('.node-output-pager, .node-media-overlay'))
         ? lastClientPointer : undefined)
     }
     const forgetPreviewPointer = (e: PointerEvent): void => {
@@ -8939,6 +8999,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   const tab = activeTab()
                   return tab?.store.doc.view.graphs[currentGraphId(tab)]?.nodes[id]?.video
                 })()}
+                autoplay={(() => { settingsTick(); return props.app.settings.get<boolean>('execution.videoAutoplay') })()}
+                heading={{
+                  state: currentItem().media.state === 'cached' ? 'last resolved' : currentItem().media.state === 'estimate' ? '\u2248 before running' : undefined,
+                  count: (currentItem().media.count ?? 0) > 1 ? `${(currentItem().media.index ?? 0) + 1}/${currentItem().media.count}` : undefined,
+                }}
+                pointer={previewPointer()}
                 onVideoPreferences={(video) => {
                   const tab = activeTab()
                   if (tab) props.app.dispatchTo(tab, { command: 'view.setNodeVideo', params: { graphId: currentGraphId(tab), nodeId: id, video } })

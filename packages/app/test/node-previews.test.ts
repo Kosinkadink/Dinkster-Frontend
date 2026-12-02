@@ -713,6 +713,26 @@ describe('peekSource negative cache', () => {
     }
   })
 
+  it('offers a sound output for download as one WAV fetched only when pressed', async () => {
+    const requests: string[] = []
+    const valuesClient = new DinksterValuesClient({
+      baseUrl: 'http://backend', clientId: 'client-1', fetchFn: async (url) => {
+        const rendition = new URL(url).searchParams.get('rendition')
+        if (rendition !== null) requests.push(rendition)
+        return rendition !== null
+          ? new Response(bytesOfMedia('audio/wav').buffer as ArrayBuffer, { status: 200, headers: { 'Content-Type': 'audio/wav', 'X-Dinkster-Fingerprint': 'fp', 'X-Dinkster-Rendition': rendition } })
+          : new Response(JSON.stringify({ available: true, descriptor: { typeId: 'AUDIO', fingerprint: 'fp', meta: { duration: 2 } }, renditions: [{ kind: 'wav', mime: 'audio/wav' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      },
+    })
+    const loaded = await loader().peekSource(valuesClient, exec({}), [{ node: 'n1', output: 'sound' }], 'scene1')!.load()
+    expect(loaded).toMatchObject({ kind: 'audio', download: { name: 'sound.wav' } })
+    expect(requests).toEqual([])
+    const blob = await loaded.download!.load!(new AbortController().signal)
+    expect(requests).toEqual(['wav'])
+    expect(blob.type).toBe('audio/wav')
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytesOfMedia('audio/wav'))
+  })
+
   it('a comfy.IMAGE with no declared rendition stays previewless but retryable', async () => {
     const fetchFn = vi.fn<FetchLike>(async () => new Response(JSON.stringify({
       available: true,

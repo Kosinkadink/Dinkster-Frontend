@@ -1060,9 +1060,25 @@ export function createPreviewLoader(deps: {
               return preview
             } catch (error) { model.release(); throw error }
           }
-          if (result.audio !== undefined) return {
-            kind: 'audio', src: '',
-            audio: audioPreview(values, result.audio.query, result.audio.descriptor, result.audio.renditions),
+          if (result.audio !== undefined) {
+            const { query, descriptor, renditions } = result.audio
+            // Playback streams bounded windows; Download asks for the whole sound as one WAV only when pressed.
+            const wav = renditions.find((entry) => entry.kind === 'wav' && entry.mime === 'audio/wav')
+            return {
+              kind: 'audio', src: '',
+              audio: audioPreview(values, query, descriptor, renditions),
+              ...(wav === undefined ? {} : { download: {
+                src: '', name: downloadNameForRendition(result.output, 'audio/wav'),
+                load: async (signal: AbortSignal) => {
+                  const sound = await values.rendition(query, 'wav', {
+                    signal, descriptor, ...(wav.version === undefined ? {} : { rendererVersion: wav.version }),
+                  })
+                  if (!sound.available) throw new Error(sound.error)
+                  if (sound.mime !== 'audio/wav') throw new Error('The engine did not return a WAV file.')
+                  return new Blob([sound.bytes], { type: 'audio/wav' })
+                },
+              } }),
+            }
           }
           const batch = result.imageBatch
           const mediaType = result.mime
