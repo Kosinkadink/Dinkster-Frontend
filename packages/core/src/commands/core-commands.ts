@@ -163,11 +163,7 @@ function regionFromJson(value: Json | undefined): RegionContract | undefined {
   }
 }
 
-function regionNode(
-  doc: WorkflowDocument,
-  params: JsonObject,
-  command: string,
-): { graphId: string; nodeId: string; region: RegionContract } | readonly Diagnostic[] {
+function regionNode(doc: WorkflowDocument, params: JsonObject, command: string): { graphId: string; nodeId: string; region: RegionContract } | readonly Diagnostic[] {
   const def = graphOf(doc, params.graphId)
   if (!def) return [err('graph.missing', `${command}: unknown graph '${String(params.graphId)}'`)]
   if (typeof params.nodeId !== 'string') return [err('params.invalid', `${command}: nodeId must be a string`)]
@@ -256,7 +252,7 @@ const regionSetRepeat: CommandDefinition = {
     const { graphId, nodeId } = params
     if (params.enabled) {
       if (node.region?.kind === 'repeat') return []
-      const elementPorts = [...new Set((params.elementPorts as string[] | undefined) ?? [])]
+      const elementPorts = [...new Set(params.elementPorts as string[] | undefined ?? [])]
       const inputs = new Set(boundaryItems(body.boundary, 'inputs').map((item) => String(item.id)))
       if (elementPorts.some((id) => !inputs.has(id)))
         return [err('boundary.itemMissing', 'Repeat each item inputs must be entering pins')]
@@ -978,7 +974,7 @@ function removeWiresOfGoneMembers(
     else if (wire.kind === 'net') removeNet(graphId, wire.id, tx)
   }
   // As removing a forward by hand does: the output item goes.
-  const forwards = new Set(gone.flatMap((wire) => (wire.kind === 'forward' ? [wire.id] : [])))
+  const forwards = new Set(gone.flatMap((wire) => wire.kind === 'forward' ? [wire.id] : []))
   if (forwards.size > 0) tx.set(['graphs', graphId, 'boundary'], withBoundaryItems(def.boundary, 'outputs',
     boundaryItems(def.boundary, 'outputs').filter((item) => !forwards.has(item.id))) as unknown as Json)
 }

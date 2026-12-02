@@ -1074,31 +1074,41 @@ describe('replace a node or selection', () => {
     },
   )
 
-  it.each(['some', 'none', 'all'] as const)('keeps matching remote choice deliveries and reports only missing ones, %s', (survivors) => {
+  it.each((['some', 'none', 'all'] as const).flatMap((survivors) =>
+    (['input', 'output'] as const).flatMap((direction) => [false, true].map((net) => ({ survivors, direction, net })))))
+  ('keeps matching remote choice deliveries and reports only missing ones, $survivors $direction net=$net', ({ survivors, direction, net }) => {
     const old = schema('old', [output('trigger', 'BOOLEAN')])
     const target = schema('target', [])
-    const sink = schema('sink', [input('in', 'IMAGE')])
+    const sink = schema('sink', [direction === 'input' ? output('out', 'IMAGE') : input('in', 'IMAGE')])
+    const pin = direction === 'input' ? input : output
     const remote = schema('remote', [
       input('trigger', 'BOOLEAN'),
       { kind: 'choice', id: 'mode', required: true, shared: [], leader: '"on" if linked(trigger) else "off"', options: [
-        { key: 'on', rows: [output('main', 'IMAGE'), output('detail', 'IMAGE')] },
-        { key: 'off', rows: survivors === 'none' ? [output('latent', 'LATENT')] :
-          [output('main', 'IMAGE'), ...(survivors === 'all' ? [output('extra', 'IMAGE')] : [])] },
+        { key: 'on', rows: [pin('main', 'IMAGE'), pin('detail', 'IMAGE')] },
+        { key: 'off', rows: survivors === 'none' ? [pin('latent', 'LATENT')] :
+          [pin('main', 'IMAGE'), ...(survivors === 'all' ? [pin('extra', 'IMAGE')] : [])] },
       ] },
     ])
+    const delivery = (id: string, port: string, external: string) => direction === 'output'
+      ? link(id, 'remote', `mode.${port}`, external, 'in') : link(id, external, 'out', 'remote', `mode.${port}`)
+    const deliveries = [delivery('main', 'main', 'a'), delivery('detail', 'detail', 'b')]
     const test = fixture([old, target, sink, remote], { old: 'old', remote: 'remote', a: 'sink', b: 'sink' }, [
       link('trigger', 'old', 'trigger', 'remote', 'trigger'),
-      link('main', 'remote', 'mode.main', 'a', 'in'),
-      link('detail', 'remote', 'mode.detail', 'b', 'in'),
-    ])
+      ...(net ? [] : deliveries),
+    ], net ? { nets: Object.fromEntries(deliveries.map((wire) => [wire.id, {
+      id: wire.id, name: wire.id, source: wire.from, sinks: [wire.to],
+    }])) } : {})
     const plan = test.replace(['old'], target)
     expect(plan.losses.map((wire) => wire.id)).toEqual(['trigger'])
     expect(plan.callerLosses.map((loss) => loss.wire.id).sort()).toEqual(
-      survivors === 'all' ? [] : survivors === 'some' ? ['detail'] : ['detail', 'main'])
-    expect(test.store.doc.graphs.g0!.links).toEqual(Object.fromEntries([
-      ...(survivors === 'none' ? [] : [link('main', 'remote', 'mode.main', 'a', 'in')]),
-      ...(survivors === 'all' ? [link('detail', 'remote', 'mode.extra', 'b', 'in')] : []),
-    ].map((wire) => [wire.id, wire])))
+      (survivors === 'all' ? [] : survivors === 'some' ? ['detail'] : ['detail', 'main']).map((id) => net ? `${id}:0` : id))
+    const expected = [
+      ...(survivors === 'none' ? [] : [delivery('main', 'main', 'a')]),
+      ...(survivors === 'all' ? [delivery('detail', 'extra', 'b')] : []),
+    ]
+    const actual = test.store.doc.graphs.g0!
+    expect(net ? Object.values(actual.nets).flatMap((net) => net.sinks.map((to) => ({ id: net.id, from: net.source, to }))) :
+      Object.values(actual.links)).toEqual(expected)
     const resolve = (type: string) => [old, target, sink, remote].find((item) => item.type === type)
     expect(solveGraphTypes(test.store.doc.graphs.g0!, resolve, { promoteGhosts: false }).diagnostics).toEqual([])
     test.undo()
