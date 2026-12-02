@@ -662,7 +662,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   // Models: the rows of every model of the field's type, from every model folder.
   const modelTypeLabel = useModelKindLabel('singular')
   const modelTypesLabel = useModelKindLabel()
-  const modelVersionFile = (model: LogicalModel, variant: LogicalModelVariant): string | undefined =>
+  const versionPath = (model: LogicalModel, variant: LogicalModelVariant): string | undefined =>
     models?.localRef(model, variant)?.virtualPath.replace(/^mounts\/[^/]+\//u, '')
   const modelsOfType = createMemo((): readonly LogicalModel[] => {
     const kind = assetBrowseKind()
@@ -672,13 +672,13 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   /** The folders inside the open model folder that hold models of this type. */
   const modelSubfolders = createMemo((): readonly string[] => modelFolder() === '' ? [] : [...new Set(modelsOfType().flatMap((model) =>
     model.variants.flatMap((variant) => {
-      const file = modelVersionFile(model, variant)
+      const file = versionPath(model, variant)
       return file?.includes('/') ? [file.split('/')[0]!] : []
     })))].sort((left, right) => left.localeCompare(right)))
   const shownModels = createMemo((): readonly LogicalModel[] => {
     const subfolder = modelSubfolder()
     const shown = subfolder === '' ? modelsOfType() : modelsOfType().flatMap((model) => {
-      const variants = model.variants.filter((variant) => modelVersionFile(model, variant)?.startsWith(`${subfolder}/`) === true)
+      const variants = model.variants.filter((variant) => versionPath(model, variant)?.startsWith(`${subfolder}/`) === true)
       return variants.length > 0 ? [{ ...model, variants }] : []
     })
     if (modelSort() === 'name' || models === undefined) return shown
@@ -710,7 +710,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const row = models.rows(found === undefined ? [] : [found.model], () => '', { panel: true })[0]
     const version = row?.versions.find((candidate) => candidate.id === keys.versionId)
     if (found === undefined || row === undefined || version === undefined) return undefined
-    const file = modelVersionFile(found.model, found.variant)
+    const file = versionPath(found.model, found.variant)
     const location = models.providersFor(found.variant)[0]?.id
     return {
       name: found.model.displayName,

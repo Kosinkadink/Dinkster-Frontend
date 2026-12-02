@@ -47,6 +47,22 @@ export function ChooserPlaces(props: {
 }) {
   const message = useAppMessage()
   const path = () => props.folder.split('/').filter(Boolean)
+  /** The folder at `index` along the open path, with the rest a step further in; past the end, the open folder's own folders. */
+  const Trail = (level: { readonly index: number }): JSX.Element => <Show when={level.index < path().length} fallback={
+    <div class="asset-chooser-subfolders">
+      <AssetFolderRows rows={props.folders} icon={Folder} label={message('assets.folders.label')}
+        more={(count) => message('assets.folders.more', { count })} scope={JSON.stringify([props.selectedId, props.folder])}
+        onOpen={props.onOpenFolder} />
+    </div>
+  }>
+    <ProductButton class="asset-chooser-place" variant="ghost" size="compact" data-testid="asset-chooser-folder"
+      data-open={level.index === path().length - 1 ? '' : undefined}
+      onClick={() => props.onFolder(path().slice(0, level.index + 1).join('/'))}>
+      <Icon icon={Folder} />
+      <span class="asset-chooser-place-name">{path()[level.index]}</span>
+    </ProductButton>
+    <div class="asset-chooser-nest"><Trail index={level.index + 1} /></div>
+  </Show>
   return <nav class="asset-chooser-places" aria-label={props.label} data-testid="asset-chooser-places">
     <For each={props.places}>{(place) => {
       const open = () => place.id === props.selectedId
@@ -57,21 +73,7 @@ export function ChooserPlaces(props: {
           <Icon icon={place.icon} />
           <span class="asset-chooser-place-name">{place.label}</span>
         </ProductButton>
-        <Show when={open()}>
-          <For each={path()}>{(name, index) => (
-            <ProductButton class="asset-chooser-place" variant="ghost" size="compact" data-testid="asset-chooser-folder"
-              style={{ '--asset-chooser-depth': index() + 1 }} data-open={index() === path().length - 1 ? '' : undefined}
-              onClick={() => props.onFolder(path().slice(0, index() + 1).join('/'))}>
-              <Icon icon={Folder} />
-              <span class="asset-chooser-place-name">{name}</span>
-            </ProductButton>
-          )}</For>
-          <div class="asset-chooser-subfolders" style={{ '--asset-chooser-depth': path().length + 1 }}>
-            <AssetFolderRows rows={props.folders} icon={Folder} label={message('assets.folders.label')}
-              more={(count) => message('assets.folders.more', { count })} scope={JSON.stringify([props.selectedId, props.folder])}
-              onOpen={props.onOpenFolder} />
-          </div>
-        </Show>
+        <Show when={open()}><div class="asset-chooser-nest"><Trail index={0} /></div></Show>
       </>
     }}</For>
   </nav>
