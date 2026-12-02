@@ -1654,7 +1654,8 @@ export function replacementSlotMappings(
       const assigned = new Map([...owners].map(([target, source]) => [source, target]))
       const connected = direction === 'input' ? connectedInputs : connectedOutputs
       connected.clear()
-      for (const [source, group] of ordered.entries()) {
+      // Evaluate assigned groups before fallbacks can claim their pins.
+      for (const [source, group] of [...ordered.entries()].sort(([a], [b]) => Number(assigned.has(b)) - Number(assigned.has(a)))) {
         const targetIndex = assigned.get(source)
         const available =
           targetIndex === undefined ? candidates[source]! : [targetIndex, ...candidates[source]!.filter((index) => index !== targetIndex)]

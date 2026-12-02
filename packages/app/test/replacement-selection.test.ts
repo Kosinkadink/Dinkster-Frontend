@@ -2792,7 +2792,7 @@ describe('replace a node or selection', () => {
   it('prefers same-name slots, preserves complete output fan-out, and lists only unmatched wires', () => {
     const source = schema('source', [output('out', 'IMAGE')])
     const sink = schema('sink', [input('in', 'IMAGE')])
-    const old = schema('old', [input('detail', 'IMAGE'), input('image', 'IMAGE'), output('result', 'IMAGE'), output('other', 'IMAGE')])
+    const old = schema('old', [input('detail', 'IMAGE'), input('image', 'IMAGE'), output('other', 'IMAGE'), output('result', 'IMAGE')])
     const target = schema('target', [
       { ...input('detail', 'IMAGE'), socketless: true },
       input('image', 'IMAGE'),
