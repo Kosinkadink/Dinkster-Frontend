@@ -124,9 +124,9 @@ test('a problem outlines its row and the tab opens one box under the node', asyn
   await page.mouse.click(errorTab.x, errorTab.y)
   await expect(box).toHaveAttribute('data-node', 'gen')
   await expect(box.getByTestId('problem-box-line')).toHaveText([
-    /^width: Width must be positive\./,
-    /^height: Height must be positive\./,
-    /^steps: /,
+    /^width Width must be positive\./,
+    /^height Height must be positive\./,
+    /^steps Stored value 12000 /,
   ])
 
   // Pointing at the height line lights the height row.

@@ -1310,7 +1310,8 @@ export function buildScene(input: BuildSceneInput): Scene {
             ? row : { ...row, familyOwner: { graphId: def.id, nodeId: node.id,
               construct: row.recordSelection.inputId, valueKey: row.recordSelection.inputId } }),
           pins: rawLayout.pins.map((pin) => {
-            const type = pin.widgetTap === true ? pin.type : solvedTypes.portTypeOf(
+            const fileRow = elaborated && elabInputsOf(elaborated).find((item) => item.spec.fileReader !== undefined && item.address.port === pin.address.port)
+            const type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ? pin.type : solvedTypes.portTypeOf(
               asNodeId(node.id),
               pin.direction === 'in' ? 'input' : 'output',
               pin.portId,

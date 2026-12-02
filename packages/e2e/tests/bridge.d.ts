@@ -8,7 +8,8 @@ interface DinksterBridgeSceneNode {
   x: number
   y: number
   node: { mode?: 'active' | 'muted' | 'bypassed' }
-  source?: { graphId: string; nodeId: string; instancePath: readonly string[] }
+  source?: { graphId: string; nodeId: string; instancePath: readonly string[]; frameId: string }
+  frame?: { graphId: string; offsetX: number; offsetY: number }
   color?: string
   virtual?: { text: string; format: 'plain' | 'markdown' }
   unrecognized?: true
@@ -555,6 +556,7 @@ interface DinksterTestBridge {
     fitToScene(margin?: number): void
     getDetailLevel(): 'overview' | 'content' | 'controls'
     getViewport(): { x: number; y: number; scale: number }
+    nodePresentationForPaint(nodeId: string): { opacity: number; scale: number }
     setViewport(viewport: { x: number; y: number; scale: number }): void
     /** Grid preference as the renderer holds it (canvas.grid.visible). */
     getGridVisible(): boolean

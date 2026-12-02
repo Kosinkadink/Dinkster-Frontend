@@ -60,6 +60,8 @@ export function startCanvasFileDrop(locked: boolean, start: () => void): boolean
 /** Cancel a pending drop as soon as its graph is deleted or navigated away from. */
 export function watchFileDropGraphOwner(p: {
   readonly graphId: string
+  readonly navigationGraphId?: string
+  readonly graphStillOwned?: (document: WorkflowDocument) => boolean
   readonly document: { readonly subscribe: (listener: (document: WorkflowDocument) => void) => () => void }
   readonly graphStack: { readonly subscribe: (listener: (stack: readonly string[]) => void) => () => void }
   readonly cancel: () => void
@@ -73,10 +75,10 @@ export function watchFileDropGraphOwner(p: {
     p.cancel()
   }
   const stopDocument = p.document.subscribe((document) => {
-    if (document.graphs[p.graphId] === undefined) cancel(true)
+    if (document.graphs[p.graphId] === undefined || p.graphStillOwned?.(document) === false) cancel(true)
   })
   const stopStack = p.graphStack.subscribe((stack) => {
-    if (stack.at(-1) !== p.graphId) cancel(false)
+    if (stack.at(-1) !== (p.navigationGraphId ?? p.graphId)) cancel(false)
   })
   return () => {
     live = false
@@ -266,6 +268,7 @@ export async function insertDroppedMedia(p: {
   readonly file: File
   readonly mediaType: string
   readonly graphId: string
+  readonly navigationGraphId?: string
   readonly position: { readonly x: number; readonly y: number }
   readonly tabStillOpen: () => boolean
   readonly graphStillOwned: () => boolean
@@ -279,13 +282,13 @@ export async function insertDroppedMedia(p: {
   readonly onInserted: (nodeId: string) => void
 }): Promise<MediaInsertOutcome> {
   if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
+  if (!p.graphStillOwned() || p.currentGraphId() !== (p.navigationGraphId ?? p.graphId) || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
   if (p.frozen()) return 'frozen'
   let asset: AssetRef
   try { asset = await p.upload(p.file) }
   catch { return 'upload-failed' }
   if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
+  if (!p.graphStillOwned() || p.currentGraphId() !== (p.navigationGraphId ?? p.graphId) || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
   if (p.frozen()) return 'frozen'
   if (!/^blake3:[0-9a-f]{64}$/.test(asset.digest) || asset.name === '' ||
     !Number.isSafeInteger(asset.size) || asset.size < 0 || asset.mediaType !== p.mediaType ||

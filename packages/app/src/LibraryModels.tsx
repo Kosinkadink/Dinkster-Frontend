@@ -13,7 +13,7 @@ import { ingestLogicalModels } from './asset-browser/logical-model-merge.js'
 import { logicalModelVariantName, modelOtherNames, modelVersionName } from './asset-browser/logical-model-collection-source.js'
 import { committableAssetRef } from './asset-browser/helpers.js'
 import type { LogicalModel, LogicalModelVariant } from './asset-browser/logical-model.js'
-import type { AssetBrowserItem } from './asset-browser/types.js'
+import type { AssetBrowserItem, AssetSourceAdapter } from './asset-browser/types.js'
 import { FolderPath } from './FolderPath.js'
 import { useSignal } from './solid-adapter.js'
 import { pageLoadFailure } from './request-failure.js'
@@ -72,25 +72,30 @@ export function LibraryModels(props: {
       setMounts(discovered)
       const allowed = new Set(nextSettings.locations.filter((location) => location.enabled).flatMap((location) => location.mounts))
       const sources = discovered.filter((mount) => allowed.has(mount.id) && (mount.state === 'ready' || mount.state === 'scanning'))
+        .filter((mount) => mount.state !== 'ready' || mount.entryCount !== 0)
         .map((mount) => mountAssetSource(connection, mount.id))
       const failedSources = new Set<string>()
-      const cached = await Promise.all(sources.map(async (source) => {
-        const items: AssetBrowserItem[] = []
-        let cursor: string | undefined
-        try {
-          do {
+      const cached: AssetSourceAdapter[] = []
+      const pending = sources.entries()
+      await Promise.all(Array.from({ length: Math.min(4, sources.length) }, async () => {
+        for (const [index, source] of pending) {
+          const items: AssetBrowserItem[] = []
+          let cursor: string | undefined
+          try {
+            do {
+              abort.signal.throwIfAborted()
+              const page = await source.page({ query: '', recursive: true, limit: 200, signal: abort.signal, ...(cursor ? { cursor } : {}) })
+              items.push(...page.items)
+              cursor = page.cursor
+            } while (cursor !== undefined)
+          } catch {
             abort.signal.throwIfAborted()
-            const page = await source.page({ query: '', recursive: true, limit: 200, signal: abort.signal, ...(cursor ? { cursor } : {}) })
-            items.push(...page.items)
-            cursor = page.cursor
-          } while (cursor !== undefined)
-        } catch {
-          abort.signal.throwIfAborted()
-          failedSources.add(source.id)
+            failedSources.add(source.id)
+          }
+          cached[index] = { ...source, page: async () => ({ items }) }
         }
-        return { ...source, page: async () => ({ items }) }
       }))
-      const items = (await Promise.all(cached.map((source) => source.page()))).flatMap((page) => page.items)
+      const items = (await Promise.all(cached.map((source) => source.page({ query: '', limit: 200 })))).flatMap((page) => page.items)
       const kinds = [...new Set(items.flatMap((item) => item.kind?.startsWith('model/') ? [item.kind] : []))]
       const adapters = await Promise.all(kinds.map((value) => localMountScanAdapter(cached, value, [], { signal: abort.signal })))
       if (!current()) return
@@ -168,9 +173,19 @@ export function LibraryModels(props: {
   createEffect(() => {
     if (settings() && folder() !== '' && !locations().some((location) => location.id === folder())) setFolder('')
   })
+  const observedByDigest = createMemo(() => {
+    const indexed = new Map<string, AssetBrowserItem[]>()
+    for (const item of observed()) {
+      const key = JSON.stringify([item.kind, item.digest])
+      const entries = indexed.get(key)
+      if (entries) entries.push(item)
+      else indexed.set(key, [item])
+    }
+    return indexed
+  })
   const localRef = (model: LogicalModel, variant: LogicalModelVariant) => {
     const providers = new Set(providersFor(variant).flatMap((location) => location.mounts.map((mount) => `mount:${mount}`)))
-    const item = observed().find((candidate) => candidate.kind === model.kind && candidate.digest === variant.digest && providers.has(candidate.source.id))
+    const item = observedByDigest().get(JSON.stringify([model.kind, variant.digest]))?.find((candidate) => providers.has(candidate.source.id))
     return item ? committableAssetRef(item) : undefined
   }
   const currentJobs = createMemo(() => [...new Map(jobs().map((job) => [
@@ -234,10 +249,10 @@ export function LibraryModels(props: {
           ? message('library.models.downloadProgress', { percent: Math.round(job.received / job.size * 100), ...formatByteProgress(job.received, job.size) })
           : formatByteSize(job.received) } : {}),
         facts: [
-          ...(installed ? [{ label: message('library.models.file'), value: <FolderPath value={file} /> }]
+          ...(installed ? [{ label: message('library.models.file'), get value() { return <FolderPath value={file} /> } }]
             : [{ label: message('library.models.file'), value: message('assets.logicalModel.notDownloaded') }]),
           { label: message('library.models.folder'), value: providersFor(variant).map((location) => location.id).join(', ') },
-          ...(aliases.length ? [{ label: message('library.models.aliases'), value: <For each={aliases}>{(alias) => <FolderPath value={alias} />}</For> }] : []),
+          ...(aliases.length ? [{ label: message('library.models.aliases'), get value() { return <For each={aliases}>{(alias) => <FolderPath value={alias} />}</For> } }] : []),
         ],
       }
     }),
