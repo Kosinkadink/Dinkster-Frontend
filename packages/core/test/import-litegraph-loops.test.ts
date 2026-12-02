@@ -486,13 +486,13 @@ describe('explicit imported list utilities', () => {
           ]),
         ],
         [
-          'std.list.concat',
-          schema('std.list.concat', [
+          'CreateList',
+          schema('CreateList', [
             {
               kind: 'group',
-              id: 'lists',
-              value: { kind: 'input', id: 'lists', type: list, optional: false },
-              keys: { kind: 'numbered', prefix: 'lists', start: 0, pad: 0 },
+              id: 'inputs',
+              value: { kind: 'input', id: 'input', type: variable, acceptsList: true, optional: false },
+              keys: { kind: 'numbered', prefix: 'input', start: 0, pad: 0 },
               grows: 'link',
               minMembers: 1,
             },

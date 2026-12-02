@@ -78,7 +78,7 @@ export const pasteClipboardIntoTab = async (p: {
   /** Owner-routed dispatch (dispatchTo the invoking tab); true on ok. */
   readonly dispatch: (invocation: CommandInvocation) => boolean | Promise<boolean>
   /** Called with the fresh ids after an ok commit. */
-  readonly onPasted: (nodeIds: readonly string[], rerouteIds: readonly string[]) => void
+  readonly onPasted: (nodeIds: readonly string[], rerouteIds: readonly string[], groupIds: readonly string[]) => void
 }): Promise<ClipboardPasteOutcome> => {
   const text = await p.readText()
   // Ownership BEFORE payload checks (the AP6 discipline).
@@ -101,6 +101,6 @@ export const pasteClipboardIntoTab = async (p: {
   )
   if (!plan) return 'no-plan'
   if (!await p.dispatch(plan.invocation)) return 'rejected'
-  p.onPasted(plan.nodeIds, plan.rerouteIds)
+  p.onPasted(plan.nodeIds, plan.rerouteIds, plan.groupIds)
   return 'pasted'
 }

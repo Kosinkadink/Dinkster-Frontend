@@ -2574,7 +2574,7 @@ function elaboratePass(
     } else if (row.required && !(shownWhole(scope) && row.default !== undefined) && !view && !scope.ghost && !scope.dormant) {
       // The editor stores a required choice's start key on every command
       // (storeStartState); a run never makes one up.
-      report('prompt.missing_dynamic_choice', `required choice '${path}' has no stored option`, path)
+      report('prompt.missing_dynamic_choice', `required choice '${path}' has no stored option`, path, 'error', { choice: 'option' })
       return
     } else {
       // On a subgraph node that shows the choice whole, the default is the definition's pick.
@@ -2744,7 +2744,7 @@ function elaboratePass(
         path, 'warning', { construct: path, selected: null, removed: key, row: literalText(row.displayName) ?? row.id })
     }
     if (variant === undefined && row.required && !view && !scope.ghost && !scope.dormant) {
-      report('prompt.missing_dynamic_choice', `required type choice '${path}' has no stored variant`, path)
+      report('prompt.missing_dynamic_choice', `required type choice '${path}' has no stored variant`, path, 'error', { choice: 'type' })
     }
     const active = stored(path)
     const inRun = !scope.ghost && !scope.dormant

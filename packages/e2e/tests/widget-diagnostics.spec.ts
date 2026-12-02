@@ -110,9 +110,6 @@ test.beforeEach(async ({ page }) => {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'widget-diagnostics-fixture', schemaWire: 2 }, nodes: {},
   } }))
-  await page.route('**/api/workflows/plan', (route) => route.fulfill({ json: {
-    packs: [], assets: [], errors: [],
-  } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
 })
