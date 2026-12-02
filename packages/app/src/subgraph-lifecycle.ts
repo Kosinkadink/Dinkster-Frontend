@@ -39,7 +39,7 @@ export interface LifecycleSelectionSnapshot extends LifecycleSelectionInput {
 
 /** Selection Repeat and diagnostic repairs preserve the same frame origin and room. */
 export function repeatExtractInvocation(document: WorkflowDocument, graphId: string, invocation: CommandInvocation,
-  inputs: readonly PortRef[], resolve: SchemaResolver, sceneOf: (document: WorkflowDocument) => Scene): {
+  inputs: readonly PortRef[], resolve: SchemaResolver, sceneOf: (document: WorkflowDocument) => Scene, actor?: string): {
   readonly invocation?: CommandInvocation
   readonly diagnostics: readonly import('@dinkster/core').Diagnostic[]
 } {
@@ -57,7 +57,7 @@ export function repeatExtractInvocation(document: WorkflowDocument, graphId: str
   })
   let planned: CommandInvocation = { ...invocation, params: { ...params, repeat: true,
     repeatListInputs: inputs as unknown as Json, repeatOutputs: repeatOutputs as unknown as Json } }
-  const tx = createTransactionBuilder(document)
+  const tx = createTransactionBuilder(document, actor)
   const diagnostics = executeCommand(coreCommandRegistry().get('subgraph.extract')!, document, planned.params!, tx,
     { kind: 'initial', schemaResolverFor: () => resolve })
   if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return { diagnostics }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { asConnectionId, compile, documentNodeResolver, documentResolver, loadDocument, parseDinksterSchema, solveGraphTypes, type Diagnostic } from '@dinkster/core'
+import { asConnectionId, compile, documentNodeResolver, documentResolver, loadDocument, parseDinksterSchema, solveGraphTypes, solveOccurrenceTypes, type Diagnostic, type WorkflowDocument } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { listInputActions, type ListInputRepair } from '../src/list-input-repairs.js'
 
@@ -29,7 +29,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('list input repair actions', () => {
   it.each((['repeat-items', 'use-one-item', 'put-in-list'] as const).flatMap((action) =>
-    ['link', 'net', 'nested-link', 'nested-net'].map((delivery) => ({ action, delivery }))))('$action repairs only the refused $delivery delivery and undoes in one step', async ({ action, delivery }: { action: ListInputRepair; delivery: string }) => {
+    ['link', 'net', 'nested-link', 'nested-net', 'occurrence', 'shared-occurrence', 'ancestor-occurrence', 'suppressed-occurrence'].map((delivery) => ({ action, delivery }))))('$action repairs only the refused $delivery delivery and undoes in one step', async ({ action, delivery }: { action: ListInputRepair; delivery: string }) => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
     const scalar = action === 'put-in-list'
     let initial = loadDocument({
@@ -52,36 +52,70 @@ describe('list input repair actions', () => {
         shared: { id: 'shared', name: 'Shared values', source: bad!.from, sinks: [bad!.to, good!.to] },
       } } } }).document!
     }
-    const nested = delivery.startsWith('nested')
+    const occurrence = delivery.endsWith('occurrence')
+    const nested = delivery.startsWith('nested') || occurrence
+    const path = delivery === 'ancestor-occurrence' ? ['first', 'frame'] : nested ? ['frame'] : []
     if (nested) initial = loadDocument({ ...initial, root: 'outer', graphs: { ...initial.graphs,
       root: { ...initial.graphs.root!, boundary: { body: [] } },
       outer: { id: 'outer', name: 'Outer', nodes: { frame: { id: 'frame', type: '#root', values: {} } },
         links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
     } }).document!
+    if (delivery === 'ancestor-occurrence') initial = loadDocument({ ...initial, root: 'top', graphs: { ...initial.graphs,
+      outer: { ...initial.graphs.outer!, boundary: { body: [] } },
+      top: { id: 'top', name: 'Top', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        first: { id: 'first', type: '#outer', values: {} }, second: { id: 'second', type: '#outer', values: {} },
+      } },
+    } }).document!
+    if (occurrence) {
+      const { bad, ...links } = initial.graphs.root!.links
+      initial = loadDocument({ ...initial, graphs: { ...initial.graphs,
+        root: { ...initial.graphs.root!, links: delivery === 'suppressed-occurrence' ? initial.graphs.root!.links : links },
+        ...(delivery === 'shared-occurrence' ? { outer: { ...initial.graphs.outer!, nodes: {
+          ...initial.graphs.outer!.nodes, sibling: { id: 'sibling', type: '#root', values: {} },
+        } } } : {}),
+      }, occurrenceTopologies: { [path.join('.')]: { owner: { instancePath: path.slice(0, -1), node: 'frame' }, bodyGraph: 'root', nextOrdinal: 1,
+        ...(delivery === 'suppressed-occurrence' ? { suppressedDeliveries: [{ kind: 'link', linkId: 'bad' }] } : {}),
+        links: { l0: { id: 'l0', from: { kind: 'body', endpoint: bad!.from }, to: { kind: 'body', endpoint: bad!.to } } } },
+      } }).document!
+    }
     const app = createWorkflowApp(schemas)
     await app.openDocument(initial, 'Repair list input')
     const tab = app.activeTab()!
     const resolve = app.registryForTab(tab)!.resolve
-    const refusal = (): Diagnostic | undefined => solveGraphTypes(tab.store.doc.graphs.root!, documentResolver(tab.store.doc, resolve), {
+    const graphAtPath = (document: WorkflowDocument) => path.reduce((graph, hop) =>
+      document.graphs[graph.nodes[hop]!.type.slice(1)]!, document.graphs[document.root]!)
+    const refusal = (): Diagnostic | undefined => (occurrence
+      ? solveOccurrenceTypes(tab.store.doc, resolve, graphAtPath(tab.store.doc).id, path as never)!
+      : solveGraphTypes(tab.store.doc.graphs.root!, documentResolver(tab.store.doc, resolve), {
       resolveNode: (node) => documentNodeResolver(tab.store.doc, resolve)('root', node),
-    })
+    }))
       .diagnostics.find((diagnostic) => diagnostic.code === (scalar ? 'solve.scalarIntoList' : 'solve.listIntoScalar'))
     const diagnostic = { ...refusal()!, ...(nested ? { anchor: { ...refusal()!.anchor,
-      occurrence: { instancePath: ['frame'], node: 'target' } } } : {}) } as Diagnostic
+      occurrence: { instancePath: path, node: 'target' } } } : {}) } as Diagnostic
     expect(diagnostic).toBeDefined()
     expect(listInputActions(tab.store.doc, (type) => type.startsWith('dinkster.utilities.') ? undefined : resolve(type), diagnostic))
       .toEqual(scalar ? [] : ['repeat-items'])
     const before = tab.store.doc
     app.repairListInput(tab, diagnostic, action)
     expect(refusal()).toBeUndefined()
+    if (delivery === 'shared-occurrence') {
+      expect(tab.store.doc.graphs.root).toEqual(before.graphs.root)
+      expect(tab.store.doc.graphs.outer!.nodes.sibling).toEqual(before.graphs.outer!.nodes.sibling)
+    }
+    if (delivery === 'ancestor-occurrence') {
+      expect(tab.store.doc.graphs.root).toEqual(before.graphs.root)
+      expect(tab.store.doc.graphs.outer).toEqual(before.graphs.outer)
+      expect(tab.store.doc.graphs.top!.nodes.second).toEqual(before.graphs.top!.nodes.second)
+    }
     const compiled = compile({ document: tab.store.doc, revision: 1, resolve: documentResolver(tab.store.doc, resolve), scope: { kind: 'full' },
       connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
     expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
     expect(tab.store.doc.graphs.root!.links.good).toEqual(before.graphs.root!.links.good)
     if (delivery.endsWith('net')) expect(tab.store.doc.graphs.root!.nets.shared?.sinks).toContainEqual({ node: 'other', port: 'value' })
-    if (action === 'use-one-item') expect(Object.values(tab.store.doc.graphs.root!.nodes).find((node) =>
+    const repairedGraph = graphAtPath(tab.store.doc)
+    if (action === 'use-one-item') expect(Object.values(repairedGraph.nodes).find((node) =>
       node.type === 'dinkster.utilities.get_item_from_list')?.values.index).toBe(0)
-    if (action === 'repeat-items') expect(Object.values(tab.store.doc.graphs.root!.nodes).find((node) => node.region)?.region)
+    if (action === 'repeat-items') expect(Object.values(repairedGraph.nodes).find((node) => node.region)?.region)
       .toMatchObject({ kind: 'repeat', elementPorts: ['value'] })
     const repaired = tab.store.doc
     app.repairListInput(tab, diagnostic, action)
@@ -91,6 +125,7 @@ describe('list input repair actions', () => {
       root: { ...before.graphs.root!, nextOrdinal: tab.store.doc.graphs.root!.nextOrdinal },
     })
     expect(tab.store.doc.view).toEqual(before.view)
+    expect(tab.store.doc.occurrenceTopologies).toEqual(before.occurrenceTopologies)
     expect(refusal()).toBeDefined()
   })
 })

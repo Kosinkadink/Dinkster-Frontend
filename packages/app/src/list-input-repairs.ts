@@ -1,6 +1,6 @@
 import {
   asNodeId, buildGraphConnectivity, defaultValuesOf, documentNodeResolver, elaborateInterface, elabInputsOf,
-  EMPTY_CONNECTIVITY, initialDynamicStateOf, isPortEndpoint, isWidgetTapRef, solveOccurrenceTypes,
+  EMPTY_CONNECTIVITY, effectiveOccurrenceTopology, initialDynamicStateOf, isPortEndpoint, isWidgetTapRef, solveOccurrenceTypes,
   type CommandInvocation, type Diagnostic, type Json, type LinkEndpoint, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import { resolveNodeOccurrence } from './problem-display.js'
@@ -16,7 +16,7 @@ export function listInputDirection(diagnostic: Diagnostic): 'list' | 'single' | 
 }
 
 /** Re-read the current delivery, not the English text or a previous scene's wire id. */
-export function listInputTarget(document: WorkflowDocument, diagnostic: Diagnostic) {
+export function listInputTarget(document: WorkflowDocument, diagnostic: Diagnostic, resolve: SchemaResolver) {
   if (listInputDirection(diagnostic) === undefined) return undefined
   const ref = diagnostic.refs?.find((ref) => ref.direction === 'input')
   const nodeId = diagnostic.anchor?.occurrence?.node ?? diagnostic.anchor?.port?.node ?? ref?.nodeId
@@ -28,16 +28,24 @@ export function listInputTarget(document: WorkflowDocument, diagnostic: Diagnost
   const node = nodeId === undefined ? undefined : graph?.nodes[nodeId]
   if (graph === undefined || node === undefined || port === undefined) return undefined
   const matches = (to: LinkEndpoint): boolean => isPortEndpoint(to) && to.node === node.id && to.port === port
-  const link = Object.values(graph.links).find((link) => matches(link.to))
-  const net = Object.values(graph.nets).find((net) => net.sinks.some(matches))
-  const from = link?.from ?? net?.source
-  return { graph, node, port, from, link, net, instancePath: diagnostic.anchor?.occurrence?.instancePath ?? [] }
+  const instancePath = diagnostic.anchor?.occurrence?.instancePath ?? []
+  const topology = instancePath.length === 0 ? undefined : effectiveOccurrenceTopology(document, resolve,
+    { instancePath: instancePath.slice(0, -1), node: instancePath.at(-1)! })
+  const delivery = topology === undefined ? undefined : [...topology.links, ...topology.projectedParentLinks]
+    .find((link) => link.to.graphId === graphId && matches(link.to.endpoint)
+      && link.to.instancePath.join('/') === instancePath.join('/'))
+  const link = topology === undefined ? Object.values(graph.links).find((link) => matches(link.to))
+    : delivery?.identity.kind === 'definition' ? graph.links[delivery.identity.linkId] : undefined
+  const net = topology === undefined ? Object.values(graph.nets).find((net) => net.sinks.some(matches))
+    : delivery?.identity.kind === 'definitionNetSink' ? graph.nets[delivery.identity.netId] : undefined
+  const from = delivery?.from.endpoint ?? link?.from ?? net?.source
+  return { graph, node, port, from, link, net, delivery, instancePath }
 }
 
 export function listInputNames(document: WorkflowDocument, resolve: SchemaResolver, diagnostic: Diagnostic): {
   readonly input: string; readonly sender: string
 } | undefined {
-  const target = listInputTarget(document, diagnostic)
+  const target = listInputTarget(document, diagnostic, resolve)
   if (target === undefined) return undefined
   const resolver = documentNodeResolver(document, resolve)
   const schema = resolver(target.graph.id, target.node, target.instancePath)
@@ -60,7 +68,7 @@ export function listInputNames(document: WorkflowDocument, resolve: SchemaResolv
 }
 
 export function listInputActions(document: WorkflowDocument, resolve: SchemaResolver, diagnostic: Diagnostic): readonly ListInputRepair[] {
-  const target = listInputTarget(document, diagnostic)
+  const target = listInputTarget(document, diagnostic, resolve)
   if (target?.from === undefined) return []
   const current = solveOccurrenceTypes(document, resolve, target.graph.id, target.instancePath)
   if (!current?.diagnostics.some((item) => listInputDirection(item) === listInputDirection(diagnostic)
@@ -75,7 +83,8 @@ export function listInputInsertion(document: WorkflowDocument, resolve: SchemaRe
   action: Exclude<ListInputRepair, 'repeat-items'>, nodeId: string,
   position: { readonly x: number; readonly y: number }): CommandInvocation | undefined {
   if (!listInputActions(document, resolve, diagnostic).includes(action)) return undefined
-  const target = listInputTarget(document, diagnostic)!
+  const target = listInputTarget(document, diagnostic, resolve)!
+  if (target.link === undefined && target.net === undefined) return undefined
   const graphId = target.graph.id
   const type = action === 'use-one-item' ? getItemType : createListType
   const schema = resolve(type)!

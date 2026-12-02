@@ -2164,6 +2164,52 @@ function remapLocalizedTopology(
 const occurrenceLocalize: CommandDefinition = {
   id: 'occurrence.localize',
   run(doc, params, tx) {
+    if (isObj(params) && params.materializeBodyLinks === true) {
+      if (!Array.isArray(params.instancePath) || params.instancePath.length === 0 ||
+          !params.instancePath.every((id) => typeof id === 'string') || typeof params.graphId !== 'string' ||
+          !contextResolves(doc, params.graphId, params.instancePath as string[]))
+        return [err('params.invalid', 'occurrence.localize: materialization requires a resolving nonempty instancePath')]
+      // Localize ancestors first: a unique child under a shared parent is still shared.
+      let parentId: string = doc.root
+      for (const hop of params.instancePath as string[]) {
+        const sourceId = subgraphDefIdOf(tx.current.graphs[parentId]!.nodes[hop]!.type)!
+        const uses = Object.values(tx.current.graphs).flatMap((graph) => Object.values(graph.nodes))
+          .filter((node) => subgraphDefIdOf(node.type) === sourceId).length
+        if (uses > 1) {
+          const diagnostics = occurrenceLocalize.run(tx.current, { graphId: parentId, nodeId: hop }, tx, { kind: 'shared-replay' })
+          if (diagnostics.some((item) => item.severity === 'error')) return diagnostics
+        }
+        parentId = subgraphDefIdOf(tx.current.graphs[parentId]!.nodes[hop]!.type)!
+      }
+      const path = params.instancePath as string[]
+      const key = occurrenceKey({ instancePath: path.slice(0, -1) as never, node: asNodeId(path.at(-1)!) })
+      const topology = tx.current.occurrenceTopologies?.[key]
+      if (topology === undefined) return []
+      const graph = tx.current.graphs[parentId]!
+      const allocator = graphAllocator(tx, parentId, graph)
+      for (const suppression of topology.suppressedDeliveries ?? []) {
+        if (suppression.kind === 'link') tx.remove(['graphs', parentId, 'links', suppression.linkId])
+        else if (suppression.kind === 'netSink') {
+          const net = tx.current.graphs[parentId]!.nets[suppression.netId]!
+          tx.set(['graphs', parentId, 'nets', suppression.netId, 'sinks'],
+            net.sinks.filter((sink) => !sameEndpoint(sink, suppression.to)) as unknown as Json)
+        }
+      }
+      const suppressed = topology.suppressedDeliveries?.filter((entry) => entry.kind === 'projectedLeg')
+      if (suppressed?.length) tx.set(['occurrenceTopologies', key, 'suppressedDeliveries'], suppressed as unknown as Json)
+      else if (topology.suppressedDeliveries !== undefined) tx.remove(['occurrenceTopologies', key, 'suppressedDeliveries'])
+      for (const link of Object.values(topology.links)) {
+        if (link.from.kind !== 'body' || link.to.kind !== 'body' ||
+            isPortEndpoint(link.from.endpoint) && link.from.endpoint.node === '$region' ||
+            isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === '$region') continue
+        const id = allocator.mint('l')
+        tx.remove(['occurrenceTopologies', key, 'links', link.id])
+        tx.set(['graphs', parentId, 'links', id], { id, from: link.from.endpoint, to: link.to.endpoint,
+          ...(link.ext === undefined ? {} : { ext: link.ext }) } as unknown as Json)
+      }
+      allocator.commit()
+      return []
+    }
     if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string') {
       return [err('params.invalid', 'occurrence.localize: params must include graphId and nodeId')]
     }

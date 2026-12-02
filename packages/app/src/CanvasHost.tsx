@@ -3671,7 +3671,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           (document) => buildScene({ document, graphId, resolve: documentResolver(document, reg.resolve),
           tokens: defaultTokens, measure, widgetMeasure,
           seedControllerEnabled: props.app.settings.get<boolean>('features.seedController.enabled'),
-        }))
+        }), tab.store.allocationActor)
         if (planned.invocation === undefined) { showGestureRefusal(planned.diagnostics); return false }
         invocation = planned.invocation
       }

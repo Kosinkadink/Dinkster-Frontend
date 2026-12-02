@@ -43,6 +43,7 @@ import {
   compile,
   documentResolver,
   coreCommandRegistry,
+  predictAllocatedId,
   initializeBoundaryViews,
   type BoundaryPositionResolver,
   type NodeHeightResolver,
@@ -7287,9 +7288,26 @@ export class AppState {
   repairListInput(tab: Tab, diagnostic: Diagnostic, action: ListInputRepair): void {
     if (isReadOnlyTab(tab)) { this.refuseFrozenEdit(tab); return }
     const resolve = this.registryForTab(tab)?.resolve
-    const document = tab.store.doc
+    let document = tab.store.doc
     if (resolve === undefined || !listInputActions(document, resolve, diagnostic).includes(action)) return
-    const target = listInputTarget(document, diagnostic)!
+    let target = listInputTarget(document, diagnostic, resolve)!
+    const lead: CommandInvocation[] = []
+    if (target.delivery?.identity.kind === 'occurrence') {
+      const invocation: CommandInvocation = { command: 'occurrence.localize', params: { graphId: target.graph.id,
+        instancePath: target.instancePath, materializeBodyLinks: true } }
+      const prepared = tab.store.prepareDispatch?.(invocation)
+      if (prepared === undefined) return
+      if (!prepared.ok) { this.reportProblems(tab.id, prepared.diagnostics); return }
+      document = prepared.document
+      target = listInputTarget(document, diagnostic, resolve)!
+      lead.push(invocation)
+    }
+    const dispatch = (invocation: CommandInvocation): void => {
+      const repairs = invocation.command === 'batch'
+        ? (invocation.params as JsonObject).invocations as unknown as CommandInvocation[] : [invocation]
+      void this.dispatchTo(tab, lead.length === 0 ? invocation
+        : { command: 'batch', params: { invocations: [...lead, ...repairs] as unknown as Json[] } })
+    }
     const graphId = target.graph.id
     const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
     const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId, resolve: documentResolver(document, resolve),
@@ -7298,11 +7316,10 @@ export class AppState {
     const node = scene.nodes.find((node) => node.id === target.node.id)
     if (node === undefined) return
     if (action !== 'repeat-items') {
-      const id = tab.store.predictedNodeId(graphId)
-      if (id === undefined) return
+      const id = predictAllocatedId(target.graph, tab.store.allocationActor, 'n')
       const invocation = listInputInsertion(document, resolve, diagnostic, action, id,
         { x: node.x - node.layout.width - defaultTokens.padX * 2, y: node.y })
-      if (invocation !== undefined) void this.dispatchTo(tab, invocation)
+      if (invocation !== undefined) dispatch(invocation)
       return
     }
     const invocation = extractInvocation(document, graphId, target.instancePath, { nodeIds: [node.id], geometry: [{
@@ -7310,9 +7327,9 @@ export class AppState {
     }] }, undefined, resolve)
     if (invocation === undefined) return
     const planned = repeatExtractInvocation(document, graphId, invocation,
-      [{ node: target.node.id, port: asPortId(target.port) }], resolve, sceneOf)
+      [{ node: target.node.id, port: asPortId(target.port) }], resolve, sceneOf, tab.store.allocationActor)
     if (planned.invocation === undefined) this.reportProblems(tab.id, planned.diagnostics)
-    else void this.dispatchTo(tab, planned.invocation)
+    else dispatch(planned.invocation)
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
