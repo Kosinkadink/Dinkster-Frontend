@@ -1605,6 +1605,16 @@ export class CanvasRenderer {
     this.updateNodePaint(this.rowMarks, marks, () => { this.rowMarks = marks })
   }
 
+  private previewHeadingControls: Readonly<Record<string, true>> = {}
+
+  /**
+   * Nodes whose host draws the open preview heading's count, size and
+   * actions itself; their heading paints only its arrow and "Preview".
+   */
+  setPreviewHeadingControls(nodes: Readonly<Record<string, true>>): void {
+    this.updateNodePaint(this.previewHeadingControls, nodes, () => { this.previewHeadingControls = nodes })
+  }
+
   getRowMarks(): RowMarkMap {
     return this.rowMarks
   }
@@ -4763,7 +4773,9 @@ export class CanvasRenderer {
         this.paintPreviewCaption(ctx, panel?.caption ?? rect, {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
           label: 'Preview',
-          detail: panel !== undefined || folded
+          detail: panel !== undefined && this.previewHeadingControls[node.id] === true
+            ? ''
+            : panel !== undefined || folded
             ? [stateLabel, countLabel, dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')
             : statusLabel,
           detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : t.colors.valueMark,

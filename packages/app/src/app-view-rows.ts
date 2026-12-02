@@ -86,7 +86,7 @@ export type PreviewRow =
       readonly node: NodeData
       readonly schema: NodeSchema | undefined
       readonly label: string
-      readonly context: string
+      readonly context: string | undefined
       readonly isSubgraph: boolean
       readonly selectedAsset: SelectedPreviewAsset | undefined
     }
@@ -239,14 +239,15 @@ export function buildPreviewRows(
         previewRendererFor,
       )
     }
-    const fallback = schema?.displayName ?? node.type
+    const label = entry.label ?? node.title ?? schema?.displayName ?? node.type
     return {
       kind: 'candidate',
       entry,
       node,
       schema,
-      label: entry.label ?? node.title ?? fallback,
-      context: node.title === undefined ? node.type : fallback === node.title ? node.type : fallback,
+      label,
+      // The node's kind beside a renamed preview; never its stored type name.
+      context: schema?.displayName === undefined || schema.displayName === label ? undefined : schema.displayName,
       isSubgraph: subgraphDefIdOf(node.type) !== undefined,
       selectedAsset,
     }
