@@ -662,6 +662,38 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
 })
 
+it('wires a value dropped anywhere on a Repeat frame times field to that field', () => {
+  const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-times-drop', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+      source: { id: 'source', type: 'Amount', values: {} },
+      frame: { id: 'frame', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 2, nets: {}, reroutes: {}, links: {}, nodes: {
+      inner: { id: 'inner', type: 'Amount', values: {} },
+    }, boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } }] } },
+  }, view: { graphs: {
+    root: { nodes: { source: { position: { x: 0, y: 0 } }, frame: { position: { x: 300, y: 180 }, frame: { open: true } } } },
+    body: { nodes: { inner: { position: { x: 40, y: 30 } } } },
+  } } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const scene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(commandForScene(scene, invocation, store.doc)) })
+  const source = scene.nodes.find((node) => node.id === 'source')!
+  const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+  const frame = scene.nodes.find((node) => node.id === 'frame')!
+  const times = frame.layout.rows.find((row): row is Extract<LayoutRow, { kind: 'widget' }> => row.kind === 'widget' && row.inputId === '$times')!
+  const x = frame.x + times.inset + times.width! / 2, y = frame.y + times.y + times.height / 2
+  harness.fire('pointerdown', source.x + source.layout.width, source.y + output.y)
+  harness.fire('pointermove', x, y)
+  harness.fire('pointerup', x, y)
+  expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+    { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: '$times' } },
+  ])
+})
+
 it('keeps a Repeat body stationary when its count strip frame grows or is resized', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
@@ -6743,7 +6775,7 @@ describe('Inputs panel fields', () => {
   it('edits the defaults a new subgraph node starts with when entered from no node', () => {
     const store = new DocumentStore(workflow(), coreCommandRegistry())
     const scene = pressPlus(store)
-    expect(scene.boundaryNodes[0]!.layout.subtitle).toBe('defaults')
+    expect(scene.boundaryNodes[0]!.layout.subtitle).toBe('of Soften')
     expect(radiusOf(store, 'g1', 'inner')).toBe(5)
     expect(radiusOf(store, 'g0', 'soft')).toBe(6)
     expect(radiusOf(store, 'g0', 'strong')).toBe(12)
@@ -6876,7 +6908,7 @@ describe('Inputs panel fields', () => {
     expect(harness.dispatched).toEqual([])
   })
 
-  it('inspects a wired multiline panel field beside its painted promotion mark', () => {
+  it('finds a wired multiline panel field\'s promotion mark where its name sits when typed into', () => {
     const doc = structuredClone(workflow()) as any
     doc.graphs.g1.boundary.body[1].wireHidden = true
     const original = panelScene(doc as WorkflowDocument, 'soft')
@@ -6894,13 +6926,16 @@ describe('Inputs panel fields', () => {
       onSubgraphMarkActivate: (item) => activated.push(item),
       onWiredWidgetActivate: (hit) => inspected.push(hit.row.valueKey),
     })
-    // This point is beside the arriving-value mark, inside the unwired text mark.
+    // The arriving text sits in the box, so the name and its mark stay on the box's top band.
     const x = panel.x + row.inset + 8
     const y = panel.y + row.y + 8
     harness.fire('pointerdown', x, y)
     harness.fire('pointerup', x, y)
+    expect(activated).toEqual(['radius'])
+    expect(inspected).toEqual([])
+    harness.fire('pointerdown', x, panel.y + row.y + row.height - 3)
+    harness.fire('pointerup', x, panel.y + row.y + row.height - 3)
     expect(inspected).toEqual(['radius'])
-    expect(activated).toEqual([])
     expect(harness.dispatched).toEqual([])
   })
 
@@ -6945,7 +6980,7 @@ describe('text box height', () => {
   }
   const lines = defaultTokens.multilineText.lineHeight
 
-  it('drags one box taller in whole lines while the node keeps its other rows and resize surplus', () => {
+  it('drags one box taller by the pixel while the node keeps its other rows and resize surplus', () => {
     const natural = sceneWith().nodes[0]!.layout
     const scene = sceneWith({ width: natural.width, height: natural.height + 50 })
     const first = scene.nodes[0]!.layout.rows[0]!
@@ -6955,20 +6990,20 @@ describe('text box height', () => {
     harness.fire('pointerdown', 60, edgeY)
     harness.fire('pointermove', 60, edgeY + 3 * lines + 4)
     expect(harness.overlays.at(-1)).toMatchObject({
-      textBoxLines: { nodeId: 'n1', valueKey: 'first', lines: 5 },
+      textBoxLines: { nodeId: 'n1', valueKey: 'first', lines: (5 * lines + 4) / lines },
       textBoxEdge: { nodeId: 'n1', valueKey: 'first' },
     })
     harness.fire('pointerup', 60, edgeY + 3 * lines + 4)
     // One undo step: the box's lines, and the node's stored height moved by
-    // the same three lines so the second box keeps its 50 px surplus.
+    // the same pixels so the second box keeps its 50 px surplus.
     expect(harness.dispatched).toEqual([{
       command: 'batch',
       params: {
         invocations: [
-          { command: 'view.setTextBoxLines', params: { graphId: 'g', nodeId: 'n1', inputId: 'first', lines: 5 } },
+          { command: 'view.setTextBoxLines', params: { graphId: 'g', nodeId: 'n1', inputId: 'first', lines: (5 * lines + 4) / lines } },
           {
             command: 'view.setNodeSize',
-            params: { graphId: 'g', nodeId: 'n1', size: { width: natural.width, height: natural.height + 50 + 3 * lines } },
+            params: { graphId: 'g', nodeId: 'n1', size: { width: natural.width, height: natural.height + 50 + 3 * lines + 4 } },
           },
         ],
       },

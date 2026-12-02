@@ -155,7 +155,8 @@ export function subgraphMarkRect(
 ): { readonly x: number; readonly y: number; readonly size: number } {
   const geometry = tokens.rowGeometry
   const size = paint.subgraphMark.size
-  if (companion) {
+  // A wired text box keeps its name where it sits when typed into.
+  if (companion && row.viewId !== 'core.text') {
     const field = widgetFieldBounds(width, rowHeight, numeric, row.controllerMode !== undefined, geometry)
     const left = row.viewId === 'core.asset' && openerIconOf(row, tokens) !== undefined ? paint.opener.iconReserve : field.left
     return { x: readOnlyReserve(row) + left + (numeric ? geometry.stepperLabelInset : paint.labelInset), y: (rowHeight - size) / 2, size }
@@ -214,7 +215,12 @@ function paintWidgetProblem(args: WidgetPaintArgs, severity: 'error' | 'warning'
 
 export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
   const painter: WidgetPainter = (args) => {
-    const { ctx, row, value, x, y, width, rowHeight, tokens } = args
+    const { ctx, row, x, y, width, rowHeight, tokens } = args
+    // A wired text box shows what arrives inside the box, where typed text
+    // sits, in the wired-value style; other fields show it beside the name.
+    const arriving = row.viewId === 'core.text' ? args.companion : undefined
+    const arrivingWords = arriving === undefined ? undefined : companionWords(arriving)
+    const value = arriving === undefined ? args.value : arrivingWords ?? arriving.value
     const view = registry.viewsFor(row.spec.widgetType).find((v) => v.id === row.viewId)
     const kind = registry.kind(row.spec.widgetType)
     if (!view || !kind) {
@@ -228,7 +234,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       painter({ ...wired, value: companion.value, editorSummary: args.editorSummary ?? { value: companion.value } })
       return
     }
-    if (args.companion !== undefined) {
+    if (args.companion !== undefined && arriving === undefined) {
       // Companion (propagated) display bypasses the kind view entirely: one
       // shared read-only style for every widget kind, drawn over the shared
       // row chrome - never the view's interactive presentation.
@@ -669,11 +675,20 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             return
           }
           const previousFont = ctx.font
+          const previousAlpha = ctx.globalAlpha
           ctx.font = `${tokens.multilineText.fontSize}px ${tokens.fontFamily}`
           const placeholder = style['placeholder'] === true
-          if (placeholder) {
+          // The same colors as a wired value beside a field's name; words
+          // saying no value arrives stay upright, as there.
+          const unproven = arriving !== undefined &&
+            (arriving.state === 'stale' || (arriving.state === undefined && arriving.stale === true))
+          if (placeholder || arrivingWords !== undefined) {
             ctx.fillStyle = tokens.colors.label
+            if (placeholder) ctx.font = `italic ${ctx.font}`
+          } else if (arriving !== undefined) {
+            ctx.fillStyle = unproven ? tokens.colors.companionUnproven : tokens.colors.companionValue
             ctx.font = `italic ${ctx.font}`
+            ctx.globalAlpha = args.companionAlpha ?? previousAlpha
           }
           const multilineAvailableWidth = Math.max(0, zoneWidth - multilineTextInset - multilinePadding)
           const texts = wrapText(ctx, run, multilineAvailableWidth)
@@ -695,12 +710,21 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             const textY = lineTop + multilineHeight / 2
             ctx.fillText(text, textX, textY)
             const role = style['role']
-            if (args.connected && (role === undefined || role === 'widgetValue')) {
+            if (unproven && text.length > 0) {
+              ctx.strokeStyle = ctx.fillStyle
+              ctx.lineWidth = paint.companion.stroke
+              ctx.setLineDash([...canvasPaintTokens.dash.companionUnderline])
+              ctx.beginPath()
+              ctx.moveTo(textX, textY + paint.companion.underlineOffset)
+              ctx.lineTo(textX + measureWidth(ctx, text), textY + paint.companion.underlineOffset)
+              ctx.stroke()
+            } else if (args.connected && arriving === undefined && (role === undefined || role === 'widgetValue')) {
               paintStaleValueStrikethrough(ctx, text, textX, textY, alignRight ? 'right' : 'left', tokens.colors.value)
             }
             ctx.restore()
           }
           ctx.font = previousFont
+          ctx.globalAlpha = previousAlpha
           ctx.textAlign = 'left'
         },
         hitRegion: () => {

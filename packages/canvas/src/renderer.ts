@@ -25,7 +25,7 @@ import {
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { animationFrameAt, containRect, minimizedStripContent, pictureCaptionControls, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
-import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
+import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   boundarySceneId,
@@ -717,6 +717,8 @@ export interface OverlayState {
   readonly hoveredButton?: { readonly nodeId: string; readonly key: string }
   /** A button on a node held down, keyed as hoveredButton: it sinks. */
   readonly pressedButton?: { readonly nodeId: string; readonly key: string }
+  /** The removable member under the pointer: its remove cross shows. */
+  readonly hoveredMember?: { readonly nodeId: string; readonly construct: string; readonly member: string }
   /** The member grip under the pointer: drawn brighter. */
   readonly hoveredGrip?: { readonly nodeId: string; readonly construct: string; readonly member: string }
   /**
@@ -1337,7 +1339,7 @@ export class CanvasRenderer {
     const nodes = new Set<string>()
     const local = new Set<keyof OverlayState>([
       'selection', 'dragOffsets', 'resizePreview', 'bodyDropNode', 'dropRow', 'hoveredNode',
-      'hoveredPin', 'hoveredWidget', 'hoveredBox', 'hoveredButton', 'pressedButton', 'hoveredGrip', 'memberDrag', 'hoveredBadge', 'hoveredMinimize', 'textBoxLines', 'pictureHeight', 'textBoxEdge', 'hoveredPreviewCaption',
+      'hoveredPin', 'hoveredWidget', 'hoveredBox', 'hoveredButton', 'pressedButton', 'hoveredMember', 'hoveredGrip', 'memberDrag', 'hoveredBadge', 'hoveredMinimize', 'textBoxLines', 'pictureHeight', 'textBoxEdge', 'hoveredPreviewCaption',
       'previewEdge',
     ])
     const keys = new Set([...Object.keys(previous), ...Object.keys(overlay)] as (keyof OverlayState)[])
@@ -1861,6 +1863,25 @@ export class CanvasRenderer {
     const height = t.titleFontSize * canvasPaintTokens.type.titleEditorLeading
     return { x, y: node.y + (node.layout.headerHeight - height) / 2,
       width: Math.max(0, right - x - canvasPaintTokens.node.titleBadgeGap), height }
+  }
+
+  private paintedTitle(node: SceneNode): string {
+    const status = this.nodeDecorations[node.id]?.status
+    return status === undefined ? node.layout.title : `${node.layout.title} (${status})`
+  }
+
+  /** Whether the title is painted cut with an ellipsis at the current zoom, so a hover can show it whole. */
+  isNodeTitleCut(node: SceneNode): boolean {
+    const t = this.tokens
+    const overview = this.getDetailLevel() === 'overview'
+    if (!overview && t.titleOverflow !== 'ellipsis') return false
+    const room = overview ? node.layout.width - TITLE_START - t.padX : this.getNodeTitleRect(node).width
+    const ctx = this.canvas.getContext('2d')!
+    ctx.save()
+    ctx.font = `${node.layout.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
+    const width = measureWidth(ctx, this.paintedTitle(node))
+    ctx.restore()
+    return width > room
   }
 
   /** The words actually painted, so help can distinguish a full label from a cut or hidden one. */
@@ -3303,6 +3324,15 @@ export class CanvasRenderer {
         const connected = this.connectedInputPins.has(`${node.id}\u0000${pin.portId}`)
         const target = this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, pin.direction, false)) ?? false
         if (count && !connected && !target && this.overlay.hoveredNode !== node.id) continue
+        // The wire through the wall runs under both of its pins.
+        if (pin.innerX !== undefined && (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2)) {
+          ctx.beginPath()
+          ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
+          ctx.lineWidth = canvasPaintTokens.link.stroke
+          ctx.moveTo(x, y)
+          ctx.lineTo(node.x + o.dx + pin.innerX, y)
+          ctx.stroke()
+        }
         if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale,
           pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction)
         else {
@@ -3318,14 +3348,6 @@ export class CanvasRenderer {
           const innerX = node.x + o.dx + pin.innerX
           paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
             pin.direction === 'in' ? 'out' : 'in')
-          if (pin.repeatChoice === undefined || pin.repeatChoice.choices.length < 2) {
-            ctx.beginPath()
-            ctx.strokeStyle = pinColorOf(t, pin.innerType ?? pin.type)
-            ctx.lineWidth = canvasPaintTokens.link.stroke
-            ctx.moveTo(x, y)
-            ctx.lineTo(innerX, y)
-            ctx.stroke()
-          }
         }
         if (pin.repeatControl !== undefined && contentDetail) {
           this.drawRepeatControlIcon(ctx, pin.repeatControl,
@@ -4293,7 +4315,7 @@ export class CanvasRenderer {
     const l: NodeLayout = sceneNode.layout
     const decoration = this.nodeDecorations[sceneNode.id]
     const nodeColor = decoration?.color ?? sceneNode.color
-    const title = decoration?.status === undefined ? l.title : `${l.title} (${decoration.status})`
+    const title = this.paintedTitle(sceneNode)
     // The declared suffix first, then an extension's; neither while the title is being renamed.
     const suffix = this.renamingNode === sceneNode.id
       ? undefined
@@ -4547,7 +4569,12 @@ export class CanvasRenderer {
       )
     }
 
-    if (node.frame !== undefined) return
+    // The node's fade is set unscoped above; leaving it set would make the
+    // next frame's background translucent.
+    if (node.frame !== undefined) {
+      ctx.globalAlpha = 1
+      return
+    }
     this.drawNodeContent(ctx, sceneNode, node, detailLevel, undefined, view)
     // Whole constructs have no data socket, but a drawn binding still
     // ends visibly at the node edge, like an ordinary promoted field.
@@ -4737,6 +4764,24 @@ export class CanvasRenderer {
         ctx.lineTo(cx - cross.size / 2, cy + cross.size / 2)
         ctx.stroke()
       }
+      // A member's remove cross shows only while the pointer is over that member.
+      const hoveredMember = this.overlay.hoveredMember?.nodeId === sceneNode.id ? this.overlay.hoveredMember : undefined
+      const crossShown = (remove: MemberRemoval | undefined): remove is MemberRemoval =>
+        remove !== undefined && hoveredMember?.construct === remove.construct && hoveredMember.member === remove.member
+      /** The bar of the branch the pick names: against the group outline's inner side, before the grip, or else before the label or field. */
+      const paintPickMark = (row: Extract<LayoutRow, { kind: 'ports' | 'widget' }>, rowY: number): void => {
+        const mark = boxPaint.pickMark
+        const cx = node.x + (row.reorder !== undefined
+          ? row.reorder.gripX - boxPaint.gripWidth / 2 - boxPaint.cross.fieldGap + mark.width / 2
+          : row.kind === 'ports'
+          ? t.rowGeometry.portLabelInset + (row.nameInset ?? 0) - boxPaint.labelGap / 2
+          : row.inset - boxPaint.fieldGap / 2)
+        ctx.fillStyle = t.colors.pickedBranch
+        ctx.beginPath()
+        const height = t.rowHeight - mark.inset
+        ctx.roundRect(cx - mark.width / 2, rowY + t.rowHeight / 2 - height / 2, mark.width, height, mark.radius)
+        ctx.fill()
+      }
       /** Six dots in two columns: a member's grip, centered on (`cx`, `cy`). */
       const paintGrip = (grip: MemberGrip, cx: number, cy: number): void => {
         const paint = boxPaint.grip
@@ -4789,9 +4834,10 @@ export class CanvasRenderer {
           : rowsAlpha
         if (skippedRows) ctx.globalAlpha *= canvasPaintTokens.node.skippedRowOpacity
         ctx.globalAlpha *= fold?.rowOpacity.get(row) ?? 1
-        if ((row.kind === 'widget' || row.kind === 'ports' || row.kind === 'button') && row.crossInset !== undefined && row.remove !== undefined) {
+        if ((row.kind === 'widget' || row.kind === 'ports' || row.kind === 'button') && row.crossInset !== undefined && crossShown(row.remove)) {
           paintCross(node.x + l.width - row.crossInset, rowY + t.rowHeight / 2)
         }
+        if ((row.kind === 'ports' && row.input?.picked) || (row.kind === 'widget' && row.picked)) paintPickMark(row, rowY)
         if ((row.kind === 'widget' || row.kind === 'ports') && row.reorder !== undefined) {
           paintGrip(row.reorder, node.x + row.reorder.gripX, rowY + t.rowHeight / 2)
         }
@@ -4875,7 +4921,7 @@ export class CanvasRenderer {
           // the cross as far from the outline as a one-row member's does.
           const textX = left + boxPaint.stroke + boxPaint.labelGap + boxPaint.gripWidth + boxPaint.labelGap
           if (row.reorder !== undefined) paintGrip(row.reorder, node.x + row.reorder.gripX, cy)
-          if (row.crossInset !== undefined && row.remove !== undefined) paintCross(node.x + l.width - row.crossInset, cy)
+          if (row.crossInset !== undefined && crossShown(row.remove)) paintCross(node.x + l.width - row.crossInset, cy)
           ctx.fillStyle = t.colors.label
           ctx.textAlign = 'left'
           paintCenteredText(ctx, fitText(ctx, row.label, Math.max(0, right - boxPaint.cross.reserve - textX)), textX, cy, t.fontSize)
@@ -5473,7 +5519,7 @@ export class CanvasRenderer {
         : hovered ? t.colors.buttonFillHover : t.colors.buttonFill
       ctx.fillRect(x, rowY, width, row.height)
       ctx.save()
-      ctx.strokeStyle = pinColorOf(t, pin.innerType ?? pin.type)
+      ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
       ctx.lineWidth = paint.glyphStroke
       ctx.lineCap = 'butt'
       const value = pin.repeatChoice!.value

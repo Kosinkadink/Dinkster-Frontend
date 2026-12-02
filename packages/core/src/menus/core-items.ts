@@ -312,7 +312,7 @@ const nodeResetName: MenuContribution = {
   resolve(ctx) {
     if (ctx.target.kind !== 'node') return []
     const node = ctx.doc.graphs[ctx.graphId]?.nodes[ctx.target.nodeId]
-    if (!node || node.title === undefined || node.title === (ctx.nodeDisplayName ?? node.type)) return []
+    if (!node || subgraphDefIdOf(node.type) !== undefined || node.title === undefined || node.title === (ctx.nodeDisplayName ?? node.type)) return []
     return [{
       id: 'core.node.resetName',
       label: 'Reset name',

@@ -43,7 +43,7 @@ import { EXPOSED_PREVIEW_COMMANDS } from './exposed-preview-commands.js'
 import { APP_LAYOUT_COMMANDS } from './app-layout-commands.js'
 import { OCCURRENCE_LINK_COMMANDS } from './occurrence-link-commands.js'
 import { occurrenceBoundaryTargets, occurrenceEndpointReferencesDefinition } from '../compile/effective-topology.js'
-import { pruneNetDisplayState, removeAuthoredNetViews, removeNetDeliverySuppressions, removeProjectedLinkSuppressions } from './occurrence-cleanup.js'
+import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, removeDriver, removeNetDeliverySuppressions } from './occurrence-cleanup.js'
 import { spliceDiff, transformSplice } from './text-splice.js'
 import { registeredExtensionCommands } from '../extensions/commands/registry.js'
 import {
@@ -139,11 +139,6 @@ function toEndpoint(e: EndpointJson): LinkEndpoint {
 
 function graphOf(doc: WorkflowDocument, graphId: Json | undefined): GraphDef | undefined {
   return typeof graphId === 'string' ? doc.graphs[graphId] : undefined
-}
-
-function removeDefinitionLink(graphId: string, linkId: string, tx: TransactionBuilder): void {
-  removeProjectedLinkSuppressions(graphId, linkId, tx)
-  tx.remove(['graphs', graphId, 'links', linkId])
 }
 
 function regionFromJson(value: Json | undefined): RegionContract | undefined {
@@ -1284,6 +1279,19 @@ const nodeSetTitle: CommandDefinition = {
     const node = def.nodes[params.nodeId]
     if (!node)
       return [err('node.missing', `node.setTitle: unknown node '${params.nodeId}'`)]
+    const subgraphId = subgraphDefIdOf(node.type)
+    if (subgraphId !== undefined) {
+      const subgraph = doc.graphs[subgraphId]
+      if (!subgraph) return [err('graph.missing', `node.setTitle: unknown subgraph '${subgraphId}'`)]
+      if (params.title !== null) tx.set(['graphs', subgraphId, 'name'], params.title)
+      for (const graph of Object.values(doc.graphs)) {
+        for (const use of Object.values(graph.nodes)) {
+          if (use.type === node.type && use.title !== undefined)
+            tx.remove(['graphs', graph.id, 'nodes', use.id, 'title'])
+        }
+      }
+      return []
+    }
     const path = ['graphs', params.graphId as string, 'nodes', params.nodeId, 'title']
     if (params.title === null) {
       if (node.title !== undefined) tx.remove(path)
@@ -1348,30 +1356,6 @@ const workflowSetPreviews: CommandDefinition = {
 // ---------------------------------------------------------------------------
 // link.connect {graphId, from: Endpoint, to: Endpoint}
 // ---------------------------------------------------------------------------
-
-/**
- * Remove whatever currently drives `to`: a link into the input/reroute, or a
- * net sink (inputs only; nets cannot feed reroutes). One driver each (I5/I9).
- */
-function removeDriver(def: GraphDef, graphId: string, to: LinkEndpoint, tx: TransactionBuilder): void {
-  for (const [linkId, link] of Object.entries(def.links)) {
-    if (sameEndpoint(link.to, to)) {
-      removeDefinitionLink(graphId, linkId, tx)
-    }
-  }
-  if (!isPortEndpoint(to)) return // reroutes and taps: no net sinks
-  for (const [netId, net] of Object.entries(def.nets)) {
-    const kept = net.sinks.filter((s) => !samePortRef(s, to))
-    if (kept.length !== net.sinks.length) {
-      removeNetDeliverySuppressions(graphId, netId, [to], tx)
-      tx.set(['graphs', graphId, 'nets', netId, 'sinks'], kept as unknown as Json)
-      removeAuthoredNetViews(tx, (position) =>
-        position.graphId === graphId && position.netId === netId &&
-        position.role === 'sink' && samePortRef(position.to, to),
-      )
-    }
-  }
-}
 
 /** Shared definition edits never displace a driver owned by one occurrence. */
 function occurrenceDriverConflict(doc: WorkflowDocument, graphId: string, to: LinkEndpoint): boolean {
@@ -2173,10 +2157,11 @@ const viewSetWidgetRepresentation: CommandDefinition = {
 // ---------------------------------------------------------------------------
 // view.setTextBoxLines {graphId, nodeId, inputId, lines: number | null}
 //
-// The height of one multiline text box, in whole lines. Pure view state:
-// it changes no value, wire, run, or cache key. Null returns the box to the
-// height its widget declares. Layout clamps the stored number to the text
-// box limits, so commands only require a positive whole number.
+// The height of one multiline text box, in lines; a dragged edge stores
+// parts of a line. Pure view state: it changes no value, wire, run, or cache
+// key. Null returns the box to the height its widget declares. Layout clamps
+// the stored number to the text box limits, so commands only require a
+// positive number.
 // ---------------------------------------------------------------------------
 
 const viewSetTextBoxLines: CommandDefinition = {
@@ -2187,11 +2172,11 @@ const viewSetTextBoxLines: CommandDefinition = {
       typeof params.nodeId !== 'string' ||
       typeof params.inputId !== 'string' ||
       params.inputId.length === 0 ||
-      (params.lines !== null && (typeof params.lines !== 'number' || !Number.isInteger(params.lines) || params.lines < 1))
+      (params.lines !== null && (typeof params.lines !== 'number' || !Number.isFinite(params.lines) || params.lines <= 0))
     ) {
       return [err(
         'params.invalid',
-        'view.setTextBoxLines: params must be {graphId, nodeId, inputId, lines: positive integer|null}',
+        'view.setTextBoxLines: params must be {graphId, nodeId, inputId, lines: positive number|null}',
       )]
     }
     const def = graphOf(doc, params.graphId)

@@ -43,6 +43,7 @@ import {
   compile,
   documentResolver,
   coreCommandRegistry,
+  predictAllocatedId,
   initializeBoundaryViews,
   type BoundaryPositionResolver,
   type NodeHeightResolver,
@@ -279,6 +280,8 @@ import { setPanelOpen } from './panel-location.js'
 import { PanelRegistry, type PanelDescriptor } from './panels.js'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { problemWireRemoval } from './problem-box.js'
+import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
+import { extractInvocation, repeatExtractInvocation } from './subgraph-lifecycle.js'
 import { ShellLayout } from './shell-layout.js'
 import { pollSupervisor } from './supervisor-poll.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY, type AppCommand } from './settings.js'
@@ -826,7 +829,7 @@ const REGION_DEFINITIONS: Readonly<Record<RegionKind, FreshDefinitionInitializer
   },
   fold: {
     nodes: {
-      n0: { id: 'n0' as never, type: 'dinkster.utilities.comfy_math_expression',
+      n0: { id: 'n0' as never, type: 'dinkster.utilities.math_expression',
         values: { expression: 'a + b' }, dynamic: { values: { members: ['a', 'b'] } } },
       n1: { id: 'n1' as never, type: 'dinkster.utilities.primitive_int', values: {} },
       n2: { id: 'n2' as never, type: 'dinkster.utilities.primitive_int', values: {} },
@@ -2544,7 +2547,7 @@ interface BackendBase {
   /** Current schema request state for truthful backend-management feedback. */
   readonly schemaState: Signal<
     | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
-    | { readonly status: 'error'; readonly message: string; readonly reason?: SchemaFailureReason; readonly diagnostic?: Diagnostic }
+    | { readonly status: 'error'; readonly message: string; readonly reason?: SchemaFailureReason }
   >
   /**
    * The server's advisory replacement-rule diagnostics.
@@ -5163,7 +5166,7 @@ export class AppState {
       templatesEnabled: createSignal(false),
       schemaState: createSignal<
         | { readonly status: 'idle' | 'loading' | 'waiting' | 'ready' }
-        | { readonly status: 'error'; readonly message: string; readonly reason?: SchemaFailureReason; readonly diagnostic?: Diagnostic }
+        | { readonly status: 'error'; readonly message: string; readonly reason?: SchemaFailureReason }
       >({ status: 'idle' }),
       replacementProblems: createSignal<readonly ReplacementProblem[]>([]),
       compatSkips: createSignal<readonly CompatSkip[]>([]),
@@ -5250,7 +5253,6 @@ export class AppState {
           // Connection transitions retire server-lifetime state before any
           // synchronous observer can act on the new status.
           onStatusChange?.(s)
-          if (s === 'connected') this.clearBackendConnectionProblems(baseUrl)
           this.backendsTick.update((v) => v + 1)
           this.log(s === 'disconnected' ? 'warn' : 'info', label, s)
           reconcileConnected()
@@ -5462,10 +5464,9 @@ export class AppState {
               this.log('info', label, `engine not ready (${e.state}); deferring /api/nodes refresh`)
               return
             }
-            const failure = schemaLoadFailure(e)
-            const diagnostic = diag('error', 'schema', 'schema.refreshFailed', `[${label}] ${failure.message}`)
-            base.schemaState.set({ status: 'error', ...failure, diagnostic })
-            this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
+            // Not a workflow problem: the Engine panel and status bar say it.
+            base.schemaState.set({ status: 'error', ...schemaLoadFailure(e) })
+            this.log('error', label, `node types could not be refreshed: ${e instanceof Error ? e.message : String(e)}`)
           },
         )
       }
@@ -5659,21 +5660,12 @@ export class AppState {
     return entry
   }
 
-  private readonly backendConnectionProblemOwners = new Map<string, symbol>()
-
-  clearBackendConnectionProblems(baseUrl: string): void {
-    const url = canonicalBackendUrl(baseUrl)
-    const owner = this.backendConnectionProblemOwners.get(url)
-    if (owner === undefined) return
-    this.clearProblems(owner)
-    this.backendConnectionProblemOwners.delete(url)
-  }
-
   /**
    * URL-only add: identify a native engine or supervisor before adding it.
-   * Nothing is added when the URL is unreachable or unrecognized; each
-   * lands as a named problem instead, so a typo or down server is a loud
-   * diagnosis, not a dead backend row. `discover` is injectable for tests.
+   * Nothing is added when the URL is unreachable or unrecognized; the
+   * caller hears why through onFailure and the Log keeps the detail, so a
+   * typo or down server is not a dead backend row. `discover` is injectable
+   * for tests.
    */
   async addBackendByUrl(
     baseUrl: string,
@@ -5686,17 +5678,11 @@ export class AppState {
       /** Saved-row retries may adopt an entry added by cross-window storage sync. */
       readonly reuseExisting?: boolean
       readonly onFailure?: (diagnostic: Diagnostic) => void
-      readonly problemOwner?: ProblemOwner
     },
   ): Promise<Backend | undefined> {
     const trimmed = canonicalBackendUrl(baseUrl)
     const reject = (diagnostic: Diagnostic): undefined => {
-      let owner = options?.problemOwner ?? this.backendConnectionProblemOwners.get(trimmed)
-      if (owner === undefined) {
-        owner = Symbol(`backend-connection:${trimmed}`)
-        this.backendConnectionProblemOwners.set(trimmed, owner)
-      }
-      this.replaceProblems(owner, [diagnostic])
+      this.log('error', options?.label ?? trimmed, diagnostic.message)
       options?.onFailure?.(diagnostic)
       return undefined
     }
@@ -5713,8 +5699,6 @@ export class AppState {
       if (duplicate && !options?.reuseExisting) {
         return reject(diag('error', 'schema', 'backend.duplicate', `backend '${trimmed}' is already in the list`, { data: { name: duplicate.label } }))
       }
-      this.clearBackendConnectionProblems(trimmed)
-      if (options?.problemOwner !== undefined) this.clearProblems(options.problemOwner)
       if (duplicate) {
         if ((options?.start ?? true) && duplicate.connection.status.get() === 'disconnected') void this.startBackend(duplicate)
         return duplicate
@@ -5781,7 +5765,6 @@ export class AppState {
     const list = this.backends.get()
     const entry = list.find((b) => b.id === id)
     if (!entry || entry === list[0]) return // default is not removable
-    this.clearBackendConnectionProblems(entry.baseUrl)
     this.releaseModelDownloads(entry)
     this.supervisorPolls.get(id)?.()
     entry.connection.disconnect()
@@ -7283,6 +7266,67 @@ export class AppState {
     if (removal === undefined) return
     this.problemWireChecks.add(tab.store)
     void this.dispatchTo(tab, removal.invocation)
+  }
+
+  repairListInput(tab: Tab, diagnostic: Diagnostic, action: ListInputRepair): void {
+    if (isReadOnlyTab(tab)) { this.refuseFrozenEdit(tab); return }
+    const resolve = this.registryForTab(tab)?.resolve
+    let document = tab.store.doc
+    if (resolve === undefined || !listInputActions(document, resolve, diagnostic).includes(action)) return
+    let target = listInputTarget(document, diagnostic, resolve)!
+    const lead: CommandInvocation[] = []
+    if (target.instancePath.length > 0) {
+      const invocation: CommandInvocation = { command: 'occurrence.localize', params: { graphId: target.graph.id,
+        instancePath: target.instancePath, materializeBodyLinks: true } }
+      const prepared = tab.store.prepareDispatch?.(invocation)
+      if (prepared === undefined) return
+      if (!prepared.ok) { this.reportProblems(tab.id, prepared.diagnostics); return }
+      document = prepared.document
+      target = listInputTarget(document, diagnostic, resolve)!
+      lead.push(invocation)
+    }
+    const dispatch = (invocation: CommandInvocation): void => {
+      const repairs = invocation.command === 'batch'
+        ? (invocation.params as JsonObject).invocations as unknown as CommandInvocation[] : [invocation]
+      const path = tab.instancePath.get()
+      const outcome = this.dispatchTo(tab, lead.length === 0 ? invocation
+        : { command: 'batch', params: { invocations: [...lead, ...repairs] as unknown as Json[] } })
+      const followOccurrence = (result: CommandOutcome): void => {
+        if (lead.length === 0 || !result.ok || tab.store.doc !== result.doc) return
+        const stack: string[] = [result.doc.root]
+        for (const hop of path) {
+          const node = result.doc.graphs[stack.at(-1)!]?.nodes[hop]
+          const next = node === undefined ? undefined : subgraphDefIdOf(node.type)
+          if (next === undefined) return
+          stack.push(next)
+        }
+        restoreNavigation(tab, stack, path)
+      }
+      if (outcome instanceof Promise) void outcome.then(followOccurrence)
+      else followOccurrence(outcome)
+    }
+    const graphId = target.graph.id
+    const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => this.backendForTab(tab).protocol !== 'dinkster')
+    const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId, resolve: documentResolver(document, resolve),
+      tokens: defaultTokens, ...measures, seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled') })
+    const scene = sceneOf(document)
+    const node = scene.nodes.find((node) => node.id === target.node.id)
+    if (node === undefined) return
+    if (action !== 'repeat-items') {
+      const id = predictAllocatedId(target.graph, tab.store.allocationActor, 'n')
+      const invocation = listInputInsertion(document, resolve, diagnostic, action, id,
+        { x: node.x - node.layout.width - defaultTokens.padX * 2, y: node.y })
+      if (invocation !== undefined) dispatch(invocation)
+      return
+    }
+    const invocation = extractInvocation(document, graphId, target.instancePath, { nodeIds: [node.id], geometry: [{
+      kind: 'node', id: node.id, x: node.x, y: node.y, width: node.layout.width, height: node.layout.height,
+    }] }, undefined, resolve)
+    if (invocation === undefined) return
+    const planned = repeatExtractInvocation(document, graphId, invocation,
+      [{ node: target.node.id, port: asPortId(target.port) }], resolve, sceneOf, tab.store.allocationActor)
+    if (planned.invocation === undefined) this.reportProblems(tab.id, planned.diagnostics)
+    else dispatch(planned.invocation)
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
@@ -10056,10 +10100,9 @@ export class AppState {
         this.log('info', backend.label, `engine not ready (${e.state}); waiting for the supervisor`)
         return
       }
-      const failure = schemaLoadFailure(e)
-      const diagnostic = diag('error', 'schema', 'schema.fetchFailed', `[${backend.label}] ${failure.message}`)
-      backend.schemaState.set({ status: 'error', ...failure, diagnostic })
-      this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diagnostic])
+      // Not a workflow problem: the Engine panel and status bar say it.
+      backend.schemaState.set({ status: 'error', ...schemaLoadFailure(e) })
+      this.log('error', backend.label, `node types could not be loaded: ${e instanceof Error ? e.message : String(e)}`)
     } finally {
       this.pruneExtensionWorlds()
     }

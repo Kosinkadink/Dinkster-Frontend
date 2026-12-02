@@ -1,7 +1,31 @@
-import type { Json } from '../format/document.js'
+import type { GraphDef, Json } from '../format/document.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, type NetViewPosition } from '../format/net-views.js'
-import { samePortRef, type PortRef } from '../ids.js'
+import { isPortEndpoint, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
 import type { TransactionBuilder } from './contract.js'
+
+export function removeDefinitionLink(graphId: string, linkId: string, tx: TransactionBuilder): void {
+  removeProjectedLinkSuppressions(graphId, linkId, tx)
+  tx.remove(['graphs', graphId, 'links', linkId])
+}
+
+/** Replace an input's link or net delivery, including its occurrence view state. */
+export function removeDriver(def: GraphDef, graphId: string, to: LinkEndpoint, tx: TransactionBuilder): void {
+  for (const [linkId, link] of Object.entries(def.links)) {
+    if (sameEndpoint(link.to, to)) removeDefinitionLink(graphId, linkId, tx)
+  }
+  if (!isPortEndpoint(to)) return
+  for (const [netId, net] of Object.entries(def.nets)) {
+    const kept = net.sinks.filter((s) => !samePortRef(s, to))
+    if (kept.length !== net.sinks.length) {
+      removeNetDeliverySuppressions(graphId, netId, [to], tx)
+      tx.set(['graphs', graphId, 'nets', netId, 'sinks'], kept as unknown as Json)
+      removeAuthoredNetViews(tx, (position) =>
+        position.graphId === graphId && position.netId === netId &&
+        position.role === 'sink' && samePortRef(position.to, to),
+      )
+    }
+  }
+}
 
 export function removeAuthoredNetViews(
   tx: TransactionBuilder,

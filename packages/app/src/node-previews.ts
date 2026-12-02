@@ -806,7 +806,7 @@ export function createPreviewLoader(deps: {
     if (result.mime.startsWith('image/')) {
       try {
         const decoded = await decodeFrame(result.bytes)
-        return { ...decoded, src, download, ...metadata }
+        return { ...decoded, mime: result.mime, src, download, ...metadata }
       } catch (error) {
         URL.revokeObjectURL(src)
         throw error

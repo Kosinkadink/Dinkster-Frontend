@@ -90,7 +90,7 @@ import { subgraphMarkRect } from './registry-painter.js'
 import { hitTestToolbox, insideToolbox, type ToolboxButtonRect } from './toolbox.js'
 import { hitTest, hitTestRerouteRevealZone, hoveredNodeAt, minimizeArrowRect, pinPosition, previewEdgeShown, PIN_HIT_RADIUS, type Hit, type HitOptions, type ResizeHandle } from './hit.js'
 import { canvasPaintTokens, IN_NODE_EDITORS, type DesignTokens } from './tokens.js'
-import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
+import { BOUNDARY_ADD_SLOT, clampTextBoxLines, memberRemovalAt, memberSpans, multilineWidgetHeight, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, type LayoutRow, type MemberGrip, type PinLayout } from './layout.js'
 import { PointerTrace, type PointerTraceEntry, type PointerTraceReason } from './pointer-trace.js'
 import { touchNavViewport } from './touch-nav.js'
 import { wheelNavigationViewport, type WheelNavigationMode } from './zoom.js'
@@ -728,9 +728,9 @@ function commandsForFrameBounds(scene: Scene, bounds: ReturnType<typeof frameBou
   })
 }
 
-/** Whole lines a text box shows now, counting any resize surplus it was given. */
+/** Lines a text box shows now, counting any resize surplus it was given. */
 const visibleTextBoxLines = (row: Extract<LayoutRow, { kind: 'widget' }>, tokens: DesignTokens): number =>
-  Math.max(row.rows, Math.floor((row.height - multilineWidgetHeight(0, tokens)) / tokens.multilineText.lineHeight))
+  Math.max(row.rows, (row.height - multilineWidgetHeight(0, tokens)) / tokens.multilineText.lineHeight)
 
 export interface ResizeBounds {
   readonly x: number
@@ -1448,7 +1448,7 @@ type Gesture =
   /** A member dragged by its grip; `index` is where a release puts it in the stored order. */
   | { readonly kind: 'grip'; readonly hit: Extract<Hit, { kind: 'grip' }>; moved: boolean; index?: number | undefined }
   | {
-      /** Dragging a text box's bottom edge: its height follows in whole lines. */
+      /** Dragging a text box's bottom edge: its height follows the pointer by the pixel. */
       readonly kind: 'text-box-lines'
       readonly nodeId: string
       readonly valueKey: string
@@ -1607,6 +1607,7 @@ export class InteractionController {
   private lineListDirection: 'in' | 'out' = 'out'
   private lineDrop: Extract<Gesture, { kind: 'link' }> | undefined
   private hoveredGrip: { readonly nodeId: string; readonly construct: string; readonly member: string } | undefined
+  private hoveredMember: { readonly nodeId: string; readonly construct: string; readonly member: string } | undefined
   private hoveredButton: { readonly nodeId: string; readonly key: string } | undefined
   private hoveredToolboxButton: string | undefined
   /** A toolbox press can synchronously remove/move the toolbox before the
@@ -1903,7 +1904,8 @@ export class InteractionController {
       // hover on every replacement, even when an identity happens to recur.
       const staleAffordance = this.hoveredPinNode !== undefined || this.hoveredWidgetNode !== undefined ||
         this.hoveredMinimize !== undefined || this.hoveredBadge !== undefined ||
-        this.hoveredBoxNode !== undefined || this.hoveredLine !== undefined || this.hoveredGrip !== undefined || this.hoveredButton !== undefined
+        this.hoveredBoxNode !== undefined || this.hoveredLine !== undefined || this.hoveredGrip !== undefined ||
+        this.hoveredMember !== undefined || this.hoveredButton !== undefined
       if (staleNode) {
         this.hoveredNode = undefined
         this.host.onNodeHover?.(undefined)
@@ -3317,7 +3319,9 @@ export class InteractionController {
     // batch commits both.
     const docLinks = fanOut.filter((link) => link.netId === undefined)
     const netIds = [...new Set(fanOut.flatMap((link) => (link.netId !== undefined ? [link.netId] : [])))]
-    const effectiveLinks = fanOut.flatMap((link) => link.effectiveIdentities ?? (link.effectiveIdentity === undefined ? [] : [link.effectiveIdentity]))
+    // Boundary wires edit their definition binding, even when the scene also
+    // projects parent deliveries through that binding.
+    const effectiveLinks = fanOut.filter((link) => !link.boundary).flatMap((link) => link.effectiveIdentities ?? (link.effectiveIdentity === undefined ? [] : [link.effectiveIdentity]))
     // A fan-out mixing occurrence-owned and definition-owned links cannot be
     // re-sourced atomically by either command path; an all-definition fan-out
     // stays on the ordinary link.rewireSource path even while drilled.
@@ -3669,7 +3673,8 @@ export class InteractionController {
         pin.collapsedSection === undefined && legal(pin),
       )
       g.bodyCandidate = own && hitOf(own)
-      if (g.bodyCandidate || node.layout.lines?.some((line) => line.fields.some((field) => field.portId === row.inputId))) return g.bodyCandidate
+      if (g.bodyCandidate || node.frame !== undefined ||
+          node.layout.lines?.some((line) => line.fields.some((field) => field.portId === row.inputId))) return g.bodyCandidate
     }
     // Widget taps are excluded from the ranking: a body drop away from a
     // field lands on real ports only.
@@ -3791,8 +3796,10 @@ export class InteractionController {
     scene: Scene,
     node: SceneNode,
     w: { x: number; y: number },
+    row?: WidgetRow,
   ): boolean {
-    if (node.frame !== undefined) return false
+    // A frame takes a wire only on its own fields, as a node's field does.
+    if (node.frame !== undefined) return row !== undefined
     if (node.layout.minimized) return true
     const localX = w.x - node.x
     const localY = w.y - node.y
@@ -4075,9 +4082,10 @@ export class InteractionController {
     // Sockets reveal on APPROACH: the whole halo (dot, either socket,
     // the stems between) triggers, so aiming straight at a socket
     // position works without first crossing the dot.
+    const hoveredNode = toolboxInside ? undefined : hoveredNodeAt(scene, w.x, w.y)
     this.setHover(
       toolboxInside || overview ? undefined : hitTestRerouteRevealZone(scene, w.x, w.y)?.id,
-      toolboxInside ? undefined : hoveredNodeAt(scene, w.x, w.y)?.id,
+      hoveredNode?.id,
       toolboxButton,
     )
     const badge = toolboxInside || overview
@@ -4088,8 +4096,10 @@ export class InteractionController {
       widgetTaps: this.widgetTapHits(scene),
       pinRevealed: this.pinRevealed(scene),
     }))
+    const removal = hoveredNode === undefined || overview ? undefined : memberRemovalAt(hoveredNode.layout, w.y - hoveredNode.y)
     this.setAffordanceHover(hit, {
       ...(hit?.kind === 'header' && this.minimizeArrowContains(hit, w.x, w.y) ? { minimize: hit.node.id } : {}),
+      ...(removal !== undefined ? { member: { nodeId: hoveredNode!.id, ...removal } } : {}),
       ...(badge !== undefined ? { badge: { nodeId: badge.node.id, badgeId: badge.badge.id } } : {}),
     })
     if (hit !== undefined && this.renderer.getDetailLevel() !== 'overview') this.showFoldedLine(hit)
@@ -4293,10 +4303,11 @@ export class InteractionController {
             ? hit
             : undefined
         const rawBodyNode = explicitPin ? undefined : this.nodeOfBodyHit(hit)
-        const bodyNode = rawBodyNode && this.bodyDropEligible(g, scene, rawBodyNode, w) ? rawBodyNode : undefined
+        const hitRow = rawBodyNode !== undefined && hit.kind === 'widget' && hit.row.kept === undefined ? hit.row : undefined
+        const bodyNode = rawBodyNode && this.bodyDropEligible(g, scene, rawBodyNode, w, hitRow) ? rawBodyNode : undefined
         const boundaryBody = explicitPin ? undefined : this.boundaryOfBodyHit(hit)
         const boundaryCandidate = boundaryBody ? this.boundaryBodyDropCandidate(g, scene, boundaryBody) : undefined
-        const fieldRow = bodyNode && hit.kind === 'widget' && hit.row.kept === undefined ? hit.row : undefined
+        const fieldRow = bodyNode === undefined ? undefined : hitRow
         const closedBox = explicitPin ? undefined : this.closedBoxDropCandidate(g, scene, hit)
         const nodeCandidate = explicitPin ?? closedBox ?? (bodyNode ? this.bodyDropCandidate(g, scene, bodyNode, fieldRow) : undefined)
         const candidate = nodeCandidate ?? boundaryCandidate
@@ -4386,7 +4397,8 @@ export class InteractionController {
         g.moved = true
         const w = this.renderer.toWorld(sx, sy)
         const step = this.renderer.getDesignTokens().multilineText.lineHeight
-        g.lines = clampTextBoxLines(g.startLines + Math.round((w.y - g.startWY) / step))
+        // Whole pixels keep the stored lines short and the node height whole.
+        g.lines = clampTextBoxLines(Math.round(g.startLines * step + w.y - g.startWY) / step)
         this.pushOverlay({ textBoxLines: { nodeId: g.nodeId, valueKey: g.valueKey, lines: g.lines } })
         return
       }
@@ -4987,14 +4999,15 @@ export class InteractionController {
     // node surface resolve to its cached ranked slot. Boundary pseudo-nodes
     // retain their specialized explicit-pin behavior.
     const rawBodyNode = rawHit.kind === 'pin' ? undefined : this.nodeOfBodyHit(rawHit)
-    const bodyNode = rawBodyNode && this.bodyDropEligible(g, scene, rawBodyNode, w) ? rawBodyNode : undefined
+    const hitRow = rawBodyNode !== undefined && rawHit.kind === 'widget' && rawHit.row.kept === undefined ? rawHit.row : undefined
+    const bodyNode = rawBodyNode && this.bodyDropEligible(g, scene, rawBodyNode, w, hitRow) ? rawBodyNode : undefined
     if (!bodyNode) {
       g.bodyCandidateNode = undefined
       g.bodyCandidateRow = undefined
       g.bodyCandidate = undefined
     }
     const boundaryBody = this.boundaryOfBodyHit(rawHit)
-    const fieldRow = bodyNode && rawHit.kind === 'widget' && rawHit.row.kept === undefined ? rawHit.row : undefined
+    const fieldRow = bodyNode === undefined ? undefined : hitRow
     const hit: Hit = boundaryBody
       ? (this.boundaryBodyDropCandidate(g, scene, boundaryBody) ?? rawHit)
       : this.closedBoxDropCandidate(g, scene, rawHit) ??
@@ -5170,21 +5183,33 @@ export class InteractionController {
           }
           return
         }
-        // Only ordinary links disconnect on an empty drop; a net always has
-        // a source, so net deliveries in the fan-out snap back unchanged.
+        // Boundary wires unbind rather than naming synthetic ids as document
+        // links. A net always has a source, so its deliveries snap back.
         if (g.moveSource.linkIds.length === 0) return
         const moved = new Set(g.moveSource.linkIds)
         const freedNodes = scene.links.flatMap((link) =>
-          moved.has(link.id) && link.to.kind === 'port' ? [link.to.node] : [],
+          moved.has(link.id) && !link.boundary && link.to.kind === 'port' ? [link.to.node] : [],
         )
         this.host.dispatch(
           composeBatch(
             graphId,
             [],
-            g.moveSource.linkIds.map((linkId) => ({
-              command: 'link.disconnect',
-              params: { graphId, linkId },
-            } as CommandInvocation)),
+            g.moveSource.linkIds.map((linkId): CommandInvocation => {
+              const link = scene.links.find((link) => link.id === linkId)!
+              const { from, to } = link
+              if (link.boundary && (from.kind === 'port' || from.kind === 'widgetTap')) {
+                const itemId = to.kind === 'boundary' ? to.item : to.kind === 'port' ? to.port : undefined
+                const source = scene.nodes.find((node) => node.id === from.node)?.source
+                if (itemId !== undefined) return {
+                  command: 'boundary.unbind',
+                  params: { graphId: link.source?.graphId ?? graphId, side: 'outputs', itemId,
+                    node: source?.nodeId ?? from.node,
+                    ...(from.kind === 'widgetTap' ? { tap: from.input } : { port: from.port }),
+                  },
+                }
+              }
+              return { command: 'link.disconnect', params: { graphId, linkId } }
+            }),
             freedNodes,
           ),
         )
@@ -6026,6 +6051,7 @@ export class InteractionController {
       } : {}),
       ...(this.hoveredLine !== undefined ? { hoveredLine: this.hoveredLine } : {}),
       ...(this.hoveredGrip !== undefined ? { hoveredGrip: this.hoveredGrip } : {}),
+      ...(this.hoveredMember !== undefined ? { hoveredMember: this.hoveredMember } : {}),
       ...(this.hoveredButton !== undefined ? { hoveredButton: this.hoveredButton } : {}),
       ...extra,
       ...(ghost !== undefined ? { ghostLink: ghost } : {}),
@@ -6257,7 +6283,7 @@ export class InteractionController {
    * Store one text box's height in lines. Every other row, the preview, and
    * the text output keep their heights: a node with a manual size moves its
    * stored height by the same amount in the same undo step, and the node's
-   * resize surplus on this box gives way to the whole lines it now has.
+   * resize surplus on this box gives way to the lines it now has.
    */
   private commitTextBoxLines(scene: Scene, nodeId: string, valueKey: string, lines: number): void {
     const node = scene.nodes.find((candidate) => candidate.id === nodeId)
@@ -6332,12 +6358,21 @@ export class InteractionController {
     })
   }
 
-  /** Track one pin or widget row, the minimize arrow and a badge; repeated moves on them are repaint-free. */
+  /**
+   * Track one pin or widget row, the minimize arrow, a badge and the
+   * removable member under the pointer; repeated moves on them are repaint-free.
+   */
   private setAffordanceHover(
     hit: Hit | undefined,
-    titleControl: { readonly minimize?: string; readonly badge?: { readonly nodeId: string; readonly badgeId: string } } = {},
+    titleControl: {
+      readonly minimize?: string
+      readonly badge?: { readonly nodeId: string; readonly badgeId: string }
+      readonly member?: { readonly nodeId: string; readonly construct: string; readonly member: string }
+    } = {},
   ): void {
-    if (this.host.frozen?.() && hit?.kind !== 'button' && hit?.kind !== 'growth') hit = undefined
+    const frozen = this.host.frozen?.() === true
+    if (frozen && hit?.kind !== 'button' && hit?.kind !== 'growth') hit = undefined
+    const member = frozen ? undefined : titleControl.member
     const pin = hit?.kind === 'pin' || hit?.kind === 'widgetTap' ? hit : undefined
     const widget = hit?.kind === 'widget' ? hit : undefined
     const boxNode = hit?.kind === 'section' ? hit.node.id : undefined
@@ -6372,6 +6407,9 @@ export class InteractionController {
       grip?.nodeId === this.hoveredGrip?.nodeId &&
       grip?.construct === this.hoveredGrip?.construct &&
       grip?.member === this.hoveredGrip?.member &&
+      member?.nodeId === this.hoveredMember?.nodeId &&
+      member?.construct === this.hoveredMember?.construct &&
+      member?.member === this.hoveredMember?.member &&
       button?.nodeId === this.hoveredButton?.nodeId &&
       button?.key === this.hoveredButton?.key
     ) return
@@ -6387,6 +6425,7 @@ export class InteractionController {
     this.hoveredBoxId = boxId
     this.hoveredLine = line
     this.hoveredGrip = grip
+    this.hoveredMember = member
     this.hoveredButton = button
     this.pushOverlay()
   }
@@ -6404,6 +6443,7 @@ export class InteractionController {
     this.hoveredBoxId = undefined
     this.hoveredLine = undefined
     this.hoveredGrip = undefined
+    this.hoveredMember = undefined
     this.hoveredButton = undefined
   }
 }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "nodeType": "dinkster.utilities.seed_node",
+  "nodeType": "dinkster.utilities.seed",
   "version": 1,
   "displayName": "Seed",
   "category": "utilities",
@@ -48,7 +48,7 @@
       "from": "SeedNode",
       "cases": [
         {
-          "to": "dinkster.utilities.seed_node",
+          "to": "dinkster.utilities.seed",
           "inputs": {
             "seed": {
               "kind": "copy",

@@ -38,7 +38,7 @@ export function assetEntryOf(item: AssetBrowserItem, assetUrl?: (digest: string)
       id: item.id,
       title: item.name,
       badges: ['folder', ...(item.childCount !== undefined ? [`${item.childCount} ${item.childCount === 1 ? 'item' : 'items'}`] : [])],
-      folder: { path: item.virtualPath ?? '' },
+      folder: { path: item.virtualPath ?? '', ...(item.childCount !== undefined ? { count: item.childCount } : {}) },
     }
   }
   // Rows stay compact on purpose: name plus size. Kind, source, mount

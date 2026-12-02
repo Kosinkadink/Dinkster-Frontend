@@ -11,7 +11,12 @@ export function normalizeMountEntry(adapterId: string, label: string, entry: Mou
   }
 }
 
-export function mountAssetSource(connection: DinksterConnection, mount: string | readonly string[]): AssetSourceAdapter {
+/**
+ * `folders` asks every first page for folder rows, including recursive
+ * pages and searches; a search then names the folders whose own name
+ * matches. Without it only a shallow page that is not a search has them.
+ */
+export function mountAssetSource(connection: DinksterConnection, mount: string | readonly string[], opts: { readonly folders?: boolean } = {}): AssetSourceAdapter {
   const mountId = typeof mount === 'string' ? mount : undefined
   const mountIds = typeof mount === 'string' ? undefined : [...mount]
   const id = mountId === undefined ? 'all-mounts' : `mount:${mountId}`
@@ -31,16 +36,17 @@ export function mountAssetSource(connection: DinksterConnection, mount: string |
         ...(req.cursor ? { cursor: req.cursor } : {}),
         limit: req.limit,
         ...(req.kind ? { kind: req.kind } : {}),
+        ...(opts.folders === true ? { folders: true } : {}),
         ...(req.signal !== undefined ? { signal: req.signal } : {}),
       })
       const items = page.entries.map((entry) => {
         const root = mountId ?? entry.virtualPath.split('/')[1]!
         return normalizeMountEntry(`mount:${root}`, root, entry)
       })
-      const folders = searching ? undefined : page.folders?.map((name): AssetBrowserItem => {
+      const folders = searching && opts.folders !== true ? undefined : page.folders?.map((name): AssetBrowserItem => {
         const virtualPath = folder === '' ? name : `${folder}/${name}`
         const childCount = page.folderCounts?.[name]
-        return { id: `${id}:${virtualPath}`, name, folder: true, virtualPath,
+        return { id: `${id}:${virtualPath}`, name: name.slice(name.lastIndexOf('/') + 1), folder: true, virtualPath,
           ...(typeof childCount === 'number' ? { childCount } : {}), source: { id, label, path: virtualPath } }
       })
       return { items, ...(folders !== undefined ? { folders } : {}), ...(page.cursor ? { cursor: page.cursor } : {}), ...(page.total !== undefined ? { total: page.total } : {}) }
@@ -65,9 +71,14 @@ export async function mountAssetSources(
     if (mount.kind !== undefined) {
       if (assetKindMatches(mount.kind, kind)) return mount
       if (!kind.startsWith('model/')) return undefined
+      // A file in this typed model folder can take another typed folder's
+      // canonical kind when it is the same file, so this mount is probed.
+    } else if (kind.startsWith('model/')) {
+      // A plain mount is not a model location: its model files are never a
+      // model picker's choices, even with a kind read from a folder name.
+      return undefined
     }
-    // Duplicate model paths can inherit another typed folder's canonical kind.
-    // Other mounts must prove they currently contain the requested kind.
+    // Any other mount must prove it currently contains the requested kind.
     // One failed probe hides only that unproven source; it must not suppress
     // independently matching typed mounts.
     const page = await connection.listMountEntries(mount.id, { path: '', recursive: true, limit: 1, kind }).catch(() => undefined)

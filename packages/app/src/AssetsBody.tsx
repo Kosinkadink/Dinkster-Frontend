@@ -1,18 +1,23 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
-import type { CollectionPageRequest, CollectionSource, MessageParams } from '@dinkster/core'
-import { PageLoadError, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
-import Grid2X2 from 'lucide-solid/icons/grid-2x2'
-import List from 'lucide-solid/icons/list'
+import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams } from '@dinkster/core'
+import { PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress, ProductTextButton } from '@dinkster/ui'
+import Folder from 'lucide-solid/icons/folder'
 import FolderOpen from 'lucide-solid/icons/folder-open'
+import Info from 'lucide-solid/icons/info'
+import LayoutGrid from 'lucide-solid/icons/layout-grid'
+import type { LucideIcon } from 'lucide-solid'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
-import { assetCollectionSource, assetItemOf } from './asset-browser/collection-adapter.js'
-import { VIEW_PREFERENCE_KEY } from './asset-browser/helpers.js'
+import type { CollectionViewMode } from './collections.js'
+import { assetCollectionSource } from './asset-browser/collection-adapter.js'
 import { mountAssetSource } from './asset-browser/mountAssetSource.js'
-import { AssetEntryContent } from './asset-browser/presentation.js'
+import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from './asset-browser/asset-tiles.js'
+import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, type AssetSort } from './asset-browser/control-bar.js'
 import { AssetEntrySelection } from './asset-browser/rail.js'
+import { AssetModels } from './asset-browser/asset-models.js'
+import { Icon } from './Icon.js'
+import { ProductButton } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
-import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
@@ -20,51 +25,30 @@ import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-br
 
 type AssetMessage = (key: string, params?: MessageParams) => string
 
-function AssetBreadcrumbs(props: { readonly folder: string; readonly navigate: (path: string) => void }) {
-  const message = useAppMessage()
-  const parts = () => props.folder.split('/').filter(Boolean)
-  const [hidden, setHidden] = createSignal(0)
-  let path!: HTMLDivElement
-  let current!: HTMLSpanElement
-  let separator!: HTMLSpanElement
-  let menu!: HTMLSpanElement
-  const measure = () => {
-    const parents = [...path.querySelectorAll<HTMLElement>('.asset-path-parent')]
-    const gap = parseFloat(getComputedStyle(path).columnGap) || 0
-    const widths = parents.map((parent) => parent.getBoundingClientRect().width)
-    let width = widths.reduce((sum, value) => sum + value, 0) + current.scrollWidth
-      + separator.getBoundingClientRect().width + gap * (parents.length + 1)
-    let count = 0
-    if (width > path.clientWidth && parents.length > 0) {
-      width += menu.getBoundingClientRect().width + gap
-      while (count < parents.length && width > path.clientWidth) {
-        width -= widths[count]! + gap
-        count++
-      }
-    }
-    setHidden(count)
-  }
-  createEffect(() => { props.folder; queueMicrotask(measure) })
-  onMount(() => {
-    const observer = new ResizeObserver(measure)
-    observer.observe(path)
-    onCleanup(() => observer.disconnect())
-  })
-  return <div ref={path} class="asset-path-segments">
-    <For each={parts().slice(0, -1)}>{(part, index) => <span class="asset-path-parent" data-hidden={index() < hidden() ? '' : undefined} inert={index() < hidden()}>
-      <span aria-hidden="true">/</span>
-      <ProductTextButton label={part} onClick={() => props.navigate(parts().slice(0, index() + 1).join('/'))} />
-    </span>}</For>
-    <Show when={parts().length > 1}><span ref={menu} class="asset-path-parents" data-hidden={hidden() === 0 ? '' : undefined} inert={hidden() === 0}>
-      <span aria-hidden="true">/</span>
-      <ProductMenu label={message('assets.path.parents')} labelContent="..." fill="quiet"
-        items={parts().slice(0, hidden()).map((part, index) => ({ label: part,
-          onSelect: () => props.navigate(parts().slice(0, index + 1).join('/')) })).reverse()} />
-    </span></Show>
-    <span ref={separator} aria-hidden="true">{parts().length > 0 ? '/' : ''}</span>
-    <span ref={current} class="asset-path-current" aria-current="page" data-tooltip-label={parts().at(-1)} data-tooltip-visible-label>{parts().at(-1)}</span>
-  </div>
+interface AssetKindChoice {
+  readonly id: string
+  readonly icon: LucideIcon
+  /** The kind sent with every page; absent for All, and for Models, which lists the model folders instead. */
+  readonly kind?: string
+  /** The view until the person changes it for this kind. */
+  readonly view: CollectionViewMode
 }
+
+/** The row of kinds. Masks are images. Latent joins only once the engine holds one. */
+const KINDS: readonly AssetKindChoice[] = [
+  { id: 'all', icon: LayoutGrid, view: 'grid' },
+  { id: 'images', icon: ASSET_FAMILY_ICONS.image, kind: 'media/image', view: 'grid' },
+  { id: 'video', icon: ASSET_FAMILY_ICONS.video, kind: 'media/video', view: 'grid' },
+  { id: 'audio', icon: ASSET_FAMILY_ICONS.audio, kind: 'media/audio', view: 'list' },
+  { id: '3d', icon: ASSET_FAMILY_ICONS.model3d, kind: 'media/model3d', view: 'grid' },
+  { id: 'text', icon: ASSET_FAMILY_ICONS.text, kind: 'document/text', view: 'list' },
+  { id: 'models', icon: ASSET_FAMILY_ICONS.model, view: 'list' },
+  { id: 'latent', icon: ASSET_FAMILY_ICONS.latent, kind: 'data/latent', view: 'list' },
+]
+
+const VIEW_KEY = 'dinkster.assetsPanel.view.v1'
+/** Stored place names read as words; a name the person gave is shown as given. */
+const PLACE_WORDS: Readonly<Record<string, string>> = { output: 'assets.place.outputs', input: 'assets.place.inputs', imports: 'assets.place.imports', models: 'assets.place.models' }
 
 function assetState(state: CollectionPanelState, message: AssetMessage, widen?: () => void, widerLabel?: string) {
   if (state.kind === 'loading') return <ProductLoading label={message('assets.state.loading.title')} />
@@ -86,7 +70,8 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   const [refreshTick, setRefreshTick] = createSignal(0)
   const [outputUnconfigured, setOutputUnconfigured] = createSignal(false)
   const [recursive, setRecursive] = createSignal(true)
-  const [sort, setSort] = createSignal<NonNullable<CollectionPageRequest['sort']>>('newest')
+  const [sort, setSort] = createSignal<AssetSort>('newest')
+  const [kindId, setKindId] = createSignal('all')
   const [widenSearch, setWidenSearch] = createSignal<(() => void)>()
   const [widerLabel, setWiderLabel] = createSignal<string>()
   let finishDiscovery!: () => void
@@ -138,39 +123,49 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
     })
   })
 
+  const kinds = createMemo(() => KINDS.filter((choice) => choice.id !== 'latent'
+    || mounts().some((mount) => mount.kinds?.includes('data/latent') === true)))
+  const kind = () => kinds().find((choice) => choice.id === kindId()) ?? KINDS[0]!
+  createEffect(() => { if (!kinds().some((choice) => choice.id === kindId())) setKindId('all') })
+  const placeLabel = (id: string) => PLACE_WORDS[id] !== undefined ? message(PLACE_WORDS[id]!) : id
+  const assetUrl = (digest: string) => props.connection.assetUrl(digest)
+
   const adapters = createMemo(() => [
-    ...(mounts().length === 1 ? [] : [mountAssetSource(props.connection, mounts().map((mount) => mount.id))]),
-    ...mounts().map((mount) => mountAssetSource(props.connection, mount.id)),
+    ...(mounts().length === 1 ? [] : [mountAssetSource(props.connection, mounts().map((mount) => mount.id), { folders: true })]),
+    ...mounts().map((mount) => mountAssetSource(props.connection, mount.id, { folders: true })),
   ])
+  const KindRow = () => <div class="asset-kinds" role="radiogroup" aria-label={message('assets.kind.label')}>
+    <For each={kinds()}>{(choice) => <ProductButton class="asset-kind" variant="ghost" size="compact" role="radio"
+      aria-checked={choice.id === kindId()} aria-label={message(`assets.kind.${choice.id}`)}
+      data-tooltip-label={choice.id === kindId() ? undefined : message(`assets.kind.${choice.id}`)}
+      data-testid="asset-kind" data-kind={choice.id} icon={choice.icon} onClick={() => setKindId(choice.id)}>
+      <Show when={choice.id === kindId()}><span>{message(`assets.kind.${choice.id}`)}</span></Show>
+    </ProductButton>}</For>
+  </div>
+
   const sources = createMemo((): readonly CollectionSource[] => {
-    const connection = props.connection
     const owner = props.baseUrl ?? ''
     return adapters().map((adapter) => {
-      const source = assetCollectionSource(adapter, { assetUrl: (digest) => connection.assetUrl(digest) })
+      const source = assetCollectionSource(adapter, { assetUrl })
       return {
         ...source,
         page: async (request) => {
           await firstDiscovery
           return { ...await source.page(request), owner }
         },
-        label: adapter.id === 'all-mounts' ? message('assets.mounts.all') : adapter.label,
+        label: adapter.id === 'all-mounts' ? message('assets.place.all') : placeLabel(adapter.label),
         filters: [],
       }
     })
   })
 
   return <div class="assets-panel" data-testid="assets-overlay">
-    <Show when={outputUnconfigured()}>
-      <ProductEmptyState testId="assets-output-unconfigured" title={message('outputMountSettings.none')} action={
-        <ProductTextButton icon={FolderOpen} label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} />
-      } />
-    </Show>
     <Show when={discoveryError()} keyed>{(failure) =>
       <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
         ? <ProductTextButton data-testid="assets-retry" label={message('common.tryAgain')} onClick={() => setRetryTick((tick) => tick + 1)} /> : undefined} />
     }</Show>
     <For each={mounts().filter((mount) => mount.state === 'scanning')}>{(mount) => {
-      const label = `${mount.id}: ${mount.scanProgress
+      const label = `${placeLabel(mount.id)}: ${mount.scanProgress
         ? message('projectFolders.scanning', { done: mount.scanProgress.filesDone, total: mount.scanProgress.filesTotal })
         : message('assets.readingFolder')}`
       return <div class="asset-scan-progress" data-testid="assets-reading-folder" role="status">
@@ -179,8 +174,10 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
           ? mount.scanProgress.filesDone / mount.scanProgress.filesTotal : undefined} />
       </div>
     }}</For>
+    <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage} />}>
     <Show when={!discoveryError() || mounts().length > 0}>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={sort()}
+        hostFolders hideCount hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
         drag={{
           enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
           start: (entry, event, owner) => {
@@ -191,32 +188,13 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
             event.dataTransfer.effectAllowed = 'copy'
           },
         }}
-        refreshTick={refreshTick} modeKey={VIEW_PREFERENCE_KEY} searchPriority="primary"
+        refreshTick={refreshTick} modeKey={`${VIEW_KEY}:${kind().id}`} defaultMode={kind().view} searchPriority="primary"
         searchLabel={message('assets.search')} searchPlaceholder={message('assets.search')}
-        countLabel={(count, total) => message('assets.result.total', { count, total })}
         errorMessage={message('panel.assetsLoadFailed')}
-        toolbarActions={() => <ProductSelect testId="asset-sort-select" ariaLabel={message('assets.order.label')} selectedId={sort()}
-          options={(['newest', 'name', 'path'] as const).map((value) => ({ id: value, label: message(`assets.order.${value}`), value }))}
-          onSelect={(option) => setSort(option.value)} />}
-        navigation={({ selectedId, select, folder, navigate, mode, setMode }) => {
+        toolbarActions={(sourceId) => <AssetOptionsMenu sort={sort()} onSort={setSort}
+          subfolders={sourceId === 'all-mounts' ? undefined : recursive()} onSubfolders={setRecursive} />}
+        navigation={({ selectedId, select, folder, folders, navigate, mode, setMode }) => {
           let appliedFocus: { readonly mountId: string } | undefined
-          const [wrap, setWrap] = createSignal(true)
-          let path!: HTMLElement
-          let source!: HTMLDivElement
-          let depth: HTMLDivElement | undefined
-          let views!: HTMLDivElement
-          const measure = () => {
-            const gap = parseFloat(getComputedStyle(path).columnGap) || 0
-            setWrap(path.clientWidth < source.getBoundingClientRect().width + 120
-              + (depth?.getBoundingClientRect().width ?? 0) + views.getBoundingClientRect().width + gap * 3)
-          }
-          onMount(() => {
-            const observer = new ResizeObserver(measure)
-            observer.observe(path); observer.observe(source); observer.observe(views)
-            measure()
-            onCleanup(() => observer.disconnect())
-          })
-          createEffect(() => { selectedId(); queueMicrotask(measure) })
           createEffect(() => {
             const request = props.mountFocus
             if (!request || request === appliedFocus || !sources().some((source) => source.id === `mount:${request.mountId}`)) return
@@ -228,49 +206,47 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
               ? () => setRecursive(true) : () => { setRecursive(true); select('all-mounts') })
             setWiderLabel(selectedId() === 'all-mounts' ? undefined : message(!recursive() ? 'assets.search.subfolders' : 'assets.search.allMounts'))
           })
+          const openFolder = (entry: CollectionEntry) => {
+            const path = entry.folder?.path ?? ''
+            if (selectedId() !== 'all-mounts') { navigate(path); return }
+            const slash = path.indexOf('/')
+            select(`mount:${slash < 0 ? path : path.slice(0, slash)}`, slash < 0 ? '' : path.slice(slash + 1))
+          }
+          // A chosen kind hides the folders that hold none of it.
+          const shownFolders = () => kind().kind === undefined ? folders()
+            : folders().filter((entry) => entry.folder?.count !== 0)
           return <>
-          <nav ref={path} class="asset-path" data-scoped={selectedId() !== 'all-mounts'} data-wrap={wrap()} aria-label={message('collection.folder.ariaLabel')}>
-            <div ref={source} class="asset-path-source">
-            <Show when={mounts().length !== 1} fallback={<Show when={folder() !== ''} fallback={<span class="asset-source-name">{mounts()[0]?.id}</span>}>
-              <ProductTextButton label={mounts()[0]?.id ?? ''} onClick={() => navigate('')} />
-            </Show>}>
-            <ProductSelect class="asset-source-select" testId="asset-source-select" ariaLabel={message('assets.mounts.label')}
-              selectedId={selectedId()} selectedLabel={sources().find((source) => source.id === selectedId())?.label}
-              options={sources().map((source) => {
-                const count = mounts().find((mount) => source.id === `mount:${mount.id}`)?.entryCount
-                return { id: source.id, label: `${source.label}${count === undefined ? '' : ` ${count}`}`, value: source.id,
-                  labelContent: count === undefined ? source.label : <>{source.label} <span class="asset-mount-count">{count}</span></> }
-              })}
-              onReselect={() => navigate('')}
-              onSelect={(option) => { setRecursive(true); select(option.value) }} />
-            </Show>
+            <div class="asset-control-row">
+              <AssetPlaceMenu places={sources().map((source) => ({ id: source.id, label: source.label }))} allId="all-mounts"
+                selectedId={selectedId()} folder={folder()} onFolder={navigate} onStorage={props.onOpenStorage}
+                onSelect={(id) => { if (id === selectedId()) navigate(''); else { setRecursive(true); select(id) } }} />
+              <AssetViewSwitch mode={mode()} onMode={setMode} />
             </div>
-            <Show when={selectedId() !== 'all-mounts'}><AssetBreadcrumbs folder={folder()} navigate={navigate} /></Show>
-            <Show when={selectedId() !== 'all-mounts'}>
-              <div ref={depth} class="asset-path-depth">
-              <ProductSegmented label={message('assets.depth.label')} value={String(recursive())} onChange={(value) => setRecursive(value === 'true')}
-                options={[{ value: 'false', label: message('assets.depth.this') }, { value: 'true', label: message('assets.depth.subfolders') }]} />
+            <KindRow />
+            <Show when={outputUnconfigured()}>
+              <div class="asset-notice" data-testid="assets-output-unconfigured" role="status">
+                <Icon icon={Info} />
+                <span class="asset-notice-text">{message('assets.notice.noOutput')}</span>
+                <Show when={props.onOpenStorage}>
+                  <ProductFilledButton icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductFilledButton>
+                </Show>
               </div>
             </Show>
-            <div ref={views} class="asset-view-switch" role="group" aria-label={message('assets.view.label')}>
-              <ProductSegmented label={message('assets.view.label')} value={mode()} onChange={(value) => setMode(value as 'list' | 'grid')}
-                options={[{ value: 'list', label: message('assets.view.list'), icon: List }, { value: 'grid', label: message('assets.view.grid'), icon: Grid2X2 }]} />
-            </div>
-          </nav>
-        </>}}
-        renderState={(state) => loading() && state.kind !== 'loading' ? <></> : assetState(state, message, widenSearch(), widerLabel())}
-        entryContent={(entry, _selected, scope) => {
-          const folder = () => {
-            const path = assetItemOf(entry())?.virtualPath?.replace(/^mounts\//, '').split('/').slice(0, -1) ?? []
-            if (scope.sourceId() === 'all-mounts') return path.join('/')
-            if (!recursive()) return undefined
-            return path.slice(1 + scope.folder().split('/').filter(Boolean).length).join('/')
-          }
-          return <AssetEntryContent entry={entry()} folder={folder()} />
+            <AssetFolderRows rows={shownFolders().map((entry) => ({ id: entry.id, label: entry.title,
+              count: entry.folder?.count === undefined ? undefined : formatNumber(entry.folder.count), tooltip: entry.folder?.path }))}
+              icon={Folder} label={message('assets.folders.label')} more={(count) => message('assets.folders.more', { count })}
+              scope={JSON.stringify([selectedId(), folder()])} onOpen={(id) => { const entry = shownFolders().find((candidate) => candidate.id === id); if (entry) openFolder(entry) }} />
+          </>
         }}
+        renderState={(state) => loading() && state.kind !== 'loading' ? <></> : assetState(state, message, widenSearch(), widerLabel())}
+        entryContent={(entry, selected, scope) => <Show when={scope.mode() === 'grid'}
+          fallback={<AssetRow entry={entry()} assetUrl={assetUrl} />}>
+          <AssetCard entry={entry()} assetUrl={assetUrl} picked={selected() ? true : undefined} />
+        </Show>}
         detailPlacement="inline" detailRail={(entry) => <Show when={entry}>{(selected) => <AssetEntrySelection entry={selected()} adapters={adapters()}
           backendId={props.backendId} connection={props.connection} backendUrl={props.baseUrl ?? ''} backendLabel={props.backendLabel} />}</Show>}
       />
+    </Show>
     </Show>
   </div>
 }

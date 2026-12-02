@@ -59,6 +59,26 @@ const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
 
+it('names a Repeat frame that nothing leaves and gives it the reason as an error, not an unrecognized look', () => {
+  const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'silent-repeat', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+      frame: { id: 'frame', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Detail', nextOrdinal: 2, nets: {}, reroutes: {}, links: {}, boundary: { body: [] },
+      nodes: { inner: { id: 'inner', type: 'Amount', values: {} } } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 100, y: 100 } } } } } } }).document!
+  const scene = buildScene({ document: doc, graphId: 'root', resolve: documentResolver(doc, () => schema),
+    tokens: defaultTokens, measure, widgetMeasure })
+  const frame = scene.nodes.find((node) => node.id === 'frame')!
+  expect(frame.layout.title).toBe('Detail')
+  expect(frame.unrecognized).toBeUndefined()
+  expect(scene.diagnostics).toContainEqual(expect.objectContaining({
+    code: 'doc.region.outputRequired', severity: 'error', refs: [{ graphId: 'root', nodeId: 'frame' }],
+  }))
+})
+
 it.each([false, true])('joins both boundary wire legs without changing the definition when Repeat is %s', (repeat) => {
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
     body: [
