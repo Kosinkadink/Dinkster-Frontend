@@ -3679,9 +3679,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const targetSceneNode = 'nodeId' in target ? menuScene.nodes.find((node) => node.id === target.nodeId) : undefined
       const source = targetSceneNode?.source
       const groupSource = target.kind === 'group' ? menuScene.groups.find((group) => group.id === target.groupId)?.source : undefined
-      const editGraphId = source?.graphId ?? groupSource?.graphId ?? currentGraphId(tab)
-      const editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId }
+      const netLinkSource = target.kind === 'link' && target.netId !== undefined
+        ? menuScene.links.find((link) => link.id === target.linkId)?.source : undefined
+      const editGraphId = source?.graphId ?? groupSource?.graphId ?? netLinkSource?.graphId ?? currentGraphId(tab)
+      let editTarget = source !== undefined && 'nodeId' in target ? { ...target, nodeId: source.nodeId }
         : groupSource !== undefined && target.kind === 'group' ? { ...target, groupId: groupSource.id } : target
+      if (netLinkSource !== undefined && editTarget.kind === 'link') {
+        const to = editTarget.to
+        editTarget = { ...editTarget, linkId: netLinkSource.id,
+          to: 'node' in to ? { ...to, node: menuScene.nodes.find((node) => node.id === to.node)?.source?.nodeId ?? to.node } : to }
+      }
       // Schema display name of a node target: menu items (Reset Name) need it
       // to distinguish a real rename from an equal-to-original title.
       const targetNode = editTarget.kind === 'node'

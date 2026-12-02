@@ -362,8 +362,46 @@ test('named net prompts edit the shared frame definition without changing parent
   expect((await activeDoc(page)).graphs.root).toEqual(before.graphs.root)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().netStubs
     .filter((stub) => stub.name === 'Renamed signal').length)).toBe(2)
+  const consumers = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.instancePath.length === 1 && ['c1', 'c2'].includes(node.source.nodeId)).map((node) => node.id))
+  for (const consumer of consumers) {
+    await page.mouse.click(...xy(await pinPoint(page, consumer, 'in0', 'in')), { button: 'right' })
+    await menuItem(page, 'core.pin.connectToNet.net100').click()
+  }
+  expect((await activeDoc(page)).graphs.g0!.nets.net100!.sinks).toEqual([
+    { node: 'c1', port: 'in0' }, { node: 'c2', port: 'in0' },
+  ])
+  const deliveries = await page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return scene.links.filter((link) => {
+      const to = link.to
+      return link.netId === 'net100' && to.kind === 'port' &&
+        scene.nodes.some((node) => node.id === to.node && node.source?.nodeId === 'c1')
+    }).map((link) => link.id)
+  })
+  await page.mouse.click(...xy(await netLinkPoint(page, deliveries[1]!)), { button: 'right' })
+  await page.screenshot({ path: testInfo.outputPath('frame-net-wire-menu.png'), animations: 'disabled' })
+  await expect(menuItem(page, 'core.net.rename')).toContainText('Renamed signal')
+  await menuItem(page, 'core.net.rename').click()
+  await expect(page.getByTestId('net-prompt-input')).toHaveValue('Renamed signal')
+  await page.getByTestId('net-prompt-input').fill('Wire signal')
+  await page.getByTestId('net-prompt-input').press('Enter')
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nets.net100!.name).toBe('Wire signal')
+  expect((await activeDoc(page)).graphs.root).toEqual(before.graphs.root)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().netStubs
+    .filter((stub) => stub.name === 'Wire signal').length)).toBe(6)
   await page.mouse.move(1900, 30)
   await page.screenshot({ path: testInfo.outputPath('shared-frame-nets.png'), animations: 'disabled' })
+  await page.mouse.click(...xy(await netLinkPoint(page, deliveries[0]!)), { button: 'right' })
+  await menuItem(page, 'core.link.delete').click()
+  expect((await activeDoc(page)).graphs.g0!.nets.net100!.sinks).toEqual([{ node: 'c2', port: 'in0' }])
+  expect((await activeDoc(page)).graphs.root).toEqual(before.graphs.root)
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).graphs.g0!.nets.net100!.sinks).toHaveLength(2)
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).graphs.g0!.nets.net100!.name).toBe('Renamed signal')
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
   await page.keyboard.press('Control+z')
   expect((await activeDoc(page)).graphs.g0!.nets.net100!.name).toBe('Inner signal')
   await page.keyboard.press('Control+z')
