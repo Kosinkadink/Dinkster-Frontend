@@ -12,10 +12,12 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
       size: 42, mediaType: 'image/png', kind: 'media/image' },
   ] } }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 1, dinkster: { version: 'screen-size-lists', schemaWire: 2 },
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'screen-size-lists', schemaWire: 2, mergeableTypes: ['IMAGE'] },
     nodes: { LoadImage: { schemaVersion: 2, displayName: 'Load Image', body: [
-      { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['ASSET'] },
+      // The engine's Load Image: its pin carries IMAGE, which is mergeable, but the field stores one file.
+      { kind: 'input', id: 'image', type: { kind: 'union', types: ['ASSET', 'IMAGE'] },
         widget: { type: 'ASSET', kind: 'media/image', accept: ['image/png'], allowUpload: true },
+        fileReader: { nodeType: 'LoadImage', input: 'image', output: 'IMAGE' },
         sourceFilename: { kind: 'media/image', category: 'input' } },
     ] } },
   } }))
@@ -76,9 +78,11 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
   })
   await page.mouse.click(point.x, point.y)
   await expect(popup.getByRole('button', { name: 'Browse folders', exact: true })).toBeVisible()
-  const box = (await popup.boundingBox())!
+  await expect(popup.locator('[data-collection-state="loading"], [aria-busy="true"]')).toHaveCount(0)
   const field = (await page.locator('.dinkster-canvas-field-row').boundingBox())!
-  expect(box.y + box.height).toBeLessThanOrEqual(field.y + 1)
+  // The list places itself again once its loaded height is known.
+  await expect.poll(async () => { const placed = (await popup.boundingBox())!; return placed.y + placed.height }).toBeLessThanOrEqual(field.y + 1)
+  const box = (await popup.boundingBox())!
   expect(box.x).toBeCloseTo(field.x, 0)
   expect(box.y).toBeGreaterThanOrEqual(0)
   await page.screenshot({ path: testInfo.outputPath('asset-list-bottom-edge-dark.png') })

@@ -164,6 +164,39 @@ function mutableCanvas(ctx: CanvasRenderingContext2D, clientWidth: number, clien
 const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
 
+it('clears the whole canvas on the next frame while an open frame fades in', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-fade', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+      frame: { id: 'frame', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+      nodes: { inner: { id: 'inner', type: 'Pass', values: {} } },
+      boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } }] } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 100, y: 100 }, frame: { open: true } } } },
+    body: { nodes: { inner: { position: { x: 40, y: 40 } } } } } } }).document!
+  const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    renderer.setScene({ ...scene, nodes: [], links: [] })
+    renderer.setScene(scene, true)
+    now += 40
+    renderer.renderNow()
+    expect(renderer.nodePresentationForPaint('frame').opacity).toBeLessThan(1)
+    calls.length = 0
+    renderer.renderNow()
+    const background = calls.find((call) => call.method === 'fillRect' && call.fillStyle === defaultTokens.colors.canvasBackground)!
+    expect(background.globalAlpha).toBe(1)
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it.each([false, true])('keeps an unrelated node above frame names and fields and gives it covered hits (Repeat: %s)', (repeat) => {
   const type = { kind: 'concrete' as const, name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
@@ -1951,6 +1984,37 @@ describe('lens capability paint', () => {
     })
     expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<SEGS>')).toBe(true)
     expect(named.some((call) => call.method === 'fillText' && call.args[0] === 'list<seg-pack.SEGS>')).toBe(false)
+  })
+
+  it('puts each Data lens output row on its pin line and rows about the node in its header', () => {
+    const outputs = ['images', 'audio', 'fps', 'bit_depth']
+    const schema: NodeSchema = {
+      type: 'Components', displayName: 'Components', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'video', displayName: 'video', type: typed('VIDEO'), optional: false },
+        ...outputs.map((id) => ({ kind: 'output' as const, id, displayName: id.replace('_', ' '), type: typed('INT') })),
+      ],
+    }
+    const loaded = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'data-rows', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Rows', nextOrdinal: 2,
+        nodes: { c: { id: 'c', type: 'Components', values: {} } }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { g0: { nodes: { c: { position: { x: 0, y: 0 } } } } } },
+    })
+    const scene = buildScene({ document: loaded.document!, graphId: 'g0', resolve: () => schema,
+      tokens: defaultTokens, measure, widgetMeasure })
+    const node = scene.nodes[0]!
+    // Stored order differs from pin order, so a top-down stack cannot line up by accident.
+    const rows = [{ label: '', text: 'cached', tone: 'muted' as const },
+      ...[...outputs].reverse().map((id) => ({ label: id, port: id, text: `value of ${id}` }))]
+    const calls = paintWith(scene, (renderer) => renderer.setLensCapabilities({ nodeBodyContent: () => rows }))
+    const textAt = (text: string) => calls.find((call) => call.method === 'fillText' && call.args[0] === text)?.args
+    const textY = (text: string) => Number(textAt(text)?.[2])
+    const pinYs = outputs.map((id) => node.y + node.layout.pins.find((pin) => pin.direction === 'out' && pin.portId === id)!.y)
+    expect(outputs.map((id) => textY(`value of ${id}`))).toEqual(pinYs)
+    // At the node's default size no line is left below the outputs; the header still shows the node's state.
+    expect(textY('cached')).toBeLessThan(node.y + node.layout.headerHeight)
+    expect(Number(textAt('cached')?.[1])).toBeGreaterThan(node.x + node.layout.width / 2)
   })
 
 })

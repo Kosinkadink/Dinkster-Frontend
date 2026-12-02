@@ -85,6 +85,7 @@ import type { VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
+import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
 import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog } from '@dinkster/ui'
@@ -171,7 +172,7 @@ import {
   widgetRepresentationChoices,
 } from '@dinkster/core'
 import CheckCircle2 from 'lucide-solid/icons/circle-check'
-import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Images, Plus, Rotate3d, Workflow } from 'lucide-solid'
+import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Images, Maximize2, Plus, Rotate3d, Workflow } from 'lucide-solid'
 import FileUp from 'lucide-solid/icons/file-up'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Snowflake from 'lucide-solid/icons/snowflake'
@@ -215,7 +216,7 @@ import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap
 import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from './replacement-selection.js'
-import { cardinalityOf } from '@dinkster/core'
+import { cardinalityOf, fileRowLiteralType } from '@dinkster/core'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
@@ -1048,6 +1049,8 @@ export function NodeMediaOverlay(props: {
   readonly heading?: { readonly state?: string | undefined; readonly count?: string | undefined } | undefined
   /** The pointer, in screen pixels, while it is over the canvas or a preview. */
   readonly pointer?: { readonly x: number; readonly y: number } | undefined
+  /** Opens the video or sound in the viewer, from Open in the heading. */
+  readonly onOpen?: () => void
 }) {
   const message = useAppMessage()
   const caption = () => props.heading === undefined ? 0 : defaultTokens.previewCaptionHeight
@@ -1105,6 +1108,11 @@ export function NodeMediaOverlay(props: {
             <Show when={facts()}>{(text) => <span class="node-output-heading-detail" data-testid="media-heading-facts">{text()}</span>}</Show>
             <Show when={download()}>
               {(target) => <PreviewDownload class="node-output-heading-download" download={target()} label={message('appView.images.download')} icon={Download} />}
+            </Show>
+            <Show when={props.onOpen}>
+              {(open) => <ProductButton icon={Maximize2} size="compact" type="button" class="node-output-open"
+                data-tooltip-label={message(props.media.kind === 'video' ? 'mediaPlayer.openVideo' : 'mediaPlayer.openSound')}
+                aria-label={message(props.media.kind === 'video' ? 'mediaPlayer.openVideo' : 'mediaPlayer.openSound')} onClick={() => open()()} />}
             </Show>
           </div>
         }</Show>
@@ -1789,6 +1797,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [canvasClientRect, setCanvasClientRect] = createSolidSignal({ left: 0, top: 0, width: 0, height: 0 })
   const [mediaPreviews, setMediaPreviews] = createSolidSignal<readonly {
     readonly id: string
+    readonly title: string
     readonly node: EditorWorldRect
     readonly preview: EditorWorldRect
     readonly media: NodePreview & { readonly kind: 'video' | 'audio' | 'model3d'; readonly src: string }
@@ -2008,6 +2017,46 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
   createEffect(() => {
     if (outputViewerKey() !== undefined && outputViewerPreview() === undefined) setOutputViewerKey(undefined)
+  })
+  // Open on a node's video or sound shows the media the node plays now. The
+  // item stays the same object while that media does, so a preview refresh
+  // does not restart the viewer's player.
+  const [mediaViewerId, setMediaViewerId] = createSolidSignal<string>()
+  const mediaViewerItem = createMemo<{ readonly item: ExecutedImage; readonly title: string } | undefined>((previous) => {
+    const id = mediaViewerId()
+    const current = id === undefined ? undefined : mediaPreviewById().get(id)
+    const media = current?.media
+    if (id === undefined || current === undefined || media === undefined || media.kind === 'model3d') return undefined
+    if (previous?.item.runtimeId === id && previous.item.media?.src === media.src &&
+      previous.item.media.audio?.identity === media.audio?.identity && previous.title === current.title) return previous
+    return {
+      title: current.title,
+      item: {
+        key: `media:${id}:${media.audio?.identity ?? media.src}`, runtimeId: id, outputId: 'preview', descriptorIndex: 0,
+        url: media.src, kind: 'asset', mediaType: media.mime ?? `${media.kind}/${media.kind === 'video' ? 'mp4' : 'wav'}`, media,
+        ...(media.download === undefined ? {} : { name: media.download.name }),
+      },
+    }
+  })
+  const mediaViewerProvenance = (title: string): ExecutionOutputProvenance => {
+    const base = outputViewerProvenance()
+    return {
+      backendId: base?.backendId ?? '', backendLabel: base?.backendLabel ?? '', backendAvailable: base?.backendAvailable ?? false,
+      showBackend: base?.showBackend ?? false, workflowName: base?.workflowName ?? activeTab()?.title ?? '',
+      nodeTitle: () => title,
+    }
+  }
+  const closeMediaViewer = (): void => {
+    const id = mediaViewerId()
+    setMediaViewerId(undefined)
+    if (id === undefined) return
+    queueMicrotask(() => {
+      const overlay = [...document.querySelectorAll<HTMLElement>('.node-media-overlay')].find((element) => element.dataset['nodeId'] === id)
+      overlay?.querySelector<HTMLButtonElement>('.node-output-open')?.focus()
+    })
+  }
+  createEffect(() => {
+    if (mediaViewerId() !== undefined && mediaViewerItem() === undefined) setMediaViewerId(undefined)
   })
   createEffect(() => {
     const tab = activeTab()
@@ -6776,6 +6825,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           mediaRect !== undefined
           ? [{
               id: node.id,
+              title: node.layout.title,
               node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
               preview: mediaRect,
               media: media as NodePreview & { readonly kind: 'video' | 'audio' | 'model3d'; readonly src: string },
@@ -6949,7 +6999,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (defId !== undefined && tab.store.doc.graphs[defId]) {
           modifications.push(toolboxButton({ id: 'core.openSubgraph', icon: 'group', label: message('canvas.hover.toolbox.open') }))
           const open = tab.store.doc.view.graphs[graphId!]?.nodes[sel[0]!]?.frame?.open === true
-          modifications.push(toolboxButton({ id: 'core.toggleSubgraphFrame', icon: open ? 'panel-top-close' : 'group', label: open ? 'Close' : 'Open in place' }))
+          modifications.push(toolboxButton({ id: 'core.toggleSubgraphFrame', icon: open ? 'panel-top-close' : 'panel-top-open', label: open ? 'Close' : 'Open in place' }))
         }
       }
       if ((sel.length > 1 || subgraphDefIdOf(def.nodes[sel[0]!]!.type) === undefined) && selectedSurface() !== undefined) {
@@ -7134,6 +7184,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
       const tokens = renderer.getDesignTokens()
       const inRow = hit.row.repeatPin === undefined && editsInRow(tab, hit.node, hit.row)
+      const repeatPin = hit.row.repeatPin
+      const wallType = repeatPin === undefined ? undefined
+        : hit.node.layout.pins.find((pin) => pin.portId === repeatPin.port && pin.direction === repeatPin.side)?.wallType
       const rowLookups = inRow ? rowLookupsOf(tab, hit.node.id, hit.row.inputId) : undefined
       const fieldInsetY = tokens.rowGeometry.fieldInsetY
       const inputItem = schema?.body.find((item) => item.kind === 'input' && item.id === hit.row.inputId)
@@ -7166,7 +7219,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? Object.values(hit.row.parts.writes)[0]!
             : hit.row.valueKey,
           ...(hit.row.parts !== undefined ? { parts: hit.row.parts } : {}),
-          ...(hit.row.repeatPin !== undefined ? { repeatPin: hit.row.repeatPin } : {}),
+          ...(hit.row.repeatPin !== undefined ? { repeatPin: { ...hit.row.repeatPin, ...(wallType === undefined ? {} : { type: wallType }) } } : {}),
           ...(hit.row.repeatBinding === true ? { repeatBinding: true as const } : {}),
           ...(hit.row.familyOwner !== undefined ? { familyOwner: hit.row.familyOwner } : {}),
           ...(hit.row.optionsTarget !== undefined ? { optionsTarget: hit.row.optionsTarget } : {}),
@@ -7176,7 +7229,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         spec: widgetKind === undefined ? undefined : spec,
         viewId: hit.row.viewId,
         ...(widgetKind === undefined ? { anchorSpec: spec } : {}),
-        declaredType: hit.row.type,
+        // A file row is drawn as its content but stores a file reference.
+        declaredType: fileRowLiteralType(hit.row),
         ...(hit.row.sourceFilename !== undefined ? { sourceFilename: hit.row.sourceFilename } : {}),
         // Captured at open time like declaredType: the merge arm gates on
         // the OWNER backend's advertised batch-merge providers.
@@ -7240,7 +7294,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (renderer.getDesignTokens().widgetEditing !== 'in-row') return false
       // The select view belongs to COMBO alone.
       const choice = row.viewId === 'core.select'
-      const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, row.type, registry()?.mergeableTypes)
+      const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, fileRowLiteralType(row), registry()?.mergeableTypes)
       if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice && !file) return false
       if (widgetRegistry().kind(row.spec.widgetType) === undefined) return false
       if (widgetRegistry().viewsFor(row.spec.widgetType).find((view) => view.id === row.viewId)?.editorUi !== undefined) return false
@@ -9006,6 +9060,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   count: (currentItem().media.count ?? 0) > 1 ? `${(currentItem().media.index ?? 0) + 1}/${currentItem().media.count}` : undefined,
                 }}
                 pointer={previewPointer()}
+                onOpen={() => setMediaViewerId(id)}
                 onVideoPreferences={(video) => {
                   const tab = activeTab()
                   if (tab) props.app.dispatchTo(tab, { command: 'view.setNodeVideo', params: { graphId: currentGraphId(tab), nodeId: id, video } })
@@ -9462,6 +9517,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           </Show>
         )
       }}</For>
+      <Show when={mediaViewerItem()}>
+        {(viewer) => <ExecutedImageViewer
+          images={[viewer().item]}
+          initialIndex={0}
+          provenance={mediaViewerProvenance(viewer().title)}
+          backendUrl={props.app.backends.get().find((backend) => backend.id === outputViewerProvenance()?.backendId)?.baseUrl}
+          onRequestClose={closeMediaViewer}
+        />}
+      </Show>
       <Show when={outputViewerKey()} keyed>
         {(_outputKey) => <Show when={outputViewer()}>
           {(viewer) => <ExecutedImageViewer

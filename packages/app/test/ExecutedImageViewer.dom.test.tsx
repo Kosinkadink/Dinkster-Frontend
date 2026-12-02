@@ -247,4 +247,50 @@ describe('ExecutedImageViewer', () => {
     expect(requests.every((request) => request.signal.aborted)).toBe(true)
     expect(revoke).toHaveBeenCalledTimes(create.mock.calls.length)
   })
+
+  it('plays a video and a sound among pictures, steps across them, and offers no compare or zoom for them', async () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const created: Blob[] = []
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => { created.push(blob as Blob); return `blob:media-${created.length}` })
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    // The engine serves saved files untyped; the player gets the recorded media type.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'application/octet-stream' } })))
+    const items: ExecutedImage[] = [
+      images[0]!,
+      { key: 'video', runtimeId: 'node-3', outputId: 'saved file', descriptorIndex: 0, url: '/clip.mp4', name: 'clip.mp4', kind: 'artifact', mediaType: 'video/mp4' },
+      { key: 'sound', runtimeId: 'node-4', outputId: 'saved file', descriptorIndex: 1, url: '/birds.wav', name: 'birds.wav', kind: 'artifact', mediaType: 'audio/wav' },
+    ]
+    const dispose = render(() => <ExecutedImageViewer images={items} initialIndex={1} provenance={provenance} onRequestClose={() => {}} />, root)
+    const settle = async () => { for (let turn = 0; turn < 6; turn++) await Promise.resolve() }
+    const stage = () => root.querySelector('[data-testid="output-viewer-image"]')!
+    const labels = () => [...root.querySelectorAll('button')].map((button) => button.getAttribute('aria-label') ?? button.textContent)
+    await settle()
+    expect(stage().querySelector('video')).not.toBeNull()
+    expect(stage().querySelector('img')).toBeNull()
+    expect(created.map((blob) => blob.type)).toContain('video/mp4')
+    expect(root.querySelector('[data-testid="output-viewer-position"]')!.textContent).toBe('2 / 3')
+    expect(labels()).not.toContain('Compare slider')
+    expect(labels()).not.toContain('Fit image')
+    root.querySelector<HTMLButtonElement>('[aria-label="Next image"]')!.click()
+    await settle()
+    expect(stage().querySelector('.audio-transport')).not.toBeNull()
+    // At the last item Next is not drawn, and focus moves to Previous.
+    expect(root.querySelector('[aria-label="Next image"]')).toBeNull()
+    expect(stage().querySelector('video')).toBeNull()
+    expect(created.map((blob) => blob.type)).toContain('audio/wav')
+    expect(revoke).toHaveBeenCalledWith('blob:media-1')
+    root.querySelector('dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    await settle()
+    expect(stage().querySelector('video')).not.toBeNull()
+    root.querySelector<HTMLButtonElement>('[aria-label="Previous image"]')!.click()
+    await settle()
+    expect(stage().querySelector('img')).not.toBeNull()
+    expect(root.querySelector('[aria-label="Previous image"]')).toBeNull()
+    expect(labels()).toContain('Fit image')
+    root.querySelector<HTMLButtonElement>('[aria-label="Show all images"]')!.click()
+    await settle()
+    expect([...root.querySelectorAll('[data-testid="output-viewer-grid"] [role="listitem"] button')].map((button) => button.getAttribute('aria-label')?.split(',')[0]))
+      .toEqual(['Image 1 of 3', 'Video 2 of 3', 'Sound 3 of 3'])
+    dispose()
+  })
 })

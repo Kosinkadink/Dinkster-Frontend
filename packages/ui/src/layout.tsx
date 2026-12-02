@@ -643,6 +643,8 @@ export function ProductListRow(props: {
   action?: JSX.Element
   status?: JSX.Element
   expanded?: boolean
+  /** Keeps the fold arrow's space but does not draw it, also on a row that does not fold, so this row's text lines up with rows that fold. */
+  quietFold?: boolean
   onToggle?: (expanded: boolean) => void
   onActivate?: () => void
   ref?: (element: HTMLButtonElement) => void
@@ -656,7 +658,7 @@ export function ProductListRow(props: {
   const detailsId = createUniqueId()
   const expandable = () => props.expanded !== undefined
   const copy = () => <>
-    <Show when={expandable()}><ProductIcon icon={ChevronRight} /></Show>
+    <Show when={expandable() || props.quietFold === true}><ProductIcon icon={ChevronRight} /></Show>
     {props.leading}
     <span class="dinkster-row-copy">
       <span>{props.title}</span>
@@ -667,7 +669,7 @@ export function ProductListRow(props: {
     <Show when={props.trailing}>{(trailing) => <span class="dinkster-row-trailing">{trailing()}</span>}</Show>
   </>
   return (
-    <li {...props.dataAttributes} class="dinkster-row" data-testid={props.testId} data-expanded={props.expanded}>
+    <li {...props.dataAttributes} class="dinkster-row" data-testid={props.testId} data-expanded={props.expanded} data-quiet-fold={props.quietFold ? '' : undefined}>
       <div class="dinkster-row-heading">
         <Show when={props.onToggle || props.onActivate} fallback={<div class="dinkster-row-main">{copy()}</div>}>
           <button
