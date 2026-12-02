@@ -898,9 +898,29 @@ export function buildScene(input: BuildSceneInput): Scene {
       const spec = resolveWidgetRepresentation(widget, representations?.[valueKey]).spec
       if (check({ nodeId, inputId: item.spec.id, valueKey, label: item.spec.displayName ?? item.spec.id, spec }, stored)) problemRows.add(item.address.port)
     }
-    return problemRows.size > (solverProblems?.size ?? 0)
+    const shown = problemRows.size > (solverProblems?.size ?? 0)
       ? elaborateInterface(schema, node, connectivity, { problemRows, ...lookups })
       : elaborated
+    const fields = elabInputsOf(shown)
+    const countedGroups = new Map<string, number | undefined>()
+    for (const [path, conditions] of Object.entries(shown.countPathConditions ?? {})) {
+      const condition = conditions.at(-1)
+      if (condition === undefined) continue
+      const fieldPath = condition.context.paths.get(condition.formula)
+      const field = fields.find(item => item.address.port === fieldPath)
+      if (field?.spec.listCountOf === undefined) continue
+      const source = condition.context.paths.get(field.spec.listCountOf)
+      countedGroups.set(path, source === undefined ? undefined : lookups.listCountOf(source))
+    }
+    // Known positions draw as present; declaration and run optionality stay unchanged.
+    return { ...shown, items: shown.items.map(item => {
+      if (item.kind !== 'output' || item.kept !== undefined || item.spec.optional !== true) return item
+      const counted = item.ancestry?.filter(member => countedGroups.has(member.construct)) ?? []
+      return counted.length > 0 && counted.every(member => {
+        const count = countedGroups.get(member.construct)
+        return count !== undefined && member.ordinal < count
+      }) ? { ...item, spec: { ...item.spec, optional: false } } : item
+    }) }
   }
   if (!def) return { graphId: input.graphId, nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   const sourcePath = input.occurrence === undefined

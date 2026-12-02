@@ -343,6 +343,36 @@ it('keeps held count estimates and their provenance on wires through independent
   expect(JSON.stringify(document)).toBe(before)
 })
 
+it('draws known list positions as present without changing optional output declarations', () => {
+  const list: TypeExpr = { kind: 'list', element: IMAGE }
+  const unpack = schemaOf('Unpack', [input('list', { type: list, optional: true }),
+    input('count', { type: { kind: 'concrete', name: 'INT' }, listCountOf: 'list',
+      widget: { widgetType: 'INT', options: {}, default: 0 } }),
+    { kind: 'group', id: 'items', displayName: 'Items', keys: { kind: 'numbered', prefix: '', start: 0, pad: 0 },
+      grows: { count: 'count' }, minMembers: 0, maxMembers: 10,
+      value: { kind: 'output', id: 'item', type: IMAGE, optional: true } },
+    { kind: 'output', id: 'other', type: IMAGE, optional: true },
+  ])
+  const document = docOf({ g0: { nodes: { source: { type: 'Source' }, unpack: { type: 'Unpack', values: { count: 3 } },
+    sink: { type: 'Sink' } }, links: [[['source', 'out'], ['unpack', 'list']], [['unpack', 'items.2'], ['sink', 'in']]] } })
+  const before = JSON.stringify({ document, unpack })
+  for (const count of [3, 1, undefined, 'estimate'] as const) {
+    const source = schemaOf('Source', [{ kind: 'output', id: 'out', type: list,
+      ...(typeof count === 'number' ? { listCount: count } : {}) }])
+    const scene = buildScene({ document, graphId: 'g0', tokens: defaultTokens, measure, widgetMeasure,
+      resolve: type => type === 'Unpack' ? unpack : type === 'Source' ? source : schemas[type],
+      ...(count === 'estimate' ? { listCountEstimateOf: () => ({ kind: 'estimate' as const, count: 3, sources: ['last-run' as const] }) } : {}),
+    })
+    const pins = scene.nodes.find(node => node.id === 'unpack')!.layout.pins
+      .filter(pin => pin.direction === 'out' && pin.widgetTap !== true).sort((a, b) => a.portId.localeCompare(b.portId))
+    expect(pins.map(pin => [pin.portId, pin.maybeAbsent === true])).toEqual([
+      ['items.0', typeof count !== 'number'], ['items.1', count !== 3], ['items.2', count !== 3], ['other', true],
+    ])
+    expect(scene.links.find(link => link.from.kind === 'port' && link.from.node === 'unpack')?.maybeAbsent === true).toBe(count !== 3)
+  }
+  expect(JSON.stringify({ document, unpack })).toBe(before)
+})
+
 it('refreshes held counts without requiring a layout generation change', () => {
   const frames = parseDinksterSchema('Frames', { body: [
     { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] }, required: true },
