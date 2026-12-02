@@ -30,6 +30,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   let active: ModelProviderSignIn | undefined
   let connection: ModelProviderConnection
   const readStatus = async (initial = false) => {
+    if (!initial && (working() || active)) return page.value()
     const owner = generation
     const target = connection
     setError(false)

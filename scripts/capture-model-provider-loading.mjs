@@ -2,7 +2,7 @@ import { chromium, expect } from '../packages/e2e/node_modules/@playwright/test/
 import { mkdirSync, writeFileSync, statfsSync } from 'node:fs'
 
 const [url, out, mode = 'connected'] = process.argv.slice(2)
-if (!url || !out || !['connected', 'disconnected', 'expired', 'failure', 'permission', 'refresh'].includes(mode)) throw new Error('Usage: node scripts/capture-model-provider-loading.mjs <test-mode-app-url> <new-output-directory> [connected|disconnected|expired|failure|permission|refresh]')
+if (!url || !out || !['connected', 'disconnected', 'expired', 'failure', 'permission', 'refresh', 'before'].includes(mode)) throw new Error('Usage: node scripts/capture-model-provider-loading.mjs <test-mode-app-url> <new-output-directory> [connected|disconnected|expired|failure|permission|refresh|before]')
 for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'DINKSTER_HOME', 'XDG_DATA_HOME', 'TMPDIR']) if (!process.env[key]) throw new Error(`${key} must name lane-local state`)
 if (process.env.CUDA_VISIBLE_DEVICES !== '' || process.env.DINKSTER_ACCELERATOR !== 'cpu') throw new Error('CPU isolation required')
 const disk = statfsSync(out.substring(0, out.lastIndexOf('/')))
@@ -11,7 +11,7 @@ mkdirSync(out)
 const browser = await chromium.launch({ args: ['--disable-gpu'] })
 const results = []
 try {
-  for (const width of [1440, 700]) for (const delay of [0, 1000]) {
+  for (const width of [1440, 700]) for (const delay of mode === 'before' ? [1000] : [0, 1000]) {
     const name = `${width}-${delay}-${mode}`
     const context = await browser.newContext({ viewport: { width, height: 1000 }, recordVideo: { dir: out } })
     const page = await context.newPage()
@@ -37,7 +37,7 @@ try {
         if (delay && !retry && !reread) await new Promise(resolve => setTimeout(resolve, delay))
         if ((mode === 'failure' || reread) && !retry) return route.fulfill({ status: 503, json: { error: 'Private provider failure' } })
         if (mode === 'permission') return route.fulfill({ status: 403, json: { error: 'Private access failure' } })
-        json = { provider: 'huggingface', configured: mode === 'connected', ...(mode === 'expired' ? { expired: true } : {}) }
+        json = { provider: 'huggingface', configured: mode === 'connected' || mode === 'before', ...(mode === 'expired' ? { expired: true } : {}) }
       } else if (path === '/api/models/downloads') json = { instance: 'proof', jobs: [] }
       else if (path === '/api/models/visibility') json = { hidden: [] }
       else if (path === '/api/templates') json = { templates: [] }
@@ -59,7 +59,15 @@ try {
     })
     const provider = page.getByTestId('model-provider')
     await expect(provider).toBeVisible()
-    if (delay) {
+    if (mode === 'before') {
+      await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toBeVisible()
+      await expect(provider).not.toContainText('Signed in on this engine.')
+      await expect(provider.getByRole('button', { name: 'Forget sign-in', exact: true })).toHaveCount(0)
+      await provider.evaluate(element => {
+        for (let parent = element.parentElement; parent; parent = parent.parentElement) parent.scrollTop = 0
+      })
+      await page.screenshot({ path: `${out}/${name}-premature-actions.png` })
+    } else if (delay) {
       await expect(provider.getByRole('status').filter({ hasText: /^Loading$/ })).toBeVisible()
       await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toHaveCount(0)
       await page.screenshot({ path: `${out}/${name}-loading.png` })
@@ -73,12 +81,12 @@ try {
       else { retry = true; await provider.getByRole('button', { name: 'Try again', exact: true }).click() }
     }
     if (mode !== 'permission') {
-      const status = mode === 'connected' ? 'Signed in on this engine.' : mode === 'expired' ? 'Sign-in expired.' : 'Not signed in on this engine.'
+      const status = mode === 'connected' || mode === 'before' ? 'Signed in on this engine.' : mode === 'expired' ? 'Sign-in expired.' : 'Not signed in on this engine.'
       await expect(provider).toContainText(status)
       await expect(provider.getByRole('button', { name: 'Sign in with Hugging Face', exact: true })).toBeEnabled()
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-      expect(await page.evaluate(() => new Set(window.providerFrames).size)).toBe(1)
-      if (mode === 'connected' || mode === 'expired') await expect(provider.getByRole('button', { name: 'Forget sign-in', exact: true })).toBeVisible()
+      if (mode !== 'before') expect(await page.evaluate(() => new Set(window.providerFrames).size)).toBe(1)
+      if (mode === 'connected' || mode === 'expired' || mode === 'before') await expect(provider.getByRole('button', { name: 'Forget sign-in', exact: true })).toBeVisible()
       await page.screenshot({ path: `${out}/${name}-settled.png` })
       await page.evaluate(() => { window.stopProviderFrames = true })
       if (mode === 'refresh') {
@@ -87,7 +95,7 @@ try {
         await input.fill('synthetic-private-canary')
         await input.evaluate(element => { window.providerInput = element })
         reread = true
-        await provider.getByRole('button', { name: 'Refresh', exact: true }).click()
+        await provider.getByRole('button', { name: 'Check sign-in status', exact: true }).click()
         await expect(input).toBeDisabled()
         await expect(input).toHaveValue('synthetic-private-canary')
         await expect(provider).toContainText(status)
@@ -97,6 +105,9 @@ try {
         await expect(input).toHaveValue('synthetic-private-canary')
         expect(await input.evaluate(element => element === window.providerInput)).toBe(true)
         await expect(provider).not.toContainText('Private provider failure')
+        await provider.evaluate(element => {
+          for (let parent = element.parentElement; parent; parent = parent.parentElement) parent.scrollTop = 0
+        })
         await page.screenshot({ path: `${out}/${name}-retained-failure.png` })
         retry = true
         await provider.getByRole('button', { name: 'Try again', exact: true }).click()
@@ -109,7 +120,7 @@ try {
     expect(errors).toEqual([])
     const video = page.video()
     await context.close()
-    results.push({ name, video: await video.path(), errors, distinctAnswers: mode === 'permission' ? 0 : 1 })
+    results.push({ name, video: await video.path(), errors, distinctAnswers: mode === 'before' || mode === 'permission' ? undefined : 1 })
     writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 2))
   }
 } finally { await browser.close() }
