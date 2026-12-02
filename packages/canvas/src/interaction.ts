@@ -116,6 +116,7 @@ import {
   groupItemGeometry,
   frameBoundsForMoves,
   frameBoundaryGrowthCommands,
+  REROUTE_RADIUS,
   reroutesInGroup,
   sceneEndId,
   previewFoldedOf,
@@ -623,6 +624,97 @@ export function commandForScene(
   return invocation
 }
 
+/** Translate the inserted selection as one box, clear of the pointed frame shell. */
+export function frameShellInsertionCommand(
+  scene: Scene, next: Scene, destination: LinkDropContext['destination'], gap: number,
+): CommandInvocation | undefined {
+  if (destination === undefined) return
+  const outside = destination?.outside
+  const shell = scene.nodes.find((node) => node.id === outside?.frameId)
+  const nodes = next.nodes.filter((node) => node.source?.frameId === destination?.frameId && !scene.nodes.some((old) => old.id === node.id))
+  const groups = next.groups.filter((group) => group.source?.frameId === destination?.frameId && !scene.groups.some((old) => old.id === group.id))
+  const reroutes = next.reroutes.filter((reroute) => reroute.source?.frameId === destination?.frameId && !scene.reroutes.some((old) => old.id === reroute.id))
+  const boxes = [
+    ...nodes.map((node) => ({ x: node.x, y: node.y, width: node.layout.width, height: node.layout.height })),
+    ...groups,
+    ...reroutes.map((reroute) => ({ x: reroute.x - REROUTE_RADIUS, y: reroute.y - REROUTE_RADIUS, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 })),
+  ]
+  if (boxes.length === 0) return
+  const parent = scene.nodes.find((node) => node.id === destination?.frameId)
+  const nextParent = next.nodes.find((node) => node.id === destination?.frameId)
+  const rebaseX = (parent?.frame?.offsetX ?? 0) - (nextParent?.frame?.offsetX ?? 0)
+  const rebaseY = (parent?.frame?.offsetY ?? 0) - (nextParent?.frame?.offsetY ?? 0)
+  const left = Math.min(...boxes.map((box) => box.x)) + rebaseX
+  const right = Math.max(...boxes.map((box) => box.x + box.width)) + rebaseX
+  const top = Math.min(...boxes.map((box) => box.y)) + rebaseY
+  const bottom = Math.max(...boxes.map((box) => box.y + box.height)) + rebaseY
+  let dx = outside?.side === 'left' && shell ? shell.x - gap - right
+    : outside?.side === 'right' && shell ? shell.x + shell.layout.width + gap - left : 0
+  let dy = outside?.side === 'top' && shell ? shell.y - gap - bottom
+    : outside?.side === 'bottom' && shell ? shell.y + shell.layout.height + gap - top : 0
+  const frames = scene.nodes.filter((node) => node.frame !== undefined && node.source?.frameId === destination.frameId)
+  let direction = outside?.side
+  for (let i = 0; i < frames.length; i++) {
+    const obstacle = frames.find((frame) => left + dx < frame.x + frame.layout.width && right + dx > frame.x &&
+      top + dy < frame.y + frame.layout.height && bottom + dy > frame.y)
+    if (obstacle === undefined) break
+    if (direction === undefined) {
+      direction = [
+        { side: 'left' as const, distance: right + dx - obstacle.x + gap },
+        { side: 'right' as const, distance: obstacle.x + obstacle.layout.width + gap - left - dx },
+        { side: 'top' as const, distance: bottom + dy - obstacle.y + gap },
+        { side: 'bottom' as const, distance: obstacle.y + obstacle.layout.height + gap - top - dy },
+      ].sort((a, b) => a.distance - b.distance)[0]!.side
+    }
+    if (direction === 'left') dx = obstacle.x - gap - right
+    else if (direction === 'right') dx = obstacle.x + obstacle.layout.width + gap - left
+    else if (direction === 'top') dy = obstacle.y - gap - bottom
+    else dy = obstacle.y + obstacle.layout.height + gap - top
+  }
+  if (dx === 0 && dy === 0) return
+  return { command: 'selection.move', params: {
+    graphId: destination.graphId,
+    nodes: Object.fromEntries(nodes.map((node) => [node.source?.nodeId ?? node.id, {
+      x: node.x - (node.source?.offsetX ?? 0) + dx,
+      y: node.y - (node.source?.offsetY ?? 0) + dy + (node.frame?.stripHeight ?? 0) + (node.frame?.headerExtra ?? 0),
+    }])),
+    groups: Object.fromEntries(groups.map((group) => [group.source?.id ?? group.id, {
+      x: group.x - (group.source?.offsetX ?? 0) + dx, y: group.y - (group.source?.offsetY ?? 0) + dy,
+    }])),
+    reroutes: Object.fromEntries(reroutes.map((reroute) => [reroute.source?.id ?? reroute.id, {
+      x: reroute.x - (reroute.source?.offsetX ?? 0) + dx, y: reroute.y - (reroute.source?.offsetY ?? 0) + dy,
+    }])),
+  } }
+}
+
+/** Grow every affected use around inserted items while retaining its body origin. */
+export function frameInsertionGrowthCommands(scene: Scene, next: Scene): CommandInvocation[] {
+  const frames = new Map(scene.nodes.filter((node) => node.frame !== undefined).map((node) => [node.id, node]))
+  const translations = new Map<string, { dx: number; dy: number }>()
+  for (const node of next.nodes.filter((node) => node.frame !== undefined).sort((a, b) => a.frame!.depth - b.frame!.depth)) {
+    const before = frames.get(node.id)
+    translations.set(node.id, before === undefined
+      ? translations.get(node.source?.frameId ?? '') ?? { dx: 0, dy: 0 }
+      : { dx: before.frame!.offsetX - node.frame!.offsetX, dy: before.frame!.offsetY - node.frame!.offsetY })
+  }
+  const rebase = <T extends { readonly x: number; readonly y: number; readonly source?: { readonly frameId: string } }>(item: T): T => {
+    const delta = translations.get(item.source?.frameId ?? '')
+    return delta === undefined ? item : { ...item, x: item.x + delta.dx, y: item.y + delta.dy }
+  }
+  const projected = { ...next,
+    nodes: next.nodes.map((node) => frames.get(node.id) ?? rebase(node)),
+    groups: next.groups.map(rebase),
+    reroutes: next.reroutes.map(rebase),
+  }
+  const bounds = frameBoundsForMoves(projected, new Map(), new Map([...frames].map(([id, node]) => [id, node.frame!.padding!])))
+  const changed = new Map([...bounds].filter(([id, box]) => {
+    const before = frames.get(id)
+    return before !== undefined && (box.x !== before.x || box.y !== before.y ||
+      box.width !== before.layout.width || box.height !== before.layout.height)
+  }))
+  return commandsForFrameBounds(scene, changed)
+}
+
 function commandsForFrameBounds(scene: Scene, bounds: ReturnType<typeof frameBoundsForMoves>): Array<{ command: string; params: JsonObject }> {
   return [...bounds].map(([id, bounds]) => {
     const frame = scene.nodes.find((item) => item.id === id)!
@@ -846,6 +938,7 @@ export interface LinkDropContext {
   readonly destination?: {
     readonly graphId: string
     readonly frameId?: string
+    readonly outside?: { readonly frameId: string; readonly side: 'top' | 'left' | 'right' | 'bottom' }
   }
   /** Fixed endpoint's world position - lets the host keep the dropped
    * noodle rendered (via setPaletteGhost) while its palette is open. */
@@ -858,7 +951,34 @@ export interface LinkDropContext {
   readonly fixedMaterialize?: MaterializeStep
 }
 
-/** A blank-edge drop or placement belongs to the far side from its fixed end. */
+/** A frame's bar and wall belong to its containing surface, not its body. */
+export function placementDestination(
+  scene: Scene,
+  point: { readonly x: number; readonly y: number },
+): NonNullable<LinkDropContext['destination']> {
+  const frame = scene.nodes.filter((node) => node.frame !== undefined &&
+    point.x >= node.x && point.x <= node.x + node.layout.width &&
+    point.y >= node.y && point.y <= node.y + node.layout.height)
+    .sort((a, b) => b.frame!.depth - a.frame!.depth)[0]
+  if (frame?.frame === undefined) return { graphId: scene.graphId }
+  const walls = [
+    { side: 'left' as const, distance: point.x - frame.x },
+    { side: 'right' as const, distance: frame.x + frame.layout.width - point.x },
+    { side: 'bottom' as const, distance: frame.y + frame.layout.height - point.y },
+  ].sort((a, b) => a.distance - b.distance)
+  const side = point.y <= frame.y + frame.layout.headerHeight ? 'top'
+    : walls[0]!.distance <= PIN_HIT_RADIUS ? walls[0]!.side : undefined
+  const onShell = side !== undefined
+  const body = onShell
+    ? scene.nodes.find((node) => node.id === frame.source?.frameId)
+    : frame
+  const destination = body?.frame === undefined
+    ? { graphId: scene.graphId }
+    : { graphId: body.frame.graphId, frameId: body.id }
+  return { ...destination, ...(side === undefined ? {} : { outside: { frameId: frame.id, side } }) }
+}
+
+/** A blank-edge drop belongs to the far side from its fixed end. */
 export function linkDropDestination(
   scene: Scene,
   point: { readonly x: number; readonly y: number },
@@ -1458,7 +1578,7 @@ export class InteractionController {
    * waiting for the next pointer move. Cleared when the pointer leaves. */
   private idlePointer: { clientX: number; clientY: number } | undefined
   /** The node under the idle pointer: reveals its widget-backed input pins
-   * (normally hidden until connected or selected). Ephemeral overlay state. */
+   * (otherwise hidden until connected). Ephemeral overlay state. */
   private hoveredNode: string | undefined
   /** Detailed node-surface hover identities. Kept as primitives so repeated
    * pointer moves over one surface allocate nothing and trigger no repaint. */
@@ -5731,10 +5851,9 @@ export class InteractionController {
     // what the user clicked - the same kind on the same identity, in the
     // SAME graph (cross-graph id collisions are unrelated entities, so a
     // graph switch always degrades to empty). A same-graph hit whose
-    // meaning changed (a pin the new selection just revealed, a sibling
-    // pin under a moved viewport) degrades to the clicked node's body when
-    // that node survived, else to empty space - never to a menu for
-    // something the user did not aim at.
+    // meaning changed (a sibling pin under a moved viewport) degrades to
+    // the clicked node's body when that node survived, else to empty
+    // space - never to a menu for something the user did not aim at.
     const current = this.renderer.getScene()
     let menuHit = hit
     let mx = w.x
@@ -5950,7 +6069,7 @@ export class InteractionController {
   /**
    * Mirror of the renderer's pin paint suppression (drawNode): a
    * widget-backed input pin paints only when connected, its node is
-   * selected/hovered, or it is a legal drop target - so only then may it
+   * hovered, or it is a legal drop target - so only then may it
    * take hits. Keeps invisible pins from swallowing clicks aimed at what IS
    * painted there (a widget row edge, a neighboring node's body).
    */
@@ -5973,7 +6092,7 @@ export class InteractionController {
           }),
       )
       if (wireless.has(`${node.id}\u0000${pin.portId}`)) return false
-      if (this.selection.has(node.id) || this.hoveredNode === node.id) return true
+      if (this.hoveredNode === node.id) return true
       // Lazily derive connectivity the way the renderer does each paint.
       connected ??= new Set(
         scene.links

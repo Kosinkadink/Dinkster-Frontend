@@ -15,7 +15,7 @@ import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
-import { createPageLoad, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductSelect as SharedSelect, ProductSwitch, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { copyText, createPageLoad, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductSelect as SharedSelect, ProductSwitch, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 
 export function ModelSettings(props: {
@@ -27,7 +27,7 @@ export function ModelSettings(props: {
   readonly onChanged?: () => void
   readonly editLocation?: string | undefined
   readonly focusHiddenModels?: boolean
-  readonly variant?: 'storage-add'
+  readonly variant?: 'storage'
   readonly onCancel?: () => void
   readonly onFailure?: ((detail: string) => void) | undefined
 }) {
@@ -54,6 +54,7 @@ export function ModelSettings(props: {
     setPath(location.path)
     setKind(location.kind ?? '')
     setWritable(location.mode === 'readwrite')
+    setVisibility(location.visibility)
     setRemoving(undefined)
   }
   let generation = 0
@@ -88,7 +89,7 @@ export function ModelSettings(props: {
   createEffect(() => {
     const connection = props.connection
     const backendUrl = props.backendUrl
-    const provider = props.variant === 'storage-add' ? undefined : props.providerConnection
+    const provider = props.variant === 'storage' ? undefined : props.providerConnection
     generation++
     read++
     setBusy(false)
@@ -118,7 +119,7 @@ export function ModelSettings(props: {
       props.onChanged?.()
       return true
     } catch (cause) {
-      if (owner === generation) setError(props.variant === 'storage-add' ? folderFailureMessage(cause, props.onFailure) : failureMessage(cause))
+      if (owner === generation) setError(props.variant === 'storage' ? folderFailureMessage(cause, props.onFailure) : failureMessage(cause))
       return false
     } finally { if (owner === generation) setBusy(false) }
   }
@@ -140,15 +141,22 @@ export function ModelSettings(props: {
   }
   const add = async () => {
     const current = state()
-    if (!current || !id().trim() || !path().trim()) return
+    if (!current) return
+    if (!current.changesAllowed) { setError(message('projectFolders.disabled')); return }
+    if (!path().trim()) { setError(message('storagePanel.folderRequired')); return }
+    if (!id().trim()) return
+    if (editing() && !changed()) { props.onCancel?.(); return }
     if (editing() && current.revision !== editRevision) { setError(message('modelSettings.staleEdit')); return }
     const previous = current.settings.locations.find((row) => row.id === editing())
-    const location: ModelLocation = { id: id().trim(), path: path().trim(), mode: writable() ? 'readwrite' : 'read', visibility: previous?.visibility ?? (props.variant === 'storage-add' ? visibility() : 'default-on'),
+    // The Storage form does not show the stored name or kind; an edit keeps them as stored.
+    const location: ModelLocation = { id: id().trim(), path: path().trim(), mode: writable() ? 'readwrite' : 'read',
+      visibility: props.variant === 'storage' ? visibility() : previous?.visibility ?? 'default-on',
       ...(kind().trim() ? { kind: kind().trim() } : {}) }
     const locations = editing() ? current.settings.locations.map((row) => row.id === editing() ? location : row) : [...current.settings.locations, location]
+    // In Storage, turning on "Download models into this folder" also makes it the download folder.
     const download = current.settings.downloadLocation === location.id && !writable()
       ? locations.find((row) => row.mode === 'readwrite')?.id ?? null
-      : props.variant === 'storage-add' && writable() ? location.id : current.settings.downloadLocation ?? (writable() ? location.id : null)
+      : props.variant === 'storage' && writable() && previous?.mode !== 'readwrite' ? location.id : current.settings.downloadLocation ?? (writable() ? location.id : null)
     if (await save(locations, download)) {
       const current = state()!
       const location = current.settings.locations.find((row) => row.id === props.editLocation)
@@ -180,18 +188,19 @@ export function ModelSettings(props: {
   }
   const copy = async (value: string) => {
     const owner = generation
-    try { await navigator.clipboard.writeText(value) }
+    try { await copyText(value) }
     catch (cause) { if (owner === generation) setError(failureMessage(cause)) }
   }
   const disabled = () => busy() || state()?.changesAllowed !== true
   const changed = () => {
     const previous = state()?.settings.locations.find((row) => row.id === editing())
-    return previous === undefined || previous.path !== path().trim() || (previous.kind ?? '') !== kind().trim() || (previous.mode === 'readwrite') !== writable()
+    return previous === undefined || previous.path !== path().trim() || (previous.kind ?? '') !== kind().trim() || (previous.mode === 'readwrite') !== writable() || previous.visibility !== visibility()
   }
   const visibilityOptions = () => (['always-on', 'default-on', 'opt-in'] as const).map((value) => ({ id: value, value, label: message(`modelSettings.${value}`) }))
   const enterPath = (value: string) => {
     setPath(value)
-    if (props.variant !== 'storage-add') return
+    setError('')
+    if (props.variant !== 'storage' || editing()) return
     const stem = (value.split(/[\\/]/).filter(Boolean).at(-1) ?? 'models').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'models'
     const ids = new Set(state()?.settings.locations.map((row) => row.id))
     let next = stem
@@ -199,17 +208,16 @@ export function ModelSettings(props: {
     setId(next)
   }
 
-  return <Show when={props.variant === 'storage-add'} fallback={<section class="runtime-settings project-folder-settings" data-testid="model-settings">
+  return <Show when={props.variant === 'storage'} fallback={<section class="runtime-settings project-folder-settings" data-testid="model-settings">
     <div class="runtime-settings-body">
       <div class="runtime-settings-toolbar">
         <div><h3>{message('modelSettings.title')}</h3><p>{message('modelSettings.description', { machine: props.backendLabel })}</p></div>
-        <Show when={props.editLocation === undefined}><ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton></Show>
+        <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
       <ProductPageLoad page={page} read={readSettings} loadingLabel={message('projectFolders.loading')}>
       <Show when={state()}>{(current) => <>
         <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(providerStatus() === undefined ? {} : { initialStatus: providerStatus()! })} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => props.onChanged?.()} />}</Show>
-        <Show when={props.editLocation === undefined}>
         <p>{message('modelSettings.project', { project: current().project })}</p>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {
@@ -247,7 +255,7 @@ export function ModelSettings(props: {
               <div class="project-folder-actions">
                 <ProductButton icon={Copy} disabled={busy()} onClick={() => void copy(location().path)}>{message('assetLocation.copy')}</ProductButton>
                 <Show when={nativeChoice() && desktopFileBridge()?.revealModelLocation}><ProductButton icon={ExternalLink} disabled={busy()} onClick={() => void reveal(locationId)}>{message('modelSettings.reveal')}</ProductButton></Show>
-                <ProductButton icon={Pencil} disabled={disabled()} onClick={() => { setEditing(locationId); editRevision = current().revision; setId(locationId); setPath(location().path); setKind(location().kind ?? ''); setWritable(location().mode === 'readwrite'); setRemoving(undefined) }}>{message('modelSettings.edit')}</ProductButton>
+                <ProductButton icon={Pencil} disabled={disabled()} onClick={() => startEdit(location(), current().revision)}>{message('modelSettings.edit')}</ProductButton>
                 <ProductButton icon={Trash2} disabled={disabled()} onClick={() => setRemoving(locationId)}>{message('modelSettings.remove')}</ProductButton>
               </div>
             </li>
@@ -260,7 +268,6 @@ export function ModelSettings(props: {
             <ProductButton icon={Trash2} variant="danger" disabled={disabled()} onClick={remove}>{message('modelSettings.remove')}</ProductButton>
           </div>
         </div></Show>
-        </Show>
         <Show when={current().changesAllowed}><form class="model-location-form" onSubmit={(event) => { event.preventDefault(); void add() }}>
           <h4>{message(editing() ? 'modelSettings.edit' : 'modelSettings.add')}</h4>
           <Show when={editing()}><ProductNotice tone="warning">{message('modelSettings.editNotice')}</ProductNotice></Show>
@@ -270,7 +277,7 @@ export function ModelSettings(props: {
           <ProductField controlId="model-location-kind" label={message('projectFolders.purpose')} description={message('modelSettings.kindHint')} layout="stack"><ProductTextInput id="model-location-kind" aria-describedby="model-location-kind-description" value={kind()} disabled={disabled()} onInput={(event) => setKind(event.currentTarget.value)} /></ProductField>
           <label class="project-folder-shared"><ProductCheckbox checked={writable()} disabled={disabled()} ariaLabel={message('modelSettings.writable')} onChange={setWritable} />{message('modelSettings.writable')}</label>
           <ProductButton icon={editing() ? Save : Folder} type="submit" variant="primary" disabled={disabled() || !id().trim() || !path().trim() || !changed()}>{message(editing() ? 'modelSettings.save' : 'modelSettings.add')}</ProductButton>
-          <Show when={editing() && props.editLocation === undefined}><ProductButton icon={X} type="button" disabled={busy()} onClick={resetForm}>{message('projectFolders.cancel')}</ProductButton></Show>
+          <Show when={editing()}><ProductButton icon={X} type="button" disabled={busy()} onClick={resetForm}>{message('projectFolders.cancel')}</ProductButton></Show>
         </form></Show>
       </>}</Show>
       </ProductPageLoad>
@@ -279,9 +286,9 @@ export function ModelSettings(props: {
     <ProductPageLoad page={page} read={readSettings} loadingLabel={message('projectFolders.loading')}>
     <Show when={state()}>{(current) => <form class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); void add() }}>
       <SharedField label={message('storagePanel.mountFolder')} description={message('storagePanel.modelFolderHint')} error={error()}>
-        {(attributes) => <div class="dinkster-actions">
-          <SharedInput {...attributes} value={path()} disabled={disabled()} required onInput={(event) => enterPath(event.currentTarget.value)} />
-          <Show when={nativeChoice()}><ProductTextButton icon={Folder} label={message('storagePanel.choose')} disabled={disabled()} onClick={() => void choose()} /></Show>
+        {(attributes) => <div class="dinkster-actions" data-layout="input">
+          <SharedInput {...attributes} value={path()} disabled={disabled()} onInput={(event) => enterPath(event.currentTarget.value)} />
+          <Show when={nativeChoice()}><SharedButton icon={Folder} disabled={disabled()} onClick={() => void choose()}>{message('storagePanel.choose')}</SharedButton></Show>
         </div>}
       </SharedField>
       <SharedField label={message('storagePanel.usedBy')}>
@@ -296,7 +303,7 @@ export function ModelSettings(props: {
       <Show when={!current().changesAllowed}><ProductNotice tone="info">{message('projectFolders.disabled')}</ProductNotice></Show>
       <div class="dinkster-dialog-actions">
         <SharedButton icon={X} disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton>
-        <SharedButton icon={Folder} type="submit" intent="add" fill="solid" pending={busy()} disabled={disabled() || !path().trim()}>{message('storagePanel.addFolder')}</SharedButton>
+        <SharedButton icon={editing() ? Save : Folder} type="submit" intent="add" fill="solid" pending={busy()}>{message(editing() ? 'modelSettings.save' : 'storagePanel.addFolder')}</SharedButton>
       </div>
       <p class="dinkster-description">{message('storagePanel.restartHint')}</p>
     </form>}</Show>

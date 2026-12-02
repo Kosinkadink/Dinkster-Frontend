@@ -456,12 +456,6 @@ export function NodePalette(props: {
         autofocus inputRef={(input) => { searchInput = input; input.dataset.testid = 'palette-search' }}
         notice={props.catalogRecovery}
         empty={{ title: message('palette.empty.title'), detail: message(query().trim() === '' ? 'palette.empty.filters' : 'palette.empty.query') }}
-        hints={[
-          { keys: ['Up', 'Down'], label: message('search.hint.move') },
-          { keys: ['Enter'], label: message(props.replacement !== undefined ? 'palette.replace.hint' : selected()?.install !== undefined ? 'search.hint.install' : 'search.hint.placeNode') },
-          ...(props.catalogRecovery === undefined && props.replacement === undefined ? [{ keys: ['Tab'], label: message('search.hint.nextKind') }] : []),
-          { keys: ['Esc'], label: message('search.hint.close') },
-        ]}
         preview={selected() === undefined ? undefined : <Show when={selected()}>{(entry) => <>
           <ProductSearchNodePreview title={entry().name}
             {...(props.replacement === undefined ? {} : { losses: {

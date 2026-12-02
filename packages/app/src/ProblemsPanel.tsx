@@ -5,14 +5,14 @@ import Download from 'lucide-solid/icons/download'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
-import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, occurrenceDynamicView, subgraphDefIdOf, type Diagnostic, type ImportedNodePackResolution } from '@dinkster/core'
+import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, messageName, messageParts, occurrenceDynamicView, subgraphDefIdOf, tNames, type Diagnostic, type ImportedNodePackResolution, type MessageName } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
-import { problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
+import { pinType, problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
 import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPreparationProgress } from '@dinkster/client'
 import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
 import { compilerProblemMessage, groupNodeProblems, type NodeProblemGroup } from './problem-display.js'
-import { useAppMessage, useModelKindLabel } from './locale.js'
+import { useAppMessage, useAppNames, useModelKindLabel } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { ProductButton } from './ProductControls.js'
 import type { useSelectionContext } from './selection-context.js'
@@ -22,7 +22,7 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { ProductCommandBlock, ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
+import { copyText, ProductCommandBlock, ProductIcon, ProductProblems, type ProductProblemBlock } from '@dinkster/ui'
 import { DinksterPackGroup, isDinksterPack, packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
@@ -74,6 +74,7 @@ interface PackInstallReview {
 
 export function ProblemsPanel(props: ProblemsPanelProps) {
   const message = useAppMessage()
+  const names = useAppNames()
   const tabs = useSignal(props.app.tabs)
   const activeTabId = useSignal(props.app.activeTabId)
   const [selectionOnly, setSelectionOnly] = createSignal(false)
@@ -260,6 +261,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             name: item.spec.displayName ?? item.spec.id,
             field: item.kind === 'input' && item.spec.widget !== undefined,
             ...(item.kind === 'input' && item.spec.secret === true ? { secret: true } : {}),
+            ...pinType(item.spec.type),
           })
         }
       }
@@ -275,7 +277,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const key = line.problem.diagnostic.data?.['problemFixKey']
         return typeof key === 'string' ? { ...line, key } : line
       }).sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error'))
-      const view = problemBoxViewLines(lines, message).map((line, index) => {
+      const view = problemBoxViewLines(lines, message, names).map((line, index) => {
         const diagnostic = lines[index]!.problem.diagnostic
         const fix = props.fixes?.forProblem(diagnostic)
         return fix === undefined ? { ...line, kind: diagnostic.severity === 'info' ? 'info' as const : line.kind }
@@ -290,17 +292,24 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const parent = parentGraph.nodes[id]
         if (parent === undefined) break
         const parentSchema = resolveNode(parentGraph.id, parent)
-        parents.push(parent.title || parentSchema?.displayName || parent.type)
         const child = subgraphDefIdOf(parent.type)
-        parentGraph = child === undefined ? undefined : doc.graphs[child]
+        const childGraph = child === undefined ? undefined : doc.graphs[child]
+        parents.push(parent.title || parentSchema?.displayName || childGraph?.name || message('executionLog.field.node'))
+        parentGraph = childGraph
       }
       const containingGroup = groupId === undefined ? undefined : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
-      const context = (group.places === undefined ? [...parents, ...(containingGroup === undefined ? [] : [containingGroup])].join(' / ') : graph?.name) ||
-        (group.graphId === doc.root ? undefined : graph?.name)
+      // Subgraphs and the workflow are named; a group is plain text.
+      const graphName = graph?.name ? messageName(group.graphId === doc.root ? 'workflow' : 'subgraph', graph.name) : undefined
+      const path: readonly (string | MessageName)[] = group.places === undefined
+        ? [...parents.map((parent) => messageName('subgraph', parent)), ...(containingGroup ? [containingGroup] : [])]
+        : graphName === undefined ? [] : [graphName]
+      const where = path.length > 0 ? path : group.graphId === doc.root || graphName === undefined ? [] : [graphName]
+      const context = where.length === 0 ? undefined : messageParts(...where.flatMap((part, index) => index === 0 ? [part] : [' / ', part]))
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
-      return { key: group.key, title: node?.title || schema?.displayName ||
-        (unreadable === undefined ? node?.type : unreadable.displayName ?? message('executionLog.field.node')) || message('problems.scope.workflow'),
-        ...(context === undefined ? {} : { context: message('problems.inGroup', { group: context }) }),
+      // A node with no title and no readable definition is named only by its type id, which Problems never shows.
+      return { key: group.key, title: node?.title || schema?.displayName || unreadable?.displayName ||
+        message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node'),
+        ...(context === undefined ? {} : { context: tNames('problems.inGroup', { group: context }) }),
         ...(group.places === undefined ? {} : { detail: message('problems.places', { count: group.places }) }), lines: view }
     })
   })
@@ -340,7 +349,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         }}
         onCopyDetails={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)
-          if (group !== undefined) void navigator.clipboard.writeText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
+          if (group !== undefined) void copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
         }}
         onAction={(block, line, action) => {
           const group = groups().find((candidate) => candidate.key === block.key)
@@ -391,7 +400,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
                   const review = install()
                   if (!review?.current()) throw new Error(message('projectNeeds.changed'))
                   try {
-                    await navigator.clipboard.writeText(text)
+                    await copyText(text)
                     if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
                   } catch (error) {
                     if (install() === review && review?.current()) setInstall({ ...review, error: message('problems.importedPacks.copyFailed') })

@@ -157,8 +157,8 @@ test('nested retained wires stay listed and marked through every subgraph view',
   expect(run).toHaveLength(4)
   expect(run).toEqual(expect.arrayContaining([expect.objectContaining({ severity: 'error', code: 'compile.port.unknownInput' })]))
   await openRailPanel(page, 'Problems')
-  await expect(problemEntries(page, 'This node no longer has the input "old_count". A wire is still connected to it.')).toHaveCount(1)
-  await expect(problemEntries(page, 'This node no longer has the input "old_steps". A wire is still connected to it.')).toHaveCount(1)
+  await expect(problemEntries(page, 'It no longer has old_count. A wire is still connected to it.')).toHaveCount(1)
+  await expect(problemEntries(page, 'It no longer has old_steps. A wire is still connected to it.')).toHaveCount(1)
   await expect(problems(page).locator('.dinkster-problem-block-heading')).toHaveText('Controlsin Caller2 places')
   await expect(page.getByTestId('status-problems')).toHaveText('2 problems')
   await expect(page.getByTestId('status-problems')).toHaveAttribute('data-severity', 'error')
@@ -250,7 +250,7 @@ test('an additive nested combo field keeps the node editable without a catalog w
 test('out-of-range stored INT reports anchored in Problems and clears when fixed in the editor', async ({ page }) => {
   await openFixture(page, { count: 999 })
   // The panel names the visible node and field.
-  await expect(problems(page)).toContainText('count: Stored value 999 is outside the allowed values.')
+  await expect(problems(page)).toContainText('count Stored value 999 is outside the allowed values.')
   // Fixing the value through the real editor rebuilds the scene and the
   // diagnostic goes with it - replace semantics, not append.
   await openEditor(page, 'widgets', 'count')
@@ -263,12 +263,12 @@ test('a stored value of the wrong JSON shape reports badValue instead of crashin
   // A hand-edited document can store anything; the kind's valueSchema gate
   // must catch the shape mismatch BEFORE validate() sees the value.
   await openFixture(page, { count: 'not a number' })
-  await expect(problems(page)).toContainText('count: The saved value does not fit this field.')
+  await expect(problems(page)).toContainText('count The saved value does not fit this field.')
 })
 
 test('unknown stored COMBO option reports and clears when a listed option is picked', async ({ page }) => {
   await openFixture(page, { choice: 'omega' })
-  await expect(problems(page)).toContainText("choice: 'omega' is not in the option list")
+  await expect(problems(page)).toContainText("choice 'omega' is not in the option list")
   await openEditor(page, 'widgets', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('beta'); await search.press('ArrowDown'); await search.press('Enter')
@@ -280,7 +280,7 @@ test('invalid stored mount reports the grammar violation and clears through the 
     { id: 'comfy-output', path: '/srv/out', mode: 'readwrite', source: 'derived', state: 'ready' },
   ] } }))
   await openFixture(page, { mount: '/etc/passwd' })
-  await expect(problems(page)).toContainText('mount: Mount must be a mount id')
+  await expect(problems(page)).toContainText('mount Mount must be a mount id')
   await openEditor(page, 'widgets', 'mount')
   await page.getByRole('option', { name: 'comfy-output', exact: true }).click()
   await expect(problemEntries(page, 'mount:')).toHaveCount(0)
@@ -304,13 +304,13 @@ test('a link-driven input does not report its dormant stored literal', async ({ 
 
 test('diagnostics replace per scene rebuild: unrelated edits never duplicate an entry', async ({ page }) => {
   await openFixture(page, { count: 999 })
-  await expect(problemEntries(page, 'count: Stored value 999 is outside the allowed values.')).toHaveCount(1)
+  await expect(problemEntries(page, 'count Stored value 999 is outside the allowed values.')).toHaveCount(1)
   // Editing a DIFFERENT widget rebuilds the scene; the standing diagnostic
   // must stay a single entry, not accumulate one copy per rebuild.
   await openEditor(page, 'widgets', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('gamma'); await search.press('ArrowDown'); await search.press('Enter')
-  await expect(problemEntries(page, 'count: Stored value 999 is outside the allowed values.')).toHaveCount(1)
+  await expect(problemEntries(page, 'count Stored value 999 is outside the allowed values.')).toHaveCount(1)
 })
 
 test('node problem badges expose friendly details, clear live, and distinguish blocking warnings', async ({ page }) => {
@@ -336,7 +336,7 @@ test('node problem badges expose friendly details, clear live, and distinguish b
   await expect(box).toHaveAttribute('data-node', 'widgets')
   const detail = box.getByTestId('problem-box-line').filter({ hasText: 'Stored value 999 is outside the allowed values.' })
   await expect(detail).toHaveAttribute('data-row', 'count')
-  await expect(detail).toContainText('count: Stored value 999 is outside the allowed values.')
+  await expect(detail).toContainText('count Stored value 999 is outside the allowed values.')
   await page.keyboard.press('Escape')
   await expect(box).toHaveCount(0)
 

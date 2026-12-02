@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   asConnectionId,
+  messagePlainText,
   asGraphDefId,
   asLineageId,
   asLinkId,
@@ -117,8 +118,8 @@ describe('problemDisplay', () => {
       const lines = problemBoxLines(projection.nodes.loop!,
         [{ key: outputRowKey('result'), name: 'value', field: false }], () => '',
         (line) => compilerProblemMessage(line.diagnostic, doc, { resolve }) ?? line.diagnostic.message)
-      if (mode === 'bypass') expect(lines.map((line) => line.message)).toContain('A repeating frame cannot be bypassed. Mute it instead.')
-      else expect(lines.map((line) => `${line.rowName}: ${line.message}`)).toContain('value: Its type is not known yet, so it cannot be collected.')
+      if (mode === 'bypass') expect(lines.map((line) => messagePlainText(line.message))).toContain('A repeating frame cannot be bypassed. Mute it instead.')
+      else expect(lines.map((line) => `${line.rowName?.text}: ${messagePlainText(line.message)}`)).toContain('value: Its type is not known yet, so it cannot be collected.')
     }
   })
 
@@ -160,10 +161,11 @@ describe('problemDisplay', () => {
     expect(groups.map((group) => group.nodeId)).toEqual(['instance'])
     const lines = problemBoxLines(groups[0]!.lines, [{ key: outputRowKey('stored_output'), name: 'Next value', field: false }], () => '',
       (line) => compilerProblemMessage(line.diagnostic, doc, { resolve })!)
-    const text = lines.map((line) => `${line.rowName}: ${line.message}`).join('\n')
-    expect(text).toBe('Next value: "Update value" no longer has the output that fed it.')
+    const text = lines.map((line) => `${line.rowName?.text}: ${messagePlainText(line.message)}`).join('\n')
+    expect(text).toBe('Next value: Update value no longer has the output that fed it.')
+    expect(lines[0]!.message).toEqual([{ kind: 'node', text: 'Update value' }, ' no longer has the output that fed it.'])
     expect(text).not.toMatch(/\[(?:inner|g0)|stored_output|removed_output|StoredWork|boundary|port/u)
-    expect(compilerProblemMessage(unique[0]!, doc, { resolve: () => undefined })).toBe('the output that fed it no longer exists.')
+    expect(compilerProblemMessage(unique[0]!, doc, { resolve: () => undefined })).toEqual(['the output that fed it no longer exists.'])
     const other = diag('warning', 'compile', 'compile.port.unknownInput', "[inner] no port 'stored_input' on 'StoredWork'", {
       refs: [{ graphId: 'g0', nodeId: 'sink' }],
     })
@@ -172,6 +174,31 @@ describe('problemDisplay', () => {
     expect(compilerProblemMessage({ ...other, message: 'The selected output receives nothing.' }, doc, { resolve })).toBeUndefined()
     expect(uniqueProblemDiagnostics([...result.diagnostics, other], doc)).toHaveLength(2)
     expect(unique[0]!.message).toContain("no port 'removed_output' on 'StoredWork'")
+  })
+
+  it('names the nodes of a wire loop by their titles, never their stored ids', () => {
+    const type = { kind: 'concrete', name: 'IMAGE' } as const
+    const step: NodeSchema = { type: 'Step', displayName: 'Invert image', category: 'test', source: 'v3', isOutputNode: true, body: [
+      { kind: 'input', id: 'image', type, optional: false }, { kind: 'output', id: 'image', type },
+    ] }
+    const resolve = (key: string) => key === step.type ? step : undefined
+    const doc: WorkflowDocument = { ...document(), graphs: {
+      g0: { id: asGraphDefId('g0'), name: 'Root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+        a: { id: asNodeId('a'), type: 'Step', title: 'Brighten', values: {} },
+        b: { id: asNodeId('b'), type: 'Step', values: {} },
+      }, links: {
+        ab: { id: asLinkId('ab'), from: { node: asNodeId('a'), port: asPortId('image') }, to: { node: asNodeId('b'), port: asPortId('image') } },
+        ba: { id: asLinkId('ba'), from: { node: asNodeId('b'), port: asPortId('image') }, to: { node: asNodeId('a'), port: asPortId('image') } },
+      } },
+    } }
+    const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test', graphFeatures: ['regions'] })
+    if (result.ok) throw new Error('A wire loop must refuse Run')
+    const cycle = result.diagnostics.find((entry) => entry.code === 'dinksterGraph.cycle')!
+    const [group] = groupNodeProblems([cycle], doc, 'g0', [])
+    const other = group!.nodeId === 'a' ? 'Invert image' : 'Brighten'
+    const [line] = problemBoxLines(group!.lines, [], () => '', (entry) => compilerProblemMessage(entry.diagnostic, doc, { resolve })!)
+    expect(line!.message).toEqual(['Its wires loop back to it through ', { kind: 'node', text: other }, '.'])
+    expect(cycle.message).not.toMatch(/\b[ab]\b/u)
   })
 
   it('says that no type is chosen when Run finds a required type choice empty', () => {
@@ -273,15 +300,15 @@ describe('problemDisplay', () => {
       const result = compile({ document: doc, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('local'), schemaHash: 'test' })
       const diagnostics = result.ok ? result.artifact.diagnostics : result.diagnostics
       const [code, expected, severity] = scenario === 'input'
-        ? ['compile.port.unknownInput', 'This node no longer has the input "old_input". A wire is still connected to it.', 'error']
+        ? ['compile.port.unknownInput', 'It no longer has old_input. A wire is still connected to it.', 'error']
         : outputGone
-          ? ['compile.port.unknownOutput', `This node no longer has the output "old_output". ${many ? '2 wires are' : 'A wire is'} still connected to it.`, 'error']
+          ? ['compile.port.unknownOutput', `It no longer has old_output. ${many ? '2 wires are' : 'A wire is'} still connected to it.`, 'error']
         : scenario === 'field'
-          ? ['compile.value.unknownInput', 'This node no longer has the field "old_field". Its saved value is not used.', 'warning']
+          ? ['compile.value.unknownInput', 'It no longer has old_field. Its saved value is not used.', 'warning']
         : scenario === 'bypass'
-          ? ['compile.bypass.unrouted', 'Next value: this node is bypassed and has no input that can pass through to this output.', 'warning']
+          ? ['compile.bypass.unrouted', 'It is bypassed, and no input can pass through to Next value.', 'warning']
           : [scenario === 'tap-empty' ? 'compile.tap.novalue' : scenario === 'tap-secret' ? 'compile.tap.secret' : 'compile.knownValue.novalue',
-            `Saved value: ${secret ? 'a secret value is never passed on to another node.' : 'it has no value to pass on.'}`, 'error']
+            `Saved value ${secret ? 'holds a secret, and a secret is never passed on to another node.' : 'has no value to pass on.'}`, 'error']
       const diagnostic = diagnostics.find((entry) => entry.code === code)
       expect(diagnostic, scenario).toBeDefined()
       expect(diagnostic!.severity, scenario).toBe(severity)
@@ -289,9 +316,11 @@ describe('problemDisplay', () => {
       const lines = groups.flatMap((group) => problemBoxLines(group.lines, [], () => '',
         (line) => compilerProblemMessage(line.diagnostic, doc, { resolve }) ?? line.diagnostic.message))
       const line = lines.find((entry) => entry.problem.diagnostic === diagnostic)
-      expect(line?.message, scenario).toBe(expected)
+      expect(messagePlainText(line!.message), scenario).toBe(expected)
       expect(problemDisplay(diagnostic!, doc, { resolve }), scenario).toBe(expected)
-      expect(line!.message, scenario).not.toMatch(/\[|StoredWork|current_value|fixture-only/u)
+      expect(messagePlainText(line!.message), scenario).not.toMatch(/\[|StoredWork|current_value|fixture-only/u)
+      if (scenario === 'input') expect(line!.message, scenario).toContainEqual({ kind: 'input', text: 'old_input' })
+      if (outputGone) expect(line!.message, scenario).toContainEqual({ kind: 'output', text: 'old_output' })
       expect(diagnostic!.message).not.toBe(expected)
       const removal = problemWireRemoval(doc, resolve, diagnostic!)
       if (scenario === 'input' || outputGone || scenario === 'tap-secret') {
@@ -381,10 +410,11 @@ describe('problemDisplay', () => {
         (line) => compilerProblemMessage(line.diagnostic, doc, { resolve }) ?? line.diagnostic.message))
       expect(lines, scenario).toHaveLength(1)
       const message = gone ? 'the node it was connected to inside is gone.'
-        : scenario === 'member' ? 'the slot it fed on "Renamed worker" is no longer there.'
-        : output ? '"Renamed worker" no longer has the output that fed it.' : '"Renamed worker" no longer has the input it fed.'
-      expect(`${lines[0]!.rowName}: ${lines[0]!.message}`, scenario).toBe(`Shared value: ${message}`)
-      expect(lines[0]!.message, scenario).not.toMatch(/\[|StoredWork|exposed|removed|items\.lost|boundary|port/u)
+        : scenario === 'member' ? 'the slot it fed on Renamed worker is no longer there.'
+        : output ? 'Renamed worker no longer has the output that fed it.' : 'Renamed worker no longer has the input it fed.'
+      expect(`${lines[0]!.rowName?.text}: ${messagePlainText(lines[0]!.message)}`, scenario).toBe(`Shared value: ${message}`)
+      if (!gone) expect(lines[0]!.message, scenario).toContainEqual({ kind: 'node', text: 'Renamed worker' })
+      expect(messagePlainText(lines[0]!.message), scenario).not.toMatch(/\[|StoredWork|exposed|removed|items\.lost|boundary|port/u)
     }
   })
 
@@ -464,7 +494,7 @@ describe('problemDisplay', () => {
     const lines = problemBoxLines(projection.nodes['n5-a1b2']!, [{ key: 'model', name: 'Model input', field: true }], (row) => row,
       (line) => problemDisplay(line.diagnostic, document('My sampler'), registry))
     expect(lines).toMatchObject([
-      { kind: 'error', row: 'model', rowName: 'Model input', message: problemDisplay(ordinary, document('My sampler'), registry), actions: ['edit-field'] },
+      { kind: 'error', row: 'model', rowName: { kind: 'input', text: 'Model input' }, message: problemDisplay(ordinary, document('My sampler'), registry), actions: ['edit-field'] },
       { kind: 'warning', row: 'model', message: d.data!['nodeMessage'], actions: ['edit-field'] },
     ])
     expect(lines[1]?.rowName).toBeUndefined()
@@ -585,7 +615,7 @@ describe('deriveNodeProblems', () => {
         expect(projection.rows[node]).toEqual({ second: 'error' })
         const lines = problemBoxLines(projection.nodes[node]!, [{ key: 'second', name: 'second', field: false }], (row) => row,
           (line) => problemDisplay(line.diagnostic, workflow, { resolve }))
-        expect(lines).toMatchObject([{ message: 'The inputs must be the same type, but the input first is an image and the input second is latent data.' }])
+        expect(lines.map((line) => messagePlainText(line.message))).toEqual(['The inputs must be the same type, but first is an image and second is latent data.'])
         expect(lines[0]?.rowName).toBeUndefined()
         expect(problemDisplay(projection.nodes[node]![0]!.diagnostic, workflow, { resolve })).toContain('Pair:')
       }
@@ -593,6 +623,56 @@ describe('deriveNodeProblems', () => {
     const first = result.diagnostics.find((entry) => entry.code === 'compile.typeVariableConflict')!
     const repeatedInstance = { ...first, anchor: { ...first.anchor, occurrence: { ...first.anchor!.occurrence!, instancePath: [asNodeId('instance')] } } }
     expect(uniqueProblemDiagnostics([first, repeatedInstance], workflow)).toHaveLength(2)
+  })
+
+  it('shows a refused wire once across editing and Run without hiding other wires or single-source findings', () => {
+    const schemas: Record<string, NodeSchema> = {
+      Source: { ...schema, type: 'Source', displayName: 'Gallery: Source', body: [
+        { kind: 'output', id: 'mask', displayName: 'mask', type: { kind: 'concrete', name: 'MASK' } },
+      ] },
+      Sockets: { ...schema, type: 'Sockets', displayName: 'Gallery: Sockets', isOutputNode: true, body: [
+        { kind: 'input', id: 'req_image', displayName: 'req image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+        { kind: 'input', id: 'other', displayName: 'other', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+      ] },
+    }
+    const resolve = Object.assign((type: string) => schemas[type], {
+      typeAcceptance: () => ({ atoms: {}, assetDecoders: [], batchMerges: [] }),
+    })
+    const base = document()
+    const graph = base.graphs.g0!
+    const workflow: WorkflowDocument = { ...base, graphs: { g0: { ...graph,
+      nodes: {
+        source: { id: asNodeId('source'), type: 'Source', values: {} },
+        sockets: { id: asNodeId('sockets'), type: 'Sockets', values: {} },
+      },
+      links: Object.fromEntries(['req_image', 'other'].map((port) => [port, {
+        id: asLinkId(port), from: { node: asNodeId('source'), port: asPortId('mask') },
+        to: { node: asNodeId('sockets'), port: asPortId(port) },
+      }])),
+    } } }
+    const editing = solveGraphTypes(workflow.graphs.g0!, resolve).diagnostics
+    const result = compile({ document: workflow, revision: 1, resolve,
+      scope: { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('sockets') }] },
+      connection: asConnectionId('local'), schemaHash: 'test',
+      graphFeatures: ['regions', 'typedLiteral'] })
+    if (result.ok) throw new Error('Run should refuse these wires')
+    const run = result.diagnostics.filter((entry) => entry.code === 'compile.inputTypeMismatch')
+    expect(run).toHaveLength(2)
+    for (const diagnostics of [editing, run, [...editing, ...run], [...run, ...editing], [editing[0]!, run[1]!]]) {
+      const groups = groupNodeProblems(diagnostics, workflow, 'g0', [])
+      expect(groups).toHaveLength(1)
+      expect(groups[0]!.lines.map((line) => line.row).sort()).toEqual(['other', 'req_image'])
+      const projection = deriveProblemProjection({ diagnostics, document: workflow, graphId: 'g0', instancePath: [] })
+      expect(projection.nodes['sockets']).toHaveLength(2)
+      for (const row of ['req_image', 'other']) {
+        const panel = groups[0]!.lines.find((line) => line.row === row)!
+        const canvas = projection.nodes['sockets']!.find((line) => line.row === row)!
+        expect(problemDisplay(canvas.diagnostic, workflow, { resolve })).toBe(problemDisplay(panel.diagnostic, workflow, { resolve }))
+      }
+    }
+    const repeatedInstance = { ...run[0]!, anchor: { ...run[0]!.anchor,
+      occurrence: { instancePath: [asNodeId('instance')], node: asNodeId('sockets') } } }
+    expect(uniqueProblemDiagnostics([run[0]!, repeatedInstance], workflow)).toHaveLength(2)
   })
 
   it('counts a failed node rule once when the editor and compile both report it', () => {

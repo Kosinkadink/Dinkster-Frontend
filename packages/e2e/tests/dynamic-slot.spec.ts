@@ -234,11 +234,11 @@ test('a stale specialization is marked in the Problems panel and clears when res
   await connect(page, 'image')
   await specialize(page, 'latent')
   await page.getByRole('tab', { name: /^Problems/ }).click()
-  await expect(problems).toContainText('Slot is set to latent data, but Image Producer sends an image.')
+  await expect(problems).toContainText('slot is set to latent data, but Image Producer sends an image.')
   const slotRowMark = () => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['slot']?.['slot'])
   await expect.poll(slotRowMark).toBe('error')
   // Derived, not logged: fixing the choice removes the entry on the next build.
   await specialize(page, 'image')
-  await expect(problems).not.toContainText('Slot is set to latent data, but Image Producer sends an image.')
+  await expect(problems).not.toContainText('slot is set to latent data, but Image Producer sends an image.')
   await expect.poll(slotRowMark).toBeUndefined()
 })

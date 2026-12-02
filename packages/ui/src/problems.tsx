@@ -4,11 +4,14 @@ import { ProductButton, ProductSegmented } from './controls.js'
 import { ProductContextMenu } from './menu.js'
 import { ProblemLines, type ProblemBoxViewLine } from './problem-box.js'
 import { ProductPanelMessage } from './messages.js'
+import { ProductMessageText } from './name-chip.js'
+import type { MessageParts } from '@dinkster/core'
 
 export interface ProductProblemBlock {
   readonly key: string
   readonly title: string
-  readonly context?: string
+  /** Where the node is, such as its subgraph; its marked names are drawn as names. */
+  readonly context?: string | MessageParts
   readonly detail?: string
   readonly lines: readonly ProblemBoxViewLine[]
 }
@@ -48,7 +51,7 @@ export function ProductProblems(props: {
             { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
           ]}>
           <div class="dinkster-problem-block" data-key={key}>
-            <div class="dinkster-problem-block-heading"><strong>{block().title}</strong><Show when={block().context}>{(context) => <span>{context()}</span>}</Show><Show when={block().detail}>{(detail) => <span>{detail()}</span>}</Show></div>
+            <div class="dinkster-problem-block-heading"><strong>{block().title}</strong><Show when={block().context}>{(context) => <span><ProductMessageText parts={context()} /></span>}</Show><Show when={block().detail}>{(detail) => <span>{detail()}</span>}</Show></div>
             <ProblemLines lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
           </div>
         </ProductContextMenu>

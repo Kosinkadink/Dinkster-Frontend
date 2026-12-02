@@ -3302,7 +3302,7 @@ export class CanvasRenderer {
         const count = pin.direction === 'in' && pin.portId === node.node.region?.countPort
         const connected = this.connectedInputPins.has(`${node.id}\u0000${pin.portId}`)
         const target = this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, pin.direction, false)) ?? false
-        if (count && !connected && !target && !this.overlay.selection?.has(node.id) && this.overlay.hoveredNode !== node.id) continue
+        if (count && !connected && !target && this.overlay.hoveredNode !== node.id) continue
         if (node.regionKind === 'repeat') paintTypedPin(ctx, t, pin.type, x, y, scale,
           pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction)
         else {
@@ -5223,10 +5223,8 @@ export class CanvasRenderer {
     if (panelRows != null) this.drawDataPanel(ctx, node.x, node.y, l, panelRows)
 
     // Pins (over rows).
-    const nodeSelected = this.overlay.selection?.has(node.id) ?? false
-    // Hovering the node also reveals its widget-backed pins: the wiring
-    // affordance must be discoverable by pointing at the node, not only by
-    // selecting it first.
+    // Hovering the node reveals its unwired widget-backed pins; selection
+    // does not, so a selected node reads the same as an unselected one.
     const nodeHovered = this.overlay.hoveredNode === node.id
     const matchVariableAt = (target: OverlayState['hoveredPin']): string | undefined => {
       if (target === undefined) return undefined
@@ -5302,7 +5300,7 @@ export class CanvasRenderer {
       if (pin.widgetBacked && pin.direction === 'in' && !isLegalTarget &&
         this.wirelessBoundaryInputPins.has(`${node.id}\u0000${pin.portId}`))
         continue
-      if (pin.widgetBacked && pin.direction === 'in' && !connected && !isLegalTarget && !nodeSelected && !nodeHovered)
+      if (pin.widgetBacked && pin.direction === 'in' && !connected && !isLegalTarget && !nodeHovered)
         continue
       const boundaryFocused = pin.widgetTap !== true &&
         (pin.direction === 'in' ? this.boundaryFocus?.inputs : this.boundaryFocus?.outputs)?.[node.id]?.has(pin.portId) === true
@@ -5518,6 +5516,12 @@ export class CanvasRenderer {
     }
     const display = this.widgetPaintState(node, row, driven)
     const { companion, connected } = display
+    if (connected && row.fileReader !== undefined) {
+      ctx.fillStyle = t.colors.label
+      ctx.textAlign = 'left'
+      paintCenteredText(ctx, row.label, node.x + row.inset + t.padX, rowY + t.rowHeight / 2, t.fontSize)
+      return
+    }
     const widgetWidth = this.widgetContentWidth(sceneNode, row)
     const rowAlpha = ctx.globalAlpha
     if (row.disabled) ctx.globalAlpha = rowAlpha * canvasPaintTokens.widget.inactiveOpacity

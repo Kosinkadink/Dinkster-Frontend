@@ -69,9 +69,9 @@ describe('a hidden row with a problem', () => {
       expect(diagnostic.message).toBe(`Make capture.settings: seed: ${message}`)
       const projection = deriveProblemProjection({ diagnostics, graphId: 'g', instancePath: [] })
       const lines = problemBoxLines(projection.nodes['internal-node']!, [
-        { key: 'private-storage-key', name: 'seed', field: true },
+        { key: 'private-storage-key', name: 'seed', field: true, type: 'INT' },
       ], () => 'seed')
-      expect(lines).toMatchObject([{ message: `seed: ${message}` }])
+      expect(lines).toMatchObject([{ message: [{ kind: 'input', text: 'seed', type: 'INT' }, ` ${message}`] }])
       expect(projection.rows['internal-node']).toEqual({ 'private-storage-key': spec.widgetType === 'ASSET' ? 'error' : 'warning' })
       expect(diagnostic.refs?.[0]?.valueKey).toBe('private-storage-key')
     }
@@ -208,7 +208,7 @@ describe('a hidden row with a problem', () => {
       expect(lines.map((line) => line.actions)).toEqual(hidden ? [[], []] : [['edit-field'], ['edit-field']])
       if (hidden) {
         const names = duplicate ? ['Image (source.image)', 'Image (source.mask)'] : ['Image', 'Mask']
-        expect(lines.map((line) => line.rowName)).toEqual(names)
+        expect(lines.map((line) => line.rowName?.text)).toEqual(names)
         expect(lines.map((line) => line.row)).toEqual([undefined, undefined])
         expect(lines.map((line) => line.message)).toEqual(names.map((name) =>
           `Describe image requires ${name} but hides it, so it cannot be set. The node's author has to fix this.`))

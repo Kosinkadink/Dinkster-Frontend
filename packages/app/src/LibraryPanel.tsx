@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { ConnectionStatus } from '@dinkster/client'
 import type { CollectionEntry, CollectionSource, MessageParams } from '@dinkster/core'
-import { declaredButtonIcon, ProductSegmented } from '@dinkster/ui'
+import { copyText, declaredButtonIcon, ProductSegmented } from '@dinkster/ui'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { initialsOf } from './collections.js'
 import { useAppMessage } from './locale.js'
@@ -172,7 +172,7 @@ function LibraryDetailRail(props: {
               </span>
               <Show when={entry.diagnostics}>{(diagnostics) => <ProductMenu
                 icon={Ellipsis} iconOnly fill="quiet" label={props.message('library.detail.actions')}
-                items={[{ label: props.message('library.detail.copy'), onSelect: () => { void navigator.clipboard.writeText(diagnostics()) } }]}
+                items={[{ label: props.message('library.detail.copy'), onSelect: () => { void copyText(diagnostics()) } }]}
               />}</Show>
             </header>
             <Show when={entry.description}>{(description) => <p>{description()}</p>}</Show>

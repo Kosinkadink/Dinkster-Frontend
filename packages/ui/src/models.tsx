@@ -162,7 +162,7 @@ export function ProductModelList(props: ProductModelListProps) {
   }) {
     const version = () => propsRow.version
     const model = () => propsRow.model
-    const key = () => versionKey(model(), version())
+    const key = createMemo(() => versionKey(model(), version()))
     const open = () => expandedVersions().has(key())
     const hasDetails = () =>
       props.inlineDetails !== false &&
