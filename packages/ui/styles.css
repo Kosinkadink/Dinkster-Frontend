@@ -1857,6 +1857,13 @@ button.dinkster-row-main { cursor: pointer; }
 .problem-box-line[data-measuring-action='true'] .problem-box-actions { width: max-content; max-width: none; }
 .problem-box-line[data-measuring-action='true'] .dinkster-button { white-space: nowrap; max-width: none; }
 .problem-box-row { color: var(--dinkster-text-primary); }
+/* Names inside messages: a node's name bold; an input, output or other named thing a small neutral chip. */
+.dinkster-node-name { color: var(--dinkster-text-primary); font-weight: var(--dinkster-weight-bold); }
+.dinkster-name-chip { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); max-width: 100%; padding: 0 var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-primary); background: var(--dinkster-surface-selected); vertical-align: bottom; white-space: nowrap; }
+.dinkster-name-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dinkster-name-chip-dot { flex: none; width: var(--dinkster-search-pin-size); height: var(--dinkster-search-pin-size); color: var(--dinkster-text-muted); }
+.dinkster-name-chip-dot[data-shape='diamond'] { width: var(--dinkster-search-list-pin-size); height: var(--dinkster-search-list-pin-size); }
+.dinkster-name-chip-icon { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); color: var(--dinkster-text-secondary); }
 .problem-box-quoted { display: inline-block; max-width: 100%; }
 .problem-box-line[data-kind='error'] .problem-box-message { color: var(--dinkster-danger-foreground); }
 .problem-box-line[data-kind='warning'] .problem-box-message { color: var(--dinkster-warning-foreground); }
