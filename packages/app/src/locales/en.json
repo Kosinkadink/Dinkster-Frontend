@@ -2476,7 +2476,7 @@
   "boundaryPanel.show.equals": "When {name} is {value}",
   "boundaryPanel.show.formula": "When {formula}",
   "boundaryPanel.show.own": "Its own rule",
-  "boundaryPanel.show.rule": "Rule",
+  "boundaryPanel.show.editor": "Formula",
   "formula.words.linked": "{name} is plugged in",
   "formula.words.notLinked": "{name} is not plugged in",
   "formula.words.on": "{name} is on",
