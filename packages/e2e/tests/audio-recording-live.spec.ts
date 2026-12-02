@@ -277,15 +277,15 @@ test(PHYSICAL_MICROPHONE
     expect(peakAbsoluteSample).toBeGreaterThan(0)
   }
 
-  const transport = page.locator('.node-media-overlay[data-node-id="load"] .audio-transport')
+  const preview = page.locator('.node-media-overlay[data-node-id="load"]')
+  const transport = preview.locator('.audio-transport')
   await expect(transport).toBeVisible({ timeout: 15_000 })
-  await expect(transport).toContainText(/Sample rate \(Hz\): [1-9][0-9]*/)
-  await expect(transport).toContainText(/Channels: [1-9][0-9]*/)
-  await expect(transport).toContainText(/Layout: \S+/)
-  await expect(transport).toContainText(`Duration (s): ${reportedDuration}`)
+  const displayedDuration = `${Math.floor(reportedDuration / 60)}:${String(Math.floor(reportedDuration) % 60).padStart(2, '0')}`
+  await expect(preview.getByTestId('media-heading-facts')).toHaveText(displayedDuration)
+  await expect(transport.locator('.media-player-time')).toHaveText(`0:00 / ${displayedDuration}`)
   await expect(transport).not.toContainText(/NaN|Infinity/)
   await expect(transport.getByRole('button', { name: 'Play audio' })).toBeEnabled()
-  const executed = await transport.screenshot({ animations: 'disabled' })
+  const executed = await preview.screenshot({ animations: 'disabled' })
   await testInfo.attach('audio-recording-executed', { body: executed, contentType: 'image/png' })
   if (process.env['DINKSTER_CAPTURE_EVIDENCE'] === '1') {
     mkdirSync(evidenceGroupDir('issue-404'), { recursive: true })
