@@ -57,7 +57,6 @@ import {
   ProductProjectsView,
   ProductSegmented,
   ProductSelect,
-  ProductTextButton,
   ProductTextInput,
   ProductTile,
   ProductTileGrid,
@@ -91,6 +90,9 @@ import { ModalSurface } from '../ModalSurface.js'
 import { SettingsDialog, type SettingsViewState } from '../SettingsDialog.js'
 import { TemplatePicker, type ProjectTemplateCatalog, type ProjectTemplateChoice } from './TemplatePicker.js'
 import type { HomeRecovery } from '../home-recovery.js'
+import Pencil from 'lucide-solid/icons/pencil'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import ScrollText from 'lucide-solid/icons/scroll-text'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -472,7 +474,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         <div class="projects-page-body dinkster-root">
           <Show when={props.shell.recovery?.state() === 'failed' && !props.shell.recovery.bannerDismissed()}>
             <ProductErrorBanner onDismiss={() => props.shell.recovery?.dismissBanner()}
-              action={<ProductTextButton label={message('common.tryAgain')} pending={props.shell.recovery?.retrying()} onClick={() => { void props.shell.recovery?.retry() }} />}>
+              action={<ProductButton density="panel" icon={props.shell.recovery?.retrying() ? undefined : RotateCcw} pending={props.shell.recovery?.retrying() === true} onClick={() => { void props.shell.recovery?.retry() }}>{message('common.tryAgain')}</ProductButton>}>
               {message('shell.status.notAnsweringSentence')}
             </ProductErrorBanner>
           </Show>
@@ -793,10 +795,10 @@ export function ProjectsView(props: {
         label: message('projects.facts.filesFolder'),
         value: <ProductPageAnswer page={page}><ProductPath value={(project().filesFolder ?? project().folder)!} /></ProductPageAnswer>,
         action: <Show when={installations()?.openFolder}>
-          <ProductTextButton icon={ExternalLink} label={message('projects.facts.showInFolder')} onClick={() => {
+          <ProductButton density="panel" icon={ExternalLink} onClick={() => {
             setFolderFailed(undefined)
             props.source.openFolder(project().id).catch(() => setFolderFailed(project().id))
-          }} />
+          }}>{message('projects.facts.showInFolder')}</ProductButton>
         </Show>,
       }] : []),
       {
@@ -877,11 +879,10 @@ export function ProjectsView(props: {
           }
         />
         <Show when={here()?.failed !== undefined && bannerShown()}>
-          <ProductErrorBanner onDismiss={() => setBannerShown(false)}>
+          <ProductErrorBanner onDismiss={() => setBannerShown(false)} action={here()?.showLog
+            ? <ProductButton density="panel" icon={ScrollText} onClick={() => setLogProject(project().id)}>{message('shell.engine.showLog')}</ProductButton>
+            : undefined}>
             {message('projects.failed.banner', { failed: here()!.failed!, project: project().name })}
-            <Show when={here()?.showLog}>
-              {' '}<ProductTextButton label={message('shell.engine.showLog')} onClick={() => setLogProject(project().id)} />
-            </Show>
           </ProductErrorBanner>
         </Show>
         <Show when={logProject() === project().id}>
@@ -936,8 +937,8 @@ export function ProjectsView(props: {
                   tone={workflows() === null ? 'error' : undefined}
                   message={message(workflows() === null ? 'projects.workflows.unreadable'
                     : (page.value()?.unsaved.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
-                  action={workflows() === null ? <ProductTextButton label={message('projects.action.tryAgain')}
-                    disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))} /> : undefined}
+                  action={workflows() === null ? <ProductButton density="panel" icon={RotateCcw}
+                    disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))}>{message('projects.action.tryAgain')}</ProductButton> : undefined}
                 />
               }
             >
@@ -975,18 +976,22 @@ export function ProjectsView(props: {
               <Show
                 when={outputsHidden(project().id)}
                 fallback={
-                  <ProductTextButton
-                    label={message('projects.outputs.hide')}
+                  <ProductButton
+                    density="panel"
                     icon={EyeOff}
                     onClick={() => toggleOutputs(project().id)}
-                  />
+                  >
+                    {message('projects.outputs.hide')}
+                  </ProductButton>
                 }
               >
-                <ProductTextButton
-                  label={message('projects.outputs.show')}
+                <ProductButton
+                  density="panel"
                   icon={Eye}
                   onClick={() => toggleOutputs(project().id)}
-                />
+                >
+                  {message('projects.outputs.show')}
+                </ProductButton>
               </Show>
             </Show>
           }
@@ -997,8 +1002,8 @@ export function ProjectsView(props: {
               <ProductPanelMessage
                 tone={outputs() === null ? 'error' : undefined}
                 message={message(outputs() === null ? 'projects.outputs.unreadable' : 'projects.outputs.empty')}
-                action={outputs() === null ? <ProductTextButton label={message('projects.action.tryAgain')}
-                  disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))} /> : undefined}
+                action={outputs() === null ? <ProductButton density="panel" icon={RotateCcw}
+                  disabled={projectDetail.pending()} onClick={() => void projectDetail.load(() => readDetail(project()))}>{message('projects.action.tryAgain')}</ProductButton> : undefined}
               />
             }
           >
@@ -1215,7 +1220,7 @@ export function ProjectsView(props: {
             <Show when={folderChooser.available()} fallback={<ProductTextInput aria-label={message('projects.facts.filesFolder')} value={filesFolder()} disabled={creationLocked()} onInput={(event) => setFilesChoice(event.currentTarget.value)} />}>
               <span data-testid="new-project-files" data-tooltip-label={filesFolder() || undefined}>{filesFolder() || message('projects.new.folderUnknown')}</span>
             </Show>
-            <Show when={folderChooser.available()}><ProductTextButton label={message('projects.facts.change')} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }} /></Show>
+            <Show when={folderChooser.available()}><ProductButton density="panel" icon={Pencil} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }}>{message('projects.facts.change')}</ProductButton></Show>
           </span>
         </div>
         <label for="new-project-runs-on">{message('projects.facts.runsOn')}</label>
@@ -1254,8 +1259,8 @@ export function ProjectsView(props: {
           <span>{message('projects.new.template')}</span>
           <div class="dinkster-project-form-path" role="group" aria-label={message('projects.new.template')}>
             <span classList={{ 'dinkster-description': !templateChoice() }}>{templateChoice()?.name ?? message('projects.new.noTemplate')}</span>
-            <ProductTextButton icon={LayoutTemplate} label={message(templateChoice() ? 'projects.facts.change' : 'projects.new.choose')} disabled={creationLocked()}
-              onClick={() => { void refreshTemplates().then((catalog) => { if (catalog && !creationLocked()) setPickingTemplate(true) }) }} />
+            <ProductButton density="panel" icon={LayoutTemplate} disabled={creationLocked()}
+              onClick={() => { void refreshTemplates().then((catalog) => { if (catalog && !creationLocked()) setPickingTemplate(true) }) }}>{message(templateChoice() ? 'projects.facts.change' : 'projects.new.choose')}</ProductButton>
           </div>
         </Show>
         <div class="dinkster-actions">
@@ -1276,7 +1281,7 @@ export function ProjectsView(props: {
       <div class="projects-page-first-run" data-testid="projects-first-run">
         <Show when={projects() === null}>
           <ProductPanelMessage tone="error" message={message('projects.unreadable')}
-            action={<ProductTextButton label={message('projects.action.tryAgain')} disabled={page.pending()} onClick={() => void rereadPage()} />} />
+            action={<ProductButton density="panel" icon={RotateCcw} disabled={page.pending()} onClick={() => void rereadPage()}>{message('projects.action.tryAgain')}</ProductButton>} />
         </Show>
         {setupInstructions()}
       </div>
@@ -1314,7 +1319,7 @@ export function ProjectsView(props: {
           <ProductPageLoad page={page} read={readPage} loadingLabel={message('projects.loading')} arrival="fade">
           <Show when={projects() !== null} fallback={
             <ProductPanelMessage tone="error" message={message('projects.unreadable')}
-              action={<ProductTextButton label={message('projects.action.tryAgain')} disabled={page.pending()} onClick={() => void rereadPage()} />} />
+              action={<ProductButton density="panel" icon={RotateCcw} disabled={page.pending()} onClick={() => void rereadPage()}>{message('projects.action.tryAgain')}</ProductButton>} />
           }>
           <Show when={projects()?.length === 0}>
             <ProductPanelMessage message={message('projects.empty')} />

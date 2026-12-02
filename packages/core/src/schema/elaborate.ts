@@ -1926,7 +1926,9 @@ function elaboratePass(
     const outerLookups = readingLookups
     const dependencies = new Set<LookupSite>(readingLookups)
     readingLookups = dependencies
-    const own = labelOf(row.labelFormula ?? row.displayName, row.id, scope)
+    // A save target the node did not name reads as what it is, not as its stored input id.
+    const own = row.labelFormula === undefined && row.displayName === undefined && canonicalTypeIdOf(row.type) === 'SAVE_TARGET'
+      ? t('saveTargetWidget.fieldName') : labelOf(row.labelFormula ?? row.displayName, row.id, scope)
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
     let spec: InputSpec = {
       ...row,

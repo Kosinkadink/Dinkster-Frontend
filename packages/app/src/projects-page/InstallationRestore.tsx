@@ -4,13 +4,14 @@ import Eye from 'lucide-solid/icons/eye'
 import X from 'lucide-solid/icons/x'
 import {
   createPageLoad, PageLoadError, ProductButton, ProductCodeBlock, ProductDialog, ProductDisclosure,
-  ProductErrorBanner, ProductField, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductSelect, ProductTextButton,
+  ProductErrorBanner, ProductField, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductSelect,
 } from '@dinkster/ui'
 import { RequestFailure, requestFailure, requestFetch } from '@dinkster/client'
 import type { SetupJob } from '../setup-job.js'
 import { setupJobActive } from '../setup-job.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -244,7 +245,7 @@ export function InstallationRestore(props: {
     <Show when={props.jobs.error()}>{(error) => <ProductErrorBanner onDismiss={props.jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
     <Show when={props.jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
       action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-        ? <ProductTextButton label={message('common.tryAgain')} disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }} /> : undefined} />}</Show>
+        ? <ProductButton density="panel" icon={RotateCcw} disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <Show when={invalid()}><ProductNotice>{message('installations.restore.reviewAgain')}</ProductNotice>
       <ProductButton icon={Eye} disabled={props.jobs.blocked()} onClick={() => { void page.load(read) }}>{message('installations.restore.review')}</ProductButton></Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>

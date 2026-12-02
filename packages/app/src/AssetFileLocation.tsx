@@ -1,12 +1,13 @@
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import type { AssetLocation, DinksterConnection } from '@dinkster/client'
 import { Copy, ExternalLink } from 'lucide-solid'
-import { copyText, PageLoadError, ProductMenu, ProductPanelMessage, ProductTextButton } from '@dinkster/ui'
+import { copyText, PageLoadError, ProductMenu, ProductPanelMessage, ProductButton as SharedButton } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 export function AssetFileLocation(props: {
   readonly connection: Pick<DinksterConnection, 'fetchAssetLocationDetails'>
@@ -80,12 +81,12 @@ export function AssetFileLocation(props: {
   return <section ref={section} class="runtime-settings-body asset-file-location" data-testid="asset-file-location">
     <Show when={!props.compact && props.backendLabel}>{(machine) => <p>{message('assetLocation.machine', { machine: machine() })}</p>}</Show>
     <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => void load()} /> : undefined} />}</Show>
+      action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => void load()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
     <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
     <Show when={canReveal()}><Show when={props.compact} fallback={<ProductButton icon={ExternalLink} type="button" disabled={busy()} onClick={() => void act()}>{message('assetLocation.reveal')}</ProductButton>}>
       <Show when={locations().length > 0}>
-        <Show when={locations().length > 1} fallback={<ProductTextButton label={message('assets.selection.reveal')} disabled={busy()} onClick={() => void act(undefined, locations()[0]!)} />}>
-          <ProductMenu label={message('assets.selection.reveal')} textAction disabled={busy()}
+        <Show when={locations().length > 1} fallback={<SharedButton density="panel" icon={ExternalLink} disabled={busy()} onClick={() => void act(undefined, locations()[0]!)}>{message('assets.selection.reveal')}</SharedButton>}>
+          <ProductMenu label={message('assets.selection.reveal')} density="panel" icon={ExternalLink} disabled={busy()}
             fitTo={() => section.closest<HTMLElement>('.asset-selection-summary') ?? section}
             items={locations().map((location) => ({
               label: location.storage === 'mount' ? location.mount : props.name ?? location.path.split(/[/\\]/).at(-1)!,
@@ -100,8 +101,8 @@ export function AssetFileLocation(props: {
         <ProductButton icon={Copy} type="button" disabled={busy()} onClick={() => void act(location.path)}>{message('assetLocation.copy')}</ProductButton>
     </div>}</For>}>
       <Show when={locations().length > 0}>
-        <Show when={locations().length > 1} fallback={<ProductTextButton label={message('assets.selection.copyPath')} disabled={busy()} onClick={() => void act(locations()[0]!.path)} />}>
-          <ProductMenu label={message('assets.selection.copyPath')} textAction disabled={busy()}
+        <Show when={locations().length > 1} fallback={<SharedButton density="panel" icon={Copy} disabled={busy()} onClick={() => void act(locations()[0]!.path)}>{message('assets.selection.copyPath')}</SharedButton>}>
+          <ProductMenu label={message('assets.selection.copyPath')} density="panel" icon={Copy} disabled={busy()}
             fitTo={() => section.closest<HTMLElement>('.asset-selection-summary') ?? section}
             items={locations().map((location) => ({
               label: location.storage === 'mount' ? location.mount : props.name ?? location.path.split(/[/\\]/).at(-1)!,

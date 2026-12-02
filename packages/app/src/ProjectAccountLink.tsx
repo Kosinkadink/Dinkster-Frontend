@@ -3,9 +3,10 @@ import Save from 'lucide-solid/icons/save'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import type { AccountProjectChoices, AccountStatus, DinksterConnection, LibraryProject } from '@dinkster/client'
-import { PageLoadError, ProductButton, ProductConfirmation, ProductDialog, ProductErrorBanner, ProductField, ProductLoading, ProductNotice, ProductPanelMessage, ProductSelect, ProductTextButton } from '@dinkster/ui'
+import { PageLoadError, ProductButton, ProductConfirmation, ProductDialog, ProductErrorBanner, ProductField, ProductLoading, ProductNotice, ProductPanelMessage, ProductSelect } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 type AccountProjectConnection = Pick<DinksterConnection, 'getProject' | 'accountStatus' | 'accountProjects' | 'setProjectAccountLink'>
 
@@ -99,7 +100,7 @@ export function ProjectAccountLink(props: {
       : undefined}>
     <Show when={error() && !removing()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('projectAccount.error')}</ProductErrorBanner></Show>
     <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => setReload((value) => value + 1)} /> : undefined} />}</Show>
+      action={failure.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => setReload((value) => value + 1)}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <Show when={loading()} fallback={<>
       <Show when={project()}>{(record) => <>
         <p class="dinkster-description">{message('projectAccount.project', { name: record().name })}</p>

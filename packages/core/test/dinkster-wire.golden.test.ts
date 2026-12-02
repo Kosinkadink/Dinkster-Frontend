@@ -77,17 +77,16 @@ describe('Dinkster schema wire', () => {
     expect(noFix.schema!.validate![0]!.fixLabel).toBeUndefined()
   })
 
-  it('keeps portable Mount inputs and their legacy string union without accepting other sockets', () => {
+  it('accepts Mount widgets only on concrete mount sockets', () => {
     const decode = (type: unknown) => parseDinksterSchema('Save', { body: [
       { kind: 'input', id: 'mount', type, required: false, default: null, widget: { type: 'MOUNT' } },
     ] } as never)
-    for (const type of [concrete('MOUNT'), concrete('STRING'),
-      { kind: 'union', types: ['MOUNT', 'STRING'] }, { kind: 'union', types: ['STRING', 'MOUNT'] }]) {
-      const { schema, diagnostics } = decode(type)
-      expect(diagnostics).toEqual([])
-      expect(inputsOf(schema!)[0]).toMatchObject({ id: 'mount', widget: { widgetType: 'MOUNT', default: null } })
-    }
-    for (const type of [concrete('INT'), { kind: 'union', types: ['MOUNT', 'INT'] },
+    const { schema, diagnostics } = decode(concrete('MOUNT'))
+    expect(diagnostics).toEqual([])
+    expect(inputsOf(schema!)[0]).toMatchObject({ id: 'mount', widget: { widgetType: 'MOUNT', default: null } })
+    for (const type of [concrete('STRING'), concrete('INT'),
+      { kind: 'union', types: ['MOUNT', 'STRING'] }, { kind: 'union', types: ['STRING', 'MOUNT'] },
+      { kind: 'union', types: ['MOUNT', 'INT'] },
       { kind: 'union', types: ['MOUNT', 'STRING', 'INT'] }, { kind: 'list', element: concrete('MOUNT') }]) {
       expect(decode(type).schema).toBeUndefined()
     }

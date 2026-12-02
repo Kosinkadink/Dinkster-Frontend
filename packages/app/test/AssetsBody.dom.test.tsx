@@ -7,6 +7,8 @@ import { DinksterConnection, RequestFailure } from '@dinkster/client'
 import { asConnectionId, setLocale } from '@dinkster/core'
 import { AssetsBody } from '../src/AssetsBody.js'
 import { AssetEntrySelection } from '../src/asset-browser/rail.js'
+import { AssetCard, AssetRow } from '../src/asset-browser/asset-tiles.js'
+import { AssetPlaceMenu, AssetViewSwitch, assetSort, setAssetSort } from '../src/asset-browser/control-bar.js'
 import { assetEntryOf } from '../src/asset-browser/collection-adapter.js'
 import { ASSET_DRAG_TYPE, readAssetDrag } from '../src/asset-browser/drag.js'
 import type { DinksterDesktopBridge } from '../src/desktop-bridge.js'
@@ -27,6 +29,7 @@ afterEach(() => {
   delete window.dinksterDesktop
   vi.useRealTimers()
   document.body.replaceChildren()
+  setAssetSort('newest')
   localStorage.clear()
   setLocale('en')
   vi.restoreAllMocks()
@@ -324,6 +327,9 @@ describe('Assets dock body', () => {
       expect(requests.at(-1)?.searchParams.get('q')).toBe('direct')
       chooseOption(root, 'Name')
       await vi.waitFor(() => expect(requests.at(-1)?.searchParams.get('sort')).toBe('name'))
+      // The panel's order is stored once and read by every assets surface.
+      expect(assetSort()).toBe('name')
+      expect(localStorage.getItem('dinkster.assetsPanel.sort.v1')).toBe('name')
       expect(requests.at(-1)?.searchParams.get('q')).toBe('direct')
       search.value = ''; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
       await vi.waitFor(() => expect(folderRow(root, 'photos')).toBeDefined())
@@ -665,6 +671,69 @@ describe('Shared asset selection', () => {
         await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://remote.test:3639/', { digest, scope: 'local', project: 'default' }, { storage: 'mount', virtualPath: 'mounts/output/kept.bin' }))
       }
       else expect(button).toBeUndefined()
+    } finally { dispose() }
+  })
+})
+
+describe('Options of the shared card, row and control bar', () => {
+  const picture = (name: string, kind: string, size: number) => assetEntryOf({ id: name, name, kind, size, digest: `blake3:${'b'.repeat(64)}`,
+    virtualPath: `mounts/output/${name}`, rawRef: { digest: `blake3:${'b'.repeat(64)}`, virtualPath: `mounts/output/${name}` }, source: { id: 'mount:output', label: 'output' } })
+
+  it('draws a caller-given picture and facts on a row, and the file\'s own without them', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const entry = picture('board.bin', 'application/octet-stream', 2048)
+    const dispose = render(() => <>
+      <AssetRow entry={entry} assetUrl={(digest) => `/api/assets/${digest}`} picture={<span data-testid="item-icon">W</span>} facts="Modified today, 9:59 AM" />
+      <AssetRow entry={entry} assetUrl={(digest) => `/api/assets/${digest}`} />
+    </>, root)
+    try {
+      const [given, plain] = [...root.querySelectorAll('.asset-row')]
+      expect(given!.querySelector('.asset-picture[data-family="item"] [data-testid="item-icon"]')).not.toBeNull()
+      expect(given!.querySelector('.asset-row-facts')?.textContent).toBe('Modified today, 9:59 AM')
+      expect(plain!.querySelector('.asset-picture')?.getAttribute('data-family')).toBe('file')
+      expect(plain!.querySelector('.asset-row-facts')?.textContent).toBe('2 KB')
+    } finally { dispose() }
+  })
+
+  it('leaves out a picture-only card\'s name and fact but keeps its picked disc', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const entry = picture('portrait.png', 'media/image', 10)
+    const dispose = render(() => <>
+      <AssetCard entry={entry} assetUrl={() => ''} picked pictureOnly />
+      <AssetCard entry={entry} assetUrl={() => ''} picked />
+    </>, root)
+    try {
+      const [bare, full] = [...root.querySelectorAll('.asset-card')]
+      expect(bare!.querySelector('.asset-card-name')).toBeNull()
+      expect(bare!.querySelector('.asset-card-fact')).toBeNull()
+      expect(bare!.querySelector('.asset-card-picture .asset-picked-mark')).not.toBeNull()
+      expect(full!.querySelector('.asset-card-name')?.textContent).toBe('portrait.png')
+    } finally { dispose() }
+  })
+
+  it('draws the List / Grid switch as icons named by their words, and the place menu without its icon', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const places = [{ id: 'all', label: 'All' }, { id: 'output', label: 'Outputs' }]
+    const dispose = render(() => <>
+      <AssetViewSwitch mode="list" onMode={() => undefined} iconOnly />
+      <AssetViewSwitch mode="list" onMode={() => undefined} />
+      <AssetPlaceMenu places={places} allId="all" selectedId="all" folder="" onSelect={() => undefined} onFolder={() => undefined} placeIcon={false} />
+      <AssetPlaceMenu places={places} allId="all" selectedId="all" folder="" onSelect={() => undefined} onFolder={() => undefined} />
+    </>, root)
+    try {
+      const [icons, words] = [...root.querySelectorAll('.asset-view-switch')]
+      const segments = (element: Element) => [...element.querySelectorAll('.dinkster-segment')]
+      expect(segments(icons!).map((segment) => segment.getAttribute('data-tooltip-label'))).toEqual(['List', 'Grid'])
+      expect(segments(icons!).map((segment) => segment.textContent)).toEqual(['List', 'Grid'])
+      const word = (segment: Element) => segment.querySelector(':scope > span')!
+      expect(segments(icons!).every((segment) => word(segment).classList.contains('dinkster-visually-hidden'))).toBe(true)
+      expect(segments(words!).some((segment) => word(segment).classList.contains('dinkster-visually-hidden'))).toBe(false)
+      expect(icons!.querySelector('.dinkster-segmented')?.hasAttribute('data-icon-only')).toBe(true)
+      expect(words!.querySelector('.dinkster-segmented')?.hasAttribute('data-icon-only')).toBe(false)
+      const [bare, full] = [...root.querySelectorAll('.asset-place')]
+      expect(bare!.firstElementChild?.classList.contains('asset-place-name')).toBe(true)
+      expect(bare!.querySelector('.asset-place-name')?.textContent).toBe('All')
+      expect(full!.firstElementChild?.tagName.toLowerCase()).toBe('svg')
     } finally { dispose() }
   })
 })

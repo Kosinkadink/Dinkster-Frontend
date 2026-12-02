@@ -5,6 +5,7 @@ import { FixesNotice } from './FixesNotice.js'
 import { useAppMessage } from './locale.js'
 import type { PanelIndicator } from './panels.js'
 import { useSignal } from './solid-adapter.js'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
 
 export function AppToasts(props: {
   app: AppState
@@ -32,7 +33,7 @@ export function AppToasts(props: {
         ?? message('shell.status.problemCount', { count: summary.count }),
       tone: 'error',
       persistent: true,
-      action: { label: message('problems.action.open'), onSelect: () => {
+      action: { label: message('problems.action.open'), icon: CircleAlert, onSelect: () => {
         props.openProblems()
         props.app.queueRefusal.set(undefined)
       } },
