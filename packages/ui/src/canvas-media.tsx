@@ -1,4 +1,4 @@
-import { For, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 
 export interface CanvasCropBox { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
@@ -62,6 +62,7 @@ export function CanvasCropOverlay(props: {
 export function CanvasTrimStrip(props: {
   start: number; end: number; total: number; disabled?: boolean; label: string
   minimumSpan?: number
+  playhead?: number | undefined
   format: (value: number) => string
   onMove: (start: number, end: number) => void
   onEnd: (cancelled: boolean) => void
@@ -100,6 +101,8 @@ export function CanvasTrimStrip(props: {
       }} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
       <rect class="dinkster-trim-track" width={width()} y="4" height="16" />
       <rect class="dinkster-trim-kept" x={position(props.start)} width={position(props.end - props.start)} y="4" height="16" />
+      <Show when={props.playhead !== undefined}><line class="dinkster-trim-playhead"
+        x1={position(props.playhead!)} x2={position(props.playhead!)} y1="4" y2="20" /></Show>
       <For each={['start', 'end'] as const}>{(handle) => <rect class="dinkster-trim-handle" data-handle={handle}
         x={Math.max(0, Math.min(width() - 8, position(props[handle]) - 4))} width="8" height="24" />}</For>
     </svg>
@@ -116,6 +119,7 @@ export function CanvasMediaPicture(props: {
 }) {
   let canvas!: HTMLCanvasElement
   let frame!: HTMLDivElement
+  let currentFrame = 0
   const [media, setMedia] = createSignal<HTMLVideoElement | HTMLImageElement>()
   const resize = () => {
     const parent = frame.parentElement
@@ -158,23 +162,30 @@ export function CanvasMediaPicture(props: {
     })
   })
   createEffect(() => {
-    props.sourceBox; props.frames
+    props.sourceBox; props.frames; props.end
+    currentFrame = props.start ?? 0
+    props.onFrame?.(currentFrame)
     const element = media()
-    if (element instanceof HTMLVideoElement && !props.playing && element.readyState >= 2)
-      element.currentTime = (props.frames?.[Math.floor(props.start ?? 0)] ?? props.start ?? 0) / (props.sourceFps ?? 1)
+    if (element instanceof HTMLVideoElement && element.readyState >= 2)
+      element.currentTime = (props.frames?.[Math.floor(currentFrame)] ?? currentFrame) / (props.sourceFps ?? 1)
     resize(); draw()
   })
   createEffect(() => {
     const element = media()
     if (!props.playing || !(element instanceof HTMLVideoElement)) return
-    const start = props.start ?? 0, end = props.end ?? props.frames?.length ?? Infinity
+    const start = Math.max(props.start ?? 0, currentFrame), end = props.end ?? props.frames?.length ?? Infinity
     const began = performance.now(), rate = props.fps ?? props.sourceFps ?? 1
     let animation = 0, previous = -1
     const tick = (now: number) => {
       const index = Math.floor(start + (now - began) * rate / 1000)
-      if (index >= end || (props.frames === undefined && index / (props.sourceFps ?? rate) >= element.duration)) { props.onEnded?.(); return }
+      if (index >= end || (props.frames === undefined && index / (props.sourceFps ?? rate) >= element.duration)) {
+        currentFrame = props.start ?? 0
+        props.onEnded?.()
+        return
+      }
       if (index !== previous && !element.seeking) {
         previous = index
+        currentFrame = index
         props.onFrame?.(index)
         element.currentTime = (props.frames?.[index] ?? index) / (props.sourceFps ?? rate)
       }

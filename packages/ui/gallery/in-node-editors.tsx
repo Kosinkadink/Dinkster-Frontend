@@ -312,9 +312,9 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
       const format = (value: number) => frames ? `${Math.round(value * 24)} frames` : `${value.toFixed(2)} s`
       return <>
         {picture(<Still kind="image-a" />)}
-        <CanvasTrimStrip start={window().start} end={window().end} total={6} label="Trim picture" format={format}
+        <CanvasTrimStrip start={window().start} end={window().end} total={6} playhead={1.5} label="Trim picture" format={format}
           onMove={(start, end) => setWindow({ start, end })} onEnd={() => {}} />
-        <CanvasEditorLine><ProductButton fill="solid" labels={['Play', 'Pause']} icon={playing() ? canvasEditorIcons.pause : canvasEditorIcons.play}
+        <CanvasEditorLine><ProductButton data-media-playback="" fill="solid" labels={['Play', 'Pause']} icon={playing() ? canvasEditorIcons.pause : canvasEditorIcons.play}
           onClick={() => setPlaying(!playing())}>{playing() ? 'Pause' : 'Play'}</ProductButton></CanvasEditorLine>
         <CanvasEditorNote>{format(window().start)} to {format(window().end)} of {format(6)}</CanvasEditorNote>
       </>
