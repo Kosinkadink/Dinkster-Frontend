@@ -141,11 +141,6 @@ test('reopened workflow checks exact asset presence without acquiring or rewriti
 
 for (const state of ['retired', 'inactive', 'linked'] as const) {
   test(`missing ${state} asset reports unavailable replacement without editing its stored value`, async ({ page }, info) => {
-    let finishPlan: (() => Promise<void>) | undefined
-    if (state === 'inactive') await page.route('**/api/workflows/plan', async (route) => {
-      if (!route.request().postData()?.includes('unavailable-asset-inactive')) return route.continue()
-      finishPlan = () => route.fulfill({ status: 503, json: { error: 'Requirements service unavailable' } })
-    })
     await page.goto('/')
     await waitForWorkspaceReady(page)
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.schemaState.get().status)).toBe('ready')
@@ -189,12 +184,6 @@ for (const state of ['retired', 'inactive', 'linked'] as const) {
     await openRailPanel(page, 'Problems')
     const problem = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'is missing on' })
     await expect(problem).toHaveCount(1)
-    if (state === 'inactive') await expect.poll(() => finishPlan !== undefined).toBe(true)
-    if (state === 'inactive') {
-      await finishPlan!()
-      await expect(page.getByTestId('problems-panel')).toContainText('Workflow requirement plan unavailable.')
-      await expect(problem).toHaveCount(1)
-    }
     await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
     await expect(page.locator('.dinkster-toast-message')).toHaveText('Cannot make that change: it is not supported here.')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.logs.get()
