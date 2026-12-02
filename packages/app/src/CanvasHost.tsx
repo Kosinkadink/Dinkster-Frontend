@@ -87,7 +87,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -6904,10 +6904,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           modifications.push(toolboxButton({ id: 'core.toggleSubgraphFrame', icon: open ? 'panel-top-close' : 'group', label: open ? 'Close' : 'Open in place' }))
         }
       }
-      // One selected node gets no create button, so a subgraph node's
-      // toolbox never shows the subgraph icon as both its mark and an
-      // action; the menu and the shortcut still create from one node.
-      if (sel.length > 1 && selectedSurface() !== undefined) {
+      if ((sel.length > 1 || subgraphDefIdOf(def.nodes[sel[0]!]!.type) === undefined) && selectedSurface() !== undefined) {
         modifications.push(toolboxButton({
           id: 'core.extractSubgraph',
           icon: 'subgraph',
@@ -8244,7 +8241,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })
       const text = JSON.stringify(envelope)
       clipboardFallback = text
-      await writeClipboardText((value) => navigator.clipboard.writeText(value), text)
+      await writeClipboardText(copyText, text)
     }
 
     const pasteSelection = async (

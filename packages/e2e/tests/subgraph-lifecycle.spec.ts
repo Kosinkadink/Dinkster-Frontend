@@ -702,11 +702,51 @@ const subgraphToolboxButtons = (page: Page) => page.evaluate(() => window.__dink
 
 const graphCount = (page: Page) => page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs).length)
 
-test('the toolbox draws create for several nodes and open and flatten for one subgraph node, the menu offers flatten only for one subgraph node, and the menu and shortcut create from one node', async ({ page }) => {
+test('the toolbox creates a wired-only shorthand from one ordinary node, hides create for one subgraph and keeps create for several nodes', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await ready(page)
+  await page.evaluate(async () => {
+    const test = window.__dinksterTest!
+    test.app.registerSchemas([{
+      type: 'LifecycleLargeNode', displayName: 'Image settings', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'wiredInput', type: { kind: 'concrete', name: 'INT' }, optional: false },
+        { kind: 'input', id: 'unusedInput', type: { kind: 'concrete', name: 'INT' }, optional: false },
+        { kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 0 } },
+        { kind: 'input', id: 'label', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+          widget: { widgetType: 'STRING', options: {}, default: '' } },
+        { kind: 'output', id: 'wiredOutput', type: { kind: 'concrete', name: 'INT' } },
+        { kind: 'output', id: 'unusedOutput', type: { kind: 'concrete', name: 'INT' } },
+      ],
+    }])
+    await test.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'single-node-minimization', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {},
+        nodes: {
+          target: { id: 'target', type: 'LifecycleLargeNode', values: { amount: 37, label: 'Keep this value' } },
+          source: { id: 'source', type: 'LifecycleLargeNode', values: { amount: 11, label: 'Source' } },
+          sink: { id: 'sink', type: 'LifecycleLargeNode', values: { amount: 82, label: 'Sink' } },
+        },
+        links: {
+          incoming: { id: 'incoming', from: { node: 'source', port: 'wiredOutput' }, to: { node: 'target', port: 'wiredInput' } },
+          outgoing: { id: 'outgoing', from: { node: 'target', port: 'wiredOutput' }, to: { node: 'sink', port: 'wiredInput' } },
+        },
+      } },
+      view: { graphs: { root: { nodes: {
+        target: { position: { x: 390, y: 220 } }, source: { position: { x: 50, y: 220 } }, sink: { position: { x: 730, y: 220 } },
+      } } } },
+    }, 'One-node shorthand')
+    test.renderer!.setViewport({ x: 0, y: 0, scale: 0.9 })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(3)
+  const original = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
   const before = await graphCount(page)
   await selectNode(page, 0)
-  await expect.poll(() => subgraphToolboxButtons(page)).toEqual([])
+  await expect.poll(() => subgraphToolboxButtons(page)).toEqual([
+    { id: 'core.extractSubgraph', icon: 'subgraph', label: 'Create subgraph', disabled: false },
+  ])
+  await page.screenshot({ path: testInfo.outputPath('one-ordinary-node.png') })
 
   const point = await nodePoint(page, 0)
   await page.mouse.click(point.x, point.y, { button: 'right' })
@@ -714,22 +754,50 @@ test('the toolbox draws create for several nodes and open and flatten for one su
   await expect(create).toContainText('Create subgraph')
   await expect(create.locator('[data-testid="menu-icon"] svg')).toBeVisible()
   await expect(page.locator('[data-item-id="core.subgraph.flatten"]')).toHaveCount(0)
-  await create.click()
+  await page.keyboard.press('Escape')
+  const toolboxCreate = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const button = renderer.getToolboxLayout()!.buttons.find((entry) => entry.button.id === 'core.extractSubgraph')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + (button.x + button.size / 2) * viewport.scale + viewport.x,
+      y: rect.top + (button.y + button.size / 2) * viewport.scale + viewport.y }
+  })
+  await page.mouse.click(toolboxCreate.x, toolboxCreate.y)
   await expect.poll(() => graphCount(page)).toBe(before + 1)
+  const minimized = await page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    const occurrence = Object.values(tab.store.doc.graphs.root!.nodes).find((node) => node.type.startsWith('#'))!
+    const body = tab.store.doc.graphs[occurrence.type.slice(1)]!
+    const sceneNode = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === occurrence.id)!
+    return { boundary: body.boundary, inner: Object.values(body.nodes)[0], occurrenceValues: occurrence.values,
+      rows: sceneNode.layout.rows.map((row) => row.kind) }
+  })
+  expect(minimized.boundary?.body).toEqual([
+    expect.objectContaining({ kind: 'input', id: 'wiredInput', binds: { kind: 'port', node: minimized.inner!.id, port: 'wiredInput' } }),
+    expect.objectContaining({ kind: 'output', id: 'wiredOutput', binds: { kind: 'port', node: minimized.inner!.id, port: 'wiredOutput' } }),
+  ])
+  expect(minimized.inner).toEqual({ ...original.graphs.root!.nodes.target, id: minimized.inner!.id })
+  expect(minimized.occurrenceValues).toEqual({})
+  expect(minimized.rows).not.toContain('widget')
   await expect.poll(() => subgraphToolboxButtons(page)).toEqual([
     { id: 'core.openSubgraph', icon: 'group', label: 'Open subgraph', disabled: false },
     { id: 'core.flattenSubgraph', icon: 'ungroup', label: 'Flatten subgraph', disabled: false },
   ])
+  await page.screenshot({ path: testInfo.outputPath('one-subgraph-node.png') })
   const occurrence = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => {
     const tab = window.__dinksterTest!.app.activeTab()!
     return tab.store.doc.graphs[tab.store.doc.root]!.nodes[node.id]!.type.startsWith('#')
   }))
   const occurrencePoint = await nodePoint(page, occurrence)
   await page.mouse.click(occurrencePoint.x, occurrencePoint.y, { button: 'right' })
+  await expect(create).toHaveAttribute('aria-disabled', 'false')
   await expect(page.locator('[data-item-id="core.subgraph.flatten"]')).toHaveAttribute('aria-disabled', 'false')
   await page.keyboard.press('Escape')
   await page.keyboard.press('Control+Z')
   await expect.poll(() => graphCount(page)).toBe(before)
+  expect(withoutAllocatorCursors(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)))
+    .toEqual(withoutAllocatorCursors(original))
 
   await selectNode(page, 0)
   await extractSelected(page)
@@ -741,6 +809,7 @@ test('the toolbox draws create for several nodes and open and flatten for one su
   await expect.poll(() => subgraphToolboxButtons(page)).toEqual([
     { id: 'core.extractSubgraph', icon: 'subgraph', label: 'Create subgraph', disabled: false },
   ])
+  await page.screenshot({ path: testInfo.outputPath('several-nodes.png') })
 })
 
 test('flatten is one undoable and redoable operation', async ({ page }) => {

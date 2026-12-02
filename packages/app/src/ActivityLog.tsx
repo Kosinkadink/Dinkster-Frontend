@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { activeLocale, formatDate } from '@dinkster/core'
-import { ProductErrorBanner, ProductLogRow } from '@dinkster/ui'
+import { copyText, ProductErrorBanner, ProductLogRow } from '@dinkster/ui'
 import Copy from 'lucide-solid/icons/copy'
 import { ArrowDownToLine, CircleX } from 'lucide-solid'
 import type { AppLogEntry } from './app-state.js'
@@ -48,7 +48,7 @@ export function LogCopyButton(props: { readonly list: () => HTMLDivElement | und
     })
     setError(false)
     try {
-      await navigator.clipboard.writeText(lines.join('\n'))
+      await copyText(lines.join('\n'))
       if (!live) return
       setCopied(true)
       clearTimeout(timer)

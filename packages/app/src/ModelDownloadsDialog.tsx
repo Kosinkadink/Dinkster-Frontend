@@ -9,7 +9,7 @@ import LogIn from 'lucide-solid/icons/log-in'
 import Copy from 'lucide-solid/icons/copy'
 import Play from 'lucide-solid/icons/play'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
+import { copyText, ProductButton, ProductDialog, ProductErrorBanner, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
 import type { AssetConsentRequest, ModelConsentState } from './dialog-requests.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { ModelProvider } from './ModelProvider.js'
@@ -59,7 +59,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
   const copyIdentity = async (revision: string, checksum: string) => {
     setCopyError('')
     try {
-      await navigator.clipboard.writeText(`Revision: ${revision}\nSHA-256: ${checksum}`)
+      await copyText(`Revision: ${revision}\nSHA-256: ${checksum}`)
       if (live) setCopied({ message: message('modelDownloads.copied') })
     } catch {
       if (live) setCopyError(message('modelDownloads.copyFailed'))
