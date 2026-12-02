@@ -285,8 +285,8 @@ export const canvasPaintTokens = {
       dropLine: 2,
       /** A remove cross; a field it ends stops `fieldGap` before it. */
       cross: { size: 7, reserve: 18, stroke: 1, fieldGap: 4 },
-      /** The bar at the left of the branch a Switch's pick names, centered in the gap before the grip or label. */
-      pickMark: { width: 2, height: 12, radius: 1 },
+      /** The bar at the left of the branch a Switch's pick names, against the group outline's inner side; as tall as the row less `inset`. */
+      pickMark: { width: 3, inset: 4, radius: 1.5 },
       /** Name, arrow, dot and count room beside a header's text. */
       widthPadding: 40,
       /** Center distance of the pins a closed box gathers at one end, by how many there are. */

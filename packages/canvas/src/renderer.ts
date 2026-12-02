@@ -4743,17 +4743,18 @@ export class CanvasRenderer {
       const hoveredMember = this.overlay.hoveredMember?.nodeId === sceneNode.id ? this.overlay.hoveredMember : undefined
       const crossShown = (remove: MemberRemoval | undefined): remove is MemberRemoval =>
         remove !== undefined && hoveredMember?.construct === remove.construct && hoveredMember.member === remove.member
-      /** The bar before the grip, or before the label or field, of the branch the pick names. */
+      /** The bar of the branch the pick names: against the group outline's inner side, before the grip, or else before the label or field. */
       const paintPickMark = (row: Extract<LayoutRow, { kind: 'ports' | 'widget' }>, rowY: number): void => {
         const mark = boxPaint.pickMark
         const cx = node.x + (row.reorder !== undefined
-          ? row.reorder.gripX - boxPaint.gripWidth / 2 - boxPaint.cross.fieldGap / 2
+          ? row.reorder.gripX - boxPaint.gripWidth / 2 - boxPaint.cross.fieldGap + mark.width / 2
           : row.kind === 'ports'
           ? t.rowGeometry.portLabelInset + (row.nameInset ?? 0) - boxPaint.labelGap / 2
           : row.inset - boxPaint.fieldGap / 2)
         ctx.fillStyle = t.colors.pickedBranch
         ctx.beginPath()
-        ctx.roundRect(cx - mark.width / 2, rowY + t.rowHeight / 2 - mark.height / 2, mark.width, mark.height, mark.radius)
+        const height = t.rowHeight - mark.inset
+        ctx.roundRect(cx - mark.width / 2, rowY + t.rowHeight / 2 - height / 2, mark.width, height, mark.radius)
         ctx.fill()
       }
       /** Six dots in two columns: a member's grip, centered on (`cx`, `cy`). */
