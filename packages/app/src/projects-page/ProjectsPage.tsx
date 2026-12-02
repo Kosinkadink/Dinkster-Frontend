@@ -1004,6 +1004,9 @@ export function ProjectsView(props: {
             }
           >
             <Show when={!outputsHidden(project().id)}>
+              <Show when={outputs()?.some((output) => output.availability === 'missing')}>
+                <ProductPanelMessage message={message('projects.outputs.missingNotice')} />
+              </Show>
               <ProductTileGrid size="narrow">
                 <For each={outputs()}>
                   {(output) => {
