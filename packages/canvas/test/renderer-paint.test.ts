@@ -3772,7 +3772,7 @@ describe('node chrome paint on the live renderer', () => {
     expect(calls.some((c) => c.method === 'fillText' && c.args[0] === 'Sampling')).toBe(true)
   })
 
-  it('a widget-backed pin hides until connected or the node is selected', () => {
+  it('a widget-backed pin shows only when connected or its node is hovered', () => {
     const scene = constructsScene()
     // fs is driven by the float source (pin shows); fs2 is dormant (hidden).
     const hidden = nodeOf(scene, 'fs2')
@@ -3784,11 +3784,10 @@ describe('node chrome paint on the live renderer', () => {
     const calls = paint(scene)
     expect(at(calls, shown, sPin.y)).toBe(true)
     expect(at(calls, hidden, hPin.y)).toBe(false)
-    // Selecting the dormant node reveals its widget-backed pin for wiring.
+    // Selecting the dormant node does not reveal it.
     const selCalls = paintWith(scene, (r) => r.setOverlay({ selection: new Set(['fs2']) }))
-    expect(at(selCalls, hidden, hPin.y)).toBe(true)
-    // Hovering the node (no selection) reveals it too: the wiring affordance
-    // is discoverable by pointing, not only by selecting first.
+    expect(at(selCalls, hidden, hPin.y)).toBe(false)
+    // Pointing at the node reveals it for wiring.
     const hovCalls = paintWith(scene, (r) => r.setOverlay({ hoveredNode: 'fs2' }))
     expect(at(hovCalls, hidden, hPin.y)).toBe(true)
     // Hovering a DIFFERENT node leaves it hidden.

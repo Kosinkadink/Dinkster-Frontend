@@ -1458,7 +1458,7 @@ export class InteractionController {
    * waiting for the next pointer move. Cleared when the pointer leaves. */
   private idlePointer: { clientX: number; clientY: number } | undefined
   /** The node under the idle pointer: reveals its widget-backed input pins
-   * (normally hidden until connected or selected). Ephemeral overlay state. */
+   * (otherwise hidden until connected). Ephemeral overlay state. */
   private hoveredNode: string | undefined
   /** Detailed node-surface hover identities. Kept as primitives so repeated
    * pointer moves over one surface allocate nothing and trigger no repaint. */
@@ -5731,10 +5731,9 @@ export class InteractionController {
     // what the user clicked - the same kind on the same identity, in the
     // SAME graph (cross-graph id collisions are unrelated entities, so a
     // graph switch always degrades to empty). A same-graph hit whose
-    // meaning changed (a pin the new selection just revealed, a sibling
-    // pin under a moved viewport) degrades to the clicked node's body when
-    // that node survived, else to empty space - never to a menu for
-    // something the user did not aim at.
+    // meaning changed (a sibling pin under a moved viewport) degrades to
+    // the clicked node's body when that node survived, else to empty
+    // space - never to a menu for something the user did not aim at.
     const current = this.renderer.getScene()
     let menuHit = hit
     let mx = w.x
@@ -5950,7 +5949,7 @@ export class InteractionController {
   /**
    * Mirror of the renderer's pin paint suppression (drawNode): a
    * widget-backed input pin paints only when connected, its node is
-   * selected/hovered, or it is a legal drop target - so only then may it
+   * hovered, or it is a legal drop target - so only then may it
    * take hits. Keeps invisible pins from swallowing clicks aimed at what IS
    * painted there (a widget row edge, a neighboring node's body).
    */
@@ -5973,7 +5972,7 @@ export class InteractionController {
           }),
       )
       if (wireless.has(`${node.id}\u0000${pin.portId}`)) return false
-      if (this.selection.has(node.id) || this.hoveredNode === node.id) return true
+      if (this.hoveredNode === node.id) return true
       // Lazily derive connectivity the way the renderer does each paint.
       connected ??= new Set(
         scene.links
