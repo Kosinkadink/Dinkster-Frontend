@@ -164,6 +164,8 @@
 .node-output-pager[data-heading] .node-output-heading :is(button.product-button, a.dinkster-button):hover { background: var(--dinkster-action-neutral-hover); }
 .node-output-pager[data-heading] .node-output-heading :is(button.product-button, a.dinkster-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 .node-output-pager[data-heading] .node-output-heading :is(button, a) > .dinkster-icon { width: 12px; height: 12px; }
+/* Without room left of the count, the buttons take the size's place at the right. */
+.node-output-heading[data-actions-after] > :is(.node-output-heading-download, .node-output-open) { order: 1; }
 /* At rest Download and Open image are not drawn and take no room, but keep keyboard focus. */
 .node-output-pager[data-heading] .node-output-heading[data-actions-at-rest] > :is(.node-output-heading-download, .node-output-open) {
   position: absolute;

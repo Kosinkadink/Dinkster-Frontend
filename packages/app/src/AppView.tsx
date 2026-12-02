@@ -2182,11 +2182,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
                 event.preventDefault(); event.stopPropagation(); pageImage(event.key === 'ArrowRight' ? 1 : -1)
               }
             }}>
-              <Show when={(output()?.count ?? 0) > 1 ? output() : undefined}>{(selected) => <>
-                <ProductButton icon={ChevronLeft} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.previous')} onClick={() => pageImage(-1)} />
-                <span class="app-preview-count" aria-live="polite">{selected().index + 1}/{selected().count}</span>
-                <ProductButton icon={ChevronRight} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.next')} onClick={() => pageImage(1)} />
-              </>}</Show>
               <Show when={picture()?.download}>
                 {(download) => <PreviewDownload class="app-preview-action app-preview-hover-action" testId="app-preview-download" download={download()} label={message('appView.images.download')} icon={Download} />}
               </Show>
@@ -2194,6 +2189,11 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
                 <ProductButton icon={Images} size="compact" type="button" class="app-preview-action app-preview-hover-action" aria-label={message('appView.images.openImage')}
                   data-tooltip-label={message('appView.images.openImage')} onClick={openImages} />
               </Show>
+              <Show when={(output()?.count ?? 0) > 1 ? output() : undefined}>{(selected) => <>
+                <ProductButton icon={ChevronLeft} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.previous')} onClick={() => pageImage(-1)} />
+                <span class="app-preview-count" aria-live="polite">{selected().index + 1}/{selected().count}</span>
+                <ProductButton icon={ChevronRight} size="compact" type="button" class="app-preview-action" aria-label={message('appView.images.next')} onClick={() => pageImage(1)} />
+              </>}</Show>
             </span>
           </Show>
           <Show when={arrange()}>

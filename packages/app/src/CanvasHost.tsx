@@ -1208,8 +1208,8 @@ export function NodeOutputPager(props: {
   // rest they stay focusable but take no room, so the size fits beside the count.
   const [actionFocused, setActionFocused] = createSolidSignal(false)
   const actionsShown = () => props.hovered === true || actionFocused() || globalThis.matchMedia?.('(hover: hover)').matches !== true
-  const fit = () => pictureHeadingFit(props.count, props.index, actionsShown() && props.download !== undefined,
-    actionsShown() && props.onOpen !== undefined, heading().size, heading().color, props.rect.width / props.scale)
+  const fit = () => pictureHeadingFit(props.count, props.index, props.download !== undefined, props.onOpen !== undefined,
+    actionsShown(), heading().size, heading().color, props.rect.width / props.scale)
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
@@ -1285,19 +1285,14 @@ export function NodeOutputPager(props: {
       <Show when={inHeading()}>
         <div class="node-output-heading" role="group" aria-label={`${props.title} execution images`}
           data-actions-at-rest={actionsShown() ? undefined : ''}
-          style={{ left: `${fit().left}px`, height: `${defaultTokens.previewCaptionHeight}px`, font: previewHeadingFonts().detail }}
+          data-actions-after={fit().actionsAfter ? '' : undefined}
+          style={{ left: `${fit().left}px`, right: `${fit().padRight}px`, height: `${defaultTokens.previewCaptionHeight}px`, font: previewHeadingFonts().detail }}
           onFocusIn={(event) => {
             const target = event.target as Element
             setActionFocused(target.matches('.node-output-heading-download, .node-output-open') && target.matches(':focus-visible'))
           }}
           onFocusOut={() => setActionFocused(false)}>
           <Show when={heading().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
-          <Show when={props.count > 1}>
-            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous image for ${props.title}`} onClick={() => page(props.onPrevious)} />
-            <span class="node-output-count" aria-live="polite" aria-label={`Image ${props.index + 1} of ${props.count} for ${props.title}`}>{props.index + 1}/{props.count}</span>
-            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next image for ${props.title}`} onClick={() => page(props.onNext)} />
-          </Show>
-          <Show when={fit().detail}>{(detail) => <span class="node-output-heading-detail">{detail()}</span>}</Show>
           <Show when={props.download}>
             {(download) => <PreviewDownload class="node-output-heading-download" download={download()} label={message('appView.images.download')} icon={Download} />}
           </Show>
@@ -1306,6 +1301,12 @@ export function NodeOutputPager(props: {
               aria-label={props.count > 1 ? `Open image ${props.index + 1} of ${props.count} for ${props.title}` : `Open image for ${props.title}`}
               onClick={() => props.onOpen?.()} />
           </Show>
+          <Show when={props.count > 1}>
+            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous image for ${props.title}`} onClick={() => page(props.onPrevious)} />
+            <span class="node-output-count" aria-live="polite" aria-label={`Image ${props.index + 1} of ${props.count} for ${props.title}`}>{props.index + 1}/{props.count}</span>
+            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next image for ${props.title}`} onClick={() => page(props.onNext)} />
+          </Show>
+          <Show when={fit().detail}>{(detail) => <span class="node-output-heading-detail">{detail()}</span>}</Show>
         </div>
       </Show>
       <Show when={props.refusal === undefined && !inHeading()}>
@@ -1347,29 +1348,38 @@ const previewHeadingTextWidth = (text: string, font: string): number => {
 }
 
 /**
- * Where a picture's heading controls start and which size text fits beside
- * them in a heading row `width` wide. The size goes before any control does.
+ * Where a picture's heading controls start, which size text fits in a heading
+ * row `width` wide, and where Download and Open image go while `shown`. The
+ * chevrons, count and size stay where they are at rest: the buttons go in
+ * the free space to their left, or, when that is too small, the size is left
+ * out and the buttons take its place, padded so the count does not move.
  */
 function pictureHeadingFit(
   count: number,
   index: number,
   download: boolean,
   open: boolean,
+  shown: boolean,
   size: string | undefined,
   color: string | undefined,
   width: number,
-): { readonly left: number; readonly detail: string | undefined } {
+): { readonly left: number; readonly detail: string | undefined; readonly actionsAfter: boolean; readonly padRight: number } {
   const fonts = previewHeadingFonts()
-  const controls = pictureCaptionControls(defaultTokens.previewCaptionHeight, previewHeadingTextWidth('Preview', fonts.label), {
-    countWidth: count > 1 ? previewHeadingTextWidth(`${index + 1}/${count}`, fonts.detail) : undefined,
-    download,
-    open,
-  })
+  const label = previewHeadingTextWidth('Preview', fonts.label)
+  const countWidth = count > 1 ? previewHeadingTextWidth(`${index + 1}/${count}`, fonts.detail) : undefined
+  const rest = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download: false, open: false })
+  const withActions = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download, open })
   const spacing = canvasPaintTokens.preview.caption.controls
-  const room = width - controls.start - controls.width - spacing.gap - spacing.detailMargin * 2
+  const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2
   const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')
-  const detail = [full, size].find((text) => text !== undefined && text !== '' && previewHeadingTextWidth(text, fonts.detail) <= room)
-  return { left: controls.start, detail }
+  const fits = (space: number) => [full, size].find((text) => text !== undefined && text !== '' && previewHeadingTextWidth(text, fonts.detail) <= space)
+  const detail = fits(room)
+  const actions = withActions.width - rest.width
+  if (!shown || actions === 0 || detail === undefined || fits(room - actions) === detail) {
+    return { left: rest.start, detail, actionsAfter: false, padRight: 0 }
+  }
+  const sizeRoom = previewHeadingTextWidth(detail, fonts.detail) + spacing.detailMargin * 2 + spacing.gap
+  return { left: rest.start, detail: undefined, actionsAfter: true, padRight: Math.max(0, sizeRoom - actions) }
 }
 
 export function visibleOutputPagerRect(

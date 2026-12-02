@@ -101,10 +101,14 @@ for (const nested of [false, true]) for (const batchSupported of [false, true]) 
   await expect(pagerControls).toBeVisible()
   expect(await headingRow()).toBeLessThanOrEqual(22)
   await expect.poll(() => drawnWidth(pager.getByRole('link', { name: 'Download' }))).toBeLessThanOrEqual(1)
+  // The buttons appear without moving the chevrons and count.
+  const countAt = async () => (await pager.getByLabel(/^Image \d+ of \d+ for Image batch$/).boundingBox())!.x
+  const countAtRest = await countAt()
   const pagerBox = (await pager.boundingBox())!
   await page.mouse.move(pagerBox.x + pagerBox.width / 2, pagerBox.y + pagerBox.height / 2)
   expect(await headingRow()).toBeLessThanOrEqual(22)
   await expect.poll(() => drawnWidth(pager.getByRole('link', { name: 'Download' }))).toBeGreaterThan(10)
+  expect(await countAt()).toBe(countAtRest)
   const previousImage = pager.getByRole('button', { name: 'Previous image for Image batch' })
   const nextImage = pager.getByRole('button', { name: 'Next image for Image batch' })
   await previousImage.focus()
