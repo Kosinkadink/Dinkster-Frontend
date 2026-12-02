@@ -3274,7 +3274,7 @@ export class AppState {
   private modelReview: AbortController | undefined
   readonly importAssetResolution: Signal<ImportAssetResolutionRequest | undefined> = createSignal<ImportAssetResolutionRequest | undefined>(undefined)
   /**
-   * Live solver diagnostics for the graph currently on the canvas (type
+   * Live solver diagnostics for the current workflow (type
    * mismatches, stale DynamicSlot specializations, ...). Unlike the owned
    * reports and snapshots in `problems`, this is DERIVED state: CanvasHost
    * replaces it wholesale on every scene rebuild, so entries appear while

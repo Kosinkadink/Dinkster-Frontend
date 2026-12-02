@@ -240,7 +240,7 @@ describe('problemDisplay', () => {
       if (scenario === 'input' || outputGone) {
         const live = solveGraphTypes(doc.graphs.g0!, resolve).diagnostics
         expect(live.some((entry) => entry.code === 'solve.portMissing')).toBe(true)
-        expect(uniqueProblemDiagnostics(live, doc)).toEqual(live)
+        expect(uniqueProblemDiagnostics(live, doc)).toEqual([live[0]])
         for (const combined of [[...live, ...diagnostics], [...diagnostics, ...live]]) {
           const groups = groupNodeProblems(combined, doc, 'g0', [])
           expect(groups).toHaveLength(1)
@@ -602,7 +602,7 @@ describe('deriveNodeProblems', () => {
     expect(problemDisplay(graphless, document(), registry)).toContain('Node "KSampler" (n5-a1b2)')
   })
 
-  it('projects an occurrence-only badge only into its exact subgraph instance', () => {
+  it('projects an occurrence badge onto its ancestors but not another instance', () => {
     const anchored = diag('warning', 'compile', 'compile.input.missing', 'missing', {
       blocksExecution: true,
       anchor: { occurrence: { instancePath: [asNodeId('instance')], node: asNodeId('nested') } },
@@ -614,10 +614,23 @@ describe('deriveNodeProblems', () => {
     })['nested']?.[0]?.diagnostic).toEqual(anchored)
     expect(deriveNodeProblems({
       document: doc, graphId: 'g0', instancePath: [], diagnostics: [anchored],
-    })).toEqual({})
+    })).toEqual({ instance: [{ kind: 'error', diagnostic: anchored }] })
     expect(deriveNodeProblems({
       document: doc, graphId: 'inner', instancePath: ['other-instance'], diagnostics: [anchored],
     })).toEqual({})
+    const sharedDoc: WorkflowDocument = { ...doc, graphs: { ...doc.graphs, g0: { ...doc.graphs.g0!,
+      nodes: { ...doc.graphs.g0!.nodes, second: { id: asNodeId('second'), type: '#inner', values: {} } },
+    } } }
+    const second = { ...anchored, anchor: { occurrence: { instancePath: [asNodeId('second')], node: asNodeId('nested') } } }
+    const perUse = { ...second, message: 'Only this use has no value.' }
+    const grouped = groupNodeProblems([anchored, second, perUse], sharedDoc, 'g0', [])
+    expect(grouped.map((group) => ({ path: group.instancePath, places: group.places, messages: group.lines.map((line) => line.diagnostic.message) })))
+      .toEqual([
+        { path: ['instance'], places: 2, messages: ['missing'] },
+        { path: ['second'], places: undefined, messages: ['Only this use has no value.'] },
+      ])
+    expect(deriveNodeProblems({ document: sharedDoc, graphId: 'g0', instancePath: [], diagnostics: [anchored, second, perUse] }).second)
+      .toHaveLength(2)
   })
 
   it('projects a port anchor to its exact input row and rejects wrong-graph occurrences', () => {
