@@ -10,6 +10,7 @@ import { BlueprintIcon, ProductButton, ProductConfirmationDialog, ProductIcon, P
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductMenu } from '@dinkster/ui'
 import Download from 'lucide-solid/icons/download'
+import Package from 'lucide-solid/icons/package'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import Images from 'lucide-solid/icons/images'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
@@ -72,6 +73,7 @@ function LibraryRowPicture(props: { readonly sourceId: string; readonly entry: C
   return <Switch fallback={<ProductIcon icon={Workflow} />}>
     <Match when={props.sourceId === 'blueprints'}><ProductIcon icon={BlueprintIcon} /></Match>
     <Match when={props.sourceId === 'boards'}><ProductIcon icon={Images} /></Match>
+    <Match when={props.sourceId === 'packs' && isDinksterPack(props.entry.id)}><ProductIcon icon={Package} /></Match>
     <Match when={props.sourceId === 'packs' || props.sourceId === 'templates'}>
       <CollectionImage entry={props.entry} class="collection-thumb" alt=""
         fallback={<span class="collection-initials" aria-hidden="true">{props.sourceId === 'packs' ? props.entry.title.charAt(0).toUpperCase() : initialsOf(props.entry.title)}</span>} />
@@ -492,7 +494,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
         }}
         entryContent={(entry, _selected, scope) => <AssetRow entry={entry()} assetUrl={(digest) => digest}
           picture={<LibraryRowPicture sourceId={listedUnder.get(entry()) ?? scope.sourceId()} entry={entry()} />}
-          facts={entry().subtitle} name={titleEditor(entry())} />}
+          facts={entry().subtitle} name={titleEditor(entry()) ?? <span class="asset-row-name library-row-name"
+            data-tooltip-label={entry().title} data-tooltip-visible-label>{entry().title}</span>} />}
         {...(props.sourceActions ? { sourceActions: props.sourceActions } : {})}
         {...(props.onSourceAction ? { onSourceAction: props.onSourceAction } : {})}
       />

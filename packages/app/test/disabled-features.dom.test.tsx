@@ -24,7 +24,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('retains the loaded Library page through dock resize and supervisor updates', async () => {
+it('retains the loaded Library page and the Assets models search through dock resize and supervisor updates', async () => {
   app = new AppState()
   const backend = app.backends.get()[0]!
   vi.spyOn(backend.connection, 'listMounts').mockResolvedValue([])
@@ -44,6 +44,7 @@ it('retains the loaded Library page through dock resize and supervisor updates',
   dispose = render(() => <App app={app} />, host)
   host.querySelector<HTMLButtonElement>('[data-testid="library-toggle"]')!.click()
   const library = () => document.querySelector('[data-testid="library-overlay"]')!
+  library().querySelector<HTMLInputElement>('[data-testid="library-source-tabs"] input[value="packs"]')!.click()
   await vi.waitFor(() => expect(library().querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(25))
   library().querySelector<HTMLElement>('[data-entry="pack-25"]')!.click()
   expect(library().querySelector('[data-testid="library-detail-rail"]')?.textContent).toContain('pack-25')
@@ -55,11 +56,11 @@ it('retains the loaded Library page through dock resize and supervisor updates',
   expect(library().querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(25)
   expect(library().querySelector('[data-entry="pack-25"]')?.getAttribute('aria-selected')).toBe('true')
   expect(library().querySelector('[data-testid="library-detail-rail"]')?.textContent).toContain('pack-25')
-  expect(library().querySelector('[data-source="boards"]')).not.toBeNull()
+  expect(library().querySelector('[data-testid="library-source-tabs"] input[value="boards"]')).not.toBeNull()
   app.settings.set('features.board.enabled', false)
-  await vi.waitFor(() => expect(library().querySelector('[data-source="boards"]')).toBeNull())
+  await vi.waitFor(() => expect(library().querySelector('[data-testid="library-source-tabs"] input[value="boards"]')).toBeNull())
   app.settings.set('features.board.enabled', true)
-  await vi.waitFor(() => expect(library().querySelector('[data-source="boards"]')).not.toBeNull())
+  await vi.waitFor(() => expect(library().querySelector('[data-testid="library-source-tabs"] input[value="boards"]')).not.toBeNull())
 
   if (backend.protocol !== 'dinkster') throw new Error('Expected native backend')
   const location = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'always-on' as const }
@@ -73,18 +74,19 @@ it('retains the loaded Library page through dock resize and supervisor updates',
     name: 'landscape.safetensors', virtualPath: 'mounts/models/landscape.safetensors',
     digest: `blake3:${'a'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/lora',
   }] })
-  const models = library().querySelector<HTMLInputElement>('input[value="models"]')!
-  models.checked = true
-  models.dispatchEvent(new Event('change', { bubbles: true }))
-  await vi.waitFor(() => expect(library().querySelector('.dinkster-model-name')?.textContent).toBe('landscape.safetensors'))
-  const search = library().querySelector<HTMLInputElement>('[placeholder="Search models"]')!
+  host.querySelector<HTMLButtonElement>('[data-testid="assets-toggle"]')!.click()
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="asset-kind"][data-kind="models"]')).not.toBeNull())
+  document.querySelector<HTMLElement>('[data-testid="asset-kind"][data-kind="models"]')!.click()
+  const assetModels = () => document.querySelector('[data-testid="asset-models"]')!
+  await vi.waitFor(() => expect(assetModels().querySelector('.dinkster-model-name')?.textContent).toBe('landscape.safetensors'))
+  const search = assetModels().querySelector<HTMLInputElement>('[placeholder="Search models"]')!
   search.value = 'landscape'
   search.dispatchEvent(new Event('input', { bubbles: true }))
-  const model = library().querySelector<HTMLButtonElement>('.library-model-items .dinkster-row-main')!
+  const model = assetModels().querySelector<HTMLButtonElement>('.dinkster-row-main')!
   model.focus()
   for (let snapshot = 0; snapshot < 3; snapshot++) {
     backend.supervisor.set({ protocol: 1, state: 'ready', detail: `Observed ${snapshot}` })
-    expect(library().querySelector<HTMLInputElement>('[placeholder="Search models"]')?.value).toBe('landscape')
+    expect(assetModels().querySelector<HTMLInputElement>('[placeholder="Search models"]')?.value).toBe('landscape')
     expect(document.activeElement).toBe(model)
   }
 })
