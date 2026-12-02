@@ -2540,7 +2540,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const stripWidth = stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
       ? input.measure(stripRow.label, 'label') + canvasPaintTokens.widget.labelWidthPadding
         + Math.max(...normalizedComboOptions(stripRow.spec).map((choice) => input.measure(choice.label, 'value')))
-        + canvasPaintTokens.widget.valueWidthPadding + input.tokens.rowGeometry.stepperZone
+        + canvasPaintTokens.widget.textPadding * 2 + input.tokens.rowGeometry.stepperZone
       : node.layout.minWidth - stripRow.inset * 2
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
     const origin = {
