@@ -113,6 +113,7 @@ describe('ProblemsPanel browser interactions', () => {
       'error', 'validation', code, 'Engine log details, not editor wording.', {
         anchor: { occurrence: { instancePath: [], node: asNodeId('n1') },
           port: { node: asNodeId('n1'), port: 'model' as never } },
+        data: { inputName: 'Model input', senderName: 'Chosen sender' },
       },
     ))
     const panel = mountPanel(undefined, () => problems)
@@ -124,9 +125,9 @@ describe('ProblemsPanel browser interactions', () => {
         [{ key: 'model', name: 'Model input', field: false }], (row) => row)}
       onPointLine={() => {}} onAction={() => {}} />, box)
     for (const [locale, sentences] of [
-      ['en', ['This input takes one value and a list is wired to it.', 'This input takes a list and one value is wired to it.']],
-      ['zh', ['\u6b64\u8f93\u5165\u9700\u8981\u4e00\u4e2a\u503c\uff0c\u4f46\u8fde\u63a5\u5230\u5b83\u7684\u662f\u4e00\u4e2a\u5217\u8868\u3002',
-        '\u6b64\u8f93\u5165\u9700\u8981\u4e00\u4e2a\u5217\u8868\uff0c\u4f46\u8fde\u63a5\u5230\u5b83\u7684\u662f\u4e00\u4e2a\u503c\u3002']],
+      ['en', ['Model input needs one value, but Chosen sender sends a list.', 'Model input needs a list, but Chosen sender sends one value.']],
+      ['zh', ['Model input \u9700\u8981\u4e00\u4e2a\u503c\uff0c\u4f46 Chosen sender \u53d1\u9001\u7684\u662f\u4e00\u4e2a\u5217\u8868\u3002',
+        'Model input \u9700\u8981\u4e00\u4e2a\u5217\u8868\uff0c\u4f46 Chosen sender \u53d1\u9001\u7684\u662f\u4e00\u4e2a\u503c\u3002']],
     ] as const) {
       setLocale(locale)
       // Problems lists the engine's repeat of a list refusal the editor already shows once.

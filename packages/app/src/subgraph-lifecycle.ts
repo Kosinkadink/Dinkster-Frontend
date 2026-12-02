@@ -21,12 +21,40 @@ import {
   type WorkflowDocument,
   type GroupMembership,
   scopeRowsOf,
+  coreCommandRegistry,
+  createTransactionBuilder,
+  executeCommand,
+  type JsonObject,
+  type PortRef,
+  type SchemaResolver,
 } from '@dinkster/core'
-import { REROUTE_RADIUS, type Scene, type SceneNode } from '@dinkster/canvas'
+import { defaultTokens, REROUTE_RADIUS, type Scene, type SceneNode } from '@dinkster/canvas'
 
 export interface LifecycleSelectionSnapshot extends LifecycleSelectionInput {
   readonly geometry: readonly ResolvedGeometryItem[]
   readonly groupMembership?: GroupMembership
+}
+
+/** Selection Repeat and diagnostic repairs preserve the same frame origin and room. */
+export function repeatExtractInvocation(document: WorkflowDocument, graphId: string, invocation: CommandInvocation,
+  inputs: readonly PortRef[], resolve: SchemaResolver, sceneOf: (document: WorkflowDocument) => Scene): {
+  readonly invocation?: CommandInvocation
+  readonly diagnostics: readonly import('@dinkster/core').Diagnostic[]
+} {
+  let planned: CommandInvocation = { ...invocation, params: { ...invocation.params as JsonObject, repeat: true, repeatListInputs: inputs as unknown as Json } }
+  const tx = createTransactionBuilder(document)
+  const diagnostics = executeCommand(coreCommandRegistry().get('subgraph.extract')!, document, planned.params!, tx,
+    { kind: 'initial', schemaResolverFor: () => resolve })
+  if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return { diagnostics }
+  const nodeId = Object.keys(tx.current.graphs[graphId]!.nodes).find((id) => document.graphs[graphId]!.nodes[id] === undefined)!
+  const projected = sceneOf(tx.current)
+  const frame = projected.nodes.find((node) => node.id === nodeId)!
+  const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
+  const origin = { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y }
+  planned = { ...planned, params: { ...planned.params as JsonObject, repeatFrameOrigin: origin } }
+  const room = repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
+    (planned.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2)
+  return { diagnostics, invocation: room === undefined ? planned : { command: 'batch', params: { invocations: [planned, room] as unknown as Json[] } } }
 }
 
 /** Clear a newly created Repeat frame without moving its body or breaking a side's arrangement. */

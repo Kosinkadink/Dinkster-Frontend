@@ -671,7 +671,7 @@ export function solveGraphTypes(
         problem('error', code, to, 'input', (recordProblem?.fields.length ? recordMessage : undefined) ?? sameNameRefusal(origin?.toType ?? toType, fromType) ?? `${capitalized(rowLabel(to, 'input'))} needs ${words(origin?.toType ?? toType)}, but ${producer} sends ${words(fromType)}.`, {
           accessibleDescription: typeDescription(origin?.toType ?? toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
-          data: { sourceNode: from.node, sourcePort: from.port },
+          data: { sourceNode: from.node, sourcePort: from.port, inputName: capitalized(rowLabel(to, 'input')), senderName: producer },
         }),
       )
       if (accepted && (containsRecord(fromType) || containsRecord(toType))) {
@@ -751,6 +751,7 @@ export function solveGraphTypes(
         problem('error', code, to, 'input', `${capitalized(rowLabel(to, 'input'))} needs ${words(toType, ct === 'list' ? 'value' : 'one')}, but ${producer} sends ${words(fromType, cf === 'list' ? 'value' : 'one')}.`, {
           accessibleDescription: typeDescription(toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
+          data: { sourceNode: from.node, sourcePort: from.port, inputName: capitalized(rowLabel(to, 'input')), senderName: producer },
         }),
       )
       return

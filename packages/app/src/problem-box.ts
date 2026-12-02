@@ -5,9 +5,10 @@ import { buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopolo
 import type { ExecutionLogEntry } from '@dinkster/client'
 import type { ProblemFix } from './problem-fixes.js'
 import { resolveNodeOccurrence, type NodeProblemKind, type NodeProblemLine } from './problem-display.js'
+import { listInputActions, listInputDirection, listInputNames, type ListInputRepair } from './list-input-repairs.js'
 
 /** What a line in the node's box offers; none of them fetches anything by itself. */
-export type ProblemBoxAction = 'set-secret' | 'replace-secret' | 'trust-machine' | 'edit-field' | 'locate-asset' | 'review-model' | 'model-management' | 'model-storage' | 'apply-problem-fix' | 'check-problem-fix' | 'show-log' | 'dismiss-run' | 'remove-wires'
+export type ProblemBoxAction = ListInputRepair | 'set-secret' | 'replace-secret' | 'trust-machine' | 'edit-field' | 'locate-asset' | 'review-model' | 'model-management' | 'model-storage' | 'apply-problem-fix' | 'check-problem-fix' | 'show-log' | 'dismiss-run' | 'remove-wires'
 
 /** One line in a node's problem box: one cause, with its row's name and its actions. */
 export interface ProblemBoxLine {
@@ -20,6 +21,7 @@ export interface ProblemBoxLine {
   readonly problem?: NodeProblemLine
   readonly fix?: ProblemFix
   readonly wireCount?: number
+  readonly listNames?: { readonly input: string; readonly sender: string }
 }
 
 /** Resolve only this row's current deliveries; drawn names and raw sentences are not identities. */
@@ -155,7 +157,7 @@ export function problemBoxLines(
   rows: readonly ProblemBoxRow[],
   rowName: (row: string) => string,
   display: (problem: NodeProblemLine) => string = (problem) => problem.diagnostic.message,
-  wires?: { readonly document: WorkflowDocument; readonly resolve: SchemaResolver; readonly occurrence?: Occurrence },
+  wires?: { readonly document: WorkflowDocument; readonly resolve: SchemaResolver; readonly occurrence?: Occurrence; readonly readOnly?: boolean },
 ): readonly (ProblemBoxLine & { readonly kind: NodeProblemKind; readonly problem: NodeProblemLine })[] {
   const order = new Map<string, number>()
   rows.forEach((row, index) => { if (!order.has(row.key)) order.set(row.key, index) })
@@ -173,9 +175,16 @@ export function problemBoxLines(
       const row = problem.row === undefined ? undefined : rows.find((candidate) => candidate.key === problem.row)
       const diagnostic = problem.diagnostic
       const nodeMessage = diagnostic.data?.['nodeMessage']
-      const removal = wires === undefined ? undefined : problemWireRemoval(wires.document, wires.resolve,
+      const anchored = wires?.occurrence === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: wires.occurrence } }
+      const listNames = wires === undefined
+        ? typeof diagnostic.data?.['inputName'] === 'string' && typeof diagnostic.data?.['senderName'] === 'string'
+          ? { input: diagnostic.data['inputName'], sender: diagnostic.data['senderName'] } : undefined
+        : listInputNames(wires.document, wires.resolve, anchored)
+      const removal = wires === undefined || wires.readOnly === true ? undefined : problemWireRemoval(wires.document, wires.resolve,
         wires.occurrence === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: wires.occurrence } })
-      const actions: ProblemBoxAction[] = diagnostic.code === 'secret.required.missing'
+      const actions: readonly ProblemBoxAction[] = listInputDirection(diagnostic) !== undefined
+        ? wires === undefined || wires.readOnly === true ? [] : listInputActions(wires.document, wires.resolve, anchored)
+        : diagnostic.code === 'secret.required.missing'
         ? ['set-secret']
         : rejected !== undefined ? ['replace-secret']
         : diagnostic.code === 'validation.machine-not-trusted'
@@ -204,6 +213,7 @@ export function problemBoxLines(
         message: typeof nodeMessage === 'string' ? nodeMessage : display(problem),
         actions: removal === undefined ? actions : ['remove-wires'],
         ...(removal === undefined ? {} : { wireCount: removal.count }),
+        ...(listNames === undefined ? {} : { listNames }),
         problem,
       }
     })
