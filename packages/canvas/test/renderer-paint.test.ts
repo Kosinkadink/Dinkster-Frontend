@@ -167,7 +167,10 @@ const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
 it.each([false, true])('keeps an unrelated node above frame names and fields and gives it covered hits (Repeat: %s)', (repeat) => {
   const type = { kind: 'concrete' as const, name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
-    body: [{ kind: 'input', id: 'in', type, optional: true }, { kind: 'output', id: 'out', type }] }
+    body: [{ kind: 'input', id: 'in', type, optional: true },
+      { kind: 'input', id: 'count', displayName: 'Count', type, optional: false,
+        widget: { widgetType: 'INT', options: {}, default: 7 } },
+      { kind: 'output', id: 'out', type }] }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-stacking', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
       outer: { id: 'outer', type: 'Pass', title: 'Unrelated node', values: {} },
@@ -181,10 +184,15 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
       ] } },
   }, view: { graphs: { root: { nodes: { frame: { position: { x: 300, y: 100 }, frame: { open: true } },
     outer: { position: { x: 0, y: 0 } } } }, body: { nodes: { inner: { position: { x: 60, y: 50 } } } } } } }).document!
-  const original = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
-  const frame = original.nodes.find((node) => node.id === 'frame')!
-  const outer = original.nodes.find((node) => node.id === 'outer')!
-  const pin = frame.layout.pins.find((pin) => pin.portId === 'entering')!
+  const built = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  const outer = built.nodes.find((node) => node.id === 'outer')!
+  const baseFrame = built.nodes.find((node) => node.id === 'frame')!
+  const pin = baseFrame.layout.pins.find((pin) => pin.portId === 'entering')!
+  const field = outer.layout.rows.find((row) => row.kind === 'widget')!
+  const row = { ...field, label: 'Frame count', inset: defaultTokens.padX, width: defaultTokens.nodeMinWidth,
+    y: pin.y + defaultTokens.rowHeight }
+  const frame = { ...baseFrame, layout: { ...baseFrame.layout, rows: [...baseFrame.layout.rows, row] } }
+  const original = { ...built, nodes: built.nodes.map((node) => node.id === frame.id ? frame : node) }
   for (const last of [false, true]) for (const selected of ['frame', 'outer']) {
     const placed = { ...outer, x: frame.x - 40, y: frame.y + pin.y - 20 }
     const rest = original.nodes.filter((node) => node.id !== outer.id)
@@ -221,6 +229,15 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
       expect(hit.kind === 'header' ? hit.node.id : hit.kind).toBe('outer')
       expect(hitTestPin(scene, frame.x, frame.y + pin.y)).toBeUndefined()
       expect(hoveredNodeAt(scene, frame.x, frame.y + pin.y)?.id).toBe('outer')
+      const fieldAt = calls.findIndex((call) => call.method === 'fillText' && call.args[0] === 'Frame count')
+      expect(fieldAt).toBeGreaterThanOrEqual(0)
+      expect(outerAt).toBeGreaterThan(fieldAt)
+      const fieldX = frame.x + row.inset + 20
+      const fieldY = frame.y + row.y + row.height / 2
+      expect(hitTest(original, fieldX, fieldY)).toMatchObject({ kind: 'widget', node: { id: 'frame' } })
+      const fieldScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
+        ? { ...node, x: fieldX - 40, y: fieldY - 15 } : node) }
+      expect(hitTest(fieldScene, fieldX, fieldY)).toMatchObject({ kind: 'header', node: { id: 'outer' } })
       const headerScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
         ? { ...node, x: frame.x + 25, y: frame.y - 5 } : node) }
       const headerHit = hitTest(headerScene, frame.x + 50, frame.y + 10)
@@ -326,11 +343,14 @@ it('fits long boundary names to the minimum node width in frames and entered vie
         const shown = labels.find((label) => label.endsWith('...') && name.startsWith(label.slice(0, -3)))
         expect(shown, `${graphId}: ${JSON.stringify(labels)}`).toBeDefined()
         expect(measure(shown!, 'label')).toBeLessThanOrEqual(nodeMinWidth)
+        expect(shown).not.toMatch(/\s\.\.\.$/)
         expect(labels).not.toContain(name)
       }
       expect(labels).toContain('Short')
       if (graphId === 'root') expect(scene.nodes.find((node) => node.id === 'frame')!.frame!.padding!.x)
         .toBe(nodeMinWidth + 2 * tokens.padX)
+      else for (const panel of scene.boundaryNodes) expect(panel.layout.width)
+        .toBeLessThanOrEqual(nodeMinWidth + tokens.pinRadius * 2 + canvasPaintTokens.node.portLabelPadding + tokens.padX * 2)
     }
   }
 })

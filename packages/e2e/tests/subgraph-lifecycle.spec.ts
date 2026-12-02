@@ -1,6 +1,139 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('keyboard and menu mode changes across frames edit selected definitions atomically', async ({ page }, testInfo) => {
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-keyboard-mode', root: 'root',
+    graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        first: { id: 'first', type: '#body', values: {} },
+        second: { id: 'second', type: '#holder', values: {} },
+        a: { id: 'a', type: '#atom', values: {} },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        a: { id: 'a', type: '#atom', values: {}, mode: 'bypassed' },
+        b: { id: 'b', type: '#atom', values: {} },
+      } },
+      holder: { id: 'holder', name: 'Nested body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        nested: { id: 'nested', type: '#body', values: {} },
+      } },
+      atom: { id: 'atom', name: 'Amount', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {}, boundary: { body: [] } },
+    },
+    view: { graphs: {
+      root: { nodes: { first: { position: { x: 60, y: 100 }, frame: { open: true } },
+        second: { position: { x: 800, y: 100 }, frame: { open: true } }, a: { position: { x: 480, y: 700 } } } },
+      body: { nodes: { a: { position: { x: 30, y: 180 } }, b: { position: { x: 280, y: 240 } } } },
+      holder: { nodes: { nested: { position: { x: 30, y: 40 }, frame: { open: true } } } },
+    } },
+  }, 'Frame keyboard modes'))).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'a').length)).toBe(2)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.65 }))
+  const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  const points = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return renderer.getScene().nodes.filter((node) => node.source?.instancePath[0] === 'first').map((node) => ({
+      x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+      y: rect.top + (node.y + node.layout.headerHeight / 2) * viewport.scale + viewport.y,
+    }))
+  })
+  expect(points).toHaveLength(2)
+  await page.mouse.click(points[0]!.x, points[0]!.y)
+  await page.keyboard.down('Shift')
+  await page.mouse.click(points[1]!.x, points[1]!.y)
+  await page.keyboard.up('Shift')
+  for (const [shortcut, mode] of [['Control+b', 'bypassed'], ['Control+m', 'muted']] as const) {
+    await page.keyboard.press(shortcut)
+    await expect.poll(() => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body!.nodes)
+      .map((node) => node.mode))).toEqual([mode, mode])
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root)).toEqual(before.graphs.root)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+      .filter((node) => node.source?.graphId === 'body').map((node) => node.node.mode))).toEqual([mode, mode, mode, mode])
+    await page.screenshot({ path: testInfo.outputPath(`frame-keyboard-${mode}.png`) })
+    await page.keyboard.press(shortcut)
+    await expect.poll(() => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body!.nodes)
+      .map((node) => node.mode))).toEqual(['active', 'active'])
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before.graphs)
+  }
+  const ids = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'a').map((node) => node.id))
+  const select = async (nodeIds: string[]) => {
+    await page.getByTestId('graph-canvas').click({ position: { x: 900, y: 700 } })
+    for (const [index, id] of nodeIds.entries()) {
+      const point = await page.evaluate((id) => {
+        const renderer = window.__dinksterTest!.renderer!
+        const node = renderer.getScene().nodes.find((node) => node.id === id)!
+        const viewport = renderer.getViewport()
+        const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+        return { x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+          y: rect.top + (node.y + node.layout.headerHeight / 2) * viewport.scale + viewport.y }
+      }, id)
+      if (index > 0) await page.keyboard.down('Shift')
+      await page.mouse.click(point.x, point.y)
+      if (index > 0) await page.keyboard.up('Shift')
+    }
+    await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', String(nodeIds.length))
+  }
+  const modes = () => page.evaluate(() => {
+    const graphs = window.__dinksterTest!.app.activeTab()!.store.doc.graphs
+    return [graphs.root!.nodes.a!.mode ?? 'active', graphs.body!.nodes.a!.mode ?? 'active',
+      graphs.body!.nodes.b!.mode ?? 'active', graphs.root!.nodes.first!.mode ?? 'active']
+  })
+  await select(['a', ...ids])
+  for (const [shortcut, mode] of [['Control+b', 'bypassed'], ['Control+m', 'muted']] as const) {
+    await page.keyboard.press(shortcut)
+    await expect.poll(modes).toEqual([mode, mode, 'active', 'active'])
+    await page.keyboard.press(shortcut)
+    await expect.poll(modes).toEqual(['active', 'active', 'active', 'active'])
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before.graphs)
+  }
+  await select(['first'])
+  await page.keyboard.press('Control+m')
+  await expect.poll(modes).toEqual(['active', 'bypassed', 'active', 'muted'])
+  await page.keyboard.press('Control+z')
+  await select(['first', ids[0]!])
+  await page.keyboard.press('Control+m')
+  await expect.poll(modes).toEqual(['active', 'muted', 'active', 'muted'])
+  await page.keyboard.press('Control+z')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before.graphs)
+  await select(['a', ids[0]!])
+  await page.keyboard.press('Control+b')
+  await expect.poll(modes).toEqual(['bypassed', 'bypassed', 'active', 'active'])
+  await page.screenshot({ path: testInfo.outputPath('mixed-frame-keyboard-bypassed.png') })
+  await page.keyboard.press('Control+z')
+  const outside = await nodePoint(page, await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id === 'a')))
+  await page.mouse.click(outside.x, outside.y, { button: 'right' })
+  await page.locator('[data-item-id="core.node.mode"]').hover()
+  await expect(page.locator('[data-item-id="core.node.mode.active"]')).not.toHaveClass(/checked/)
+  await expect(page.locator('[data-item-id="core.node.mode.bypassed"]')).not.toHaveClass(/checked/)
+  await page.locator('[data-item-id="core.node.mode.muted"]').click()
+  await expect.poll(modes).toEqual(['muted', 'muted', 'active', 'active'])
+  const modeButton = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const button = renderer.getToolboxLayout()!.buttons.find((entry) => entry.button.id === 'core.mode')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + (button.x + button.size / 2) * viewport.scale + viewport.x,
+      y: rect.top + (button.y + button.size / 2) * viewport.scale + viewport.y }
+  })
+  await page.mouse.click(modeButton.x, modeButton.y)
+  await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveClass(/checked/)
+  await page.locator('[data-item-id="core.node.mode.active"]').click()
+  await expect.poll(modes).toEqual(['active', 'active', 'active', 'active'])
+  await page.keyboard.press('Control+z')
+  await page.keyboard.press('Control+z')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs)).toEqual(before.graphs)
+  await page.screenshot({ path: testInfo.outputPath('frame-keyboard-mode-restored.png') })
+})
+
 async function ready(page: Page, mockLegacyDiscovery = false): Promise<void> {
   if (mockLegacyDiscovery) {
     await page.route('/system_stats', (route) =>

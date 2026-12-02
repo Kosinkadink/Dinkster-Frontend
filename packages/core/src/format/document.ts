@@ -382,14 +382,14 @@ export interface WidgetTapBoundaryBinding {
   readonly viaReroute?: RerouteId
 }
 
-/** An authored interface slot with no endpoint inside the definition. */
+/** An interface slot whose type is declared independently of a node endpoint. */
 export interface UnboundBoundaryBinding {
   readonly kind: 'unbound'
   readonly type: TypeExpr
   readonly node?: never
   readonly port?: never
   readonly tap?: never
-  readonly viaReroute?: never
+  readonly viaReroute?: RerouteId
 }
 
 export type BoundaryBinding = PortBoundaryBinding | ConstructBoundaryBinding | WidgetTapBoundaryBinding | UnboundBoundaryBinding
@@ -674,7 +674,7 @@ export interface OccurrenceTopology {
 
 const boundaryBindingIdentity = (binding: BoundaryBinding): readonly Json[] =>
   binding.kind === 'unbound'
-    ? [binding.kind, binding.type as unknown as Json]
+    ? [binding.kind, binding.type as unknown as Json, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
     : binding.kind === 'widgetTap'
     ? [binding.kind, binding.node, binding.tap, ...(binding.viaReroute !== undefined ? [binding.viaReroute] : [])]
     : [

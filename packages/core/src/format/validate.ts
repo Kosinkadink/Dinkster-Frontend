@@ -146,7 +146,8 @@ function checkBoundaryBinding(c: ShapeChecker, v: unknown, path: string): void {
   const kind = binding['kind']
   if (kind === 'unbound') {
     checkTypeExpr(c, binding['type'], `${path}.type`)
-    for (const field of ['node', 'port', 'tap', 'viaReroute']) {
+    if (binding['viaReroute'] !== undefined) c.str(binding['viaReroute'], `${path}.viaReroute`, { nonEmpty: true })
+    for (const field of ['node', 'port', 'tap']) {
       if (binding[field] !== undefined) c.fail(`${path}.${field}`, `invalid on kind '${kind}'`)
     }
     return

@@ -223,7 +223,12 @@ function remapEndpoint(endpoint: LinkEndpoint, ids: ExtractIdMaps): LinkEndpoint
 }
 
 function remapBinding(binding: BoundaryBinding, nodeIds: ReadonlyMap<string, string>, rerouteIds?: ReadonlyMap<string, string>): BoundaryBinding {
-  if (!isNodeBoundaryBinding(binding)) return binding
+  if (!isNodeBoundaryBinding(binding)) {
+    if (binding.viaReroute === undefined) return binding
+    const reroute = rerouteIds?.get(binding.viaReroute)
+    if (reroute === undefined) throw new Error(`subgraph.extract: no reroute map for '${binding.viaReroute}'`)
+    return { ...binding, viaReroute: asRerouteId(reroute) }
+  }
   const node = nodeIds.get(binding.node)
   if (node === undefined) throw new Error(`subgraph.extract: no node map for '${binding.node}'`)
   if (binding.viaReroute !== undefined) {
@@ -588,6 +593,9 @@ const subgraphExtract: CommandDefinition = {
         selection.nodeIds[0],
       )]
     }
+    if (params.groupMembership !== undefined && validateGraphViewShape({ nodes: {}, groupMembership: params.groupMembership }).length > 0) {
+      return [err('params.invalid', 'subgraph.extract: groupMembership must be a valid membership snapshot')]
+    }
     if (hasSelectedModePanelBinding(doc, graphId, selection)) {
       return [lifecycleError(
         'subgraph.lifecycle.boundaryUnresolved',
@@ -871,11 +879,11 @@ const subgraphExtract: CommandDefinition = {
       ...(innerCursor.actorCursors !== undefined ? { actorCursors: innerCursor.actorCursors } : {}),
     }
     const parentViewState = doc.view.graphs[graphId] ?? { nodes: {} }
-    const parentMembership = parentViewState.groupMembership ?? initialGroupMembership([
+    const parentMembership = parentViewState.groupMembership ?? (params.groupMembership as GraphViewState['groupMembership']) ?? initialGroupMembership([
       ...Object.values(parentViewState.groups ?? {}).map((group) => ({ kind: 'groups' as const, id: group.id, ...group.bounds })),
       ...resolvedGeometry.filter((item) => item.kind !== 'group').map((item) => ({ ...item, kind: item.kind === 'node' ? 'nodes' as const : 'reroutes' as const })),
     ])
-    const emptiedGroups = emptiedParentGroups(parentViewState, selection, resolvedGeometry)
+    const emptiedGroups = emptiedParentGroups({ ...parentViewState, groupMembership: parentMembership }, selection, resolvedGeometry)
     const parentViewNodes = { ...parentViewState.nodes }
     for (const id of selection.nodeIds) delete parentViewNodes[id]
 
@@ -997,7 +1005,7 @@ const subgraphExtract: CommandDefinition = {
         tx.set(['view', 'graphs', graphId, 'guideNets'], parentGuideNets as unknown as Json)
       }
     }
-    if (parentViewState.groupMembership !== undefined) tx.set(['view', 'graphs', graphId, 'groupMembership'], remapGroupMembership(parentMembership, {
+    if (parentViewState.groupMembership !== undefined || params.groupMembership !== undefined) tx.set(['view', 'graphs', graphId, 'groupMembership'], remapGroupMembership(parentMembership, {
       nodes: new Map(Object.keys(parentViewNodes).map((id) => [id, id])),
       reroutes: new Map(Object.keys(parentViewReroutes).map((id) => [id, id])),
       groups: new Map(Object.keys(parentGroups).map((id) => [id, id])),
@@ -1549,8 +1557,13 @@ const subgraphFlatten: CommandDefinition = {
     }
     const placementMatchesOccurrence = occurrenceCenter !== undefined &&
       occurrenceCenter.x === params.placementCenter.x && occurrenceCenter.y === params.placementCenter.y
-    const geometryPlan = geometryCoverage?.complete === true && placementMatchesOccurrence
-      ? planFlattenedGeometry(bodyItems!, occurrenceCenter)
+    const bodyOrigin = params.resolvedGeometry.bodyOrigin
+    const validBodyOrigin = bodyOrigin === undefined ||
+      doc.view.graphs[graphId]?.nodes[nodeId]?.frame?.open === true &&
+      isObj(bodyOrigin) && typeof bodyOrigin.x === 'number' && Number.isFinite(bodyOrigin.x) &&
+      typeof bodyOrigin.y === 'number' && Number.isFinite(bodyOrigin.y)
+    const geometryPlan = geometryCoverage?.complete === true && placementMatchesOccurrence && validBodyOrigin
+      ? planFlattenedGeometry(bodyItems!, occurrenceCenter, bodyOrigin as { x: number; y: number } | undefined)
       : undefined
     if (geometryPlan === undefined) {
       return [lifecycleError('subgraph.lifecycle.boundaryUnresolved', 'subgraph.flatten: resolved geometry must be finite, complete, unique, and body-exact', graphId, instancePath, nodeId)]
