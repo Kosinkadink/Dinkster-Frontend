@@ -122,7 +122,7 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
   expect(failures).toEqual([])
   const before = await page.evaluate(() => window.__dinksterTest!.app.exportDocument(window.__dinksterTest!.app.activeTab()!.id))
   await enterInstance(page, 'n10')
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(2)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(2)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().reroutes.length)).toBe(2)
   await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene(140))
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('junction-boundary.png') })
@@ -175,12 +175,12 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
   expect(boundaryItems(extracted.boundary as Boundary | undefined, 'inputs')[0]!.binds).toMatchObject({ viaReroute: extracted.reroutes[0] })
   expect(boundaryItems(extracted.boundary as Boundary | undefined, 'inputs')[0]).toMatchObject({ alsoBinds: [{ kind: 'port' }] })
   await enterInstance(page, extracted.occurrence)
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(3)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(3)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().reroutes.length)).toBe(2)
   await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene(140))
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('junction-extracted.png') })
   await page.getByTestId('graph-breadcrumb').getByRole('button').nth(1).click()
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(2)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(2)
   const flattenPoint = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes[0]!
@@ -198,7 +198,7 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
     return { nodes: Object.values(body.nodes).map((node) => ({ type: node.type, value: node.values.value })),
       reroutes: Object.keys(body.reroutes), links: Object.values(body.links), boundary: body.boundary }
   })
-  expect(flattened.nodes).toEqual(Array.from({ length: 3 }, () => ({ type: 'Relay', value: 7 })))
+  expect(flattened.nodes).toEqual([7, 11, 13].map((value) => ({ type: 'Relay', value })))
   expect(flattened.reroutes).toHaveLength(2)
   expect(flattened.links).toHaveLength(3)
   expect(boundaryItems(flattened.boundary as Boundary | undefined, 'inputs')[0]!.binds).toMatchObject({ viaReroute: flattened.reroutes[0] })
