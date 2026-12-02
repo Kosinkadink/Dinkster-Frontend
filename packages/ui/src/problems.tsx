@@ -5,11 +5,12 @@ import { ProductContextMenu } from './menu.js'
 import { ProblemLines, type ProblemBoxViewLine } from './problem-box.js'
 import { ProductPanelMessage } from './messages.js'
 import { ProductMessageText } from './name-chip.js'
-import type { MessageParts } from '@dinkster/core'
+import { messagePlainText, type MessageParts } from '@dinkster/core'
 
 export interface ProductProblemBlock {
   readonly key: string
-  readonly title: string
+  /** The node's name; a subgraph node is named as a subgraph. */
+  readonly title: string | MessageParts
   /** Where the node is, such as its subgraph; its marked names are drawn as names. */
   readonly context?: string | MessageParts
   readonly detail?: string
@@ -44,14 +45,14 @@ export function ProductProblems(props: {
       <For each={props.blocks.map((block) => block.key)}>{(key) => {
         const block = () => props.blocks.find((candidate) => candidate.key === key)!
         return <ProductContextMenu
-          label={block().title}
+          label={messagePlainText(block().title)}
           onActivate={() => props.onActivate(block())}
           items={[
             { label: props.showOnCanvasLabel, onSelect: () => props.onActivate(block()) },
             { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
           ]}>
           <div class="dinkster-problem-block" data-key={key}>
-            <div class="dinkster-problem-block-heading"><strong>{block().title}</strong><Show when={block().context}>{(context) => <span><ProductMessageText parts={context()} /></span>}</Show><Show when={block().detail}>{(detail) => <span>{detail()}</span>}</Show></div>
+            <div class="dinkster-problem-block-heading"><strong><ProductMessageText parts={block().title} /></strong><Show when={block().context}>{(context) => <span><ProductMessageText parts={context()} /></span>}</Show><Show when={block().detail}>{(detail) => <span>{detail()}</span>}</Show></div>
             <ProblemLines lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
           </div>
         </ProductContextMenu>

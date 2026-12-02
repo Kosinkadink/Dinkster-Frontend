@@ -6999,7 +6999,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (defId !== undefined && tab.store.doc.graphs[defId]) {
           modifications.push(toolboxButton({ id: 'core.openSubgraph', icon: 'group', label: message('canvas.hover.toolbox.open') }))
           const open = tab.store.doc.view.graphs[graphId!]?.nodes[sel[0]!]?.frame?.open === true
-          modifications.push(toolboxButton({ id: 'core.toggleSubgraphFrame', icon: open ? 'panel-top-close' : 'group', label: open ? 'Close' : 'Open in place' }))
+          modifications.push(toolboxButton({ id: 'core.toggleSubgraphFrame', icon: open ? 'panel-top-close' : 'panel-top-open', label: open ? 'Close' : 'Open in place' }))
         }
       }
       if ((sel.length > 1 || subgraphDefIdOf(def.nodes[sel[0]!]!.type) === undefined) && selectedSurface() !== undefined) {
@@ -7184,6 +7184,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
       const tokens = renderer.getDesignTokens()
       const inRow = hit.row.repeatPin === undefined && editsInRow(tab, hit.node, hit.row)
+      const repeatPin = hit.row.repeatPin
+      const wallType = repeatPin === undefined ? undefined
+        : hit.node.layout.pins.find((pin) => pin.portId === repeatPin.port && pin.direction === repeatPin.side)?.wallType
       const rowLookups = inRow ? rowLookupsOf(tab, hit.node.id, hit.row.inputId) : undefined
       const fieldInsetY = tokens.rowGeometry.fieldInsetY
       const inputItem = schema?.body.find((item) => item.kind === 'input' && item.id === hit.row.inputId)
@@ -7216,7 +7219,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ? Object.values(hit.row.parts.writes)[0]!
             : hit.row.valueKey,
           ...(hit.row.parts !== undefined ? { parts: hit.row.parts } : {}),
-          ...(hit.row.repeatPin !== undefined ? { repeatPin: hit.row.repeatPin } : {}),
+          ...(hit.row.repeatPin !== undefined ? { repeatPin: { ...hit.row.repeatPin, ...(wallType === undefined ? {} : { type: wallType }) } } : {}),
           ...(hit.row.repeatBinding === true ? { repeatBinding: true as const } : {}),
           ...(hit.row.familyOwner !== undefined ? { familyOwner: hit.row.familyOwner } : {}),
           ...(hit.row.optionsTarget !== undefined ? { optionsTarget: hit.row.optionsTarget } : {}),
