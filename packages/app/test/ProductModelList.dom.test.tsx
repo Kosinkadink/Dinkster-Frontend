@@ -75,12 +75,17 @@ describe('ProductModelList', () => {
           <ProductModelList label="Plain" models={models}
             selected={[{ modelId: 'sdxl', versionId: 'fp8' }]} />
           <ProductModelList label="Aligned" models={models} factsLine inlineDetails={false} icon={Layers} />
+          <ProductModelList label="States" factsLine models={[{ id: 'base', name: 'base', kind: 'Checkpoint',
+            versions: [{ id: 'fp16', name: 'base', precision: 'FP16', size: '2 GB', state: 'not-downloaded' }] }]} />
+          <ProductModelList label="Given facts" factsLine hideKind models={[{ ...models[0]!, facts: 'FP8, 11.9 GB' }]} />
         </>
       ),
       root,
     )
     try {
-      const [checked, plain, aligned] = [...root.querySelectorAll('.dinkster-models')]
+      const [checked, plain, aligned, states, given] = [...root.querySelectorAll('.dinkster-models')]
+      // A state after other facts is lower case; a precision keeps its case. Alone, a state stays "Not downloaded" (tested below).
+      expect(states!.querySelector('.dinkster-model-summary')?.textContent).toBe('Checkpoint, FP16, 2 GB, not downloaded')
       const row = (list: Element, text: string) => [...list.querySelectorAll('button')].find((element) => element.textContent?.includes(text))!
       expect(checked!.querySelectorAll('.dinkster-model-check')).toHaveLength(2)
       // A row that does not fold keeps the fold arrow's space before its icon, so its text lines up.
@@ -95,6 +100,8 @@ describe('ProductModelList', () => {
       expect(row(plain!, 'SDXL base').getAttribute('aria-pressed')).toBe('true')
       expect(plain!.textContent).toContain('6.9 GB')
       expect(plain!.textContent).toContain('Checkpoint')
+      // A model with several versions takes the caller's line in place of its type, before "1 of 2 installed".
+      expect(row(given!, 'FLUX.1 dev').querySelector('.dinkster-metadata')?.textContent).toBe('FP8, 11.9 GB, 1 of 2 installed')
     } finally {
       dispose()
     }

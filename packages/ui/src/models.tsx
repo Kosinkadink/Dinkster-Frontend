@@ -45,6 +45,8 @@ export interface ProductModel {
   readonly id: string
   readonly name: string
   readonly kind: string
+  /** The line under a model with several versions, in place of its type, such as the version in use and its size. */
+  readonly facts?: string
   readonly versions: readonly ProductModelVersion[]
 }
 
@@ -275,15 +277,22 @@ export function ProductModelList(props: ProductModelListProps) {
       activate()
     }
     const factsLine = () => props.factsLine === true && !propsRow.grouped
-    const summary = () =>
-      [
+    const summary = () => {
+      const facts = [
         propsRow.grouped || props.hideKind === true ? undefined : model().kind,
         version().precision !== title() ? version().precision : undefined,
         factsLine() && !progressing() && !downloadable() ? version().size : undefined,
-        progressing() ? undefined : (version().message ?? stateLabel()),
-      ]
-        .filter(Boolean)
-        .join(', ')
+      ].filter(Boolean)
+      // A state after other facts follows a comma: "2 GB, not downloaded".
+      const state = stateLabel()
+      const shown = progressing()
+        ? undefined
+        : (version().message ??
+          (facts.length > 0 && state
+            ? state.charAt(0).toLocaleLowerCase() + state.slice(1)
+            : state))
+      return [...facts, shown].filter(Boolean).join(', ')
+    }
     return (
       <ProductListRow
         ref={(button) => register(key(), button, () => act(props.onSelect))}
@@ -432,7 +441,7 @@ export function ProductModelList(props: ProductModelListProps) {
             </span>
           }
           description={[
-            props.hideKind === true ? '' : model().kind,
+            model().facts ?? (props.hideKind === true ? '' : model().kind),
             installed() < model().versions.length ? strings.modelInstalled
               .replace('{installed}', String(installed()))
               .replace('{total}', String(model().versions.length)) : '',
