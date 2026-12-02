@@ -506,7 +506,7 @@ it('chooses a usable folder directly, retains unavailable selections and retries
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const schema = parseDinksterSchema('SaveFixture', { body: [{ kind: 'row', rows: [
     { kind: 'input', id: 'filename_prefix', type: { kind: 'concrete', types: ['STRING'] }, default: 'frames/session' },
-    { kind: 'input', id: 'mount', type: { kind: 'concrete', types: ['STRING'] }, required: false, default: null, widget: { type: 'MOUNT' } },
+    { kind: 'input', id: 'mount', type: { kind: 'concrete', types: ['MOUNT'] }, required: false, default: null, widget: { type: 'MOUNT' } },
   ] }] }).schema!
   const imported = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: ['frames/session', null] }], links: [] }, () => schema)
   const store = new DocumentStore(imported.document!, coreCommandRegistry())
