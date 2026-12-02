@@ -789,7 +789,18 @@ export function importLitegraph(
       if (node === undefined) continue
       const record = bySource.get(node.type)
       if (record === undefined) continue
-      if (historical.unmarked.has(`${graphId}:${nodeId}`)) {
+      const unmarked = historical.unmarked.get(`${graphId}:${nodeId}`)
+      if (unmarked !== undefined) {
+        // Keep the raw stream, not values decoded through an incomplete order.
+        if (Array.isArray(unmarked)) {
+          const tx = createTransactionBuilder(document)
+          tx.set(['graphs', graphId, 'nodes', nodeId, 'values'], {})
+          tx.set(['graphs', graphId, 'nodes', nodeId, 'ext'], {
+            ...node.ext, 'importer.rawWidgetValues': unmarked, 'importer.unmarkedWidgets': true,
+          })
+          if (node.controllers !== undefined) tx.remove(['graphs', graphId, 'nodes', nodeId, 'controllers'])
+          document = tx.result().doc
+        }
         diagnostics.push(imp('warning', 'import.translation.unmarkedWidgets', `node ${nodeId} ('${node.type}') in ${graphId}: its saved inputs do not say which ones hold its widget values; node kept for review`))
         continue
       }
@@ -847,7 +858,7 @@ function historicalSourcesOf(
   workflow: JsonObject,
   bySource: ReadonlyMap<string, ComfyTranslation>,
   resolve: (type: string) => NodeSchema | undefined,
-): { readonly interfaces: ReadonlyMap<string, NodeSchema>; readonly unmarked: ReadonlySet<string> } {
+): { readonly interfaces: ReadonlyMap<string, NodeSchema>; readonly unmarked: ReadonlyMap<string, Json> } {
   const rules = new Map<string, ReplacementRule>()
   const copiedInputs = new Map<string, Map<string, InputSpec>>()
   const copiedGroups = new Map<string, GroupSpec[]>()
@@ -892,8 +903,17 @@ function historicalSourcesOf(
       }
       predicateFields(branch.when)
       for (const [id, mapping] of Object.entries(branch.inputFamilies ?? {})) {
-        if (mapping.kind !== 'copy' || mapping.sourceFamily === id || mapping.sourceTemplate?.inputs.length !== 1) continue
         const group = scopeRowsOf(target.body).find((row): row is GroupSpec => row.kind === 'group' && row.id === id)
+        if (mapping.kind === 'members' && group !== undefined) {
+          const rows = group.value === undefined ? scopeRowsOf(group.member ?? []) : [group.value]
+          for (const member of mapping.members) for (const [field, source] of Object.entries(member.inputs)) {
+            if (source.kind !== 'copy') continue
+            const spec = rows.find((row): row is InputSpec => row.kind === 'input' && row.id === field)
+            if (spec !== undefined) fields.set(source.input, { ...spec, id: source.input })
+          }
+          continue
+        }
+        if (mapping.kind !== 'copy' || mapping.sourceFamily === id || mapping.sourceTemplate?.inputs.length !== 1) continue
         if (group?.value?.kind !== 'input' || group.keys.kind !== 'numbered') continue
         const name = mapping.sourceTemplate.inputs[0]!
         groups.set(mapping.sourceFamily, { ...group, id: mapping.sourceFamily,
@@ -906,7 +926,7 @@ function historicalSourcesOf(
     copiedGroups.set(source, [...groups.values()])
   }
   const interfaces = new Map<string, NodeSchema>()
-  const unmarked = new Set<string>()
+  const unmarked = new Map<string, Json>()
   if (rules.size === 0) return { interfaces, unmarked }
   const object = (value: unknown): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value)
   const definitions = object(workflow['definitions']) && Array.isArray(workflow['definitions']['subgraphs'])
@@ -927,10 +947,15 @@ function historicalSourcesOf(
         marks++
         marked.set(name, input['type'])
       }
-      const stored = node['widgets_values']
+      const stored = node['widgets_values_named'] ?? node['widgets_values']
       const holdsValues = Array.isArray(stored) ? stored.length > 0 : object(stored) && Object.keys(stored).length > 0
-      if (holdsValues && marks === 0 && ![...(copiedInputs.get(rule.from)?.values() ?? [])].some((input) => input.widget !== undefined))
-        unmarked.add(`${graphId}:n${String(node['id'])}`)
+      // An unknown historical input may be a widget, shifting every later
+      // position. Named values do not have that ambiguity.
+      const unknownPositions = Array.isArray(stored) && rule.migration?.historicalInputs.some((id) =>
+        !copiedInputs.get(rule.from)?.has(id) && !marked.has(id)) === true
+      if (holdsValues && (unknownPositions ||
+        marks === 0 && ![...(copiedInputs.get(rule.from)?.values() ?? [])].some((input) => input.widget !== undefined)))
+        unmarked.set(`${graphId}:n${String(node['id'])}`, stored!)
     }
   }
   for (const [source, rule] of rules) {

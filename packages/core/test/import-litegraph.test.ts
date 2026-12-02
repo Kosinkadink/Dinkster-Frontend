@@ -25,6 +25,8 @@ import { parseDinksterNodes, parseDinksterSchema, type DinksterNodesPayload, typ
 import { historicalSchemas as schemas } from './fixtures/historical-schemas.js'
 import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 import { solveGraphTypes } from '../src/schema/solve.js'
+import { createReplacementRegistry } from '../src/replace/registry.js'
+import { scanReplacements } from '../src/replace/scan.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, rel), 'utf8'))
@@ -288,6 +290,24 @@ it('imports historical widget mappings and renamed families without a retained s
       [{ node: 'n2', port: 'image' }, { node: 'n3', port: 'items.item1' }],
     ])
   }
+  const partialTarget = { ...target, body: target.body.filter((row) => row.kind !== 'group') }
+  const partial: ComfyTranslation = { ...translation, schema: partialTarget, rule: { ...translation.rule,
+    migration: { historicalInputs: ['unmapped_widget', 'amount'] },
+    cases: [{ to: target.type, slotVariants: { edit: 'repeat' }, inputs: { 'edit.times': { kind: 'copy', input: 'amount' } } }],
+  } }
+  const positional = importLitegraph({ nodes: [{ id: 1, type: 'LegacyBatch', widgets_values: [91, 7] }], links: [] },
+    (type) => type === partialTarget.type ? partialTarget : undefined, undefined, [partial])
+  expect(positional.document!.graphs.g0!.nodes.n1!.type).toBe('LegacyBatch')
+  expect(positional.document!.graphs.g0!.nodes.n1!.values).toEqual({})
+  expect(positional.document!.graphs.g0!.nodes.n1!.ext?.['importer.rawWidgetValues']).toEqual([91, 7])
+  expect(positional.diagnostics).toContainEqual(expect.objectContaining({ code: 'import.translation.unmarkedWidgets' }))
+  const replacements = createReplacementRegistry()
+  replacements.register('schema', partial.rule)
+  expect(scanReplacements(positional.document!, replacements,
+    (type) => type === partialTarget.type ? partialTarget : undefined)).toEqual([])
+  const keyed = importLitegraph({ nodes: [{ id: 1, type: 'LegacyBatch', widgets_values: { unmapped_widget: 91, amount: 7 } }], links: [] },
+    (type) => type === partialTarget.type ? partialTarget : undefined, undefined, [partial])
+  expect(keyed.document!.graphs.g0!.nodes.n1).toMatchObject({ type: target.type, values: { 'edit.times': 7 } })
 })
 
 describe('a rule that names the inputs of a node nothing describes', () => {
