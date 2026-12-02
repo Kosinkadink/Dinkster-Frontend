@@ -15,6 +15,7 @@ import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { defaultTokens, typeColor } from '@dinkster/canvas'
 import {
   boundaryConditionScope,
+  boundaryConditionWords,
   boundaryInnerInput,
   boundaryButtons,
   boundaryItems,
@@ -54,7 +55,6 @@ import {
   BoundaryTree,
   ProductButton as UiButton,
   ProductCheckbox as UiCheckbox,
-  ProductField,
   ProductConfirmation,
   ProductIcon,
   ProductLink,
@@ -675,7 +675,6 @@ export function BoundaryPanel(props: { app: AppState }) {
     focusEntry(next)
   }
 
-  // Formula errors stay with their draft while other settings are edited.
   const [notice, setNotice] = createSolidSignal<{ key: string; text: string } | undefined>(undefined)
   const [drafts, setDrafts] = createSolidSignal<Record<string, string>>({})
   const [pending, setPending] = createSolidSignal<object | undefined>(undefined)
@@ -712,16 +711,6 @@ export function BoundaryPanel(props: { app: AppState }) {
     })
   }
 
-  const formulaSelection = createMemo(() => {
-    const ctx = context()
-    return ctx === undefined ? undefined : JSON.stringify([ctx.tab.id, ctx.def.id, selectedKey()])
-  })
-  createEffect(() => {
-    formulaSelection()
-    setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith('show:'))))
-    setNotice((current) => current?.key.startsWith('show:') ? undefined : current)
-  })
-
   /** Dispatches one invocation against the shown tab; a refusal becomes the notice under `key`. */
   const run = async (invocation: { command: string; params: JsonObject }, key: string): Promise<boolean> => {
     const ctx = context()
@@ -733,7 +722,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     try {
       const outcome = await props.app.dispatchTo(ctx.tab, invocation)
       if (lifetime !== owner || activeTab() !== ctx.tab || ctx.tab.store !== store) return false
-      if (outcome.ok) setNotice((current) => current?.key.startsWith('show:') && current.key !== key ? current : undefined)
+      if (outcome.ok) setNotice(undefined)
       else if (outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
       return outcome.ok
     } finally {
@@ -755,19 +744,9 @@ export function BoundaryPanel(props: { app: AppState }) {
 
   const rowKey = (row: Row): string => `item:${row.item.id}`
 
-  const commitVisible = async (row: Row, value: string): Promise<void> => {
-    if (editingDisabled()) return
-    const key = `show:${row.item.id}`
-    const formula = value.trim()
-    if (formula === (row.item.visible?.formula ?? '')) {
-      clearDraft(key)
-      setNotice((current) => current?.key === key ? undefined : current)
-      return
-    }
-    const owner = lifetime
-    setDrafts((current) => ({ ...current, [key]: value }))
-    const accepted = await dispatch('boundary.setVisible', { itemId: row.item.id, formula: formula || null }, key)
-    if (accepted && lifetime === owner && drafts()[key] === value) clearDraft(key)
+  const commitVisible = async (row: Row, formula: string | null): Promise<void> => {
+    if (editingDisabled() || formula === (row.item.visible?.formula ?? null)) return
+    await dispatch('boundary.setVisible', { itemId: row.item.id, formula }, rowKey(row))
   }
 
   /** Commits a text setting from its draft; an unchanged value commits nothing. */
@@ -882,13 +861,17 @@ export function BoundaryPanel(props: { app: AppState }) {
     }, rowKey(row))
   }
 
-  /** "Show" choices: always, each nameable input plugged in, and each dropdown input's options. */
+  /**
+   * "Show" choices: always, each nameable input plugged in, and each
+   * dropdown input's options. A stored condition none of them states is
+   * the row's own rule, offered as one more choice and spelled out below.
+   */
   const showChoices = (row: Row) => {
     const schema = derivation()?.schema
     const choices: { id: string; label: string; value: string | null }[] = [
       { id: 'always', label: message('boundaryPanel.show.always'), value: null },
     ]
-    if (schema === undefined) return { choices, unnamed: false }
+    if (schema === undefined) return { choices, unnamed: false, own: undefined }
     const scope = boundaryConditionScope(schema)
     const inputs = inputsOf(schema).filter((spec) => spec.id !== row.item.id)
     const nameable = inputs.filter((spec) => scope.inputs?.has(spec.id) === true)
@@ -905,10 +888,10 @@ export function BoundaryPanel(props: { app: AppState }) {
       }
     }
     const stored = row.item.visible?.formula
-    if (stored !== undefined && !choices.some((choice) => choice.value === stored)) {
-      choices.push({ id: stored, label: message('boundaryPanel.show.formula', { formula: stored }), value: stored })
-    }
-    return { choices, unnamed: nameable.length < inputs.length }
+    const own = stored !== undefined && !choices.some((choice) => choice.value === stored) ? stored : undefined
+    if (own !== undefined) choices.push({ id: own, label: message('boundaryPanel.show.own'), value: own })
+    const words = own === undefined ? undefined : boundaryConditionWords(schema, own)
+    return { choices, unnamed: nameable.length < inputs.length, own: own === undefined ? undefined : { formula: own, words } }
   }
 
   /** A row's problem in the panel's words; other derivation messages lose their graph-id prefix. */
@@ -1264,47 +1247,24 @@ export function BoundaryPanel(props: { app: AppState }) {
               options={show().choices}
               selectedId={row().item.visible?.formula ?? 'always'}
               disabled={editingDisabled()}
-              onSelect={(option) => void commitVisible(row(), option.value ?? '')}
+              onSelect={(option) => void commitVisible(row(), option.value)}
             />
             <Show when={show().unnamed}>
               <span class="boundary-tree-quiet" data-testid="boundary-show-unnamed">{message('boundaryPanel.show.unnamed')}</span>
             </Show>
           </Setting>
-          <ProductField
-            label={message('boundaryPanel.show.editor')}
-            error={notice()?.key === `show:${id()}` ? notice()!.text : ''}
-          >
-            {(attributes) => (
-              <UiTextInput
-                {...attributes}
-                density="panel"
-                data-language="formula"
-                data-testid="boundary-show-formula"
-                placeholder={message('boundaryPanel.show.always')}
-                value={drafts()[`show:${id()}`] ?? row().item.visible?.formula ?? ''}
-                disabled={editingDisabled()}
-                onInput={(event) => {
-                  setDrafts((current) => ({ ...current, [`show:${id()}`]: event.currentTarget.value }))
-                  setNotice((current) => current?.key === `show:${id()}` ? undefined : current)
-                }}
-                onChange={(event) => void commitVisible(row(), event.currentTarget.value)}
-                onBlur={(event) => void commitVisible(row(), event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    event.currentTarget.blur()
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault()
-                    event.stopPropagation()
-                    clearDraft(`show:${id()}`)
-                    setNotice((current) => current?.key === `show:${id()}` ? undefined : current)
-                    event.currentTarget.value = row().item.visible?.formula ?? ''
-                    event.currentTarget.blur()
-                  }
-                }}
-              />
+          <Show when={show().own}>
+            {(own) => (
+              <Setting label={message('boundaryPanel.show.rule')}>
+                <Show
+                  when={own().words}
+                  fallback={<code data-testid="boundary-show-rule">{own().formula}</code>}
+                >
+                  {(words) => <span data-testid="boundary-show-rule">{message('boundaryPanel.show.formula', { formula: words() })}</span>}
+                </Show>
+              </Setting>
             )}
-          </ProductField>
+          </Show>
         </Show>
         <Show when={row().side === 'inputs' && !isField(row()) && specOf(row())?.kind === 'input'}>
           <Setting label={message('boundaryPanel.empty')}>

@@ -27,6 +27,7 @@ import {
   roundHalfEvenToInt,
   roundIntToDigits,
 } from './expression.js'
+import { t } from '../i18n/index.js'
 
 export const FORMULA_LANGUAGE_VERSION = 1
 export const MAX_FORMULA_LENGTH = 4096
@@ -1092,6 +1093,14 @@ class Parser {
   }
 }
 
+const COMPARISON_WORDS: Readonly<Record<string, string>> = {
+  '==': 'formula.words.is', '!=': 'formula.words.isNot',
+  '<': 'formula.words.less', '<=': 'formula.words.atMost', '>': 'formula.words.more', '>=': 'formula.words.atLeast',
+}
+const NEGATED_COMPARISONS: Readonly<Record<string, string>> = {
+  '==': '!=', '!=': '==', '<': '>=', '<=': '>', '>': '<=', '>=': '<',
+}
+
 function dotted(node: Node): string | undefined {
   if (node.type === 'name') return node.name
   if (node.type === 'attribute') {
@@ -1338,6 +1347,41 @@ export class Formula {
 
   evaluate(values: FormulaValues): FormulaOutcome {
     return new Evaluator(this.scope, values, new Map()).outcome(this)
+  }
+
+  /**
+   * The formula as a sentence, built from `nameOf` (a name as people see
+   * it) and `valueOf` (a value compared with that name). Undefined when it
+   * holds more than plugged-in checks, yes-or-no names, one name compared
+   * with one value, and `and`, `or` and `not` over those.
+   */
+  words(nameOf: (name: string) => string, valueOf: (name: string, value: FormulaScalar) => string): string | undefined {
+    const say = (node: Node, negated: boolean, within?: 'and' | 'or'): string | undefined => {
+      if (node.type === 'unary' && node.op === 'not') return say(node.operand, !negated, within)
+      if (node.type === 'call' && node.func.type === 'name' && node.func.name === 'linked' && node.args.length === 1) {
+        const name = dotted(node.args[0]!)
+        return name === undefined ? undefined : t(negated ? 'formula.words.notLinked' : 'formula.words.linked', { name: nameOf(name) })
+      }
+      const path = dotted(node)
+      if (path !== undefined) return t(negated ? 'formula.words.off' : 'formula.words.on', { name: nameOf(path) })
+      if (node.type === 'compare' && node.ops.length === 1) {
+        const name = dotted(node.left)
+        const right = node.comparators[0]!
+        const op = negated ? NEGATED_COMPARISONS[node.ops[0]!] : node.ops[0]!
+        const key = op === undefined ? undefined : COMPARISON_WORDS[op]
+        if (name === undefined || right.type !== 'constant' || key === undefined) return undefined
+        return t(key, { name: nameOf(name), value: valueOf(name, right.value) })
+      }
+      if (node.type === 'bool') {
+        const op = negated ? (node.op === 'and' ? 'or' : 'and') : node.op
+        const parts = node.values.map((value) => say(value, negated, op))
+        if (parts.some((part) => part === undefined)) return undefined
+        const joined = (parts as string[]).reduce((left, right) => t(`formula.words.${op}`, { left, right }))
+        return within !== undefined && within !== op ? t('formula.words.group', { words: joined }) : joined
+      }
+      return undefined
+    }
+    return say(this.tree, false)
   }
 
   /** Inspect all required operands, even when an earlier strict operand is unavailable. Lazy branches stay lazy. */

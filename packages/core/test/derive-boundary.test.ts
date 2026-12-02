@@ -583,7 +583,7 @@ describe('boundary structural identity and presentation', () => {
     expect(outputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'out', kind: 'output' })])
   })
 
-  it('preserves exact binding ids and explicit names on both sides without collision numbering', () => {
+  it('names unlabelled inputs as the inner node draws them and keeps outputs and explicit names as written', () => {
     const labels = [
       { id: 'positive_prompt' },
       { id: 'masks_m4' },
@@ -616,11 +616,12 @@ describe('boundary structural identity and presentation', () => {
     })
     const result = deriveBoundarySchema(def, (type) => type === schema.type ? schema : undefined)
     expect(result.diagnostics).toEqual([])
-    for (const ports of [inputsOf(result.schema!), outputsOf(result.schema!)]) {
-      expect(ports.map((port) => port.displayName)).toEqual([
-        'positive_prompt', 'masks_m4', 'nested.cfgScale', 'IMAGE', 'IMAGE', 'named_value_m4', 'Custom_name_m7',
-      ])
-    }
+    expect(inputsOf(result.schema!).map((port) => port.displayName)).toEqual([
+      'positive prompt', 'masks m4', 'nested.cfgScale', 'IMAGE', 'IMAGE 2', 'named_value_m4', 'Custom_name_m7',
+    ])
+    expect(outputsOf(result.schema!).map((port) => port.displayName)).toEqual([
+      'positive_prompt', 'masks_m4', 'nested.cfgScale', 'IMAGE', 'IMAGE', 'named_value_m4', 'Custom_name_m7',
+    ])
     expect(inputsOf(result.schema!).map((port) => port.id)).toEqual(labels.map((_, index) => `inputs_${index}`))
     expect(outputsOf(result.schema!).map((port) => port.id)).toEqual(labels.map((_, index) => `outputs_${index}`))
   })
@@ -642,6 +643,33 @@ describe('boundary structural identity and presentation', () => {
       id: 'images.images_m0',
       displayName: 'Latent',
     })
+  })
+})
+
+describe('unlabelled boundary input names', () => {
+  const expression = {
+    ...innerSchemas.KSampler!,
+    type: 'Expression',
+    body: [{
+      kind: 'group', id: 'values', keys: { kind: 'named', names: ['a', 'b'] }, grows: 'hand', minMembers: 0,
+      value: { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'FLOAT' }, optional: false },
+    }],
+  } as unknown as NodeSchema
+  const derive = (labels: readonly (string | undefined)[]) => deriveBoundarySchema(asDef({
+    id: 'gNames', name: 'names', nextOrdinal: 1, links: {}, nets: {},
+    nodes: Object.fromEntries(['m1', 'm2', 'm3'].map((id) => [id, { id, type: 'Expression', values: {}, dynamic: { values: { members: ['a'] } } }])),
+    boundary: { body: labels.map((label, index) => ({
+      kind: 'input', id: `in${index}`, ...(label !== undefined ? { displayName: label } : {}),
+      binds: { kind: 'port', node: `m${index + 1}`, port: 'values.a' },
+    })) },
+  }), (type) => type === 'Expression' ? expression : undefined)
+
+  it('names a group member row after its pin and numbers rows that would read the same', () => {
+    const single = derive([undefined])
+    expect(single.diagnostics).toEqual([])
+    expect(inputsOf(single.schema!).map((port) => port.displayName)).toEqual(['a'])
+    expect(inputsOf(derive([undefined, undefined, 'b']).schema!).map((port) => port.displayName)).toEqual(['a', 'a 2', 'b'])
+    expect(inputsOf(derive(['a', undefined, 'a']).schema!).map((port) => port.displayName)).toEqual(['a', 'a 2', 'a'])
   })
 })
 
