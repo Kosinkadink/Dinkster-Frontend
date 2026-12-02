@@ -83,7 +83,11 @@ async function openAssetEditor(page: Page): Promise<void> {
     };
   });
   await page.mouse.click(point.x, point.y);
-  await expect(page.getByTestId("asset-editor")).toBeVisible();
+  const editor = page.getByTestId("asset-editor");
+  const browse = page.getByRole("button", { name: "Browse folders", exact: true });
+  await expect(editor.or(browse)).toBeVisible();
+  if (await browse.isVisible()) await browse.click();
+  await expect(editor).toBeVisible();
 }
 
 test("Storage grants a read-only model mount and the asset picker browses it", async ({
@@ -138,13 +142,14 @@ test("Storage grants a read-only model mount and the asset picker browses it", a
     await page.getByRole("menuitem", { name: "Add a mount", exact: true }).click();
     expect(zeroMountResponseSeen).toBe(true);
 
-    await page.locator("#desktop-mount-path").fill(modelsRoot);
-    await page.locator("#desktop-mount-id").fill(mountId);
+    await folders.getByRole("textbox", { name: "Folder", exact: true }).fill(modelsRoot);
+    await folders.getByRole("textbox", { name: "Name", exact: true }).fill(mountId);
+    await folders.getByRole("switch", { name: "Allow saving to this folder", exact: true }).click();
     // Submitting the form is proven by the server-side effect below: the
     // granted status line unmounts with the section once the settings
     // refetch observes the new mount, so it is not reliably assertable.
     hideHostedMounts = false;
-    await page.getByRole("button", { name: "Grant folder" }).click();
+    await folders.getByRole("button", { name: "Add mount", exact: true }).click();
 
     // The server (not a mock) created the mount as read-only and scanned
     // the fixture folder to ready.
@@ -161,8 +166,7 @@ test("Storage grants a read-only model mount and the asset picker browses it", a
     expect(created!.mode).toBe("read");
     expect(created!.path).toBe(modelsRoot);
 
-    // A generic ASSET widget browses the mounted source: the fixture file
-    // appears as a pickable Browse row, and the source facet names the mount.
+    // A generic ASSET widget browses the mounted place and picks its file.
     await page.evaluate(async () => {
       window.__dinksterTest!.app.registerSchemas([
         {
@@ -241,17 +245,18 @@ test("Storage grants a read-only model mount and the asset picker browses it", a
     await openAssetEditor(page);
 
     const editor = page.getByTestId("asset-editor");
-    const browse = editor.locator("section.asset-browser-section");
-    await expect(browse).toContainText("Browse");
-    await editor.getByTestId("collection-source-select").click();
-    const mountSource = page
-      .getByRole("listbox", { name: "Source" })
-      .getByRole("option", { name: mountId });
+    const browse = editor.getByRole("region", { name: "Files", exact: true });
+    const mountSource = editor
+      .getByRole("navigation", { name: "Place", exact: true })
+      .getByRole("button", { name: mountId, exact: true });
     await expect(mountSource).toBeVisible();
     await mountSource.click();
+    await expect(mountSource).toHaveAttribute("aria-current", "location");
     const fixture = browse.getByRole("option", { name: fixtureName });
     await expect(fixture).toBeVisible({ timeout: 15_000 });
     await fixture.click();
+    await expect(editor.getByTestId("asset-picked-file")).toContainText(fixtureName);
+    await expect(editor.getByTestId("asset-picked-place")).toHaveText(`in ${mountId}`);
 
     await page.screenshot({
       path: evidencePath("issue-269", "browser-mount-browse.png"),
