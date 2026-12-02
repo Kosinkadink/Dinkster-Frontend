@@ -67,6 +67,7 @@
 
 .output-thumbnail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
   min-width: 0;
   gap: var(--dinkster-space-8);

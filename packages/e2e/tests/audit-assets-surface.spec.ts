@@ -43,14 +43,21 @@ test('pending pictures keep a neutral place through rendition and byte loading w
     }
     const runs = document.createElement('div')
     runs.className = 'outputs runs-output-thumbnails'
-    runs.innerHTML = '<div role="listitem"><span class="output-thumbnail-preview"></span></div>'
+    runs.innerHTML = '<div role="listitem"></div>'
     host.append(runs)
-    render(() => ViewerImage({ image: { key: 'run', runtimeId: 'node', outputId: 'image', descriptorIndex: 0,
-      url: '', kind: 'rendition', mediaType: 'image/svg+xml',
-      load: () => new Promise((resolve) => host.addEventListener('release-pictures', async () => resolve({
-        available: true, bytes: await (await fetch('/pending-picture.svg')).arrayBuffer(), mime: 'image/svg+xml',
-      }), { once: true })),
-    }, alt: '', onError: () => {} }), runs.querySelector('.output-thumbnail-preview')!)
+    const controlsModule = '/src/ProductControls.tsx'
+    const { ProductButton } = await import(controlsModule)
+    render(() => ProductButton({ class: 'output-thumbnail', 'aria-label': 'Open picture', get children() {
+      const preview = document.createElement('span')
+      preview.className = 'output-thumbnail-preview'
+      render(() => ViewerImage({ image: { key: 'run', runtimeId: 'node', outputId: 'image', descriptorIndex: 0,
+        url: '', kind: 'rendition', mediaType: 'image/svg+xml',
+        load: () => new Promise((resolve) => host.addEventListener('release-pictures', async () => resolve({
+          available: true, bytes: await (await fetch('/pending-picture.svg')).arrayBuffer(), mime: 'image/svg+xml',
+        }), { once: true })),
+      }, alt: '', onError: () => {} }), preview)
+      return preview
+    } }), runs.querySelector('[role="listitem"]')!)
   }, new URL(renderModule!, page.url()).href)
   const host = page.locator('#picture-proof')
   const targets = host.locator('[data-entry="0"], [data-entry="1"], .output-thumbnail-preview')
@@ -61,6 +68,7 @@ test('pending pictures keep a neutral place through rendition and byte loading w
     return { x: x - parent.x, y: y - parent.y, width, height }
   }))
   const before = await geometry()
+  expect(before.every(({ width, height }) => width > 0 && height > 0)).toBe(true)
   for (const mode of ['grid', 'list']) {
     const section = host.locator(`[data-mode="${mode}"]`)
     for (const index of [0, 1]) {
