@@ -101,7 +101,7 @@ import { useAppMessage } from './locale.js'
 import { failureMessage } from './request-failure.js'
 import { RequestFailure } from '@dinkster/client'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
-import { Check, ChevronLeft, ChevronRight, Images, LayoutGrid, Link, RotateCcw } from 'lucide-solid'
+import { Check, ChevronLeft, ChevronRight, LayoutGrid, Link, RotateCcw } from 'lucide-solid'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import FolderPlus from 'lucide-solid/icons/folder-plus'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
@@ -2086,7 +2086,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       setOutputPages((current) => {
         const next = new Map(current)
         if (next.size >= 128 && !next.has(selected.key)) next.delete(next.keys().next().value!)
-        next.set(selected.key, Math.max(0, Math.min(selected.index + delta, selected.count - 1)))
+        next.set(selected.key, (selected.index + delta + selected.count) % selected.count)
         return next
       })
     }
@@ -2213,10 +2213,17 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
               event.preventDefault(); event.stopPropagation(); pageImage(event.key === 'ArrowRight' ? 1 : -1)
             }
           }}>
-            <ProductButton icon={ChevronLeft} size="compact" type="button" aria-label={message('appView.images.previous')} disabled={selected().index === 0} onClick={() => pageImage(-1)}>{message('appView.images.previousShort')}</ProductButton>
-            <span aria-live="polite">{selected().index + 1} / {selected().count}</span>
-            <ProductButton icon={ChevronRight} size="compact" type="button" aria-label={message('appView.images.next')} disabled={selected().index >= selected().count - 1} onClick={() => pageImage(1)}>{message('appView.images.nextShort')}</ProductButton>
-            <ProductButton icon={Images} size="compact" type="button" onClick={openImages}>{message('appView.images.openViewer')}</ProductButton>
+            <Show when={selected().count > 1}>
+            <ProductButton icon={ChevronLeft} size="compact" type="button" aria-label={message('appView.images.previous')} onClick={() => pageImage(-1)}>{message('appView.images.previousShort')}</ProductButton>
+            </Show>
+            <ProductButton size="compact" type="button" aria-label={message('appView.images.openViewer')} onClick={openImages}>
+              <Show when={selected().count > 1} fallback={message('appView.images.openImage')}>
+                <span aria-live="polite">{selected().index + 1}/{selected().count}</span>
+              </Show>
+            </ProductButton>
+            <Show when={selected().count > 1}>
+            <ProductButton icon={ChevronRight} size="compact" type="button" aria-label={message('appView.images.next')} onClick={() => pageImage(1)}>{message('appView.images.nextShort')}</ProductButton>
+            </Show>
           </div>
         }</Show>
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
