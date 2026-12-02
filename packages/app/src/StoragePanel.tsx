@@ -456,16 +456,16 @@ export function StorageFolders(props: {
     <Show when={color}>{(fill) => <svg class="storage-place-color" aria-hidden="true" width="8" height="8"><rect width="100%" height="100%" rx="2" fill={fill()} /></svg>}</Show>
     <strong>{placeName(place)}</strong>
   </span>
+  const placeFacts = (place: Place) => <span class="storage-place-facts">
+    <Show when={place.location?.path ?? (place.mount ? path(place.mount) : undefined)}>{(value) => <FolderPath value={value()} />}</Show>
+    <Show when={placeFiles(place) !== undefined}><span class="storage-place-files">{message('storagePanel.files', { count: placeFiles(place)! })}</span></Show>
+  </span>
   const placeDescription = (place: Place) => {
     const location = place.location
     const mount = place.mount
-    const folder = () => location?.path ?? (mount ? path(mount) : undefined)
     const readOnly = () => location?.mode === 'read' || mount?.mode === 'read'
     return <span class="storage-folder-description">
-      <span class="storage-place-facts">
-        <Show when={folder()}>{(value) => <FolderPath value={value()} />}</Show>
-        <Show when={placeFiles(place) !== undefined}><span class="storage-place-files">{message('storagePanel.files', { count: placeFiles(place)! })}</span></Show>
-      </span>
+      {placeFacts(place)}
       <Show when={mount && !mount.saveError && mount.id === settings()?.outputMount}><span class="storage-folder-role"><ProductIcon icon={Check} />{message('storagePanel.saves')}</span></Show>
       <Show when={mount && mount.id === locations()?.importMount}><span class="storage-folder-role"><ProductIcon icon={Upload} />{message('storagePanel.imports')}</span></Show>
       <Show when={location && models()?.settings.downloadLocation === location.id}><span class="storage-folder-role"><ProductIcon icon={Download} />{message('storagePanel.downloads')}<Show when={location?.space?.status === 'available' ? location.space : undefined}>{(space) => <> - {message('modelDownloads.free', { size: formatByteSize(space().freeBytes) })}</>}</Show></span></Show>
@@ -654,16 +654,16 @@ export function StorageFolders(props: {
   // The model downloads folder is read first whatever its place in the list, so it is pinned at the top.
   const modelOrder = createMemo(() => {
     const download = models()?.settings.downloadLocation
-    const rows = usedModels().map((location): OrderRow => ({
-      id: location.id, name: placeName({ location }), pinned: location.id === download,
-      detail: location.id === download ? message('storagePanel.downloads') : <FolderPath value={location.path} />,
-      size: location.id === download ? undefined : placeBytes({ location }),
+    const rows = usedPlaces().filter((place) => place.location).map((place): OrderRow => ({
+      id: place.location!.id, name: placeName(place), pinned: place.location!.id === download, size: placeBytes(place),
+      detail: <>{placeFacts(place)}<Show when={place.location!.id === download}><span class="storage-folder-role"><ProductIcon icon={Download} />{message('storagePanel.downloads')}</span></Show></>,
     }))
+    const order = usedModels().map((location) => location.id)
+    rows.sort((left, right) => order.indexOf(left.id) - order.indexOf(right.id))
     return [...rows.filter((row) => row.pinned), ...rows.filter((row) => !row.pinned)]
   })
   const otherOrder = createMemo(() => placesOf(usedModels(), folders()).filter((place) => !place.location).map((place): OrderRow => ({
-    id: place.mount!.id, name: placeName(place), detail: <Show when={path(place.mount!)}>{(value) => <FolderPath value={value()} />}</Show>,
-    size: placeBytes(place),
+    id: place.mount!.id, name: placeName(place), detail: placeFacts(place), size: placeBytes(place),
   })))
   const orderPage = () => <>
     <nav class="storage-order-path">
@@ -764,8 +764,10 @@ function OrderList(props: {
   let list!: HTMLUListElement
   const item = (current: OrderRow, handle: JSX.Element) => <li class="storage-order-row" data-order-id={current.id} data-pinned={current.pinned ? '' : undefined} data-dragging={dragged() === current.id ? 'true' : undefined}>
     <span class="storage-order-handle">{handle}</span>
-    <span class="storage-order-text"><strong>{current.name}</strong><span class="dinkster-metadata">{current.detail}</span></span>
-    <Show when={current.size !== undefined}><span class="dinkster-metadata storage-order-size">{formatByteSize(current.size!)}</span></Show>
+    <span class="storage-order-text">
+      <span class="storage-order-title"><strong>{current.name}</strong><Show when={current.size !== undefined}><span class="dinkster-metadata storage-order-size">{formatByteSize(current.size!)}</span></Show></span>
+      {current.detail}
+    </span>
   </li>
   return <div class="storage-order-group">
     <h3 class="storage-order-heading">{props.label}</h3>
