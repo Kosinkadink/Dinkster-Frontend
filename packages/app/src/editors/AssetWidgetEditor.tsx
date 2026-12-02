@@ -760,14 +760,32 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     data-has-selection={assetSelection().length > 0}>
     <Show when={!recording()} fallback={<AudioRecorder disabled={assetUploading()} onSave={saveRecording} onDone={() => setRecording(false)} />}>
       <Show when={!usesLogicalModelSource()} fallback={
-        <Show when={shownModel()} fallback={<h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>}>
+        <Show when={shownModel()} fallback={
+          <Show when={assetSelection()[0]} keyed fallback={
+            <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>}>
+              {(preview) => <div class="asset-chooser-picked-file">
+                <div class="asset-chooser-picture"><PickedPicture /></div>
+                <h3 class="asset-chooser-name">{preview().name}</h3>
+              </div>}
+            </Show>
+          }>
+            {(ref) => <PickedFile entry={pickedEntry(ref)} assetUrl={assetUrl} measured={undefined} place={pickedPlace(ref)} path={pickedPath(ref)} />}
+          </Show>
+        }>
           {(shown) => <PickedModel name={shown().name} type={shown().type} version={shown().version} place={shown().place} facts={shown().facts} />}
         </Show>
       }>
         <Show when={assetSelection().length < 2} fallback={
           <PickedList entries={assetSelection().map(pickedEntry)} assetUrl={assetUrl} onMove={moveAssetSelection} onRemove={removeAssetSelection} />
         }>
-          <Show when={assetSelection()[0]} keyed fallback={<h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>}>
+          <Show when={assetSelection()[0]} keyed fallback={
+            <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>}>
+              {(preview) => <div class="asset-chooser-picked-file">
+                <div class="asset-chooser-picture"><PickedPicture /></div>
+                <h3 class="asset-chooser-name">{preview().name}</h3>
+              </div>}
+            </Show>
+          }>
             {(ref) => <PickedFile entry={pickedEntry(ref)} assetUrl={assetUrl} measured={assetPreviewDims()} place={pickedPlace(ref)} path={pickedPath(ref)}
               nameFirst={assetPreview()?.kind === 'audio'}
               {...(assetPreview() !== undefined || assetPreviewFailed() ? { picture: <PickedPicture /> } : {})} />}
@@ -887,7 +905,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void models?.load() }} /> : undefined} />}</Show>
     <div class="collection-content asset-model-rows" id={modelResultsId}>
       <Show when={!(models?.loading() ?? true)} fallback={<ProductLoading label={message('library.models.loading')} />}>
-        <Show when={modelRows().length > 0} fallback={<Show when={!models?.loadFailed() && !models?.reading()}>
+        <Show when={modelRows().length > 0} fallback={<Show when={!models?.loadFailed() && !models?.partialError() && !models?.reading()}>
           <ProductEmptyState title={message(modelQuery().trim() ? 'library.models.noMatch' : 'library.models.empty')} />
         </Show>}>
           <ProductModelList label={message('assets.models.title')} models={modelRows()} icon={ASSET_FAMILY_ICONS.model} factsLine
@@ -982,12 +1000,12 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       </div>
       <ProductActionFooter status={<Show when={connected() && !usesLogicalModelSource() && !recording()}>
         <div class="asset-chooser-bring">
-          <ProductButton data-testid="asset-upload-trigger" icon={Upload} ref={(element) => { assetUploadTrigger = element }}
+          <ProductButton type="button" data-testid="asset-upload-trigger" icon={Upload} ref={(element) => { assetUploadTrigger = element }}
             disabled={assetUploading()} onClick={() => assetUploadInput?.click()}>
             {message(assetUploading() ? 'assets.chooser.uploading' : 'assets.chooser.upload')}
           </ProductButton>
           <Show when={recordable()}>
-            <ProductButton data-testid="asset-record" icon={Mic} disabled={assetUploading()} onClick={() => setRecording(true)}>{message('inNodeAudio.record')}</ProductButton>
+            <ProductButton type="button" data-testid="asset-record" icon={Mic} disabled={assetUploading()} onClick={() => setRecording(true)}>{message('inNodeAudio.record')}</ProductButton>
           </Show>
         </div>
       </Show>}>
@@ -1000,9 +1018,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             event.currentTarget.value = ''
             uploadFiles(files)
           }} />
-        <ProductButton icon={X} data-testid="asset-cancel" onClick={() => { if (recording()) { assetUploadAbort?.abort(); setRecording(false) } else abortAssetUploadAndClose() }}>{message('common.cancel')}</ProductButton>
+        <ProductButton icon={X} type="button" data-testid="asset-cancel" onClick={() => { if (recording()) { assetUploadAbort?.abort(); setRecording(false) } else abortAssetUploadAndClose() }}>{message('common.cancel')}</ProductButton>
         <Show when={!recording()}>
-          <ProductButton icon={Check} variant="accent" data-testid="asset-apply" disabled={assetUploading() || !canCommit()} onClick={commit}>
+          <ProductButton icon={Check} variant="accent" type="button" data-testid="asset-apply" disabled={assetUploading() || !canCommit()} onClick={commit}>
             {useLabel()}
           </ProductButton>
         </Show>
