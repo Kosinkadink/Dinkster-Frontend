@@ -1685,6 +1685,10 @@ export function App(props: {
       active={selectedRun}
       nodeTitle={runtimeNodeTitle}
       onFocusNode={focusRuntimeNode}
+      {...(props.shell === undefined ? {} : { onShowProjects: () => {
+        app.flushPersistTabs(true)
+        props.shell?.showProjects()
+      } })}
       canFocusNode={(exec, id) => {
         const tab = liveTabOf(exec)
         const identity = documentIdentityOf(id, exec.artifact?.provenance.toSource)
