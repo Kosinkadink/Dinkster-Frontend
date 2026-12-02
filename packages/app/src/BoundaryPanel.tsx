@@ -9,12 +9,14 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type JSX } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
-import { Crosshair, Group } from 'lucide-solid'
+import { Crosshair, Eraser, Group } from 'lucide-solid'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { defaultTokens, typeColor } from '@dinkster/canvas'
 import {
+  asNodeId,
   boundaryConditionScope,
+  buildGraphConnectivity,
   boundaryInnerInput,
   boundaryButtons,
   boundaryItems,
@@ -22,6 +24,9 @@ import {
   defaultBoundaryLabels,
   deriveBoundarySchema,
   documentResolver,
+  elabInputsOf,
+  elabOutputsOf,
+  elaborateInterface,
   inputsOf,
   isComboWidgetInput,
   memberRowsOf,
@@ -77,7 +82,6 @@ import {
   moveEntry,
   placeOf,
   sectionKey,
-  setOwnRow,
 } from './boundary-body.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -267,14 +271,17 @@ export function BoundaryPanel(props: { app: AppState }) {
     return node.title ?? resolver()?.(node.type)?.displayName ?? node.type
   }
 
-  /** The inner field or pin's label: its schema name, else its id. */
+  /** The inner field or pin's label as the canvas draws it, never its stored id. */
   const innerPortName = (side: Side, binding: BoundaryBinding): string => {
     if (binding.kind === 'unbound') return ''
-    const node = context()?.def.nodes[binding.node]
+    const def = context()?.def
+    const node = def?.nodes[binding.node]
     const schema = node === undefined ? undefined : resolver()?.(node.type)
     const port = binding.kind === 'widgetTap' ? binding.tap : binding.port
-    const specs = schema === undefined ? [] : side === 'inputs' || binding.kind === 'widgetTap' ? inputsOf(schema) : outputsOf(schema)
-    return specs.find((spec) => spec.id === port)?.displayName ?? port
+    if (def === undefined || node === undefined || schema === undefined) return port
+    const elaborated = elaborateInterface(schema, node, buildGraphConnectivity(def)(asNodeId(binding.node)))
+    const items = side === 'inputs' || binding.kind === 'widgetTap' ? elabInputsOf(elaborated) : elabOutputsOf(elaborated)
+    return items.find((item) => item.address.port === port)?.spec.displayName ?? port
   }
 
   /** Where a row goes, in words: "strength on Blend", never an id. */
@@ -1141,10 +1148,6 @@ export function BoundaryPanel(props: { app: AppState }) {
     const range = () => innerRange(row())
     const formatBound = (value: number | undefined, fallback: string): string => value === undefined ? fallback : String(value)
     const show = () => showChoices(row())
-    const ownRow = () => {
-      const found = locate(body(), id())
-      return found?.entry.kind === 'output' && found.entry.ownRow === true
-    }
     return (
       <div class="boundary-tree-settings" data-testid="boundary-settings" data-boundary-id={id()} role="group" aria-label={message('boundaryPanel.aria.settings', { name: itemName(row()) })}>
         <div class="boundary-tree-settings-head">
@@ -1160,10 +1163,12 @@ export function BoundaryPanel(props: { app: AppState }) {
                 <UiButton
                   type="button"
                   density="panel"
+                  fill="solid"
                   data-testid="boundary-clear-limits"
                   disabled={editingDisabled()}
                   onClick={() => void dispatch('boundary.setLimits', { itemId: id(), min: null, max: null }, rowKey(row()))}
                 >
+                  <ProductIcon icon={Eraser} />
                   {message('boundaryPanel.problem.clearLimits')}
                 </UiButton>
               </Show>
@@ -1320,15 +1325,6 @@ export function BoundaryPanel(props: { app: AppState }) {
             </Setting>
           )}
         </Show>
-        <Show when={row().side === 'outputs' && !construct()}>
-          <UiCheckbox
-            label={message('boundaryPanel.ownRow')}
-            data-testid="boundary-own-row"
-            checked={ownRow()}
-            disabled={editingDisabled()}
-            onChange={(event) => void arrange(setOwnRow(body(), id(), event.currentTarget.checked))}
-          />
-        </Show>
         <Show when={removable(row())}>
           <Show when={confirmingRemove() === id()} fallback={
             <div class="dinkster-actions boundary-tree-actions">
@@ -1336,6 +1332,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                 type="button"
                 density="panel"
                 intent="remove"
+                fill="solid"
                 data-testid="boundary-remove"
                 disabled={editingDisabled()}
                 onClick={() => { if (usedIn() > 1) setConfirmingRemove(id()); else void remove(row()) }}
@@ -1422,6 +1419,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             type="button"
             density="panel"
             intent="remove"
+            fill="solid"
             data-testid="boundary-section-remove"
             disabled={editingDisabled()}
             onClick={() => void editSection(section().id, () => undefined)}
@@ -1442,7 +1440,7 @@ export function BoundaryPanel(props: { app: AppState }) {
 
   const AddSection = () => (
     <div class="dinkster-actions boundary-tree-actions">
-      <UiButton type="button" density="panel" intent="add" data-testid="boundary-add-section" disabled={editingDisabled()} onClick={() => void newSection()}>
+      <UiButton type="button" density="panel" intent="add" fill="solid" data-testid="boundary-add-section" disabled={editingDisabled()} onClick={() => void newSection()}>
         <ProductIcon icon={Plus} />
         {message('boundaryPanel.section.add')}
       </UiButton>
@@ -1458,9 +1456,9 @@ export function BoundaryPanel(props: { app: AppState }) {
           title={message('boundaryPanel.empty.title')}
           hint={message('boundaryPanel.empty.hint')}
           action={availableDefinitions().length > 0 ? <For each={availableDefinitions()}>
-            {(entry) => <ProductButton icon={Group} type="button" onClick={() => pushGraph(entry.tab, entry.def.id, entry.nodeId)}>
+            {(entry) => <UiButton icon={Group} type="button" fill="solid" onClick={() => pushGraph(entry.tab, entry.def.id, entry.nodeId)}>
               {message('boundaryPanel.empty.open', { name: entry.def.name })}
-            </ProductButton>}
+            </UiButton>}
           </For> : undefined}
         />
       </section>
@@ -1602,7 +1600,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                   <p class="boundary-tree-quiet">{message('boundaryPanel.button.description')}</p>
                   <Show when={confirmingRemove() === button().id} fallback={
                     <div class="dinkster-actions boundary-tree-actions">
-                      <UiButton type="button" density="panel" intent="remove" disabled={editingDisabled()}
+                      <UiButton type="button" density="panel" intent="remove" fill="solid" disabled={editingDisabled()}
                         onClick={() => { if (usedIn() > 1) setConfirmingRemove(button().id); else void dispatch('boundary.hideButton', { itemId: button().id }, `button:${button().id}`) }}>
                         <ProductIcon icon={Trash2} />{message('boundaryPanel.remove')}
                       </UiButton>

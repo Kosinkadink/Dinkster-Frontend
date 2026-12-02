@@ -733,8 +733,6 @@ export interface OutputSpec extends PortSpecBase {
   readonly knownValue?: OutputKnownValue
   /** Display-only estimate over held inputs, never an exact known value. */
   readonly mirror?: FormulaSpec
-  /** Layout only: on a subgraph node, never share the line of the input pin above. */
-  readonly ownRow?: true
 }
 
 /** A stored value with no pin and no field, written by an editor or an action. */
