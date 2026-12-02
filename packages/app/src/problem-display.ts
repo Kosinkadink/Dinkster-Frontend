@@ -404,6 +404,7 @@ export function compilerProblemMessage(
   if (diagnostic.code === 'dinksterGraph.gatherNonConcrete' || diagnostic.code === 'dinksterGraph.flattenNonConcrete') {
     return t('problemBox.collectedTypeUnknown')
   }
+  if (diagnostic.code === 'compile.region.bypassUnsupported') return t('problemBox.repeatCannotBypass')
   const input = diagnostic.data?.['input']
   const output = diagnostic.data?.['output']
   if (diagnostic.code === 'compile.port.unknownInput' && typeof input === 'string') return t('problemBox.inputGone', { input })

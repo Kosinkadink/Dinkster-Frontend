@@ -1818,6 +1818,7 @@
   "problemBox.namedOutputSourceGone": "\"{node}\" 已没有原先提供值的输出。",
   "problemBox.cannotRunWiring": "按当前状态无法运行。",
   "problemBox.collectedTypeUnknown": "其类型尚不明确，因此无法收集。",
+  "problemBox.repeatCannotBypass": "重复执行的框架不能被绕过。请改为将其静音。",
   "problemBox.wiringWarning": "按当前状态，此处可能无法正常工作。",
   "problemBox.inputGone": "此节点已没有输入 \"{input}\"。仍有连线连接到它。",
   "problemBox.outputGone": "此节点已没有输出 \"{output}\"。仍有连线连接到它。",

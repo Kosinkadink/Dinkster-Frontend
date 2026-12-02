@@ -79,15 +79,16 @@ const diagnostic = (refs?: Parameters<typeof diag>[4]) =>
   diag('error', 'command', 'link.connect', "link.connect: unknown port 'model'", refs)
 
 describe('problemDisplay', () => {
-  it('explains an unknown collected type on the leaving pin for every collecting choice', () => {
-    for (const mode of ['gather', 'compact', 'flatten'] as const) {
+  it('explains why a repeating frame cannot run with an unknown collected type or bypass', () => {
+    for (const mode of ['gather', 'compact', 'flatten', 'bypass'] as const) {
       const doc: WorkflowDocument = {
         ...document(),
         root: asGraphDefId('root'),
         graphs: {
           root: { id: asGraphDefId('root'), name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
             loop: { id: asNodeId('loop'), type: '#body', values: { $times: 3 },
-              region: { kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: mode } } } },
+              ...(mode === 'bypass' ? { mode: 'bypassed' as const } : {}),
+              region: { kind: 'repeat', countPort: '$times', outputRoles: { result: { kind: mode === 'bypass' ? 'gather' : mode } } } },
           } },
           body: { id: asGraphDefId('body'), name: 'Make values', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
             nodes: { work: { id: asNodeId('work'), type: 'Work', values: {} } },
@@ -111,7 +112,8 @@ describe('problemDisplay', () => {
       const lines = problemBoxLines(projection.nodes.loop!,
         [{ key: outputRowKey('result'), name: 'value', field: false }], () => '',
         (line) => compilerProblemMessage(line.diagnostic, doc, { resolve }) ?? line.diagnostic.message)
-      expect(lines.map((line) => `${line.rowName}: ${line.message}`)).toContain('value: Its type is not known yet, so it cannot be collected.')
+      if (mode === 'bypass') expect(lines.map((line) => line.message)).toContain('A repeating frame cannot be bypassed. Mute it instead.')
+      else expect(lines.map((line) => `${line.rowName}: ${line.message}`)).toContain('value: Its type is not known yet, so it cannot be collected.')
     }
   })
 
