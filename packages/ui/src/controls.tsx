@@ -387,6 +387,8 @@ export function ProductSegmented(props: {
    */
   options: readonly { value: string; label: string; icon?: LucideIcon; disabled?: string | undefined }[]
   onChange: (value: string) => void
+  /** Draws only each option's icon; its label stays its name and its tooltip. */
+  iconOnly?: boolean | undefined
 }) {
   useFieldFocus()
   const name = createUniqueId()
@@ -410,7 +412,7 @@ export function ProductSegmented(props: {
           const reasonId = createUniqueId()
           return (
             <>
-              <label class="dinkster-segment" data-tooltip-label={option.disabled}>
+              <label class="dinkster-segment" data-tooltip-label={option.disabled ?? (props.iconOnly === true ? option.label : undefined)}>
                 <input
                   type="radio"
                   class="dinkster-visually-hidden"
@@ -422,7 +424,9 @@ export function ProductSegmented(props: {
                   onChange={() => props.onChange(option.value)}
                 />
                 <Show when={option.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-                <span>{option.label}</span>
+                <Show when={props.iconOnly === true} fallback={<span>{option.label}</span>}>
+                  <span class="dinkster-visually-hidden">{option.label}</span>
+                </Show>
               </label>
               {/* Outside the label, so the reason never joins the option's name. */}
               <Show when={option.disabled}>

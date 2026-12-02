@@ -12,7 +12,7 @@ import type { CollectionViewMode } from './collections.js'
 import { assetCollectionSource } from './asset-browser/collection-adapter.js'
 import { mountAssetSource } from './asset-browser/mountAssetSource.js'
 import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from './asset-browser/asset-tiles.js'
-import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, type AssetSort } from './asset-browser/control-bar.js'
+import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, assetPlaceLabel, assetSort, setAssetSort } from './asset-browser/control-bar.js'
 import { AssetEntrySelection } from './asset-browser/rail.js'
 import { AssetModels } from './asset-browser/asset-models.js'
 import { Icon } from './Icon.js'
@@ -47,8 +47,6 @@ const KINDS: readonly AssetKindChoice[] = [
 ]
 
 const VIEW_KEY = 'dinkster.assetsPanel.view.v1'
-/** Stored place names read as words; a name the person gave is shown as given. */
-const PLACE_WORDS: Readonly<Record<string, string>> = { output: 'assets.place.outputs', input: 'assets.place.inputs', imports: 'assets.place.imports', models: 'assets.place.models' }
 
 function assetState(state: CollectionPanelState, message: AssetMessage, widen?: () => void, widerLabel?: string) {
   if (state.kind === 'loading') return <ProductLoading label={message('assets.state.loading.title')} />
@@ -70,7 +68,6 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   const [refreshTick, setRefreshTick] = createSignal(0)
   const [outputUnconfigured, setOutputUnconfigured] = createSignal(false)
   const [recursive, setRecursive] = createSignal(true)
-  const [sort, setSort] = createSignal<AssetSort>('newest')
   const [kindId, setKindId] = createSignal('all')
   const [widenSearch, setWidenSearch] = createSignal<(() => void)>()
   const [widerLabel, setWiderLabel] = createSignal<string>()
@@ -127,7 +124,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
     || mounts().some((mount) => mount.kinds?.includes('data/latent') === true)))
   const kind = () => kinds().find((choice) => choice.id === kindId()) ?? KINDS[0]!
   createEffect(() => { if (!kinds().some((choice) => choice.id === kindId())) setKindId('all') })
-  const placeLabel = (id: string) => PLACE_WORDS[id] !== undefined ? message(PLACE_WORDS[id]!) : id
+  const placeLabel = (id: string) => assetPlaceLabel(id, message)
   const assetUrl = (digest: string) => props.connection.assetUrl(digest)
 
   const adapters = createMemo(() => [
@@ -176,7 +173,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
     }}</For>
     <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage} />}>
     <Show when={!discoveryError() || mounts().length > 0}>
-      <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={sort()}
+      <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
         hostFolders hideCount hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}
         drag={{
           enabled: (entry, owner) => owner === (props.baseUrl ?? '') && activeProjectId() === project && draggableMediaAsset(entry) !== undefined,
@@ -191,7 +188,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
         refreshTick={refreshTick} modeKey={`${VIEW_KEY}:${kind().id}`} defaultMode={kind().view} searchPriority="primary"
         searchLabel={message('assets.search')} searchPlaceholder={message('assets.search')}
         errorMessage={message('panel.assetsLoadFailed')}
-        toolbarActions={(sourceId) => <AssetOptionsMenu sort={sort()} onSort={setSort}
+        toolbarActions={(sourceId) => <AssetOptionsMenu sort={assetSort()} onSort={setAssetSort}
           subfolders={sourceId === 'all-mounts' ? undefined : recursive()} onSubfolders={setRecursive} />}
         navigation={({ selectedId, select, folder, folders, navigate, mode, setMode }) => {
           let appliedFocus: { readonly mountId: string } | undefined
