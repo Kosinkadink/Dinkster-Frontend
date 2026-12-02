@@ -216,7 +216,7 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
 
   test('ASSET editor with a populated browser passes the layout audit', async ({ page }) => {
     await openEditor(page, 'image')
-    await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+    await page.getByRole('button', { name: 'Browse', exact: true }).click()
     const asset = page.getByTestId('asset-editor')
     await expect(asset).toBeVisible()
     await expect(asset.getByTestId('collection-panel')).toBeVisible()
@@ -227,7 +227,7 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
 
   test('ASSET editor with a staged selection passes the layout audit', async ({ page }) => {
     await openEditor(page, 'image')
-    await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+    await page.getByRole('button', { name: 'Browse', exact: true }).click()
     const asset = page.getByTestId('asset-editor')
     await expect(asset.getByTestId('collection-panel')).toBeVisible()
     await asset.getByTestId('collection-entry').first().click()
@@ -248,7 +248,7 @@ test.describe('asset and mount editors (mock dinkster backend)', () => {
     await expect(page.getByTestId('graph-canvas')).toBeVisible()
     await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
     await openEditor(page, 'image')
-    await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+    await page.getByRole('button', { name: 'Browse', exact: true }).click()
     const asset = page.getByTestId('asset-editor')
     await expect(asset.getByTestId('collection-panel')).toBeVisible()
     await asset.getByTestId('collection-entry').first().click()

@@ -495,7 +495,7 @@ describe('ASSET widget modal integration', () => {
     try {
       const chooser = mounted.root.querySelector<HTMLInputElement>('input[type="file"]')!
       const clicked = vi.spyOn(chooser, 'click').mockImplementation(() => {})
-      const add = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.startsWith('Upload a file'))!
+      const add = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Upload')!
       add.click()
       expect(clicked).toHaveBeenCalledOnce()
       expect(mounted.root.querySelector('dialog')).toBeNull()
@@ -506,31 +506,7 @@ describe('ASSET widget modal integration', () => {
     } finally { mounted.unmount() }
   })
 
-  it.each([null, {
-    generic: 7 * 1024 * 1024, 'media/image': 9 * 1024 * 1024, 'media/audio': 12 * 1024 * 1024,
-    'media/video': 18 * 1024 * 1024, 'media/model3d': 5 * 1024 * 1024, 'data/latent': 15 * 1024 * 1024,
-  }])('shows the quick-list import policy before choosing a file: %j', async (policy) => {
-    const mounted = catalogAssetEditor('file/binary', undefined, null, false, true)
-    const registry = buildDinksterRegistry(asConnectionId('native'), {
-      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: {}, dinkster: { uploadLimits: policy },
-    })
-    Object.assign(mounted.app, { registryForTab: () => registry })
-    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
-      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
-    try {
-      const add = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) =>
-        button.textContent?.includes(policy === null ? 'Add a file from this computer' : 'Upload a file'))
-      expect(add).toBeDefined()
-      expect(add!.textContent).toBe(policy === null ? 'Add a file from this computer' : 'Upload a fileup to 7 MB')
-      const clicked = vi.spyOn(mounted.root.querySelector<HTMLInputElement>('input[type="file"]')!, 'click').mockImplementation(() => {})
-      add!.click()
-      expect(clicked).toHaveBeenCalledOnce()
-      expect(mounted.root.querySelector('dialog')).toBeNull()
-      expect(mounted.dispatchTo).not.toHaveBeenCalled()
-    } finally { dispose() }
-  })
-
-  it('uses the same upload name and cap in the quick list and picker for the selected transfer', async () => {
+  it('names the picker upload for the selected transfer', async () => {
     for (const capabilities of [
       { importFile: true, importProgress: true },
       { importFile: false, importProgress: true },
@@ -559,9 +535,8 @@ describe('ASSET widget modal integration', () => {
         viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
       try {
         const native = capabilities.importFile && capabilities.importProgress
-        await vi.waitFor(() => expect(mounted.root.textContent).toContain(native ? 'Add a file from this computer' : 'up to 7 MB'))
-        expect(mounted.root.textContent).not.toContain(native ? 'up to 7 MB' : 'Add a file from this computer')
-        const browse = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Browse folders')!
+        const browse = await vi.waitFor(() => [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Browse')!)
+        expect(mounted.root.textContent).not.toContain('up to')
         browse.click()
         expect(mounted.root.textContent).not.toMatch(/uploads up to/i)
         await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-editor"]')).not.toBeNull())
@@ -574,7 +549,7 @@ describe('ASSET widget modal integration', () => {
     }
   })
 
-  it('shows the focused file without changing the saved quick-list selection', async () => {
+  it('marks the file in use and picks only the focused file on Enter', async () => {
     const initial = { digest: `blake3:${'b'.repeat(64)}`, name: 'saved.safetensors', size: 20,
       mediaType: 'application/x-safetensors', virtualPath: 'mounts/left/saved.safetensors' }
     const mounted = catalogAssetEditor('file/binary', undefined, initial, false, true)
@@ -585,10 +560,11 @@ describe('ASSET widget modal integration', () => {
     const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
       viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
     try {
-      await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-quick-caption"]')?.textContent).toContain('mounts/left/saved.safetensors'))
+      await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(2))
       const rows = mounted.root.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')
+      expect(rows[0]!.querySelector('.asset-quick-check')).not.toBeNull()
+      expect(rows[1]!.querySelector('.asset-quick-check')).toBeNull()
       rows[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
-      expect(mounted.root.querySelector('[data-testid="asset-quick-caption"]')?.textContent).toContain('mounts/right/other.safetensors')
       expect(rows[0]!.getAttribute('aria-selected')).toBe('true')
       expect(rows[1]!.getAttribute('aria-selected')).toBe('false')
       expect(mounted.dispatchTo).not.toHaveBeenCalled()
@@ -696,10 +672,9 @@ describe('ASSET widget modal integration', () => {
     } finally { dispose() }
   })
 
-  it.each([1, 2])('keeps quick-list mount scope through filtering, views and scroll pages with %s mounts', async (count) => {
-    const scopeKey = 'dinkster.asset-quick-scope:file/binary'
+  it.each([1, 2])('opens the quick list at All and keeps a chosen place through filtering, views and scroll pages with %s mounts', async (count) => {
     const viewKey = 'dinkster.asset-quick-view:file/binary'
-    localStorage.removeItem(scopeKey); localStorage.removeItem(viewKey)
+    localStorage.removeItem(viewKey)
     const mounted = catalogAssetEditor('file/binary', undefined, null, false, true)
     mounted.connection.listMounts.mockResolvedValue([
       { id: 'left', mode: 'read', state: 'ready', kind: 'file/binary' },
@@ -718,14 +693,12 @@ describe('ASSET widget modal integration', () => {
       expect(mounted.connection.listMountEntries).toHaveBeenLastCalledWith(undefined, expect.objectContaining({
         mountIds: count === 1 ? ['left'] : ['left', 'right'], recursive: true, sort: 'newest',
       }))
-      const mount = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-quick-mount"]')
-      if (count === 1) expect(mount).toBeNull()
-      else {
-        mount!.click()
-        expect(document.querySelector('[data-option-id="mount:absent"]')).toBeNull()
-        document.querySelector<HTMLElement>('[data-option-id="mount:right"]')!.click()
+      if (count === 2) {
+        mounted.root.querySelector<HTMLButtonElement>('.asset-place .dinkster-menu-trigger')!.click()
+        const places = [...document.querySelectorAll<HTMLButtonElement>('.dinkster-menu-item')]
+        expect(places.map((item) => item.textContent?.trim())).toEqual(['All', 'left', 'right'])
+        places[2]!.click()
         await vi.waitFor(() => expect(mounted.connection.listMountEntries).toHaveBeenLastCalledWith('right', expect.anything()))
-        expect(localStorage.getItem(scopeKey)).toBe('mount:right')
       }
       const field = mounted.root.querySelector<HTMLInputElement>('input[role="combobox"]')!
       field.value = 'newer'; field.dispatchEvent(new InputEvent('input', { bubbles: true }))
@@ -745,10 +718,10 @@ describe('ASSET widget modal integration', () => {
         viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
       try {
         await vi.waitFor(() => expect(mounted.root.textContent).toContain('newer.safetensors'))
-        expect(mounted.connection.listMountEntries).toHaveBeenLastCalledWith(count === 1 ? undefined : 'right', expect.not.objectContaining({ q: 'newer' }))
+        expect(mounted.connection.listMountEntries).toHaveBeenLastCalledWith(undefined, expect.not.objectContaining({ q: 'newer' }))
         expect(mounted.root.querySelector('.collection-items.grid')).not.toBeNull()
       } finally { reopened() }
-    } finally { dispose(); localStorage.removeItem(scopeKey); localStorage.removeItem(viewKey) }
+    } finally { dispose(); localStorage.removeItem(viewKey) }
   })
 
   it('uses grouped model variants with kind-scoped scans and commits an exact variant ref', async () => {

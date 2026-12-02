@@ -48,7 +48,7 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
         y: canvas.top + 180 + row.height * scale / 2 }
     }, scale)
     await page.mouse.click(point.x, point.y)
-    await expect(popup.getByRole('button', { name: 'Browse folders', exact: true })).toBeVisible()
+    await expect(popup.getByRole('button', { name: 'Browse', exact: true })).toBeVisible()
     await expect(popup.locator('[data-collection-state="loading"], [aria-busy="true"]')).toHaveCount(0)
     const box = (await popup.boundingBox())!
     const field = (await page.locator('.dinkster-canvas-field-row').boundingBox())!
@@ -77,7 +77,7 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
     return { x: canvas.left + 240 + node.layout.width, y: canvas.top + top + row.height }
   })
   await page.mouse.click(point.x, point.y)
-  await expect(popup.getByRole('button', { name: 'Browse folders', exact: true })).toBeVisible()
+  await expect(popup.getByRole('button', { name: 'Browse', exact: true })).toBeVisible()
   await expect(popup.locator('[data-collection-state="loading"], [aria-busy="true"]')).toHaveCount(0)
   const field = (await page.locator('.dinkster-canvas-field-row').boundingBox())!
   // The list places itself again once its loaded height is known.
@@ -225,7 +225,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     })
     const { x, y } = (await point.jsonValue())!
     await page.mouse.click(x, y)
-    const browse = page.getByRole('button', { name: 'Browse folders', exact: true })
+    const browse = page.getByRole('button', { name: 'Browse', exact: true })
     if (await browse.isVisible()) await browse.click()
     await expect(page.getByTestId('asset-editor')).toBeVisible()
   }

@@ -196,7 +196,7 @@ test('audio chooser uses the waveform to seek and toggles the chosen file', asyn
     return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
   })
   await page.mouse.dblclick(point.x, point.y)
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const editor = page.getByTestId('asset-editor')
   await expect(editor).toBeVisible()
   await editor.screenshot({ path: info.outputPath('chooser-empty.png') })
@@ -266,7 +266,7 @@ for (const denied of [true, false]) test(`recording asset flow, permission denie
     return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
   })
   await page.mouse.dblclick(point.x, point.y)
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const recorder = page.getByRole('region', { name: 'Record audio', exact: true })
   await expect(recorder).toBeVisible()
   await page.getByTestId('asset-editor').screenshot({ path: info.outputPath('recorder-ready.png') })

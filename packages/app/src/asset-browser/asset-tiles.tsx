@@ -307,7 +307,7 @@ export function AssetCard(props: AssetTileProps) {
       <AssetPicture entry={props.entry} preview={preview()} place="card" />
       <Show when={props.picked}>{(picked) => <PickedMark picked={picked()} />}</Show>
     </span>
-    <Show when={props.pictureOnly !== true}>
+    <Show when={props.pictureOnly !== true} fallback={<span class="dinkster-visually-hidden">{props.entry.title}</span>}>
       <span class="asset-card-name" data-tooltip-label={props.entry.title} data-tooltip-visible-label>{props.entry.title}</span>
       <span class="asset-card-fact">{facts()}</span>
     </Show>
