@@ -61,6 +61,8 @@ import { resolveWidgetTap } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity } from '../schema/elaborate.js'
 import { graphAllocator } from './alloc.js'
 import type { CommandDefinition, CommandExecutionContext, TransactionBuilder } from './contract.js'
+import { createTransactionBuilder } from './contract.js'
+import { newBoundaryDisplayName } from './command-support.js'
 import { groupAllocationFloor } from '../group-alloc.js'
 import { belongsToGroup, initialGroupMembership, remapGroupMembership } from '../group-membership.js'
 import { decodeModePanelConfig, MODE_PANEL_TYPE } from '../surfaces/mode-panel.js'
@@ -486,6 +488,16 @@ const subgraphImport: CommandDefinition = {
 
 const subgraphExtract: CommandDefinition = {
   id: 'subgraph.extract',
+  prepareForSharedReplay(doc, params, context, actor) {
+    const tx = createTransactionBuilder(doc, actor)
+    const diagnostics = subgraphExtract.run(doc, params, tx, context)
+    if (diagnostics.some((item) => item.severity === 'error')) return { ok: false, diagnostics }
+    const graph = Object.values(tx.current.graphs).find((graph) => doc.graphs[graph.id] === undefined)!
+    const boundaryDisplayNames = Object.fromEntries(['inputs', 'outputs'].flatMap((side) =>
+      boundaryItems(graph.boundary, side as 'inputs' | 'outputs').flatMap((item) =>
+        item.displayName === undefined ? [] : [[item.id, item.displayName]])))
+    return { ok: true, params: { ...(params as JsonObject), boundaryDisplayNames } }
+  },
   run(doc, params, tx, context) {
     if (!isObj(params) || typeof params.graphId !== 'string' || !Array.isArray(params.instancePath) ||
         !params.instancePath.every((id) => typeof id === 'string') || !isObj(params.selection) ||
@@ -676,8 +688,16 @@ const subgraphExtract: CommandDefinition = {
     const inputIdByBoundary = new Map(enclosingInputs.map((cut, index) => [cut.itemId, enclosingInputNames[index]!.id]))
     const outputIdBySource = new Map(audit.outputs.map((cut, index) => [endpointKey(cut.source), outputNames[index]!.id]))
 
+    const nameOf = (id: string, binding: Parameters<typeof newBoundaryDisplayName>[2], side: 'inputs' | 'outputs'): { displayName?: string } => {
+      const label = context.kind === 'initial'
+        ? newBoundaryDisplayName(doc, graphId, binding, side, context)
+        : isObj(params.boundaryDisplayNames) && typeof params.boundaryDisplayNames[id] === 'string'
+          ? params.boundaryDisplayNames[id] as string : undefined
+      return label === undefined || label === id ? {} : { displayName: label }
+    }
     const innerBoundaryInputs: BoundaryItem[] = audit.inputs.map((cut, index) => ({
       id: inputNames[index]!.id,
+      ...nameOf(inputNames[index]!.id, { kind: 'port', ...cut.targets[0]! }, 'inputs'),
       binds: { kind: 'port', ...remapPort(cut.targets[0]!, nodeIds) },
       ...(cut.targets.length > 1 ? {
         alsoBinds: cut.targets.slice(1).map((target) => ({ kind: 'port' as const, ...remapPort(target, nodeIds) })),
@@ -693,6 +713,9 @@ const subgraphExtract: CommandDefinition = {
     for (const [index, cut] of audit.outputs.entries()) {
       innerBoundaryOutputs.push({
         id: outputNames[index]!.id,
+        ...nameOf(outputNames[index]!.id, isWidgetTapRef(cut.source)
+          ? { kind: 'widgetTap', node: cut.source.node, tap: cut.source.tap }
+          : { kind: wholeOutput(cut) ? 'construct' : 'port', ...cut.source }, 'outputs'),
         binds: isWidgetTapRef(cut.source)
           ? { kind: 'widgetTap', node: asNodeId(nodeIds.get(cut.source.node)!), tap: cut.source.tap }
           : { kind: wholeOutput(cut) ? 'construct' : 'port', ...remapPort(cut.source, nodeIds) },
