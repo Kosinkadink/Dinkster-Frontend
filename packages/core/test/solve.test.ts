@@ -201,13 +201,13 @@ describe('solver problems in the reader\'s words', () => {
   }
 
   it.each([
-    ['solve.linkMismatch', image, latent, 'Samples needs latent data, but Load image sends an image.'],
-    ['solve.listIntoScalar', { kind: 'list', element: image }, image, 'Samples needs one image, but Load image sends a list of images.'],
-    ['solve.scalarIntoList', image, { kind: 'list', element: image }, 'Samples needs a list of images, but Load image sends one image.'],
-    ['solve.tupleArity', { kind: 'tuple', elements: [image, latent] }, { kind: 'tuple', elements: [image, latent, image] }, 'Samples needs a group of 3 values, but Load image sends a group of 2.'],
-    ['solve.linkMismatch', { kind: 'asset', element: image }, { kind: 'union', names: ['asset<LATENT>', 'INT'] }, 'Samples needs stored latent data or a whole number, but Load image sends a stored image.'],
-    ['solve.linkMismatch', { kind: 'stream', element: image }, { kind: 'stream', element: latent }, 'Samples needs a stream of latent values, but Load image sends a stream of images.'],
-    ['solve.linkMismatch', { kind: 'concrete', name: 'constructor' }, latent, 'Samples needs latent data, but Load image sends constructor.'],
+    ['solve.linkMismatch', image, latent, 'samples needs latent data, but Load image sends an image.'],
+    ['solve.listIntoScalar', { kind: 'list', element: image }, image, 'samples needs one image, but Load image sends a list of images.'],
+    ['solve.scalarIntoList', image, { kind: 'list', element: image }, 'samples needs a list of images, but Load image sends one image.'],
+    ['solve.tupleArity', { kind: 'tuple', elements: [image, latent] }, { kind: 'tuple', elements: [image, latent, image] }, 'samples needs a group of 3 values, but Load image sends a group of 2.'],
+    ['solve.linkMismatch', { kind: 'asset', element: image }, { kind: 'union', names: ['asset<LATENT>', 'INT'] }, 'samples needs stored latent data or a whole number, but Load image sends a stored image.'],
+    ['solve.linkMismatch', { kind: 'stream', element: image }, { kind: 'stream', element: latent }, 'samples needs a stream of latent values, but Load image sends a stream of images.'],
+    ['solve.linkMismatch', { kind: 'concrete', name: 'constructor' }, latent, 'samples cannot take Load image.'],
     ['solve.linkMismatch', { kind: 'concrete', name: 'seg-pack.SEGS' }, { kind: 'concrete', name: 'other-pack.SEGS' }, 'Expected SEGS from other-pack; got SEGS from seg-pack.'],
     ['solve.varConflict', { kind: 'concrete', name: 'seg-pack.SEGS' }, T('private', ['other-pack.SEGS']), 'Expected SEGS from other-pack; got SEGS from seg-pack.'],
   ] as const)('names the title, shown row and types for %s', (code, from, to, text) => {
@@ -221,7 +221,7 @@ describe('solver problems in the reader\'s words', () => {
   it('names the source row only when the source has several outputs', () => {
     const from = source(image)
     const problem = pair({ ...from, body: [...from.body, output('other_internal', latent)] }, sink(latent)).diagnostics[0]
-    expect(problem?.message).toBe('Decode: Samples needs latent data, but the output picture of Load image sends an image.')
+    expect(problem?.message).toBe('Decode: samples needs latent data, but picture of Load image sends an image.')
   })
 
   it('uses catalog names without treating a pack IMAGE as the builtin image', () => {
@@ -235,19 +235,19 @@ describe('solver problems in the reader\'s words', () => {
       links: { wire: { from: ['source', 'source_internal'], to: ['sink', 'target_internal'] } },
     }), resolve)
     expect(result.diagnostics.map((problem) => problem.message))
-      .toEqual(['Decode: Samples needs a list of SEGS values, but Load images sends one IMAGE.'])
+      .toEqual(['Decode: samples needs a list of SEGS values, but Load images sends one IMAGE.'])
     expect(result.diagnostics[0]?.accessibleDescription).toBe('list<other-pack.SEGS>, seg-pack.IMAGE')
   })
 
   it('describes a required value that may be absent', () => {
     const target = named('Decode', [{ ...input('target_internal', image), displayName: 'samples', onAbsent: 'fail' }])
     const problem = pair(source(image, true), target).diagnostics.find((diagnostic) => diagnostic.code === 'solve.maybeAbsent')
-    expect(problem?.message).toBe('Decode: Samples needs a value, but Load image may send nothing.')
+    expect(problem?.message).toBe('Decode: samples needs a value, but Load image may send nothing.')
   })
 
   it('identifies the missing connected input', () => {
     const problem = pair(source(image), named('Decode', [])).diagnostics.find((diagnostic) => diagnostic.code === 'solve.portMissing')
-    expect(problem?.message).toBe('Decode: This node no longer has the input "target_internal". A wire is still connected to it.')
+    expect(problem?.message).toBe('Decode: It no longer has target_internal. A wire is still connected to it.')
   })
 
   it('names an outer input rather than claiming the receiving node sends its own value', () => {
@@ -256,12 +256,12 @@ describe('solver problems in the reader\'s words', () => {
     const problem = solveGraphTypes(def, () => target, {
       projectedInputs: [{ to: { node: n('consumer_internal'), port: asPortId('target_internal') }, type: image }],
     }).diagnostics.find((diagnostic) => diagnostic.code === 'solve.linkMismatch')
-    expect(problem?.message).toBe('Decode: Samples needs latent data, but the outer input sends an image.')
+    expect(problem?.message).toBe('Decode: samples needs latent data, but the outer input sends an image.')
   })
 
   it.each([
     [{ kind: 'tuple', elements: [image, latent] }, 'Position 3 was chosen, but the group has 2 values.'],
-    [image, 'Value needs a group and a fixed position in it.'],
+    [image, 'value needs a group and a fixed position in it.'],
   ] as const)('explains an invalid group position on the shown output for %j', (type, message) => {
     const groupSource = source(type)
     const get = { ...tupleGet, displayName: 'Pick value', body: tupleGet.body.map((row) => row.kind === 'output' ? { ...row, displayName: 'value' } : row) }
@@ -274,7 +274,7 @@ describe('solver problems in the reader\'s words', () => {
   })
 
   it.each([
-    ['IMAGE', 'LATENT', 'The inputs must be the same type, but the input branch 1 is an image and the input branch 2 is latent data.'],
+    ['IMAGE', 'LATENT', 'The inputs must be the same type, but branch 1 is an image and branch 2 is latent data.'],
     ['seg-pack.SEGS', 'other-pack.SEGS', 'Expected SEGS from seg-pack; got SEGS from other-pack.'],
   ])('names conflicting inputs %s and %s without the type variable', (first, second, message) => {
     const same = T('private_template')
@@ -302,12 +302,12 @@ describe('solver problems in the reader\'s words', () => {
       links: { l0: { from: ['a', 'source_internal'], to: ['b', 'in_internal'] }, l1: { from: ['b', 'out_internal'], to: ['c', 'target_internal'] } },
     })
     const problem = solveGraphTypes(def, (type) => type === img.type ? img : type === passthrough.type ? passthrough : target).diagnostics.find((diagnostic) => diagnostic.code === 'solve.varConflict')
-    expect(problem?.message).toBe('Switch: Image receives an image, but its output feeds the input samples of Decode, which needs latent data.')
+    expect(problem?.message).toBe('Switch: image receives an image, but its output feeds samples of Decode, which needs latent data.')
     expect(problem?.anchor?.port).toEqual({ node: 'b', port: 'in_internal' })
   })
 
   it.each([
-    [image, latent, 'Source is set to image, but Load image sends latent data.'],
+    [image, latent, 'source is set to image, but Load image sends latent data.'],
     [{ kind: 'concrete', name: 'other-pack.SEGS' }, { kind: 'concrete', name: 'seg-pack.SEGS' }, 'Expected SEGS from other-pack; got SEGS from seg-pack.'],
   ] as const)('names the selected type %j rather than the stored variant key', (selected, incoming, message) => {
     const target = named('Choose model', [{ kind: 'typeChoice', id: 'target_internal', displayName: 'source', required: true, rows: [], variants: [{ key: 'private_variant', type: selected, rows: [] }] }])
@@ -655,9 +655,10 @@ describe('MatchType resolution', () => {
     expect(solved.diagnostics).toEqual([
       expect.objectContaining({
         code: 'solve.varConflict',
-        message: 'LatentVariable: In needs latent data, but the outer input sends an image.',
+        message: 'LatentVariable: in needs latent data, but the outer input sends an image.',
         anchor: { port: to },
-        data: { edges: ['parent input'], nodeMessage: 'In needs latent data, but the outer input sends an image.' },
+        data: { edges: ['parent input'], nodeMessage: 'in needs latent data, but the outer input sends an image.',
+          nodeMessageParts: [{ kind: 'input', text: 'in' }, ' needs latent data, but the outer input sends an image.'] },
       }),
     ])
     expect(solved.diagnostics[0]!.message).not.toContain('links are marked')
@@ -1200,9 +1201,10 @@ describe('type choice MatchType binding', () => {
     expect(solved.diagnostics).toEqual([
       expect.objectContaining({
         code: 'solve.varConflict',
-        message: 'NarrowedMatchedSlot: Source is set to mask, but the input copy needs image.',
+        message: 'NarrowedMatchedSlot: source is set to mask, but copy needs image.',
         anchor: { port: { node: 'matched', port: 'source' } },
-        data: { edges: [], slotSelections: ['matched/source=mask'], nodeMessage: 'Source is set to mask, but the input copy needs image.' },
+        data: { edges: [], slotSelections: ['matched/source=mask'], nodeMessage: 'source is set to mask, but copy needs image.',
+          nodeMessageParts: [{ kind: 'input', text: 'source', type: 'MASK' }, ' is set to mask, but ', { kind: 'input', text: 'copy', type: 'MASK' }, ' needs image.'] },
       }),
     ])
   })
@@ -1289,9 +1291,10 @@ describe('a type variable fed two different types', () => {
       expect.objectContaining({
         severity: 'error',
         code: 'solve.varConflict',
-        message: 'Pair: The inputs must be the same type, but the input first is an image and the input second is latent data.',
+        message: 'Pair: The inputs must be the same type, but first is an image and second is latent data.',
         anchor: { port: { node: 'pair', port: 'second' }, link: 'l1' },
-        data: { node: 'pair', edges: ["link 'l0'", "link 'l1'"], nodeMessage: 'The inputs must be the same type, but the input first is an image and the input second is latent data.' },
+        data: { node: 'pair', edges: ["link 'l0'", "link 'l1'"], nodeMessage: 'The inputs must be the same type, but first is an image and second is latent data.',
+          nodeMessageParts: ['The inputs must be the same type, but ', { kind: 'input', text: 'first' }, ' is an image and ', { kind: 'input', text: 'second' }, ' is latent data.'] },
       }),
     ])
     expect(solved.linkVerdicts.get('l0' as never)).toBe('mismatch')
@@ -1306,7 +1309,7 @@ describe('a type variable fed two different types', () => {
         l1: { from: ['sw', 'out'], to: ['pair', 'first'] },
         l2: { from: ['lat', 'out'], to: ['pair', 'second'] },
       },
-    }))).toEqual([{ severity: 'error', message: 'Pair: The inputs must be the same type, but the input first is an image and the input second is latent data.', node: 'pair' }])
+    }))).toEqual([{ severity: 'error', message: 'Pair: The inputs must be the same type, but first is an image and second is latent data.', node: 'pair' }])
   })
 
   it('stays a warning when the engine would run the node', () => {
@@ -1360,12 +1363,12 @@ describe('a type variable fed two different types', () => {
       },
     })
     expect(conflicts(switchWith('runtime'))).toEqual([
-      { severity: 'error', message: 'PickSwitch: The inputs must be the same type, but the input branch 1 is an image and the input branch 2 is latent data.', node: 'sw' },
+      { severity: 'error', message: 'PickSwitch: The inputs must be the same type, but branch 1 is an image and branch 2 is latent data.', node: 'sw' },
     ])
     // Only the picked branch runs, so it is a warning on the Switch, in the error's words.
     for (const pick of ['known', 'stored'] as const) {
       expect(conflicts(switchWith(pick))).toEqual([
-        { severity: 'warning', message: 'PickSwitch: The inputs must be the same type, but the input branch 1 is an image and the input branch 2 is latent data.', node: 'sw' },
+        { severity: 'warning', message: 'PickSwitch: The inputs must be the same type, but branch 1 is an image and branch 2 is latent data.', node: 'sw' },
       ])
       expect(solve(switchWith(pick)).diagnostics.find((d) => d.code === 'solve.varConflict')?.anchor?.port)
         .toEqual({ node: 'sw', port: 'branch.branch1' })

@@ -12,7 +12,9 @@ import Info from 'lucide-solid/icons/info'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import type { LucideIcon } from 'lucide-solid'
 import { canvasPaintTokens } from '@dinkster/canvas'
+import type { MessageName, MessageParts } from '@dinkster/core'
 import { ProductButton } from './controls.js'
+import { ProductMessageText } from './name-chip.js'
 
 export type ProblemBoxKind = 'error' | 'warning' | 'info'
 
@@ -30,9 +32,10 @@ export interface ProblemBoxViewLine {
   readonly kind: ProblemBoxKind
   /** The row the problem is on; absent for a problem of the node as a whole. */
   readonly row?: string
-  /** The row's name as the node shows it. */
-  readonly rowName?: string
-  readonly message: string
+  /** The row's name as the node shows it; a plain name is an input's. */
+  readonly rowName?: string | MessageName
+  /** The sentence; its marked names are drawn as names. */
+  readonly message: string | MessageParts
   readonly accessibleDescription?: string
   readonly actions: readonly ProblemBoxViewAction[]
 }
@@ -175,11 +178,12 @@ export function ProblemLines(props: {
             </Show>
             <p ref={text} class="problem-box-text">
               <Show when={line().rowName}>
-                {(name) => <span class="problem-box-row">{name()}: </span>}
+                {(name) => <><span class="problem-box-row"><ProductMessageText
+                  parts={[typeof name() === 'string' ? { kind: 'input', text: name() as string } : name() as MessageName]} /></span>{' '}</>}
               </Show>
               <span class="problem-box-message">
-                <For each={line().message.split(quotedRun)}>{(part, index) =>
-                  index() % 2 === 1 ? <span class="problem-box-quoted">{part}</span> : part}</For>
+                <ProductMessageText parts={line().message} text={(run) => <For each={run.split(quotedRun)}>{(part, index) =>
+                  index() % 2 === 1 ? <span class="problem-box-quoted">{part}</span> : part}</For>} />
               </span>
             </p>
             <Show when={line().actions.length > 0}>

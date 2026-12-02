@@ -7,10 +7,15 @@ import {
   inputsOf,
   outputsOf,
   parseOccurrenceKey,
+  messageName,
+  messagePlainText,
+  nameList,
   subgraphDefIdOf,
   t,
+  tNames,
   type Diagnostic,
   type DiagnosticRef,
+  type MessageParts,
   type NodeSchema,
   type Occurrence,
   type WorkflowDocument,
@@ -638,34 +643,39 @@ export function compilerProblemMessage(
   diagnostic: Diagnostic,
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
-): string | undefined {
+): MessageParts | undefined {
   if (diagnostic.origin === 'validation') {
     if (typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
     const key = ENGINE_SENTENCES[diagnostic.code] ?? APP_CHECK_SENTENCES[diagnostic.code]
-    return key === undefined ? undefined : t(key)
+    return key === undefined ? undefined : tNames(key)
   }
   if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
   if (diagnostic.code === 'dinksterGraph.gatherNonConcrete' || diagnostic.code === 'dinksterGraph.flattenNonConcrete') {
-    return t('problemBox.collectedTypeUnknown')
+    return tNames('problemBox.collectedTypeUnknown')
   }
-  if (diagnostic.code === 'compile.region.bypassUnsupported') return t('problemBox.repeatCannotBypass')
+  if (diagnostic.code === 'compile.region.bypassUnsupported') return tNames('problemBox.repeatCannotBypass')
+  const cycle = diagnostic.data?.['cycle']
+  if (diagnostic.code === 'dinksterGraph.cycle' && Array.isArray(cycle) && cycle.every((title) => typeof title === 'string')) {
+    const others = (cycle as readonly string[]).slice(1).map((title) => messageName('node', title))
+    return others.length === 0 ? tNames('problemBox.cycleSelf') : tNames('problemBox.cycle', { nodes: nameList(others) })
+  }
   const input = diagnostic.data?.['input']
   const output = diagnostic.data?.['output']
-  if (diagnostic.code === 'compile.port.unknownInput' && typeof input === 'string') return t('problemBox.inputGone', { input })
+  if (diagnostic.code === 'compile.port.unknownInput' && typeof input === 'string') return tNames('problemBox.inputGone', { input: messageName('input', input) })
   if (diagnostic.code === 'compile.port.unknownOutput' && typeof output === 'string') {
     const count = diagnostic.data?.['wireCount']
     return typeof count === 'number' && count > 1
-      ? t('problemBox.outputGoneMany', { output, count }) : t('problemBox.outputGone', { output })
+      ? tNames('problemBox.outputGoneMany', { output: messageName('output', output), count }) : tNames('problemBox.outputGone', { output: messageName('output', output) })
   }
-  if (diagnostic.code === 'compile.value.unknownInput' && typeof input === 'string') return t('problemBox.fieldGone', { field: input })
+  if (diagnostic.code === 'compile.value.unknownInput' && typeof input === 'string') return tNames('problemBox.fieldGone', { field: messageName('input', input) })
   if (diagnostic.code === 'compile.bypass.unrouted' && typeof diagnostic.data?.['outputName'] === 'string') {
-    return t('problemBox.bypassNoInput', { output: diagnostic.data['outputName'] })
+    return tNames('problemBox.bypassNoInput', { output: messageName('output', diagnostic.data['outputName']) })
   }
   if (diagnostic.code === 'compile.tap.novalue' || diagnostic.code === 'compile.knownValue.novalue' || diagnostic.code === 'compile.tap.secret') {
     const field = diagnostic.data?.['inputName']
     return typeof field === 'string' && typeof diagnostic.data?.['secret'] === 'boolean'
-      ? t(diagnostic.data['secret'] ? 'problemBox.secretNotPassed' : 'problemBox.noValueToPass', { field })
-      : t('problemBox.noValueHere')
+      ? tNames(diagnostic.data['secret'] ? 'problemBox.secretNotPassed' : 'problemBox.noValueToPass', { field: messageName('input', field) })
+      : tNames('problemBox.noValueHere')
   }
   if (diagnostic.code.startsWith('boundary.') && document !== undefined) {
     for (const ref of diagnostic.refs ?? []) {
@@ -675,7 +685,7 @@ export function compilerProblemMessage(
       const side = ref.direction === 'input' ? 'inputs' : 'outputs'
       const item = child?.boundary === undefined ? undefined : boundaryItems(child.boundary, side).find((entry) => entry.id === ref.portId)
       if (item === undefined) continue
-      if (diagnostic.code === 'boundary.danglingNode') return t('problemBox.innerNodeGone')
+      if (diagnostic.code === 'boundary.danglingNode') return tNames('problemBox.innerNodeGone')
       if (item.binds.kind !== 'port') continue
       const origin = diagnostic.data?.['boundarySource'] as DiagnosticRef | undefined
       const source = origin?.graphId !== undefined && origin.nodeId !== undefined
@@ -683,16 +693,16 @@ export function compilerProblemMessage(
       const title = source?.title || (source === undefined || registry === undefined ? undefined : documentResolver(document, registry.resolve)(source.type)?.displayName)
       if (diagnostic.code === 'boundary.unknownPort') {
         return ref.direction === 'input'
-          ? title === undefined ? t('problemBox.inputSourceGone') : t('problemBox.namedInputSourceGone', { node: title })
-          : title === undefined ? t('problemBox.outputSourceGone') : t('problemBox.namedOutputSourceGone', { node: title })
+          ? title === undefined ? tNames('problemBox.inputSourceGone') : tNames('problemBox.namedInputSourceGone', { node: messageName('node', title) })
+          : title === undefined ? tNames('problemBox.outputSourceGone') : tNames('problemBox.namedOutputSourceGone', { node: messageName('node', title) })
       }
       if (diagnostic.code === 'boundary.memberMissing' && ref.direction === 'input' && title !== undefined) {
-        return t('problemBox.memberGone', { node: title })
+        return tNames('problemBox.memberGone', { node: messageName('node', title) })
       }
     }
   }
   const own = ownSentence(diagnostic)
-  if (own !== undefined) return own
+  if (own !== undefined) return [own]
   // Reaching the generic sentences below means a run check has no sentence of its own, which is a bug.
   const rawNames: string[] = []
   if (document !== undefined && registry !== undefined) {
@@ -714,7 +724,7 @@ export function compilerProblemMessage(
   const message = diagnostic.message
   const compilerWords = message.includes('[') || /\b(?:boundary|port)\b/iu.test(message) || rawNames.some((name) =>
     new RegExp(`(^|['"./])${name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}($|['".:/])`, 'u').test(message))
-  return compilerWords ? t(diagnosticBlocksExecution(diagnostic) ? 'problemBox.cannotRunWiring' : 'problemBox.wiringWarning') : undefined
+  return compilerWords ? tNames(diagnosticBlocksExecution(diagnostic) ? 'problemBox.cannotRunWiring' : 'problemBox.wiringWarning') : undefined
 }
 
 /** Adds drawn names without exposing compiler addresses in Problems. */
@@ -724,7 +734,7 @@ export function problemDisplay(
   registry: ProblemSchemaRegistry | undefined,
 ): string {
   const compilerMessage = compilerProblemMessage(diagnostic, document, registry)
-  if (compilerMessage !== undefined) return compilerMessage
+  if (compilerMessage !== undefined) return messagePlainText(compilerMessage)
   if (typeof diagnostic.data?.['nodeMessage'] === 'string') return diagnostic.message
   if (document === undefined || registry === undefined || diagnostic.refs?.length === 0 || diagnostic.refs === undefined) {
     return diagnostic.message
