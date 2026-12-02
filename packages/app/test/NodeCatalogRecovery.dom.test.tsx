@@ -10,7 +10,7 @@ it('withholds unknown recovery facts and retains the answer while a conflicting 
   const backend = app.backends.get()[0]!
   let answer!: (value: ProjectNeeds) => void
   vi.spyOn(backend.connection, 'projectNeeds').mockImplementation(() => new Promise((resolve) => { answer = resolve }))
-  vi.spyOn(backend.connection, 'getProject').mockResolvedValue({ revision: 'known' } as Awaited<ReturnType<typeof backend.connection.getProject>>)
+  vi.spyOn(backend.connection, 'getProject').mockResolvedValue({ id: 'default', name: 'Default', created: '2026-12-02', revision: 3, deleted: false })
   vi.spyOn(backend.connection, 'enableAllInstalledProjectPacks').mockRejectedValue(new ProjectRevisionConflictError('Changed'))
   const root = document.createElement('div')
   document.body.append(root)
