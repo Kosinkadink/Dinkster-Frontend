@@ -285,7 +285,7 @@ const sectionSettings = () => (
     <ProductCheckbox label="Start closed on new nodes" />
     <div class="dinkster-actions boundary-tree-actions">
       <span class="boundary-tree-quiet">Keeps its rows.</span>
-      <ProductButton density="panel" intent="remove" fill="solid">
+      <ProductButton density="panel" intent="remove">
         <ProductIcon icon={Trash2} />
         Remove section
       </ProductButton>
@@ -319,7 +319,7 @@ const problemSettings = () => (
       <span>Removed from "Detail pass".</span>
     </div>
     <div class="dinkster-actions boundary-tree-actions">
-      <ProductButton density="panel" intent="remove" fill="solid">
+      <ProductButton density="panel" intent="remove">
         <ProductIcon icon={Trash2} />
         Remove row
       </ProductButton>
@@ -596,7 +596,7 @@ export function BoundaryTreeGallery() {
               subgraph node.
             </span>
             <div class="dinkster-actions boundary-tree-actions">
-              <ProductButton density="panel" intent="add" fill="solid">
+              <ProductButton density="panel" intent="add">
                 <ProductIcon icon={Plus} />
                 Add section
               </ProductButton>

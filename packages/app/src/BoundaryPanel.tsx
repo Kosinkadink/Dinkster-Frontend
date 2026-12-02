@@ -1163,7 +1163,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                 <UiButton
                   type="button"
                   density="panel"
-                  fill="solid"
+                 
                   data-testid="boundary-clear-limits"
                   disabled={editingDisabled()}
                   onClick={() => void dispatch('boundary.setLimits', { itemId: id(), min: null, max: null }, rowKey(row()))}
@@ -1332,7 +1332,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                 type="button"
                 density="panel"
                 intent="remove"
-                fill="solid"
+               
                 data-testid="boundary-remove"
                 disabled={editingDisabled()}
                 onClick={() => { if (usedIn() > 1) setConfirmingRemove(id()); else void remove(row()) }}
@@ -1419,7 +1419,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             type="button"
             density="panel"
             intent="remove"
-            fill="solid"
+           
             data-testid="boundary-section-remove"
             disabled={editingDisabled()}
             onClick={() => void editSection(section().id, () => undefined)}
@@ -1440,7 +1440,7 @@ export function BoundaryPanel(props: { app: AppState }) {
 
   const AddSection = () => (
     <div class="dinkster-actions boundary-tree-actions">
-      <UiButton type="button" density="panel" intent="add" fill="solid" data-testid="boundary-add-section" disabled={editingDisabled()} onClick={() => void newSection()}>
+      <UiButton type="button" density="panel" intent="add" data-testid="boundary-add-section" disabled={editingDisabled()} onClick={() => void newSection()}>
         <ProductIcon icon={Plus} />
         {message('boundaryPanel.section.add')}
       </UiButton>
@@ -1456,7 +1456,7 @@ export function BoundaryPanel(props: { app: AppState }) {
           title={message('boundaryPanel.empty.title')}
           hint={message('boundaryPanel.empty.hint')}
           action={availableDefinitions().length > 0 ? <For each={availableDefinitions()}>
-            {(entry) => <UiButton icon={Group} type="button" fill="solid" onClick={() => pushGraph(entry.tab, entry.def.id, entry.nodeId)}>
+            {(entry) => <UiButton icon={Group} type="button" onClick={() => pushGraph(entry.tab, entry.def.id, entry.nodeId)}>
               {message('boundaryPanel.empty.open', { name: entry.def.name })}
             </UiButton>}
           </For> : undefined}
@@ -1600,7 +1600,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                   <p class="boundary-tree-quiet">{message('boundaryPanel.button.description')}</p>
                   <Show when={confirmingRemove() === button().id} fallback={
                     <div class="dinkster-actions boundary-tree-actions">
-                      <UiButton type="button" density="panel" intent="remove" fill="solid" disabled={editingDisabled()}
+                      <UiButton type="button" density="panel" intent="remove" disabled={editingDisabled()}
                         onClick={() => { if (usedIn() > 1) setConfirmingRemove(button().id); else void dispatch('boundary.hideButton', { itemId: button().id }, `button:${button().id}`) }}>
                         <ProductIcon icon={Trash2} />{message('boundaryPanel.remove')}
                       </UiButton>
