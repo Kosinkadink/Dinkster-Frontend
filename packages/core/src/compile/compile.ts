@@ -3316,8 +3316,10 @@ function compileImpl(
         port: output.address.port as PortRef['port'],
       }
     }
+    const title = fn.node.title || resolveNode(fn.graphId, fn.node)?.displayName
     return {
       anchor: { occurrence: fn.occ },
+      ...(title ? { title } : {}),
       inputTypes,
       inputPorts,
       outputTypes,

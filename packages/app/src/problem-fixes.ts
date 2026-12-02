@@ -1,4 +1,4 @@
-import { asNodeId, createSignal, diag, isOutsideStep, ruleProblemRefs, t, type Diagnostic, type DocumentSession, type StoredProblemFix, type StoredSaveTargetFix } from '@dinkster/core'
+import { asNodeId, createSignal, diag, isOutsideStep, messageName, ruleProblemRefs, t, type Diagnostic, type DocumentSession, type StoredProblemFix, type StoredSaveTargetFix } from '@dinkster/core'
 import Check from 'lucide-solid/icons/check'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
@@ -189,7 +189,8 @@ export class ProblemFixes {
       const text = offered.kind === 'rule' ? fix.message ?? offered.message
         : `${offered.label}: ${fix.message ?? t('problemFix.numberOutsideLimits', { value: String(offered.before) })}`
       const data = { problemFixKey: fix.key, nodeMessage: text,
-        ...(offered.kind === 'rule' ? { rule: offered.rule, hasFix: true, fields: offered.fields } : {}) }
+        ...(offered.kind === 'rule' ? { rule: offered.rule, hasFix: true, fields: offered.fields }
+          : { nodeMessageParts: [messageName('input', offered.label), ` ${fix.message ?? t('problemFix.numberOutsideLimits', { value: String(offered.before) })}`] }) }
       const diagnostic = diag('warning', offered.kind === 'rule' ? 'compile' : 'environment',
         offered.kind === 'rule' ? 'node.rule.failed' : 'automatic.numberOutsideLimits', `${title}: ${text}`, {
           ...(offered.kind === 'number' ? { refs: [{ graphId: offered.part.graphId, nodeId: offered.part.nodeId,

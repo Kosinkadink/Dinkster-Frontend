@@ -1872,6 +1872,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problems-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); flex-wrap: wrap; }
 .dinkster-problem-block { min-width: 0; padding: var(--dinkster-space-8); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); cursor: pointer; }
 .dinkster-context-menu:hover > .dinkster-problem-block, .dinkster-context-menu[aria-expanded='true'] > .dinkster-problem-block { background: var(--dinkster-interaction-hover); }
+/* The hovered block takes the chips' own surface, so they step back to the block's. */
+.dinkster-context-menu:is(:hover, [aria-expanded='true']) > .dinkster-problem-block .dinkster-name-chip { background: var(--dinkster-surface-quiet); }
 .dinkster-problem-block-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--dinkster-space-4); padding: var(--dinkster-space-4); overflow-wrap: anywhere; }
 .dinkster-problem-block-heading > span { color: var(--dinkster-text-secondary); }
 .dinkster-problem-block .problem-box-line { padding-inline: var(--dinkster-space-4); border: none; overflow-wrap: anywhere; }

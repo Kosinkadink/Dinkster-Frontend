@@ -8,6 +8,8 @@ import {
   type NodeSchema,
   type OutputSpec,
   type TypeExpr,
+  type MessageName,
+  type MessageParts,
 } from '@dinkster/core'
 import {
   buildScene,
@@ -34,8 +36,8 @@ export interface ProblemBoxGalleryLine {
   readonly key: string
   readonly kind: 'error' | 'warning'
   readonly row?: string
-  readonly rowName?: string
-  readonly message: string
+  readonly rowName?: string | MessageName
+  readonly message: string | MessageParts
   /** Action labels at the right end of the line, wrapping when needed. */
   readonly actions: readonly { readonly label: string; readonly labels?: readonly string[]; readonly disabled?: boolean }[]
 }

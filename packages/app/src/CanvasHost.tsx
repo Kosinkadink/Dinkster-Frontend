@@ -128,6 +128,7 @@ import {
   canonicalJson,
   jsonSameValue,
   canonicalTypeIdOf,
+  messageName,
   typeProblemWords,
   nodeSearchFields,
   searchVisibilityOf,
@@ -473,7 +474,8 @@ export function storedValueProblems(
   const describe = (diagnostic: Diagnostic): Diagnostic => {
     const nodeMessage = row.label === undefined ? diagnostic.message : `${row.label}: ${diagnostic.message}`
     return { ...diagnostic, refs, message: row.nodeTitle === undefined ? nodeMessage : `${row.nodeTitle}: ${nodeMessage}`,
-      data: { ...diagnostic.data, nodeMessage } }
+      data: { ...diagnostic.data, nodeMessage,
+        ...(row.label === undefined ? {} : { nodeMessageParts: [messageName('input', row.label), ` ${diagnostic.message}`] }) } }
   }
   const kind = registry.kind(row.spec.widgetType)
   if (!kind) {
