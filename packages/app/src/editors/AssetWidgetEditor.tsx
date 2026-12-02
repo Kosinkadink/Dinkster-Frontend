@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductTextButton, type PageLoadError, type ProductModel } from '@dinkster/ui'
+import { ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type PageLoadError, type ProductModel } from '@dinkster/ui'
 import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob, MountDescriptor } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
@@ -10,6 +10,7 @@ import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import Folder from 'lucide-solid/icons/folder'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import Mic from 'lucide-solid/icons/mic'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Upload from 'lucide-solid/icons/upload'
 import X from 'lucide-solid/icons/x'
@@ -834,7 +835,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     <Show when={connected()} fallback={<ProductEmptyState title={message('choiceList.backendOffline')} />}>
     <Show when={assetSourcesError()}>{(text) => <ProductPanelMessage tone="error" message={text()} />}</Show>
     <Show when={mountDiscoveryError()}>{(failure) => <ProductPanelMessage tone="error" message={failure().message}
-      action={failure().retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()} /> : undefined} />}</Show>
+      action={failure().retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
     <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'loading'}>
       <ProductLoading label={message('assets.state.loading.title')} />
     </Show>
@@ -902,7 +903,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
     </div>}</Show>
     <Show when={models?.loadFailed() ?? models?.partialError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-      action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => { void models?.load() }} /> : undefined} />}</Show>
+      action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => { void models?.load() }}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
     <div class="collection-content asset-model-rows" id={modelResultsId}>
       <Show when={!(models?.loading() ?? true)} fallback={<ProductLoading label={message('library.models.loading')} />}>
         <Show when={modelRows().length > 0} fallback={<Show when={!models?.loadFailed() && !models?.partialError() && !models?.reading()}>
