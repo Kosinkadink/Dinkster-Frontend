@@ -1073,7 +1073,9 @@ export function CollectionPanel(props: {
                     setPageHeights((previous) => new Map(previous).set(page, height))
                   if (selectedPage() !== page) {
                     const first = element.querySelector<HTMLElement>('[data-entry]')
-                    if (first) setRowHeight(first.getBoundingClientRect().height + (mode() === 'grid' ? 8 : 0))
+                    if (first) setRowHeight(mode() === 'grid'
+                      ? (height + 8) / Math.ceil(Math.min(entryPageSize(), entryKeys().length - page * entryPageSize()) / columns())
+                      : first.getBoundingClientRect().height)
                   }
                 })
                 observer.observe(element)
