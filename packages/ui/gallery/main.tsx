@@ -113,6 +113,7 @@ import {
   selectCanvasPage,
 } from './canvas.js'
 import { ContextMenuGallery } from './context-menus.js'
+import { MessageNamesGallery } from './message-names.js'
 import { PageLoadingGallery, ProjectLoadingGallery } from './page-loading.js'
 import { CanvasChromeGallery } from './canvas-chrome.js'
 import { RunControlsGallery } from './run-controls.js'
@@ -308,6 +309,8 @@ function Gallery() {
             ? 'Resize surfaces'
             : route() === '#search-field'
             ? 'Search field'
+            : route() === '#message-names'
+            ? 'Names in messages'
             : route() === '#refusals'
             ? 'Pointer refusals'
             : route() === '#toasts'
@@ -1402,6 +1405,14 @@ function Gallery() {
                 <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductTextButton label="Try again" onClick={() => complete('Connection retry chosen')} />} />
                 <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductTextButton label="Try again" onClick={() => complete('Read retry chosen')} />} />
                 <ProductPanelMessage message="No packs installed" />
+              </Section>
+            </Match>
+            <Match when={route() === '#message-names'}>
+              <Section
+                title="Names in messages"
+                components="ProductMessageText, ProductNodeName, ProductNameChip"
+              >
+                <MessageNamesGallery />
               </Section>
             </Match>
             <Match when={route() === '#refusals'}>
