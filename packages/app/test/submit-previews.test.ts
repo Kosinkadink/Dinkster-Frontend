@@ -1,7 +1,7 @@
 /**
- * The execution.previews setting rides every native submit as the job's
- * previews policy: the user's spend choice is explicit on the wire, never
- * implied by a server default the client cannot see.
+ * The Live previews switch rides every native submit as the job's previews
+ * policy: the user's spend choice is explicit on the wire, never implied by a
+ * server default the client cannot see. When on, the engine picks the method.
  */
 import { readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -69,7 +69,7 @@ async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'd
 }
 
 describe('live preview policy on submit', () => {
-  it('sends the execution.previews setting as the previews mode', async () => {
+  it('sends the Live previews switch as the previews mode', async () => {
     const { backend, tab } = (await nativeSetup())
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
     const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({
@@ -77,15 +77,15 @@ describe('live preview policy on submit', () => {
       diagnostics: [diag('error', 'validation', 'submit.expected', 'stop after POST')],
     })
 
-    // Live previews default to off; enabling the setting changes the wire mode.
+    // Live previews default to off; switching them on lets the engine choose.
     await app.queue(tab)
     expect(submit).toHaveBeenCalledTimes(1)
-    expect(submit.mock.calls[0]![1]).toMatchObject({ previews: { mode: 'off' } })
+    expect((submit.mock.calls[0]![1] as { previews?: unknown }).previews).toEqual({ mode: 'off' })
 
-    app.settings.set('execution.previews', 'cheap')
+    app.settings.set('execution.previews', true)
     await app.queue(tab)
     expect(submit).toHaveBeenCalledTimes(2)
-    expect(submit.mock.calls[1]![1]).toMatchObject({ previews: { mode: 'cheap' } })
+    expect((submit.mock.calls[1]![1] as { previews?: unknown }).previews).toEqual({ mode: 'auto' })
   })
 
   it('a workflow document override replaces the global setting', async () => {
@@ -105,7 +105,7 @@ describe('live preview policy on submit', () => {
 
   it('per-node overrides ride the nodes map keyed by runtime id', async () => {
     const { backend, tab } = (await nativeSetup())
-    app.settings.set('execution.previews', 'cheap')
+    app.settings.set('execution.previews', true)
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
     const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({
       ok: false,
@@ -118,12 +118,12 @@ describe('live preview policy on submit', () => {
     // Equal to the base mode: must be omitted from the wire.
     expect((await app.dispatchTo(tab, {
       command: 'node.setPreviews',
-      params: { graphId: 'g0', nodeIds: ['n0'], previews: 'cheap' },
+      params: { graphId: 'g0', nodeIds: ['n0'], previews: 'auto' },
     })).ok).toBe(true)
 
     await app.queue(tab)
     expect(submit).toHaveBeenCalledTimes(1)
     const previews = (submit.mock.calls[0]![1] as { previews?: unknown }).previews
-    expect(previews).toEqual({ mode: 'cheap', nodes: { n1: 'off' } })
+    expect(previews).toEqual({ mode: 'auto', nodes: { n1: 'off' } })
   })
 })

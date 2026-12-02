@@ -53,7 +53,7 @@ const settings: readonly Setting[] = [
   { id: 'canvas.minimap.groups', label: 'Frames and groups', group: 'canvas', section: 'Minimap', value: true },
   { id: 'canvas.minimap.errors', label: 'Errors', group: 'canvas', section: 'Minimap', value: true },
   { id: 'canvas.minimap.bookmarks', label: 'Bookmark numbers', group: 'canvas', section: 'Minimap', value: false },
-  { id: 'execution.previews', label: 'Live sampling previews', group: 'runs', section: 'Previews', value: 'Off', options: ['Off', 'Cheap', 'Quality', 'Auto'] },
+  { id: 'execution.previews', label: 'Live previews', group: 'runs', section: 'Previews', value: false, description: 'Show images on nodes while they run.' },
   { id: 'execution.mirrorPreviews', label: 'Show results before a run', group: 'runs', section: 'Previews', value: true, description: 'Nodes that can work out their result show it without running.' },
   { id: 'library-storage-reading', label: 'Read folders while a workflow runs', group: 'storage', section: 'Folder reading', value: false, description: 'When off, folder reading waits until no workflow is running on this computer.' },
   { id: 'storage.limited', label: 'Limit the space run files may use', group: 'storage', section: 'Limit', value: true },

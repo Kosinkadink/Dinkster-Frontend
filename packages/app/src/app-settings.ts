@@ -86,18 +86,10 @@ export function registerAppSettings(settings: SettingsRegistry): void {
   settings.register({
     id: 'execution.previews',
     get name() { return t('settings.execution.previews.name') },
-    type: 'combo',
+    type: 'boolean',
     // Previews cost compute/VRAM on every sampling step and are opt-in.
-    defaultValue: 'off',
+    defaultValue: false,
     get description() { return t('settings.execution.previews.description') },
-    get options() {
-      return [
-        { value: 'off', label: t('settings.execution.previews.option.off') },
-        { value: 'cheap', label: t('settings.execution.previews.option.cheap') },
-        { value: 'quality', label: t('settings.execution.previews.option.quality') },
-        { value: 'auto', label: t('settings.execution.previews.option.auto') },
-      ]
-    },
   })
   settings.register({
     id: 'execution.mirrorPreviews',
@@ -105,18 +97,5 @@ export function registerAppSettings(settings: SettingsRegistry): void {
     type: 'boolean',
     defaultValue: true,
     get description() { return t('settings.execution.mirrorPreviews.description') },
-  })
-  settings.register({
-    id: 'execution.previewAnimation',
-    get name() { return t('settings.execution.previewAnimation.name') },
-    type: 'combo',
-    defaultValue: 'ring',
-    get description() { return t('settings.execution.previewAnimation.description') },
-    get options() {
-      return [
-        { value: 'ring', label: t('settings.execution.previewAnimation.option.ring') },
-        { value: 'encoded', label: t('settings.execution.previewAnimation.option.encoded') },
-      ]
-    },
   })
 }
