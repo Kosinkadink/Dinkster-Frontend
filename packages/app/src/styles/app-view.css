@@ -300,6 +300,7 @@
   transition: opacity var(--dinkster-motion-fast) var(--dinkster-motion-easing);
 }
 .app-preview-surface:has(.app-preview-image):is(:hover, :focus-within) .app-preview-download,
+.app-preview-row:has(.app-image-controls:is(:hover, :focus-within)) .app-preview-download,
 .app-preview-row:has(.app-preview-surface:hover, .app-preview-surface:focus-within) .app-image-controls,
 .app-image-controls:is(:hover, :focus-within) { opacity: 1; }
 .app-image-controls { display: flex; align-items: center; justify-content: center; gap: var(--dinkster-space-4); }
