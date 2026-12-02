@@ -1484,7 +1484,7 @@ describe('ASSET widget modal integration', () => {
         ...assetLocationMethods,
         fetchAssetBlob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([0, 1, 2, 3])])),
         listMounts: vi.fn().mockResolvedValue([]),
-      } }
+      }, fileFacts: { ensure: vi.fn().mockResolvedValue(undefined), read: () => ({ fps: 24, frames: 48, duration: 2 }) } }
     const app = {
       backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
@@ -1513,7 +1513,10 @@ describe('ASSET widget modal integration', () => {
     expect(video.paused).toBe(true)
     root.querySelector<HTMLButtonElement>('[aria-label="Loop video"]')!.click()
     expect(video.loop).toBe(true)
-    root.querySelector<HTMLButtonElement>('[aria-label="Mute video"]')!.click()
+    root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
+    expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 2 of 48')
+    root.querySelector<HTMLButtonElement>('button[aria-label="Volume"]')!.click()
+    root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
     expect(video.muted).toBe(true)
 
     video.dispatchEvent(new Event('error'))

@@ -1,4 +1,5 @@
 import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
+import type { NodePreview } from '@dinkster/canvas'
 import type { NodePreviewSurface, PreviewLoader } from './node-previews.js'
 import { VideoPreview } from './VideoPreview.js'
 import type { VideoPreferences } from './video-preview.js'
@@ -15,6 +16,10 @@ export function AppPreviewSurface(props: {
   readonly onVideoPreferences?: ((preferences: VideoPreferences) => void) | undefined
   /** The card's heading row shows the picture's count and download. */
   readonly actionsInHeading?: boolean
+  /** Whether a video starts by itself, from Settings. */
+  readonly autoplay?: boolean
+  /** What the heading's Download saves for a video or a sound. */
+  readonly onMediaDownload?: (download: NonNullable<NodePreview['download']> | undefined) => void
 }) {
   let canvas: HTMLCanvasElement | undefined
   let announcedSourceKey: string | undefined
@@ -23,7 +28,8 @@ export function AppPreviewSurface(props: {
   let lastFrameAnnouncementAt = 0
   let revision = 0
   const [announcement, setAnnouncement] = createSignal('')
-  const [videoDims, setVideoDims] = createSignal<{ width: number; height: number }>()
+  const [videoFacts, setVideoFacts] = createSignal<string>()
+  const [length, setLength] = createSignal(0)
 
   const clearFrameTimer = (): void => {
     if (frameTimer === undefined) return
@@ -103,16 +109,22 @@ export function AppPreviewSurface(props: {
   const dimensionsLabel = (): string | undefined => {
     const preview = props.surface.preview
     if (preview === undefined || preview.status !== undefined) return undefined
-    if (preview.kind === 'video') {
-      const dims = videoDims()
-      return dims === undefined ? undefined : `${dims.width} x ${dims.height}`
+    if (preview.kind === 'video') return videoFacts()
+    if (preview.kind === 'audio') {
+      const whole = Math.floor(length())
+      return whole > 0 ? `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}` : undefined
     }
     if (preview.width === undefined || preview.height === undefined) return undefined
     return `${Math.round(preview.width)} x ${Math.round(preview.height)}`
   }
   createEffect(() => {
     props.surface.source?.key
-    setVideoDims(undefined)
+    setVideoFacts(undefined)
+  })
+  createEffect(() => {
+    const preview = props.surface.preview
+    if (preview?.kind === 'audio') props.onMediaDownload?.(preview.src === undefined ? undefined : preview.download)
+    else if (preview?.kind !== 'video' || preview.src === undefined) props.onMediaDownload?.(undefined)
   })
 
   return (
@@ -132,11 +144,12 @@ export function AppPreviewSurface(props: {
         {(preview) => (
           <>
             <Show when={preview().src !== undefined && preview().kind === 'video'}>
-              <VideoPreview media={preview()} appView preferences={props.videoPreferences}
-                onPreferences={props.onVideoPreferences} onDimensions={setVideoDims} />
+              <VideoPreview media={preview()} appView preferences={props.videoPreferences} autoplay={props.autoplay}
+                onPreferences={props.onVideoPreferences} onFacts={setVideoFacts}
+                onDownload={(download) => props.onMediaDownload?.(download)} />
             </Show>
             <Show when={preview().src !== undefined && preview().kind === 'audio'}>
-              <AudioTransport media={preview()} />
+              <AudioTransport media={preview()} onDuration={setLength} />
             </Show>
             <Show when={preview().image !== undefined && preview().status === undefined && preview().kind !== 'video'}>
               <canvas
@@ -163,7 +176,7 @@ export function AppPreviewSurface(props: {
                 </Show>
               </div>
             </Show>
-            <Show when={preview().kind !== 'video' && props.actionsInHeading !== true && preview().download}>
+            <Show when={preview().kind !== 'video' && preview().kind !== 'audio' && props.actionsInHeading !== true && preview().download}>
               {(download) => (
                 <PreviewDownload
                   class="app-preview-download"

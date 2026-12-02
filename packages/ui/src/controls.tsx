@@ -281,6 +281,8 @@ export function ProductIconButton(
     labelContent?: JSX.Element
     icon: LucideIcon
     intent?: ProductRole
+    /** outline: the dim filled body of its role, for a row of media transport controls. */
+    fill?: 'quiet' | 'outline'
     pending?: boolean
     'data-tooltip-label'?: string
   },
@@ -290,13 +292,14 @@ export function ProductIconButton(
     'labelContent',
     'icon',
     'intent',
+    'fill',
     'pending',
   ])
   return (
     <Button
       {...button}
       intent={local.intent}
-      fill="quiet"
+      fill={local.fill ?? 'quiet'}
       pending={local.pending}
       iconOnly={local.labelContent === undefined}
       aria-label={local.label}
