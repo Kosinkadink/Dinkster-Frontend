@@ -583,7 +583,7 @@ describe('boundary structural identity and presentation', () => {
     expect(outputsOf(result.schema!)).toEqual([expect.objectContaining({ id: 'out', kind: 'output' })])
   })
 
-  it('names unlabelled inputs as the inner node draws them and keeps outputs and explicit names as written', () => {
+  it('names unlabelled rows on both sides as the inner node draws them and keeps explicit names as written', () => {
     const labels = [
       { id: 'positive_prompt' },
       { id: 'masks_m4' },
@@ -616,12 +616,11 @@ describe('boundary structural identity and presentation', () => {
     })
     const result = deriveBoundarySchema(def, (type) => type === schema.type ? schema : undefined)
     expect(result.diagnostics).toEqual([])
-    expect(inputsOf(result.schema!).map((port) => port.displayName)).toEqual([
-      'positive prompt', 'masks m4', 'nested.cfgScale', 'IMAGE', 'IMAGE 2', 'named_value_m4', 'Custom_name_m7',
-    ])
-    expect(outputsOf(result.schema!).map((port) => port.displayName)).toEqual([
-      'positive_prompt', 'masks_m4', 'nested.cfgScale', 'IMAGE', 'IMAGE', 'named_value_m4', 'Custom_name_m7',
-    ])
+    for (const ports of [inputsOf(result.schema!), outputsOf(result.schema!)]) {
+      expect(ports.map((port) => port.displayName)).toEqual([
+        'positive prompt', 'masks m4', 'nested.cfgScale', 'IMAGE', 'IMAGE 2', 'named_value_m4', 'Custom_name_m7',
+      ])
+    }
     expect(inputsOf(result.schema!).map((port) => port.id)).toEqual(labels.map((_, index) => `inputs_${index}`))
     expect(outputsOf(result.schema!).map((port) => port.id)).toEqual(labels.map((_, index) => `outputs_${index}`))
   })

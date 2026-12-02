@@ -1250,7 +1250,7 @@ export function deriveBoundarySchema(
     items.push({
       ...inherited,
       id: item.id,
-      // An unlabelled row reads as the pin reads on the inner node: `a`, not its path `values.a`.
+      // An unlabelled row reads as its pin reads on the inner node: `a`, not its path `values.a`.
       ...displayNameOf(item, inner, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.spec.displayName),
       ...tooltipOf(item, inner),
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
@@ -1273,21 +1273,6 @@ export function deriveBoundarySchema(
         ? { lookupScope: unwired(outerScopeOf(item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id, inner.lookupScope)) }
         : {}),
     })
-  }
-
-  // Unlabelled inputs whose names would read the same take a plain number
-  // after the first: `a`, `a 2`. A typed label is kept as typed.
-  {
-    const inputItems = new Map(boundaryItems(def.boundary, 'inputs').map((item) => [item.id, item]))
-    const used = new Set([...inputItems.values()].flatMap((item) => item.displayName !== undefined ? [item.displayName] : []))
-    for (const [index, row] of items.entries()) {
-      if (row.kind !== 'input' || inputItems.get(row.id)?.displayName !== undefined) continue
-      const base = row.displayName ?? row.id
-      let name = base
-      for (let ordinal = 2; used.has(name); ordinal++) name = `${base} ${ordinal}`
-      used.add(name)
-      if (name !== base) items[index] = { ...row, displayName: name }
-    }
   }
 
   for (const item of boundaryItems(def.boundary, 'outputs')) {
@@ -1337,7 +1322,7 @@ export function deriveBoundarySchema(
       items.push({
         kind: 'output',
         id: item.id,
-        ...displayNameOf(item, inner),
+        ...displayNameOf(item, inner, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === inner.id)?.spec.displayName),
         ...tooltipOf(item, inner),
         type: freshenType(inner.type, binding.node, typeBindingsFor(node)),
       })
@@ -1368,7 +1353,7 @@ export function deriveBoundarySchema(
     items.push({
       ...inherited,
       id: item.id,
-      ...displayNameOf(item, inner),
+      ...displayNameOf(item, inner, elabOutputsOf(interfaceOf(node)).find((output) => output.spec.id === item.binds.port)?.spec.displayName),
       ...tooltipOf(item, inner),
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
       ...outerScopesOf(inner, item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id),
@@ -1391,6 +1376,21 @@ export function deriveBoundarySchema(
   }
 
   currentItem = undefined
+  // Unlabelled rows whose names would read the same on one side take a plain
+  // number after the first: `a`, `a 2`. A typed label is kept as typed.
+  for (const side of ['inputs', 'outputs'] as const) {
+    const kind = side === 'inputs' ? 'input' : 'output'
+    const sideItems = new Map(boundaryItems(def.boundary, side).map((item) => [item.id, item]))
+    const used = new Set([...sideItems.values()].flatMap((item) => item.displayName !== undefined ? [item.displayName] : []))
+    for (const [index, row] of items.entries()) {
+      if (row.kind !== kind || sideItems.get(row.id)?.displayName !== undefined) continue
+      const base = row.displayName ?? row.id
+      let name = base
+      for (let ordinal = 2; used.has(name); ordinal++) name = `${base} ${ordinal}`
+      used.add(name)
+      if (name !== base) items[index] = { ...row, displayName: name }
+    }
+  }
   // Output-node status: any active inner output node makes
   // the instance one (partial-execution scoping descends through instances).
   // Runtime capabilities aggregate the same way. Nested subgraphs compose
