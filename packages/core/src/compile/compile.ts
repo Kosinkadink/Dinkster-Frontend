@@ -284,23 +284,21 @@ export function documentNodeResolver(
   doc: WorkflowDocument,
   base: SchemaResolver,
   resolvePrimitive?: DocumentPrimitiveResolver,
-): DocumentNodeResolver {
+): DocumentNodeResolver & {
+  /** Why a subgraph node's own interface did not derive; empty when it did or the node is not a subgraph. */
+  readonly failureOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]) => readonly Diagnostic[]
+} {
   const definitionResolve = documentResolver(doc, base)
-  const cache = new Map<string, NodeSchema | undefined>()
-  const resolveNode: DocumentNodeResolver = (graphId, node, instancePath) => {
-    const defId = subgraphDefIdOf(node.type)
-    if (defId === undefined) {
-      const schema = base(node.type)
-      const shape = resolvePrimitive && schema && primitiveOf(schema)
-      const effective = shape && resolvePrimitive(graphId, node, instancePath)
-      return shape && effective ? withPrimitiveValue(schema, shape, effective) : schema
-    }
+  const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
+  const derive = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, defId: string) => {
     const key = JSON.stringify([graphId, node.id, instancePath])
-    if (cache.has(key)) return cache.get(key)
+    const cached = cache.get(key)
+    if (cached !== undefined) return cached
     const def = doc.graphs[defId]
     if (!def) {
-      cache.set(key, undefined)
-      return undefined
+      const missing = { schema: undefined, diagnostics: [] }
+      cache.set(key, missing)
+      return missing
     }
     const childPath = instancePath === undefined ? undefined : [...instancePath, node.id]
     const derived = deriveBoundarySchema(
@@ -312,11 +310,27 @@ export function documentNodeResolver(
     )
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
     const effective = shape && resolvePrimitive(graphId, node, instancePath)
-    const schema = shape && effective ? withPrimitiveValue(derived.schema!, shape, effective) : derived.schema
-    cache.set(key, schema)
-    return schema
+    const result = { schema: shape && effective ? withPrimitiveValue(derived.schema!, shape, effective) : derived.schema,
+      diagnostics: derived.schema === undefined ? derived.diagnostics.filter((d) => d.severity === 'error') : [] }
+    cache.set(key, result)
+    return result
   }
-  return resolveNode
+  const resolveNode: DocumentNodeResolver = (graphId, node, instancePath) => {
+    const defId = subgraphDefIdOf(node.type)
+    if (defId === undefined) {
+      const schema = base(node.type)
+      const shape = resolvePrimitive && schema && primitiveOf(schema)
+      const effective = shape && resolvePrimitive(graphId, node, instancePath)
+      return shape && effective ? withPrimitiveValue(schema, shape, effective) : schema
+    }
+    return derive(graphId, node, instancePath, defId).schema
+  }
+  return Object.assign(resolveNode, {
+    failureOf: (graphId: string, node: NodeData, instancePath?: readonly NodeId[]): readonly Diagnostic[] => {
+      const defId = subgraphDefIdOf(node.type)
+      return defId === undefined ? [] : derive(graphId, node, instancePath, defId).diagnostics
+    },
+  })
 }
 
 // ---------------------------------------------------------------------------

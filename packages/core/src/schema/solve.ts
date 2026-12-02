@@ -698,7 +698,7 @@ export function solveGraphTypes(
         problem('error', code, to, 'input', (recordProblem?.fields.length ? recordMessage : undefined) ?? sameNameRefusal(origin?.toType ?? toType, fromType) ?? needsButSends(to, producer, origin?.toType ?? toType, fromType), {
           accessibleDescription: typeDescription(origin?.toType ?? toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
-          data: { sourceNode: from.node, sourcePort: from.port },
+          data: { sourceNode: from.node, sourcePort: from.port, inputName: capitalized(rowLabel(to, 'input') ?? 'a connected input'), senderName: messagePlainText(producer) },
         }),
       )
       if (accepted && (containsRecord(fromType) || containsRecord(toType))) {
@@ -778,6 +778,7 @@ export function solveGraphTypes(
         problem('error', code, to, 'input', needsButSends(to, producer, toType, fromType, ct === 'list' ? 'value' : 'one', cf === 'list' ? 'value' : 'one'), {
           accessibleDescription: typeDescription(toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
+          data: { sourceNode: from.node, sourcePort: from.port, inputName: capitalized(rowLabel(to, 'input') ?? 'a connected input'), senderName: messagePlainText(producer) },
         }),
       )
       return

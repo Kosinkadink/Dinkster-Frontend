@@ -23,6 +23,7 @@ import { newBoundaryDisplayName, schemaResolverForCommand } from './command-supp
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface } from '../schema/elaborate.js'
 import { solveGraphTypes, typeProblemWords } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
+import { removeDriver } from './occurrence-cleanup.js'
 
 const err = (code: string, message: string): Diagnostic => diag('error', 'command', code, message)
 
@@ -177,6 +178,7 @@ const boundaryAddBinding: CommandDefinition = {
     if (entry === undefined) return [err('params.invalid', 'boundary.addBinding: params must identify an input binding')]
     const conflict = itemConflict('boundary.addBinding', def, entry)
     if (conflict !== undefined) return [conflict]
+    if (entry.kind === 'port') removeDriver(def, def.id, entry.viaReroute === undefined ? entry : { reroute: entry.viaReroute }, tx)
     tx.set(
       [...found.path, 'alsoBinds'],
       [...(found.item.alsoBinds ?? []), entry] as unknown as Json,
@@ -383,12 +385,15 @@ const boundaryAddItem: CommandDefinition = {
       ? items.findIndex((item) => item.wireHidden === true && bindingMatchesEndpoint(item.binds, binding))
       : -1
     if (pinless !== -1) {
+      if (binding.kind === 'port') removeDriver(def, def.id, binding.viaReroute === undefined ? binding : { reroute: binding.viaReroute }, tx)
       tx.remove(['graphs', params.graphId, 'boundary', ...boundaryItemsWithPaths(def.boundary, 'inputs')[pinless]!.path, 'wireHidden'])
       return []
     }
     if (params.side === 'inputs' && items.some((item) =>
       [item.binds, ...(item.alsoBinds ?? [])].some((candidate) => bindingMatchesEndpoint(candidate, binding))))
       return [err('boundary.duplicateBind', `boundary.addItem: inner input '${params.node}/${params.port}' is already bound by another boundary input`)]
+    if (params.side === 'inputs' && binding.kind === 'port')
+      removeDriver(def, def.id, binding.viaReroute === undefined ? binding : { reroute: binding.viaReroute }, tx)
     appendItem(tx, def, params.side, binding, {
       ...(typeof params.itemId === 'string' ? { itemId: params.itemId } : {}),
       ...(typeof prepared.displayName === 'string' && prepared.displayName.length > 0 ? { displayName: prepared.displayName } : {}),
@@ -765,6 +770,8 @@ const boundarySetBinding: CommandDefinition = {
       return bindings.some((candidate) => bindingMatchesEndpoint(candidate, binding))
     })) return [err('boundary.duplicateBind', `boundary.setBinding: inner input '${params.node}/${params.port}' is already bound by a boundary input`)]
     const current = found.item.binds
+    if (params.side === 'inputs' && binding.kind === 'port')
+      removeDriver(def, def.id, binding.viaReroute === undefined ? binding : { reroute: binding.viaReroute }, tx)
     if (bindingKey(current) === bindingKey(binding)) return []
     tx.set([...found.path, 'binds'], binding as unknown as Json)
     // A row that stops being a field on the subgraph node draws its wire again.

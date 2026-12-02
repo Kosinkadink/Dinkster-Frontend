@@ -662,6 +662,38 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
 })
 
+it('wires a value dropped anywhere on a Repeat frame times field to that field', () => {
+  const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-times-drop', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+      source: { id: 'source', type: 'Amount', values: {} },
+      frame: { id: 'frame', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', nextOrdinal: 2, nets: {}, reroutes: {}, links: {}, nodes: {
+      inner: { id: 'inner', type: 'Amount', values: {} },
+    }, boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } }] } },
+  }, view: { graphs: {
+    root: { nodes: { source: { position: { x: 0, y: 0 } }, frame: { position: { x: 300, y: 180 }, frame: { open: true } } } },
+    body: { nodes: { inner: { position: { x: 40, y: 30 } } } },
+  } } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const scene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(commandForScene(scene, invocation, store.doc)) })
+  const source = scene.nodes.find((node) => node.id === 'source')!
+  const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+  const frame = scene.nodes.find((node) => node.id === 'frame')!
+  const times = frame.layout.rows.find((row): row is Extract<LayoutRow, { kind: 'widget' }> => row.kind === 'widget' && row.inputId === '$times')!
+  const x = frame.x + times.inset + times.width! / 2, y = frame.y + times.y + times.height / 2
+  harness.fire('pointerdown', source.x + source.layout.width, source.y + output.y)
+  harness.fire('pointermove', x, y)
+  harness.fire('pointerup', x, y)
+  expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to }))).toEqual([
+    { from: { node: 'source', port: 'out' }, to: { node: 'frame', port: '$times' } },
+  ])
+})
+
 it('keeps a Repeat body stationary when its count strip frame grows or is resized', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
@@ -6743,7 +6775,7 @@ describe('Inputs panel fields', () => {
   it('edits the defaults a new subgraph node starts with when entered from no node', () => {
     const store = new DocumentStore(workflow(), coreCommandRegistry())
     const scene = pressPlus(store)
-    expect(scene.boundaryNodes[0]!.layout.subtitle).toBe('defaults')
+    expect(scene.boundaryNodes[0]!.layout.subtitle).toBe('of Soften')
     expect(radiusOf(store, 'g1', 'inner')).toBe(5)
     expect(radiusOf(store, 'g0', 'soft')).toBe(6)
     expect(radiusOf(store, 'g0', 'strong')).toBe(12)

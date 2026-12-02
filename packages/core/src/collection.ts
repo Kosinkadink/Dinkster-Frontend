@@ -75,7 +75,8 @@ export interface CollectionEntry {
    * receives it as CollectionPageRequest.folder) instead of selecting or
    * picking. Folder rows are never pickable and carry no ref.
    */
-  readonly folder?: { readonly path: string }
+  /** `count` is how many files the folder holds, when its source says. */
+  readonly folder?: { readonly path: string; readonly count?: number }
   /**
    * Adapter-owned value a HOST needs to act on this entry (commit an
    * AssetRef, ...). Opaque to the collection vocabulary: the source that

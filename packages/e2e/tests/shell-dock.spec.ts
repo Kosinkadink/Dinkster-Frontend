@@ -7,22 +7,11 @@
  */
 import { expect, nativeTest as test, setShellRegion, waitForWorkspaceReady, type Locator } from './fixtures.js'
 
-async function expectWholeTabs(tablist: Locator, tabs: Locator): Promise<void> {
+async function expectTabInView(tablist: Locator, tab: Locator): Promise<void> {
   const strip = (await tablist.boundingBox())!
-  for (const tab of await tabs.all()) {
-    const box = await tab.boundingBox()
-    if (box === null) {
-      expect(await tab.isVisible()).toBe(false)
-      continue
-    }
-    expect(await tab.isVisible()).toBe(true)
-    expect(box.x).toBeGreaterThanOrEqual(strip.x - 1)
-    expect(box.x + box.width).toBeLessThanOrEqual(strip.x + strip.width + 1)
-    const title = await tab.locator('.tab-title-text').evaluate((element) => ({
-      shown: element.clientWidth, full: element.scrollWidth,
-    }))
-    expect(title.shown).toBeGreaterThanOrEqual(title.full)
-  }
+  const box = (await tab.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(strip.x - 1)
+  expect(box.x + box.width).toBeLessThanOrEqual(strip.x + strip.width + 1)
 }
 
 test.beforeEach(async ({ page }) => {
@@ -502,17 +491,7 @@ test('a floating when-gated panel hides while disabled and returns when re-enabl
 
   await setGate(true)
   const zone = page.getByTestId('dock-zone-right')
-  // Clipped tabs stay attached but display:none, which hides them from
-  // role queries, so the attach wait uses a CSS locator.
   const tab = zone.locator('[role="tab"][data-tab-id="conditional-test"]')
-  await tab.waitFor({ state: 'attached' })
-  // A full strip clips trailing tabs into the all-tabs overflow; activating
-  // the panel there renders its tab in the strip.
-  if (!await tab.isVisible()) {
-    await zone.getByTestId('dock-zone-overflow-button').click()
-    await zone.getByTestId('dock-zone-overflow-menu')
-      .getByRole('menuitemradio', { name: 'Conditional panel' }).click()
-  }
   await expect(tab).toBeVisible()
   await tab.click({ button: 'right' })
   await page.getByTestId('context-menu').locator('[data-item-id="panel.float"]').click()
@@ -773,7 +752,7 @@ test('layout menu switches persist and Reset layout restores the bars and region
   await expect(page.getByRole('menu', { name: 'Customize layout' })).toBeHidden()
 })
 
-test('right-zone tab strip keeps complete titles in the strip or its menu without a native scrollbar', async ({ page }) => {
+test('right-zone tab strip keeps every tab in a row that scrolls sideways, with an all-tabs menu', async ({ page }) => {
   await page.evaluate(() => {
     for (let index = 0; index < 3; index += 1) {
       window.__dinksterTest!.app.panels.register({
@@ -792,28 +771,50 @@ test('right-zone tab strip keeps complete titles in the strip or its menu withou
   await page.mouse.move(handle.x + handle.width / 2 + 400, handle.y + 200)
   await page.mouse.up()
 
-  // The strip never scrolls, so no native scrollbar sliver can render.
+  // Like the canvas tab row, the strip scrolls instead of dropping tabs.
   const zone = page.getByTestId('dock-zone-right')
   const tablist = zone.getByRole('tablist', { name: 'Inspector panels' })
-  expect(['auto', 'scroll']).not.toContain(await tablist.evaluate((element) => getComputedStyle(element).overflowX))
-
-  // Visible titles stay whole, with their badges and product tooltips.
+  expect(await tablist.evaluate((element) => getComputedStyle(element).overflowX)).toBe('auto')
   const tabs = zone.locator('[role="tab"]')
   expect(await tabs.count()).toBeGreaterThanOrEqual(3)
   for (const tab of await tabs.all()) {
+    await expect(tab).toBeVisible()
     const label = tab.locator('.tab-title')
     await expect(label).toHaveAttribute('data-tooltip-label', (await label.locator('.tab-title-text').textContent())!)
   }
-  await expectWholeTabs(tablist, tabs)
-  const hiddenTitles: string[] = []
-  for (const tab of await tabs.all()) {
-    if (!await tab.isVisible()) hiddenTitles.push((await tab.locator('.tab-title-text').textContent())!)
-  }
-  expect(hiddenTitles.length).toBeGreaterThan(0)
   await expect(zone.getByTestId('dock-zone-close')).toBeVisible()
+  const scroll = () => tablist.evaluate((element) => ({
+    left: element.scrollLeft, max: element.scrollWidth - element.clientWidth,
+  }))
+  expect((await scroll()).max).toBeGreaterThan(0)
+  const strip = (await tablist.boundingBox())!
+  expect((await tabs.last().boundingBox())!.x).toBeGreaterThan(strip.x + strip.width - 1)
 
-  // At the minimum width the titles cannot all fit. No partial tab remains,
-  // and the all-tabs menu keeps every hidden tab reachable by pointer.
+  // The wheel scrolls the row sideways and back.
+  await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2)
+  await page.mouse.wheel(0, 2000)
+  await expect.poll(async () => (await scroll()).left).toBe((await scroll()).max)
+  await expectTabInView(tablist, tabs.last())
+  await page.mouse.wheel(0, -2000)
+  await expect.poll(async () => (await scroll()).left).toBe(0)
+
+  // The thin bar sits over the row's bottom edge, clear of the selected
+  // tab's underline, and dragging its thumb scrolls the row.
+  const thumb = zone.getByTestId('dock-zone-tab-scrollbar').locator('.dock-zone-tab-scrollbar-thumb')
+  await expect(thumb).toBeVisible()
+  const thumbBox = (await thumb.boundingBox())!
+  const selectedBox = (await zone.locator('[role="tab"][aria-selected="true"]').boundingBox())!
+  expect(thumbBox.y + 1).toBeGreaterThanOrEqual(selectedBox.y + selectedBox.height + 3)
+  await page.mouse.move(thumbBox.x + thumbBox.width / 2, thumbBox.y + thumbBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(thumbBox.x + thumbBox.width / 2 + 400, thumbBox.y + thumbBox.height / 2, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => (await scroll()).left).toBe((await scroll()).max)
+  await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2)
+  await page.mouse.wheel(0, -2000)
+  await expect.poll(async () => (await scroll()).left).toBe(0)
+
+  // The all-tabs menu lists every tab, in strip order.
   await zone.getByTestId('dock-zone-overflow-button').click()
   const menu = zone.getByTestId('dock-zone-overflow-menu')
   await expect(menu).toBeVisible()
@@ -826,14 +827,14 @@ test('right-zone tab strip keeps complete titles in the strip or its menu withou
   }))
   expect(labels.menu).toEqual(labels.tabs)
 
-  // Activating a hidden tab closes the menu and makes that tab wholly visible.
-  const title = hiddenTitles.at(-1)!
+  // Choosing a tab that is out of view selects it and scrolls it into view.
+  const title = (await tabs.last().locator('.tab-title-text').textContent())!
   await menu.getByRole('menuitemradio').filter({ has: page.getByText(title, { exact: true }) }).click()
   await expect(menu).not.toBeVisible()
   const activeTab = zone.locator('[role="tab"][aria-selected="true"]')
   await expect(activeTab.locator('.tab-title-text')).toHaveText(title)
-  await expect(activeTab).toBeVisible()
-  await expectWholeTabs(tablist, tabs)
+  await expect.poll(async () => (await scroll()).left).toBeGreaterThan(0)
+  await expectTabInView(tablist, activeTab)
 
   // Reopening: the active tab's menu item is visibly checked, not merely
   // announced - its background differs from unchecked siblings.
@@ -871,23 +872,31 @@ test('right-zone tab strip keeps complete titles in the strip or its menu withou
   // resurrect the menu without a fresh activation.
   await overflowButton.click()
   await expect(menu).toBeVisible()
+  const body = zone.locator('[role="tabpanel"]:not([hidden])')
+  const clippedBodyTop = (await body.boundingBox())!.y
   await page.getByTestId('rail-resize').focus()
   await page.keyboard.press('End')
   await expect(overflowButton).not.toBeVisible()
   await expect(menu).not.toBeVisible()
+  // The panel body stays put whether tabs are cut or not.
+  await expect(zone.getByTestId('dock-zone-tab-scrollbar')).toBeHidden()
+  expect((await body.boundingBox())!.y).toBe(clippedBodyTop)
   await page.keyboard.press('Home')
   await expect(overflowButton).toBeVisible()
   await expect(menu).not.toBeVisible()
   // The recreated overflow must retain live action refs, not just look closed.
-  const hiddenAgain = await tabs.evaluateAll((elements) => elements
-    .find((element) => element.getClientRects().length === 0)
-    ?.querySelector('.tab-title-text')?.textContent)
-  expect(hiddenAgain).toBeTruthy()
+  const outOfView = await tablist.evaluate((element) => {
+    const bounds = element.getBoundingClientRect()
+    return Array.from(element.querySelectorAll('[role="tab"]'))
+      .find((tab) => tab.getBoundingClientRect().left < bounds.left - 1 || tab.getBoundingClientRect().right > bounds.right + 1)
+      ?.querySelector('.tab-title-text')?.textContent
+  })
+  expect(outOfView).toBeTruthy()
   await overflowButton.click()
-  await menu.getByRole('menuitemradio').filter({ has: page.getByText(hiddenAgain!, { exact: true }) }).click()
-  await expect(activeTab.locator('.tab-title-text')).toHaveText(hiddenAgain!)
+  await menu.getByRole('menuitemradio').filter({ has: page.getByText(outOfView!, { exact: true }) }).click()
+  await expect(activeTab.locator('.tab-title-text')).toHaveText(outOfView!)
   await expect(menu).not.toBeVisible()
-  await expectWholeTabs(tablist, tabs)
+  await expectTabInView(tablist, activeTab)
 })
 
 test('Back returns the left panel to Backends after Storage opens from a backend card', async ({ page }) => {

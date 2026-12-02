@@ -1015,7 +1015,7 @@ export function deriveSceneOverlays(args: {
     rowProblems[nodeId] = { ...rowProblems[nodeId], expression: 'error' }
   }
 
-  const derived = deriveCompanions({
+  const viewed = deriveCompanions({
     def: args.def,
     ...(args.doc === undefined || instancePath === undefined ? {} : { occurrence: { document: args.doc, instancePath } }),
     ...recordedProducerArgs,
@@ -1023,6 +1023,36 @@ export function deriveSceneOverlays(args: {
     resolveSchema: args.resolveSchema,
     estimates,
   })
+  // A subgraph opened in place shows its body's arriving values as entering
+  // that occurrence shows them, keyed by the drawn copies of its nodes.
+  const companions = { ...viewed.companions }
+  const sources = new Map(viewed.sources)
+  const frameEstimates = new Map<string, ReturnType<typeof deriveMirrorEstimates> extends ReadonlyMap<string, infer E> ? E : never>()
+  for (const frame of args.doc === undefined ? [] : scene.nodes) {
+    if (frame.frame === undefined) continue
+    const occurrence = { document: args.doc!, instancePath: frame.frame.instancePath }
+    const body = args.doc!.graphs[frame.frame.graphId]
+    const innerEstimates = mirrorsOn && !args.frozen && body !== undefined && args.resolveSchema !== undefined
+      ? deriveMirrorEstimates(body, args.resolveSchema, { producerValue: currentProducerValue, occurrence })
+      : undefined
+    const inner = deriveCompanions({
+      def: body,
+      occurrence,
+      ...recordedProducerArgs,
+      resolveSchema: args.resolveSchema,
+      ...(innerEstimates === undefined ? {} : { estimates: innerEstimates }),
+    })
+    for (const node of scene.nodes) {
+      if (node.source?.frameId !== frame.id) continue
+      const values = inner.companions[node.source.nodeId]
+      if (values !== undefined) companions[node.id] = values
+      const nodeSources = inner.sources.get(node.source.nodeId)
+      if (nodeSources !== undefined) sources.set(node.id, nodeSources)
+      const estimate = innerEstimates?.get(node.source.nodeId)
+      if (estimate !== undefined) frameEstimates.set(node.id, estimate)
+    }
+  }
+  const derived = { companions, sources }
 
   const subgraphOccurrences = new Map<string, number>()
   if (args.doc !== undefined) {
@@ -1194,7 +1224,7 @@ export function deriveSceneOverlays(args: {
     if (surface.executedOutput !== undefined) executedImages[n.id] = surface.executedOutput
     if (surface.selectedInput !== undefined) selectedInputPreviews[n.id] = surface.selectedInput
     if (surface.text !== undefined) outputTexts[n.id] = surface.text
-    const estimate = estimates?.get(n.id)
+    const estimate = estimates?.get(n.id) ?? frameEstimates.get(n.id)
     const textOutputs = schema === undefined ? [] : outputsOf(schema).filter((output) =>
       output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
     if (textOutputs.length > 0) {

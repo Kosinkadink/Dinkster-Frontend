@@ -271,7 +271,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const prefix = group.nodeId === undefined || line.row === undefined ? undefined : `${group.nodeId}.${line.row}: `
         return prefix !== undefined && line.diagnostic.message.startsWith(prefix)
           ? line.diagnostic.message.slice(prefix.length) : line.diagnostic.message
-      }, isReadOnlyTab(tab) ? undefined : { document: doc, resolve, ...(group.nodeId === undefined ? {} : {
+      }, { document: doc, resolve, readOnly: isReadOnlyTab(tab), ...(group.nodeId === undefined ? {} : {
         occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) },
       }) }).map((line) => {
         const key = line.problem.diagnostic.data?.['problemFixKey']
@@ -307,8 +307,12 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const context = where.length === 0 ? undefined : messageParts(...where.flatMap((part, index) => index === 0 ? [part] : [' / ', part]))
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
       // A node with no title and no readable definition is named only by its type id, which Problems never shows.
-      return { key: group.key, title: node?.title || schema?.displayName || unreadable?.displayName ||
-        message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node'),
+      const definition = node === undefined ? undefined : subgraphDefIdOf(node.type)
+      const name = node?.title || schema?.displayName || unreadable?.displayName ||
+        (definition === undefined ? undefined : doc.graphs[definition]?.name)
+      return { key: group.key,
+        title: name === undefined ? message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node')
+          : definition === undefined ? name : [messageName('subgraph', name)],
         ...(context === undefined ? {} : { context: tNames('problems.inGroup', { group: context }) }),
         ...(group.places === undefined ? {} : { detail: message('problems.places', { count: group.places }) }), lines: view }
     })
@@ -368,7 +372,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           const diagnostic = diagnosticFor(group, problem.diagnostic)!
           const tab = diagnosticFocusTarget(props.app.tabs.get(), props.app.activeTabId.get(), diagnostic)?.tab
           if (tab === undefined) return
-          if (action === 'remove-wires') props.app.removeProblemWires(tab, diagnostic)
+          if (action === 'repeat-items' || action === 'use-one-item' || action === 'put-in-list') props.app.repairListInput(tab, diagnostic, action)
+          else if (action === 'remove-wires') props.app.removeProblemWires(tab, diagnostic)
           else if (action === 'review-model') props.app.reviewModelDownload(tab, diagnostic)
           else if (action === 'model-management' || action === 'model-storage') props.app.openModelStorage(tab, diagnostic)
           else if (action === 'edit-field' || action === 'set-secret' || action === 'replace-secret') {
