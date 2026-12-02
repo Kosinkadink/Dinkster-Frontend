@@ -49,18 +49,21 @@ export function ImagePlacePicker(props: {
       }
     }).catch((reason) => { if (!abort.signal.aborted) setError(failureMessage(reason, message('assets.place.countFailed'))) })
   }
+  const collectionSources = () => sources().map((source) => assetCollectionSource(source, {
+    fixedKind: 'media/image', assetUrl: (digest) => props.connection.assetUrl(digest),
+  }))
   return <div class="widget-editor asset-editor widget-modal-editor">
     <Show when={error()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
-    <div class="asset-editor-body">
+    <div class="asset-editor-body" data-connected="false">
       <section class="asset-browser-section" aria-label={message('assets.place.label')}>
-        <CollectionPanel sources={sources().map((source) => assetCollectionSource(source, { fixedKind: 'media/image' }))}
+        <CollectionPanel sources={collectionSources()}
           {...(initial === null ? {} : { initialSourceId: `mount:${initial[1]}`, initialFolder: initial[2] ?? '' })}
           recursive={false}
           variant="select" defaultMode="grid" searchPriority="primary"
           searchLabel={message('assets.place.search')} searchPlaceholder={message('assets.place.search')}
           navigation={(controls) => {
             createEffect(() => navigate(controls.selectedId(), controls.folder()))
-            return <AssetBrowserNavigation sources={sources().map((source) => assetCollectionSource(source, { fixedKind: 'media/image' }))}
+            return <AssetBrowserNavigation sources={collectionSources()}
               selectedId={controls.selectedId()} select={controls.select} folder={controls.folder()}
               navigate={controls.navigate} mode={controls.mode()} setMode={controls.setMode}
               recursive={false}

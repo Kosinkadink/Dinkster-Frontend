@@ -1250,7 +1250,7 @@ export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
       moveRow: (direction: 1 | -1) => { if (ed.target.kind === 'input') props.moveRow?.(ed.target, direction) },
     }
     if (ed.spec?.place === true) {
-      return <ModalSurface title={message('assets.place.title')} modalId="image-place" onRequestClose={implementation.close}>
+      return <ModalSurface title={message('assets.place.title')} modalId="widget-asset" onRequestClose={implementation.close}>
         <ImagePlacePicker connection={backend.connection} current={unchanged} initial={ed.initial}
           close={implementation.close} commit={(value) => { void implementation.commitValue(value) }} />
       </ModalSurface>
