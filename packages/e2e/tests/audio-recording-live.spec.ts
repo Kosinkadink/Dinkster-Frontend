@@ -137,8 +137,10 @@ test(PHYSICAL_MICROPHONE
 
   const point = await inputPoint(page)
   await page.mouse.click(point.x, point.y)
+  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
   const recorder = page.getByRole('region', { name: 'Record audio', exact: true })
   await expect(recorder).toBeVisible()
+  await page.getByTestId('asset-editor').getByRole('button', { name: 'Change', exact: true }).click()
   await selectProductOption(page, page.getByTestId('upload-destination-mount'), 'output')
   let selectedDevice: Buffer | undefined
   if (PHYSICAL_MICROPHONE) {
