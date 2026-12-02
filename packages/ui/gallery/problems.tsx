@@ -1,7 +1,6 @@
 import { For, Show, createSignal } from 'solid-js'
 import { ProductProblems, type ProductProblemBlock } from '../src/index.js'
 import Check from 'lucide-solid/icons/check'
-import { messageName, messagePlainText } from '@dinkster/core'
 
 function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' }) {
   const [scope, setScope] = createSignal<'workflow' | 'selection'>('workflow')
@@ -27,11 +26,6 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
         },
       ],
     },
-    ...(props.state === 'mixed' ? [{
-      key: 'frame', title: [messageName('subgraph', 'Upscale stage')], lines: [{
-        key: 'frame', kind: 'error' as const, message: 'Nothing leaves this repeating frame. Wire a value out of it.', actions: [],
-      }],
-    }] : []),
   ]
   const blocks = () => props.state === 'empty' ? [] : examples()
     .filter((block) => scope() === 'workflow' || block.key === 'sampler')
@@ -47,8 +41,8 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
     <ProductProblems label="Problems scope" scope={scope()} workflowLabel="Workflow" selectionLabel="Selection"
       emptyLabel={scope() === 'workflow' ? 'No problems in this workflow' : 'No problems in the selection'}
       showOnCanvasLabel="Show on canvas" copyDetailsLabel="Copy details" blocks={blocks()} fixAll={fixAll()}
-      onScopeChange={setScope} onActivate={(block) => setLastAction(`Showing ${messagePlainText(block.title)}`)}
-      onCopyDetails={(block) => { void navigator.clipboard.writeText(JSON.stringify(block)); setLastAction(`Copied ${messagePlainText(block.title)}`) }}
+      onScopeChange={setScope} onActivate={(block) => setLastAction(`Showing ${block.title}`)}
+      onCopyDetails={(block) => { void navigator.clipboard.writeText(JSON.stringify(block)); setLastAction(`Copied ${block.title}`) }}
       onAction={(_block, line) => setFixed((current) => new Set([...current, line.key]))} />
     <figcaption class="dinkster-metadata">{props.width === 'compact' ? '300' : '520'} px. {props.state === 'fixable'
       ? 'All problems have a fix. Selection shows only Sampler.'
