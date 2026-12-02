@@ -658,7 +658,7 @@ export function ProductListRow(props: {
   const detailsId = createUniqueId()
   const expandable = () => props.expanded !== undefined
   const copy = () => <>
-    <Show when={expandable()}><ProductIcon icon={ChevronRight} /></Show>
+    <Show when={expandable() || props.quietFold}><ProductIcon icon={ChevronRight} /></Show>
     {props.leading}
     <span class="dinkster-row-copy">
       <span>{props.title}</span>

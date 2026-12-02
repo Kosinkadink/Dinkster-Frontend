@@ -1413,7 +1413,8 @@ export const fileRowPinType = (spec: InputSpec): TypeExpr => {
   return spec.type.kind === 'list' ? { kind: 'list', element: type } : type
 }
 
-export const fileRowLiteralType = (spec: InputSpec): TypeExpr => spec.fileReader === undefined
+/** The stored value of a file row: a file, or a list of files; other inputs store their declared type. */
+export const fileRowLiteralType = (spec: { readonly type: TypeExpr; readonly fileReader?: InputSpec['fileReader'] | undefined }): TypeExpr => spec.fileReader === undefined
   ? spec.type
   : spec.type.kind === 'list' ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } }
     : { kind: 'concrete', name: 'ASSET' }

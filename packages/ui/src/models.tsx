@@ -7,6 +7,7 @@ import {
   onCleanup,
   onMount,
 } from 'solid-js'
+import Check from 'lucide-solid/icons/check'
 import Download from 'lucide-solid/icons/download'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import type { LucideIcon } from 'lucide-solid'
@@ -44,6 +45,8 @@ export interface ProductModel {
   readonly id: string
   readonly name: string
   readonly kind: string
+  /** The line under a model with several versions, in place of its type. */
+  readonly facts?: string
   readonly versions: readonly ProductModelVersion[]
 }
 
@@ -75,6 +78,8 @@ export interface ProductModelListProps {
    * details draws no fold arrow.
    */
   readonly factsLine?: boolean
+  /** A selected version, and a model holding one, carry a check at the right. */
+  readonly check?: boolean
   /** The menu on the row under the pointer; versionId is absent on a model with several versions. No items, no button. */
   readonly menu?: (modelId: string, versionId: string | undefined) => readonly ProductMenuItem[]
 }
@@ -313,11 +318,16 @@ export function ProductModelList(props: ProductModelListProps) {
         }
         trailing={
           !downloadable() ? (
-            <span class="dinkster-model-size">
-              {progressing()
-                ? (version().message ?? stateLabel())
-                : factsLine() ? version().age : version().size}
-            </span>
+            <>
+              <span class="dinkster-model-size">
+                {progressing()
+                  ? (version().message ?? stateLabel())
+                  : factsLine() ? version().age : version().size}
+              </span>
+              <Show when={props.check === true && selected()}>
+                <span class="dinkster-model-check"><ProductIcon icon={Check} /></span>
+              </Show>
+            </>
           ) : undefined
         }
         action={
@@ -388,6 +398,11 @@ export function ProductModelList(props: ProductModelListProps) {
     const open = () => expandedModels().has(model().id)
     const installed = () =>
       model().versions.filter((version) => version.state === 'installed').length
+    const holdsSelected = () =>
+      props.check === true &&
+      model().versions.some((version) =>
+        props.selected?.some((item) => item.modelId === model().id && item.versionId === version.id),
+      )
     return (
       <Show
         when={model().versions.length > 1}
@@ -414,7 +429,7 @@ export function ProductModelList(props: ProductModelListProps) {
             </span>
           }
           description={[
-            model().kind,
+            model().facts ?? model().kind,
             installed() < model().versions.length ? strings.modelInstalled
               .replace('{installed}', String(installed()))
               .replace('{total}', String(model().versions.length)) : '',
@@ -422,12 +437,17 @@ export function ProductModelList(props: ProductModelListProps) {
             .filter(Boolean)
             .join(props.factsLine === true ? ', ' : ' - ')}
           trailing={
-            <span class="dinkster-model-size">
-              {strings.modelVersions.replace(
-                '{count}',
-                String(model().versions.length),
-              )}
-            </span>
+            <>
+              <span class="dinkster-model-size">
+                {strings.modelVersions.replace(
+                  '{count}',
+                  String(model().versions.length),
+                )}
+              </span>
+              <Show when={holdsSelected()}>
+                <span class="dinkster-model-check"><ProductIcon icon={Check} /></span>
+              </Show>
+            </>
           }
           expanded={open()}
           onToggle={(expanded) =>

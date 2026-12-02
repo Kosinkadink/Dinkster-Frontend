@@ -915,6 +915,10 @@
 .asset-place-item { display: flex; min-width: 0; flex: 1; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); }
 .asset-place-item > .dinkster-icon { color: var(--dinkster-accent-foreground); }
 .asset-control-row .asset-view-switch { margin-left: auto; }
+/* Icons only: two small buttons, each half's word kept as its accessible name. */
+.asset-view-switch[data-icon-only] .dinkster-segmented { gap: 2px; padding: 0; border: 0; }
+.asset-view-switch[data-icon-only] .dinkster-segment { justify-content: center; width: var(--dinkster-space-24); min-height: var(--dinkster-space-24); padding: 0; }
+.asset-view-switch[data-icon-only] .dinkster-segment > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .asset-kinds { display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-4); margin-bottom: var(--dinkster-space-8); }
 .asset-kinds .asset-kind[aria-checked='true'] { background: var(--dinkster-surface-selected); color: var(--dinkster-text-primary); }

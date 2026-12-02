@@ -26,6 +26,8 @@ export function AudioRecorder(props: {
   readonly disabled?: boolean
   readonly onSave: (file: File) => Promise<boolean>
   readonly onPendingChange?: (pending: boolean) => void
+  /** Starts recording as it opens, as when Record on a node opened the chooser. */
+  readonly start?: boolean
 }) {
   const appMessage = useAppMessage()
   const provider = props.provider ?? browserProvider()
@@ -114,6 +116,7 @@ export function AudioRecorder(props: {
             : 'Recording could not start. Check your microphone and browser permission, then try again.')
     }
   }
+  onMount(() => { if (props.start === true) void record() })
   const save = async () => {
     if (!clip) return
     showReadyMessage = false; setState('saving')

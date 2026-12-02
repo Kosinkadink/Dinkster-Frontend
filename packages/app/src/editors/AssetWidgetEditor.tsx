@@ -135,6 +135,8 @@ export interface AssetFilePickerProps {
   setRequestClose: (handler: (close: () => void) => void) => void
   commitImportedFile?: boolean | undefined
   readonly visible?: boolean
+  /** Starts recording a sound as the chooser opens. */
+  readonly record?: boolean
 }
 
 export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
@@ -1100,7 +1102,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             </Show>
             </div>
             <Show when={connected() && classifiedMediaKind === 'media/audio' && ed.spec?.allowUpload === true}>
-              <AudioRecorder disabled={assetUploading()} onSave={async (file) => {
+              <AudioRecorder disabled={assetUploading()} start={props.record === true} onSave={async (file) => {
                 const abort = new AbortController()
                 assetUploadAbort = abort
                 setAssetUploading(true)
@@ -1132,7 +1134,7 @@ export interface AssetPickerProps extends Omit<AssetFilePickerProps,
   readonly title?: string
   readonly state: AssetFilePickerProps['state'] & Pick<WidgetEditorState, 'label'>
   readonly quickList?: Omit<AssetQuickListProps,
-    'state' | 'backend' | 'uploadLimits' | 'close' | 'commitValue' | 'commitPending' | 'commitError' | 'browse' | 'add'>
+    'state' | 'backend' | 'close' | 'commitValue' | 'commitPending' | 'commitError' | 'browse' | 'add'>
   readonly commitPending: () => boolean
   readonly commitError: () => string | undefined
   readonly sourceAuthority?: () => unknown
@@ -1146,6 +1148,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
   const [picker, setPicker] = createSolidSignal(props.quickList === undefined || ed.stagedFile !== undefined ||
     !assetQuickListAllowed(ed.spec, ed.declaredType, ed.mergeableTypes))
   const [file, setFile] = createSolidSignal<File>()
+  const [record, setRecord] = createSolidSignal(false)
   const accept = (): readonly string[] => {
     const value = ed.spec?.options['accept']
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
@@ -1165,9 +1168,8 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
   const title = () => props.title ?? `Choose ${assetPickerNoun(kind())}`
   return <Show when={picker()} fallback={
     <AssetQuickList {...props.quickList!} state={ed} backend={props.backend()}
-      {...(props.uploadLimits === undefined ? {} : { uploadLimits: props.uploadLimits })}
       close={props.close} commitValue={props.commitValue} commitPending={props.commitPending} commitError={props.commitError}
-      browse={() => setPicker(true)} add={(chosen) => {
+      browse={(recording) => { setRecord(recording === true); setPicker(true) }} add={(chosen) => {
         if (props.onFileImport !== undefined) {
           props.onFileImport(chosen)
           props.close()
@@ -1189,6 +1191,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
         </Show>
         <AssetFilePicker {...props} state={file() === undefined ? ed : { ...ed, stagedFile: file()! }}
           visible={browseFiles()}
+          record={record()}
           commitImportedFile={file() !== undefined}
           setDismissBlocked={bindDismissBlocked}
           setRequestClose={(handler) => { requestClose = handler }}
