@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
-import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
-import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams } from '@dinkster/core'
+import type { DinksterConnection, ModelDownloadJob, MountDescriptor } from '@dinkster/client'
+import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
 import { PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -60,7 +60,15 @@ function assetState(state: CollectionPanelState, message: AssetMessage, widen?: 
   return <ProductEmptyState title={message('assets.state.empty.title')} />
 }
 
-export function AssetsBody(props: { readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string; readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined }) {
+export function AssetsBody(props: {
+  readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string
+  readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined
+  /** Opens the kind Models at one model folder. */
+  readonly modelsFocus?: { readonly modelLocationId: string } | undefined
+  readonly onAddModelFolder?: () => void
+  readonly modelDownloads?: ReadonlySignal<readonly ModelDownloadJob[]>
+  readonly onModelDownload?: (job: ModelDownloadJob) => void
+}) {
   const message = useAppMessage()
   const project = activeProjectId()
   const [mounts, setMounts] = createSignal<readonly MountDescriptor[]>([])
@@ -126,6 +134,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
     || mounts().some((mount) => mount.kinds?.includes('data/latent') === true)))
   const kind = () => kinds().find((choice) => choice.id === kindId()) ?? KINDS[0]!
   createEffect(() => { if (!kinds().some((choice) => choice.id === kindId())) setKindId('all') })
+  createEffect(() => { if (props.modelsFocus !== undefined) setKindId('models') })
   const placeLabel = (id: string) => assetPlaceLabel(id, message)
   const assetUrl = (digest: string) => props.connection.assetUrl(digest)
 
@@ -173,7 +182,8 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
           ? mount.scanProgress.filesDone / mount.scanProgress.filesTotal : undefined} />
       </div>
     }}</For>
-    <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage} />}>
+    <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
+      onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
     <Show when={!discoveryError() || mounts().length > 0}>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
         hostFolders hideCount hostFilters={kind().kind === undefined ? {} : { kind: kind().kind! }}

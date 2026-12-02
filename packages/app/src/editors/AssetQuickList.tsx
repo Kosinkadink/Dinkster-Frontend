@@ -31,7 +31,7 @@ export function assetSelectionHoldsFile(kind: string | undefined, type: TypeExpr
 }
 
 export function assetQuickListAllowed(spec: WidgetSpec | undefined, type: TypeExpr | undefined, mergeableTypes?: readonly string[]): boolean {
-  return spec !== undefined && isAssetWidgetInput({ widget: spec }) &&
+  return spec !== undefined && isAssetWidgetInput({ widget: spec }) && spec.place !== true &&
     (spec.selection !== true || assetSelectionHoldsFile(spec.kind, type)) &&
     !(type !== undefined && assetMultiSelect(type, mergeableTypes))
 }

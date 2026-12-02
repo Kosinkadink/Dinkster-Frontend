@@ -112,8 +112,6 @@ export const defaultProductStrings = {
   modelDownloadFailed: 'Download failed',
   modelUnavailable: 'Unavailable',
   modelDownload: 'Download',
-  modelShowFolder: 'Show folder',
-  modelCopyName: 'Copy name',
   modelHide: 'Hide in this project',
   modelActions: 'Actions',
   modelVersions: '{count} versions',

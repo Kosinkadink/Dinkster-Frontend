@@ -115,6 +115,8 @@ export interface NodeProgress {
    * intermediate nodes mid-run (job results only cover targets).
    */
   readonly outputs?: Readonly<Record<string, NodeOutputSummary>>
+  /** Declared outputs deliberately not made because this invocation did not need them. */
+  readonly unmadeOutputs?: readonly string[]
 }
 
 /** One absence reason, emitted once for the runtime node that became blocked. */

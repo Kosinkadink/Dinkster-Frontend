@@ -307,6 +307,8 @@ export interface WidgetDescriptorSpec {
   readonly allowUpload?: true
   /** Source-named file, pair, directory or file-free option under exact grants. */
   readonly selection?: true
+  /** A mount-relative place whose members are read at run time. */
+  readonly place?: true
   readonly default?: unknown
   /** Controller slot (control_after_generate / control_after_refresh). */
   readonly controller?: 'after_generate' | 'after_refresh'

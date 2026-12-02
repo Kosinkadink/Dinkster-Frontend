@@ -120,6 +120,7 @@ type WidgetRow = WidgetPaintArgs['row']
 /** The icon a raised opener row shows before its name, if any. */
 function openerIconOf(row: WidgetRow, tokens: DesignTokens): NonNullable<ToolboxButton['icon']> | undefined {
   if (row.viewId === 'core.asset') {
+    if (row.spec.place === true) return 'folder-open'
     const accept = Array.isArray(row.spec.options['accept']) ? row.spec.options['accept'].filter((item): item is string => typeof item === 'string') : []
     const family = row.spec.kind?.startsWith('model/') === true ? 'model'
       : row.spec.kind?.startsWith('media/') === true ? row.spec.kind.slice('media/'.length)
@@ -374,7 +375,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const modeIconReserve = modeIcon === undefined ? 0 : paint.modeIconLead + modeIconSize + paint.modeIconGap
     // Empty editor rows and valueless openers keep their label whole while
     // it fits; what they ask for takes what is left and is cut first.
-    const labelFirst = (args.editorSummary?.placeholder ?? (row.viewId !== 'core.asset' && RAISED_ROW_ICONS[row.viewId] === undefined
+    const labelFirst = combo || (args.editorSummary?.placeholder ?? (row.viewId !== 'core.asset' && RAISED_ROW_ICONS[row.viewId] === undefined
       ? undefined
       : (assetSummary ?? compactSummary(view, resolved, row.spec))?.labelFirst)) === true
     const nameInset = numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset

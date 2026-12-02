@@ -930,7 +930,8 @@ function historicalSourcesOf(
           value: { ...group.value, id: name }, keys: { ...group.keys, prefix: name } })
       }
     }
-    if (rule.migration === undefined && groups.size === 0) continue
+    if (rule.migration === undefined && groups.size === 0 &&
+      !rule.cases.some((branch) => Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members'))) continue
     rules.set(source, rule)
     copiedInputs.set(source, fields)
     copiedGroups.set(source, [...groups.values()])

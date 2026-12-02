@@ -143,7 +143,7 @@ describe('ProductModelList', () => {
           onDownload={(modelId, versionId) =>
             downloaded.push([modelId, versionId])
           }
-          onShowFolder={() => {
+          onHide={() => {
             throw new Error('Inline field action must not run')
           }}
           renderActions={() => <span>Replacement actions</span>}
@@ -174,7 +174,7 @@ describe('ProductModelList', () => {
       expect(button(root, 'FP8 A').hasAttribute('aria-expanded')).toBe(false)
       button(root, 'FP8 A').click()
       expect(root.textContent).not.toContain('flux-dev-fp8.safetensors')
-      expect(root.textContent).not.toContain('Show folder')
+      expect(root.textContent).not.toContain('Hide in this project')
       expect(root.textContent).not.toContain('Replacement actions')
       key('ArrowDown')
       expect(document.activeElement).toBe(button(root, 'FP8 B'))
@@ -222,7 +222,6 @@ describe('ProductModelList', () => {
     document.body.append(root)
     const chosen: string[][] = []
     const downloaded: string[][] = []
-    const shown: string[][] = []
     const [confirming, setConfirming] = createSignal<string>()
     const dispose = render(
       () => (
@@ -232,9 +231,6 @@ describe('ProductModelList', () => {
           onChoose={(modelId, versionId) => chosen.push([modelId, versionId])}
           onDownload={(modelId, versionId) =>
             downloaded.push([modelId, versionId])
-          }
-          onShowFolder={(modelId, versionId) =>
-            shown.push([modelId, versionId])
           }
           onHide={(modelId, versionId) =>
             setConfirming(JSON.stringify([modelId, versionId]))
@@ -266,21 +262,19 @@ describe('ProductModelList', () => {
       )
       button(root, 'FP8').click()
       expect(root.textContent).toContain('flux-dev-fp8.safetensors')
-      button(root, 'Show folder').click()
-      expect(shown).toEqual([['flux', 'fp8']])
       expect(chosen).toEqual([['flux', 'fp8']])
       button(root, 'Hide').click()
       expect(root.textContent).toContain('flux-dev-fp8.safetensors')
       expect(root.textContent).toContain('Studio models')
-      expect(root.textContent).not.toContain('Show folder')
+      expect(root.textContent).not.toContain('Hide in this project')
       button(root, 'SDXL base').click()
-      expect(root.textContent).toContain('Show folder')
+      expect(root.textContent).toContain('Hide in this project')
       expect(root.textContent).toContain('sdxl-base.safetensors')
       button(root, 'Cancel hiding').click()
       expect(root.textContent).not.toContain('Cancel hiding')
       expect(
         [...root.querySelectorAll('button')].filter(
-          (element) => element.textContent === 'Show folder',
+          (element) => element.textContent === 'Hide in this project',
         ),
       ).toHaveLength(2)
       button(root, 'SDXL base').click()

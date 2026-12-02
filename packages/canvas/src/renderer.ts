@@ -406,7 +406,7 @@ export interface DataPanelRow {
   readonly port?: string
   readonly text: string
   readonly accessibleDescription?: string
-  readonly tone?: 'value' | 'muted' | 'stale'
+  readonly tone?: 'value' | 'muted' | 'stale' | 'unmade'
 }
 
 /**
@@ -5998,7 +5998,7 @@ export class CanvasRenderer {
       // with the same factor stale companions use.
       if (tone !== 'muted') ctx.font = `italic ${font}`
       if (tone === 'stale') ctx.globalAlpha = baseAlpha * paint.staleOpacity
-      ctx.fillStyle = tone === 'muted' ? t.colors.label : t.colors.companionValue
+      ctx.fillStyle = tone === 'muted' || tone === 'unmade' ? t.colors.label : t.colors.companionValue
       ctx.textAlign = 'right'
       ctx.fillText(row.text, innerX + innerW, y, innerW - labelWidth - paint.valueGap)
       ctx.globalAlpha = baseAlpha

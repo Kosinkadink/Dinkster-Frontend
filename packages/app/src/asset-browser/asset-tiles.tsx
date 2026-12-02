@@ -6,7 +6,7 @@
  * shows the same file.
  */
 
-import { createEffect, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
+import { children, createEffect, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Box from 'lucide-solid/icons/box'
@@ -324,18 +324,26 @@ export function AssetCard(props: AssetTileProps & { readonly pictureOnly?: boole
  * such as a workflow, gives its own `picture` (drawn where a model's icon
  * sits) and its own `facts`.
  */
-export function AssetRow(props: AssetTileProps & { readonly picture?: JSX.Element; readonly facts?: string }) {
+export function AssetRow(props: AssetTileProps & {
+  readonly picture?: JSX.Element
+  readonly facts?: string
+  /** Shown in place of the file name, such as an item's own name or its rename field. */
+  readonly name?: JSX.Element
+}) {
   const [element, setElement] = createSignal<Element>()
   const preview = createAssetPreview(() => props.entry, props.assetUrl, element)
   const fileFacts = useFacts(props, preview, 'row')
   const facts = () => props.facts ?? fileFacts()
+  // Each read of a JSX prop draws it again, so the picture and name are drawn once here.
+  const picture = children(() => props.picture)
+  const name = children(() => props.name)
   const modified = () => assetItemOf(props.entry)?.modifiedAt
   return <div ref={setElement} class="asset-row" data-picked={props.picked !== undefined ? '' : undefined}>
-    <Show when={props.picture !== undefined} fallback={<AssetPicture entry={props.entry} preview={preview()} place="row" />}>
-      <span class="asset-picture" data-family="item" data-place="row" aria-hidden="true">{props.picture}</span>
+    <Show when={picture() !== undefined} fallback={<AssetPicture entry={props.entry} preview={preview()} place="row" />}>
+      <span class="asset-picture" data-family="item" data-place="row" aria-hidden="true">{picture()}</span>
     </Show>
     <span class="asset-row-text">
-      <FileName class="asset-row-name" value={props.entry.title} />
+      <Show when={name()} fallback={<FileName class="asset-row-name" value={props.entry.title} />}>{name()}</Show>
       <Show when={facts()}><span class="asset-row-facts">{facts()}</span></Show>
     </span>
     <Show when={modified() !== undefined}><AssetModifiedTime value={modified()!} /></Show>

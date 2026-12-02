@@ -2389,6 +2389,13 @@ export function layoutNode(
         content = Math.max(content, measure(row.label, 'label') + measure(translate('mountWidget.default'), 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
       }
+      if (row.kind === 'widget' && row.spec.place === true) {
+        const value = row.derivedValue ?? node.values[row.valueKey]
+        const name = typeof value === 'string' ? value.slice('mounts/'.length) : ''
+        content = Math.max(content, measure(row.label, 'label') + measure(name, 'value') +
+          canvasPaintTokens.node.widgetValueMinWidth + canvasPaintTokens.node.widgetLabelPadding +
+          canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
+      }
       if (row.kind === 'widget' && row.recordSelection !== undefined) {
         const shown = normalizedComboOptions(row.spec).find((option) => option.value === row.derivedValue)?.label ?? ''
         content = Math.max(content, measure(row.label, 'label') + measure(shown, 'value') +
