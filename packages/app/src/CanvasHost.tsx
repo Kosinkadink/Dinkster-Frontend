@@ -1174,6 +1174,9 @@ export function NodeOutputPager(props: {
   const message = useAppMessage()
   const mediaKind = () => props.mediaKind ?? 'image'
   const inHeading = () => mediaKind() === 'image' && props.refusal === undefined
+  const heading = () => props.heading ?? {}
+  const fit = () => pictureHeadingFit(props.count, props.index, props.download !== undefined, props.onOpen !== undefined,
+    heading().size, heading().color, props.rect.width / props.scale)
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
@@ -1246,31 +1249,26 @@ export function NodeOutputPager(props: {
     >
       {/* A refused output is only its caption row, which paints the reason. */}
       <Show when={props.refusal}>{(reason) => <span class="visually-hidden" role="alert">{reason()}</span>}</Show>
-      <Show when={inHeading()}>{(_) => {
-        const heading = () => props.heading ?? {}
-        const fit = () => pictureHeadingFit(props.count, props.index, props.download !== undefined, props.onOpen !== undefined,
-          heading().size, heading().color, props.rect.width / props.scale)
-        return (
-          <div class="node-output-heading" role="group" aria-label={`${props.title} execution images`}
-            style={{ left: `${fit().left}px`, height: `${defaultTokens.previewCaptionHeight}px`, font: previewHeadingFonts().detail }}>
-            <Show when={heading().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
-            <Show when={props.count > 1}>
-              <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous image for ${props.title}`} onClick={() => page(props.onPrevious)} />
-              <span class="node-output-count" aria-live="polite" aria-label={`Image ${props.index + 1} of ${props.count} for ${props.title}`}>{props.index + 1}/{props.count}</span>
-              <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next image for ${props.title}`} onClick={() => page(props.onNext)} />
-            </Show>
-            <Show when={fit().detail}>{(detail) => <span class="node-output-heading-detail">{detail()}</span>}</Show>
-            <Show when={props.download}>
-              {(download) => <PreviewDownload class="node-output-heading-download" download={download()} label={message('appView.images.download')} icon={Download} />}
-            </Show>
-            <Show when={props.onOpen !== undefined}>
-              <ProductButton icon={Images} size="compact" type="button" class="node-output-open" data-tooltip-label={message('appView.images.openImage')}
-                aria-label={props.count > 1 ? `Open image ${props.index + 1} of ${props.count} for ${props.title}` : `Open image for ${props.title}`}
-                onClick={() => props.onOpen?.()} />
-            </Show>
-          </div>
-        )
-      }}</Show>
+      <Show when={inHeading()}>
+        <div class="node-output-heading" role="group" aria-label={`${props.title} execution images`}
+          style={{ left: `${fit().left}px`, height: `${defaultTokens.previewCaptionHeight}px`, font: previewHeadingFonts().detail }}>
+          <Show when={heading().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
+          <Show when={props.count > 1}>
+            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous image for ${props.title}`} onClick={() => page(props.onPrevious)} />
+            <span class="node-output-count" aria-live="polite" aria-label={`Image ${props.index + 1} of ${props.count} for ${props.title}`}>{props.index + 1}/{props.count}</span>
+            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next image for ${props.title}`} onClick={() => page(props.onNext)} />
+          </Show>
+          <Show when={fit().detail}>{(detail) => <span class="node-output-heading-detail">{detail()}</span>}</Show>
+          <Show when={props.download}>
+            {(download) => <PreviewDownload class="node-output-heading-download" download={download()} label={message('appView.images.download')} icon={Download} />}
+          </Show>
+          <Show when={props.onOpen !== undefined}>
+            <ProductButton icon={Images} size="compact" type="button" class="node-output-open" data-tooltip-label={message('appView.images.openImage')}
+              aria-label={props.count > 1 ? `Open image ${props.index + 1} of ${props.count} for ${props.title}` : `Open image for ${props.title}`}
+              onClick={() => props.onOpen?.()} />
+          </Show>
+        </div>
+      </Show>
       <Show when={props.refusal === undefined && !inHeading()}>
         <div class="node-output-pager-controls" role="group" aria-label={`${props.title} execution ${mediaKind()}s`}>
           <Show when={props.count > 1}>
@@ -1314,7 +1312,7 @@ const previewHeadingTextWidth = (text: string, font: string): number => {
  * and "Preview") and which size text fits beside them in a heading row
  * `width` wide. The size goes before any control does.
  */
-export function pictureHeadingFit(
+function pictureHeadingFit(
   count: number,
   index: number,
   download: boolean,
