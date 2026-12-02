@@ -1,4 +1,5 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import Folder from 'lucide-solid/icons/folder'
 import type { Json } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
 import { ProductPanelMessage } from '@dinkster/ui'
@@ -66,7 +67,7 @@ export function ImagePlacePicker(props: {
             return <AssetBrowserNavigation sources={collectionSources()}
               selectedId={controls.selectedId()} select={controls.select} folder={controls.folder()}
               navigate={controls.navigate} mode={controls.mode()} setMode={controls.setMode}
-              recursive={false}
+              recursive={false} hideScope
               firstLoadFailed={controls.firstLoadFailed()} />
           }}
           entryContent={(entry) => <AssetEntryContent entry={entry()} />} />
@@ -74,7 +75,7 @@ export function ImagePlacePicker(props: {
     </div>
     <ProductActionFooter>
       <ProductButton onClick={props.close}>{message('choiceList.cancel')}</ProductButton>
-      <ProductButton variant="primary" disabled={!place() || place()!.count === 0} onClick={() => {
+      <ProductButton variant="primary" icon={Folder} disabled={!place() || place()!.count === 0} onClick={() => {
         const selected = place()
         if (selected && props.current()) props.commit(`mounts/${selected.source.slice(6)}${selected.folder ? `/${selected.folder}` : ''}`)
       }}>{message('assets.place.useAll', { count: place()?.count ?? 0 })}</ProductButton>

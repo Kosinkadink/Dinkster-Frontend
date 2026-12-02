@@ -491,7 +491,7 @@ export function storedValueProblems(
   // reach the validator.
   if (value === undefined) return []
   if (row.derivedValue !== undefined) value = row.derivedValue
-  if (row.spec.widgetType === 'ASSET' && row.spec.selection !== true && typeof value === 'string') {
+  if (row.spec.widgetType === 'ASSET' && row.spec.selection !== true && row.spec.place !== true && typeof value === 'string') {
     // Model names are valid bindings; the backend presence read owns their availability.
     if (row.spec.kind?.startsWith('model/')) return []
     return [describe(unresolvedAssetImportDiagnostic({
@@ -3412,9 +3412,44 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return tab === undefined ? undefined : props.app.backendForTab(tab)
     })
     const [mountFacts, setMountFacts] = createSolidSignal<Record<string, Json>>({})
+    const [imagePlaceCounts, setImagePlaceCounts] = createSolidSignal<Record<string, Json>>({})
     const [mountsKnown, setMountsKnown] = createSolidSignal(false)
     const [mountReadFailed, setMountReadFailed] = createSolidSignal(false)
-    createEffect(() => renderer.setWidgetFacts({ ...mountFacts(), SECRET: secretFacts() }))
+    createEffect(() => renderer.setWidgetFacts({ ...mountFacts(), IMAGE_PLACES: imagePlaceCounts(), SECRET: secretFacts() }))
+    const imagePlaces = createMemo(() => {
+      sceneVersion()
+      return [...new Set(renderer.getScene().nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
+        if (row.kind !== 'widget' || row.spec.place !== true) return []
+        const value = node.node.values[row.valueKey]
+        return typeof value === 'string' ? [value] : []
+      })))].sort()
+    }, undefined, { equals: (before, after) => before.length === after.length && before.every((value, index) => value === after[index]) })
+    createEffect(() => {
+      const backend = factsBackend()
+      const places = imagePlaces()
+      const abort = new AbortController()
+      setImagePlaceCounts({})
+      if (backend?.protocol !== 'dinkster') return
+      let request = 0
+      const read = (): void => {
+        const current = ++request
+        setImagePlaceCounts({})
+        for (const place of places) {
+          const match = /^mounts\/([^/]+)(?:\/(.*))?$/.exec(place)
+          if (match === null) continue
+          void backend.connection.listMountEntries(match[1]!, {
+            path: match[2] ?? '', kind: 'media/image', recursive: false, limit: 1, signal: abort.signal,
+          }).then((page) => {
+            const count = page.total
+            if (!abort.signal.aborted && current === request && count !== undefined) setImagePlaceCounts((counts) => ({ ...counts, [place]: count }))
+          }).catch(() => {})
+        }
+      }
+      read()
+      const stop = backend.connection.onMountsChanged(read)
+      const stopPrincipal = backend.connection.principalGeneration.subscribe(read)
+      onCleanup(() => { abort.abort(); stop(); stopPrincipal() })
+    })
     createEffect(() => {
       const backend = factsBackend()
       setMountFacts({})

@@ -566,7 +566,9 @@ export const isAssetRefList = (v: unknown): v is readonly AssetRef[] =>
 export const assetKind: WidgetKind<Json> = {
   type: 'ASSET',
   valueSchema: { version: 1, validate: (v: unknown, spec?: WidgetSpec): v is Json =>
-    spec?.selection === true
+    spec?.place === true
+      ? v === null || typeof v === 'string' && /^mounts\/[a-z0-9][a-z0-9-]*(?:\/[^\\]+)?$/.test(v)
+      : spec?.selection === true
       ? v === null || typeof v === 'string' || (spec.kind === 'model/vae' && isAssetRef(v))
       : v === null || isAssetRef(v) || isAssetRefList(v) },
   defaultValue: (spec) => assetKind.valueSchema.validate(spec.default, spec) ? spec.default as Json : null,
@@ -1007,6 +1009,14 @@ export const assetView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.asset', 'ASSET'),
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
+    if (spec.place === true && typeof value === 'string') {
+      const counts = state.hostFacts?.['IMAGE_PLACES']
+      const count = isJsonObject(counts) ? counts[value] : undefined
+      const name = assetText(value, spec)
+      compactRow(ctx, label, typeof count === 'number' ? `${name} (${t('assets.place.imageCount', { count })})` : name,
+        state, 'widget.edit')
+      return
+    }
     if (isAssetRefList(value) && value.length > 1) {
       // Every file counts, repeated names too: as many names as fit, in
       // stored order, then how many more, or the count alone.
@@ -1016,7 +1026,7 @@ export const assetView: WidgetView<Json> = {
       return
     }
     const text = assetText(value, spec)
-    const populated = (spec.selection === true && typeof value === 'string') || isAssetRef(value)
+    const populated = ((spec.selection === true || spec.place === true) && typeof value === 'string') || isAssetRef(value)
       || (isAssetRefList(value) && value.length > 0)
     compactRow(ctx, label, text, state, 'widget.edit', !populated)
   },
@@ -1027,7 +1037,8 @@ export const assetView: WidgetView<Json> = {
 
 /** One asset's name or a model selection as written; empty rows show only their label. */
 function assetText(value: Json, spec: WidgetSpec): string {
-  return spec.selection === true && typeof value === 'string' ? value
+  return spec.place === true && typeof value === 'string' ? value.slice('mounts/'.length)
+    : spec.selection === true && typeof value === 'string' ? value
     : isAssetRef(value) ? value.name
     : isAssetRefList(value) && value.length > 0 ? value[0]!.name
     : ''

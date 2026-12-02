@@ -15,6 +15,7 @@ export function AssetBrowserNavigation(props: {
   readonly navigate: (path: string) => void
   readonly recursive: boolean
   readonly setRecursive?: (value: boolean) => void
+  readonly hideScope?: boolean
   readonly mode: CollectionViewMode
   readonly setMode: (mode: CollectionViewMode) => void
   readonly firstLoadFailed: boolean
@@ -46,6 +47,6 @@ export function AssetBrowserNavigation(props: {
           options={[{ value: 'list', label: message('assets.view.list'), icon: List }, { value: 'grid', label: message('assets.view.grid'), icon: Grid2X2 }]} />
       </div></Show>
     </div>
-    <Show when={props.selectedId !== 'all-mounts' && !props.recursive}><p class="asset-scope" data-testid="asset-scope">{message('assets.scope.this')}</p></Show>
+    <Show when={!props.hideScope && props.selectedId !== 'all-mounts' && !props.recursive}><p class="asset-scope" data-testid="asset-scope">{message('assets.scope.this')}</p></Show>
   </div>
 }
