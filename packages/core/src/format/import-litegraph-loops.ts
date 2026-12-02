@@ -191,8 +191,9 @@ export function convertLitegraphListConsumers(
             doc['view']['graphs'][defId] = {
               nodes: { body: { position: { x: 0, y: 0 } } },
             }
+            const endPosition = doc['view']['graphs']['g0']['nodes'][id]?.position
             doc['view']['graphs']['g0']['nodes'][helperId] = {
-              position: { x: 0, y: 0 },
+              position: { x: endPosition?.x ?? 0, y: (endPosition?.y ?? 0) + 400 },
             }
             generated.set(derived.schema.type, derived.schema)
             flattened.add(id)
