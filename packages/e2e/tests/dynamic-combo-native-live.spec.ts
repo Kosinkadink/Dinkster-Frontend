@@ -10,11 +10,11 @@ test.beforeEach(async ({ page }) => {
   const nodes = (await response.json() as { nodes: Record<string, unknown> }).nodes
   expect(nodes, 'native backend must provide the canonical DynamicCombo nodes')
     .toHaveProperty(['dinkster.image.empty_image'])
-  expect(nodes).toHaveProperty(['dinkster.image.resize_image_mask_node'])
+  expect(nodes).toHaveProperty(['dinkster.image.resize_image_mask'])
 
   await page.goto('/')
   await expect.poll(() => page.evaluate(() =>
-    window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.has('dinkster.image.resize_image_mask_node') ?? false,
+    window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.has('dinkster.image.resize_image_mask') ?? false,
   ), { timeout: 15_000 }).toBe(true)
   await waitForWorkspaceReady(page)
 })
@@ -42,7 +42,7 @@ test('ResizeImageMask DynamicCombo choice is accepted and completes on Dinkster'
             values: { width: 64, height: 48, batch_size: 1, color },
           },
           resize: {
-            id: 'resize', type: 'dinkster.image.resize_image_mask_node',
+            id: 'resize', type: 'dinkster.image.resize_image_mask',
             values: {
               scale_method: 'bicubic',
               'resize_type.width': 32,
@@ -76,7 +76,7 @@ test('ResizeImageMask DynamicCombo choice is accepted and completes on Dinkster'
 
   expect(submitted).toBeDefined()
   expect(submitted!.graph.nodes.resize).toEqual({
-    nodeType: 'dinkster.image.resize_image_mask_node',
+    nodeType: 'dinkster.image.resize_image_mask',
     inputs: {
       input: { $link: { node: 'source', output: 'IMAGE' } },
       scale_method: 'bicubic',

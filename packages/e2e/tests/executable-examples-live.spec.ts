@@ -105,7 +105,7 @@ test.beforeEach(async ({ page }) => {
   } catch { /* unreachable backend stays unavailable */ }
   test.skip(!graphFeatures?.includes('regions'),
     `native backend at ${NATIVE_BACKEND} does not advertise region graphs`)
-  for (const nodeType of ['dinkster.utilities.primitive_int', 'dinkster.utilities.comfy_math_expression']) {
+  for (const nodeType of ['dinkster.utilities.primitive_int', 'dinkster.utilities.math_expression']) {
     expect(nodes?.[nodeType], `current example node ${nodeType}`).toBeDefined()
   }
 

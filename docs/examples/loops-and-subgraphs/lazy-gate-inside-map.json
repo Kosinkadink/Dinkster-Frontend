@@ -32,7 +32,7 @@
       "nodes": {
         "input": {
           "id": "input",
-          "type": "dinkster.utilities.comfy_math_expression",
+          "type": "dinkster.utilities.math_expression",
           "values": { "expression": "a + 0" },
           "dynamic": { "values": { "members": ["a"] } }
         },
@@ -43,7 +43,7 @@
         },
         "add": {
           "id": "add",
-          "type": "dinkster.utilities.comfy_math_expression",
+          "type": "dinkster.utilities.math_expression",
           "values": { "expression": "a + 0" },
           "dynamic": { "values": { "members": ["a"] } }
         },

@@ -823,7 +823,7 @@ const REGION_DEFINITIONS: Readonly<Record<RegionKind, FreshDefinitionInitializer
   },
   fold: {
     nodes: {
-      n0: { id: 'n0' as never, type: 'dinkster.utilities.comfy_math_expression',
+      n0: { id: 'n0' as never, type: 'dinkster.utilities.math_expression',
         values: { expression: 'a + b' }, dynamic: { values: { members: ['a', 'b'] } } },
       n1: { id: 'n1' as never, type: 'dinkster.utilities.primitive_int', values: {} },
       n2: { id: 'n2' as never, type: 'dinkster.utilities.primitive_int', values: {} },

@@ -639,7 +639,7 @@
       "path": "packages/app/src/app-state.ts",
       "line": 823,
       "column": 38,
-      "symbol": "dinkster.utilities.comfy_math_expression",
+      "symbol": "dinkster.utilities.math_expression",
       "issue": 813
     },
     {
