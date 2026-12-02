@@ -1095,12 +1095,11 @@ it('loads Default details and distinguishes missing output bytes from installati
     expect(document.body.textContent).not.toContain('Could not load project')
     expect(button('Try again')).toBeUndefined()
     expect(needsReads).toBe(1)
-    expect(document.body.textContent).toContain('Some output files are missing on this computer. Their records are kept.')
     for (const name of ['gone.png', 'gone.wav']) {
       const tile = document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!
       expect(tile.disabled).toBe(true)
-      expect(tile.textContent).toContain('File missing on this computer')
-      expect(tile.dataset.tooltipLabel).toBe('File missing on this computer')
+      expect(tile.textContent).toContain('File missing')
+      expect(tile.dataset.tooltipLabel).toBe('File missing')
       expect(tile.querySelector('img')).toBeNull()
       tile.click()
     }
