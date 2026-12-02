@@ -172,6 +172,68 @@ test('copying inside an open frame preserves its local topology on the parent ca
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.body)).toEqual(before.body)
 })
 
+test('copying an expanded frame keeps its containing group on root and nested surfaces', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  expect(await page.evaluate(() => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-group-clipboard', root: 'g0',
+    graphs: {
+      g0: { id: 'g0', name: 'Root', nodes: { outer: { id: 'outer', type: '#body', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
+      body: { id: 'body', name: 'Body', nodes: { inner: { id: 'inner', type: '#atom', values: {} } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nextOrdinal: 1 },
+      atom: { id: 'atom', name: 'Inner', nodes: { text: { id: 'text', type: 'ClipboardText', values: { text: 'inside' } } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nextOrdinal: 1 },
+    },
+    view: { graphs: {
+      g0: { nodes: { outer: { position: { x: 80, y: 140 }, frame: { open: true } } },
+        groups: { outerGroup: { id: 'outerGroup', title: 'Outer group', bounds: { x: 60, y: 100, width: 320, height: 180 } } } },
+      body: { nodes: { inner: { position: { x: 40, y: 140 }, frame: { open: true } } },
+        groups: { innerGroup: { id: 'innerGroup', title: 'Inner group', bounds: { x: 20, y: 100, width: 320, height: 180 } } } },
+      atom: { nodes: { text: { position: { x: 600, y: 100 } } } },
+    } },
+  }, 'Frame group clipboard'))).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.length)).toBe(2)
+  for (const [nodeId, title, graphId, groupId] of [
+    ['outer', 'Outer group', 'g0', 'outerGroup'], ['inner', 'Inner group', 'body', 'innerGroup'],
+  ]) {
+    await page.evaluate(({ nodeId, title }) => {
+      const bridge = window.__dinksterTest!
+      const scene = bridge.renderer!.getScene()
+      const node = scene.nodes.find((node) => node.id === nodeId || node.source?.nodeId === nodeId)!
+      const group = scene.groups.find((group) => group.title === title)!
+      if (node.x + node.layout.width <= group.x + group.width) throw new Error('The expanded frame must exceed its group')
+      bridge.controller!.setSelection([node.id], [], [], [group.id])
+      bridge.renderer!.setViewport({ x: 0, y: 0, scale: 0.5 })
+    }, { nodeId, title })
+    await page.keyboard.press('Control+c')
+    const copied = await page.evaluate(async () => JSON.parse(await navigator.clipboard.readText()))
+    expect(copied.scope.graph).toBe(graphId)
+    expect(copied.groupMembership.nodes[nodeId!]).toBe(groupId)
+    await page.mouse.move(850, 500)
+    await page.keyboard.press('Control+v')
+    await expect.poll(() => graphCounts(page)).toMatchObject({ nodes: 2 })
+    const pasted = await page.evaluate(() => {
+      const bridge = window.__dinksterTest!
+      const tab = bridge.app.activeTab()!
+      const id = [...bridge.controller!.getSelection()][0]!
+      const groupId = tab.store.doc.view.graphs.g0!.groupMembership!.nodes[id]!
+      const group = bridge.renderer!.getScene().groups.find((group) => group.id === groupId)!
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { id, position: tab.store.doc.view.graphs.g0!.nodes[id]!.position,
+        x: rect.left + (group.x + group.width / 2) * 0.5, y: rect.top + (group.y + 10) * 0.5 }
+    })
+    await page.mouse.move(pasted.x, pasted.y)
+    await page.mouse.down()
+    await page.mouse.move(pasted.x + 50, pasted.y + 30, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes[id]!.position, pasted.id))
+      .toEqual({ x: pasted.position.x + 100, y: pasted.position.y + 60 })
+    await page.keyboard.press('Control+z')
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => graphCounts(page)).toMatchObject({ nodes: 1 })
+  }
+})
+
 test('pasting a dynamic node removes unused members without recycling identity', async ({ page }) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app

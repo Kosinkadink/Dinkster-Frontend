@@ -91,6 +91,7 @@ import {
   formatByteSize,
   hasKnownLinkDropAnchorType,
   initialGroupMembership,
+  remapGroupMembership,
   buildRerouteIndex,
   portRefKey,
   initialDynamicStateOf,
@@ -3300,7 +3301,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const frameId = surface?.nodes[0]?.source?.frameId ?? surface?.reroutes[0]?.source?.frameId ?? surface?.groups[0]?.source?.frameId
       const frame = scene.nodes.find((node) => node.id === frameId)?.frame
       const graphId = frame?.graphId ?? scene.graphId
-      const groupMembership = tab?.store.doc.view.graphs[graphId]?.groupMembership
+      const groupMembership = tab?.store.doc.view.graphs[graphId]?.groupMembership ??
+        (scene.groupMembership === undefined ? undefined : frameId === undefined ? scene.groupMembership :
+          remapGroupMembership(scene.groupMembership, {
+            nodes: new Map(scene.nodes.filter((node) => node.source?.frameId === frameId).map((node) => [node.id, node.source!.nodeId])),
+            reroutes: new Map(scene.reroutes.filter((point) => point.source?.frameId === frameId).map((point) => [point.id, point.source!.id])),
+            groups: new Map(scene.groups.filter((group) => group.source?.frameId === frameId).map((group) => [group.id, group.source!.id])),
+            boundary: new Map(),
+          }))
       const localScene = {
         ...scene,
         nodes: scene.nodes.filter((node) => node.source?.frameId === frameId).map((node) => ({ ...node,
