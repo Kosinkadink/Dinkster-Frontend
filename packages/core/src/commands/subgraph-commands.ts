@@ -518,6 +518,9 @@ const subgraphExtract: CommandDefinition = {
     if (params.repeatListInputs !== undefined && (!Array.isArray(params.repeatListInputs) ||
         params.repeatListInputs.some((value) => portRefFromJson(value) === undefined)))
       return [err('params.invalid', 'subgraph.extract: repeatListInputs must contain input port references')]
+    if (params.repeatOutputs !== undefined && (!Array.isArray(params.repeatOutputs) ||
+        params.repeatOutputs.some((value) => portRefFromJson(value) === undefined)))
+      return [err('params.invalid', 'subgraph.extract: repeatOutputs must contain output port references')]
     const graphId = params.graphId
     const instancePath = params.instancePath as string[]
     if (!contextResolves(doc, graphId, instancePath)) {
@@ -737,6 +740,18 @@ const subgraphExtract: CommandDefinition = {
           ? { kind: 'widgetTap', node: asNodeId(nodeIds.get(cut.source.node)!), tap: cut.source.tap }
           : { kind: wholeOutput(cut) ? 'construct' : 'port', ...remapPort(cut.source, nodeIds) },
       })
+    }
+    if (params.repeat === true && innerBoundaryOutputs.length === 0) {
+      // Keep terminal results executable, using the extraction's actual actor ids.
+      const ids = new Set(innerBoundaryInputs.map((item) => item.id))
+      for (const output of (params.repeatOutputs ?? []) as unknown as readonly PortRef[]) {
+        if (!nodeIds.has(output.node)) return [err('params.invalid', 'subgraph.extract: repeat output must belong to the selection')]
+        let id: string = output.port
+        for (let suffix = 2; ids.has(id); suffix++) id = `${output.port}_${suffix}`
+        ids.add(id)
+        innerBoundaryOutputs.push({ id, ...nameOf(id, { kind: 'port', ...output }, 'outputs'),
+          binds: { kind: 'port', ...remapPort(output, nodeIds) } })
+      }
     }
 
     const parentLinks: Record<string, LinkData> = { ...parent.links }
