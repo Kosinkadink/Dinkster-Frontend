@@ -262,7 +262,7 @@ export function replacementSlotMappings(
   const callerContexts = new Map<GraphDef, Pick<GraphDef, 'nodes' | 'links' | 'nets' | 'reroutes'>>()
   const callerBaselines = new Map<string, ReturnType<typeof solveGraphTypes>>()
   const callerMismatches = new Set<string>()
-  const regionCallers = new Map<
+  const prospectiveCallers = new Map<
     string,
     { graphId: string; path: readonly string[]; baseline: ReturnType<ReturnType<typeof occurrenceTypeSolver>['solve']> }
   >()
@@ -330,7 +330,7 @@ export function replacementSlotMappings(
         if (link.from.graphId !== graph.id || link.to.graphId === graph.id) continue
         if (regionDefinitions.has(graph.id)) {
           const key = JSON.stringify([link.to.graphId, link.to.instancePath])
-          if (!regionCallers.has(key)) regionCallers.set(key, {
+          if (!prospectiveCallers.has(key)) prospectiveCallers.set(key, {
             graphId: link.to.graphId,
             path: link.to.instancePath,
             baseline: occurrenceTypeSolver(document, resolve).solve(link.to.graphId, link.to.instancePath),
@@ -392,14 +392,25 @@ export function replacementSlotMappings(
               return (
                 !touches ||
                 ((isPortEndpoint(wire.from) || 'reroute' in wire.from) &&
-                  (isPortEndpoint(wire.to) || 'reroute' in wire.to) &&
-                  !(members.has(entity(wire.from)) && entity(wire.to) === owner))
+                  (isPortEndpoint(wire.to) || 'reroute' in wire.to))
               )
-            }) &&
-            Object.values(caller.nets).every(
-              (net) => !members.has(entity(net.source)) || !net.sinks.some((sink) => sink.node === topology.owner.node),
-            )
+            })
           if (supported) {
+            const returnsToOwner = Object.values(caller.links).some(
+              (wire) => members.has(entity(wire.from)) && entity(wire.to) === owner,
+            ) || Object.values(caller.nets).some(
+              (net) => members.has(entity(net.source)) && net.sinks.some((sink) => sink.node === topology.owner.node),
+            )
+            if (returnsToOwner) {
+              // Projected inputs alone cannot validate the return leg after
+              // a replacement changes the type flowing around the loop.
+              const key = JSON.stringify([caller.id, []])
+              prospectiveCallers.set(key, {
+                graphId: caller.id,
+                path: [],
+                baseline: occurrenceTypeSolver(document, resolve).solve(caller.id, []),
+              })
+            }
             let original = callerBaselines.get(caller.id)
             if (original === undefined) {
               // Removing a feed can change a caller choice before the trial even starts.
@@ -1322,10 +1333,10 @@ export function replacementSlotMappings(
         return undefined
       prospective = tx.current
     }
-    // Region outputs are gathered, flattened or carried before reaching a
-    // caller. Solve that caller with its real region schema, not a direct
-    // scalar-to-consumer edge inside the repeated body.
-    for (const caller of regionCallers.values()) {
+    // Region outputs transform before reaching a caller; feedback can also
+    // constrain the replacement through its return leg. Check the actual
+    // prospective caller, not only the imported consumer component.
+    for (const caller of prospectiveCallers.values()) {
       if (prospective === undefined || caller.baseline === undefined) return undefined
       const solved = occurrenceTypeSolver(prospective, trialResolve).solve(caller.graphId, caller.path.map(asNodeId))
       if (solved === undefined) return undefined
