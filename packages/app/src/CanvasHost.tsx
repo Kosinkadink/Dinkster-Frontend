@@ -6904,10 +6904,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           modifications.push(toolboxButton({ id: 'core.toggleSubgraphFrame', icon: open ? 'panel-top-close' : 'group', label: open ? 'Close' : 'Open in place' }))
         }
       }
-      // One selected node gets no create button, so a subgraph node's
-      // toolbox never shows the subgraph icon as both its mark and an
-      // action; the menu and the shortcut still create from one node.
-      if (sel.length > 1 && selectedSurface() !== undefined) {
+      if ((sel.length > 1 || subgraphDefIdOf(def.nodes[sel[0]!]!.type) === undefined) && selectedSurface() !== undefined) {
         modifications.push(toolboxButton({
           id: 'core.extractSubgraph',
           icon: 'subgraph',
