@@ -1,7 +1,7 @@
 import { chromium, expect } from '../packages/e2e/node_modules/@playwright/test/index.mjs'
 import { mkdirSync, writeFileSync, statfsSync } from 'node:fs'
 const [url, out, comparison] = process.argv.slice(2)
-if (!url || !out || (comparison && comparison !== 'before')) throw new Error('Usage: node scripts/capture-catalog-recovery.mjs <test-mode-app-url> <new-output-directory> [before]')
+if (!url || !out || (comparison && !['before', 'correction'].includes(comparison))) throw new Error('Usage: node scripts/capture-catalog-recovery.mjs <test-mode-app-url> <new-output-directory> [before|correction]')
 for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'DINKSTER_HOME', 'XDG_DATA_HOME', 'TMPDIR']) if (!process.env[key]) throw new Error(`${key} must name lane-local state`)
 if (process.env.CUDA_VISIBLE_DEVICES !== '' || process.env.DINKSTER_ACCELERATOR !== 'cpu') throw new Error('CPU isolation required')
 const disk = statfsSync(out.substring(0, out.lastIndexOf('/')))
@@ -10,7 +10,7 @@ mkdirSync(out)
 const browser = await chromium.launch({ args: ['--disable-gpu'] })
 const results = []
 try {
-  for (const width of [1440, 700]) for (const delay of comparison ? [1000] : [0, 1000]) for (const mode of comparison ? ['enabled'] : ['enabled', 'missing', 'failure', 'permission']) {
+  for (const width of [1440, 700]) for (const delay of comparison === 'before' ? [1000] : [0, 1000]) for (const mode of comparison === 'before' ? ['enabled'] : comparison === 'correction' ? ['missing', 'failure'] : ['enabled', 'missing', 'failure', 'permission']) {
     const name = `${width}-${delay}-${mode}`
     const context = await browser.newContext({ viewport: { width, height: 1000 }, recordVideo: { dir: out } })
     const page = await context.newPage()
@@ -59,7 +59,7 @@ try {
       await page.waitForTimeout(delay)
       releaseNeeds()
     }
-    const answer = mode === 'enabled' ? 'No packs are enabled in this project' : mode === 'missing' ? 'No node packs are installed' : mode === 'permission' ? 'You do not have access' : 'The engine did not supply node catalog recovery facts. Update the engine'
+    const answer = mode === 'enabled' ? 'No packs are enabled in this project' : mode === 'missing' ? 'No packs are installed' : mode === 'permission' ? 'You do not have access' : 'Installed packs could not be read.'
     await expect(page.locator('.library-collection-body')).toContainText(answer)
     if (mode === 'failure' || mode === 'permission') {
       const failure = page.getByRole('alert').filter({ hasText: answer })
@@ -72,7 +72,7 @@ try {
     await page.screenshot({ path: `${out}/${name}-settled.png` })
     expect(errors).toEqual([])
     const answers = await page.evaluate(() => [...new Set(window.catalogAnswers)])
-    if (!comparison && (mode === 'enabled' || mode === 'missing')) expect(answers).toHaveLength(1)
+    if (comparison !== 'before' && (mode === 'enabled' || mode === 'missing')) expect(answers).toHaveLength(1)
     const video = page.video()
     await context.close()
     results.push({ name, errors, answers, video: await video.path() })

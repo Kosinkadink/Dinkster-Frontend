@@ -32,7 +32,7 @@ it('withholds unknown recovery facts and retains the answer while a conflicting 
     expect(root.querySelector('button')).toBe(action)
     answer({ canWrite: false, hasInstalledNodes: false, packs: [], extra: [], unknown: [] })
     await flush()
-    expect(root.textContent).toContain('No node packs are installed')
+    expect(root.textContent).toContain('No packs are installed')
     expect(root.textContent).not.toContain('No packs are enabled in this project')
     expect(root.querySelector('button')).toBeNull()
   } finally {

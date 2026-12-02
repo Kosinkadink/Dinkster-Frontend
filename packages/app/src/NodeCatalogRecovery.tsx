@@ -25,7 +25,9 @@ export function NodeCatalogRecovery(props: {
       if (needs.hasInstalledNodes === undefined) throw new Error(message('catalog.factsUnavailable'))
       return needs
     } catch (cause) {
-      throw pageLoadFailure(cause, message('catalog.factsUnavailable'))
+      const failure = pageLoadFailure(cause, message('catalog.factsUnavailable'))
+      if (failure.retryable) failure.message = message('catalog.factsUnavailable')
+      throw failure
     }
   }
   void page.load(read)
