@@ -1838,7 +1838,7 @@ export class CanvasRenderer {
   getNodeTitleRect(node: SceneNode, badges = this.getNodeBadgeLayout(node)) {
     const t = this.tokens
     let x = node.x + TITLE_START
-    if (node.regionKind !== undefined && this.getDetailLevel() !== 'overview') {
+    if (node.regionKind !== undefined && node.regionKind !== 'repeat' && this.getDetailLevel() !== 'overview') {
       const paint = canvasPaintTokens.region
       const ctx = this.canvas.getContext('2d')!
       ctx.save()

@@ -1465,7 +1465,7 @@ export function deriveBoundarySchema(
     } else if (region.kind === 'repeat' && elements.size > 1) {
       projected.unshift({ kind: 'input', id: '$lists', displayName: 'lists',
         type: { kind: 'concrete', name: 'COMBO' }, optional: true, socketless: true, sent: false,
-        widget: { widgetType: 'COMBO', default: region.binding ?? 'zip', options: { options: [
+        widget: { widgetType: 'COMBO', default: 'zip', options: { options: [
           { value: 'zip', label: 'side by side' },
           { value: 'cross', label: 'every combination' },
           { value: 'broadcast', label: 'repeat the last item' },
