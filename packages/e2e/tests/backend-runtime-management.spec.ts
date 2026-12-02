@@ -139,7 +139,7 @@ test('saved retries reuse a backend synchronized from another window without cla
   await page.screenshot({ path: evidencePath('issue-1753', 'genuine-add-duplicate-1440.png'), animations: 'disabled' })
 })
 
-test('retry feedback replaces the warning and resolved attempts leave Problems', async ({ page }) => {
+test('retry feedback replaces the warning and failed attempts stay out of Problems', async ({ page }) => {
   await installRoutes(page)
   await mockProjectPacks(page)
   await page.route('**/api/history**', (route) => route.fulfill({ json: { records: [] } }))
@@ -246,7 +246,7 @@ test('retry feedback replaces the warning and resolved attempts leave Problems',
   await garage.locator('button[aria-controls]').click()
   await garage.getByTestId('profile-connect').click()
   await expect(garage.getByRole('alert')).toContainText('Nothing answered at Garage.')
-  await expect(page.getByTestId('status-problems')).toContainText('2')
+  await expect(page.getByTestId('status-problems')).toContainText('1')
   await garage.getByRole('button', { name: 'Actions for Garage' }).click()
   await page.getByRole('menuitem', { name: 'Remove backend', exact: true }).click()
   await garage.getByRole('button', { name: 'Remove backend', exact: true }).click()
