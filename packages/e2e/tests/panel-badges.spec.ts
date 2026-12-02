@@ -6,7 +6,6 @@ test('subgraph badges count problems but never information', async ({ page }, te
     schemaVersion: 1, epoch: 1, dinkster: { version: 'badge-fixture', schemaWire: 2 }, nodes: {},
   } }))
   await mockProjectPacks(page)
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   await waitForWorkspaceReady(page)

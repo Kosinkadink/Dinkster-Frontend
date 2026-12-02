@@ -12,11 +12,13 @@ import { failureMessage } from './request-failure.js'
 import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
-import type { DinksterValuesClient, ExecutionState, LibraryProject } from '@dinkster/client'
+import type { DinksterValuesClient, ExecutionState, ExecutionStatus, LibraryProject } from '@dinkster/client'
 import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
+import ArrowRight from 'lucide-solid/icons/arrow-right'
 import Check from 'lucide-solid/icons/check'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Images from 'lucide-solid/icons/images'
@@ -27,11 +29,6 @@ import Server from 'lucide-solid/icons/server'
 import Users from 'lucide-solid/icons/users'
 import Workflow from 'lucide-solid/icons/workflow'
 import LayoutTemplate from 'lucide-solid/icons/layout-template'
-import AudioLines from 'lucide-solid/icons/audio-lines'
-import Box from 'lucide-solid/icons/box'
-import FileIcon from 'lucide-solid/icons/file'
-import FileText from 'lucide-solid/icons/file-text'
-import Film from 'lucide-solid/icons/film'
 import type { LucideIcon } from 'lucide-solid'
 import { defaultProductStrings, ProductImageUnavailable, ProductSpellcheckProvider, ProductStringsProvider } from '@dinkster/ui'
 import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
@@ -88,6 +85,7 @@ import { RegionIterationInspector } from './RegionIterationInspector.js'
 import { regionIterationInventory } from './region-iteration.js'
 import { ProductSelect } from './ProductSelect.js'
 import { BackendsPanel } from './BackendsPanel.js'
+import { createAreaNavigation, type NavigationDirection } from './navigation-history.js'
 import { StoragePanel } from './StoragePanel.js'
 import { ProjectsDialog } from './ProjectsDialog.js'
 import { activeProjectId, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
@@ -144,8 +142,8 @@ import { WorkflowQueueControl } from './WorkflowQueueControl.js'
 import { EngineRunControl } from './EngineRunControl.js'
 import { ChosenRun, RunDetails, RunActivityControl, RunRow, tookText, type ChosenRunFact, RunSection, placeInLine, runAge, runIsPending, useNow } from './RunControls.js'
 import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
-import { executedImageInventory, executedImageLabel, executionThumbnail, type ExecutedImage } from './executed-image-inventory.js'
-import { RunThumbnail } from './RunThumbnail.js'
+import { executedFiles, executedImageInventory, executedImageLabel, type ExecutedImage } from './executed-image-inventory.js'
+import { ExecutionSquare, RunSquare, fileIcon, runStatusIcon } from './RunThumbnail.js'
 import {
   beginTabDragModel,
   moveTabDragModel,
@@ -595,6 +593,49 @@ export function App(props: {
     if (context.kind === 'panel') return
     if (!visible.some((tab) => tab.id === activeTabId())) app.activeTabId.set(visible[0]?.id ?? '')
   })
+  const areaNavigation = createAreaNavigation({ dock: app.dock, panels: app.panels, activeTabId: app.activeTabId, openTabs: windowTabs })
+  onCleanup(() => areaNavigation.dispose())
+  const navigationChanged = useSignal(areaNavigation.changed)
+  const navigationFocused = useSignal(areaNavigation.focused)
+  const navigationLabel = (direction: NavigationDirection): string => {
+    navigationChanged(); navigationFocused(); windowTabs(); panelsTick(); dockLayoutState()
+    const place = areaNavigation.place(direction)
+    if (place === undefined) return message(direction < 0 ? 'shell.history.nothingBack' : 'shell.history.nothingForward')
+    if (place.kind === 'closed') return message(place.zone === 'left' ? 'shell.history.closeLeft' : place.zone === 'right' ? 'shell.history.closeRight' : 'shell.history.closeBottom')
+    return message(direction < 0 ? 'shell.history.back' : 'shell.history.forward', { place: place.title })
+  }
+  /** With nothing to go to, the arrow only shows its tooltip. */
+  const navigate = (direction: NavigationDirection, button?: HTMLElement): void => {
+    if (areaNavigation.go(direction) || button === undefined) return
+    const rect = button.getBoundingClientRect()
+    tooltips.show({ kind: 'dom', element: button, label: navigationLabel(direction) }, { x: rect.left + rect.width / 2, y: rect.bottom + 8, element: button }, undefined, true)
+  }
+  /** The area under a press or a focus move; elsewhere (bars, dialogs) leaves the focused area alone. */
+  const followNavigationFocus = (event: Event): void => {
+    const target = event.target instanceof Element ? event.target : undefined
+    const zone = target?.closest('[data-zone]')?.getAttribute('data-zone')
+    if (zone === 'left' || zone === 'right' || zone === 'bottom') areaNavigation.focused.set(zone)
+    else if (target?.closest('.canvas-pane')) areaNavigation.focused.set('tabs')
+  }
+  onMount(() => {
+    shellEl.addEventListener('pointerdown', followNavigationFocus, true)
+    shellEl.addEventListener('focusin', followNavigationFocus)
+    onCleanup(() => {
+      shellEl.removeEventListener('pointerdown', followNavigationFocus, true)
+      shellEl.removeEventListener('focusin', followNavigationFocus)
+    })
+  })
+  const unregisterNavigation = [
+    app.frontendDoors.command('navigation.back', {
+      get label() { return message('command.navigation.back') },
+      run: () => navigate(-1),
+    }),
+    app.frontendDoors.command('navigation.forward', {
+      get label() { return message('command.navigation.forward') },
+      run: () => navigate(1),
+    }),
+  ]
+  onCleanup(() => unregisterNavigation.forEach((dispose) => dispose()))
   const statusTrailingContributions = () => {
     hostUiTick()
     return app.hostUiContributions.list('status.trailing')
@@ -1419,7 +1460,6 @@ export function App(props: {
     // queued one only once its name is pressed, so the list stays one line each.
     const selected = () => selectedRunKey() === p.exec.key ||
       (selectedRunKey() === undefined && !runIsPending(p.exec) && selectedRun()?.key === p.exec.key)
-    const thumbnail = () => runIsPending(p.exec) ? undefined : executionThumbnail(p.exec)
     const [detailsOpen, setDetailsOpen] = createSolidSignal(false)
     // No button goes beside a finished run's menu here, so the menu sits at the end of the title line.
     const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>()
@@ -1437,8 +1477,9 @@ export function App(props: {
       cancelling={cancelling().has(executionKey(p.exec.ref))}
       onCancel={() => { void app.cancelExecution(p.exec.ref) }}
       onOpen={() => { void app.openExecutionView(p.exec.ref) }}
-      thumbnail={<Show when={thumbnail()}>{(asset) => <RunThumbnail
-        url={app.assetUrlForExecution(p.exec.ref, asset().digest)} mediaType={asset().mediaType} />}</Show>}
+      thumbnail={<Show when={!pending()}><ExecutionSquare execution={p.exec}
+        assetUrl={(digest) => app.assetUrlForExecution(p.exec.ref, digest)}
+        values={(backendsTick(), app.valuesForExecution(p.exec.ref))} /></Show>}
       selected={selected()}
       lineEnd={<Show when={selected() && !runIsPending(p.exec)}><span class="run-row-menu" ref={setMenuMount} /></Show>}
       onSelect={() => setSelectedRunKey(selected() && selectedRunKey() === p.exec.key ? undefined : p.exec.key)}>
@@ -1683,6 +1724,7 @@ export function App(props: {
     const [loaded, setLoaded] = createSolidSignal<{ execution: ExecutionState; values: DinksterValuesClient }>()
     const [loadError, setLoadError] = createSolidSignal<string>()
     const [loading, setLoading] = createSolidSignal(false)
+    const [settled, setSettled] = createSolidSignal(false)
     let requested = false
     let alive = true
     let unsubscribe: (() => void) | undefined
@@ -1734,7 +1776,7 @@ export function App(props: {
       } catch (error) {
         if (alive) setLoadError(failureMessage(error, message('runs.loadError')))
       } finally {
-        if (alive) setLoading(false)
+        if (alive) { setLoading(false); setSettled(true) }
       }
     }
     createEffect(() => {
@@ -1754,6 +1796,22 @@ export function App(props: {
     }
     const known = () => storedExecution(p.entry)
     const record = () => historyRunOfEntry(p.entry)
+    const storedStatus = (): ExecutionStatus => {
+      const state = record()?.state
+      return state === undefined ? known()?.status ?? 'completed' : state === 'failed' ? 'error' : state
+    }
+    // The square counts and shows what the run made, so a stored run loads its job once it scrolls into view.
+    let square!: HTMLSpanElement
+    onMount(() => {
+      if (typeof IntersectionObserver === 'undefined') return
+      const observer = new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        observer.disconnect()
+        if (storedExecution(p.entry) === undefined && !requested) { requested = true; void load() }
+      })
+      observer.observe(square)
+      onCleanup(() => observer.disconnect())
+    })
     const now = useNow()
     const note = () => {
       const execution = known()
@@ -1811,8 +1869,12 @@ export function App(props: {
       onDelete={act('delete')} />
     return <div class="runs-stored-row" data-job={record()?.jobId ?? p.entry.id}>
       <div class="run-row-line">
-        <span class="run-row-thumbnail">
-          <Show when={thumbnail()}>{(asset) => <RunThumbnail url={asset().url} mediaType={asset().mediaType} />}</Show>
+        <span class="run-row-thumbnail" ref={square}>
+          <Show when={known() ?? loaded()?.execution} fallback={<Show when={thumbnail() !== undefined || settled()}>
+            <RunSquare picture={thumbnail()} icon={runStatusIcon(storedStatus())} status={storedStatus()} />
+          </Show>}>{(execution) => <ExecutionSquare execution={execution()}
+            assetUrl={(digest) => app.assetUrlForExecution(execution().ref, digest)}
+            values={known() === undefined ? loaded()?.values : (backendsTick(), app.valuesForExecution(execution().ref))} />}</Show>
         </span>
         <span class="run-row-text">
           <span class="run-row-name">{known() ? runName(known()!) : p.entry.title}</span>
@@ -3436,8 +3498,9 @@ export function App(props: {
                       onCancel={(ref) => { void app.cancelExecution(ref) }}
                       cancelling={cancelling()}
                       nodeTitle={runtimeNodeTitle}
-                      thumbnail={(entry) => <Show when={runIsPending(entry) ? undefined : executionThumbnail(entry)}>{(asset) => <RunThumbnail
-                        url={app.assetUrlForExecution(entry.ref, asset().digest)} mediaType={asset().mediaType} />}</Show>}
+                      thumbnail={(entry) => <Show when={!runIsPending(entry)}><ExecutionSquare execution={entry}
+                        assetUrl={(digest) => app.assetUrlForExecution(entry.ref, digest)}
+                        values={(backendsTick(), app.valuesForExecution(entry.ref))} /></Show>}
                       owner={{ id: tab().id, title: tab().title, lineage: tab().store.doc.lineage }}
                       executions={paneWorkflowExecutions()}
                       canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined || (app.backendForTab(tab()).id === 'local' && homeRecovery !== undefined && homeRecovery.state() !== 'ready'))}
@@ -3594,6 +3657,10 @@ export function App(props: {
               />
             )}</Show>
           </Show>
+        </>}
+        navigation={<>
+          <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" onClick={(event) => navigate(-1, event.currentTarget)} />
+          <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" onClick={(event) => navigate(1, event.currentTarget)} />
         </>}
         search={<UniversalSearchTrigger shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
         actions={(narrow) => <>
@@ -3986,15 +4053,6 @@ async function openSavedFile(url: string, mediaType: string): Promise<void> {
   }
 }
 
-/** The kind of a saved file, as its tile's icon. */
-const fileIcon = (mediaType: string): LucideIcon => {
-  const [kind, subtype = ''] = mediaType.split('/')
-  if (kind === 'audio') return AudioLines
-  if (kind === 'video') return Film
-  if (kind === 'model' || /gltf|glb|obj|stl|ply|fbx|usd/.test(subtype)) return Box
-  if (kind === 'text' || subtype === 'json') return FileText
-  return FileIcon
-}
 /** A saved file's short kind, as its tile's label: "WAV", "MP4". */
 const fileExtension = (file: { readonly name: string; readonly virtualPath: string; readonly mediaType: string }): string => {
   const name = file.name || file.virtualPath
@@ -4061,15 +4119,8 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       state: 'empty', title: message('runs.outputs.empty'),
     }
   }
-  // A finished run's saved files that are not pictures, each opened in a new browser tab.
-  const files = createMemo(() => {
-    const seen = new Set<string>()
-    return props.execution.artifacts.filter((artifact) => {
-      if (artifact.mediaType.startsWith('image/') || seen.has(artifact.digest)) return false
-      seen.add(artifact.digest)
-      return true
-    })
-  })
+  // Each saved file that is not a picture opens in a new browser tab.
+  const files = createMemo(() => executedFiles(props.execution))
   return (
     <>
       <div class="outputs runs-output-thumbnails" data-chosen="true" aria-label={`${images().length} execution images`}>

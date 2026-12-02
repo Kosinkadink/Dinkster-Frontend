@@ -369,14 +369,12 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     } } })
   } else if (path.endsWith('/api/projects/default/needs')) {
     await route.fulfill({ json: { packs: [], installed: [], extra: [], unknown: [] } })
-  } else if (path.endsWith('/api/workflows/plan')) {
-    await route.fulfill({ json: { packs: [], assets: [], errors: [] } })
   } else {
     await route.fulfill({ status: 502, body: 'visual fixture unavailable' })
   }
 }
 
-test('stored run outputs load only after selection and retain their original identity', async ({ page }, testInfo) => {
+test('stored runs load their job once in view, show outputs only when chosen, and retain their original identity', async ({ page }, testInfo) => {
   const records = ['stored-good', 'stored-failed', 'stored-wrong'].map((runId, index) => ({
     runId, jobRef: runId, scope: 'local', clientId: `other-browser-${index}`, jobId: `shared-job-${index}`,
     state: 'completed', priority: 0, submittedAt: 1767225600 - index * 10, finishedAt: 1767225605 - index * 10,
@@ -426,7 +424,8 @@ test('stored run outputs load only after selection and retain their original ide
   await chooseRunScope(page, 'all')
   const rows = page.getByTestId('collection-entry')
   await expect(rows).toHaveCount(3)
-  expect(jobs).toEqual([])
+  // Each row in view loads its job once so its square can show what the run made; outputs wait for a choice.
+  await expect.poll(() => [...jobs].sort()).toEqual(['stored-failed', 'stored-good', 'stored-wrong'])
   await expect(page.locator('.runs-output-thumbnails')).toHaveCount(0)
   const good = rows.nth(0)
   await good.click()
@@ -439,7 +438,8 @@ test('stored run outputs load only after selection and retain their original ide
   await expect.poll(() => historyPages).toBeGreaterThan(previousPages)
   release()
   await expect(good.locator('.output-thumbnail img')).toHaveJSProperty('naturalWidth', 64)
-  expect(jobs).toEqual(['stored-good'])
+  await expect(good.locator('.run-row-thumbnail img')).toHaveJSProperty('naturalWidth', 64)
+  expect([...jobs].sort()).toEqual(['stored-failed', 'stored-good', 'stored-wrong'])
   expect(values.length).toBeGreaterThan(0)
   expect(values.every((url) => url.searchParams.get('clientId') === 'other-browser-0' && url.searchParams.get('jobId') === 'shared-job-0')).toBe(true)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)

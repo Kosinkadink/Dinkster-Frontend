@@ -1001,8 +1001,6 @@ export interface DesignTokens {
      * text and wired values use companionValue instead.
      */
     readonly companionEstimate: string
-    /** Header chip naming a muted node's execution mode. */
-    readonly mutedBadge: string
     /** Header chip naming a bypassed node's execution mode. */
     readonly bypassedBadge: string
     /**
@@ -1200,7 +1198,6 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     widgetRangeFillAccent: accentTint(tokens.border.focus, canvasPaintTokens.widget.rangeFillAccentOpacity),
     // Link and execution-mode semantics do not change with shell themes.
     linkDefault: '#8d9aa5',
-    mutedBadge: '#4a4a5e',
     bypassedBadge: '#69449a',
     bypassWash: 'rgba(147, 88, 220, 0.28)',
     selection: tokens.border.focus,

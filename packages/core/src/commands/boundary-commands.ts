@@ -851,11 +851,10 @@ const boundaryUnbind: CommandDefinition = {
 // ---------------------------------------------------------------------------
 // boundary.arrange {graphId, body}
 //
-// Sets the boundary's layout: where each input and output sits, the sections
-// and the lines of fields, fold defaults and outputs kept on rows of their
-// own. `body` names every item by side and id, as in
-// [{kind: 'input', id}, {kind: 'section', id, rows: [...]},
-//  {kind: 'line', rows: [{kind: 'input', id}, ...]}, {kind: 'output', id, ownRow: true}].
+// Sets the boundary's layout: where each input and output sits, the sections,
+// the lines of fields and fold defaults. `body` names every item by side and
+// id, as in [{kind: 'input', id}, {kind: 'section', id, rows: [...]},
+//  {kind: 'line', rows: [{kind: 'input', id}, ...]}, {kind: 'output', id}].
 // It must name exactly the items the boundary has, so it never adds, removes
 // or rebinds one: layout changes no value, wire or cache key.
 // ---------------------------------------------------------------------------
@@ -896,9 +895,8 @@ const boundaryArrange: CommandDefinition = {
           return []
         }
         named.add(`${side}:${item.id}`)
-        const { kind: _kind, ownRow: _ownRow, ...plain } = item as BoundaryItem & { kind?: unknown; ownRow?: unknown }
-        if (entry.kind === 'input') return [{ ...plain, kind: 'input' }]
-        return [{ ...plain, kind: 'output', ...(entry.ownRow === true ? { ownRow: true as const } : {}) }]
+        const { kind: _kind, ...plain } = item as BoundaryItem & { kind?: unknown }
+        return [{ ...plain, kind: entry.kind }]
       }
       const rows = Array.isArray(entry.rows) ? build(entry.rows) : []
       if (entry.kind === 'line') return [{ kind: 'line', rows: rows as BoundaryInputEntry[] }]

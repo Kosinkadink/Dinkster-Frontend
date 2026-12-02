@@ -212,11 +212,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
           </div>
         </Show>
         <div class="agent-permissions-list dinkster-list-rows">
-          <Index each={principals()}>{(principal) => (
+          <Index each={principals()}>{(principal) => {
+            const person = () => principal().kind === 'human'
+            const label = () => person() ? message('agentPermissions.you') : principal().principalId
+            return (
             <div class="agent-permissions-row dinkster-list-row" data-testid="agent-permissions-row">
               <div class="agent-permissions-identity">
-                <strong>{principal().principalId}</strong>
-                <span class="backend-badge">{principal().kind}</span>
+                <strong>{label()}</strong>
+                <Show when={!person()}><span class="backend-badge">{principal().kind}</span></Show>
               </div>
               <div class="agent-permissions-controls">
                 <For each={orderedCategories(principal().categories)}>{(category) => (
@@ -225,7 +228,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                       checked={principal().categories[category] === true}
                       testId="agent-permission-toggle"
                       dataAttributes={{ 'data-category': category }}
-                      ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: principal().principalId })}
+                      ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: label() })}
                       onChange={(checked) => void toggle(principal(), category, checked)}
                     />
                     <span>{categoryLabel(category)}</span>
@@ -236,7 +239,8 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                 <ProductNotice tone="error" testId="agent-permissions-error">{message()}</ProductNotice>
               )}</Show>
             </div>
-          )}</Index>
+            )
+          }}</Index>
         </div>
       </section>
     </Show>

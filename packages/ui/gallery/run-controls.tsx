@@ -1,7 +1,9 @@
 import { For, createSignal, onMount, type JSX } from 'solid-js'
 import { asConnectionId, asLineageId, asPromptId, registerCatalog, type CompileArtifact } from '@dinkster/core'
 import english from '../../app/src/locales/en.json'
+import AudioLines from 'lucide-solid/icons/audio-lines'
 import { RunActivityControl, RunRow, RunSection } from '../../app/src/RunControls.js'
+import { RunSquare } from '../../app/src/RunThumbnail.js'
 import { WorkflowQueueControl } from '../../app/src/WorkflowQueueControl.js'
 import { ProductSegmented } from '../src/index.js'
 
@@ -50,10 +52,13 @@ const titles: Readonly<Record<string, string>> = { long: 'Long run', mixed: 'Mix
 const workflowOf = (entry: ExecutionState): string => titles[entry.artifact?.snapshot.lineage ?? ''] ?? 'Workflow'
 const nodeTitle = (): string => 'KSampler'
 
-/** Stands in for the image a finished run made. */
+/** A finished run's square: a stand-in for its first picture with a count of three more outputs, or the icon of a run that made only audio. */
 const thumbnail = (entry: ExecutionState): JSX.Element => {
   const index = finished.indexOf(entry)
-  return index < 0 ? undefined : <span class="dinkster-run-controls-picture" data-tone={index} />
+  if (index < 0) return undefined
+  return index === 0
+    ? <><span class="dinkster-run-controls-picture" /><span class="run-row-thumbnail-count">+3</span></>
+    : <RunSquare icon={AudioLines} status={entry.status} />
 }
 
 function Example(props: { readonly id: string; readonly caption: string; readonly shape?: string | undefined; readonly children: JSX.Element }) {

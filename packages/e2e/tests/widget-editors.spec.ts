@@ -312,7 +312,6 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
     available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: true,
     profile: null, signIn: { state: 'idle' }, principalRevision: 'account-a',
   } }))
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.route('/api/secrets', (route) => route.fulfill({ json: { names: ['image-host'], canManageDeployment: false } }))
   await page.route('/api/secrets/image-host', (route) => route.fulfill({ json: {
     name: 'image-host', set: true, source: 'account', fallback: false, canManageDeployment: false,

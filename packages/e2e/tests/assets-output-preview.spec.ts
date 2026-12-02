@@ -75,7 +75,6 @@ test.beforeEach(async ({ page }) => {
   mkdirSync(proofDir, { recursive: true })
   await mockBackend(page)
   await mockProjectPacks(page)
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app !== undefined)).toBe(true)
