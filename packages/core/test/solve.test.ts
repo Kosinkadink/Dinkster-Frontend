@@ -1107,6 +1107,7 @@ describe('type choice MatchType binding', () => {
     }
     for (const dynamic of [undefined, { source: { selected: 'many' } }]) {
       const unplugged = solveGraphTypes(defOf({ nodes: { pass: { type: 'ShapePass', ...(dynamic === undefined ? {} : { dynamic }) } } }), localResolve)
+      expect(unplugged.portTypeOf(n('pass'), 'input', 'source')).toEqual({ kind: 'concrete', name: 'IMAGE' })
       expect(unplugged.portTypeOf(n('pass'), 'output', 'out')).toEqual({ kind: 'concrete', name: 'IMAGE' })
     }
   })

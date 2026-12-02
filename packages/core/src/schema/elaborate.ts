@@ -899,6 +899,9 @@ function slotTypeOf(choice: TypeChoiceSpec): TypeExpr {
   if (choice.type !== undefined) return choice.type
   const variants = choice.variants ?? []
   if (variants.length === 1) return variants[0]!.type
+  const single = variants.find((variant) => variant.type.kind === 'concrete')?.type
+  if (variants.length === 2 && single !== undefined && variants.some((variant) =>
+    variant.type.kind === 'list' && canonicalTypeIdOf(variant.type.element) === canonicalTypeIdOf(single))) return single
   if (variants.length > 1 && variants.every((variant) => variant.type.kind === 'concrete')) {
     const names = [...new Set(variants.map((variant) => (variant.type as Extract<TypeExpr, { kind: 'concrete' }>).name))]
     return names.length === 1 ? { kind: 'concrete', name: names[0]! } : { kind: 'union', names }
@@ -2748,7 +2751,9 @@ function elaboratePass(
     if (variant !== undefined && active && inRun) choices[path] = variant.key
     if ((variant !== undefined && active) || row.required || view || census || linked(path)) {
       emitInput(
-        { ...base, type: defaulted ? base.type : variant?.type ?? base.type, optional: variant === undefined || !active ? !row.required : false },
+        { ...base, type: defaulted ? base.type : variant?.type ?? base.type,
+          ...((defaulted || variant === undefined) && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
+          optional: variant === undefined || !active ? !row.required : false },
         path,
         (variant === undefined && !census && !linked(path)) || (!active && !row.required) ? { ...scope, dormant: true } : scope,
         undefined,
