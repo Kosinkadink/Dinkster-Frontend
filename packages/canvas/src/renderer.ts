@@ -417,6 +417,31 @@ export interface DataPanelRow {
  */
 export type DataPanelMap = Readonly<Record<string, readonly DataPanelRow[]>>
 
+/**
+ * Where Data lens rows go: an output row on its visible output pin's line
+ * (node-local y), every other row in the header. A folded section's pins
+ * share one line, so their outputs go to the header.
+ */
+function dataPanelPlacement(l: NodeLayout, rows: readonly DataPanelRow[]): {
+  readonly onPins: readonly (readonly [DataPanelRow, number])[]
+  readonly header: readonly DataPanelRow[]
+} {
+  const lines = new Map<string, number>()
+  for (const pin of l.pins) {
+    if (pin.direction === 'out' && pin.widgetTap !== true && pin.collapsedSection === undefined && !lines.has(pin.portId)) {
+      lines.set(pin.portId, pin.y)
+    }
+  }
+  const onPins: (readonly [DataPanelRow, number])[] = []
+  const header: DataPanelRow[] = []
+  for (const row of rows) {
+    const y = row.port === undefined ? undefined : lines.get(row.port)
+    if (y === undefined) header.push(row)
+    else onPins.push([row, y])
+  }
+  return { onPins, header }
+}
+
 export interface WidgetRowAffordance {
   readonly active: boolean
   readonly label: string
@@ -4249,6 +4274,33 @@ export class CanvasRenderer {
     ctx.restore()
   }
 
+  private dataPanelOf(sceneNode: SceneNode, l: NodeLayout, contentDetail: boolean): ReturnType<typeof dataPanelPlacement> | undefined {
+    const rows = contentDetail && !l.minimized ? this.lensCapabilities.nodeBodyContent?.(sceneNode) : undefined
+    return rows == null ? undefined : dataPanelPlacement(l, rows)
+  }
+
+  /**
+   * The Data lens rows about the whole node (state, runs, activity), and any
+   * output without a visible pin, right-aligned in the header in the lens's
+   * muted text, cut with an ellipsis to `room`. Returns the width drawn.
+   */
+  private drawDataPanelHeader(ctx: CanvasRenderingContext2D, rows: readonly DataPanelRow[], right: number, y: number, room: number): number {
+    if (rows.length === 0) return 0
+    const t = this.tokens
+    const size = t.fontSize - canvasPaintTokens.type.smallReduction
+    ctx.save()
+    ctx.font = `${size}px ${t.fontFamily}`
+    const phrase = rows.map((row) => row.label === '' ? row.text : `${row.label} ${row.text}`).join(', ')
+    const text = fitText(ctx, phrase, room)
+    ctx.fillStyle = t.colors.label
+    ctx.textBaseline = 'middle'
+    ctx.textAlign = 'right'
+    paintCenteredText(ctx, text, right, y, size)
+    const width = measureWidth(ctx, text)
+    ctx.restore()
+    return width
+  }
+
   private hasAnimatedCarryLines(): boolean {
     return !this.reducedMotion && this.scene.nodes.some((node) => node.frame !== undefined && node.regionKind === 'repeat' &&
       Object.values(node.node.region?.outputRoles ?? {}).some((role) => role.kind === 'state') && this.carryLineActive(node))
@@ -4328,6 +4380,7 @@ export class CanvasRenderer {
     const unrecognized = node.unrecognized === true || node.missingSchema === true
     const scale = this.viewport.scale
     const contentDetail = detailLevel !== 'overview'
+    const dataPanel = this.dataPanelOf(sceneNode, l, contentDetail)
     const selectionStrokeWidth = screenAwareStroke(SELECTION_OUTLINE_STROKE_WIDTH, scale, canvasPaintTokens.toolbox.selectionMinScreenStroke)
     const pinRadius = detailRadius(t.pinRadius, scale, detailLevel)
 
@@ -4539,7 +4592,9 @@ export class CanvasRenderer {
       }
       const titleRect = this.getNodeTitleRect(node, badgeLayout)
       titleX = titleRect.x
-      const titleRoom = titleRect.width
+      // The Data lens's words about the node keep up to half the header; the title fits the rest.
+      const status = dataPanel === undefined ? 0 : this.drawDataPanelHeader(ctx, dataPanel.header, titleX + titleRect.width, node.y + l.headerHeight / 2, titleRect.width / 2)
+      const titleRoom = titleRect.width - (status === 0 ? 0 : status + canvasPaintTokens.dataPanel.valueGap)
       const titleWidth = measureWidth(ctx, title)
       if (t.titleOverflow === 'ellipsis') {
         paintCenteredText(ctx, fitText(ctx, title, titleRoom), titleX, node.y + l.headerHeight / 2, t.titleFontSize)
@@ -5259,10 +5314,8 @@ export class CanvasRenderer {
     // Data-lens panel: re-skins the body CONTENT over the rows just drawn
     // (widgets stay painted underneath the scrim, layout untouched). Pins
     // draw after, so connectivity stays readable in every lens.
-    const panelRows = contentDetail && !l.minimized
-      ? this.lensCapabilities.nodeBodyContent?.(sceneNode)
-      : undefined
-    if (panelRows != null) this.drawDataPanel(ctx, node.x, node.y, l, panelRows)
+    const dataPanel = this.dataPanelOf(sceneNode, l, contentDetail)
+    if (dataPanel !== undefined) this.drawDataPanel(ctx, node.x, node.y, l, dataPanel.onPins)
 
     // Pins (over rows).
     // Hovering the node reveals its unwired widget-backed pins; selection
@@ -5892,17 +5945,15 @@ export class CanvasRenderer {
 
   /**
    * Data-lens panel over one node's body: opaque scrim below the header,
-   * then label/text rows in the companion design language. An output's row
-   * sits on its pin's line; the other rows follow below the lowest of
-   * those, and rows that do not fit collapse into a trailing "+N more" (the
-   * node keeps its layout size by contract - the panel adapts, never the node).
+   * then each output's label/text row on its pin's line, in the companion
+   * design language (the node keeps its layout size by contract).
    */
   private drawDataPanel(
     ctx: CanvasRenderingContext2D,
     nx: number,
     ny: number,
     l: NodeLayout,
-    rows: readonly DataPanelRow[],
+    rows: readonly (readonly [DataPanelRow, number])[],
   ): void {
     const t = this.tokens
     const paint = canvasPaintTokens.dataPanel
@@ -5921,12 +5972,12 @@ export class CanvasRenderer {
     ctx.fillRect(px, py, pw, ph)
     ctx.globalAlpha = baseAlpha
 
-    const rowH = paint.rowHeight
     const font = `${t.fontSize - canvasPaintTokens.type.smallReduction}px ${t.fontFamily}`
     ctx.textBaseline = 'middle'
     const innerX = px + t.padX - paint.horizontalPaddingReduction
     const innerW = pw - (t.padX - paint.horizontalPaddingReduction) * 2
-    const drawRow = (row: DataPanelRow, y: number): void => {
+    for (const [row, pinY] of rows) {
+      const y = ny + pinY
       const tone = row.tone ?? 'value'
       ctx.font = font
       let labelWidth = 0
@@ -5945,44 +5996,6 @@ export class CanvasRenderer {
       ctx.textAlign = 'right'
       ctx.fillText(row.text, innerX + innerW, y, innerW - labelWidth - paint.valueGap)
       ctx.globalAlpha = baseAlpha
-    }
-
-    // Each visible output pin takes the row reporting its output; a folded
-    // section's pins share one line, so they report in the following rows.
-    const pinLines = new Map<string, number>()
-    for (const pin of l.pins) {
-      if (pin.direction === 'out' && pin.widgetTap !== true && pin.collapsedSection === undefined && !pinLines.has(pin.portId)) {
-        pinLines.set(pin.portId, ny + pin.y)
-      }
-    }
-    const following: DataPanelRow[] = []
-    let lowestPin: number | undefined
-    for (const row of rows) {
-      const y = row.port === undefined ? undefined : pinLines.get(row.port)
-      if (y === undefined) {
-        following.push(row)
-        continue
-      }
-      drawRow(row, y)
-      lowestPin = Math.max(lowestPin ?? y, y)
-    }
-
-    // Rows below the pins keep the pins' pitch; a panel with no row on a pin
-    // stacks from the top and always shows its first row, clipped if it must be.
-    const pitch = lowestPin === undefined ? rowH : t.rowHeight
-    let y = lowestPin === undefined ? py + paint.verticalPadding + rowH / 2 : lowestPin + pitch
-    const room = Math.max(lowestPin === undefined ? 1 : 0, Math.floor((py + ph - paint.verticalPadding - (y - pitch / 2)) / pitch))
-    const overflow = following.length > room
-    const shown = overflow ? following.slice(0, Math.max(0, room - 1)) : following
-    for (const row of shown) {
-      drawRow(row, y)
-      y += pitch
-    }
-    if (overflow && room > 0) {
-      ctx.font = font
-      ctx.fillStyle = t.colors.label
-      ctx.textAlign = 'right'
-      ctx.fillText(`+${following.length - shown.length} more`, innerX + innerW, y)
     }
     ctx.textAlign = 'left'
     ctx.restore()

@@ -159,7 +159,7 @@ describe('deriveDataPanels: multiple occurrences', () => {
       frozen: true,
     })
     expect(panels['a']).toEqual([
-      { label: 'runs', text: '2', tone: 'muted' },
+      { label: '', text: '2 runs', tone: 'muted' },
       { label: 'out', port: 'out', text: '7', tone: 'value' },
     ])
   })
@@ -181,7 +181,7 @@ describe('deriveDataPanels: multiple occurrences', () => {
       runtimeIdsOf: two,
       frozen: true,
     })
-    expect(panels['a']).toContainEqual({ label: 'state', text: 'varies', tone: 'muted' })
+    expect(panels['a']).toContainEqual({ label: '', text: 'state varies', tone: 'muted' })
   })
 })
 
@@ -193,8 +193,8 @@ describe('deriveDataPanels: state rows', () => {
       runtimeIdsOf: (id) => [id],
       frozen: true,
     })
-    expect(panels['c']).toContainEqual({ label: 'state', text: 'cached', tone: 'muted' })
-    expect(panels['r']).toEqual([{ label: 'state', text: 'running', tone: 'muted' }])
+    expect(panels['c']).toContainEqual({ label: '', text: 'cached', tone: 'muted' })
+    expect(panels['r']).toEqual([{ label: '', text: 'running', tone: 'muted' }])
     expect(panels['d']).toEqual([{ label: '', text: 'no recorded outputs', tone: 'muted' }])
   })
 
@@ -205,7 +205,7 @@ describe('deriveDataPanels: state rows', () => {
       runtimeIdsOf: (id) => [id],
       frozen: true,
     })
-    expect(panels['a']).toEqual([{ label: 'skipped', text: 'absent input', tone: 'muted' }])
+    expect(panels['a']).toEqual([{ label: '', text: 'skipped: absent input', tone: 'muted' }])
   })
 
   it('describes lazy demand and cache misses as activity, not node state', () => {
@@ -234,12 +234,12 @@ describe('deriveDataPanels: state rows', () => {
       frozen: true,
     })
     expect(panels['lazy']).toContainEqual({
-      label: 'activity',
+      label: '',
       text: 'waiting on lazy inputs: on_true, on_false',
       tone: 'muted',
     })
     expect(panels['miss']).toContainEqual({
-      label: 'activity',
+      label: '',
       text: 'cache miss (inputs changed)',
       tone: 'muted',
     })

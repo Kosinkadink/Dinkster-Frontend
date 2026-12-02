@@ -184,28 +184,29 @@ export function deriveDataPanels(args: {
     if (entries.length === 0) {
       panels[n.id] = activity === undefined
         ? [{ label: '', text: 'not run', tone: 'muted' }]
-        : [{ label: 'activity', text: activityText(activity), tone: 'muted' }]
+        : [{ label: '', text: activityText(activity), tone: 'muted' }]
       continue
     }
     const rows: DataPanelRow[] = []
-    if (entries.length > 1) rows.push({ label: 'runs', text: String(entries.length), tone: 'muted' })
+    // Rows about the whole node have no label: their text reads alone in the node's header.
+    if (entries.length > 1) rows.push({ label: '', text: `${entries.length} runs`, tone: 'muted' })
 
     const states = new Set(entries.map(([, p]) => p.state))
     if (states.size > 1) {
-      rows.push({ label: 'state', text: 'varies', tone: 'muted' })
+      rows.push({ label: '', text: 'state varies', tone: 'muted' })
     } else {
       const state = [...states][0]!
       if (state === 'skipped') {
-        rows.push({ label: 'skipped', text: entries[0]![1].skipReason ?? 'absent upstream', tone: 'muted' })
+        rows.push({ label: '', text: `skipped: ${entries[0]![1].skipReason ?? 'absent upstream'}`, tone: 'muted' })
       } else if (state !== 'done') {
         // 'done' is the unremarkable default; cached/running/pending/error
         // are information (error additionally keeps its border + badge).
-        rows.push({ label: 'state', text: state, tone: 'muted' })
+        rows.push({ label: '', text: state, tone: 'muted' })
       }
     }
 
     if (activity !== undefined) {
-      rows.push({ label: 'activity', text: activityText(activity), tone: 'muted' })
+      rows.push({ label: '', text: activityText(activity), tone: 'muted' })
     }
 
     rows.push(...projectRecordedOutputs(entries, args, undefined, n.layout?.pins).rows)

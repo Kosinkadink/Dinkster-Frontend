@@ -560,8 +560,6 @@ export const canvasPaintTokens = {
     minHeight: 10,
     minWidth: 20,
     scrimOpacity: 1,
-    rowHeight: 17,
-    verticalPadding: 3,
     horizontalPaddingReduction: 2,
     labelRatio: 0.45,
     staleOpacity: 0.55,
