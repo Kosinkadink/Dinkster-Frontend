@@ -479,6 +479,43 @@ describe('region execution feedback overlay', () => {
 })
 
 describe('recorded text output overlay', () => {
+  it('shows an arriving value and its estimate on a body opened in place as on the body entered', () => {
+    const registry = scalarExpressionRegistry()
+    const resolve = (type: string): NodeSchema | undefined => {
+      const schema = registry.schemas.get(type)
+      return schema === undefined ? undefined : { ...schema, mirror: {
+        kind: 'expression', precision: 'bounded', tolerance: { relative: 1e-12 }, grammarVersion: 2,
+      } }
+    }
+    const math = (expression: string, a: number) => ({ type: 'dinkster.math.expression',
+      values: { expression, 'values.a': a }, dynamic: { values: { members: ['a'] } } })
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'in-place-values', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nets: {}, reroutes: {}, nextOrdinal: 3, nodes: {
+          outer: { id: 'outer', ...math('a + 2', 4) },
+          frame: { id: 'frame', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        }, links: { wire: { id: 'wire', from: { node: 'outer', tap: 'expression' }, to: { node: 'frame', port: 'x' } } } },
+        body: { id: 'body', name: 'Body', nets: {}, reroutes: {}, links: {}, nextOrdinal: 2,
+          nodes: { inner: { id: 'inner', ...math('a * 3', 5) } }, boundary: { body: [
+            { kind: 'input', id: 'x', binds: { kind: 'port', node: 'inner', port: 'expression' } },
+            { kind: 'output', id: 'y', binds: { kind: 'port', node: 'inner', port: 'float' } },
+          ] } },
+      }, view: { graphs: { root: { nodes: { outer: { position: { x: 0, y: 0 } }, frame: { position: { x: 400, y: 0 }, frame: { open: true } } } } } },
+    }).document!
+    const shown = (entered: boolean) => {
+      const viewed = buildScene({ document: doc, graphId: entered ? 'body' : 'root', resolve,
+        ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('frame') }, plannerAvailable: false } } : {}),
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const model = deriveSceneOverlays({ ...base, scene: viewed, doc, graphId: entered ? 'body' : 'root',
+        def: doc.graphs[entered ? 'body' : 'root'], instancePath: entered ? ['frame'] : [], resolveSchema: resolve,
+        mirrorPreviews: true, frozen: false })
+      const id = viewed.nodes.find((node) => entered ? node.id === 'inner' : node.source?.nodeId === 'inner')!.id
+      return { arriving: model.companions[id]?.expression, preview: model.outputTexts[id]?.text }
+    }
+    expect(shown(true).arriving).toEqual({ value: 'a + 2' })
+    expect(shown(false)).toEqual(shown(true))
+  })
+
   it('shows the latest completed round in open and entered bodies without sibling or unfinished results', () => {
     const registry = scalarExpressionRegistry()
     const textSchema: NodeSchema = { type: 'Text', displayName: 'Text', category: 'test', source: 'v3', isOutputNode: false, body: [
