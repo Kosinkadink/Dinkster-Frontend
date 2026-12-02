@@ -17,7 +17,6 @@ import { ProductDisclosure, ProductErrorBanner, ProductToast, type ProductToastN
 import { AssetFileLocation } from '../AssetFileLocation.js'
 import { CollectionImage } from '../CollectionImage.js'
 import { FileName } from '../FileName.js'
-import { FolderPath } from '../FolderPath.js'
 import { activeProjectId } from '../projects.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
@@ -27,12 +26,6 @@ import { committableAssetRef, isBrowserPreviewable } from './helpers.js'
 import { inspectAssetMetadata, METADATA_INSPECTION_UNSUPPORTED } from './metadata.js'
 import { assetEntryKindOf, assetItemOf, assetKindOf } from './collection-adapter.js'
 import { AssetModifiedTime, DigestValue } from './presentation.js'
-import {
-  logicalModelVariantName,
-  modelOtherNames,
-  modelVersionFile,
-  type LogicalModelPickDetail,
-} from './logical-model-collection-source.js'
 
 const likelyModel = (item: AssetBrowserItem | undefined): boolean =>
   !!item?.digest && !!item?.kind?.startsWith('model/') && (item.mediaType?.includes('safetensors') || item.name.toLowerCase().endsWith('.safetensors'))
@@ -308,30 +301,6 @@ export function AssetSelectionDetails(props: {
     <div class="asset-rail-details" data-testid="asset-rail-details">
       <ProductDisclosure title={message('assets.details.title')}>
       <AssetFacts item={props.item} dimensions={props.dimensions} metadata={metadata()} metadataState={metadataState()} inspect={canInspect() ? inspect : undefined} additionalFacts={props.additionalFacts} />
-      </ProductDisclosure>
-    </div>
-  )
-}
-
-/** The picker selection panel's facts for one staged model variant. */
-export function LogicalModelVariantFacts(props: {
-  readonly detail: LogicalModelPickDetail
-}) {
-  const message = useAppMessage()
-  const variant = () => props.detail.variant
-  const file = () => modelVersionFile(variant())
-  const aliases = () => modelOtherNames(props.detail.aliases, variant(), props.detail.modelName, file())
-  return (
-    <div class="logical-model-variant-details" data-testid="logical-model-variant-details">
-      <ProductDisclosure title={message('assets.details.title')} ariaLabel={message('assets.details.forVariant', { model: props.detail.modelName, variant: logicalModelVariantName(props.detail.variant) })}>
-      <Show when={!variant().localRef}><p>{message('assets.logicalModel.notDownloaded')}</p></Show>
-      <dl class="logical-model-variant-facts">
-        <Show when={variant().localRef}><div><dt>{message('library.models.file')}</dt><dd><FolderPath value={file()} /></dd></div></Show>
-        <div><dt>{message('library.models.folder')}</dt><dd>{[...new Set(variant().providers.map((provider) => provider.label))].join(', ')}</dd></div>
-        <Show when={aliases().length > 0}>
-          <div class="logical-model-alias-fact"><dt>{message('library.models.aliases')}</dt><dd><For each={aliases()}>{(alias) => <FolderPath value={alias} />}</For></dd></div>
-        </Show>
-      </dl>
       </ProductDisclosure>
     </div>
   )
