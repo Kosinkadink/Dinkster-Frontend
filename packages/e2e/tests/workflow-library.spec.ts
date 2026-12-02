@@ -3,7 +3,7 @@
  * save, browse, and reopen; the bridge is used only for deterministic setup
  * and a document command whose persisted result can be asserted exactly.
  */
-import { expect, selectProductOption, waitForWorkspaceReady, nativeTest as test, type Page } from './fixtures.js'
+import { chooseLibrarySource, expect, selectProductOption, waitForWorkspaceReady, nativeTest as test, type Page } from './fixtures.js'
 
 const uniqueName = (label: string): string =>
   `e2e-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
@@ -63,9 +63,7 @@ async function openWorkflows(page: Page): Promise<void> {
   await page.getByTestId('library-toggle').click()
   const library = page.getByTestId('library-overlay')
   await expect(library).toBeVisible()
-  const workflowsTab = library.locator('[data-testid=collection-source][data-source=workflows]')
-  if (await workflowsTab.isVisible()) await workflowsTab.click()
-  else await library.locator('.library-source-segmented label').filter({ hasText: /^Workflows$/ }).click()
+  await chooseLibrarySource(page, 'workflows')
 }
 
 function workflowRow(page: Page, title: string) {
@@ -171,13 +169,15 @@ test('imports independent workflows from another project without opening them or
   await openWorkflows(page)
   const library = page.getByTestId('library-overlay')
   const open = library.getByRole('button', { name: 'Add from another project', exact: true })
-  await expect(open).toHaveCount(2)
+  const options = library.getByRole('button', { name: 'Options', exact: true })
+  await expect(open).toHaveCount(1)
   await expect(workflowRow(page, name)).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('workflow-import-empty.png') })
-  await open.first().hover()
-  await expect(page.getByRole('tooltip')).toContainText('Add from another project')
+  await options.click()
+  await expect(page.getByRole('menuitem', { name: 'Add from another project', exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('workflow-import-toolbar.png') })
-  await open.last().click()
+  await page.keyboard.press('Escape')
+  await open.click()
   const dialog = page.getByRole('dialog', { name: 'Add workflows from another project' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('combobox', { name: 'Source project' }).click()
@@ -199,7 +199,8 @@ test('imports independent workflows from another project without opening them or
   expect(await page.evaluate(() => window.__dinksterTest!.app.tabs.get().map((tab) => tab.id))).toEqual(tabsBefore)
   await page.screenshot({ path: testInfo.outputPath('workflow-import-added.png') })
   await page.keyboard.press('Escape')
-  await open.first().click()
+  await options.click()
+  await page.getByRole('menuitem', { name: 'Add from another project', exact: true }).click()
   await dialog.getByRole('combobox', { name: 'Source project' }).click()
   await page.getByRole('option', { name: sourceTitle, exact: true }).click()
   const copiedAgain = page.waitForResponse((answer) => new URL(answer.url()).pathname === '/api/library' && answer.request().method() === 'POST')
@@ -419,9 +420,7 @@ test('saved workflows and blueprints drag from the library onto a Board at the d
   for (const [source, name, kind] of [['workflows', title, 'workflow'], ['blueprints', blueprintName, 'blueprint']] as const) {
     if (source === 'blueprints') {
       const library = page.getByTestId('library-overlay')
-      const tab = library.locator('[data-testid=collection-source][data-source=blueprints]')
-      if (await tab.isVisible()) await tab.click()
-      else await library.locator('.library-source-segmented label').filter({ hasText: /^Blueprints$/ }).click()
+      await chooseLibrarySource(page, 'blueprints')
     }
     const row = workflowRow(page, name)
     await expect(row).toBeVisible()
@@ -444,14 +443,12 @@ test('saved workflows and blueprints drag from the library onto a Board at the d
   await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), saved.tab)
   // A library drag is not a file import and must leave the workflow canvas alone.
   const library = page.getByTestId('library-overlay')
-  const workflows = library.locator('[data-testid=collection-source][data-source=workflows]')
-  if (await workflows.isVisible()) await workflows.click()
-  else await library.locator('.library-source-segmented label').filter({ hasText: /^Workflows$/ }).click()
+  await chooseLibrarySource(page, 'workflows')
   await workflowRow(page, title).dragTo(page.getByTestId('graph-canvas'))
   expect(await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))).toEqual(saved.document)
 })
 
-test('row help disappears outside its list and returns with its still-current row', async ({ page, request }, testInfo) => {
+test('wheel scrolling keeps the current Library row, and node help leaves and returns with its row', async ({ page, request }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.goto('/')
   await targetNativeBackend(page)
@@ -462,9 +459,10 @@ test('row help disappears outside its list and returns with its still-current ro
   })
   expect(uploaded.ok()).toBe(true)
   const { digest } = await uploaded.json() as { digest: string }
-  for (let index = 0; index < 28; index++) {
+  // The last record is newest and outside the search, so the first row shows when the search has applied.
+  for (const name of [...Array.from({ length: 28 }, (_, index) => `${prefix}-${index}`), uniqueName('outside-search')]) {
     const created = await request.post(`${NATIVE_BACKEND}/api/library`, { data: {
-      scope: 'local', project: 'default', name: `${prefix}-${index}`, digest,
+      scope: 'local', project: 'default', name, digest,
       mediaType: 'application/vnd.dinkster.workflow+json', labels: ['workflow'],
     } })
     expect(created.ok()).toBe(true)
@@ -477,26 +475,20 @@ test('row help disappears outside its list and returns with its still-current ro
   await rows.first().focus()
   await page.keyboard.press('ArrowDown')
   const row = rows.nth(1)
-  await row.hover()
-  const tooltip = page.getByTestId('app-tooltip')
-  await expect(tooltip).toBeVisible()
-  const title = await tooltip.textContent()
+  await expect(row).toHaveAttribute('aria-selected', 'true')
   const list = library.getByTestId('collection-items')
   const box = (await list.boundingBox())!
   // Wheel on the list's gutter keeps the keyboard-focused row current.
   await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2)
   await page.mouse.wheel(0, 650)
   await expect.poll(async () => (await row.boundingBox())!.y + (await row.boundingBox())!.height).toBeLessThan(box.y)
-  await expect(tooltip).toBeHidden()
+  await expect(row).toHaveAttribute('aria-selected', 'true')
   await expect(library.getByTestId('library-detail-rail')).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('library-row-out.png') })
   await page.mouse.wheel(0, -650)
-  await expect(tooltip).toBeVisible()
-  await expect(tooltip).toHaveText(title!)
-  expect((await tooltip.boundingBox())!.y).toBeGreaterThanOrEqual(box.y)
-  await page.screenshot({ path: testInfo.outputPath('library-row-back.png') })
-  await page.keyboard.press('Escape')
+  await expect(row).toBeInViewport()
   await page.getByTestId('library-toggle').click()
+  await expect(library).toBeHidden()
   const canvas = page.getByTestId('graph-canvas')
   const canvasBox = (await canvas.boundingBox())!
   await page.mouse.dblclick(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2)

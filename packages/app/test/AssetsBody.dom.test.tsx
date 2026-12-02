@@ -632,7 +632,7 @@ describe('Shared asset selection', () => {
       else if (change === 'selection') setEntry(item('second.safetensors'))
       finish(); await Promise.resolve(); await Promise.resolve()
       if (change === 'unchanged') {
-        expect(root.textContent).toContain('Hidden from this project: first.safetensors')
+        expect(root.textContent).toContain('Hidden in this project: first.safetensors')
         expect(root.querySelector('.dinkster-confirmation')).toBeNull()
         expect(button()).toBeUndefined()
         ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Show')!.click()
@@ -642,7 +642,7 @@ describe('Shared asset selection', () => {
         return
       }
       expect(changed).not.toHaveBeenCalled()
-      expect(root.textContent).not.toContain('Hidden from this project:')
+      expect(root.textContent).not.toContain('Hidden in this project:')
       expect(second.hideModel).not.toHaveBeenCalled()
     } finally { dispose() }
   })

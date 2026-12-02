@@ -1,8 +1,7 @@
 /**
  * The models of every enabled model folder, merged into logical models with
- * their versions, plus the downloads in progress. Shared by the Library's
- * Models tab and the Assets panel's Models kind so both read one inventory
- * the same way.
+ * their versions, plus the downloads in progress, as the Assets panel's
+ * Models kind lists them.
  */
 
 import { createEffect, createMemo, createSignal, For, onCleanup, untrack } from 'solid-js'
@@ -225,12 +224,11 @@ export function createModelInventory(options: ModelInventoryOptions) {
   }))]
   /**
    * One list row per model. `age` names a version's file time when the row
-   * shows it; `panel` draws the Assets panel's details: the labels in lower
-   * case ("file", "model folder") and each file path with its full text in a
-   * tooltip.
+   * shows it. The details are the file, each path with its full text in a
+   * tooltip, and the model folder.
    */
   const rows = (models: readonly LogicalModel[], kindLabel: (kind: string) => string,
-    options: { readonly age?: (modifiedAt: number) => string; readonly panel?: boolean } = {}): readonly ProductModel[] => models.map((model) => ({
+    options: { readonly age?: (modifiedAt: number) => string } = {}): readonly ProductModel[] => models.map((model) => ({
     id: modelKey(model), name: model.displayName, kind: kindLabel(model.kind),
     versions: model.variants.map((variant) => {
       const job = jobFor(model, variant)
@@ -239,7 +237,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
       const file = versionFile(model, variant)
       const name = modelVersionName(model, variant, (candidate) => providersFor(candidate).map((location) => location.id).join(', '), (candidate) => versionFile(model, candidate))
       const aliases = modelOtherNames(model.aliases, variant, model.displayName, file)
-      const fileLabel = message(options.panel ? 'assets.models.fileLabel' : 'library.models.file')
+      const fileLabel = message('assets.models.fileLabel')
       return {
         id: versionKey(variant), name,
         ...(variant.size !== undefined ? { size: formatByteSize(variant.size) } : {}),
@@ -253,12 +251,11 @@ export function createModelInventory(options: ModelInventoryOptions) {
           : formatByteSize(job.received) } : {}),
         facts: [
           ...(installed ? [{ label: fileLabel, get value() {
-            return <For each={filePaths(model, variant)}>{(path) => options.panel
-              ? <span class="asset-model-file" dir="ltr" data-tooltip-label={path} data-tooltip-visible-label>{path}</span>
-              : <span class="library-model-file" dir="ltr">{path}</span>}</For>
+            return <For each={filePaths(model, variant)}>{(path) =>
+              <span class="asset-model-file" dir="ltr" data-tooltip-label={path} data-tooltip-visible-label>{path}</span>}</For>
           } }]
             : [{ label: fileLabel, value: message('assets.logicalModel.notDownloaded') }]),
-          { label: message(options.panel ? 'assets.models.folderLabel' : 'library.models.folder'), value: providersFor(variant).map((location) => location.id).join(', ') },
+          { label: message('assets.models.folderLabel'), value: providersFor(variant).map((location) => location.id).join(', ') },
           ...(aliases.length ? [{ label: message('library.models.aliases'), get value() { return <For each={aliases}>{(alias) => <FolderPath value={alias} />}</For> } }] : []),
         ],
       }
@@ -268,15 +265,17 @@ export function createModelInventory(options: ModelInventoryOptions) {
   const newestAt = (model: LogicalModel) => Math.max(0, ...model.variants.map((variant) => localItem(model, variant)?.modifiedAt ?? 0))
   /** The first of a model's version files, by path inside its model folder. */
   const firstFile = (model: LogicalModel) => model.variants.map((variant) => versionFile(model, variant)).sort()[0] ?? ''
+  /** The model a row's id names. */
+  const model = (models: readonly LogicalModel[], modelId: string) => models.find((candidate) => modelKey(candidate) === modelId)
   const resolve = (models: readonly LogicalModel[], modelId: string, versionId: string) => {
-    const model = models.find((candidate) => modelKey(candidate) === modelId)
-    const variant = model?.variants.find((candidate) => versionKey(candidate) === versionId)
-    return model && variant ? { model, variant } : undefined
+    const found = model(models, modelId)
+    const variant = found?.variants.find((candidate) => versionKey(candidate) === versionId)
+    return found && variant ? { model: found, variant } : undefined
   }
   return {
     settings, mounts, locations, inventory, loading, partialError, loadFailed, reading,
     load: () => load(options.connection()),
-    providersFor, localRef, jobFor, visible, rows, resolve, newestAt, firstFile,
+    providersFor, localRef, jobFor, visible, rows, model, resolve, newestAt, firstFile, filePaths, versionId: versionKey,
   }
 }
 

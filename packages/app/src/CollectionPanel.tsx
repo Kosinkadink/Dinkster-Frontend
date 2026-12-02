@@ -495,6 +495,8 @@ export function CollectionPanel(props: {
         setPageOwner(page.owner)
         setError(page.error === undefined ? undefined : new PageLoadError(props.errorMessage ?? message('collection.state.failed', { source: source()?.label.toLocaleLowerCase() ?? '' })))
         setLoading(false)
+        // A page that does not fill the list never scrolls, so ask for the next one here.
+        if (page.error === undefined) requestAnimationFrame(() => { if (gen === generation && itemsEl && itemsEl.clientHeight > 0) loadNearEnd(itemsEl) })
         if (!append && pendingInitialSelection !== undefined && selectedId() === undefined) {
           const match = pendingInitialSelection
           const entry = navigableItems().find((e) => e.folder === undefined && match(e))

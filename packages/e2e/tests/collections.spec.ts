@@ -1,5 +1,5 @@
 /** Library refresh retains the person's loaded rows and reading position. */
-import { expect, mockProjectPacks, nativeTest, waitForWorkspaceReady } from './fixtures.js'
+import { chooseLibrarySource, expect, mockProjectPacks, nativeTest, waitForWorkspaceReady } from './fixtures.js'
 
 nativeTest('Library refresh keeps the reader away from an offscreen selected row', async ({ page }) => {
   const backend = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
@@ -18,13 +18,15 @@ nativeTest('Library refresh keeps the reader away from an offscreen selected row
   }
   await page.getByTestId('library-toggle').click()
   const library = page.getByTestId('library-overlay')
-  await library.locator('.dinkster-segment').filter({ hasText: /^Workflows$/ }).click()
+  await chooseLibrarySource(page, 'workflows')
   const search = library.getByTestId('collection-search')
   await search.fill(prefix)
   const entries = library.getByTestId('collection-entry')
-  await expect(entries).toHaveCount(24)
-  await library.getByTestId('collection-more').click()
-  await expect(entries).toHaveCount(30)
+  // Scrolling to the end of the list loads the rest; a search still settling may reset the list once.
+  await expect.poll(async () => {
+    await library.getByTestId('collection-items').evaluate((element) => { element.scrollTop = element.scrollHeight })
+    return entries.count()
+  }).toBe(30)
   await entries.first().focus()
   await page.keyboard.press('ArrowDown')
   const selected = library.locator('[data-entry][aria-selected="true"]')

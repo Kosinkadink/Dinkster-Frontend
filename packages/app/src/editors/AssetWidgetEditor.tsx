@@ -684,7 +684,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     keyed.sort(modelSort() === 'newest' ? (left, right) => right.newest - left.newest : (left, right) => left.file.localeCompare(right.file))
     return keyed.map((entry) => entry.model)
   })
-  const modelRows = createMemo((): readonly ProductModel[] => models?.rows(shownModels(), () => '', { age: assetAgeLabel, panel: true }) ?? [])
+  const modelRows = createMemo((): readonly ProductModel[] => models?.rows(shownModels(), () => '', { age: assetAgeLabel }) ?? [])
   const modelDetail = (modelId: string, versionId: string): LogicalModelPickDetail | undefined => {
     const found = models?.resolve(shownModels(), modelId, versionId) ?? models?.resolve(modelsOfType(), modelId, versionId)
     if (found === undefined) return undefined
@@ -705,7 +705,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const keys = shownModelKeys()
     if (keys === undefined || models === undefined) return undefined
     const found = models.resolve(modelsOfType(), keys.modelId, keys.versionId)
-    const row = models.rows(found === undefined ? [] : [found.model], () => '', { panel: true })[0]
+    const row = models.rows(found === undefined ? [] : [found.model], () => '')[0]
     const version = row?.versions.find((candidate) => candidate.id === keys.versionId)
     if (found === undefined || row === undefined || version === undefined) return undefined
     const file = versionPath(found.model, found.variant)

@@ -1,4 +1,4 @@
-import { expect, nativeAppViewTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
+import { chooseLibrarySource, expect, nativeAppViewTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
 import type { Route } from '@playwright/test'
 
 test.use({ timezoneId: 'UTC' })
@@ -809,9 +809,9 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   const library = page.getByTestId('library-overlay')
   for (const state of ['empty', 'loading', 'error'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await library.locator('.library-source-segmented label').filter({ hasText: /^Packs$/ }).click()
+    await chooseLibrarySource(page, 'packs')
     mode = state
-    await library.locator('.library-source-segmented label').filter({ hasText: /^Workflows$/ }).click()
+    await chooseLibrarySource(page, 'workflows')
     const presentation = library.locator('[data-collection-state]')
     await expect(presentation).toHaveAttribute('data-collection-state', state)
     if (state === 'loading') await expect(presentation.getByRole('status')).toContainText('Loading workflows')
@@ -864,9 +864,9 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await runs.getByTestId('collection-retry').click()
   await expect(runs.getByRole('alert')).toHaveCount(0)
   await page.route('**/collection-visual/api/models/settings?*', (route) => route.fulfill({ status: 503, body: 'Model settings fixture unavailable' }))
-  await openDock(page, 'library-toggle')
-  await library.locator('.library-source-segmented label').filter({ hasText: /^Models$/ }).click()
-  const models = library.getByRole('region', { name: 'Models', exact: true })
+  await openDock(page, 'assets-toggle')
+  await page.locator('[data-testid=asset-kind][data-kind=models]').click()
+  const models = page.getByTestId('asset-models')
   await expect(models.getByRole('alert')).toHaveText('Could not load models Try again')
   await page.screenshot({ path: testInfo.outputPath('models-read-failed.png'), animations: 'disabled' })
   await page.unroute('**/collection-visual/api/models/settings?*')
