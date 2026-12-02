@@ -46,17 +46,20 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
     const schemas = [...registry.schemas.values()]
     const translations = schemas.flatMap((schema) => (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: schemas })))
     const raw = {
-      nodes: [{ id: 10, type: 'choice', inputs: [{ name: 'switch', widget: { name: 'switch' } }], outputs: [{ name: 'output' }], widgets_values: [false] }],
-      links: [],
+      nodes: [
+        { id: 10, type: 'choice', inputs: [{ name: 'switch', type: 'BOOLEAN', widget: { name: 'switch' } }], outputs: [{ name: 'output' }], widgets_values: [false] },
+        { id: 20, type: 'PreviewAny', inputs: [{ name: 'source', link: 5 }], outputs: [{ name: 'STRING' }, { name: 'source' }] },
+      ],
+      links: [[5, 10, 0, 20, 0, 'INT']],
       definitions: { subgraphs: [{
         id: 'choice', name: 'Choose a number', version: 1,
         inputs: [{ id: 'decision', name: 'switch', type: 'BOOLEAN', linkIds: [1] }],
         outputs: [{ id: 'result', name: 'output', type: 'INT', linkIds: [4] }],
         nodes: [
-          { id: 1, type: 'PrimitiveInt', inputs: [{ name: 'value', widget: { name: 'value' } }], outputs: [{ name: 'INT' }], widgets_values: [11] },
-          { id: 2, type: 'PrimitiveInt', inputs: [{ name: 'value', widget: { name: 'value' } }], outputs: [{ name: 'INT' }], widgets_values: [37] },
+          { id: 1, type: 'SeedNode', inputs: [{ name: 'seed', widget: { name: 'seed' } }], outputs: [{ name: 'seed' }], widgets_values: [11, 'fixed'] },
+          { id: 2, type: 'SeedNode', inputs: [{ name: 'seed', widget: { name: 'seed' } }], outputs: [{ name: 'seed' }], widgets_values: [37, 'fixed'] },
           { id: 3, type: 'ComfySwitchNode', inputs: [
-            { name: 'switch', widget: { name: 'switch' }, link: 1 },
+            { name: 'switch', type: 'BOOLEAN', widget: { name: 'switch' }, link: 1 },
             { name: 'on_false', link: 2 }, { name: 'on_true', link: 3 },
           ], outputs: [{ name: 'output' }], widgets_values: [true] },
         ],
@@ -74,7 +77,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
     const document = imported.document!
     expect(document.graphs[document.root]!.nodes.n10!.type).toBe('#choice')
     const body = document.graphs.choice!
-    expect(body.nodes.n3!.type).toBe('dinkster.utilities.switch')
+    expect(body.nodes.n3!.type, JSON.stringify(imported.diagnostics)).toBe('dinkster.utilities.switch')
     expect(body.nodes.n3!.dynamic!.branch!.members).toEqual(['branch1', 'branch2'])
     expect(boundaryItems(body.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n3', port: 'pick' })
     expect(boundaryItems(body.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'port', node: 'n3', port: 'value' })
@@ -82,7 +85,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
       const current = structuredClone(document)
       Object.assign(current.graphs[current.root]!.nodes.n10!.values, { decision: pick })
       const compiled = compile({ document: current, revision: 1, resolve: registry.resolve,
-        scope: { kind: 'partial', targets: [{ instancePath: [asNodeId('n10')], node: asNodeId('n3') }] },
+        scope: { kind: 'full' },
         connection: registry.connection, schemaHash: registry.hash, graphFeatures: registry.graphFeatures ?? [] })
       expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
       if (!compiled.ok) throw new Error('Imported Switch did not compile')
@@ -95,7 +98,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
         const job = await connection.fetchJob(submitted.execution.prompt)
         if (job?.state === 'failed' || job?.state === 'cancelled') throw new Error(JSON.stringify(job))
         if (job?.state === 'completed') {
-          const peek = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'n10.n3', outputId: 'value' })
+          const peek = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'n20', outputId: 'source' })
           expect(peek.available, JSON.stringify(peek)).toBe(true)
           if (!peek.available) throw new Error('Imported Switch result unavailable')
           expect(peek.descriptor.value).toBe(expected)
@@ -109,7 +112,7 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
       expect(completed, 'Imported Switch did not complete').toBe(true)
     }
     expect(raw).toEqual(original)
-  })
+  }, 45_000)
 
   for (const depth of [1, 2]) {
     it(`boundary/type-following-scalar/native-depth-${depth}`, async () => {
