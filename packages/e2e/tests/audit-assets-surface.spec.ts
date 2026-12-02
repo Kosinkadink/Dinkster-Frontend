@@ -1,6 +1,99 @@
 import { expect, test } from '../visual.js'
 import { focusByTab } from './fixtures.js'
 
+test('pending pictures keep a neutral place through rendition and byte loading without moving tiles', async ({ page, request }) => {
+  await page.goto('/')
+  const mainModule = await (await request.get('/src/main.tsx')).text()
+  const renderModule = mainModule.match(/from "([^"]*solid-js_web[^"]*)"/)?.[1]
+  expect(renderModule).toBeDefined()
+  const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><rect width="120" height="80" fill="teal"/></svg>')
+  let releaseBytes!: () => void
+  const byteGate = new Promise<void>((resolve) => { releaseBytes = resolve })
+  await page.route('**/pending-picture.svg', async (route) => {
+    await byteGate
+    await route.fulfill({ contentType: 'image/svg+xml', body: bytes })
+  })
+  await page.addStyleTag({ content: '#picture-proof { position:fixed;inset:80px 24px;width:600px;z-index:1000;overflow:auto } #picture-proof .collection-items { height:200px;flex:none;overflow:auto }' })
+  await page.evaluate(async (renderModule) => {
+    const { render } = await import(renderModule)
+    const collectionModule = '/src/CollectionPanel.tsx'
+    const presentationModule = '/src/asset-browser/presentation.tsx'
+    const viewerModule = '/src/ExecutedImageViewer.tsx'
+    const { CollectionPanel } = await import(collectionModule)
+    const { AssetEntryContent } = await import(presentationModule)
+    const { ViewerImage } = await import(viewerModule)
+    const host = document.createElement('section')
+    host.id = 'picture-proof'
+    host.className = 'dinkster-root assets-panel'
+    document.body.append(host)
+    const entries = Array.from({ length: 12 }, (_, index) => ({
+      id: String(index), title: `Picture ${index}.svg`, badges: ['4 KB'],
+      ...(index === 2 ? {} : index % 2 === 0 ? { thumbUrl: '/pending-picture.svg' } : {
+        thumbRender: () => new Promise<string>((resolve) => host.addEventListener('release-pictures', () => resolve('/pending-picture.svg'), { once: true })),
+      }),
+    }))
+    for (const mode of ['grid', 'list'] as const) {
+      const section = document.createElement('section')
+      section.dataset.mode = mode
+      host.append(section)
+      render(() => CollectionPanel({ sources: [{ id: mode, label: mode, page: async () => ({ items: entries }) }],
+        defaultMode: mode, entryContent: (entry) => AssetEntryContent({ get entry() { return entry() } }),
+      }), section)
+    }
+    const runs = document.createElement('div')
+    runs.className = 'outputs runs-output-thumbnails'
+    runs.innerHTML = '<div role="listitem"><span class="output-thumbnail-preview"></span></div>'
+    host.append(runs)
+    render(() => ViewerImage({ image: { key: 'run', runtimeId: 'node', outputId: 'image', descriptorIndex: 0,
+      url: '', kind: 'rendition', mediaType: 'image/svg+xml',
+      load: () => new Promise((resolve) => host.addEventListener('release-pictures', async () => resolve({
+        available: true, bytes: await (await fetch('/pending-picture.svg')).arrayBuffer(), mime: 'image/svg+xml',
+      }), { once: true })),
+    }, alt: '', onError: () => {} }), runs.querySelector('.output-thumbnail-preview')!)
+  }, new URL(renderModule!, page.url()).href)
+  const host = page.locator('#picture-proof')
+  const targets = host.locator('[data-entry="0"], [data-entry="1"], .output-thumbnail-preview')
+  await expect(targets).toHaveCount(5)
+  const geometry = () => targets.evaluateAll((elements) => elements.map((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect()
+    const parent = element.closest('.collection-items, .runs-output-thumbnails')!.getBoundingClientRect()
+    return { x: x - parent.x, y: y - parent.y, width, height }
+  }))
+  const before = await geometry()
+  for (const mode of ['grid', 'list']) {
+    const section = host.locator(`[data-mode="${mode}"]`)
+    for (const index of [0, 1]) {
+      const picture = section.locator(`[data-entry="${index}"] .collection-thumb`)
+      await expect(picture).toBeVisible()
+      const look = await picture.evaluate((element) => {
+        const style = getComputedStyle(element)
+        const reference = document.createElement('span')
+        reference.style.background = 'var(--dinkster-surface-inset)'
+        element.parentElement!.append(reference)
+        const expected = getComputedStyle(reference).backgroundColor
+        reference.remove()
+        return { fill: style.backgroundColor, expected, border: style.borderWidth, icons: element.querySelectorAll('svg').length }
+      })
+      expect(look.fill).toBe(look.expected)
+      expect(look.border).toBe('0px')
+      expect(look.icons).toBe(0)
+    }
+    await expect(section.locator('[data-entry="2"] .asset-entry-fallback svg')).toHaveCount(1)
+    await section.locator('[data-entry="11"]').scrollIntoViewIfNeeded()
+    await section.locator('[data-entry="1"]').scrollIntoViewIfNeeded()
+    await section.locator('.collection-items').evaluate((element) => { element.scrollTop = 0 })
+  }
+  await expect(host).not.toContainText('Loading image')
+  await expect(host.locator('.output-image-pending')).toBeVisible()
+  releaseBytes()
+  await host.dispatchEvent('release-pictures')
+  for (const image of await targets.locator('img').all()) {
+    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.complete && element.naturalWidth)).toBe(120)
+  }
+  await expect(host.locator('.output-image-pending')).toHaveCount(0)
+  expect(await geometry()).toEqual(before)
+})
+
 test('collection thumbnails retain appended rows and cancel previews outside the viewport', async ({ page, request }) => {
   await page.goto('/')
   const mainModule = await (await request.get('/src/main.tsx')).text()

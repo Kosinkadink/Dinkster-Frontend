@@ -642,6 +642,7 @@
 }
 
 .collection-image { display: contents; }
+.collection-image-pending { background: var(--dinkster-surface-inset); }
 
 .collection-thumb,
 .collection-initials {
