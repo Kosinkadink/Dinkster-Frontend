@@ -76,8 +76,23 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
         JSON.stringify([target.graphId, target.nodeId, direction, port, target.instancePath]),
       ])
   }))
+  // The engine repeats graph checks the editor and Run already made; a node
+  // the app already reports as unable to run keeps that row, not the engine's.
+  const occurrenceKey = (target: DiagnosticNodeTarget): string | undefined =>
+    target.instancePath === undefined ? undefined : JSON.stringify([target.nodeId, target.instancePath])
+  const engineCheck = (d: Diagnostic): boolean => d.origin === 'validation' && d.code.startsWith('validation.') && d.anchor?.occurrence !== undefined
+  const blockedNodes = new Set(diagnostics.filter((d) => d.severity === 'error' || diagnosticBlocksExecution(d))
+    .filter((d) => !engineCheck(d))
+    .flatMap((d) => diagnosticNodeTargets(d, document).map(occurrenceKey).filter((key) => key !== undefined)))
+  const boundTwice = diagnostics.some((d) => d.code === 'boundary.duplicateBind')
+  const notInstalled = new Set(diagnostics.filter((d) => d.code === 'compile.schema.unknown').map((d) => d.data?.['nodeType']))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
+    if (engineCheck(diagnostic) && diagnosticNodeTargets(diagnostic, document)
+      .some((target) => blockedNodes.has(occurrenceKey(target) ?? ''))) return false
+    if (diagnostic.code === 'schema.unresolvedType' && notInstalled.has(diagnostic.data?.['nodeType'])) return false
+    // Only a subgraph row bound twice to the same place makes a route ambiguous; that row says so.
+    if (diagnostic.code === 'occurrence.topology.routeAmbiguous' && boundTwice) return false
     const boundary = boundaryCause(diagnostic)
     if (diagnostic.severity === 'warning' && boundary !== undefined && blockingBoundaries.has(boundary)) return false
     if (diagnostic.code === 'solve.portMissing' && diagnostic.refs?.some((ref) =>
@@ -417,12 +432,214 @@ function displayRef(
   return parts.join(', ')
 }
 
+/** The sentence that says what is wrong for each run check, by code. */
+const OWN_SENTENCES: Readonly<Record<string, string>> = {
+  'prompt.bad_dynamic_choice': 'problemBox.savedOptionStale',
+  'elab.combo.removedOption': 'problemBox.optionRemoved',
+  'elab.slot.removedVariant': 'problemBox.typeRemoved',
+  'elab.choice.unsettled': 'problemBox.choicesNeverSettle',
+  'elab.dynamic.unknownState': 'problemBox.partGone',
+  'elab.autogrow.badMember': 'problemBox.groupItemBadName',
+  'elab.autogrow.overMax': 'problemBox.groupTooMany',
+  'elab.autogrow.underMin': 'problemBox.groupTooFew',
+  'elab.group.followList': 'problemBox.groupFollowsFiles',
+  'elab.outputDescriptors.linkedSource': 'problemBox.descriptionWired',
+  'elab.outputDescriptors.invalid': 'problemBox.descriptionUnreadable',
+  'elab.additionalInput.closed': 'problemBox.noExtraInputs',
+  'elab.additionalInput.reserved': 'problemBox.extraInputNameTaken',
+  'elab.record.selection': 'problemBox.fieldCannotBeTaken',
+  'elab.tuple.literalIndex': 'problemBox.pickItemByNumber',
+  'elab.budget.depth': 'problemBox.nodeTooLarge',
+  'elab.budget.items': 'problemBox.nodeTooLarge',
+  'elab.budget.members': 'problemBox.nodeTooLarge',
+  'elab.projectedNamespaceCollision': 'problemBox.rowNameTwice',
+  'compile.interface.duplicatePort': 'problemBox.rowNameTwice',
+  'compile.interface.duplicateValueKey': 'problemBox.rowNameTwice',
+  'compile.interface.duplicateApiName': 'problemBox.rowNameTwice',
+  'boundary.missing': 'problemBox.notASubgraph',
+  'boundary.reroute': 'problemBox.junctionWiredWrong',
+  'boundary.duplicateId': 'problemBox.subgraphRowNameTwice',
+  'boundary.unresolvedSchema': 'problemBox.innerNodeMissing',
+  'boundary.innerUnresolved': 'problemBox.innerNodeMissing',
+  'boundary.tapSide': 'problemBox.inputRowFromFieldOutput',
+  'compile.boundary.invalidInputBinding': 'problemBox.inputRowFromFieldOutput',
+  'boundary.familyBind': 'problemBox.groupAsOneRow',
+  'boundary.notAConstruct': 'problemBox.rowAsGroup',
+  'boundary.constructConflict': 'problemBox.groupShownTwice',
+  'boundary.constructOwned': 'problemBox.rowShownTwice',
+  'boundary.constructRegion': 'problemBox.frameSingleRows',
+  'boundary.sideMismatch': 'problemBox.rowWrongSide',
+  'boundary.fanoutKind': 'problemBox.sharedRowKind',
+  'boundary.constructShapeMismatch': 'problemBox.sharedGroupShape',
+  'boundary.familyOverCap': 'problemBox.groupsNoRoom',
+  'boundary.duplicateBind': 'problemBox.rowSamePlaceTwice',
+  'boundary.secretFanout': 'problemBox.secretRowShared',
+  'boundary.fanoutOnOutput': 'problemBox.outputRowOneSource',
+  'boundary.fanoutTypeMismatch': 'problemBox.sharedPlaceWrongType',
+  'boundary.limitsNotNumber': 'problemBox.limitsNotNumber',
+  'boundary.limitsOutside': 'problemBox.limitsOutside',
+  'boundary.visibleBroken': 'problemBox.showRuleBroken',
+  'boundary.buttonUnavailable': 'problemBox.buttonUnavailable',
+  'boundary.tapMissing': 'problemBox.innerFieldNotFound',
+  'boundary.tapAmbiguous': 'problemBox.innerFieldNotFound',
+  'boundary.tapUnsupported': 'problemBox.innerFieldNotFound',
+  'boundary.tapRoute': 'problemBox.innerFieldNotFound',
+  'boundary.unboundRoute': 'problemBox.rowLeadsNowhere',
+  'boundary.memberPath': 'problemBox.rowLeadsNowhere',
+  'compile.boundary.missingInput': 'problemBox.subgraphRowGone',
+  'compile.boundary.missingOutput': 'problemBox.subgraphRowGone',
+  'compile.boundary.ambiguousAddress': 'problemBox.subgraphRowAmbiguous',
+  'compile.graph.missing': 'problemBox.subgraphMissing',
+  'compile.subgraph.missing': 'problemBox.subgraphMissing',
+  'occurrence.topology.routeOwner': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.routeMissing': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.ownerMissing': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.bodyMismatch': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.routeAmbiguous': 'problemBox.wireThroughSubgraph',
+  'occurrence.topology.endpointMissing': 'problemBox.wireEndUnavailable',
+  'occurrence.topology.endpointDirection': 'problemBox.wireEndUnavailable',
+  'occurrence.topology.multipleDrivers': 'problemBox.inputManyWires',
+  'compile.schema.unknown': 'problemBox.nodeNotInstalled',
+  'compile.link.danglingNode': 'problemBox.wireToMissingNode',
+  'compile.link.invalidTarget': 'problemBox.wireIntoFieldOutput',
+  'compile.port.unknownOutput': 'problemBox.bypassOutputNotPassed',
+  'compile.port.unwirable': 'problemBox.rowNotInRun',
+  'compile.port.unmaterialized': 'problemBox.rowNotSetUp',
+  'compile.port.selector': 'problemBox.choiceNotWired',
+  'compile.internal.overrideUnresolved': 'problemBox.outsideValueInputGone',
+  'compile.reroute.cycle': 'problemBox.rerouteLoop',
+  'compile.reroute.undriven': 'problemBox.rerouteNoInput',
+  'compile.tap.cycle': 'problemBox.fieldWireLoop',
+  'compile.knownValue.cycle': 'problemBox.passedValueLoop',
+  'compile.tap.missingInput': 'problemBox.wireFieldMissing',
+  'compile.tap.nonConcrete': 'problemBox.typeNotKnown',
+  'dinksterGraph.literalOnNonConcrete': 'problemBox.typeNotKnown',
+  'compile.tap.nonConcreteTarget': 'problemBox.typeNotWorkedOut',
+  'compile.tap.decimalIntNonConcreteTarget': 'problemBox.largeWholeNumberInput',
+  'compile.value.decimalIntUnsupported': 'problemBox.largeWholeNumberExact',
+  'compile.value.numericUnionUnsupported': 'problemBox.numberKindUnknown',
+  'compile.value.mountUnionUnsupported': 'problemBox.folderKindLost',
+  'compile.value.assetSourceUnsupported': 'problemBox.fileSourceLost',
+  'compile.value.additionalInputType': 'problemBox.extraInputNeedsType',
+  'compile.bypass.cycle': 'problemBox.bypassLoop',
+  'compile.bypass.structuralRouteDropped': 'problemBox.bypassPathNoValue',
+  'compile.switch.noChooser': 'problemBox.randomPickUnavailable',
+  'compile.scope.inactiveAncestor': 'problemBox.insideInactiveSubgraph',
+  'compile.scope.missingTarget': 'problemBox.notInRun',
+  'compile.scope.inactiveSelection': 'problemBox.selectionCannotRun',
+  'compile.region.invalidIndex': 'problemBox.itemNumberOutsideFrame',
+  'compile.region.outputUnresolved': 'problemBox.frameOutputNoSource',
+  'compile.region.portTypeUnsupported': 'problemBox.rowTypeNotSendable',
+  'dinksterGraph.danglingOutput': 'problemBox.wireFromMissingOutput',
+  'dinksterGraph.danglingSeedField': 'problemBox.frameNoSuchRow',
+  'dinksterGraph.undeclaredPort': 'problemBox.frameNoSuchRow',
+  'dinksterGraph.lastNonConcrete': 'problemBox.collectedTypeUnknown',
+  'dinksterGraph.flattenNonList': 'problemBox.flattenNeedsList',
+  'dinksterGraph.missingInput': 'problemBox.frameRowNoInput',
+  'dinksterGraph.regionShape': 'problemBox.frameSetUpWrong',
+  'dinksterGraph.stateChain': 'problemBox.carriedValueNoRow',
+  'dinksterGraph.invalidNodeId': 'problemBox.storedNameUnusable',
+  'dinksterGraph.reservedNodeId': 'problemBox.storedNameUnusable',
+  'occurrence.topology.regionUntil': 'problemBox.untilInsideFrame',
+  'occurrence.topology.regionIndex': 'problemBox.frameControlDirect',
+  'compile.region.backendUnsupported': 'problemBox.framesUnsupported',
+  'compile.seedFields.unsupported': 'problemBox.seedFieldsInFrame',
+  'dinksterGraph.residentProcessBoundary': 'problemBox.valueInOtherProcess',
+  'submit.noTargets': 'problemBox.nothingToRun',
+  'submit.staleSchemas': 'problemBox.engineNodesChanged',
+  'submit.wrongConnection': 'problemBox.builtForOtherEngine',
+  'submit.invalidOutputIds': 'problemBox.runNotBuilt',
+  'submit.unresolvedLink': 'problemBox.runNotBuilt',
+  'submit.placementInvalid': 'problemBox.workerCannotRun',
+  'submit.placementUnsupported': 'problemBox.workersUnsupported',
+}
+
+/** The engine's own graph checks, which refuse a run with developer text, by code. */
+const ENGINE_SENTENCES: Readonly<Record<string, string>> = {
+  'validation.missing-input': 'problemBox.inputNeedsValue',
+  'validation.elaboration-failed': 'problemBox.settingsUnreadable',
+  'validation.unknown-node-type': 'problemBox.nodeNotInstalled',
+  'validation.type-variable-conflict': 'problemBox.typesDoNotFit',
+  'validation.type-mismatch': 'problemBox.wireWrongType',
+  'validation.output-type-invalid': 'problemBox.outputTypeUnknown',
+  'validation.absent-input': 'problemBox.wireGivesNothing',
+  'validation.maybe-absent': 'problemBox.wireMayGiveNothing',
+  'validation.dangling-seed-field': 'problemBox.frameNoSuchRow',
+  'validation.dangling-port': 'problemBox.frameNoSuchRow',
+  'validation.undeclared-port': 'problemBox.frameNoSuchRow',
+  'validation.dangling-link': 'problemBox.wireToMissingNode',
+  'validation.dangling-output': 'problemBox.wireFromMissingOutput',
+  'validation.record-field-mismatch': 'problemBox.fieldCannotBeTaken',
+  'validation.unstamped-asset-widget-literal': 'problemBox.valueDoesNotFit',
+  'validation.literal-on-nonconcrete': 'problemBox.valueDoesNotFit',
+  'validation.literal-shape': 'problemBox.valueDoesNotFit',
+  'validation.literal-type': 'problemBox.valueDoesNotFit',
+  'validation.typed-literal-malformed': 'problemBox.valueDoesNotFit',
+  'validation.typed-literal-unknown-type': 'problemBox.valueDoesNotFit',
+  'validation.typed-literal-on-concrete': 'problemBox.valueDoesNotFit',
+  'validation.asset-coercion-unavailable': 'problemBox.fileKindNotTaken',
+  'validation.unknown-target': 'problemBox.notInRun',
+  'validation.seed-field': 'problemBox.frameSetUpWrong',
+  'validation.unknown-region-kind': 'problemBox.frameSetUpWrong',
+  'validation.unknown-binding-mode': 'problemBox.frameSetUpWrong',
+  'validation.unknown-cache-policy': 'problemBox.frameSetUpWrong',
+  'validation.unknown-output-mode': 'problemBox.frameSetUpWrong',
+  'validation.reserved-node-id': 'problemBox.storedNameUnusable',
+  'validation.invalid-node-id': 'problemBox.storedNameUnusable',
+  'validation.state-chain': 'problemBox.carriedValueNoRow',
+  'validation.gather-nonconcrete': 'problemBox.collectedTypeUnknown',
+  'validation.flatten-nonconcrete': 'problemBox.collectedTypeUnknown',
+  'validation.flatten-non-list': 'problemBox.flattenNeedsList',
+  'validation.unknown-input': 'problemBox.inputNoLongerThere',
+  'validation.invalid-secret-name': 'problemBox.secretTakesName',
+  'validation.list-into-scalar': 'problemBox.listIntoSingle',
+  'validation.scalar-into-list': 'problemBox.singleIntoList',
+}
+
+/** The app's own run refusals and file checks that were written for developers, by code. */
+const APP_CHECK_SENTENCES: Readonly<Record<string, string>> = {
+  'submit.transportFailed': 'problemBox.runNotSent',
+  'submit.assetsMissing': 'problemBox.runFilesMissing',
+  'submit.assetsStillMissing': 'problemBox.runFilesStillMissing',
+  'asset.availability.unchecked': 'problemBox.filesUnchecked',
+  'asset.facts.failed': 'problemBox.fileUnreadable',
+  'workflow.exportFailed': 'problemBox.exportFailed',
+  'workflow.importFailed': 'problemBox.importFailed',
+  'library.ownerGone': 'problemBox.ownerGone',
+  'blueprint.saveFailed': 'problemBox.blueprintNotSaved',
+  'template.openFailed': 'problemBox.templateNotOpened',
+  'history.unstamped': 'problemBox.runWorkflowNotRecorded',
+}
+
+function ownSentence(diagnostic: Diagnostic): string | undefined {
+  const data = diagnostic.data
+  if (diagnostic.code === 'prompt.missing_dynamic_choice') {
+    return t(data?.['choice'] === 'type' ? 'problemBox.noTypeChosen' : 'problemBox.noOptionChosen')
+  }
+  if (diagnostic.code === 'compile.slot.missingVariant') {
+    return t(data?.['selected'] === undefined ? 'problemBox.noTypeChosen' : 'problemBox.typeRemoved')
+  }
+  if (diagnostic.code === 'compile.link.dropped') {
+    const reason = data?.['reason']
+    return t(reason === 'muted' ? 'problemBox.wireSourceMuted' : reason === 'unavailable' ? 'problemBox.wireSourceCannotRun' : 'problemBox.wireFieldGone')
+  }
+  // The node check's own sentence already says what changed, in the user's words.
+  if (diagnostic.code === 'record-field-removed' && typeof data?.['compilerMessage'] === 'string') return data['compilerMessage']
+  const key = OWN_SENTENCES[diagnostic.code]
+  return key === undefined ? undefined : t(key)
+}
+
 /** Compiler details stay in Log; Problems uses current drawn names. */
 export function compilerProblemMessage(
   diagnostic: Diagnostic,
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
 ): string | undefined {
+  if (diagnostic.origin === 'validation') {
+    if (typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
+    const key = ENGINE_SENTENCES[diagnostic.code] ?? APP_CHECK_SENTENCES[diagnostic.code]
+    return key === undefined ? undefined : t(key)
+  }
   if (diagnostic.origin !== 'compile' || typeof diagnostic.data?.['nodeMessage'] === 'string') return undefined
   if (diagnostic.code === 'dinksterGraph.gatherNonConcrete' || diagnostic.code === 'dinksterGraph.flattenNonConcrete') {
     return t('problemBox.collectedTypeUnknown')
@@ -444,7 +661,7 @@ export function compilerProblemMessage(
     const field = diagnostic.data?.['inputName']
     return typeof field === 'string' && typeof diagnostic.data?.['secret'] === 'boolean'
       ? t(diagnostic.data['secret'] ? 'problemBox.secretNotPassed' : 'problemBox.noValueToPass', { field })
-      : t('problemBox.cannotRunWiring')
+      : t('problemBox.noValueHere')
   }
   if (diagnostic.code.startsWith('boundary.') && document !== undefined) {
     for (const ref of diagnostic.refs ?? []) {
@@ -470,6 +687,9 @@ export function compilerProblemMessage(
       }
     }
   }
+  const own = ownSentence(diagnostic)
+  if (own !== undefined) return own
+  // Reaching the generic sentences below means a run check has no sentence of its own, which is a bug.
   const rawNames: string[] = []
   if (document !== undefined && registry !== undefined) {
     const resolve = documentResolver(document, registry.resolve)

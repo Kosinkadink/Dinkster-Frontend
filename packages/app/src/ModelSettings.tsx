@@ -15,7 +15,7 @@ import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
-import { PageLoadError, ProductButton as SharedButton, ProductPanelMessage, ProductField as SharedField, ProductLoading, ProductSelect as SharedSelect, ProductSwitch, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { createPageLoad, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductSelect as SharedSelect, ProductSwitch, ProductTextButton, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 
 export function ModelSettings(props: {
@@ -32,10 +32,11 @@ export function ModelSettings(props: {
   readonly onFailure?: ((detail: string) => void) | undefined
 }) {
   const message = useAppMessage()
-  const [state, setState] = createSignal<ModelSettingsState>()
+  const page = createPageLoad<{ state: ModelSettingsState; nativeChoice: boolean } | undefined>()
+  const state = () => page.value()?.state
+  const nativeChoice = () => page.value()?.nativeChoice ?? false
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
-  const [loadError, setLoadError] = createSignal<PageLoadError>()
   const [id, setId] = createSignal('')
   const [path, setPath] = createSignal('')
   const [kind, setKind] = createSignal('')
@@ -44,7 +45,6 @@ export function ModelSettings(props: {
   const [removing, setRemoving] = createSignal<string>()
   const [editing, setEditing] = createSignal<string>()
   let editRevision = ''
-  const [nativeChoice, setNativeChoice] = createSignal(false)
   const resetForm = () => { setEditing(undefined); setId(''); setPath(''); setKind(''); setWritable(false); setVisibility('always-on') }
   const startEdit = (location: ModelLocation, revision: string) => {
     setEditing(location.id)
@@ -57,45 +57,45 @@ export function ModelSettings(props: {
   }
   let generation = 0
   let read = 0
-  const load = async (): Promise<void> => {
+  const readSettings = async () => {
     const request = ++read
     const owner = generation
-    setLoadError(undefined)
+    const current = () => owner === generation && request === read
+    const backendUrl = props.backendUrl
+    const bridge = desktopFileBridge()
     try {
-      const next = await props.connection.fetchModelSettings()
-      if (owner !== generation || request !== read) return
+      const [next, capabilities] = await Promise.all([
+        props.connection.fetchModelSettings(),
+        backendUrl !== undefined && bridge?.chooseDirectory
+          ? bridge.fileCapabilities(new URL(backendUrl || '/', window.location.href).href).catch(() => undefined)
+          : undefined,
+      ])
+      if (!current()) return page.value()
       if (state() === undefined && typeof props.editLocation === 'string') {
         const location = next.settings.locations.find((row) => row.id === props.editLocation)
         if (location) startEdit(location, next.revision)
       }
-      setState(next)
       setError('')
+      return { state: next, nativeChoice: capabilities?.nativeFolderChoice ?? false }
     } catch (cause) {
-      if (owner === generation && request === read) setLoadError(pageLoadFailure(cause, message('request.settingsLoadFailed')))
+      if (!current()) return page.value()
+      throw pageLoadFailure(cause, message('request.settingsLoadFailed'))
     }
   }
+  const load = () => page.load(readSettings)
   createEffect(() => {
     const connection = props.connection
     const backendUrl = props.backendUrl
     generation++
     read++
-    setState(undefined)
     setBusy(false)
     setError('')
-    setLoadError(undefined)
     setRemoving(undefined)
     resetForm()
-    setNativeChoice(false)
-    const owner = generation
-    const bridge = desktopFileBridge()
-    if (backendUrl !== undefined && bridge?.chooseDirectory) {
-      void bridge.fileCapabilities(new URL(backendUrl || '/', window.location.href).href).then((capabilities) => {
-        if (owner === generation) setNativeChoice(capabilities.nativeFolderChoice)
-      }).catch(() => undefined)
-    }
+    void backendUrl
     onCleanup(connection.onMountsChanged(() => { if (!busy()) void load() }))
     onCleanup(() => { generation++; read++ })
-    untrack(() => { void load() })
+    untrack(() => { void page.load(readSettings, { retainValue: false }) })
   })
   const perform = async (action: () => Promise<ModelSettingsState>): Promise<boolean> => {
     if (busy()) return false
@@ -106,7 +106,8 @@ export function ModelSettings(props: {
     try {
       const next = await action()
       if (owner !== generation) return false
-      setState(next)
+      await page.load(async () => ({ state: next, nativeChoice: nativeChoice() }))
+      if (owner !== generation) return false
       setRemoving(undefined)
       props.onChanged?.()
       return true
@@ -199,9 +200,8 @@ export function ModelSettings(props: {
         <Show when={props.editLocation === undefined}><ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton></Show>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
-      <Show when={loadError()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-        action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={busy()} onClick={() => void load()} /> : undefined} />}</Show>
       <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => props.onChanged?.()} />}</Show>
+      <ProductPageLoad page={page} read={readSettings} loadingLabel={message('projectFolders.loading')}>
       <Show when={state()}>{(current) => <>
         <Show when={props.editLocation === undefined}>
         <p>{message('modelSettings.project', { project: current().project })}</p>
@@ -267,13 +267,10 @@ export function ModelSettings(props: {
           <Show when={editing() && props.editLocation === undefined}><ProductButton icon={X} type="button" disabled={busy()} onClick={resetForm}>{message('projectFolders.cancel')}</ProductButton></Show>
         </form></Show>
       </>}</Show>
+      </ProductPageLoad>
     </div>
   </section>}>
-    <Show when={!state() && !loadError()}><ProductLoading label={message('projectFolders.loading')} /></Show>
-    <Show when={loadError()} keyed>{(failure) =>
-      <ProductPanelMessage tone="error" message={failure.message}
-        action={failure.retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={busy()} onClick={() => void load()} /> : undefined} />
-    }</Show>
+    <ProductPageLoad page={page} read={readSettings} loadingLabel={message('projectFolders.loading')}>
     <Show when={state()}>{(current) => <form class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); void add() }}>
       <SharedField label={message('storagePanel.mountFolder')} description={message('storagePanel.modelFolderHint')} error={error()}>
         {(attributes) => <div class="dinkster-actions">
@@ -297,5 +294,6 @@ export function ModelSettings(props: {
       </div>
       <p class="dinkster-description">{message('storagePanel.restartHint')}</p>
     </form>}</Show>
+    </ProductPageLoad>
   </Show>
 }

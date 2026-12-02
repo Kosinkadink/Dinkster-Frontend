@@ -848,9 +848,14 @@ export function deriveSceneOverlays(args: {
   // and feeds its popover details and tooltip - all views over the job error
   // report, never a second error channel (Dinkster issue #368).
   const runErrorsByNode = new Map<string, Diagnostic[]>()
+  // Problems drops the engine's repeat of a problem the app already shows on
+  // the node; its tab goes with it, so one problem draws one tab.
+  const shownProblems = args.nodeProblems === undefined ? undefined
+    : new Set(Object.values(args.nodeProblems).flatMap((lines) => lines.map((line) => line.diagnostic)))
   if (exec !== undefined && instancePath !== undefined) {
     for (const d of exec.errors) {
       if (d.severity !== 'error') continue
+      if (d.origin === 'validation' && shownProblems !== undefined && !shownProblems.has(d)) continue
       const anchor = d.anchor?.occurrence
       if (anchor === undefined) continue
       const path = anchor.instancePath

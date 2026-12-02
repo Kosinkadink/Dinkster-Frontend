@@ -6723,6 +6723,7 @@ export class AppState {
             'schema',
             'schema.unresolvedType',
             `${type}${count > 1 ? ` (${count})` : ''}: not available on backend ${backend.label}`,
+            { data: { nodeType: type } },
           ),
         ),
       )
