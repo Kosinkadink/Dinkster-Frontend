@@ -12,7 +12,7 @@ import type { CollectionViewMode } from './collections.js'
 import { assetCollectionSource } from './asset-browser/collection-adapter.js'
 import { mountAssetSource } from './asset-browser/mountAssetSource.js'
 import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from './asset-browser/asset-tiles.js'
-import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, type AssetSort } from './asset-browser/control-bar.js'
+import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, AssetViewSwitch, assetPlaceWord, readAssetSort, storeAssetSort, type AssetSort } from './asset-browser/control-bar.js'
 import { AssetEntrySelection } from './asset-browser/rail.js'
 import { AssetModels } from './asset-browser/asset-models.js'
 import { Icon } from './Icon.js'
@@ -47,8 +47,6 @@ const KINDS: readonly AssetKindChoice[] = [
 ]
 
 const VIEW_KEY = 'dinkster.assetsPanel.view.v1'
-/** Stored place names read as words; a name the person gave is shown as given. */
-const PLACE_WORDS: Readonly<Record<string, string>> = { output: 'assets.place.outputs', input: 'assets.place.inputs', imports: 'assets.place.imports', models: 'assets.place.models' }
 
 function assetState(state: CollectionPanelState, message: AssetMessage, widen?: () => void, widerLabel?: string) {
   if (state.kind === 'loading') return <ProductLoading label={message('assets.state.loading.title')} />
@@ -70,7 +68,8 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   const [refreshTick, setRefreshTick] = createSignal(0)
   const [outputUnconfigured, setOutputUnconfigured] = createSignal(false)
   const [recursive, setRecursive] = createSignal(true)
-  const [sort, setSort] = createSignal<AssetSort>('newest')
+  const [sort, setSortSignal] = createSignal<AssetSort>(readAssetSort())
+  const setSort = (next: AssetSort) => { setSortSignal(next); storeAssetSort(next) }
   const [kindId, setKindId] = createSignal('all')
   const [widenSearch, setWidenSearch] = createSignal<(() => void)>()
   const [widerLabel, setWiderLabel] = createSignal<string>()
@@ -127,7 +126,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
     || mounts().some((mount) => mount.kinds?.includes('data/latent') === true)))
   const kind = () => kinds().find((choice) => choice.id === kindId()) ?? KINDS[0]!
   createEffect(() => { if (!kinds().some((choice) => choice.id === kindId())) setKindId('all') })
-  const placeLabel = (id: string) => PLACE_WORDS[id] !== undefined ? message(PLACE_WORDS[id]!) : id
+  const placeLabel = (id: string) => assetPlaceWord(message, id)
   const assetUrl = (digest: string) => props.connection.assetUrl(digest)
 
   const adapters = createMemo(() => [

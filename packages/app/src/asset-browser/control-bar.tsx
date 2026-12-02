@@ -18,13 +18,36 @@ import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import List from 'lucide-solid/icons/list'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { CollectionPageRequest } from '@dinkster/core'
-import type { CollectionViewMode } from '../collections.js'
+import { safeLocalStorage, type CollectionViewMode } from '../collections.js'
 import { Icon } from '../Icon.js'
 import { ProductButton } from '../ProductControls.js'
 import { useAppMessage } from '../locale.js'
 
 export type AssetSort = NonNullable<CollectionPageRequest['sort']>
 export const ASSET_SORTS: readonly AssetSort[] = ['newest', 'name', 'path']
+
+const SORT_KEY = 'dinkster.assets.sort.v1'
+
+/** The order chosen in the Assets panel, which the list on a node follows too; newest until it is changed. */
+export function readAssetSort(): AssetSort {
+  try {
+    const stored = safeLocalStorage()?.getItem(SORT_KEY)
+    return ASSET_SORTS.find((sort) => sort === stored) ?? 'newest'
+  } catch {
+    return 'newest'
+  }
+}
+
+export function storeAssetSort(sort: AssetSort): void {
+  try { safeLocalStorage()?.setItem(SORT_KEY, sort) } catch { /* The order still applies to this panel. */ }
+}
+
+/** Stored place names read as words; a name the person gave is shown as given. */
+const PLACE_WORDS: Readonly<Record<string, string>> = { output: 'assets.place.outputs', input: 'assets.place.inputs', imports: 'assets.place.imports', models: 'assets.place.models' }
+
+export function assetPlaceWord(message: (key: string) => string, id: string): string {
+  return PLACE_WORDS[id] !== undefined ? message(PLACE_WORDS[id]!) : id
+}
 
 /**
  * The one options button: the sort order and, where a place has folders,
@@ -48,10 +71,10 @@ export function AssetOptionsMenu(props: {
   ]} />
 }
 
-/** List / Grid, each half with its icon and its word. */
-export function AssetViewSwitch(props: { readonly mode: CollectionViewMode; readonly onMode: (mode: CollectionViewMode) => void }) {
+/** List / Grid, each half with its icon and its word; `iconOnly` keeps the words for assistive technology only. */
+export function AssetViewSwitch(props: { readonly mode: CollectionViewMode; readonly onMode: (mode: CollectionViewMode) => void; readonly iconOnly?: boolean }) {
   const message = useAppMessage()
-  return <div class="asset-view-switch">
+  return <div class="asset-view-switch" data-icon-only={props.iconOnly === true ? '' : undefined}>
     <ProductSegmented label={message('assets.view.label')} value={props.mode} onChange={(value) => props.onMode(value as CollectionViewMode)}
       options={[{ value: 'list', label: message('assets.view.list'), icon: List }, { value: 'grid', label: message('assets.view.grid'), icon: Grid2X2 }]} />
   </div>
@@ -87,6 +110,8 @@ export function AssetPlaceMenu(props: {
   /** Opens a folder of the open place by its path; '' is the top. */
   readonly onFolder: (path: string) => void
   readonly onStorage?: (() => void) | undefined
+  /** Only the words and the arrow, without the open place's icon before them. */
+  readonly wordOnly?: boolean
 }) {
   const message = useAppMessage()
   const current = () => props.places.find((place) => place.id === props.selectedId)
@@ -140,7 +165,7 @@ export function AssetPlaceMenu(props: {
   const up = () => <><ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-up" aria-label={message('assets.place.up')}
     onClick={() => props.onFolder(words().at(-2)!.path)}>...</ProductButton><Icon icon={ChevronRight} /></>
   return <div ref={element} class="asset-place" data-tooltip-label={cut() ? words().map((entry) => entry.label).join(' > ') : undefined}>
-    <Show when={current()} keyed>{(place) => <Icon icon={icon(place)} />}</Show>
+    <Show when={props.wordOnly !== true ? current() : undefined} keyed>{(place) => <Icon icon={icon(place)} />}</Show>
     <Show when={words().length > 1} fallback={<span class="asset-place-name" data-open="">{words()[0]!.label}</span>}>
       <Show when={folded() < 2} fallback={up()}>
         {word(words()[0]!)}

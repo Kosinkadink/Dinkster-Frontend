@@ -287,6 +287,8 @@ interface AssetTileProps {
   readonly picked?: true | number | undefined
   /** Drawn after the facts, such as a play mark or a menu. */
   readonly children?: JSX.Element
+  /** A card of the picture alone, without its name and fact, where they are said elsewhere. */
+  readonly pictureOnly?: boolean
 }
 
 function useFacts(props: AssetTileProps, preview: () => AssetPreview | undefined, place: 'card' | 'row') {
@@ -305,8 +307,10 @@ export function AssetCard(props: AssetTileProps) {
       <AssetPicture entry={props.entry} preview={preview()} place="card" />
       <Show when={props.picked}>{(picked) => <PickedMark picked={picked()} />}</Show>
     </span>
-    <span class="asset-card-name" data-tooltip-label={props.entry.title} data-tooltip-visible-label>{props.entry.title}</span>
-    <span class="asset-card-fact">{facts()}</span>
+    <Show when={props.pictureOnly !== true}>
+      <span class="asset-card-name" data-tooltip-label={props.entry.title} data-tooltip-visible-label>{props.entry.title}</span>
+      <span class="asset-card-fact">{facts()}</span>
+    </Show>
     {props.children}
   </div>
 }
