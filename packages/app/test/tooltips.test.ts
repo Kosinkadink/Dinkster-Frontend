@@ -511,14 +511,22 @@ describe('canvas tooltip provider', () => {
       kind: 'header',
       hit: { node: { ...node, node: { ...node.node, title: 'My Sampler' }, layout: { title: 'My Sampler' } } },
     }
-    expect(resolveCanvasTooltip(target, { detailed: false }, context)).toMatchObject({
+    expect(resolveCanvasTooltip(target, { detailed: false }, context)).toEqual({ lines: ['Renamed from Sampler'] })
+    expect(resolveCanvasTooltip({ ...target, titleCut: true }, { detailed: false }, context)).toEqual({
       title: 'My Sampler',
       lines: ['Renamed from Sampler'],
     })
     expect(renamedNodeHeaderOriginalTitle(target, context)).toBe('Sampler')
   })
 
-  it('shows the unknown node type on an unrecognized node header', () => {
+  it('never shows the stored node type on a node header and repeats only a cut title', () => {
+    const stored = { ...node, node: { ...node.node, type: 'dinkster.sampling.sampler' } }
+    expect(resolveCanvasTooltip({ kind: 'header', hit: { node: stored } }, { detailed: false }, context)).toBeUndefined()
+    expect(resolveCanvasTooltip({ kind: 'header', hit: { node: stored }, titleCut: true }, { detailed: false }, context))
+      .toEqual({ title: 'Sampler', lines: [] })
+  })
+
+  it('says an unrecognized node is unknown without its stored type', () => {
     const unknown = {
       kind: 'header',
       hit: {
@@ -530,10 +538,7 @@ describe('canvas tooltip provider', () => {
         },
       },
     }
-    expect(resolveCanvasTooltip(unknown, { detailed: false })).toMatchObject({
-      title: 'Custom',
-      lines: ['Unknown node: Missing.Type'],
-    })
+    expect(resolveCanvasTooltip(unknown, { detailed: false })).toEqual({ lines: ['Unknown node'] })
     expect(resolveCanvasTooltip(unknown, { detailed: true })?.detail).toBeUndefined()
   })
 

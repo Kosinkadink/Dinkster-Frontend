@@ -1863,6 +1863,25 @@ export class CanvasRenderer {
       width: Math.max(0, right - x - canvasPaintTokens.node.titleBadgeGap), height }
   }
 
+  private paintedTitle(node: SceneNode): string {
+    const status = this.nodeDecorations[node.id]?.status
+    return status === undefined ? node.layout.title : `${node.layout.title} (${status})`
+  }
+
+  /** Whether the title is painted cut with an ellipsis at the current zoom, so a hover can show it whole. */
+  isNodeTitleCut(node: SceneNode): boolean {
+    const t = this.tokens
+    const overview = this.getDetailLevel() === 'overview'
+    if (!overview && t.titleOverflow !== 'ellipsis') return false
+    const room = overview ? node.layout.width - TITLE_START - t.padX : this.getNodeTitleRect(node).width
+    const ctx = this.canvas.getContext('2d')!
+    ctx.save()
+    ctx.font = `${node.layout.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${t.titleFontSize}px ${t.fontFamily}`
+    const width = measureWidth(ctx, this.paintedTitle(node))
+    ctx.restore()
+    return width > room
+  }
+
   /** The words actually painted, so help can distinguish a full label from a cut or hidden one. */
   getBadgeText(entry: BadgePlacement): string {
     const { badge } = entry
@@ -4293,7 +4312,7 @@ export class CanvasRenderer {
     const l: NodeLayout = sceneNode.layout
     const decoration = this.nodeDecorations[sceneNode.id]
     const nodeColor = decoration?.color ?? sceneNode.color
-    const title = decoration?.status === undefined ? l.title : `${l.title} (${decoration.status})`
+    const title = this.paintedTitle(sceneNode)
     // The declared suffix first, then an extension's; neither while the title is being renamed.
     const suffix = this.renamingNode === sceneNode.id
       ? undefined
