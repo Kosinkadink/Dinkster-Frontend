@@ -242,6 +242,46 @@ it.each([false, true])('fully translates primary and helper chains inside a subg
   expect(checkDocument(document)).toEqual([])
 })
 
+it('imports copied historical widgets and renamed families without a retained source schema', () => {
+  const target = parseDinksterSchema('native.batch', { schemaVersion: 2, body: [
+    { kind: 'choice', id: 'edit', required: true, options: [{ key: 'repeat', rows: [
+      { kind: 'input', id: 'times', type: { kind: 'concrete', types: ['INT'] }, default: 2, widget: { type: 'NUMBER', min: 1 } },
+    ] }] },
+    { kind: 'group', id: 'items', minMembers: 1, maxMembers: 50,
+      keys: { numbered: { prefix: 'item', start: 0, pad: 0 } }, optionalAfterMinimum: true,
+      value: { kind: 'input', id: 'item', type: { kind: 'concrete', types: ['IMAGE'] } } },
+  ] }).schema!
+  const source = parseDinksterSchema('Source', { body: [
+    { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+  ] }).schema!
+  const translation: ComfyTranslation = { schema: target, rule: {
+    from: 'LegacyBatch', migration: { historicalInputs: ['amount'] }, cases: [{
+      to: target.type, slotVariants: { edit: 'repeat' },
+      inputs: { 'edit.times': { kind: 'copy', input: 'amount' } },
+      inputFamilies: { items: { kind: 'copy', sourceFamily: 'images', memberIds: 'targetPositions',
+        sourceTemplate: { inputs: ['image'] }, inputs: { item: { kind: 'copy', input: 'image' } } } },
+    }],
+  } }
+  for (const widgets_values of [[7], { amount: 7 }]) {
+    const imported = importLitegraph({ nodes: [
+      { id: 1, type: 'Source', outputs: [{ name: 'image' }] },
+      { id: 2, type: 'Source', outputs: [{ name: 'image' }] },
+      { id: 3, type: 'LegacyBatch', widgets_values, inputs: [
+        { name: 'images.image9', link: 1 }, { name: 'images.image2', link: 2 },
+      ] },
+    ], links: [[1, 1, 0, 3, 0, 'IMAGE'], [2, 2, 0, 3, 1, 'IMAGE']] },
+    (type) => [source, target].find((schema) => schema.type === type), undefined, [translation])
+    expect(imported.diagnostics).toEqual([])
+    const graph = imported.document!.graphs.g0!
+    expect(graph.nodes.n3).toMatchObject({ type: target.type, values: { 'edit.times': 7 },
+      dynamic: { edit: { selected: 'repeat' }, items: { members: ['item0', 'item1'] } } })
+    expect(Object.values(graph.links).map((link) => [link.from, link.to])).toEqual([
+      [{ node: 'n1', port: 'image' }, { node: 'n3', port: 'items.item0' }],
+      [{ node: 'n2', port: 'image' }, { node: 'n3', port: 'items.item1' }],
+    ])
+  }
+})
+
 describe('a rule that names the inputs of a node nothing describes', () => {
   const int = { kind: 'concrete', name: 'INT' } as const
   const value = { kind: 'variable', templateId: 'value' } as const
