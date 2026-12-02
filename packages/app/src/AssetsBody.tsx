@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
 import type { DinksterConnection, MountDescriptor } from '@dinkster/client'
 import type { CollectionPageRequest, CollectionSource, MessageParams } from '@dinkster/core'
-import { PageLoadError, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { PageLoadError, ProductLoading, ProductMenu, ProductNotice, ProductPanelMessage, ProductProgress, ProductSegmented, ProductButton } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -17,6 +17,9 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-browser/drag.js'
+import Folder from 'lucide-solid/icons/folder'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Search from 'lucide-solid/icons/search'
 
 type AssetMessage = (key: string, params?: MessageParams) => string
 
@@ -53,7 +56,7 @@ function AssetBreadcrumbs(props: { readonly folder: string; readonly navigate: (
   return <div ref={path} class="asset-path-segments">
     <For each={parts().slice(0, -1)}>{(part, index) => <span class="asset-path-parent" data-hidden={index() < hidden() ? '' : undefined} inert={index() < hidden()}>
       <span aria-hidden="true">/</span>
-      <ProductTextButton label={part} onClick={() => props.navigate(parts().slice(0, index() + 1).join('/'))} />
+      <ProductButton density="panel" icon={Folder} onClick={() => props.navigate(parts().slice(0, index() + 1).join('/'))}>{part}</ProductButton>
     </span>}</For>
     <Show when={parts().length > 1}><span ref={menu} class="asset-path-parents" data-hidden={hidden() === 0 ? '' : undefined} inert={hidden() === 0}>
       <span aria-hidden="true">/</span>
@@ -70,7 +73,7 @@ function assetState(state: CollectionPanelState, message: AssetMessage, widen?: 
   if (state.kind === 'loading') return <ProductLoading label={message('assets.state.loading.title')} />
   if (state.kind === 'error') return <ProductNotice tone="error">{message('assets.state.error.title')}{state.message ? `: ${state.message}` : ''}</ProductNotice>
   if (state.kind === 'no-match') {
-    const action = widen && widerLabel ? <ProductTextButton label={widerLabel} onClick={widen} /> : undefined
+    const action = widen && widerLabel ? <ProductButton density="panel" icon={Search} onClick={widen}>{widerLabel}</ProductButton> : undefined
     return <ProductEmptyState title={message('assets.state.noMatch.title')} action={action} />
   }
   return <ProductEmptyState title={message('assets.state.empty.title')} />
@@ -162,12 +165,12 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
   return <div class="assets-panel" data-testid="assets-overlay">
     <Show when={outputUnconfigured()}>
       <ProductEmptyState testId="assets-output-unconfigured" title={message('outputMountSettings.none')} action={
-        <ProductTextButton icon={FolderOpen} label={message('storageSettings.openStorage')} onClick={() => props.onOpenStorage?.()} />
+        <ProductButton density="panel" icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storageSettings.openStorage')}</ProductButton>
       } />
     </Show>
     <Show when={discoveryError()} keyed>{(failure) =>
       <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
-        ? <ProductTextButton data-testid="assets-retry" label={message('common.tryAgain')} onClick={() => setRetryTick((tick) => tick + 1)} /> : undefined} />
+        ? <ProductButton density="panel" icon={RotateCcw} data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('common.tryAgain')}</ProductButton> : undefined} />
     }</Show>
     <For each={mounts().filter((mount) => mount.state === 'scanning')}>{(mount) => {
       const label = `${mount.id}: ${mount.scanProgress
@@ -232,7 +235,7 @@ export function AssetsBody(props: { readonly connection: DinksterConnection; rea
           <nav ref={path} class="asset-path" data-scoped={selectedId() !== 'all-mounts'} data-wrap={wrap()} aria-label={message('collection.folder.ariaLabel')}>
             <div ref={source} class="asset-path-source">
             <Show when={mounts().length !== 1} fallback={<Show when={folder() !== ''} fallback={<span class="asset-source-name">{mounts()[0]?.id}</span>}>
-              <ProductTextButton label={mounts()[0]?.id ?? ''} onClick={() => navigate('')} />
+              <ProductButton density="panel" icon={Folder} onClick={() => navigate('')}>{mounts()[0]?.id ?? ''}</ProductButton>
             </Show>}>
             <ProductSelect class="asset-source-select" testId="asset-source-select" ariaLabel={message('assets.mounts.label')}
               selectedId={selectedId()} selectedLabel={sources().find((source) => source.id === selectedId())?.label}

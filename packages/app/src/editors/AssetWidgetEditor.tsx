@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component, type JSX } from 'solid-js'
 import { assetMultiSelect, formatByteSize, rankSearch, type CollectionEntry, type CollectionPageRequest, type Json, type JsonObject } from '@dinkster/core'
-import { copyText, ProductMenu, ProductModelList, ProductPanelMessage, ProductTextButton, type PageLoadError, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
+import { copyText, ProductMenu, ProductModelList, ProductPanelMessage, ProductButton as SharedButton, type PageLoadError, type ProductModel, type ProductModelVersion } from '@dinkster/ui'
 import type { AssetGuessCandidate } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError, nativeFileImportAvailable } from '../desktop-bridge.js'
@@ -50,6 +50,8 @@ import { AssetQuickList, assetQuickListAllowed, type AssetQuickListProps } from 
 import type { Backend } from '../app-state.js'
 import type { WidgetEditorState } from '../WidgetEditorController.js'
 import { rowPlacement, visibleCanvas } from './row-placement.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import Upload from 'lucide-solid/icons/upload'
 
 interface AssetRef extends JsonObject {
   readonly digest: string
@@ -755,9 +757,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     status={<div class="asset-import-line">
       <Show when={available() && !usesLogicalModelSource()}>
         <Show when={canUpload()}>
-        <ProductTextButton data-testid="asset-upload-trigger" ref={(element) => { assetUploadTrigger = element }}
-          label={assetUploading() ? 'Uploading...' : message(nativeImport() || policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}
-          disabled={assetUploading() || !validFolder()} onClick={() => assetUploadInput?.click()} />
+        <SharedButton density="panel" icon={Upload} data-testid="asset-upload-trigger" ref={(element) => { assetUploadTrigger = element }}
+          disabled={assetUploading() || !validFolder()} onClick={() => assetUploadInput?.click()}>{assetUploading() ? 'Uploading...' : message(nativeImport() || policy.maxBytes === undefined ? 'assets.quickList.add' : 'assets.quickList.upload')}</SharedButton>
         </Show>
         {summary?.()}
         <Show when={canUpload() && nativeImport() === false && policy.label}>{(label) => <span>{message('assets.quickList.limit', { size: label() })}</span>}</Show>
@@ -923,7 +924,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               <Show when={connected()} fallback={<ProductEmptyState title={message('choiceList.backendOffline')} />}>
               <Show when={assetSourcesError()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
               <Show when={mountDiscoveryError()}>{(failure) => <ProductPanelMessage tone="error" message={failure().message}
-                action={failure().retryable ? <ProductTextButton label={message('common.tryAgain')} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()} /> : undefined} />}</Show>
+                action={failure().retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={mountDiscoveryLoading()} onClick={() => void loadAssetSources()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
               <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'loading'}>
                 <SearchState kind="loading" title={`Loading ${assetVocabulary().singular} sources`} detail="Discovering readable mounts on this backend." />
               </Show>
@@ -973,8 +974,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                       <SearchInput value={modelQuery()} placeholder={message('assets.models.search')} ariaLabel={message('assets.models.search')}
                         controls={modelResultsId} describedBy="" busy={logicalModelsLoading()} variant="toolbar"
                         onClear={() => setModelQuery('')} onInput={(event) => setModelQuery(event.currentTarget.value)} onKeyDown={() => {}} />
-                      <ProductTextButton data-testid="logical-model-refresh" icon={RotateCw} label={message('assets.models.refresh')}
-                        disabled={logicalModelsLoading()} onClick={() => { void loadLogicalModels(assetSources() ?? []) }} />
+                      <SharedButton density="panel" data-testid="logical-model-refresh" icon={RotateCw}
+                        disabled={logicalModelsLoading()} onClick={() => { void loadLogicalModels(assetSources() ?? []) }}>{message('assets.models.refresh')}</SharedButton>
                     </div>
                     <ProductSelect testId="asset-model-folder" ariaLabel={message('assets.models.folder')} selectedId={modelFolder()}
                       options={[
@@ -990,7 +991,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                       }} />
                     <div id={modelResultsId}>
                     <Show when={!mountDiscoveryError() ? logicalModelsError() : undefined}>{(failure) => <ProductPanelMessage tone="error" message={failure()} action={
-                      <ProductTextButton label={message('common.tryAgain')} disabled={logicalModelsLoading()} onClick={() => { void loadLogicalModels(assetSources() ?? []) }} />
+                      <SharedButton density="panel" icon={RotateCcw} disabled={logicalModelsLoading()} onClick={() => { void loadLogicalModels(assetSources() ?? []) }}>{message('common.tryAgain')}</SharedButton>
                     } />}</Show>
                     <ProductModelList label={message('assets.models.title')} models={modelRows()} selected={selectedModelKeys()} inlineDetails={false}
                       onSelect={(modelId, versionId) => setInspectedModel({ modelId, versionId })}

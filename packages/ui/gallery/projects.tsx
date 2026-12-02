@@ -67,7 +67,6 @@ import {
   ProductSegmented,
   ProductSelect,
   ProductSkeleton,
-  ProductTextButton,
   ProductTextInput,
   ProductTile,
   ProductTileGrid,
@@ -75,6 +74,12 @@ import {
   ProductWindowToolbar,
   type ProductProjectEntry,
 } from '../src/index.js'
+import ExternalLink from 'lucide-solid/icons/external-link'
+import LayoutTemplate from 'lucide-solid/icons/layout-template'
+import Pencil from 'lucide-solid/icons/pencil'
+import Plug from 'lucide-solid/icons/plug'
+import ScrollText from 'lucide-solid/icons/scroll-text'
+import X from 'lucide-solid/icons/x'
 
 interface MockWorkflow {
   name: string
@@ -620,10 +625,13 @@ export function ProjectsGallery() {
         <ProductErrorBanner onDismiss={() => setBanner(false)}>
           Nightly did not start, so Bookshop diorama could not open. Stable is
           running again.{' '}
-          <ProductTextButton
-            label="Show log"
+          <ProductButton
+            density="panel"
+            icon={ScrollText}
             onClick={() => setActivity('Log opened')}
-          />
+          >
+            Show log
+          </ProductButton>
         </ProductErrorBanner>
       </Show>
       <ProductProjectFacts
@@ -634,10 +642,13 @@ export function ProjectsGallery() {
               label: 'Outputs',
               value: project().path,
               action: (
-                <ProductTextButton
-                  label="Show in folder"
+                <ProductButton
+                  density="panel"
+                  icon={ExternalLink}
                   onClick={() => setActivity('Shown in folder')}
-                />
+                >
+                  Show in folder
+                </ProductButton>
               ),
             },
             {
@@ -645,10 +656,13 @@ export function ProjectsGallery() {
               value: project().runsOn,
               detail: 'this computer',
               action: (
-                <ProductTextButton
-                  label="Change"
+                <ProductButton
+                  density="panel"
+                  icon={Pencil}
                   onClick={() => setActivity('Change installation')}
-                />
+                >
+                  Change
+                </ProductButton>
               ),
             },
           ],
@@ -707,18 +721,22 @@ export function ProjectsGallery() {
             <Show
               when={outputsHidden()}
               fallback={
-                <ProductTextButton
-                  label="Hide"
+                <ProductButton
+                  density="panel"
                   icon={EyeOff}
                   onClick={toggleOutputs}
-                />
+                >
+                  Hide
+                </ProductButton>
               }
             >
-              <ProductTextButton
-                label="Show"
+              <ProductButton
+                density="panel"
                 icon={Eye}
                 onClick={toggleOutputs}
-              />
+              >
+                Show
+              </ProductButton>
             </Show>
           </Show>
         }
@@ -784,10 +802,13 @@ export function ProjectsGallery() {
                 .toLowerCase()
                 .replace(/[^a-z0-9]+/gu, '-')}
             </span>
-            <ProductTextButton
-              label="Change"
+            <ProductButton
+              density="panel"
+              icon={Pencil}
               onClick={() => setActivity('Folder browser opened')}
-            />
+            >
+              Change
+            </ProductButton>
           </span>
         </div>
         <label for="new-project-runs-on">Runs on</label>
@@ -816,7 +837,7 @@ export function ProjectsGallery() {
               <Show when={template()} fallback={<span class="dinkster-description">No template selected</span>}>
                 {(chosen) => <span>{chosen().name}</span>}
               </Show>
-              <ProductTextButton label={template() ? 'Change' : 'Choose'} onClick={() => setPickingTemplate(true)} />
+              <ProductButton density="panel" icon={LayoutTemplate} onClick={() => setPickingTemplate(true)}>{template() ? 'Change' : 'Choose'}</ProductButton>
             </span>
           </div>
         </Show>
@@ -861,18 +882,24 @@ export function ProjectsGallery() {
         <span>Install to</span>
         <span class="dinkster-project-form-path">
           <span>/home/kosin/Dinkster</span>
-          <ProductTextButton
-            label="Change"
+          <ProductButton
+            density="panel"
+            icon={Pencil}
             onClick={() => setActivity('Folder browser opened')}
-          />
+          >
+            Change
+          </ProductButton>
         </span>
         <span>Graphics card</span>
         <span class="dinkster-project-form-path">
           <span>NVIDIA GeForce RTX 4090</span>
-          <ProductTextButton
-            label="Change"
+          <ProductButton
+            density="panel"
+            icon={Pencil}
             onClick={() => setActivity('Graphics card choice opened')}
-          />
+          >
+            Change
+          </ProductButton>
         </span>
         <span>Download</span>
         <span class="dinkster-project-form-path">
@@ -882,10 +909,13 @@ export function ProjectsGallery() {
           </span>
         </span>
         <div class="dinkster-actions">
-          <ProductTextButton
-            label="Connect to a remote engine"
+          <ProductButton
+            density="panel"
+            icon={Plug}
             onClick={() => setActivity('Remote engine form opened')}
-          />
+          >
+            Connect to a remote engine
+          </ProductButton>
           <ProductButton type="submit" fill="solid">
             Install
           </ProductButton>
@@ -993,8 +1023,8 @@ export function ProjectsGallery() {
                         progress: { label: 'Nightly restore', value: 0.42 } },
                     ]}
                     action={(row) => <Show when={row.id === 'nightly'}>
-                      <ProductTextButton label="Cancel" aria-label="Cancel Nightly restore" disabled={cancelling()}
-                        onClick={() => { setCancelling(true); setActivity('Nightly restore cancellation requested') }} />
+                      <ProductButton density="panel" icon={X} aria-label="Cancel Nightly restore" disabled={cancelling()}
+                        onClick={() => { setCancelling(true); setActivity('Nightly restore cancellation requested') }}>Cancel</ProductButton>
                     </Show>} />
                 }>
                   <ProductProjectHeader title={installation() === 'stable' ? 'Stable' : 'Nightly'}

@@ -53,7 +53,6 @@ import {
   ProductIcon,
   ProductIconButton,
   ProductTextArea,
-  ProductTextButton,
   ProductTextInput,
 } from './controls.js'
 import { ProductAudioWaveform } from './audio-waveform.js'
@@ -62,6 +61,7 @@ import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductPanelMessage, ProductProgress } from './messages.js'
 import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
+import Users from 'lucide-solid/icons/users'
 
 const boardKindIcons = { media: Images, workflow: Workflow, note: Type }
 
@@ -79,9 +79,9 @@ export function ProductBoardPresence(props: {
       <span class="dinkster-board-presence-summary" data-tooltip-label={props.summary} data-tooltip-visible-label>{props.summary}</span>
       <Show when={props.onFollow}>
         <Show when={props.people.length > 1} fallback={
-          <ProductTextButton label={props.followLabel} onClick={() => props.onFollow?.(first().id)} />
+          <ProductButton density="panel" icon={Users} onClick={() => props.onFollow?.(first().id)}>{props.followLabel}</ProductButton>
         }>
-          <ProductMenu label={props.followLabel} textAction items={props.people.map((person) => ({
+          <ProductMenu label={props.followLabel} density="panel" icon={Users} items={props.people.map((person) => ({
             label: person.name,
             labelContent: <span class="dinkster-board-presence-person">{avatar(person)}{person.name}</span>,
             onSelect: () => props.onFollow?.(person.id),

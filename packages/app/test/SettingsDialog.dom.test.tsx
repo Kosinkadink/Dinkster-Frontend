@@ -830,18 +830,18 @@ describe('SettingsDialog search', () => {
   it('shows reset only for an override and commits the default through the settings registry', () => {
     const { root, settings, unmount } = mountDialog()
     const row = root.querySelector<HTMLElement>('[data-setting-id="canvas.grid.visible"]')!
-    expect(row.querySelector('.dinkster-text-button')).toBeNull()
+    expect(row.querySelector('[data-setting-reset] .dinkster-button')).toBeNull()
 
     const checkbox = row.querySelector<HTMLButtonElement>('[role="switch"]')!
     expect(checkbox.getAttribute('aria-label')).toBe('Show grid')
     checkbox.click()
-    const reset = row.querySelector<HTMLButtonElement>('.dinkster-text-button')!
+    const reset = row.querySelector<HTMLButtonElement>('[data-setting-reset] .dinkster-button')!
     expect(reset.textContent).toBe('Reset')
     reset.click()
 
     expect(settings.get('canvas.grid.visible')).toBe(true)
     expect(row.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
-    expect(row.querySelector('.dinkster-text-button')).toBeNull()
+    expect(row.querySelector('[data-setting-reset] .dinkster-button')).toBeNull()
     unmount()
   })
 

@@ -5,6 +5,7 @@ import { defaultTokens, typeColor } from '@dinkster/canvas'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { BlueprintIcon, ProductButton, ProductMenu, ProductRecoveryNotice, ProductSearch, ProductSearchNodePreview, ProductSearchTypeLabel, ProductSection, ProductToast, productSearchTypeName, productSearchTypeOptions, type ProductSearchGroup, type ProductToastNotification } from '../src/index.js'
 import { NodeDrawing, node } from './search.js'
+import Undo2 from 'lucide-solid/icons/undo-2'
 
 type Kind = 'node' | 'blueprint' | 'utility'
 interface Entry {
@@ -236,7 +237,7 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
     setOpen(false)
     setNotification(lossSummary(item) === '' ? undefined : {
       message: `${lossSummary(item)} removed`,
-      action: { label: 'Undo', onSelect: () => { setChosen('Original selection restored'); setNotification(undefined) } },
+      action: { label: 'Undo', icon: Undo2, onSelect: () => { setChosen('Original selection restored'); setNotification(undefined) } },
     })
   }
   return <div class="dinkster-node-search-example" data-testid="node-search-replace-example">

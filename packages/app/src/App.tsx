@@ -55,7 +55,7 @@ import { AppView } from './AppView.js'
 import { GlslEditor } from './GlslEditor.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductButton } from './ProductControls.js'
-import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfirmationDialog, ProductErrorBanner, ProductIcon, ProductIconButton, ProductMenu, ProductProjectMenu, ProductSegmented, ProductTextButton, type ProductAttention, type ProductMenuItem, type ProductProject, ProductWindowAction, ProductWindowToolbar, ProductBrandMark, useFieldFocus } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfirmationDialog, ProductErrorBanner, ProductIcon, ProductIconButton, ProductMenu, ProductProjectMenu, ProductSegmented, type ProductAttention, type ProductMenuItem, type ProductProject, ProductWindowAction, ProductWindowToolbar, ProductBrandMark, useFieldFocus } from '@dinkster/ui'
 import PanelTop from 'lucide-solid/icons/panel-top'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { ShellNavigation } from './Shell.js'
@@ -180,6 +180,7 @@ import {
   type SplitDropTarget,
   type SplitRect,
 } from './editor-split-rects.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 /**
  * Apply a reordering of one group's tabs to the global tab list: the
@@ -1534,7 +1535,7 @@ export function App(props: {
     }
     return <Show when={(!homeRecovery || homeRecovery.state() === 'ready') && (disconnected() || error())} fallback={props.children}>
       <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
-        <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
+        <SharedProductButton density="panel" icon={RotateCcw} disabled={retrying()} onClick={() => void retry()}>{message('common.tryAgain')}</SharedProductButton>
       } />
     </Show>
   }
@@ -2387,7 +2388,7 @@ export function App(props: {
       <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
         <div class="template-empty-canvas" data-testid="template-empty-canvas">
           <span>{message('templatesEntry.addNode')}</span>
-          <span>{message('templatesEntry.or')}{' '}<ProductTextButton icon={LayoutTemplate} label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
+          <span>{message('templatesEntry.or')}{' '}<SharedProductButton density="panel" icon={LayoutTemplate} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))}>{message('templateGallery.open')}</SharedProductButton></span>
         </div>
       </Show>
     </div>
@@ -3770,7 +3771,7 @@ export function App(props: {
       <Show when={homeRecovery?.state() === 'failed' && !homeRecovery.bannerDismissed()}>
         <div class="dinkster-root">
           <ProductErrorBanner onDismiss={() => homeRecovery?.dismissBanner()}
-            action={<ProductTextButton label={message('common.tryAgain')} pending={homeRecovery?.retrying()} onClick={() => { void homeRecovery?.retry() }} />}>
+            action={<SharedProductButton density="panel" icon={homeRecovery?.retrying() ? undefined : RotateCcw} pending={homeRecovery?.retrying() === true} onClick={() => { void homeRecovery?.retry() }}>{message('common.tryAgain')}</SharedProductButton>}>
             {message('shell.status.notAnsweringSentence')}
           </ProductErrorBanner>
         </div>
