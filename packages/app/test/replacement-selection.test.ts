@@ -896,11 +896,13 @@ describe('replace a node or selection', () => {
     expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
   })
 
-  it.each([false, true].flatMap((occurrence) => [false, true].map((empty) => ({ occurrence, empty }))))('rematches a root remote choice and safely refuses unsupported occurrences, occurrence=$occurrence empty=$empty', ({ occurrence, empty }) => {
-    const first = schema('first', [...(empty ? [input('mode', 'BOOLEAN')] : []), output('out', 'IMAGE')])
-    const second = schema('second', [input('in', 'IMAGE')])
-    const target = schema('target', empty ? [] : [input('in', 'IMAGE'), output('out', 'MASK')])
-    const remote = schema('remote', [
+  it.each([false, true].flatMap((occurrence) => [false, true].map((empty) => ({ occurrence, empty }))))(
+    'rematches a remote choice after removing its trigger, occurrence=$occurrence empty=$empty',
+    ({ occurrence, empty }) => {
+      const first = schema('first', [...(empty ? [input('mode', 'BOOLEAN')] : []), output('out', 'IMAGE')])
+      const second = schema('second', [input('in', 'IMAGE')])
+      const target = schema('target', empty ? [] : [input('in', 'IMAGE'), output('out', 'MASK')])
+      const remote = schema('remote', [
       input('trigger', 'IMAGE'),
       {
         kind: 'choice',
@@ -914,7 +916,7 @@ describe('replace a node or selection', () => {
         ],
       },
     ])
-    const test = fixture(
+      const test = fixture(
       [first, second, remote, target],
       { first: 'first', second: 'second', remote: 'remote' },
       occurrence ? [] : [link('trigger', 'first', 'out', 'remote', 'trigger'), link('active', 'remote', 'mode.active', 'second', 'in')],
@@ -948,26 +950,33 @@ describe('replace a node or selection', () => {
       } : { view: { graphs: {} } },
       occurrence ? { owner: { instancePath: [], node: 'a' as never }, plannerAvailable: true } : undefined,
     )
-    const resolve = (type: string) => [first, second, remote, target].find((item) => item.type === type)
-    expect(occurrence ? solveOccurrenceTypes(test.document, resolve, 'g0', ['a' as never])!.diagnostics :
+      const resolve = (type: string) => [first, second, remote, target].find((item) => item.type === type)
+      expect(occurrence ? solveOccurrenceTypes(test.document, resolve, 'g0', ['a' as never])!.diagnostics :
       solveGraphTypes(test.document.graphs.g0!, resolve, { promoteGhosts: false }).diagnostics).toEqual([])
-    const selection = new Set(empty ? ['first'] : ['first', 'second'])
-    const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
-    const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)
-    if (occurrence) {
-      expect(invocation).toBeUndefined()
-      expect(test.store.doc).toEqual(test.document)
-    } else {
+      const selection = new Set(empty ? ['first'] : ['first', 'second'])
+      const plan = replacementSlotMappings(test.scene(test.document), selection, target, test.document.graphs.g0!, resolve, test.document)
+      const invocation = replacementSelectionInvocation(test.document.graphs.g0!, selection, target, 'n100', { x: 80, y: 130 }, plan)
       expect(invocation).toBeDefined()
       const result = test.store.dispatch(invocation!)
       expect(result.ok ? [] : result.diagnostics).toEqual([])
-      expect(test.store.doc.graphs.g0!.links.trigger).toBeUndefined()
-      expect(test.store.doc.graphs.g0!.links.active).toEqual(link('active', 'remote', 'mode.idle', empty ? 'second' : 'n100', 'in'))
-      expect(solveGraphTypes(test.store.doc.graphs.g0!, resolve, { promoteGhosts: false }).diagnostics).toEqual([])
+      if (occurrence) {
+        const topology = test.store.doc.occurrenceTopologies!.a!
+        expect(topology.links.trigger).toBeUndefined()
+        expect(topology.links.active!.from).toEqual({
+          kind: 'body',
+          endpoint: { node: 'remote', port: 'mode.idle' },
+        })
+        expect(solveOccurrenceTypes(test.store.doc, resolve, 'g0', ['a' as never])!.diagnostics).toEqual([])
+      } else {
+        expect(test.store.doc.graphs.g0!.links.trigger).toBeUndefined()
+        expect(test.store.doc.graphs.g0!.links.active).toEqual(link('active', 'remote', 'mode.idle', empty ? 'second' : 'n100', 'in'))
+        expect(solveGraphTypes(test.store.doc.graphs.g0!, resolve, { promoteGhosts: false }).diagnostics).toEqual([])
+      }
       test.undo()
-    }
-    expect(test.store.canUndo).toBe(false)
-  })
+      expect(test.store.doc.occurrenceTopologies).toEqual(test.document.occurrenceTopologies)
+      expect(test.store.canUndo).toBe(false)
+    },
+  )
 
   it.each(['some', 'none', 'all'] as const)('keeps matching remote choice deliveries and reports only missing ones, %s', (survivors) => {
     const old = schema('old', [output('trigger', 'BOOLEAN')])
@@ -1057,18 +1066,16 @@ describe('replace a node or selection', () => {
         test.document,
       )
       const invocation = replacementSelectionInvocation(test.document.graphs.g0!, new Set(['old']), target, 'n100', { x: 0, y: 0 }, plan)
-      if (preexisting) {
-        expect(invocation).toBeDefined()
-        expect(test.store.dispatch(invocation!).ok).toBe(true)
-        expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([])
-        expect(test.store.doc.graphs.parent!.links.trigger).toBeUndefined()
-        expect(test.store.doc.graphs.parent!.nodes).toEqual(test.document.graphs.parent!.nodes)
-        test.undo()
-        expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
-      } else {
-        expect(invocation).toBeUndefined()
-        expect(test.store.doc).toEqual(test.document)
-      }
+      expect(invocation).toBeDefined()
+      expect(test.store.dispatch(invocation!).ok).toBe(true)
+      expect(test.store.doc.graphs.g0!.boundary!.body).toEqual([])
+      expect(test.store.doc.graphs.parent!.links.trigger).toBeUndefined()
+      expect(test.store.doc.graphs.parent!.nodes).toEqual(test.document.graphs.parent!.nodes)
+      expect(plan.callerLosses.some((loss) => loss.wire.id === (net ? 'surviving:0' : 'surviving'))).toBe(!preexisting)
+      if (net) expect(test.store.doc.graphs.parent!.nets.surviving !== undefined).toBe(preexisting)
+      else expect(test.store.doc.graphs.parent!.links.surviving !== undefined).toBe(preexisting)
+      test.undo()
+      expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
       expect(test.store.canUndo).toBe(false)
     },
   )
@@ -1863,8 +1870,22 @@ describe('replace a node or selection', () => {
               ['a', 'b'].flatMap<[string, { id: string; from: unknown; to: unknown }]>((id) =>
                 consumer === 'routed-region'
                   ? [
-                      [id, { id, from: { node: 'instance', port: id }, to: { reroute: `r-${id}` } }],
-                      [`${id}-end`, { id: `${id}-end`, from: { reroute: `r-${id}` }, to: { node: 'sink', port: id } }],
+                      [
+                        id,
+                        {
+                          id,
+                          from: { node: 'instance', port: id },
+                          to: { reroute: `r-${id}` },
+                        },
+                      ],
+                      [
+                        `${id}-end`,
+                        {
+                          id: `${id}-end`,
+                          from: { reroute: `r-${id}` },
+                          to: { node: 'sink', port: id },
+                        },
+                      ],
                     ]
                   : [[id, link(id, 'instance', id, 'sink', id)]],
               ),
@@ -1968,8 +1989,16 @@ describe('replace a node or selection', () => {
       const survivingNet = { id: 'survivingNet', name: 'Surviving', source: surviving.from, sinks: [surviving.to] }
       const routedLinks = (wire: ReturnType<typeof link>) => [
         { ...wire, to: { reroute: `${wire.id}-head` } },
-        { id: `${wire.id}-middle`, from: { reroute: `${wire.id}-head` }, to: { reroute: `${wire.id}-tail` } },
-        { id: `${wire.id}-end`, from: { reroute: `${wire.id}-tail` }, to: wire.to },
+        {
+          id: `${wire.id}-middle`,
+          from: { reroute: `${wire.id}-head` },
+          to: { reroute: `${wire.id}-tail` },
+        },
+        {
+          id: `${wire.id}-end`,
+          from: { reroute: `${wire.id}-tail` },
+          to: wire.to,
+        },
       ]
       const parentLinks = Object.fromEntries(
         (routed
@@ -2463,7 +2492,8 @@ describe('replace a node or selection', () => {
               source: { id: 'source', type: 'source', values: {} },
             },
             links:
-              linkedBoundary || !viaNet && !mixedBoundary && (delivery === 'direct' || forwardedNested || delivery === 'nested-local' || dependent)
+              linkedBoundary ||
+              (!viaNet && !mixedBoundary && (delivery === 'direct' || forwardedNested || delivery === 'nested-local' || dependent))
                 ? {
                     caller: link('caller', 'source', 'value', 'instance', callerPort),
                     ...(delivery === 'dependent' || delivery === 'dependent-reactivating' || delivery === 'dependent-oscillating' || localTrigger || localOutputs
@@ -2561,7 +2591,9 @@ describe('replace a node or selection', () => {
       document.graphs.g0!.nodes.secondary!.dynamic?.mode?.selected
     if (mixedBoundary) expect(deriveBoundarySchema(test.document.graphs.parent!, documentResolver(test.document, resolve)).diagnostics.filter((item) => item.severity === 'error')).toEqual([])
     expect(effectivePick(test.document, ['instance'], 'parent')).toBe(callerPick ?? survivor)
-    expect(effectivePick(test.document, ['inherited', 'instance'], 'outer')).toBe(delivery === 'enclosing' || savedLosing ? 'a' : callerPick ?? survivor)
+    expect(effectivePick(test.document, ['inherited', 'instance'], 'outer')).toBe(
+      delivery === 'enclosing' || savedLosing ? 'a' : (callerPick ?? survivor),
+    )
     expect(effectivePick(test.document, ['overridden', 'instance'], 'outer')).toBe(mixed ? 'a' : delivery === 'nested-local' ? survivor : 'b')
     const plan = test.replace(['primary'], target)
     expect(shown(test.store.doc).choices?.publicMode).toBe(callerPick ?? survivor)
@@ -2612,7 +2644,9 @@ describe('replace a node or selection', () => {
     )
     expect(test.store.doc.graphs.g0!.nodes.secondary!.dynamic).toEqual({ mode: { selected: survivor } })
     expect(effectivePick(test.store.doc, ['instance'], 'parent')).toBe(callerPick ?? survivor)
-    expect(effectivePick(test.store.doc, ['inherited', 'instance'], 'outer')).toBe(delivery === 'enclosing' || savedLosing ? 'a' : callerPick ?? survivor)
+    expect(effectivePick(test.store.doc, ['inherited', 'instance'], 'outer')).toBe(
+      delivery === 'enclosing' || savedLosing ? 'a' : (callerPick ?? survivor),
+    )
     expect(effectivePick(test.store.doc, ['overridden', 'instance'], 'outer')).toBe(mixed ? 'a' : delivery === 'nested-local' ? survivor : 'b')
     expect(test.store.doc.graphs.outer).toEqual(test.document.graphs.outer)
     if (mixedBoundary) {
@@ -3309,5 +3343,4 @@ describe('replace a node or selection', () => {
     expect(test.store.doc.graphs.unused).toEqual(unused)
     expect(test.store.doc.graphs.parent).toEqual(test.document.graphs.parent)
   })
-
 })

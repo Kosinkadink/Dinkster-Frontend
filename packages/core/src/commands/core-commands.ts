@@ -163,7 +163,11 @@ function regionFromJson(value: Json | undefined): RegionContract | undefined {
   }
 }
 
-function regionNode(doc: WorkflowDocument, params: JsonObject, command: string): { graphId: string; nodeId: string; region: RegionContract } | readonly Diagnostic[] {
+function regionNode(
+  doc: WorkflowDocument,
+  params: JsonObject,
+  command: string,
+): { graphId: string; nodeId: string; region: RegionContract } | readonly Diagnostic[] {
   const def = graphOf(doc, params.graphId)
   if (!def) return [err('graph.missing', `${command}: unknown graph '${String(params.graphId)}'`)]
   if (typeof params.nodeId !== 'string') return [err('params.invalid', `${command}: nodeId must be a string`)]
@@ -252,7 +256,7 @@ const regionSetRepeat: CommandDefinition = {
     const { graphId, nodeId } = params
     if (params.enabled) {
       if (node.region?.kind === 'repeat') return []
-      const elementPorts = [...new Set(params.elementPorts as string[] | undefined ?? [])]
+      const elementPorts = [...new Set((params.elementPorts as string[] | undefined) ?? [])]
       const inputs = new Set(boundaryItems(body.boundary, 'inputs').map((item) => String(item.id)))
       if (elementPorts.some((id) => !inputs.has(id)))
         return [err('boundary.itemMissing', 'Repeat each item inputs must be entering pins')]
@@ -611,6 +615,56 @@ const nodeRemove: CommandDefinition = {
             typeof mapping.target === 'string' && (mapping.direction === 'input' || mapping.direction === 'output')))
         return [err('params.invalid', 'node.remove: replacement must identify an existing surviving node and input/output mappings')]
       const mappings = replacement.mappings as readonly (JsonObject & { node: string; port: string; target: string; direction: string })[]
+      if (replacement.occurrenceMappings !== undefined) {
+        if (
+          !Array.isArray(replacement.occurrenceMappings) ||
+          !replacement.occurrenceMappings.every(
+            (mapping) =>
+              isObj(mapping) &&
+              typeof mapping.owner === 'string' &&
+              typeof mapping.node === 'string' &&
+              def.nodes[mapping.node] !== undefined &&
+              !ids.includes(mapping.node) &&
+              typeof mapping.port === 'string' &&
+              (mapping.direction === 'input' || mapping.direction === 'output') &&
+              (typeof mapping.target === 'string' || mapping.target === null) &&
+              doc.occurrenceTopologies?.[mapping.owner]?.bodyGraph === graphId,
+          )
+        )
+          return [err('params.invalid', 'node.remove: remote occurrence mappings must name surviving body ports')]
+        const remote = replacement.occurrenceMappings as readonly {
+          owner: string
+          node: string
+          port: string
+          target: string | null
+          direction: string
+        }[]
+        for (const key of new Set(remote.map((mapping) => mapping.owner))) {
+          const topology = doc.occurrenceTopologies![key]!
+          for (const [linkId, link] of Object.entries(topology.links)) {
+            const endpointMappings = (['from', 'to'] as const).flatMap((side) => {
+              const end = link[side]
+              if (end.kind !== 'body' || !isPortEndpoint(end.endpoint)) return []
+              const port = end.endpoint
+              const mapping = remote.find(
+                (item) =>
+                  item.owner === key &&
+                  item.node === port.node &&
+                  item.port === port.port &&
+                  item.direction === (side === 'to' ? 'input' : 'output'),
+              )
+              return mapping === undefined ? [] : [{ side, mapping }]
+            })
+            if (endpointMappings.some(({ mapping }) => mapping.target === null)) tx.remove(['occurrenceTopologies', key, 'links', linkId])
+            else
+              for (const { side, mapping } of endpointMappings)
+                tx.set(['occurrenceTopologies', key, 'links', linkId, side], {
+                  kind: 'body',
+                  endpoint: { node: mapping.node, port: mapping.target },
+                })
+          }
+        }
+      }
       for (const [key, topology] of Object.entries(doc.occurrenceTopologies ?? {})) {
         for (const [index, suppression] of (topology.suppressedDeliveries ?? []).entries()) {
           const delivery = suppression.kind === 'netSink' && topology.bodyGraph === graphId ? suppression :
@@ -625,7 +679,7 @@ const nodeRemove: CommandDefinition = {
           tx.set(path, { node: replacement.nodeId, port: mapping.target })
         }
         if (topology.bodyGraph !== graphId) continue
-        for (const [linkId, link] of Object.entries(topology.links)) {
+        for (const [linkId, link] of Object.entries(tx.current.occurrenceTopologies![key]!.links)) {
           if (link.from.kind !== 'body' || link.to.kind !== 'body') continue
           const selected = (end: typeof link.from): boolean => end.kind === 'body' && 'node' in end.endpoint && ids.includes(end.endpoint.node)
           if (!selected(link.from) && !selected(link.to)) continue
@@ -924,7 +978,7 @@ function removeWiresOfGoneMembers(
     else if (wire.kind === 'net') removeNet(graphId, wire.id, tx)
   }
   // As removing a forward by hand does: the output item goes.
-  const forwards = new Set(gone.flatMap((wire) => wire.kind === 'forward' ? [wire.id] : []))
+  const forwards = new Set(gone.flatMap((wire) => (wire.kind === 'forward' ? [wire.id] : [])))
   if (forwards.size > 0) tx.set(['graphs', graphId, 'boundary'], withBoundaryItems(def.boundary, 'outputs',
     boundaryItems(def.boundary, 'outputs').filter((item) => !forwards.has(item.id))) as unknown as Json)
 }
