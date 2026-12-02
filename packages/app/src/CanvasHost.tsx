@@ -2494,6 +2494,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   interface NetPromptState {
     readonly x: number
     readonly y: number
+    readonly tab: Tab
+    readonly graphId: string
     readonly mode: 'create' | 'rename'
     /** create: the output being promoted. */
     readonly source?: { readonly node: string; readonly port: string }
@@ -2506,10 +2508,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const netPromptCommit = (name: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = netPrompt()
     const tab = activeTab()
-    if (!p || !tab || isReadOnlyTab(tab)) return
+    if (!p || !tab || tab !== p.tab || isReadOnlyTab(tab)) return
     const trimmed = name.trim()
     if (trimmed.length === 0) return
-    const graphId = currentGraphId(tab)
+    const graphId = p.graphId
     if (p.mode === 'create' && p.source) {
       return props.app.dispatchTo(tab, {
         command: 'net.create',
@@ -4993,6 +4995,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setNetPrompt({
           x: m.x,
           y: m.y,
+          tab: m.tab,
+          graphId: m.editGraphId,
           mode: 'create',
           source: { node, port },
           initial: '',
@@ -5005,10 +5009,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           params && typeof params === 'object' && !Array.isArray(params)
             ? (params as JsonObject)['netId']
             : undefined
-        if (!tab || typeof netId !== 'string') return
-        const net = tab.store.doc.graphs[currentGraphId(tab)]?.nets[netId]
+        if (!tab || tab !== m.tab || typeof netId !== 'string') return
+        const net = tab.store.doc.graphs[m.editGraphId]?.nets[netId]
         if (!net) return
-        setNetPrompt({ x: m.x, y: m.y, mode: 'rename', netId, initial: net.name })
+        setNetPrompt({ x: m.x, y: m.y, tab: m.tab, graphId: m.editGraphId, mode: 'rename', netId, initial: net.name })
       },
       groupSelection: () => {
         if (refuseFrozenEdit()) return

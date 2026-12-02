@@ -315,6 +315,63 @@ test('full net lifecycle: promote, connect, collapse, disconnect, rename, expand
   expect(doc.graphs['g0']!.nets['net100']).toMatchObject({ name: 'latents', sinks: [] })
 })
 
+test('named net prompts edit the shared frame definition without changing parent nets', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  expect(await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const doc = app.activeTab()!.store.doc
+    return app.openDocument({ ...doc, lineage: 'frame-nets', root: 'root', graphs: {
+      ...doc.graphs,
+      g0: { ...doc.graphs.g0!, name: 'Signals', boundary: { body: [] } },
+      root: { id: 'root', name: 'Root', nodes: {
+        first: { id: 'first', type: '#g0', values: {} },
+        second: { id: 'second', type: '#holder', values: {} },
+        p0: { id: 'p0', type: 'NetProducer', values: {} },
+      }, links: {}, nets: { net100: { id: 'net100', name: 'Outside signal',
+        source: { node: 'p0', port: 'out0' }, sinks: [] } }, reroutes: {}, nextOrdinal: 200 },
+      holder: { id: 'holder', name: 'Nested signals', nodes: { nested: { id: 'nested', type: '#g0', values: {} } },
+        links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nextOrdinal: 1 },
+    }, view: { graphs: {
+      ...doc.view.graphs,
+      root: { nodes: { first: { position: { x: 60, y: 100 }, frame: { open: true } },
+        second: { position: { x: 1000, y: 100 }, frame: { open: true } },
+        p0: { position: { x: 700, y: 800 } } } },
+      holder: { nodes: { nested: { position: { x: 30, y: 60 }, frame: { open: true } } } },
+    } } }, 'Frame signals')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'p0').length)).toBe(2)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.7 }))
+  const before = await activeDoc(page)
+  const ids = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => node.source?.nodeId === 'p0').map((node) => node.id))
+  await page.mouse.click(...xy(await pinPoint(page, ids[0]!, 'out0', 'out')), { button: 'right' })
+  await menuItem(page, 'core.pin.promoteToNet').click()
+  await page.getByTestId('net-prompt-input').fill('Inner signal')
+  await page.getByTestId('net-prompt-input').press('Enter')
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nets.net100?.name).toBe('Inner signal')
+  expect((await activeDoc(page)).graphs.root).toEqual(before.graphs.root)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().netStubs
+    .filter((stub) => stub.name === 'Inner signal').length)).toBe(2)
+  await page.mouse.click(...xy(await stubPoint(page, ids[1]!)), { button: 'right' })
+  await menuItem(page, 'core.net.rename').click()
+  await expect(page.getByTestId('net-prompt-input')).toHaveValue('Inner signal')
+  await page.getByTestId('net-prompt-input').fill('Renamed signal')
+  await page.getByTestId('net-prompt-input').press('Enter')
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nets.net100?.name).toBe('Renamed signal')
+  expect((await activeDoc(page)).graphs.root).toEqual(before.graphs.root)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().netStubs
+    .filter((stub) => stub.name === 'Renamed signal').length)).toBe(2)
+  await page.mouse.move(1900, 30)
+  await page.screenshot({ path: testInfo.outputPath('shared-frame-nets.png'), animations: 'disabled' })
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).graphs.g0!.nets.net100!.name).toBe('Inner signal')
+  await page.keyboard.press('Control+z')
+  expect((await activeDoc(page)).graphs.g0!.nets).toEqual(before.graphs.g0!.nets)
+  expect((await activeDoc(page)).graphs.root).toEqual(before.graphs.root)
+  expect((await activeDoc(page)).graphs.holder).toEqual(before.graphs.holder)
+})
+
 test('collapsed mismatch tags keep the solver error visible beside a healthy delivery', async ({ page }) => {
   const diagnostics = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
