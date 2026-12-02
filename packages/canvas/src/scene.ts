@@ -1218,9 +1218,10 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(occurrenceControllers !== undefined ? { controllers: occurrenceControllers } : {}),
         }
     const schema = resolveNode(input.graphId, occurrenceNode, sourcePath)
-    // A subgraph whose own interface cannot be worked out is drawn as an
-    // error, so the reason is this node's problem.
-    for (const diagnostic of schema ? [] : resolveNode.failureOf(input.graphId, occurrenceNode, sourcePath)) {
+    // A subgraph whose own interface cannot be worked out has a known reason:
+    // it is this node's error, and the node is not drawn as unrecognized.
+    const failure = schema ? [] : resolveNode.failureOf(input.graphId, occurrenceNode, sourcePath)
+    for (const diagnostic of failure) {
       const anchored = { ...diagnostic, origin: 'compile' as const, refs: [{ graphId: input.graphId, nodeId: node.id }] }
       fieldDiagnostics.set(JSON.stringify(anchored), anchored)
     }
@@ -1391,7 +1392,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(view?.color !== undefined ? { color: view.color } : {}),
       isSubgraph: subgraphDefIdOf(node.type) !== undefined,
       ...(node.region !== undefined ? { regionKind: node.region.kind } : {}),
-      ...(schema ? {} : input.schemasPending === true ? { schemaPending: true } : { unrecognized: true, missingSchema: true }),
+      ...(schema || failure.length > 0 ? {} : input.schemasPending === true ? { schemaPending: true } : { unrecognized: true, missingSchema: true }),
     }
     nodes.push(sceneNode)
     byId.set(node.id, sceneNode)

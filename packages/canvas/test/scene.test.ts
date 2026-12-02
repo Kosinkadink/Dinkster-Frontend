@@ -59,7 +59,7 @@ const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
 
-it('names a Repeat frame that nothing leaves and gives it the reason as an error', () => {
+it('names a Repeat frame that nothing leaves and gives it the reason as an error, not an unrecognized look', () => {
   const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
   const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'silent-repeat', root: 'root', graphs: {
@@ -71,7 +71,9 @@ it('names a Repeat frame that nothing leaves and gives it the reason as an error
   }, view: { graphs: { root: { nodes: { frame: { position: { x: 100, y: 100 } } } } } } }).document!
   const scene = buildScene({ document: doc, graphId: 'root', resolve: documentResolver(doc, () => schema),
     tokens: defaultTokens, measure, widgetMeasure })
-  expect(scene.nodes.find((node) => node.id === 'frame')!.layout.title).toBe('Detail')
+  const frame = scene.nodes.find((node) => node.id === 'frame')!
+  expect(frame.layout.title).toBe('Detail')
+  expect(frame.unrecognized).toBeUndefined()
   expect(scene.diagnostics).toContainEqual(expect.objectContaining({
     code: 'doc.region.outputRequired', severity: 'error', refs: [{ graphId: 'root', nodeId: 'frame' }],
   }))
