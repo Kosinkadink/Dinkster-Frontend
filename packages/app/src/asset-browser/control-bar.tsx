@@ -18,13 +18,39 @@ import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import List from 'lucide-solid/icons/list'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { CollectionPageRequest } from '@dinkster/core'
-import type { CollectionViewMode } from '../collections.js'
+import { safeLocalStorage, type CollectionViewMode } from '../collections.js'
 import { Icon } from '../Icon.js'
 import { ProductButton } from '../ProductControls.js'
 import { useAppMessage } from '../locale.js'
 
 export type AssetSort = NonNullable<CollectionPageRequest['sort']>
 export const ASSET_SORTS: readonly AssetSort[] = ['newest', 'name', 'path']
+
+const SORT_KEY = 'dinkster.assetsPanel.sort.v1'
+function storedSort(): AssetSort {
+  try {
+    const value = safeLocalStorage()?.getItem(SORT_KEY)
+    return ASSET_SORTS.find((sort) => sort === value) ?? 'newest'
+  } catch {
+    return 'newest'
+  }
+}
+const [sortSignal, setSortSignal] = createSignal<AssetSort>(storedSort())
+/** The order chosen in the Assets panel, newest first until it is changed there. Every assets surface follows it. */
+export const assetSort = sortSignal
+/** Sets and stores the order; only the Assets panel's options menu changes it. */
+export function setAssetSort(sort: AssetSort): void {
+  setSortSignal(sort)
+  try { safeLocalStorage()?.setItem(SORT_KEY, sort) } catch { /* An unavailable store keeps the order for this session. */ }
+}
+
+/** Stored place names read as words; a name the person gave is shown as given. */
+const PLACE_WORDS: Readonly<Record<string, string>> = { output: 'assets.place.outputs', input: 'assets.place.inputs', imports: 'assets.place.imports', models: 'assets.place.models' }
+/** "Outputs" for the stored name `output`, and so on. */
+export function assetPlaceLabel(id: string, message: (key: string) => string): string {
+  const word = PLACE_WORDS[id]
+  return word !== undefined ? message(word) : id
+}
 
 /**
  * The one options button: the sort order and, where a place has folders,
@@ -48,11 +74,11 @@ export function AssetOptionsMenu(props: {
   ]} />
 }
 
-/** List / Grid, each half with its icon and its word. */
-export function AssetViewSwitch(props: { readonly mode: CollectionViewMode; readonly onMode: (mode: CollectionViewMode) => void }) {
+/** List / Grid, each half with its icon and its word; `iconOnly` keeps the words as names and tooltips. */
+export function AssetViewSwitch(props: { readonly mode: CollectionViewMode; readonly onMode: (mode: CollectionViewMode) => void; readonly iconOnly?: boolean }) {
   const message = useAppMessage()
   return <div class="asset-view-switch">
-    <ProductSegmented label={message('assets.view.label')} value={props.mode} onChange={(value) => props.onMode(value as CollectionViewMode)}
+    <ProductSegmented label={message('assets.view.label')} value={props.mode} iconOnly={props.iconOnly} onChange={(value) => props.onMode(value as CollectionViewMode)}
       options={[{ value: 'list', label: message('assets.view.list'), icon: List }, { value: 'grid', label: message('assets.view.grid'), icon: Grid2X2 }]} />
   </div>
 }
@@ -87,6 +113,8 @@ export function AssetPlaceMenu(props: {
   /** Opens a folder of the open place by its path; '' is the top. */
   readonly onFolder: (path: string) => void
   readonly onStorage?: (() => void) | undefined
+  /** false leaves out the open place's icon before its words. */
+  readonly placeIcon?: boolean
 }) {
   const message = useAppMessage()
   const current = () => props.places.find((place) => place.id === props.selectedId)
@@ -140,7 +168,7 @@ export function AssetPlaceMenu(props: {
   const up = () => <><ProductButton class="asset-place-name asset-place-word" variant="ghost" size="compact" data-testid="asset-place-up" aria-label={message('assets.place.up')}
     onClick={() => props.onFolder(words().at(-2)!.path)}>...</ProductButton><Icon icon={ChevronRight} /></>
   return <div ref={element} class="asset-place" data-tooltip-label={cut() ? words().map((entry) => entry.label).join(' > ') : undefined}>
-    <Show when={current()} keyed>{(place) => <Icon icon={icon(place)} />}</Show>
+    <Show when={props.placeIcon !== false ? current() : undefined} keyed>{(place) => <Icon icon={icon(place)} />}</Show>
     <Show when={words().length > 1} fallback={<span class="asset-place-name" data-open="">{words()[0]!.label}</span>}>
       <Show when={folded() < 2} fallback={up()}>
         {word(words()[0]!)}
