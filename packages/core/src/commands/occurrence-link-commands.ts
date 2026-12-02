@@ -334,7 +334,8 @@ function buildPlan(
   const staged = materializedDocument(doc, resolver, intent)
   if (!staged) return undefined
   const effective = effectiveOccurrenceTopology(staged.document, resolver, intent.owner)
-  if (effective.bodyGraph.id !== intent.bodyGraph || effective.diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return undefined
+  const disconnect = intent.command === 'occurrence.link.disconnect'
+  if (effective.bodyGraph.id !== intent.bodyGraph || (!disconnect && effective.diagnostics.some((diagnostic) => diagnostic.severity === 'error'))) return undefined
   const allLinks = [...effective.links, ...effective.projectedParentLinks]
   const byIdentity = new Map(allLinks.map((link) => [identityKey(link.identity), link]))
   const requestedFrom = intent.from && resolvePlannedEndpoint(staged.document, resolver, intent.owner, intent.from, 'from')
@@ -357,7 +358,8 @@ function buildPlan(
       displacedDriver: displaced?.identity ?? { kind: 'none' },
     })
   } else {
-    const identities = intent.command === 'occurrence.link.rewireSource' ? intent.links : intent.link === undefined ? undefined : [intent.link]
+    const identities = intent.command === 'occurrence.link.rewireSource' || disconnect && intent.links !== undefined
+      ? intent.links : intent.link === undefined ? undefined : [intent.link]
     if (!identities || identities.length === 0) return undefined
     for (const identity of identities) {
       if (!identityOwnedBy(identity, intent.owner)) return undefined
@@ -400,7 +402,11 @@ function buildPlan(
   const mutationFailure = executeMutation(intent.command, intent, plan, prospective)
   if (mutationFailure.length > 0) return undefined
   const checked = effectiveOccurrenceTopology(prospective.current, resolver, intent.owner)
-  return checked.diagnostics.some((diagnostic) => diagnostic.severity === 'error') ? undefined : plan
+  // Disconnect can repair missing endpoints without requiring unrelated broken wires to be repaired first.
+  const existingErrors = new Set(disconnect ? effective.diagnostics.filter((diagnostic) => diagnostic.severity === 'error').map(canonicalJson) : [])
+  return checked.diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
+    !(disconnect && (diagnostic.code === 'occurrence.topology.endpointMissing' || diagnostic.code === 'occurrence.topology.endpointDirection')) &&
+    !existingErrors.has(canonicalJson(diagnostic))) ? undefined : plan
 }
 
 /** Build the immutable snapshot-backed invocation consumed by all execution contexts. */
@@ -461,7 +467,7 @@ function validateTrustedPlan(command: OccurrenceCommand, doc: WorkflowDocument, 
   const plan = params.plan as unknown as OccurrenceLinkPlan
   const commandKeys: Record<OccurrenceCommand, readonly string[]> = {
     'occurrence.link.connect': ['owner', 'bodyGraph', 'from', 'to'],
-    'occurrence.link.disconnect': ['owner', 'bodyGraph', 'link'],
+    'occurrence.link.disconnect': ['owner', 'bodyGraph', params.links === undefined ? 'link' : 'links'],
     'occurrence.link.rewire': ['owner', 'bodyGraph', 'link', 'to'],
     'occurrence.link.rewireSource': ['owner', 'bodyGraph', 'links', 'from'],
   }
@@ -633,9 +639,11 @@ function executeMutation(
     )
   }
   if (command === 'occurrence.link.disconnect') {
-    const identity = raw.link as EffectiveLinkIdentity
-    const failure = removeIdentity(tx, owner, bodyGraph, identity)
-    return failure ? [failure] : []
+    for (const identity of (raw.links as readonly EffectiveLinkIdentity[] | undefined) ?? [raw.link as EffectiveLinkIdentity]) {
+      const failure = removeIdentity(tx, owner, bodyGraph, identity)
+      if (failure) return [failure]
+    }
+    return []
   }
   const from = raw.from as OccurrenceLinkEndpoint | undefined
   const to = raw.to as OccurrenceLinkEndpoint | undefined

@@ -1806,6 +1806,8 @@
   "problemBox.singleIntoList": "This input takes a list and one value is wired to it.",
   "problems.action.showOnCanvas": "Show on canvas",
   "problems.action.locateAsset": "Locate or replace",
+  "problems.action.removeWire": "Remove wire",
+  "problems.action.removeWires": "Remove {count} wires",
   "problems.action.reviewModel": "Download models",
   "problems.modelsMissing": "{count} models are not on this computer",
   "problems.modelsMissingOne": "1 model is not on this computer",
