@@ -160,12 +160,6 @@ function NodeSearchExample(props: { id: string; query?: string; wire?: boolean; 
           } })}
           {...(props.recovery === 'failed' ? { error: 'Could not enable the packs. The project changed elsewhere.' } : {})} /> : undefined}
         empty={{ title: 'No matches', detail: 'Try another name or type.' }}
-        hints={[
-          { keys: ['Up', 'Down'], label: 'move' },
-          { keys: ['Enter'], label: selected()?.notInstalled ? 'install' : wire() ? 'place and connect' : 'place' },
-          { keys: ['Tab'], label: 'filters' },
-          { keys: ['Esc'], label: 'close' },
-        ]}
         preview={<Show when={selected()}>{(item) => (
           <ProductSearchNodePreview
             title={item().schema.displayName}
@@ -264,7 +258,6 @@ function ReplacementSearchExample(props: { registry: WidgetRegistry }) {
         {...(selected() === undefined ? {} : { current: selected()!.schema.type })}
         onCurrent={setCurrent} onActivate={choose} onClose={() => setOpen(false)}
         empty={{ title: 'No matches', detail: 'Try another name or type.' }}
-        hints={[{ keys: ['Up', 'Down'], label: 'move' }, { keys: ['Enter'], label: 'replace' }, { keys: ['Esc'], label: 'close' }]}
         preview={<Show when={selected()}>{(item) => <ProductSearchNodePreview
           title={item().schema.displayName} description={item().schema.description ?? ''} place="dev / image - dinkster-nodes-dev"
           losses={{ label: 'Loses', wires: item().losses.map((wire) => ({ label: wire.label, color: typeColor(defaultTokens, wire.type) })), rows: item().rows, moreLabel: (count) => `and ${count} more`, wireCountLabel: (count) => `${count} wires` }}

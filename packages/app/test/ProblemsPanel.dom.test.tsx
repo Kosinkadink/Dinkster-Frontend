@@ -41,6 +41,7 @@ const workflow: WorkflowDocument = {
       nodes: {
         n1: { id: asNodeId('n1'), type: 'Sampler', title: 'Error sampler', values: {} },
         n2: { id: asNodeId('n2'), type: 'Sampler', title: 'Warning sampler', values: {} },
+        n3: { id: asNodeId('n3'), type: 'dev.missing.node', values: {} },
       },
     },
   },
@@ -107,6 +108,15 @@ afterEach(() => {
 })
 
 describe('ProblemsPanel browser interactions', () => {
+  it('names a node that is not installed without its stored id or type id', () => {
+    const panel = mountPanel(undefined, () => [diag('error', 'compile', 'compile.schema.unknown', "unknown node type 'dev.missing.node'", {
+      refs: [{ graphId: 'g0', nodeId: 'n3' }], anchor: { occurrence: { instancePath: [], node: asNodeId('n3') } },
+    })])
+    expect(panel.root.textContent).toContain('This node is not installed.')
+    expect(panel.root.textContent).not.toMatch(/dev\.missing\.node|\bn3\b/u)
+    panel.unmount()
+  })
+
   it('translates list refusals in Problems and the node box without reading engine prose', () => {
     const problems = ['validation.list-into-scalar', 'validation.scalar-into-list',
       'solve.listIntoScalar', 'solve.scalarIntoList'].map((code) => diag(
@@ -124,13 +134,14 @@ describe('ProblemsPanel browser interactions', () => {
         [{ key: 'model', name: 'Model input', field: false }], (row) => row)}
       onPointLine={() => {}} onAction={() => {}} />, box)
     for (const [locale, sentences] of [
-      ['en', ['This input takes one value and a list is wired to it.', 'This input takes a list and one value is wired to it.']],
-      ['zh', ['\u6b64\u8f93\u5165\u9700\u8981\u4e00\u4e2a\u503c\uff0c\u4f46\u8fde\u63a5\u5230\u5b83\u7684\u662f\u4e00\u4e2a\u5217\u8868\u3002',
-        '\u6b64\u8f93\u5165\u9700\u8981\u4e00\u4e2a\u5217\u8868\uff0c\u4f46\u8fde\u63a5\u5230\u5b83\u7684\u662f\u4e00\u4e2a\u503c\u3002']],
+      ['en', ['Model input takes one value, and a list is wired to it.', 'Model input takes a list, and one value is wired to it.']],
+      ['zh', ['Model input \u9700\u8981\u4e00\u4e2a\u503c\uff0c\u4f46\u8fde\u63a5\u5230\u5b83\u7684\u662f\u4e00\u4e2a\u5217\u8868\u3002',
+        'Model input \u9700\u8981\u4e00\u4e2a\u5217\u8868\uff0c\u4f46\u8fde\u63a5\u5230\u5b83\u7684\u662f\u4e00\u4e2a\u503c\u3002']],
     ] as const) {
       setLocale(locale)
-      for (const root of [panel.root, box]) {
-        for (const sentence of sentences) expect(root.textContent?.split(sentence)).toHaveLength(3)
+      // Problems lists the engine's repeat of a list refusal the editor already shows once.
+      for (const [root, count] of [[panel.root, 1], [box, 2]] as const) {
+        for (const sentence of sentences) expect(root.textContent?.split(sentence)).toHaveLength(count + 1)
         expect(root.textContent).not.toContain('Engine log details')
       }
     }
@@ -220,7 +231,7 @@ describe('ProblemsPanel browser interactions', () => {
       expect(actions).toHaveLength(1)
       const mediaLine = [...root.querySelectorAll('[data-testid="problem-box-line"]')].find((row) => row.textContent?.includes('portrait.png'))!
       expect(mediaLine.querySelector('.problem-box-message')?.textContent).toBe('portrait.png is missing on Models.')
-      expect(mediaLine.textContent).toContain('image:')
+      expect(mediaLine.querySelector('[data-testid="name-chip"]')?.textContent).toBe('image')
       const mediaProblem = app.problems.get().find((entry) => entry.code === 'asset.availability.missing' && entry.data?.['input'] === 'image')!
       expect(mediaProblem.data).toMatchObject({ graph: 'g0', node: 'n1', input: 'image', index: 0 })
       expect(app.logs.get().some((entry) => entry.message === 'portrait.png is missing on Models: g0/n1/image [1]. (asset.availability.missing)')).toBe(true)

@@ -137,7 +137,7 @@ describe('UniversalSearch', () => {
   })
 
   it('after typing shows the best three of each kind, then "N more", which opens the rest in place', async () => {
-    const { root, dispose } = fixture([
+    const { app, root, dispose } = fixture([
       { id: 'commands', label: 'Commands', priority: 20, query: () => [row('low', 1), row('high', 10)] },
       { id: 'tabs', label: 'Tabs', priority: 10, query: () => Array.from({ length: 6 }, (_, at) => row(`tab-${at}`, 6 - at)) },
     ])
@@ -152,10 +152,16 @@ describe('UniversalSearch', () => {
     expect(root.querySelector('[role="status"]')?.textContent).toContain('8 results')
     for (let at = 0; at < 5; at += 1) key(root, 'ArrowDown')
     expect(current(root)?.dataset['kind']).toBe('more')
+    key(root, 'ArrowUp')
+    expect(current(root)?.textContent).toContain('tab-2')
+    key(root, 'ArrowDown')
     key(root, 'Enter')
     expect(titles(root, 'tabs')).toEqual(['tab-0', 'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5'])
     expect(current(root)?.textContent).toContain('tab-3')
     expect(document.activeElement).toBe(input(root))
+    app.searchOpen.set(true)
+    key(root, 'Escape')
+    expect(app.searchOpen.get()).toBe(false)
     dispose()
   })
 
@@ -222,7 +228,6 @@ describe('UniversalSearch', () => {
     expect(app.settings.get('demo.flag')).toBe(false)
     expect(root.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('false')
     expect([...root.querySelectorAll('[data-group="core.commands"] kbd')].map((chip) => chip.textContent)).toEqual(['Ctrl+Shift+S'])
-    expect([...root.querySelectorAll('.dinkster-search-hints kbd')].map((box) => box.textContent)).toEqual(['Up', 'Down', 'Enter', 'Tab', 'Esc'])
     expect(shortcutKeys('ctrl+enter')).toEqual(['Ctrl', 'Enter'])
     dispose()
   })

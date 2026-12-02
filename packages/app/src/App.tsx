@@ -1982,13 +1982,21 @@ export function App(props: {
   )
   const problemFixesChanged = useSignal(app.problemFixes.changed)
   const extensionsChanged = useSignal(app.extensionRevision)
+  const [problemLookupTick, setProblemLookupTick] = createSolidSignal(0)
+  createEffect(() => {
+    backendsTick()
+    const tab = activeTab()
+    if (tab !== undefined) onCleanup(app.backendForTab(tab).lookupGeneration.subscribe(() => setProblemLookupTick((tick) => tick + 1)))
+  })
   // The indicator always counts the full list, regardless of the selection filter.
-  const problemDiagnostics = (): readonly Diagnostic[] => {
+  const problemDiagnostics = createMemo((): readonly Diagnostic[] => {
     boundaryStateTick()
     backendsTick()
     settingsTick()
     problemFixesChanged()
+    problemLookupTick()
     extensionsChanged()
+    locale()
     const tab = activeTab()
     const execution = activeExecution()
     const owned = visibleProblems(problems(), new Set([activeTabId()]))
@@ -2013,7 +2021,7 @@ export function App(props: {
             JSON.stringify(problem.anchor?.occurrence) === JSON.stringify(diagnostic.anchor.occurrence))))),
       ...managed,
     ]
-  }
+  })
   const problemFixActions: ProblemFixActions = {
     forProblem: (diagnostic) => {
       problemFixesChanged()

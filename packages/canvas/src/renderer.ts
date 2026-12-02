@@ -5516,6 +5516,12 @@ export class CanvasRenderer {
     }
     const display = this.widgetPaintState(node, row, driven)
     const { companion, connected } = display
+    if (connected && row.fileReader !== undefined) {
+      ctx.fillStyle = t.colors.label
+      ctx.textAlign = 'left'
+      paintCenteredText(ctx, row.label, node.x + row.inset + t.padX, rowY + t.rowHeight / 2, t.fontSize)
+      return
+    }
     const widgetWidth = this.widgetContentWidth(sceneNode, row)
     const rowAlpha = ctx.globalAlpha
     if (row.disabled) ctx.globalAlpha = rowAlpha * canvasPaintTokens.widget.inactiveOpacity

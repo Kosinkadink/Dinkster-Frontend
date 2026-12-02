@@ -182,6 +182,23 @@ describe('LiteGraph subgraphs', () => {
     expect(imported(raw)).toEqual(doc)
   })
 
+  it('compiles named instance values through boundary IDs without changing sibling values or child fallbacks', () => {
+    const raw = { nodes: [
+      { ...instance(10), widgets_values: undefined, widgets_values_named: { value: 19 } },
+      { ...instance(20, 'inner', 47), widgets_values_named: { value: 31 } },
+      { ...instance(30), widgets_values: undefined, widgets_values_named: { in: 43 } },
+      { ...instance(40), widgets_values: [] },
+    ], links: [], definitions: { subgraphs: [definition()] } }
+    const original = structuredClone(raw)
+    const doc = imported(raw)
+    const compiled = prompt(doc)
+    expect(compiled['n10.n1']!.inputs['value']).toBe(19)
+    expect(compiled['n20.n1']!.inputs['value']).toBe(31)
+    expect(compiled['n30.n1']!.inputs['value']).toBe(43)
+    expect(compiled['n40.n1']!.inputs['value']).toBe(7)
+    expect(raw).toEqual(original)
+  })
+
   it('uses the listed promoted widget without dropping unlisted input deliveries', () => {
     const toggle: NodeSchema = {
       type: 'Toggle', displayName: 'Toggle', category: 'test', source: 'v3', isOutputNode: true,

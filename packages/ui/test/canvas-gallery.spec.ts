@@ -1371,19 +1371,19 @@ for (const theme of ['dark'] as const) {
       [
         'type-warning',
         'Decode',
-        'Samples needs latent data, but Load image sends an image.',
+        'samples needs latent data, but Load image sends an image.',
         'warning',
       ],
       [
         'type-list-error',
         'Blur image',
-        'This input takes one value and a list is wired to it.',
+        'image takes one value, and a list is wired to it.',
         'error',
       ],
       [
         'type-list-needed',
         'Combine images',
-        'This input takes a list and one value is wired to it.',
+        'images takes a list, and one value is wired to it.',
         'error',
       ],
       [
@@ -1395,19 +1395,19 @@ for (const theme of ['dark'] as const) {
       [
         'type-selected',
         'Choose model',
-        'Source is set to image, but Load latent sends latent data.',
+        'source is set to image, but Load latent sends latent data.',
         'warning',
       ],
       [
         'type-switch-stored',
         'Switch',
-        'The inputs must be the same type, but the input branch 1 is an image and the input branch 2 is latent data.',
+        'The inputs must be the same type, but branch 1 is an image and branch 2 is latent data.',
         'warning',
       ],
       [
         'type-switch-runtime',
         'Switch',
-        'The inputs must be the same type, but the input branch 1 is an image and the input branch 2 is latent data.',
+        'The inputs must be the same type, but branch 1 is an image and branch 2 is latent data.',
         'error',
       ],
     ] as const) {

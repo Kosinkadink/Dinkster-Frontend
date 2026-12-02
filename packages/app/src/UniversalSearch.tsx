@@ -183,18 +183,6 @@ export function UniversalSearch(props: { app: AppState }) {
         return { id: provider.id, label: provider.label, ...(typed() && group?.status === 'ready' ? { count: group.results.length } : {}) }
       }),
   ]
-  const enterHint = (): string => {
-    const ref = currentRef()
-    if (ref === undefined) return message('search.hint.open')
-    if (ref.kind === 'more') return message('search.hint.showAll')
-    const action = hostAction(ref.item)?.action
-    if (action === 'node.armPlacement') return message('search.hint.placeNode')
-    if (action === 'blueprint.armPlacement') return message('search.hint.placeBlueprint')
-    if (action === 'node.previewInstall') return message('search.hint.install')
-    if (action === 'command.run' || ref.item.action.kind === 'command') return message('search.hint.run')
-    if (switchSetting(hostAction(ref.item)) !== undefined) return message('search.hint.change')
-    return message('search.hint.open')
-  }
   // Canvas previews yield to row selection and rapid keyboard/pointer movement.
   const previewRef = createDeferred(currentRef)
   const preview = createMemo(() => {
@@ -321,12 +309,6 @@ export function UniversalSearch(props: { app: AppState }) {
               ? message('search.empty.detail', { query: query() })
               : message('search.empty.kind', { kind: kinds().find((entry) => entry.id === kind())?.label.toLocaleLowerCase() ?? '', query: query() }) }
             : { title: message('search.empty.nothing') }}
-          hints={[
-            { keys: ['Up', 'Down'], label: message('search.hint.move') },
-            { keys: ['Enter'], label: enterHint() },
-            { keys: ['Tab'], label: message('search.hint.nextKind') },
-            { keys: ['Esc'], label: message('search.hint.close') },
-          ]}
           preview={preview()}
           previewPlace="floating"
           status={status()}

@@ -50,6 +50,7 @@ import {
 } from '../format/document.js'
 import {
   asGraphDefId,
+  asNodeId,
   asPortId,
   isPortEndpoint,
   isRerouteRef,
@@ -137,6 +138,8 @@ import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
 import { occurrenceTypeSolver } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
+import { fileRowLiteralType } from '../schema/model.js'
+import { fileTapOutput } from '../schema/type-relations.js'
 
 // ---------------------------------------------------------------------------
 // Schema resolution over a document (backend types + '#<defId>' boundaries)
@@ -577,6 +580,7 @@ function compileImpl(
     readonly runtimeId?: string
   }>()
   const flat = new Map<string, FlatNode>()
+  const fileReaders = new Map<string, { readonly source: ResolvedNodeInput; readonly reader: FlatNode }>()
   interface RegionLowering {
     readonly runtimeId: string
     readonly occ: Occurrence
@@ -990,12 +994,12 @@ function compileImpl(
       // A failed node rule keeps its data and names its node (and its one
       // field), so the editor's copy and this one read as one cause.
       const rule = d.code === 'node.rule.failed'
-      const boundary = d.code.startsWith('boundary.')
+      const keepsMessage = d.code.startsWith('boundary.') || d.code === 'record-field-removed'
       const diagnostic = diag(d.severity, 'compile', d.code, `[${where}] ${d.message}`, {
         ...(d.anchor !== undefined ? { anchor: d.anchor } : {}),
         ...(rule ? { refs: ruleProblemRefs(d, owner.graphId, owner.nodeId), data: { ...d.data, nodeMessage: d.message } }
           : { refs: (d.refs ?? [{}]).map((ref) => ({ ...ref, graphId: owner.graphId, nodeId: owner.nodeId })),
-            ...(boundary ? { data: { ...d.data, compilerMessage: d.message } } : d.data === undefined ? {} : { data: d.data }) }),
+            ...(keepsMessage ? { data: { ...d.data, compilerMessage: d.message } } : d.data === undefined ? {} : { data: d.data }) }),
       })
       diags.push(diagnostic)
       elaborationDiagnosticOwners.set(diagnostic, owner)
@@ -1107,7 +1111,7 @@ function compileImpl(
         const elab = ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)
         const input = elab.inputsByAddr.get(portAddressKey(ref.port))
         if (!input || input.apiName === undefined) {
-          sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no wireable input '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
+          sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no wireable input '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { input: ref.port } }))
           return undefined
         }
         if (routeIsSuppressed(path, delivery, boundaryRoute)) return []
@@ -1257,7 +1261,7 @@ function compileImpl(
         const addr = portAddressKey(ref.port)
         const outputIndex = elab.outputIndexByAddr.get(addr)
         if (outputIndex === undefined) {
-          sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no wireable output '${ref.port}'`, { anchor: anchorOf(path, node.id) }))
+          sink.push(diag('error', 'compile', 'compile.port.unknownOutput', `'${node.type}' has no wireable output '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { output: ref.port } }))
           return undefined
         }
         return { runtimeId: regionRuntimeId, outputIndex }
@@ -1305,7 +1309,7 @@ function compileImpl(
           sink.push(diag('error', 'compile', 'compile.tap.missingInput', `${item.binds.node}.${item.binds.tap}: tapped input is missing in graph ${childId}`))
           return undefined
         }
-        if (tapped !== 'muted' && tapped.some((input) => canonicalTypeIdOf(input.input.spec.type) === undefined)) {
+        if (tapped !== 'muted' && tapped.some((input) => canonicalTypeIdOf(fileRowLiteralType(input.input.spec)) === undefined)) {
           sink.push(diag('error', 'compile', 'compile.tap.nonConcrete', `${item.binds.node}.${item.binds.tap}: tapped input has no concrete type`))
           return undefined
         }
@@ -1602,6 +1606,24 @@ function compileImpl(
           if (isWidgetTapRef(endpoint)) {
             const inputs = tappedInputs(at.path, at.defId, endpoint.node, endpoint.tap, [])
             const source = inputs && inputs !== 'muted' ? inputs[0] : undefined
+            const output = source && fileTapOutput(source.input.spec, consumerType, resolve)
+            if (source && output) {
+              const descriptor = source.input.spec.fileReader!
+              const runtimeId = `${source.runtimeId}.$fileReader:${source.inputId}`
+              let entry = fileReaders.get(runtimeId)
+              if (!entry) {
+                const schema = resolve(descriptor.nodeType)!
+                const node: NodeData = { ...flat.get(source.runtimeId)!.node, id: asNodeId(runtimeId), type: descriptor.nodeType, values: {} }
+                const elab = buildElab(runtimeId, node.id, node.type, schema, node, EMPTY_CONNECTIVITY,
+                  { graphId: source.graphId, nodeId: source.occ.node, runtimeId })
+                const reader: FlatNode = { runtimeId, node, elab, occ: source.occ, graphId: source.graphId, inputs: {}, linkedInputs: new Set() }
+                entry = { source, reader }
+                fileReaders.set(runtimeId, entry)
+                flat.set(runtimeId, reader)
+              }
+              const outputIndex = entry.reader.elab.outputs.filter((candidate) => candidate.wireable !== false).findIndex((candidate) => candidate.spec.id === output.id)
+              return { steps: [{ kind: 'terminal', terminal: { kind: 'output', src: { runtimeId, outputIndex } } }] }
+            }
             // A frame input is already a per-round body-local read. Following
             // its outer driver would leak a parent-graph link into the body.
             const driver = inputs !== 'muted' && !(source && regionInputs.get(source.runtimeId)?.has(source.inputId)) && (
@@ -2060,6 +2082,9 @@ function compileImpl(
     sink: Diagnostic[] = diags,
   ): Json | undefined => {
     const type = input.spec.type
+    if (input.spec.fileReader !== undefined && value !== null && emitTypedLiterals) {
+      return typedLiteralWire(canonicalTypeIdOf(fileRowLiteralType(input.spec))!, value) as Json
+    }
     if (emitTypedLiterals && type.kind === 'union' && input.spec.id === fn.selectorInputKey) {
       const pickType = typeof value === 'boolean' ? 'BOOLEAN'
         : typeof value === 'string' ? 'STRING'
@@ -2176,7 +2201,7 @@ function compileImpl(
     if (!inputs || inputs.length === 0) return undefined
     if (inputs.some((entry) => entry.input.spec.secret === true)) return undefined
     const input = inputs[0]!
-    const typeId = canonicalTypeIdOf(input.input.spec.type)
+    const typeId = canonicalTypeIdOf(fileRowLiteralType(input.input.spec))
     if (typeId === undefined) return undefined
     const sourcePath = input.occ.instancePath
     const sourceGraph = input.graphId
@@ -2369,7 +2394,7 @@ function compileImpl(
           const into = isPortEndpoint(link.to) ? ` into '${link.to.node}.${link.to.port}'` : ''
           diags.push(diag('warning', 'compile', 'compile.link.dropped',
             `The wire from '${link.from.node}.${link.from.tap}'${into} gives nothing: that field is no longer part of its node. Until a run can send nothing, the input is left out: a field sends its own value, and a required input without one refuses the run.`,
-            { anchor: anchorOf(path, link.from.node) }))
+            { anchor: anchorOf(path, link.from.node), data: { reason: 'fieldGone' } }))
         } else if (!tapped && !givesNothing) {
           diags.push(diag('error', 'compile', 'compile.tap.missingInput', `${link.from.node}.${link.from.tap}: tapped input is missing in graph ${defId}`))
           continue
@@ -2379,7 +2404,7 @@ function compileImpl(
             anchor: anchorOf(path, link.from.node), data: { input: link.from.tap, inputName: field.displayName ?? field.id, secret: true },
           }))
           continue
-        } else if (tapped && tapped !== 'muted' && tapped.some((i) => canonicalTypeIdOf(i.input.spec.type) === undefined)) {
+        } else if (tapped && tapped !== 'muted' && tapped.some((i) => canonicalTypeIdOf(fileRowLiteralType(i.input.spec)) === undefined)) {
           diags.push(diag('error', 'compile', 'compile.tap.nonConcrete', `${link.from.node}.${link.from.tap}: tapped input has no concrete type`))
           continue
         }
@@ -2409,7 +2434,7 @@ function compileImpl(
     const givesNothingFromMuted = (dst: ResolvedNodeInput, reason: string, what: string, defId: string): void => {
       const receiver = emitAbsentInputs ? flat.get(dst.runtimeId) : undefined
       if (receiver === undefined) {
-        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${what} in graph '${defId}': connected node is muted`))
+        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${what} in graph '${defId}': connected node is muted`, { data: { reason: 'muted' } }))
         return
       }
       receiver.inputs[dst.inputId] = absentInputWire(reason)
@@ -2448,7 +2473,7 @@ function compileImpl(
       // consumers along the route from its output.
       if (dsts === 'bypassed') continue
       if (structuralSrc === 'muted' || dsts === 'muted') {
-        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is muted`))
+        diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is muted`, { data: { reason: 'muted' } }))
         continue
       }
       // An unresolved producer is fatal only if one of these consumers
@@ -2523,12 +2548,12 @@ function compileImpl(
         }
         diags.push(...routeDiagnostics)
         if (src && !flat.has(src.runtimeId)) {
-          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`))
+          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`, { data: { reason: 'unavailable' } }))
           continue
         }
         const consumer = flat.get(dst.runtimeId)
         if (!consumer) {
-          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`))
+          diags.push(diag('warning', 'compile', 'compile.link.dropped', `${c.what} in graph '${defId}': connected node is unavailable`, { data: { reason: 'unavailable' } }))
           continue
         }
         if (baked?.passedAutomatic !== undefined) {
@@ -2610,6 +2635,24 @@ function compileImpl(
         consumer.inputs[dst.inputId] = [src.runtimeId, src.outputIndex] as const
         consumer.linkedInputs.add(dst.inputId)
         recordSuccessfulDelivery(dst)
+      }
+    }
+  }
+
+  for (const { source, reader } of fileReaders.values()) {
+    const descriptor = source.input.spec.fileReader!
+    const traces = projectRoute({ kind: 'endpoint', path: source.occ.instancePath, defId: source.graphId,
+      endpoint: { node: source.occ.node, tap: asPortId(source.inputId) } }, wouldRun ? 'would-run' : 'exact', diags, source.input.spec.type)
+    for (const trace of traces) {
+      if (trace.kind === 'output') {
+        reader.inputs[descriptor.input] = [trace.src.runtimeId, trace.src.outputIndex]
+        reader.linkedInputs.add(descriptor.input)
+      } else if (trace.kind === 'value') {
+        reader.inputs[descriptor.input] = emitTypedLiterals && trace.typeId !== undefined
+          ? typedLiteralWire(trace.typeId, trace.value) : trace.value
+      } else if (trace.kind === 'region-input') {
+        reader.inputs[descriptor.input] = { $link: { node: DINKSTER_REGION_PSEUDO_NODE, output: trace.inputId } }
+        reader.linkedInputs.add(descriptor.input)
       }
     }
   }
@@ -2969,7 +3012,7 @@ function compileImpl(
       selected === undefined
         ? `${fn.node.type}.${input.origin.construct}: connected slot has no stored variant`
         : `${fn.node.type}.${input.origin.construct}: unknown slot variant '${selected}'`,
-      { anchor: { occurrence: fn.occ } }))
+      { anchor: { occurrence: fn.occ }, ...(selected === undefined ? {} : { data: { selected } }) }))
   }
 
   const missingCarriedOutputs = includedRegions.flatMap((region) =>
@@ -3316,8 +3359,10 @@ function compileImpl(
         port: output.address.port as PortRef['port'],
       }
     }
+    const title = fn.node.title || resolveNode(fn.graphId, fn.node)?.displayName
     return {
       anchor: { occurrence: fn.occ },
+      ...(title ? { title } : {}),
       inputTypes,
       inputPorts,
       outputTypes,

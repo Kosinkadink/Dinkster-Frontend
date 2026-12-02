@@ -142,12 +142,12 @@ describe('declared record connections', () => {
       { id: `${name}.field`, name: 'value', type: value, optional: false },
     ] })
     for (const [from, to, message] of [
-      [list(record), list(list(target)), `In needs a list of Wanted records, but Source sends ${expected[0]}.`],
-      [outer('private.source', record), outer('private.sink', list(target)), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
-      [list(outer('private.source', record)), list(outer('private.sink', list(target))), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
-      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', list(target)), 'In needs a list of Wanted records in its field Value, but Source sends a group of 1 value.'],
-      [outer('private.source', list(record)), outer('private.sink', { kind: 'tuple', elements: [target] }), `In needs a group of 1 value in its field Value, but Source sends a list of ${expected[2]}.`],
-      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', { kind: 'tuple', elements: [list(target)] }), `In needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
+      [list(record), list(list(target)), `in needs a list of Wanted records, but Source sends ${expected[0]}.`],
+      [outer('private.source', record), outer('private.sink', list(target)), `in needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
+      [list(outer('private.source', record)), list(outer('private.sink', list(target))), `in needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
+      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', list(target)), 'in needs a list of Wanted records in its field Value, but Source sends a group of 1 value.'],
+      [outer('private.source', list(record)), outer('private.sink', { kind: 'tuple', elements: [target] }), `in needs a group of 1 value in its field Value, but Source sends a list of ${expected[2]}.`],
+      [outer('private.source', { kind: 'tuple', elements: [record] }), outer('private.sink', { kind: 'tuple', elements: [list(target)] }), `in needs a list of Wanted records in its field Value, but Source sends ${expected[0]}.`],
     ] as const) {
       const producer = schemaOf('Source', [output('out', from)])
       const consumer = schemaOf('Sink', [input('in', to)])
@@ -353,7 +353,7 @@ describe('solver: closed lists as atoms', () => {
     expect(s.linkVerdicts.get('l1' as never)).toBe('mismatch')
     const d = s.diagnostics.find((x) => x.code === 'solve.linkMismatch')
     expect(d?.severity).toBe('warning')
-    expect(d?.message).toBe('ListLatentSink: In needs a list of latent values, but ListImageSrc sends a list of images.')
+    expect(d?.message).toBe('ListLatentSink: in needs a list of latent values, but ListImageSrc sends a list of images.')
   })
 
   it('nested closed lists compare by exact canonical identity', () => {
@@ -499,7 +499,7 @@ describe('solver: open lists peel the constructor', () => {
     expect(solved.diagnostics.filter((diagnostic) => diagnostic.code === 'solve.varConflict')).toEqual([
       expect.objectContaining({
         severity: 'error',
-        message: 'Append: The inputs must be the same type, but the input list is an image and the input item is latent data.',
+        message: 'Append: The inputs must be the same type, but list is an image and item is latent data.',
         anchor: { port: { node: 'append', port: 'item' }, link: 'l1' },
       }),
     ])
