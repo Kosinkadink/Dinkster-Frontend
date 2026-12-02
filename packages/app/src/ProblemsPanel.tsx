@@ -292,9 +292,10 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const parent = parentGraph.nodes[id]
         if (parent === undefined) break
         const parentSchema = resolveNode(parentGraph.id, parent)
-        parents.push(parent.title || parentSchema?.displayName || parent.type)
         const child = subgraphDefIdOf(parent.type)
-        parentGraph = child === undefined ? undefined : doc.graphs[child]
+        const childGraph = child === undefined ? undefined : doc.graphs[child]
+        parents.push(parent.title || parentSchema?.displayName || childGraph?.name || message('executionLog.field.node'))
+        parentGraph = childGraph
       }
       const containingGroup = groupId === undefined ? undefined : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
       // Subgraphs and the workflow are named; a group is plain text.
@@ -305,8 +306,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const where = path.length > 0 ? path : group.graphId === doc.root || graphName === undefined ? [] : [graphName]
       const context = where.length === 0 ? undefined : messageParts(...where.flatMap((part, index) => index === 0 ? [part] : [' / ', part]))
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
-      return { key: group.key, title: node?.title || schema?.displayName ||
-        (unreadable === undefined ? node?.type : unreadable.displayName ?? message('executionLog.field.node')) || message('problems.scope.workflow'),
+      // A node with no title and no readable definition is named only by its type id, which Problems never shows.
+      return { key: group.key, title: node?.title || schema?.displayName || unreadable?.displayName ||
+        message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node'),
         ...(context === undefined ? {} : { context: tNames('problems.inGroup', { group: context }) }),
         ...(group.places === undefined ? {} : { detail: message('problems.places', { count: group.places }) }), lines: view }
     })
