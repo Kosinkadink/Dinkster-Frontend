@@ -55,6 +55,44 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
   </div>
 }
 
+/**
+ * A one-line question at the pointer with its answers. Escape or a press
+ * outside it dismisses it, choosing nothing; the caller owns placement.
+ */
+export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title' | 'children'> & {
+  message: JSX.Element
+  actions: readonly { readonly label: string; readonly icon: LucideIcon; readonly onSelect: () => void }[]
+  onDismiss: () => void
+}) {
+  const [local, attributes] = splitProps(props, ['message', 'actions', 'onDismiss', 'ref'])
+  const id = createUniqueId()
+  let element!: HTMLDivElement
+  onMount(() => {
+    const press = (event: PointerEvent) => { if (!element.contains(event.target as Node)) local.onDismiss() }
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      local.onDismiss()
+    }
+    document.addEventListener('pointerdown', press, true)
+    document.addEventListener('keydown', key, true)
+    element.querySelector<HTMLButtonElement>('button')?.focus()
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', press, true)
+      document.removeEventListener('keydown', key, true)
+    })
+  })
+  return <div {...attributes} ref={(node) => {
+    element = node
+    ;(local.ref as ((element: HTMLDivElement) => void) | undefined)?.(node)
+  }} class="dinkster-pointer-choice" role={attributes.role ?? 'dialog'} aria-labelledby={id}>
+    <span class="dinkster-pointer-choice-message" id={id}>{local.message}</span>
+    <span class="dinkster-pointer-choice-actions">
+      <For each={local.actions}>{(action) => <ProductButton icon={action.icon} onClick={() => action.onSelect()}>{action.label}</ProductButton>}</For>
+    </span>
+  </div>
+}
+
 export function ProductPanelMessage(props: {
   message: JSX.Element
   tone?: 'info' | 'warning' | 'error' | 'loading' | undefined
