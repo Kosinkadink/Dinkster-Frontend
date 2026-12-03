@@ -485,6 +485,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-actions[data-layout='input'] > :is(.dinkster-input, .dinkster-path-input) { flex: 1; width: 0; }
 .dinkster-actions[data-layout='input'] > .dinkster-button { flex: none; }
 .dinkster-actions[data-layout='switch-end'] { justify-content: space-between; flex-wrap: nowrap; }
+.model-folder-found { display: flex; min-width: 0; white-space: pre; contain: inline-size; }
+.model-folder-found > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 @media (width < 520px) {
   .dinkster-table-scroll[data-variant='quiet'] thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .dinkster-table-scroll[data-variant='quiet'] :is(tbody, tr) { display: block; }

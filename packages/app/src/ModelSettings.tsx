@@ -242,11 +242,15 @@ export function ModelSettings(props: {
   }
   const needsKind = () => listed() !== undefined && recognised().length === 0
   // While adding, the line under the folder is held empty until the folder is read, so the rows below never move when it arrives.
+  // The line stays one line: when the names do not fit, they are cut short and the rest of the sentence, with its count, stays whole.
   const foundLine = () => {
     const names = recognised()
-    return names.length > 3
-      ? message('storagePanel.foundInsideMore', { names: names.slice(0, 3).join(', '), count: names.length - 3 })
-      : message('storagePanel.foundInside', { names: names.join(', ') })
+    const shown = (names.length > 3 ? names.slice(0, 3) : names).join(', ')
+    const sentence = (value: string) => names.length > 3
+      ? message('storagePanel.foundInsideMore', { names: value, count: names.length - 3 })
+      : message('storagePanel.foundInside', { names: value })
+    const [before = '', after = ''] = sentence('\u{E000}').split('\u{E000}')
+    return <span class="model-folder-found">{before}<span>{shown}</span>{after}</span>
   }
   const kindOptions = () => [...new Map((inspection()?.knownKinds ?? []).map((value) => [kindLabel(value), value])).entries()]
     .sort(([left], [right]) => left.localeCompare(right)).map(([label, value]) => ({ value, label }))
