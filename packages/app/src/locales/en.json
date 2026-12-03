@@ -755,6 +755,7 @@
   "uploadDestination.machine": "Imported on {machine}",
   "uploadDestination.default": "Imports folder",
   "uploadDestination.defaultUnavailable": "The imports folder cannot be used. Choose another folder.",
+  "uploadDestination.loading": "Loading import destination...",
   "uploadDestination.subfolder": "Subfolder",
   "uploadDestination.remember": "Remember for this project",
   "uploadDestination.restart": "Some folder changes take effect after the engine restarts.",

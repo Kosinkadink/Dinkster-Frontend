@@ -22,6 +22,50 @@ describe('import destination', () => {
     expect(readUploadDestination('server-a', 'alpha', localStorage)).toEqual({ mount: '', folder: '', remember: true })
   })
 
+  it.each([false, true])('publishes one complete destination and retains its focused draft during reread (picker %s)', async (picker) => {
+    let settingsReady!: () => void
+    let locationsReady!: () => void
+    let settingsGate = new Promise<void>((resolve) => { settingsReady = resolve })
+    let locationsGate = new Promise<void>((resolve) => { locationsReady = resolve })
+    let changed!: () => void
+    const mount = { id: 'plates', mode: 'readwrite' as const, state: 'ready', path: '/active/plates' }
+    const connection = {
+      onMountsChanged: (callback: () => void) => { changed = callback; return () => {} },
+      fetchMountSettings: async () => { await settingsGate; return { mountChangesAllowed: false, mounts: [mount] } },
+      fetchMountLocations: async () => { await locationsGate; return { mounts: [], activeMounts: [mount], importMount: 'plates' } },
+    }
+    const [value, setValue] = createSignal<UploadDestinationChoice>({ mount: 'plates', folder: 'scene-a', remember: true })
+    const dispose = render(() => <UploadDestination connection={connection} machine="Local" value={value()} onChange={setValue}
+      {...(picker ? { picker: { expanded: true, onToggle: () => {}, footer: (summary: () => import('solid-js').JSX.Element) => summary() } } : {})} />, document.body)
+    const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+    try {
+      await flush()
+      expect(document.body.textContent).toBe('')
+      settingsReady(); await flush()
+      expect(document.body.textContent).toBe('')
+      locationsReady(); await flush()
+      const field = document.querySelector<HTMLInputElement>('[data-testid="upload-destination-folder"]')!
+      expect(field.value).toBe('scene-a')
+      field.value = 'unsaved-draft'
+      field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      field.focus()
+      const known = document.body.textContent
+      settingsGate = new Promise<void>((resolve) => { settingsReady = resolve })
+      locationsGate = new Promise<void>((resolve) => { locationsReady = resolve })
+      changed(); await flush()
+      expect(document.body.textContent).toBe(known)
+      expect(document.querySelector('[data-testid="upload-destination-folder"]')).toBe(field)
+      expect(document.activeElement).toBe(field)
+      locationsReady(); await flush()
+      expect(document.body.textContent).toBe(known)
+      settingsReady(); await flush()
+      expect(document.querySelector('[data-testid="upload-destination-folder"]')).toBe(field)
+      expect(document.activeElement).toBe(field)
+      expect(field.value).toBe('unsaved-draft')
+      expect(value()).toEqual({ mount: 'plates', folder: 'unsaved-draft', remember: true })
+    } finally { dispose() }
+  })
+
   it.each(['capture', null, undefined, 'revoked', 'readonly', 'outside-project', 'pending'])('warns when the standard import folder is not an active writable project member (%s)', async (importMount) => {
     const mount = (id: string, mode: 'read' | 'readwrite' = 'readwrite') => ({ id, mode, state: id === 'pending' ? 'pending' : 'ready', path: `/live/${id}` })
     const connection = {
@@ -33,6 +77,7 @@ describe('import destination', () => {
     document.body.append(root)
     const dispose = render(() => <UploadDestination connection={connection} machine="Studio machine" value={{ remember: false }} onChange={() => {}} />, root)
     try {
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="upload-destination-mount"]')).not.toBeNull())
       root.querySelector<HTMLButtonElement>('[data-testid="upload-destination-mount"]')!.click()
       await vi.waitFor(() => expect(document.querySelector('[data-option-id="capture"]')).not.toBeNull())
       root.querySelector<HTMLButtonElement>('[data-testid="upload-destination-mount"]')!.click()
