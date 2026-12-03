@@ -1052,8 +1052,7 @@ describe('AppState multi-window workspace', () => {
       const secondFactory = authorityFactories()
       const second = prepareWorkflowApp(new AppState())
       await second.enableWorkspaceAuthority(secondFactory.document, secondFactory.workspace)
-      await drainTasks()
-      expect(second.tabs.get().some((tab) => tab.id === created.id)).toBe(true)
+      await vi.waitFor(() => expect(second.tabs.get().some((tab) => tab.id === created.id)).toBe(true))
       second.flushPersistTabs()
 
       second.closeTab(created.id)

@@ -287,9 +287,11 @@ export class BoardWorkspace {
   isDirty(id: string): boolean {
     const entry = this.entries.get().find((candidate) => candidate.id === id)
     const saved = this.saved.get(id)
-    return entry !== undefined && (saved === undefined || saved.connection !== this.options.mediaConnection(entry.baseUrl) ||
+    if (!entry) return false
+    if (!saved) return Object.keys(entry.session.doc.items).length > 0
+    return saved.connection !== this.options.mediaConnection(entry.baseUrl) ||
       saved.record.name !== entry.title ||
-      !jsonSameValue(entry.session.doc as unknown as Json, saved.snapshot as unknown as Json))
+      !jsonSameValue(entry.session.doc as unknown as Json, saved.snapshot as unknown as Json)
   }
 
   /** Serialize saves for the exact open entry, never a same-identity replacement. */
