@@ -1,6 +1,30 @@
 import { asNodeId, asPortId, companionSourceOf, defaultValuesOf, isAssetRefValue, parseTypedLiteralWire, type ElaborateOptions, type GraphDef, type Json, type NodeSchema } from '@dinkster/core'
 import { applyMediaEdits, mediaBeforeRun, registerMediaPassThrough, type FramePick, type MediaEdit, type MediaEditorParts } from './media-before-run.js'
 
+/** Picture and mask facts from held envelopes, without opening their payloads. */
+export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
+  if (typeof descriptor !== 'object' || descriptor === null) return undefined
+  const data = descriptor as Record<string, unknown>
+  if (data['typeId'] === 'list<IMAGE>' || data['typeId'] === 'list<MASK>') {
+    const elements = data['elements']
+    if (!Array.isArray(elements) || data['elementsTruncated'] === true || elements.length !== data['length']) return undefined
+    const kind = data['typeId'] === 'list<MASK>' ? 'mask' : 'image'
+    const facts = elements.map(pictureDescriptorFacts)
+    if (facts.some((item) => item?.kind !== kind || item.sizes?.length !== 1)) return undefined
+    return { kind, sizes: facts.flatMap((item) => item!.sizes!) }
+  }
+  const mask = data['typeId'] === 'MASK'
+  if (!mask && data['typeId'] !== 'IMAGE') return undefined
+  const meta = data['meta']
+  if (typeof meta !== 'object' || meta === null) return undefined
+  const shape = (meta as Record<string, unknown>)['shape']
+  if (!Array.isArray(shape) || shape.length !== (mask ? 3 : 4) ||
+      !shape.every((part): part is number => typeof part === 'number' && Number.isSafeInteger(part) && part >= 0)) return undefined
+  const [frames, height, width] = shape as [number, number, number]
+  if (height === 0 || width === 0) return undefined
+  return { kind: mask ? 'mask' : 'image', frames, width, height, sizes: [`${width} x ${height}`] }
+}
+
 /** Read the file's held facts after the edits on its path, without decoding pictures. */
 export function videoInputFacts(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined,
   read: NonNullable<ElaborateOptions['fileFacts']>, nodeId: string, inputId: string): ReturnType<typeof read> {
