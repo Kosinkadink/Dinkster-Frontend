@@ -1,17 +1,16 @@
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
-import Check from 'lucide-solid/icons/check'
-import Eye from 'lucide-solid/icons/eye'
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import ArchiveRestore from 'lucide-solid/icons/archive-restore'
 import X from 'lucide-solid/icons/x'
 import {
-  createPageLoad, PageLoadError, ProductButton, ProductCodeBlock, ProductDialog, ProductDisclosure,
-  ProductErrorBanner, ProductField, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductSelect,
+  createPageLoad, ProductButton, ProductDialog, ProductPageLoad, ProductPanelMessage, ProductSelect, ProductTable, ProductTableNote,
 } from '@dinkster/ui'
+import { activeLocale } from '@dinkster/core'
 import { RequestFailure, requestFailure, requestFetch } from '@dinkster/client'
 import type { SetupJob } from '../setup-job.js'
 import { setupJobActive } from '../setup-job.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { useSignal } from '../solid-adapter.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -198,79 +197,202 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
   })
   onCleanup(() => { disposed = true })
   void refresh()
-  return { page, refresh, blocked, changing, error, refusal, refusals, dismissError: () => setError(undefined), start, cancel }
+  return { page, refresh, blocked, changing, unresolved, error, refusal, refusals, dismissError: () => setError(undefined), start, cancel }
+}
+
+interface Snapshot {
+  readonly engine: { readonly version: string }
+  readonly metadata?: Readonly<Record<string, string>>
 }
 
 interface RestorePlan {
-  readonly root: string
-  readonly entry: number
   readonly exact: boolean
-  readonly missing: readonly unknown[]
-  readonly alternatives: readonly {
-    readonly planId: string
-    readonly snapshot: { readonly engine: { readonly version: string } }
-    readonly substitutions: readonly { readonly field: string; readonly before: unknown; readonly after: unknown }[]
-  }[]
+  readonly alternatives: readonly { readonly planId: string; readonly approval: string; readonly snapshot: Snapshot }[]
+}
+
+interface RestoreCheck {
+  readonly plan: RestorePlan
+  readonly now: Snapshot | undefined
+  readonly recorded: Snapshot | undefined
+}
+
+interface Software {
+  /** Versions a person recognizes, by piece: Dinkster, the editor, Python, PyTorch and each node pack. */
+  readonly pieces: ReadonlyMap<string, string>
+  /** Every other installed Python package. */
+  readonly packages: ReadonlyMap<string, string>
+}
+
+const parsed = <T,>(text: string | undefined): T | undefined => {
+  try { return text === undefined ? undefined : JSON.parse(text) as T } catch { return undefined }
+}
+
+function software(snapshot: Snapshot): Software {
+  const metadata = snapshot.metadata ?? {}
+  const pieces = new Map<string, string>([['dinkster', snapshot.engine.version]])
+  const packages = new Map<string, string>()
+  for (const wheel of parsed<{ wheels?: readonly { filename?: unknown }[] }>(metadata['installed-wheels.json'])?.wheels ?? []) {
+    if (typeof wheel.filename !== 'string') continue
+    const [name, version] = wheel.filename.split('-')
+    if (name && version) packages.set(name.toLowerCase().replaceAll('_', '-'), version)
+  }
+  const python = parsed<{ python?: unknown }>(metadata['base-manifest.json'])?.python
+  for (const [piece, value] of [['editor', packages.get('dinkster-frontend')], ['python', python], ['pytorch', packages.get('torch')]] as const) {
+    if (typeof value === 'string') pieces.set(piece, value)
+  }
+  for (const name of ['dinkster', 'dinkster-frontend', 'torch']) packages.delete(name)
+  for (const row of parsed<{ packs?: readonly { pack?: unknown; version?: unknown }[] }>(metadata['dinkster.lock'])?.packs ?? []) {
+    if (typeof row.pack !== 'string' || typeof row.version !== 'string') continue
+    pieces.set(`pack:${row.pack}`, row.version)
+    packages.delete(row.pack)
+  }
+  return { pieces, packages }
+}
+
+const pieceOrder = ['dinkster', 'editor', 'python', 'pytorch']
+const byVersion = (left: string | undefined, right: string | undefined) => (left ?? '').localeCompare(right ?? '', undefined, { numeric: true })
+
+interface Change {
+  readonly key: string
+  readonly now: string | undefined
+  readonly after: string | undefined
+  /** The recorded version that is no longer available and is replaced. */
+  readonly gone?: string | undefined
+  readonly packages?: number
 }
 
 export function InstallationRestore(props: {
   readonly root: string
   readonly entry: number
+  readonly time: string
   readonly jobs: ReturnType<typeof createInstallationJobs>
   readonly onDismiss: () => void
 }) {
   const message = useAppMessage()
-  const page = createPageLoad<RestorePlan>()
+  const locale = useSignal(activeLocale)
+  const page = createPageLoad<RestoreCheck>()
   const [choice, setChoice] = createSignal('')
-  const [invalid, setInvalid] = createSignal(false)
-  createEffect(() => {
-    page.value()
-    setChoice('')
-    setInvalid(false)
-  })
-  const read = async () => {
-    const result = await request<{ plan: RestorePlan }>(`installations/restore?${new URLSearchParams({ root: props.root, entry: String(props.entry) })}`)
-      .catch((failure: Error) => { throw pageLoadFailure(failure.cause ?? failure, message('installations.restore.readFailed')) })
-    return result.plan
+  const [outcome, setOutcome] = createSignal<'refused' | 'changed' | 'unconfirmed'>()
+  const read = async (): Promise<RestoreCheck> => {
+    const root = new URLSearchParams({ root: props.root })
+    try {
+      const [{ plan }, record] = await Promise.all([
+        request<{ plan: RestorePlan }>(`installations/restore?${new URLSearchParams({ root: props.root, entry: String(props.entry) })}`),
+        request<{ current: number | null; history: readonly { id: number; kind?: string; generation: number; snapshot: Snapshot }[] }>(`installations/history?${root}`),
+      ])
+      return {
+        plan,
+        now: record.history.find((entry) => entry.kind !== 'import' && entry.generation === record.current)?.snapshot,
+        recorded: record.history.find((entry) => entry.id === props.entry)?.snapshot,
+      }
+    } catch (failure) {
+      throw pageLoadFailure((failure as Error).cause ?? failure, message('installations.restore.readFailed'))
+    }
   }
-  const selected = () => page.value()?.alternatives.find((row) => row.planId === choice())
-  const apply = async () => {
-    const alternative = selected()
-    if (!alternative || invalid() || page.pending() || page.error() || props.jobs.blocked()) return
-    if (await props.jobs.start({ operation: 'restore', planId: alternative.planId })) props.onDismiss()
-    else setInvalid(true)
+  const view = createMemo(() => {
+    const check = page.value()
+    if (!check) return undefined
+    const now = check.now && software(check.now)
+    const recorded = check.recorded && software(check.recorded)
+    const alternatives = check.plan.alternatives.map((alternative) => ({ alternative, software: software(alternative.snapshot) }))
+    const keys = [...new Set([now, recorded, ...alternatives.map((row) => row.software)].flatMap((side) => side ? [...side.pieces.keys()] : []))]
+      .sort((left, right) => {
+        const rank = (key: string) => key.startsWith('pack:') ? pieceOrder.length : pieceOrder.indexOf(key)
+        return rank(left) - rank(right) || left.localeCompare(right)
+      })
+    // Each replacement is a whole installation; the choice sits on the first piece where they differ.
+    const varying = keys.filter((key) => new Set(alternatives.map((row) => row.software.pieces.get(key))).size > 1)
+    const choiceKey = varying[0]
+    if (choiceKey) alternatives.sort((left, right) => byVersion(left.software.pieces.get(choiceKey), right.software.pieces.get(choiceKey)))
+    return { check, now, recorded, alternatives, keys, varying, choiceKey }
+  })
+  createEffect(() => {
+    setChoice(view()?.alternatives[0]?.alternative.planId ?? '')
+  })
+  const selected = () => view()?.alternatives.find((row) => row.alternative.planId === choice())
+  const value = (version: string | undefined, known: boolean) => version ?? message(known ? 'installations.restore.notInstalled' : 'installations.restore.unknown')
+  const changes = createMemo((): readonly Change[] => {
+    const current = view()
+    const after = selected()
+    if (!current || !after) return []
+    const rows: Change[] = current.keys.flatMap((key) => {
+      const now = current.now?.pieces.get(key)
+      const next = after.software.pieces.get(key)
+      const recorded = current.recorded?.pieces.get(key)
+      const gone = !current.check.plan.exact && recorded !== undefined && recorded !== next ? recorded : undefined
+      return now === next && key !== current.choiceKey && !gone ? [] : [{ key, now, after: next, gone }]
+    })
+    const names = new Set([...current.now?.packages.keys() ?? [], ...after.software.packages.keys()])
+    const packages = [...names].filter((name) => current.now?.packages.get(name) !== after.software.packages.get(name)).length
+    return packages ? [...rows, { key: 'other', now: undefined, after: undefined, packages }] : rows
+  })
+  const pieceName = (key: string) => {
+    if (!key.startsWith('pack:')) return message(`installations.restore.piece.${key}`)
+    const words = key.slice('pack:'.length).replace(/^dinkster-/, '').replaceAll('-', ' ')
+    return message('installations.restore.piece.pack', { name: words.charAt(0).toUpperCase() + words.slice(1) })
+  }
+  const restorable = () => Boolean(view()?.alternatives.length && changes().length)
+  const disabled = () => !restorable() || !selected() || page.pending() || Boolean(page.error()) || props.jobs.changing() || props.jobs.blocked()
+  let before: string | undefined
+  const started = () => {
+    const job = props.jobs.page.value()
+    return job?.operation === 'restore' && job.root === props.root && job.id !== before
+  }
+  createEffect(() => { if (outcome() === 'unconfirmed' && started()) props.onDismiss() })
+  const restore = async () => {
+    const alternative = selected()?.alternative
+    if (!alternative || disabled()) return
+    const reviewed = page.value()!.plan.alternatives.map((row) => row.approval).join()
+    before = props.jobs.page.value()?.id
+    setOutcome(undefined)
+    if (await props.jobs.start({ operation: 'restore', planId: alternative.planId })) return props.onDismiss()
+    // An unanswered start may still have begun; only the page's job discovery can tell.
+    const unconfirmed = props.jobs.unresolved()
+    props.jobs.dismissError()
+    if (started()) return props.onDismiss()
+    await page.load(read)
+    if (started()) return props.onDismiss()
+    const current = page.value()
+    if (page.error() || !current) return
+    setOutcome(unconfirmed ? 'unconfirmed' : current.plan.alternatives.map((row) => row.approval).join() === reviewed ? 'refused' : 'changed')
   }
   void page.load(read)
-  return <ProductDialog title={message('installations.restore.title')} pending={props.jobs.changing()} onDismiss={props.onDismiss}
-    action={(page.value()?.alternatives.length ?? 0) > 0 ? <ProductButton icon={Check} fill="solid" disabled={!selected() || invalid() || page.pending() || Boolean(page.error()) || props.jobs.blocked()}
-      onClick={() => { void apply() }}>{message('installations.restore.apply')}</ProductButton> : undefined}>
-    <ProductNotice>{message('installations.restore.explanation', { root: props.root })}</ProductNotice>
-    <Show when={props.jobs.error()}>{(error) => <ProductErrorBanner onDismiss={props.jobs.dismissError}>{error()}</ProductErrorBanner>}</Show>
-    <Show when={props.jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
-      action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-        ? <ProductButton density="panel" icon={RotateCcw} disabled={props.jobs.page.pending()} onClick={() => { void props.jobs.refresh() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
-    <Show when={invalid()}><ProductNotice>{message('installations.restore.reviewAgain')}</ProductNotice>
-      <ProductButton icon={Eye} disabled={props.jobs.blocked()} onClick={() => { void page.load(read) }}>{message('installations.restore.review')}</ProductButton></Show>
+  const [projects, setProjects] = createSignal<number | null>(null)
+  void request<{ projects: number | null }>(`installations/usage?${new URLSearchParams({ root: props.root })}`)
+    .then((usage) => setProjects(usage.projects), () => undefined)
+  const time = () => new Date(props.time).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })
+  const button = () => <ProductButton icon={ArchiveRestore} fill="solid" disabled={disabled()} onClick={() => { void restore() }}>{message('installations.restore.apply')}</ProductButton>
+  return <ProductDialog title={message('installations.restore.dialogTitle', { time: time() })} pending={props.jobs.changing()} onDismiss={props.onDismiss}
+    action={!view() || restorable() ? button() : undefined}>
+    <p class="dinkster-description">{projects() === null
+      ? message('installations.restore.explanation', { root: props.root })
+      : message('installations.restore.explanationUsed', { root: props.root, count: projects()! })}</p>
+    <Show when={!page.error() && !page.pending() && outcome()}>{(line) => <ProductPanelMessage tone="error" message={message(`installations.restore.outcome.${line()}`)} />}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>
-      {(plan) => <>
-        <ProductNotice>{message(plan.exact ? 'installations.restore.exact' : 'installations.restore.changed')}</ProductNotice>
-        <Show when={plan.missing.length}><ProductDisclosure title={message('installations.restore.missing')}>
-          <ProductCodeBlock value={JSON.stringify(plan.missing, null, 2)} />
-        </ProductDisclosure></Show>
-        <Show when={plan.alternatives.length} fallback={<ProductNotice>{message('installations.restore.unavailable')}</ProductNotice>}>
-          <ProductField label={message('installations.restore.alternative')}>{(attributes) => <ProductSelect {...attributes} value={choice()}
-            disabled={props.jobs.changing() || invalid() || page.pending()} onChange={setChoice}
-            options={[{ value: '', label: message('installations.restore.choose') }, ...plan.alternatives.map((row, index) => ({
-              value: row.planId, label: message('installations.restore.option', { number: index + 1, version: row.snapshot.engine.version }),
-            }))]} />}</ProductField>
-          <Show when={selected()}>{(alternative) => <For each={alternative().substitutions}>{(change) =>
-            <ProductDisclosure title={change.field}><ProductCodeBlock label={message('installations.restore.before')} value={JSON.stringify(change.before, null, 2) ?? 'null'} />
-              <ProductCodeBlock label={message('installations.restore.after')} value={JSON.stringify(change.after, null, 2) ?? 'null'} /></ProductDisclosure>
-          }</For>}</Show>
+      {() => <Show when={view()?.alternatives.length} fallback={<ProductPanelMessage message={message('installations.restore.unavailable')} />}>
+        <Show when={changes().length} fallback={<p class="dinkster-description">{message('installations.restore.same')}</p>}>
+          <ProductTable variant="quiet" label={message('installations.restore.changes')} rows={changes()} columns={[
+            { label: message('installations.restore.software'), cell: (row) => <>
+              {row.key === 'other' ? message('installations.restore.piece.other') : pieceName(row.key)}
+              <Show when={row.gone}>{(gone) => <ProductTableNote tone="warning">{message('installations.restore.gone', { version: gone() })}</ProductTableNote>}</Show>
+            </> },
+            { label: message('installations.restore.now'), cell: (row) => row.key === 'other' ? undefined : value(row.now, Boolean(view()?.now)) },
+            { label: message('installations.restore.after'), cell: (row) => row.key === 'other'
+              ? message('installations.restore.packages', { count: row.packages ?? 0 })
+              : <Show when={row.key === view()?.choiceKey && view()!.alternatives.length > 1} fallback={value(row.after, true)}>
+                <ProductSelect aria-label={message('installations.restore.choose', { name: pieceName(row.key) })} value={choice()}
+                  disabled={page.pending() || props.jobs.changing()} onChange={setChoice}
+                  options={view()!.alternatives.map((option, _, all) => {
+                    const [first, ...rest] = view()!.varying.map((key) => value(option.software.pieces.get(key), true))
+                    const shared = all.some((other) => other !== option && value(other.software.pieces.get(view()!.choiceKey!), true) === first)
+                    return { value: option.alternative.planId, label: shared && rest.length ? `${first} (${rest.join(', ')})` : first! }
+                  })} />
+              </Show> },
+          ]} />
         </Show>
-      </>}
+      </Show>}
     </ProductPageLoad>
-    <Show when={!page.value()?.alternatives.length}>
+    <Show when={view() && !restorable()}>
       <div class="dinkster-dialog-actions"><ProductButton icon={X} disabled={props.jobs.changing()} onClick={props.onDismiss}>{message('common.cancel')}</ProductButton></div>
     </Show>
   </ProductDialog>
