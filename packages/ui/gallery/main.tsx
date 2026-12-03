@@ -77,6 +77,7 @@ import {
   ProductMenu,
   ProductNotice,
   ProductRefusal,
+  ProductPointerChoice,
   ProductPanelMessage,
   ProductProgress,
   ProductProjectFacts,
@@ -156,6 +157,8 @@ import Globe from 'lucide-solid/icons/globe'
 import MemoryStick from 'lucide-solid/icons/memory-stick'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import ImageIcon from 'lucide-solid/icons/image'
+import Workflow from 'lucide-solid/icons/workflow'
 
 const navigation = [
   { label: 'Buttons and fields', href: '#controls', icon: MousePointer },
@@ -232,6 +235,7 @@ function Gallery() {
   const [toast, setToast] = createSignal<{ readonly message: string }>()
   const [error, setError] = createSignal(true)
   const [refusal, setRefusal] = createSignal<{ x: number; y: number }>()
+  const [pointerChoice, setPointerChoice] = createSignal<{ x: number; y: number }>()
   const [dialog, setDialog] = createSignal(false)
   const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'working' | 'failed'>('one')
   const [wideDialog, setWideDialog] = createSignal(false)
@@ -1477,6 +1481,17 @@ function Gallery() {
                 })} onDismiss={() => setRefusal(undefined)}>
                   Desktop is still working. Try again when it is done.
                 </ProductRefusal>}</Show>
+              </Section>
+              <Section title="Pointer choices" components="ProductPointerChoice">
+                <ProductButton onClick={(event) => setPointerChoice({ x: event.clientX, y: event.clientY })}>Show pointer choice</ProductButton>
+                <Show when={pointerChoice()} keyed>{(point) => <ProductPointerChoice ref={(element) => queueMicrotask(() => {
+                  const box = element.getBoundingClientRect()
+                  element.style.left = `${Math.max(12, Math.min(point.x, window.innerWidth - box.width - 12))}px`
+                  element.style.top = `${Math.max(12, Math.min(point.y, window.innerHeight - box.height - 12))}px`
+                })} message="sunset.png holds a workflow" onDismiss={() => setPointerChoice(undefined)} actions={[
+                  { label: 'Open its workflow', icon: Workflow, onSelect: () => setPointerChoice(undefined) },
+                  { label: 'Use as image', icon: ImageIcon, onSelect: () => setPointerChoice(undefined) },
+                ]} />}</Show>
               </Section>
             </Match>
             <Match when={route() === '#toasts'}>
