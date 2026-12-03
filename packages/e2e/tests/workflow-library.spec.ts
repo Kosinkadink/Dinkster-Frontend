@@ -100,7 +100,11 @@ async function saveWorkflow(page: Page): Promise<void> {
   const save = page.locator('[data-testid=context-menu-item][data-item-id="workflow.save"]')
   // Wait for the response and the app's save chain so the link and dirty
   // state are committed before the test issues another action.
-  if (!(await save.isVisible())) await page.getByTestId('dinkster-menu-button').click()
+  if (!(await save.isVisible())) {
+    const file = page.locator('[data-item-id="appMenu.file"]')
+    if (!(await file.isVisible())) await page.getByTestId('dinkster-menu-button').click()
+    await file.hover()
+  }
   await expect(save).toBeVisible()
   await expect(save).not.toHaveClass(/disabled/)
   await Promise.all([
