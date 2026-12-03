@@ -922,6 +922,8 @@ export interface UseSpec {
   readonly widget?: WidgetSpec | null
   readonly default?: unknown
   readonly required?: boolean
+  /** For an input: replace its edit steps here; an empty list clears them. */
+  readonly onEdit?: readonly StepSpec[]
   /** For a shared choice: which of its option keys are offered here. */
   readonly only?: readonly string[]
   /** For a shared choice: overrides of rows inside it, by id. */
