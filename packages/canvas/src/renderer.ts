@@ -4974,7 +4974,11 @@ export class CanvasRenderer {
           ? `${Math.round(preview.width!)} x ${Math.round(preview.height!)}`
           : undefined
         const colorLabel = preview.colorTransform === undefined ? undefined : `Preview color: ${preview.colorTransform}`
-        this.paintPreviewCaption(ctx, panel?.caption ?? rect, {
+        // Without a picture, App inputs' tick box sits at the caption's end, so the caption's words stop before it.
+        const affordance = l.minimized || panel !== undefined ? undefined : this.lensCapabilities.previewSurfaceAffordance?.(sceneNode)
+        const captionBox = affordance !== undefined && affordance.disabled !== true
+        const lens = canvasPaintTokens.lensAffordance
+        this.paintPreviewCaption(ctx, panel?.caption ?? (captionBox ? { ...rect, width: rect.width - lens.previewSize - lens.previewInset } : rect), {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
           label: 'Preview',
           detail: panel !== undefined && this.previewHeadingControls[node.id] === true
@@ -5810,6 +5814,14 @@ export class CanvasRenderer {
       if (stale) {
         paintToolboxIcon(ctx, 'clock', end - measureWidth(ctx, text) - clockRoom, y - paint.clockSize / 2, paint.clockSize, t.colors.label)
       }
+    }
+    // A wired field's name stays beside its pin; an unwired field shows nothing.
+    ctx.font = labelFont
+    ctx.fillStyle = t.colors.label
+    for (const pin of l.pins) {
+      if (pin.direction !== 'in' || pin.widgetBacked !== true || pin.collapsedSection !== undefined ||
+        !this.connectedInputPins.has(`${node.id}\u0000${pin.portId}`)) continue
+      paintPinLabel(ctx, t, pin.label ?? pin.portId, node.x + t.rowGeometry.portLabelInset, node.y + pin.y, 'left')
     }
     ctx.textAlign = 'left'
     ctx.restore()
