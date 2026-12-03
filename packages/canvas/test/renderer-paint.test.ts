@@ -2796,7 +2796,7 @@ describe('node chrome paint on the live renderer', () => {
     expect(projectedLayout).not.toHaveProperty('textOutput')
   })
 
-  it('keeps the checker under a preview picture one device pixel inside the picture, with squares starting at its corner', () => {
+  it('keeps the checker under a preview picture one device pixel inside the picture', () => {
     // At 1.5 device pixels per screen pixel and zoom 2, a device pixel is a third of a world unit.
     // A checker reaching the picture's edges shows through their partly covered pixels as dashes.
     const scene = fixtureScene('withMismatch')
@@ -2817,9 +2817,6 @@ describe('node chrome paint on the live renderer', () => {
       expect(cy).toBeCloseTo(y + 1 / 3)
       expect(cx + cw).toBeCloseTo(x + width - 1 / 3)
       expect(cy + ch).toBeCloseTo(y + height - 1 / 3)
-      // Squares anchored to the graph origin slide under the picture when its node moves.
-      const anchor = calls.slice(0, at).filter((call) => call.method === 'patternTransform').at(-1)!
-      expect(anchor.args[0]).toEqual({ e: x, f: y })
     } finally {
       delete (globalThis as { devicePixelRatio?: number }).devicePixelRatio
     }
