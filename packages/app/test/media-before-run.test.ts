@@ -27,6 +27,9 @@ describe('media before a run', () => {
     expect(pickFrames(8, { kind: 'random', count: 3, seed: 11 })).toEqual([2, 4, 6])
     expect(pickFrames(10, { kind: 'random', count: 4, seed: 2 ** 32 - 1 + 7 })).toEqual([0, 2, 5, 8])
     expect(pickFrames(1000, { kind: 'random', count: 5, seed: 123456789 })).toEqual([526, 692, 731, 863, 947])
+    // A frame trim starting past the end keeps the last frame, as Trim Video's frame_window does.
+    expect(applyMediaEdits({ width: 10, height: 8, frameCount: 12, fps: 6 }, [{ kind: 'trim', unit: 'frames', start: 20, length: 1 }]))
+      .toMatchObject({ frames: [11] })
     expect(applyMediaEdits({ width: 10, height: 8 }, [
       { kind: 'crop', setBy: 'edges', unit: 'percent', numbers: [60, 0, 50, 0], multipleOf: 1 },
     ])).toBe('the crop keeps nothing of the 10 x 8 picture')

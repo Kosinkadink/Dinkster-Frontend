@@ -287,7 +287,9 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
     } else if (edit.kind === 'trim') {
       const before = current()
       if (typeof before === 'string') return before
-      frames = before.slice(edit.start, edit.length > 0 ? edit.start + edit.length : undefined)
+      // A start past the end keeps the last frame, as Trim Video does when not strict.
+      const start = Math.min(edit.start, Math.max(before.length - 1, 0))
+      frames = before.slice(start, edit.length > 0 ? start + edit.length : undefined)
     } else {
       let before = current()
       if (typeof before === 'string') return before
