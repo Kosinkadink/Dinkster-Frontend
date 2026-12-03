@@ -9,13 +9,17 @@ runs:
       run: |
         mesa=26.0.8-1ubuntu0.3
         display=0.3.0-1
+        snapshot=20261120T120000Z
         . /etc/os-release
         echo "mesa=$mesa" >> "$GITHUB_OUTPUT"
         echo "display=$display" >> "$GITHUB_OUTPUT"
+        echo "snapshot=$snapshot" >> "$GITHUB_OUTPUT"
         echo "key=vulkan-$ID-$VERSION_ID-$(dpkg --print-architecture)-mesa-$mesa-display-$display" >> "$GITHUB_OUTPUT"
     - name: Refresh package metadata
       shell: bash
-      run: sudo apt-get update
+      env:
+        UBUNTU_SNAPSHOT: ${{ steps.packages.outputs.snapshot }}
+      run: sudo apt-get --snapshot "$UBUNTU_SNAPSHOT" -o APT::Update::Error-Mode=any update
     - uses: actions/cache@v4
       id: downloads
       with:
@@ -29,17 +33,19 @@ runs:
       env:
         MESA_VERSION: ${{ steps.packages.outputs.mesa }}
         DISPLAY_VERSION: ${{ steps.packages.outputs.display }}
+        UBUNTU_SNAPSHOT: ${{ steps.packages.outputs.snapshot }}
       run: |
         mkdir -p .ci/vulkan-debs
         cd .ci/vulkan-debs
-        apt-get download "mesa-vulkan-drivers=$MESA_VERSION" "libdisplay-info3=$DISPLAY_VERSION"
+        apt-get --snapshot "$UBUNTU_SNAPSHOT" download "mesa-vulkan-drivers=$MESA_VERSION" "libdisplay-info3=$DISPLAY_VERSION"
     - name: Install and verify software Vulkan
       shell: bash
       env:
         MESA_VERSION: ${{ steps.packages.outputs.mesa }}
         DISPLAY_VERSION: ${{ steps.packages.outputs.display }}
+        UBUNTU_SNAPSHOT: ${{ steps.packages.outputs.snapshot }}
       run: |
-        sudo apt-get -o Dir::Cache::archives="$GITHUB_WORKSPACE/.ci/vulkan-debs" install \
+        sudo apt-get --snapshot "$UBUNTU_SNAPSHOT" -o Dir::Cache::archives="$GITHUB_WORKSPACE/.ci/vulkan-debs" install \
           --no-install-recommends --reinstall --yes "mesa-vulkan-drivers=$MESA_VERSION" "libdisplay-info3=$DISPLAY_VERSION"
         test "$(dpkg-query -W -f='${Version}' mesa-vulkan-drivers)" = "$MESA_VERSION"
         test "$(dpkg-query -W -f='${Version}' libdisplay-info3)" = "$DISPLAY_VERSION"
