@@ -12,10 +12,10 @@
   z-index: 99999;
 }
 .boot-indicator-inner {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
   /* Keep the wordmark in place without the separate symbol above it. */
   padding-top: 78px;
 }
@@ -31,6 +31,12 @@
   50% { opacity: 1; }
 }
 .boot-indicator-waiting {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-top: 14px;
+  transform: translateX(-50%);
+  white-space: nowrap;
   font-size: var(--dinkster-type-metadata-size);
   color: var(--dinkster-text-secondary);
 }

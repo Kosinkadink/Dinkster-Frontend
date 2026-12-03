@@ -1029,7 +1029,8 @@ row is fully visible even at fractional shell dimensions.
 
 Before the shell mounts, `main.tsx` loads fonts and reads the native window
 context when present. The boot indicator fills that window with a breathing
-product wordmark. Startup constructs a native Dinkster connection directly;
+product wordmark that stays in place when its waiting line appears or leaves.
+Startup constructs a native Dinkster connection directly;
 backend metadata loads after construction rather than blocking the shell on
 a protocol-choice probe. URL-based backend addition recognizes only a native
 engine or supervisor and reports a named problem for stock ComfyUI servers.
