@@ -34,10 +34,10 @@ it('switches whole locations, preserves read-only category roots, and removes re
     },
   }
   const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <ModelSettings connection={connection} backendLabel="Studio engine" />, root)
+  const dispose = render(() => <ModelSettings connection={connection} />, root)
   try {
     await vi.waitFor(() => expect(root.textContent).toContain('/existing/checkpoints'))
-    const enabled = (id: string) => root.querySelector<HTMLButtonElement>(`[aria-label="Enable ${id} for this project"]`)!
+    const enabled = (id: string) => root.querySelector<HTMLButtonElement>(`[aria-label="Use ${id} in this project"]`)!
     expect(enabled('required').disabled).toBe(true)
     expect(enabled('studio').getAttribute('aria-checked')).toBe('false')
     enabled('studio').click()
@@ -54,11 +54,11 @@ it('switches whole locations, preserves read-only category roots, and removes re
     expect(state.settings.locations[2]).toEqual({ id: 'archive', path: '/archive/checkpoints', kind: 'model/checkpoint', mode: 'read', visibility: 'default-on' })
     expect(state.settings.downloadLocation).toBeNull()
     expect(state.settings.readFoldersWhileRunning).toBe(true)
-    await vi.waitFor(() => expect(root.textContent).toContain('Restart the engine'))
-    const removeButton = [...root.querySelectorAll<HTMLButtonElement>('[data-model-location="studio"] .project-folder-actions button')].find((button) => button.textContent === 'Remove shared location')!
+    await vi.waitFor(() => expect(root.textContent).toContain('when the engine restarts'))
+    const removeButton = [...root.querySelectorAll<HTMLButtonElement>('[data-model-location="studio"] .project-folder-actions button')].find((button) => button.textContent === 'Remove model folder')!
     removeButton.click()
-    expect(root.textContent).toContain('No model files will be deleted')
-    const confirm = [...root.querySelectorAll<HTMLButtonElement>('.project-folder-removal button')].find((button) => button.textContent === 'Remove shared location')!
+    expect(root.textContent).toContain('No model files are deleted')
+    const confirm = [...root.querySelectorAll<HTMLButtonElement>('.project-folder-removal button')].find((button) => button.textContent === 'Remove model folder')!
     confirm.click()
     await vi.waitFor(() => expect(state.settings.locations.map((row) => row.id)).toEqual(['required', 'archive']))
     expect(state.settings.readFoldersWhileRunning).toBe(true)
@@ -79,7 +79,7 @@ it('edits access explicitly, preserves the shared visibility, and ignores cancel
     },
   }
   const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <ModelSettings connection={connection} backendLabel="Engine" backendUrl="" />, root)
+  const dispose = render(() => <ModelSettings connection={connection} backendUrl="" />, root)
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)!
   const path = () => root.querySelector<HTMLInputElement>('#model-location-path')!
   try {
@@ -122,7 +122,7 @@ it('refuses a stale open editor after a shared update and preserves its draft un
     setModelLocationEnabled: vi.fn(), updateModelSettings: async () => { saves++; return state },
   }
   const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <ModelSettings connection={connection} backendLabel="Engine" />, root)
+  const dispose = render(() => <ModelSettings connection={connection} />, root)
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)!
   try {
     await vi.waitFor(() => expect(button('Edit model folder')).toBeDefined())
@@ -159,7 +159,7 @@ it('shows unavailable hidden selections and restores visibility only on explicit
     unhideModel: async (identity: string) => { expect(identity).toBe(hidden.identities[0]); state = { ...state, hiddenModels: [] }; return state } }
   const changed = vi.fn()
   const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <ModelSettings connection={connection} visibilityConnection={connection} backendLabel="Engine" onChanged={changed} />, root)
+  const dispose = render(() => <ModelSettings connection={connection} visibilityConnection={connection} onChanged={changed} />, root)
   try {
     await vi.waitFor(() => expect(root.textContent).toContain(hidden.name))
     expect(changed).not.toHaveBeenCalled()
@@ -179,7 +179,7 @@ it('discards pending unhide completion after changing engines', async () => {
   const [connection, setConnection] = createSignal(first)
   const changed = vi.fn()
   const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <ModelSettings connection={connection()} visibilityConnection={connection()} backendLabel="Engine" onChanged={changed} />, root)
+  const dispose = render(() => <ModelSettings connection={connection()} visibilityConnection={connection()} onChanged={changed} />, root)
   try {
     await vi.waitFor(() => expect(root.textContent).toContain(hidden.name))
     root.querySelector<HTMLButtonElement>('[data-testid="hidden-models"] button')!.click()
@@ -205,7 +205,7 @@ it('edits a Storage model folder with the Add form and keeps the stored name, ki
   }
   const cancel = vi.fn()
   const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <ModelSettings variant="storage" connection={connection} backendLabel="" editLocation="studio" onCancel={cancel} />, root)
+  const dispose = render(() => <ModelSettings variant="storage" connection={connection} editLocation="studio" onCancel={cancel} />, root)
   const folder = () => root.querySelector<HTMLInputElement>('input')!
   const save = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Save model folder')!
   const type = (value: string) => { folder().value = value; folder().dispatchEvent(new Event('input', { bubbles: true })) }
@@ -239,13 +239,13 @@ it('discards an old server response after changing connections', async () => {
   const second = { ...first, fetchModelSettings: async () => ({ ...initial, project: 'second', locations: [], settings: { ...initial.settings, locations: [] } }) }
   const [connection, setConnection] = createSignal(first)
   const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <ModelSettings connection={connection()} backendLabel="Engine" />, root)
+  const dispose = render(() => <ModelSettings connection={connection()} />, root)
   try {
     setConnection(second)
-    await vi.waitFor(() => expect(root.textContent).toContain('project second'))
+    await vi.waitFor(() => expect(root.textContent).toContain('Default download folder'))
     finish(initial)
     await Promise.resolve()
     expect(root.textContent).not.toContain('/existing/checkpoints')
-    expect(root.textContent).toContain('project second')
+    expect(root.textContent).toContain('Default download folder')
   } finally { dispose() }
 })
