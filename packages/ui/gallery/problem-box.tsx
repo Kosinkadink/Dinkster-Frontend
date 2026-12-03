@@ -31,7 +31,7 @@ import FileSearch from 'lucide-solid/icons/file-search'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Pencil from 'lucide-solid/icons/pencil'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
-import { ProblemBox, ProductPanel } from '../src/index.js'
+import { ProblemBox, ProductPanel, ProductScrollbar } from '../src/index.js'
 import { ProblemsGallery } from './problems.js'
 import { deriveProblemProjection } from '../../app/src/problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines } from '../../app/src/problem-box.js'
@@ -188,7 +188,7 @@ function ProblemBoxCard(props: {
     renderer?.setProblemRowHighlight(row === undefined || node?.layout.minimized === true ? undefined : { nodeId, row })
   }
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <div ref={frame} class="dinkster-problem-box-frame">
         <canvas
           ref={canvas}
@@ -229,7 +229,7 @@ function ProblemBoxCard(props: {
         </ProductPanel>
       </Show>
       <figcaption class="dinkster-metadata">{caption()}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -282,7 +282,7 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
               anchor: { occurrence: { instancePath: [], node: asNodeId('other') } },
             })
           return (
-            <figure class="dinkster-canvas-example dinkster-problem-fixes-example" data-testid={offered ? 'fix-all-offered' : 'fix-all-unavailable'}>
+            <><figure class="dinkster-canvas-example dinkster-problem-fixes-example" data-testid={offered ? 'fix-all-offered' : 'fix-all-unavailable'}>
               <ProductPanel>
                 <ProblemsPanel app={app} diagnostics={() => [item, other]} compatSkips={() => []} fixes={{
                   forProblem: (problem) => ({ label: problem === item ? 'Use the last item' : offered ? 'Use 10000' : 'Edit field',
@@ -295,7 +295,7 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
               <figcaption class="dinkster-metadata">{offered
                 ? 'Fix all is offered across the workflow because every open Ask me problem has an immediate fix. The fixed-order batch stores all or nothing in one undo step.'
                 : 'Fix all is absent when a problem has no immediate fix. Downloads, installs, secrets, pickers and questions never run through Fix all.'}</figcaption>
-            </figure>
+            </figure><ProductScrollbar /></>
           )
         }}</For>
         <For each={['offered', 'storing', 'stale', 'no-output'] as const}>{(state) => {
@@ -312,7 +312,7 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
             })
           const label = t(state === 'storing' ? 'problemFix.storing' : state === 'stale' ? 'problemFix.checkAgain'
             : noOutput ? 'problems.action.modelStorage' : 'problemFix.useProjectDefaultForAll')
-          return <figure class="dinkster-canvas-example dinkster-problem-fixes-example" data-testid={`save-target-fix-${state}`}>
+          return <><figure class="dinkster-canvas-example dinkster-problem-fixes-example" data-testid={`save-target-fix-${state}`}>
             <ProductPanel>
               <ProblemsPanel app={app} diagnostics={() => [item]} compatSkips={() => []} fixes={{
                 forProblem: () => ({ label, icon: actionIcon(label), labels: [t('problemFix.useProjectDefaultForAll'), t('problemFix.storing'),
@@ -328,14 +328,14 @@ export function ProblemBoxGallery(props: { theme: 'dark' | 'light' }) {
               : state === 'storing' ? 'Storing disables the group action and Fix all while the same batch is in flight.'
               : state === 'stale' ? 'A changed workflow or mount snapshot needs Check again before anything is stored.'
               : 'Without a ready project output, the same missing-target entry opens Storage. Fix all is absent; a ready output restores the fix without reopening.'}</figcaption>
-          </figure>
+          </figure><ProductScrollbar /></>
         }}</For>
         <figure class="dinkster-canvas-example dinkster-automatic-fixes-example" data-testid="automatic-fixes-settings">
           <h3 class="dinkster-heading">Automatic fixes</h3>
           <SettingsDialog settings={settings} commands={commands} keybindings={keybindings}
             request={{ category: 'automaticFixes', id: 'automaticFixes.numberOutsideLimits' }} />
           <figcaption class="dinkster-metadata">Personal settings, outside the workflow. Every kind starts on Apply; only the two wire-removal kinds offer a second choice.</figcaption>
-        </figure>
+        </figure><ProductScrollbar />
     </div>
   )
 }

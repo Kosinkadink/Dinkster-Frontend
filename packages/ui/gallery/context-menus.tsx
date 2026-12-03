@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '../src/scroll.js'
 import { For } from 'solid-js'
 import type { MenuItem, ResolvedMenuGroup } from '@dinkster/core'
 import { ContextMenu } from '../../app/src/ContextMenu.js'
@@ -76,7 +77,7 @@ export function ContextMenuGallery() {
     <div class="dinkster-canvas-examples">
       <For each={examples}>
         {(example) => (
-          <figure class="dinkster-canvas-example" data-testid={`context-menu-example-${example.id}`}>
+          <><figure class="dinkster-canvas-example" data-testid={`context-menu-example-${example.id}`}>
             <div class="dinkster-canvas-example-stage dinkster-context-menu-stage">
               <ContextMenu
                 menu={{ x: 12, y: 12, worldX: 0, worldY: 0, groups: example.groups }}
@@ -85,7 +86,7 @@ export function ContextMenuGallery() {
               />
             </div>
             <figcaption class="dinkster-metadata">{example.caption}</figcaption>
-          </figure>
+          </figure><ProductScrollbar /></>
         )}
       </For>
     </div>

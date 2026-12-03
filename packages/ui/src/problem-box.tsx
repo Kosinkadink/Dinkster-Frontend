@@ -15,6 +15,7 @@ import { canvasPaintTokens } from '@dinkster/canvas'
 import type { MessageName, MessageParts } from '@dinkster/core'
 import { ProductButton } from './controls.js'
 import { ProductMessageText } from './name-chip.js'
+import { ProductScrollbar } from './scroll.js'
 
 export type ProblemBoxKind = 'error' | 'warning' | 'info'
 
@@ -85,6 +86,7 @@ export function ProblemBox(props: {
     props.lines.some((line) => line.kind === 'error') ? 'error'
       : props.lines.some((line) => line.kind === 'warning') ? 'warning' : 'info'
   return (
+    <>
     <div
       ref={(el) => {
         element = el
@@ -102,6 +104,8 @@ export function ProblemBox(props: {
       <ProblemLines lines={props.lines} highlighted={props.highlighted}
         onPointLine={props.onPointLine} onAction={props.onAction} />
     </div>
+    <ProductScrollbar target={() => element} />
+    </>
   )
 }
 

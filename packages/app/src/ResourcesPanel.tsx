@@ -4,7 +4,7 @@ import MemoryStick from 'lucide-solid/icons/memory-stick'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { createPageLoad, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPanelMessage, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment } from '@dinkster/ui'
+import { createPageLoad, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPanelMessage, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
 import { MemoryStatusController } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { useSignal } from './solid-adapter.js'
@@ -21,9 +21,9 @@ interface ResourceBackend {
 const cardUsed = (device: MemoryGovernorDevice): number | undefined => device.measured === null ? undefined : Math.max(0, device.measured.totalBytes - (device.measured.driverFreeBytes ?? device.measured.freeBytes))
 
 export function ResourcesPanel(props: { readonly backends: readonly ResourceBackend[]; readonly activeBackendId: string; readonly focusBackend?: { readonly id: string } | undefined }) {
-  return <div class="dinkster-resources" data-testid="resources-panel">
+  return <><div class="dinkster-resources" data-testid="resources-panel">
     <For each={props.backends}>{(backend) => <BackendResources backend={backend} multiple={props.backends.length > 1} initiallyOpen={backend.id === props.activeBackendId} focusBackend={props.focusBackend} />}</For>
-  </div>
+  </div><ProductScrollbar /></>
 }
 
 function BackendResources(props: { readonly backend: ResourceBackend; readonly multiple: boolean; readonly initiallyOpen: boolean; readonly focusBackend: { readonly id: string } | undefined }) {

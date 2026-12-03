@@ -16,11 +16,13 @@ import {
   type JSX,
 } from 'solid-js'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import Info from 'lucide-solid/icons/info'
 import Plus from 'lucide-solid/icons/plus'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { ProductButton, ProductIcon, ProductTextInput } from './controls.js'
 import { ProductDisclosure } from './account.js'
 import { ProductProgress } from './messages.js'
+import { ProductScrollbar } from './scroll.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
 /** One project in the projects page's list. */
@@ -48,6 +50,8 @@ export function ProductProjectsView(props: {
 }) {
   let backButton: HTMLDivElement | undefined
   let viewport!: HTMLDivElement
+  let listPanel!: HTMLDivElement
+  let detailPanel!: HTMLDivElement
   const keepVisibleFocus = (target: EventTarget | null) => {
     const panel = (target as Element | null)?.closest('.dinkster-projects-panel')
     if (!panel) return
@@ -116,13 +120,15 @@ export function ProductProjectsView(props: {
           data-narrow-panel={props.narrowPanel ?? 'detail'}
         >
           <Show when={props.list}>
-            <div class="dinkster-projects-panel dinkster-projects-list">
+            <div ref={listPanel} class="dinkster-projects-panel dinkster-projects-list">
               {props.list}
             </div>
+            <ProductScrollbar target={() => listPanel} />
           </Show>
-          <div class="dinkster-projects-panel dinkster-projects-detail">
+          <div ref={detailPanel} class="dinkster-projects-panel dinkster-projects-detail">
             {props.children}
           </div>
+          <ProductScrollbar target={() => detailPanel} />
         </div>
       </div>
     </ProjectBack.Provider>
@@ -464,6 +470,9 @@ export function ProductProjectRows(props: {
 export function ProductProjectHeader(props: {
   title: string
   subtitle?: string | undefined
+  /** A late answer that belongs at the end of the subtitle, after a dot. */
+  detail?: string | undefined
+  /** A failed late answer, shown at the end of the subtitle; pass it instead of detail. */
   problem?: JSX.Element
   actions?: JSX.Element
 }) {
@@ -474,10 +483,13 @@ export function ProductProjectHeader(props: {
       <div class="dinkster-project-header-copy">
         <h2 class="dinkster-title">{props.title}</h2>
         <Show when={props.subtitle}>
-          <p class="dinkster-description">{props.subtitle}</p>
-        </Show>
-        <Show when={props.problem !== undefined}>
-          <div class="dinkster-project-problem">{props.problem}</div>
+          <p class="dinkster-description">
+            {props.subtitle}
+            <Show when={props.detail}>
+              <span class="dinkster-project-header-detail">{props.detail}</span>
+            </Show>
+            {props.problem}
+          </p>
         </Show>
       </div>
       <div class="dinkster-actions">{props.actions}</div>
@@ -492,7 +504,8 @@ export interface ProductProjectFact {
   detail?: string | undefined
   note?: JSX.Element
   noteAlign?: 'row' | 'value'
-  problem?: JSX.Element
+  /** What the fact covers, behind an information icon beside its label, shown on hover and focus. */
+  info?: string | undefined
   action?: JSX.Element
 }
 
@@ -629,7 +642,17 @@ export function ProductProjectFacts(props: {
               <For each={column()}>
                 {(item) => (
                   <div class="dinkster-project-fact">
-                    <dt>{item.label}</dt>
+                    <dt>
+                      {item.label}
+                      <Show when={item.info}>
+                        {(info) => (
+                          <span class="dinkster-project-fact-info" tabindex="0" role="img"
+                            aria-label={info()} data-tooltip-label={info()}>
+                            <ProductIcon icon={Info} />
+                          </span>
+                        )}
+                      </Show>
+                    </dt>
                     <dd>
                       <div class="dinkster-project-fact-value">
                         {item.value}
@@ -644,11 +667,6 @@ export function ProductProjectFacts(props: {
                     </dd>
                     <Show when={item.note}>
                       <dd class="dinkster-project-fact-note" data-align={item.noteAlign}>{item.note}</dd>
-                    </Show>
-                    <Show when={item.problem !== undefined}>
-                      <dd class="dinkster-project-fact-note">
-                        <div class="dinkster-project-problem">{item.problem}</div>
-                      </dd>
                     </Show>
                   </div>
                 )}

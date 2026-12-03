@@ -5,7 +5,7 @@ import Package from 'lucide-solid/icons/package'
 import Eye from 'lucide-solid/icons/eye'
 import X from 'lucide-solid/icons/x'
 import { PackInstallError, RequestFailure, type PackPreparationProgress } from '@dinkster/client'
-import { ProductErrorBanner, ProductIcon, ProductListRow as ProductWorkflowRow, ProductNotice } from '@dinkster/ui'
+import { ProductErrorBanner, ProductIcon, ProductListRow as ProductWorkflowRow, ProductNotice, ProductScrollbar } from '@dinkster/ui'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import type { AppState, ProjectNeedsReview, ProjectPackInstallationReview } from './app-state.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -158,6 +158,7 @@ export function ProjectNeedsPrompt(props: { readonly app: AppState; readonly rev
         <pre class="node-install-review">{reviewed().installation.review}</pre>
       </>}</Show>
       </div>
+      <ProductScrollbar />
       <ProductActionFooter status={applying() ? <span role="status">{message('search.installWorking')}</span> : undefined}>
         <Show when={canConfirm()}>
           <ProductButton icon={Check} variant="primary" loading={busy()} disabled={busy() || uncertain()} onClick={() => { void apply() }}>{message('search.installConfirm')}</ProductButton>
