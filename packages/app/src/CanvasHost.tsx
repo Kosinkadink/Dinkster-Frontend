@@ -1362,7 +1362,7 @@ export function NodeOutputPager(props: {
   const [actionFocused, setActionFocused] = createSolidSignal(false)
   const actionsShown = () => props.hovered === true || actionFocused() || globalThis.matchMedia?.('(hover: hover)').matches !== true
   const fit = () => pictureHeadingFit(props.count, props.index, props.download !== undefined, props.onOpen !== undefined,
-    actionsShown(), heading().size, heading().color, props.rect.width / props.scale)
+    actionsShown(), heading().size, heading().color, props.rect.width / props.scale, heading().state)
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
@@ -1516,6 +1516,7 @@ function pictureHeadingFit(
   size: string | undefined,
   color: string | undefined,
   width: number,
+  state: string | undefined,
 ): { readonly left: number; readonly detail: string | undefined; readonly actionsAfter: boolean; readonly padRight: number } {
   const fonts = previewHeadingFonts()
   const label = previewHeadingTextWidth('Preview', fonts.label)
@@ -1523,7 +1524,8 @@ function pictureHeadingFit(
   const rest = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download: false, open: false })
   const withActions = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download, open })
   const spacing = canvasPaintTokens.preview.caption.controls
-  const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2
+  const stateWidth = state === undefined ? 0 : previewHeadingTextWidth(state, fonts.detail) + spacing.gap
+  const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2 - stateWidth
   const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')
   const fits = (space: number) => [full, size].find((text) => text !== undefined && text !== '' && previewHeadingTextWidth(text, fonts.detail) <= space)
   const detail = fits(room)

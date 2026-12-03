@@ -2815,7 +2815,7 @@ describe('node chrome paint on the live renderer', () => {
   it('widens a node showing several pictures to fit their caption controls, and leaves wide nodes alone', () => {
     const scene = fixtureScene('withMismatch')
     const image = {} as CanvasImageSource
-    const layoutOf = (width: number, preview: NodePreview) => {
+    const layoutOf = (width: number, preview: NodePreview, next?: NodePreview) => {
       const { ctx } = recordingCtx()
       const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
       const node = nodeOf(scene, 'img')
@@ -2823,6 +2823,7 @@ describe('node chrome paint on the live renderer', () => {
         ? { ...node, layout: { ...node.layout, width, minWidth: Math.min(width, node.layout.minWidth) } }
         : candidate) })
       renderer.setNodePreviews({ [node.id]: preview })
+      if (next !== undefined) renderer.setNodePreviews({ [node.id]: next })
       const layout = nodeOf(renderer.getScene(), node.id).layout
       renderer.dispose()
       return layout
@@ -2834,6 +2835,17 @@ describe('node chrome paint on the live renderer', () => {
     expect(several.width).toBe(several.minWidth)
     expect(several.preview!.width).toBeGreaterThan(single.preview!.width)
     expect(layoutOf(600, { ...picture, count: 12, index: 0 }).width).toBe(600)
+    const cached = { ...picture, count: 12, index: 0, state: 'cached' as const }
+    const retained = layoutOf(200, cached)
+    expect(retained.width).toBeGreaterThan(layoutOf(200, { ...picture, count: 12, index: 0 }).width)
+    expect(retained.preview!.width).toBeGreaterThanOrEqual(
+      // The recording font measures six pixels per character. Include all
+      // four icon buttons, count, label, state and asymmetric dimensions.
+      ('Previewlast resolved12/12480 x 240'.length * 6) + 4 * 18,
+    )
+    expect(layoutOf(200, { ...picture, count: 12 }, cached).width).toBe(retained.width)
+    expect(layoutOf(200, cached, { ...cached, width: 12345, height: 6789 }).width).toBeGreaterThan(retained.width)
+    expect(layoutOf(600, cached).width).toBe(600)
     // Without host controls a counted picture keeps today's smallest width.
     expect(layoutOf(100, { image, width: 480, height: 240, count: 12, index: 0 }).minWidth).toBe(single.minWidth)
   })

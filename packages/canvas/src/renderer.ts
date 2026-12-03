@@ -2216,19 +2216,25 @@ export class CanvasRenderer {
           layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
         }
         if (preview.captionControls === true && (preview.count ?? 0) > 1) {
-          // Several pictures: the node is at least wide enough for "Preview",
-          // the chevrons around the widest count, and both icon buttons.
+          // Keep the whole caption readable, including when actions appear.
           const ctx = this.canvas.getContext('2d')!
+          const spacing = canvasPaintTokens.preview.caption.controls
           ctx.save()
           ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
-          const labelWidth = measureWidth(ctx, 'Preview')
+          const labelWidth = Math.ceil(measureWidth(ctx, 'Preview'))
           ctx.font = `${Math.max(canvasPaintTokens.type.smallMinSize, tokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${tokens.fontFamily}`
-          const countWidth = measureWidth(ctx, `${preview.count}/${preview.count}`)
+          const countWidth = Math.ceil(measureWidth(ctx, `${preview.count}/${preview.count}`))
+          const state = preview.state === 'cached' ? 'last resolved' : preview.state === 'estimate' ? '\u2248 before running' : undefined
+          const stateWidth = state === undefined ? 0 : Math.ceil(measureWidth(ctx, state)) + spacing.gap
+          const size = preview.status === undefined && Number.isFinite(preview.width) && (preview.width ?? 0) > 0 &&
+            Number.isFinite(preview.height) && (preview.height ?? 0) > 0
+            ? `${Math.round(preview.width!)} x ${Math.round(preview.height!)}` : undefined
+          const sizeWidth = size === undefined ? 0 : Math.ceil(measureWidth(ctx, size)) + spacing.detailMargin * 2 + spacing.gap
           ctx.restore()
           const controls = pictureCaptionControls(tokens.previewCaptionHeight, labelWidth, {
             countWidth, download: preview.download !== undefined, open: true,
           })
-          const minWidth = Math.max(layout.minWidth, Math.ceil(tokens.padX * 2 + controls.start + controls.width))
+          const minWidth = Math.max(layout.minWidth, Math.ceil(tokens.padX * 2 + controls.start + controls.width + stateWidth + sizeWidth))
           layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
         }
         return { ...node, layout }
@@ -2324,7 +2330,7 @@ export class CanvasRenderer {
       ...Object.keys(map).sort().map((id) => {
         const preview = map[id]!
         const several = preview.captionControls === true && (preview.count ?? 0) > 1
-          ? `:${preview.count}:${preview.download === undefined ? '' : 'download'}`
+          ? `:${preview.count}:${preview.download === undefined ? '' : 'download'}:${preview.state}:${preview.status}:${preview.width}:${preview.height}`
           : ''
         return `${id}:${previewHasPanel(preview) ? 'panel' : 'caption'}${several}`
       }),
