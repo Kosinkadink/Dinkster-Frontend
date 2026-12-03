@@ -4168,7 +4168,7 @@ export class InteractionController {
       : framePin
         ? { kind: 'pin', hit: framePin, x: clientX, y: clientY }
       : hit && (hit.kind === 'pin' || hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
-        hit.kind === 'link' && (hit.link.mismatch === true || hit.link.fromType?.kind === 'record'))
+        hit.kind === 'link')
         ? { kind: hit.kind, hit, x: clientX, y: clientY } as CanvasHoverTarget
         : undefined)
   }
