@@ -36,9 +36,6 @@ export function VideoPreview(props: {
   let presentedTime: number | undefined
   let presentationRequest: number | undefined
   let focused = false
-  let group: HTMLDivElement | undefined
-  // The step button last focused; reaching an end removes it, and focus stays in the player instead of falling to the page.
-  let focusedStep: Element | undefined
   let frameRequest: AbortController | undefined
   let thumbsRequest: AbortController | undefined
   let selectionRequest: AbortController | undefined
@@ -100,10 +97,6 @@ export function VideoPreview(props: {
     const fps = inspection()?.fps
     return total() > 0 && position() + (fps ? 1 / fps : 0) >= total() - 1e-6
   }
-  createEffect(on([atFirstFrame, atLastFrame], () => {
-    const active = document.activeElement
-    if (focusedStep !== undefined && !focusedStep.isConnected && (active === null || active === document.body)) group?.focus({ preventScroll: true })
-  }, { defer: true }))
   const canPlay = () => mime()?.startsWith('video/') !== false && src() !== undefined
   const unavailable = () => decodeFailed() || !canPlay()
   const source = createMemo(() => props.media.src)
@@ -344,9 +337,9 @@ export function VideoPreview(props: {
     queueMicrotask(() => props.onActiveChange?.(false))
   })
   return (
-    <div ref={group} class="video-preview" data-unavailable={unavailable()} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
+    <div class="video-preview" data-unavailable={unavailable()} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
       onPointerEnter={() => void showThumbs()} onPointerLeave={() => setHovering(false)}
-      onFocusIn={(event) => { focusedStep = (event.target as Element).closest('[data-frame-step]') ?? undefined; focused = true; void showThumbs(); props.onActiveChange?.(true) }}
+      onFocusIn={() => { focused = true; void showThumbs(); props.onActiveChange?.(true) }}
       onFocusOut={(event) => {
         if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
         focused = false
@@ -398,15 +391,11 @@ export function VideoPreview(props: {
           </span>
           <span class="media-player-gap" />
           <Show when={inspection()?.canSelectFrame === true || localFps() !== undefined}>
-            {/* A press while the previous frame loads does nothing; the buttons stay drawn as usual so holding one does not flicker. At the first or last frame the step that leads nowhere is not drawn. */}
-            <Show when={!atFirstFrame()}>
-              <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-shortcut=","
-                disabled={!stepAvailable()} onPointerDown={stepBack.onPointerDown} onClick={stepBack.onClick} />
-            </Show>
-            <Show when={!atLastFrame()}>
-              <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-shortcut="."
-                disabled={!stepAvailable()} onPointerDown={stepForward.onPointerDown} onClick={stepForward.onClick} />
-            </Show>
+            {/* A press while the previous frame loads does nothing; the buttons stay drawn as usual so holding one does not flicker. At the first or last frame the step that leads nowhere is dimmed. */}
+            <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-shortcut=","
+              disabled={!stepAvailable() || atFirstFrame()} onPointerDown={stepBack.onPointerDown} onClick={stepBack.onClick} />
+            <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-shortcut="."
+              disabled={!stepAvailable() || atLastFrame()} onPointerDown={stepForward.onPointerDown} onClick={stepForward.onClick} />
           </Show>
           <ProductIconButton fill="outline" label={message('videoPreview.loopLabel')} icon={Repeat} aria-pressed={preferences().loop}
             onClick={() => changePreference('loop', !preferences().loop)} />
