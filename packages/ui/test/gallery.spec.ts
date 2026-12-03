@@ -16,15 +16,10 @@ const expectNoAxeViolations = async (page: Page) => {
   await page.addScriptTag({ content: axe.source })
   expect(
     await page.evaluate(async () =>
-      (await window.axe.run()).violations
-        .map(({ id, nodes }) => ({
-          id,
-          // The solid primary label is held to 3:1 on its fill (comfy-vibe-station#1995), checked in the solid button test.
-          elements: nodes
-            .filter((node) => id !== 'color-contrast' || !node.html.includes('data-fill="solid"') || node.html.includes('data-role="remove"'))
-            .map((node) => node.html),
-        }))
-        .filter(({ elements }) => elements.length > 0),
+      (await window.axe.run()).violations.map(({ id, nodes }) => ({
+        id,
+        elements: nodes.map((node) => node.html),
+      })),
     ),
   ).toEqual([])
 }
@@ -582,8 +577,7 @@ test('solid buttons keep readable text from the first enabled frame', async ({ p
       })
       for (const sample of samples) {
         const colors = [luminance(sample.color), luminance(sample.background)]
-        // The solid primary label is held to 3:1 on the in-node edit outline teal (comfy-vibe-station#1995).
-        expect((Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05), `${theme} ${role}: ${JSON.stringify(sample)}`).toBeGreaterThanOrEqual(role === 'Remove' ? 4.5 : 3)
+        expect((Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05), `${theme} ${role}: ${JSON.stringify(sample)}`).toBeGreaterThanOrEqual(4.5)
       }
     }
   }

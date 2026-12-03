@@ -48,24 +48,6 @@ const profile: AccountModel = {
   signOut: { text: 'Sign out', role: 'remove', press: 'aside' },
 }
 
-/** Axe violations on the page. The solid primary label is held to 3:1 on its fill (comfy-vibe-station#1995), checked in the Save test, so its color-contrast result is set aside. */
-async function axeViolations(page: Page) {
-  await page.addScriptTag({ content: axe.source })
-  return page.evaluate(async () =>
-    (await (window as unknown as { axe: typeof axe }).axe.run()).violations
-      .map((violation) => ({
-        ...violation,
-        nodes: violation.nodes.filter(
-          (node) =>
-            violation.id !== 'color-contrast' ||
-            !node.html.includes('data-fill="solid"') ||
-            node.html.includes('data-role="remove"'),
-        ),
-      }))
-      .filter((violation) => violation.nodes.length > 0),
-  )
-}
-
 async function open(
   page: Page,
   model: AccountModel = structuredClone(profile),
@@ -398,8 +380,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
         }
         return ratios
       })
-    // The solid primary label is held to 3:1 on the in-node edit outline teal (comfy-vibe-station#1995).
-    expect(Math.min(...contrasts)).toBeGreaterThanOrEqual(3)
+    expect(Math.min(...contrasts)).toBeGreaterThanOrEqual(4.5)
     await expect(
       page.getByRole('button', { name: 'Save', exact: true }),
     ).toBeDisabled()
@@ -435,7 +416,14 @@ for (const width of [1280, 1440, 1920, 390]) {
           button.getAnimations().map((animation) => animation.finished),
         )
       })
-    expect(await axeViolations(page)).toEqual([])
+    await page.addScriptTag({ content: axe.source })
+    expect(
+      await page.evaluate(
+        async () =>
+          (await (window as unknown as { axe: typeof axe }).axe.run())
+            .violations,
+      ),
+    ).toEqual([])
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -1235,7 +1223,14 @@ for (const width of [1280, 390])
     )
     await expect(code).toHaveValue('KQ7M-2XDP')
     await expect(code).toBeFocused()
-    expect(await axeViolations(page)).toEqual([])
+    await page.addScriptTag({ content: axe.source })
+    expect(
+      await page.evaluate(
+        async () =>
+          (await (window as unknown as { axe: typeof axe }).axe.run())
+            .violations,
+      ),
+    ).toEqual([])
     expect(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,

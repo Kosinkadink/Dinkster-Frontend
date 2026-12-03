@@ -29,8 +29,7 @@ describe('semantic design tokens', () => {
       for (const meaning of Object.values(tokens.meaning)) {
         expect(contrast(meaning.foreground, meaning.background)).toBeGreaterThanOrEqual(4.5)
       }
-      // The solid primary fill is the in-node edit outline teal, on which no palette text reaches 4.5:1; 3:1 is the ruled bound (comfy-vibe-station#1995).
-      expect(contrast(tokens.action.primaryText, tokens.action.primaryBg)).toBeGreaterThanOrEqual(3)
+      expect(contrast(tokens.action.primaryText, tokens.action.primaryBg)).toBeGreaterThanOrEqual(4.5)
       expect(contrast(tokens.action.removeText, tokens.meaning.danger.foreground)).toBeGreaterThanOrEqual(4.5)
       expect(contrast(tokens.text.onSelected, tokens.surface.selected)).toBeGreaterThanOrEqual(4.5)
       expect(contrast(tokens.border.focus, tokens.surface.panel)).toBeGreaterThanOrEqual(3)
