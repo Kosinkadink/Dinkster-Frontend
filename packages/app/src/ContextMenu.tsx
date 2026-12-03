@@ -8,7 +8,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import { semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
 import { ArrowLeftRight, Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
 import { SUBGRAPH_ICON } from '@dinkster/canvas'
-import { BlueprintIcon, createProductMenuPresence } from '@dinkster/ui'
+import { BlueprintIcon, createProductMenuPresence, ProductScrollbar } from '@dinkster/ui'
 import { placeFloatingSurface, type FloatingSurfacePlacement } from '@dinkster/core/floating-surface'
 import { Icon } from './Icon.js'
 import { ProductShortcut } from '@dinkster/ui'
@@ -479,6 +479,7 @@ export function ContextMenu(props: {
                   )
                 }}
               </For>
+              <ProductScrollbar inside />
             </div>
           )
           }}</Show>

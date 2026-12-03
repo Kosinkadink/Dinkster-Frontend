@@ -1,3 +1,4 @@
+import { ProductScrollbar } from './scroll.js'
 import {
   Show,
   children,
@@ -129,7 +130,7 @@ export function ProductPageLoad<T>(props: {
   })
   onCleanup(() => observer?.disconnect())
   return (
-    <div
+    <><div
       ref={host}
       class="dinkster-page-load"
       data-arrival={props.arrival}
@@ -172,6 +173,6 @@ export function ProductPageLoad<T>(props: {
           </Show>
         </Show>
       </div>
-    </div>
+    </div><ProductScrollbar /></>
   )
 }

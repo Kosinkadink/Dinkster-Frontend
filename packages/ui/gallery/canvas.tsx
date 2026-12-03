@@ -53,6 +53,7 @@ import {
   ProductTooltip,
   TooltipController,
   type ProductNavigationGroup,
+  ProductScrollbar,
 } from '../src/index.js'
 import { NodeLookGallery } from './node-look.js'
 import { ColorEditingGallery } from './color-editing.js'
@@ -640,7 +641,7 @@ function ExampleCard(props: {
   // A comparison names its example above the cards, so a card names its look.
   const caption = () => props.prepared.variant.caption || props.example.caption
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <div class="dinkster-canvas-example-stage">
         <canvas
           ref={canvas}
@@ -652,7 +653,7 @@ function ExampleCard(props: {
       <Show when={caption()}>
         <figcaption class="dinkster-metadata">{caption()}</figcaption>
       </Show>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 

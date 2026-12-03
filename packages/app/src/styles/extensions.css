@@ -2,7 +2,7 @@
   min-width: 0;
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  padding-inline-end: calc(var(--dinkster-space-12) + var(--dinkster-scrollbar-size));
   touch-action: pan-y;
 }
 .extension-pack-list { display: grid; gap: var(--dinkster-space-12); min-width: 0; }

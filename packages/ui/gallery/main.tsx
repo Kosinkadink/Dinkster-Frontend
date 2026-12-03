@@ -88,6 +88,7 @@ import {
   ProductRadio,
   ProductSection,
   ProductSegmented,
+  ProductScrollbar,
   ProductSelect,
   ProductShell,
   ProductSpinner,
@@ -2196,24 +2197,31 @@ function GalleryRoot() {
     <Show
       when={route().startsWith('#site-') && route() !== '#site-field-alignment'}
       fallback={
+        // These pages render without ProductShell, so each draws the document's bar itself.
         <Switch fallback={<Gallery />}>
           <Match when={route() === '#window-toolbar'}>
             <WindowToolbarGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#editor-bar'}>
             <EditorBarGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#projects'}>
             <ProjectsGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#templates'}>
             <TemplatesGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#model-downloads'}>
             <ModelDownloadsGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#page-tabs'}>
             <PageTabsGallery />
+            <ProductScrollbar page />
           </Match>
         </Switch>
       }

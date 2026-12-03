@@ -4,7 +4,7 @@ import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import { formatWidgetValue, type AskRequest, type InputSpec, type IntegerWidgetValue, type Json, type WidgetKind, type WidgetSpec } from '@dinkster/core'
-import { CanvasRowFrame, CanvasSideActions, CanvasSideRow } from '@dinkster/ui'
+import { CanvasRowFrame, CanvasSideActions, CanvasSideRow, ProductScrollbar } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas, type RowBox } from './editors/row-placement.js'
 import { resolveTypedNumber, stepTypedNumber } from './widget-commit.js'
 import type { ButtonBox } from './button-presses.js'
@@ -213,6 +213,7 @@ export function ButtonAskForm(props: {
           fallback={
             <div class="dinkster-canvas-field" data-look={props.box.look}>
               <div class="dinkster-canvas-field-side" data-place="below-node">{content}</div>
+              <ProductScrollbar />
             </div>
           }
         >

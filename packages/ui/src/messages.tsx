@@ -15,6 +15,7 @@ import {
 } from './controls.js'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { useProductStrings } from './strings.js'
+import { ProductScrollbar } from './scroll.js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import ListX from 'lucide-solid/icons/list-x'
@@ -52,6 +53,7 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
   }} class="dinkster-refusal" role={attributes.role ?? 'alert'}
     data-compact={local.compact ? '' : undefined} data-balanced={local.balanced ? '' : undefined}>
     <span ref={copy}><Show when={!local.compact}><ProductIcon icon={TriangleAlert} /></Show>{local.children}</span>
+    <ProductScrollbar target={() => copy} />
     <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label="Dismiss refusal message" onClick={dismiss()} />}</Show>
   </div>
 }
@@ -231,6 +233,7 @@ export function ProductToastStack(props: {
       setClearSnapshot(undefined)
     }, 200)
   }
+  let toastList!: HTMLDivElement
   return <div class="dinkster-toast-stack" aria-live="polite" data-placement={props.placement ?? 'page'} data-clearing={clearing() ? '' : undefined}>
     <Show when={folded() > 0}>
       <div class="dinkster-toast-fold" data-hidden={clearing() ? '' : undefined}>
@@ -239,7 +242,7 @@ export function ProductToastStack(props: {
         <ProductButton density="panel" icon={ListX} onClick={clear}>{strings.clearNotifications}</ProductButton>
       </div>
     </Show>
-    <div class="dinkster-toast-list" data-expanded={expanded() ? '' : undefined}>
+    <div ref={toastList} class="dinkster-toast-list" data-expanded={expanded() ? '' : undefined}>
       <For each={items().map((item) => item.id)}>{(id) => {
         const item = createMemo(() => items().find((notification) => notification.id === id)!)
         return <div class="dinkster-toast-row" data-folded={!shown(item()) ? '' : undefined} aria-hidden={!shown(item()) ? 'true' : undefined} inert={!shown(item())}>
@@ -247,6 +250,7 @@ export function ProductToastStack(props: {
         </div>
       }}</For>
     </div>
+    <ProductScrollbar target={() => toastList} />
     {props.adjusted}
   </div>
 }
