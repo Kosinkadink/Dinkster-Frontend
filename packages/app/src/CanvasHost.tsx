@@ -201,6 +201,7 @@ import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './e
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
+import { DisplayCompanionWorker } from './display-companion-worker.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
@@ -4436,7 +4437,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       onControllerActivate: (hit, screenX, screenY) => {
         const tab = activeTab()
         if (!tab || refuseFrozenEdit() || hit.row.controllerMode === undefined || hit.row.readOnly || hit.row.disabled) return
-        if (companionInputs.get(hit.node.id)?.has(hit.row.inputId)) return
+        if (rowIsDriven(hit.node.id, hit.row)) return
         const rect = canvasEl.getBoundingClientRect()
         props.tooltips?.hide()
         setControllerMenu({
@@ -6370,6 +6371,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // a driven input's widget is read-only - the wire decides its value,
     // and the dormant stored value must survive untouched underneath.
     let companionInputs: CompanionSourceMap = new Map()
+    const emptyCompanionSchemas = new Map<string, NodeSchema>()
     let companionDisplays: CompanionMap = {}
     // The last run's automatic fields that used their default, derived with
     // the overlays from the tab's latest run against the installed scene.
@@ -6509,8 +6511,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // changes) and directly after a scene rebuild - the model anchors
     // states/badges/previews to scene nodes, so it must always see the scene
     // that is actually installed in the renderer.
+    const displayCompanionWorker = new DisplayCompanionWorker(() => untrack(() => refreshSceneOverlays(activeTab())))
+    onCleanup(() => displayCompanionWorker.dispose())
     function refreshSceneOverlays(tab: Tab | undefined): void {
       if (!tab) {
+        displayCompanionWorker.dispose()
         setBadgePopover(undefined)
         renderer.setInactiveNodes(undefined)
         companionInputs = new Map()
@@ -6636,6 +6641,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const model = deriveSceneOverlays({
         scene,
+        companionSources: (def, path, defaults) => displayCompanionWorker.snapshot(
+          JSON.stringify([tab.id, gid, path, defaults]), {
+            document: tab.store.doc,
+            def,
+            instancePath: path,
+            schemas: reg?.schemas ?? emptyCompanionSchemas,
+            automaticValues: defaults ? new Map(scene.nodes.map((node) => [node.id,
+              new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
+                ? [[row.valueKey, row.automatic.value] as const] : [])),
+            ])) : undefined,
+          }),
         exec,
         graphId: gid,
         doc: tab.store.doc,
@@ -7410,6 +7426,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     function rowIsDriven(nodeId: string, row: WidgetLayoutRow): boolean {
       // Selector choices have a separate stored value even when their parent input is wired.
       return row.selector === undefined && (companionInputs.get(nodeId)?.has(row.address.port) === true ||
+        scene.links.some((link) => link.drivesValue !== false && link.to.kind === 'port' &&
+          link.to.node === nodeId && link.to.port === row.address.port) ||
         Object.hasOwn(rowNodeOf(nodeId)?.wired ?? {}, row.valueKey))
     }
 

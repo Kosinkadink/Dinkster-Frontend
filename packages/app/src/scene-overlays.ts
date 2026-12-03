@@ -45,8 +45,6 @@ import {
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
-  documentPrimitiveResolver,
-  elabInputsOf,
   elabOutputsOf,
   elaborateInterface,
   formatReadOnlyValue,
@@ -55,22 +53,16 @@ import {
   outputsOf,
   parseDinksterRuntimePath,
   parseOccurrenceKey,
-  primitiveOf,
   supportsFormulaMirror,
   supportsOutputRepresentation,
-  withPrimitiveValue,
-  effectiveWidgetDefault,
   documentIdentityOf,
   occurrencesForView,
   runtimeIdsFor,
   subgraphDefIdOf,
-  valueKeyOf,
   type CompanionSourceMap,
   type Diagnostic,
   type GraphDef,
   type Json,
-  type NodeData,
-  type NodeId,
   type NodeProgress,
   type NodeSchema,
   type NodeDecoration,
@@ -82,6 +74,7 @@ import {
 } from '@dinkster/core'
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
+import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels } from './execution-projection.js'
 import {
   mirrorImageEstimateIdentity,
@@ -694,6 +687,7 @@ function mirroredImageOutputId(schema: NodeSchema): string | undefined {
 
 export function deriveSceneOverlays(args: {
   readonly scene: Scene
+  readonly companionSources?: (def: GraphDef | undefined, path: readonly string[] | undefined, defaults: boolean) => DisplayCompanionSnapshot
   /** The tab's BOUND execution (frozen pin or lineage latest). */
   readonly exec: ExecutionState | undefined
   readonly graphId: string
@@ -917,50 +911,23 @@ export function deriveSceneOverlays(args: {
     rowProblems = rows
   }
 
-  // Resolve tap defaults from the elaborated interface, not only top-level
-  // schema items: a persisted dynamic member is a real widget source too.
-  // Cache one elaboration per source node for this overlay pass.
-  // A primitive's value field takes the widget its own row draws, so a field
-  // it feeds shows the value an empty primitive passes on in a run. An
-  // automatic field passes on the value its own row has in use, as a run does.
-  const tapDefaults = new Map<string, ReadonlyMap<string, Json | undefined>>()
-  let connectivity: ReturnType<typeof buildGraphConnectivity> | undefined
-  let resolvePrimitive: ReturnType<typeof documentPrimitiveResolver> | undefined
-  const tapSchemaOf = (node: NodeData): NodeSchema | undefined => {
-    const schema = args.resolveSchema?.(node.type)
-    const shape = schema && args.doc !== undefined ? primitiveOf(schema) : undefined
-    if (schema === undefined || shape === undefined) return schema
-    resolvePrimitive ??= documentPrimitiveResolver(args.doc!, args.resolveSchema!)
-    const effective = resolvePrimitive(gid, node, instancePath as readonly NodeId[] | undefined)
-    return effective === undefined ? schema : withPrimitiveValue(schema, shape, effective)
-  }
-  const tapValueOf = (nodeId: string, inputId: string) => {
-    let defaults = tapDefaults.get(nodeId)
-    if (defaults === undefined) {
-      const resolved = new Map<string, Json | undefined>()
-      const node = args.def?.nodes[nodeId]
-      const schema = node === undefined ? undefined : tapSchemaOf(node)
-      if (node !== undefined && schema !== undefined) {
-        const items = elabInputsOf(elaborateInterface(
-          schema,
-          node,
-          (connectivity ??= buildGraphConnectivity(args.def!))(node.id),
-          { promoteGhosts: false },
-        ))
-        const rows = args.scene.nodes.find((candidate) => candidate.id === nodeId)?.layout.rows ?? []
-        for (const item of items) {
-          if (item.spec.widget === undefined) continue
-          const key = valueKeyOf(item)
-          const row = rows.find((candidate) => candidate.kind === 'widget' && candidate.valueKey === key)
-          resolved.set(key, row?.kind === 'widget' && row.automatic !== undefined
-            ? row.automatic.value
-            : effectiveWidgetDefault(item.spec.widget))
-        }
-      }
-      defaults = resolved
-      tapDefaults.set(nodeId, defaults)
-    }
-    return defaults.get(inputId)
+  const sourceSnapshot = (def: GraphDef | undefined, path: readonly string[] | undefined, defaults: boolean): DisplayCompanionSnapshot => {
+    if (args.companionSources !== undefined) return args.companionSources(def, path, defaults)
+    const types = new Set([
+      ...Object.values(def?.nodes ?? {}).map((node) => node.type),
+      ...Object.values(args.doc?.graphs ?? {}).flatMap((graph) => Object.values(graph.nodes).map((node) => node.type)),
+    ])
+    return { pending: false, sources: displayCompanionSources({
+      document: args.doc, def, instancePath: path,
+      schemas: new Map([...types].flatMap((type) => {
+        const schema = args.resolveSchema?.(type)
+        return schema === undefined ? [] : [[type, schema] as const]
+      })),
+      automaticValues: defaults ? new Map(scene.nodes.map((node) => [node.id,
+        new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
+          ? [[row.valueKey, row.automatic.value] as const] : [])),
+      ])) : undefined,
+    }) }
   }
 
   // Companion (propagated) values: every link/net-driven widget row displays
@@ -1017,9 +984,9 @@ export function deriveSceneOverlays(args: {
 
   const viewed = deriveCompanions({
     def: args.def,
+    sourceSnapshot: sourceSnapshot(args.def, instancePath, true),
     ...(args.doc === undefined || instancePath === undefined ? {} : { occurrence: { document: args.doc, instancePath } }),
     ...recordedProducerArgs,
-    tapValueOf,
     resolveSchema: args.resolveSchema,
     estimates,
   })
@@ -1037,6 +1004,7 @@ export function deriveSceneOverlays(args: {
       : undefined
     const inner = deriveCompanions({
       def: body,
+      sourceSnapshot: sourceSnapshot(body, frame.frame.instancePath, false),
       occurrence,
       ...recordedProducerArgs,
       resolveSchema: args.resolveSchema,
