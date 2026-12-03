@@ -193,12 +193,9 @@ async function startEditor(
   void app.loadKeptSchemas().catch((error: unknown) => console.warn('Kept node tables unavailable', error))
   const [projectOpening, setProjectOpening] = createSignal(options.restoreProject === true)
   let disposed = false
+  const started = app.start()
   const opening = options.restoreProject ? restoreProjectEditor(app) : Promise.resolve(app)
-  const started = opening.then(() => {
-    if (disposed) return
-    setProjectOpening(false)
-    return app.start()
-  })
+  void opening.then(() => { if (!disposed) setProjectOpening(false) }, () => {})
 
   const disposeRender = render(() => <App
     app={app}
@@ -216,7 +213,7 @@ async function startEditor(
   options.onFrame?.(dispose)
   hideBoot()
   revealRoot()
-  void started.then(() => {
+  void Promise.all([started, opening]).then(() => {
     if (!disposed && options.shareWorkspace !== false) return app.enableWorkspaceAuthority()
   }).catch((error: unknown) => {
     console.warn('Shared editing could not start', error)

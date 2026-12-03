@@ -47,27 +47,71 @@ try {
       requestAnimationFrame(sample)
     })
     const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    const savedWorkflow = process.env.REFRESH_SAVE_WORKFLOW === '1'
+    await page.goto(savedWorkflow ? new URL('/', url).href : url)
+    if (savedWorkflow) {
+      await page.getByTestId('projects-page').waitFor({ timeout: 60000 })
+      const recovery = await page.evaluate(async (project) => {
+        const lineage = crypto.randomUUID()
+        const graph = crypto.randomUUID()
+        const doc = {
+          format: 'dinkster-workflow', formatVersion: 1, lineage, root: graph,
+          meta: { description: 'Refresh recovery measurement' },
+          graphs: { [graph]: { id: graph, name: 'Saved contents', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+          view: { graphs: { [graph]: { nodes: {} } } },
+        }
+        const upload = await fetch('/api/assets', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: JSON.stringify(doc) })
+        if (!upload.ok) throw new Error(`Asset setup failed: ${upload.status}`)
+        const { digest } = await upload.json()
+        const saved = await fetch('/api/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+          scope: 'local', project, name: `Refresh recovery ${lineage}`, digest, mediaType: 'application/x-dinkster-workflow+json', labels: [],
+        }) })
+        if (!saved.ok) throw new Error(`Library setup failed: ${saved.status}`)
+        const record = await saved.json()
+        const person = (await (await fetch('/api/principals')).json()).find((entry) => entry.self).principalId
+        const key = person !== 'local' ? `dinkster.person.${encodeURIComponent(person)}.p.${project}.openTabs`
+          : project === 'default' ? 'dinkster.openTabs' : `dinkster.p.${project}.openTabs`
+        return { key, value: JSON.stringify({ v: 1, active: lineage, tabs: [{
+          title: record.name, doc, unsaved: false, library: { recordId: record.id, revision: record.revision, baseUrl: '' },
+        }] }) }
+      }, new URL(url).searchParams.get('dinksterProject'))
+      await context.addInitScript(({ key, value }) => localStorage.setItem(key, value), recovery)
+      await page.goto(url)
+    }
+    await page.locator('.canvas-pane').waitFor({ timeout: 60000 })
+    await page.locator('.dinkster-project-name').waitFor({ timeout: 30000 })
+    await page.locator('[data-testid="graph-canvas"]').waitFor({ timeout: 60000 })
+    const held = []
     if (delayedPath) await page.route(`**${delayedPath}*`, async (route) => {
       const response = await route.fetch()
+      held.push(route.request().url())
       await new Promise((done) => setTimeout(done, delayMs))
       await route.fulfill({ response })
     })
-    const errors = []
-    page.on('pageerror', (error) => errors.push(error.message))
-    await page.goto(url)
-    await page.locator('.canvas-pane').waitFor({ timeout: 60000 })
-    await page.locator('.dinkster-project-name').waitFor({ timeout: 30000 })
+    const homeDelayMs = Number(process.env.REFRESH_HOME_DELAY_MS ?? 0)
+    if (homeDelayMs) await page.route('**/supervisor/status', async (route) => {
+      const response = await route.fetch()
+      await new Promise((done) => setTimeout(done, homeDelayMs))
+      await route.fulfill({ response })
+    })
     await page.reload()
     await page.waitForFunction(() => window.refreshFrames?.some((frame) => frame.toolbar), { timeout: 30000 })
+    const geometry = async () => page.evaluate(() => Object.fromEntries(['.canvas-pane', 'nav.left-sidebar', '[data-testid="navigation-back"]', '.dinkster-window-toolbar-host'].map((selector) => {
+      const box = document.querySelector(selector)?.getBoundingClientRect()
+      return [selector, box && { x: box.x, y: box.y, width: box.width, height: box.height }]
+    })))
+    const firstGeometry = await geometry()
     await page.screenshot({ path: `${out}/refresh-${run}-first.png` })
-    await page.waitForFunction(() => window.refreshFrames?.some((frame) => frame.canvas && frame.name), { timeout: 30000 })
+    await page.waitForFunction(() => window.refreshFrames?.some((frame) => frame.workflow && frame.name), { timeout: 30000 })
     await page.waitForTimeout(700)
     await page.screenshot({ path: `${out}/refresh-${run}-settled.png` })
     const frames = await page.evaluate(() => window.refreshFrames)
     const first = Object.fromEntries(['boot', 'toolbar', 'icons', 'canvas', 'panel', 'workflow', 'name'].map((key) => [key, frames.find((frame) => frame[key])?.time ?? null]))
     const logo = frames.findIndex((frame) => frame.boot)
     const blankAfterLogo = logo < 0 ? [] : frames.slice(logo).filter((frame) => !frame.boot && !frame.toolbar && !frame.canvas)
-    const result = { run, first, blankAfterLogoMs: blankAfterLogo.length > 0 ? blankAfterLogo.at(-1).time - blankAfterLogo[0].time : 0, errors, frames }
+    const result = { run, first, blankAfterLogoMs: blankAfterLogo.length > 0 ? blankAfterLogo.at(-1).time - blankAfterLogo[0].time : 0, errors, held, firstGeometry, settledGeometry: await geometry(), frames }
     results.push(result)
     console.log(JSON.stringify({ run, first, blankAfterLogoMs: result.blankAfterLogoMs, errors }))
     await context.close()

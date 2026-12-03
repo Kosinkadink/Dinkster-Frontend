@@ -246,6 +246,7 @@ const flatAppMenuActions = (actions: readonly AppMenuAction[]): readonly AppMenu
 export function DinksterAppMenu(props: {
   commands: CommandRegistry
   keybindings: KeybindingRegistry
+  disabled?: boolean
   /** Signals that invalidate ContextMenu's deliberate per-open snapshot. */
   invalidationSignals?: () => readonly ReadonlySignal<unknown>[]
   /** Rows before the commands, in their own group. */
@@ -329,6 +330,7 @@ export function DinksterAppMenu(props: {
         icon={() => <ProductBrandMark />}
         ref={button}
         data-testid="dinkster-menu-button"
+        disabled={props.disabled}
         aria-haspopup="menu"
         aria-expanded={open()}
         onPointerDown={(event) => { if (open()) event.preventDefault() }}
@@ -3523,6 +3525,7 @@ export function App(props: {
     <DinksterAppMenu
       commands={app.commands}
       keybindings={app.keybindings}
+      disabled={props.projectOpening}
       invalidationSignals={() => [
         activeLocale,
         app.settings.changed,
@@ -3579,7 +3582,7 @@ export function App(props: {
         </section>
       )}</Show>
       <Show when={managedContext().kind !== 'panel'}>
-      <div class="shell" inert={props.projectOpening === true} aria-busy={props.projectOpening === true} ref={(el) => { shellEl = el }}>
+      <div class="shell" aria-busy={props.projectOpening === true} ref={(el) => { shellEl = el }}>
       <AssetConsentDialog app={app} />
       <MachineSignInDialog session={account} />
       <ImportAssetResolutionDialog app={app} />
@@ -3618,7 +3621,7 @@ export function App(props: {
           <Show when={managedContext().kind === 'primary'}>
             {/* Until the library names the project, the button is the folder alone. */}
             <Show when={projectName()} keyed fallback={
-              <ProductIconButton label={message('shell.panel.projects.title')} icon={FolderOpen} data-testid="projects-button" data-tooltip-label={message('shell.panel.projects.title')} data-tooltip-detail={message('shell.panel.projects.description')} onClick={() => openProjects(false)} />
+              <ProductIconButton label={message('shell.panel.projects.title')} icon={FolderOpen} data-testid="projects-button" data-tooltip-label={message('shell.panel.projects.title')} data-tooltip-detail={message('shell.panel.projects.description')} onClick={() => props.shell ? props.shell.showProjects() : openProjects(false)} />
             }>{(name) => (
               <ProductProjectMenu
                 name={name}
@@ -3628,7 +3631,7 @@ export function App(props: {
                 onSwitch={switchProject}
                 onOpenWindow={openProjectWindow}
                 onAllProjects={() => {
-                  app.flushPersistTabs(true)
+                  if (!props.projectOpening) app.flushPersistTabs(true)
                   if (props.shell) props.shell.showProjects()
                   else openProjects(false)
                 }}
@@ -3641,7 +3644,7 @@ export function App(props: {
           <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" onClick={(event) => navigate(-1, event.currentTarget)} />
           <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" onClick={(event) => navigate(1, event.currentTarget)} />
         </>}
-        search={<UniversalSearchTrigger shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
+        search={<UniversalSearchTrigger disabled={props.projectOpening} shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
         actions={(narrow) => <>
           <RunActivityControl
             executions={(executions(), app.executionList())}
@@ -3656,7 +3659,7 @@ export function App(props: {
           <Show when={managedContext().kind === 'workflow'}>
             <ProductWindowAction label={message('shell.window.moveToMain')} icon={PanelTop} data-testid="redock-workflow" onClick={redockCurrentWindow} />
           </Show>
-          <ProductIconButton label={message('shell.panel.workspace.title')} icon={Users} data-testid="collab-button" data-tooltip-label={message('shell.panel.workspace.title')} data-tooltip-detail={message('shell.panel.workspace.description')} onClick={() => app.modalPanel.set('collab')} />
+          <ProductIconButton disabled={props.projectOpening} label={message('shell.panel.workspace.title')} icon={Users} data-testid="collab-button" data-tooltip-label={message('shell.panel.workspace.title')} data-tooltip-detail={message('shell.panel.workspace.description')} onClick={() => app.modalPanel.set('collab')} />
           <span class="app-layout-menu" ref={layoutMenu}><ProductMenu
             label={message('command.layout.customize')}
             icon={SlidersHorizontal}
@@ -3743,7 +3746,7 @@ export function App(props: {
           </ProductErrorBanner>
         </div>
       </Show>
-      <div class="body" ref={bodyElement} onPointerDown={beginPanelDrag}>
+      <div class="body" inert={props.projectOpening === true} ref={bodyElement} onPointerDown={beginPanelDrag}>
         <IconBar
           hidden={!activityBarVisible()}
           logo={logoInLeftBar() ? appMenu : undefined}
