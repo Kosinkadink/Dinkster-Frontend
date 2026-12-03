@@ -1,9 +1,74 @@
-import { describe, expect, it } from 'vitest'
-import { asNodeId, asPortId, type GraphDef, type NodeSchema } from '@dinkster/core'
+import { describe, expect, it, vi } from 'vitest'
+import { asNodeId, asPortId, asPromptId, type GraphDef, type NodeSchema } from '@dinkster/core'
+import { buildDinksterRegistry } from '@dinkster/client'
 import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
 import { pictureDescriptorFacts } from '../src/video-frames.js'
+import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 describe('media before a run', () => {
+  it('uses completed selection sizes outside the full-run closure and rejects edited region bodies', async () => {
+    vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
+    const app = createWorkflowApp(null)
+    try {
+      const backend = app.backends.get()[0]!
+      const mask = { kind: 'concrete' as const, types: ['MASK'] }
+      const masks = { kind: 'list' as const, element: mask }
+      backend.registry.set(buildDinksterRegistry(backend.id, {
+        schemaVersion: 2, dinkster: { version: 'test', schemaWire: 2, graphFeatures: ['regions'] },
+        nodes: {
+          Source: { nodeType: 'Source', outputNode: true, body: [{ kind: 'output', id: 'masks', type: masks }] },
+          Pass: { nodeType: 'Pass', body: [
+            { kind: 'input', id: 'mask', required: true, type: mask },
+            { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 1 },
+            { kind: 'output', id: 'mask', type: mask },
+          ] },
+          Read: { nodeType: 'Read', body: [{ kind: 'input', id: 'list', required: true, type: masks }] },
+        },
+      }))
+      expect(backend.registry.get()!.diagnostics).toEqual([])
+      expect(await app.openDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'held-selection-sizes', root: 'g0',
+        graphs: {
+          g0: { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+            source: { id: 'source', type: 'Source', values: {} },
+            each: { id: 'each', type: '#body', values: {}, region: {
+              kind: 'map', elementPorts: ['item'], outputRoles: { result: { kind: 'gather' } },
+            } },
+            read: { id: 'read', type: 'Read', values: {} },
+          }, links: {
+            a: { id: 'a', from: { node: 'source', port: 'masks' }, to: { node: 'each', port: 'item' } },
+            b: { id: 'b', from: { node: 'each', port: 'result' }, to: { node: 'read', port: 'list' } },
+          } },
+          body: { id: 'body', name: 'each mask', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+            nodes: { pass: { id: 'pass', type: 'Pass', values: {} } }, boundary: { body: [
+              { kind: 'input', id: 'item', binds: { kind: 'port', node: 'pass', port: 'mask' } },
+              { kind: 'output', id: 'result', binds: { kind: 'port', node: 'pass', port: 'mask' } },
+            ] },
+          },
+        }, view: { graphs: {} },
+      }, 'Held mask selection')).toEqual([])
+      const tab = app.activeTab()!
+      const run = app.compileTab(tab, { kind: 'partial', targets: [{ instancePath: [asNodeId('each')], node: asNodeId('pass') }] })
+      if (!run?.ok) throw new Error(JSON.stringify(run))
+      const ref = { connection: backend.id, prompt: asPromptId('mask-selection') }
+      app.registerRun(tab, ref, run.artifact)
+      app.store.apply({ kind: 'nodeOutput', execution: ref, timestamp: 1, runtimeNodeId: 'each', output: {
+        result: { typeId: 'list<MASK>', fingerprint: 'masks', length: 2, elements: [
+          { typeId: 'MASK', fingerprint: 'first', meta: { shape: [1, 29, 13] } },
+          { typeId: 'MASK', fingerprint: 'second', meta: { shape: [1, 17, 11] } },
+        ] },
+      } })
+      app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
+      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: 'mask', sizes: ['13 x 29', '11 x 17'] })
+      tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'body', nodeId: 'pass', inputId: 'amount', value: 2 } })
+      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toBeUndefined()
+    } finally {
+      app.dispose()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('reads picture and mask sizes in list order without claiming a truncated list is complete', () => {
     const first = { typeId: 'IMAGE', meta: { shape: [3, 404, 312, 3] } }
     const second = { typeId: 'IMAGE', meta: { shape: [1, 512, 512, 4] } }
