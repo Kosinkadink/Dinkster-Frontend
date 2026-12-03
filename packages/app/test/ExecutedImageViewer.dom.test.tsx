@@ -290,13 +290,18 @@ describe('ExecutedImageViewer', () => {
     expect(viewer.button('Zoom')).toBeNull()
     expect(viewer.button('Copy')).toBeNull()
     expect(viewer.root.querySelector('a[aria-label="Download"]')?.getAttribute('href')).toBe('/clip.mp4')
-    viewer.button('Next')!.click()
+    // An arrow pressed on the player, as after Play or Pause, still steps through the results.
+    const play = stage().querySelector<HTMLButtonElement>('[aria-label="Play video"]')!
+    play.focus()
+    play.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     await settle()
     expect(stage().querySelector('.audio-transport')).not.toBeNull()
     expect(stage().querySelector('video')).toBeNull()
     expect(viewer.button('Next')).toBeNull()
     expect(created.map((blob) => blob.type)).toContain('audio/wav')
     expect(revoke).toHaveBeenCalledWith('blob:media-1')
+    // The player that had focus is gone; the viewer keeps the keys.
+    expect(document.activeElement).toBe(viewer.root.querySelector('.viewer'))
     viewer.key('ArrowLeft')
     viewer.key('ArrowLeft')
     await settle()

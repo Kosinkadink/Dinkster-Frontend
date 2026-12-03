@@ -662,9 +662,13 @@ export function ViewerBody(props: ViewerResults & {
   }
   const step = (delta: number) => {
     const state = compare()
-    if (state === undefined) { show(index() + delta); return }
-    const next = pictureFrom(state.b + delta, delta)
-    if (next !== undefined) setCompare({ ...state, b: next })
+    if (state === undefined) show(index() + delta)
+    else {
+      const next = pictureFrom(state.b + delta, delta)
+      if (next !== undefined) setCompare({ ...state, b: next })
+    }
+    // Stepping can remove the focused control, such as a player or an end arrow; the viewer keeps the keys.
+    if (document.activeElement === null || document.activeElement === document.body) viewer.focus({ preventScroll: true })
   }
   const choose = (next: number) => {
     const state = compare()

@@ -36,6 +36,9 @@ export function VideoPreview(props: {
   let presentedTime: number | undefined
   let presentationRequest: number | undefined
   let focused = false
+  let group: HTMLDivElement | undefined
+  // The step button last focused; reaching an end removes it, and focus stays in the player instead of falling to the page.
+  let focusedStep: Element | undefined
   let frameRequest: AbortController | undefined
   let thumbsRequest: AbortController | undefined
   let selectionRequest: AbortController | undefined
@@ -86,6 +89,21 @@ export function VideoPreview(props: {
   const frameAt = (time: number, fps: number) => Math.max(0, Math.min(Math.floor(time * fps + 1e-6), lastFrame()))
   const stepAvailable = () => canSelectFrame() || (localFps() !== undefined && !busy())
   const canStep = () => stepAvailable() && !framePending()
+  // The frame on show while stepping; otherwise the playback time decides the ends.
+  const steppedFrame = () => inspecting() ? indexedFrame() ?? shownFrame() : undefined
+  const atFirstFrame = () => (steppedFrame() ?? (position() > 0 ? 1 : 0)) <= 0
+  // A frame from the engine is last only by an exact count; a time is last within one frame of the length.
+  const atLastFrame = () => {
+    const frame = steppedFrame()
+    if (frame !== undefined && frame >= lastFrame()) return true
+    if (indexedFrame() !== undefined) return false
+    const fps = inspection()?.fps
+    return total() > 0 && position() + (fps ? 1 / fps : 0) >= total() - 1e-6
+  }
+  createEffect(on([atFirstFrame, atLastFrame], () => {
+    const active = document.activeElement
+    if (focusedStep !== undefined && !focusedStep.isConnected && (active === null || active === document.body)) group?.focus({ preventScroll: true })
+  }, { defer: true }))
   const canPlay = () => mime()?.startsWith('video/') !== false && src() !== undefined
   const unavailable = () => decodeFailed() || !canPlay()
   const source = createMemo(() => props.media.src)
@@ -326,9 +344,9 @@ export function VideoPreview(props: {
     queueMicrotask(() => props.onActiveChange?.(false))
   })
   return (
-    <div class="video-preview" data-unavailable={unavailable()} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
+    <div ref={group} class="video-preview" data-unavailable={unavailable()} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
       onPointerEnter={() => void showThumbs()} onPointerLeave={() => setHovering(false)}
-      onFocusIn={() => { focused = true; void showThumbs(); props.onActiveChange?.(true) }}
+      onFocusIn={(event) => { focusedStep = (event.target as Element).closest('[data-frame-step]') ?? undefined; focused = true; void showThumbs(); props.onActiveChange?.(true) }}
       onFocusOut={(event) => {
         if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
         focused = false
@@ -338,7 +356,8 @@ export function VideoPreview(props: {
       onKeyDown={(event) => {
         if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return
         if (event.key === ',' || event.key === '.') { event.preventDefault(); event.stopPropagation(); step(event.key === ',' ? -1 : 1) }
-        else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        // With one video the arrows are left to the page, such as the viewer stepping through results.
+        else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && (inspection()?.count ?? 0) > 1) {
           event.preventDefault(); event.stopPropagation(); void select((inspection()?.index ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1))
         }
       }}>
@@ -379,11 +398,15 @@ export function VideoPreview(props: {
           </span>
           <span class="media-player-gap" />
           <Show when={inspection()?.canSelectFrame === true || localFps() !== undefined}>
-            {/* A press while the previous frame loads does nothing; the buttons stay drawn as usual so holding one does not flicker. */}
-            <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-shortcut=","
-              disabled={!stepAvailable()} onPointerDown={stepBack.onPointerDown} onClick={stepBack.onClick} />
-            <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-shortcut="."
-              disabled={!stepAvailable()} onPointerDown={stepForward.onPointerDown} onClick={stepForward.onClick} />
+            {/* A press while the previous frame loads does nothing; the buttons stay drawn as usual so holding one does not flicker. At the first or last frame the step that leads nowhere is not drawn. */}
+            <Show when={!atFirstFrame()}>
+              <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-shortcut=","
+                disabled={!stepAvailable()} onPointerDown={stepBack.onPointerDown} onClick={stepBack.onClick} />
+            </Show>
+            <Show when={!atLastFrame()}>
+              <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-shortcut="."
+                disabled={!stepAvailable()} onPointerDown={stepForward.onPointerDown} onClick={stepForward.onClick} />
+            </Show>
           </Show>
           <ProductIconButton fill="outline" label={message('videoPreview.loopLabel')} icon={Repeat} aria-pressed={preferences().loop}
             onClick={() => changePreference('loop', !preferences().loop)} />
