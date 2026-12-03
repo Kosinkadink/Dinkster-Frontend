@@ -48,7 +48,7 @@ test('Field names use the unused room before their drawn values', async ({ page 
   await openPage(page, 'row-states')
   await page.evaluate(() => document.fonts.ready)
   await page.addScriptTag({ content: script.code })
-  const { samples, policies, idle, edits } = await page.evaluate(() => (window as typeof window & {
+  const { samples, policies, places, idle, edits } = await page.evaluate(() => (window as typeof window & {
     rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
   }).rowLabelsFixture.mount())
   const strength = samples.find((sample) => sample.width === 153 && sample.kind === 'Number' && sample.label === 'strength' && sample.value === 0.75)!
@@ -82,6 +82,13 @@ test('Field names use the unused room before their drawn values', async ({ page 
   expect(files(150)).toContain('5 assets')
   expect(files(300)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm +3']))
   expect(files(600)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm', 'c.png', 'd.png', 'e.png']))
+  for (const place of places) {
+    const runs = [...place.draws].sort((a, b) => a.left - b.left)
+    expect(runs[0]!.text).toMatch(/^Project/)
+    expect(runs[0]!.left, `Place at width ${place.width}`).toBeGreaterThanOrEqual(22 - 0.001)
+    expect(Math.max(...runs.map((run) => run.right))).toBeLessThanOrEqual(place.width - 26 + 0.001)
+    if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Project default\//)
+  }
   expect(edits[0]).toBe(idle)
   for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
   expect(edits[6]).toBe(edits[3])
