@@ -2349,7 +2349,7 @@
   "templatesEntry.or": "or",
   "settings.features.appView": "Enable app view (experimental)",
   "settings.features.board": "Enable Board (experimental)",
-  "command.board.new": "New Board",
+  "command.board.new": "New board",
   "board.title": "Board",
   "board.presence.one": "{name} is inside",
   "board.presence.two": "{name} and {other} are inside",

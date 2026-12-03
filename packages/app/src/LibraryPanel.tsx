@@ -265,7 +265,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
   const transitionResultsId = `library-transition-results-${transitionId}`
   const transitionDescriptionId = `library-transition-description-${transitionId}`
   const sourceHasItems = new Map<string, boolean>()
-  // With no Boards, New Board shows in the empty state instead of the toolbar.
+  // With no Boards, New board shows in the empty state instead of the toolbar.
   const [boardsListed, setBoardsListed] = createSignal(false)
   const settleTimers = new Set<ReturnType<typeof setTimeout>>()
   let panelRoot: HTMLDivElement | undefined

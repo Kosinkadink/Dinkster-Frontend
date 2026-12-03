@@ -191,7 +191,7 @@ describe('LibraryPanel', () => {
       const buttons = root.querySelectorAll<HTMLButtonElement>('[data-testid="library-new-board"]')
       expect(buttons).toHaveLength(1)
       expect(buttons[0]!.closest('.collection-toolbar') !== null).toBe(boards.length > 0)
-      expect(buttons[0]!.textContent).toBe('New Board')
+      expect(buttons[0]!.textContent).toBe('New board')
       buttons[0]!.click()
       expect(onNewBoard).toHaveBeenCalledTimes(1)
       dispose()
