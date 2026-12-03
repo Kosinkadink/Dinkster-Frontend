@@ -5728,7 +5728,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
         } finally {
           stop()
-          setReadingFirstFiles((items) => !retired && target.isCurrent()
+          const hasFile = pending.keys.some((key) => {
+            const value = store.doc.graphs[graphId]?.nodes[expectedId]?.values[key]
+            return value !== undefined && value !== null
+          })
+          setReadingFirstFiles((items) => !retired && target.isCurrent() && hasFile
             ? items.map((item) => item.tab === tab && item.nodeId === expectedId ? { ...item, keys: [] } : item)
             : items.filter((item) => item.tab !== tab || item.nodeId !== expectedId))
         }
