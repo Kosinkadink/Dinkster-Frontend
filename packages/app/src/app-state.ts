@@ -7346,14 +7346,17 @@ export class AppState {
   /**
    * Writes that go with a person's own edit, in its undo step: an open Crop
    * or Trim picture stores the size it last knew only this way, never when
-   * the picture merely opens or its source changes.
+   * the picture merely opens or its source changes. Each sees the document
+   * the edit alone would make.
    */
-  readonly editCompanions = new Set<(tab: Tab, invocation: CommandInvocation) => CommandInvocation | undefined>()
+  readonly editCompanions = new Set<(tab: Tab, invocation: CommandInvocation, after: WorkflowDocument) => CommandInvocation | undefined>()
 
   /** A direct edit, its declared steps and numeric corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return this.dispatchTo(tab, invocation, reportFailure)
-    const companions = [...this.editCompanions].flatMap((companion) => companion(tab, invocation) ?? [])
+    const alone = this.editCompanions.size > 0 ? tab.store.prepareDispatch?.(invocation) : undefined
+    const after = alone === undefined ? tab.store.doc : alone.ok ? alone.document : undefined
+    const companions = after === undefined ? [] : [...this.editCompanions].flatMap((companion) => companion(tab, invocation, after) ?? [])
     if (companions.length > 0) invocation = { command: 'batch', params: { invocations: [
       ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
         : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
