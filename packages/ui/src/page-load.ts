@@ -220,7 +220,16 @@ export function createPageLoad<T>(initial?: T) {
     batch(() => {
       if (next) {
         if (key !== undefined)
-          next = { value: keepEqual(entry?.answer?.value, next.value) as T }
+          next = {
+            value: keepEqual(
+              entry?.answer
+                ? entry.answer.value
+                : changed
+                  ? undefined
+                  : untrack(result)?.value,
+              next.value,
+            ) as T,
+          }
         if (
           entry?.request === request &&
           (options.cacheable ?? read.cacheable)?.(next.value) !== false

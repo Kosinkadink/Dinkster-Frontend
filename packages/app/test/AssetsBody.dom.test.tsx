@@ -617,7 +617,8 @@ describe('Shared asset selection', () => {
     let finish!: () => void
     const first = { hideModel: async () => { await new Promise<void>((resolve) => { finish = resolve }); return {
       hiddenModels: [{ name: 'first.safetensors', kind: 'model/checkpoint', identities: ['local-file-identity'] }],
-    } as never }, unhideModel: vi.fn().mockResolvedValue({}), fetchAssetLocationDetails: async () => [] }
+    } as never }, unhideModel: vi.fn().mockResolvedValue({}), fetchAssetLocationDetails: async () => [],
+      principalGeneration: { get: () => 0, subscribe: () => () => {} }, onMountsChanged: () => () => {} }
     const second = { ...first, hideModel: vi.fn() }
     const [connection, setConnection] = createSignal(first)
     const [entry, setEntry] = createSignal(item('first.safetensors'))
