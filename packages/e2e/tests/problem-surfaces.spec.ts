@@ -89,7 +89,7 @@ for (const state of ['shared', 'isolated', 'host-refused'] as const) {
     })
     const reason = state === 'host-refused'
       ? "Pack 'modifier' requires a writable mount that was not granted."
-      : "Pack 'modifier' cannot receive a resident value from pack 'models' in another process; admit the pack to the shared inference process or use the owner's node through an engine-run node on a reference."
+      : 'This node cannot use a value held by another pack.'
     await page.route('/api/nodes*', (route) => route.fulfill({ json: {
       schemaVersion: 1, epoch: 1,
       dinkster: { version: 'resident-process-test', schemaWire: 2, graphFeatures: ['regions', 'typedLiteral'] },

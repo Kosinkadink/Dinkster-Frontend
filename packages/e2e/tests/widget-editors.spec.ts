@@ -223,7 +223,8 @@ catalogTest('secret rows save and remove through the selected connection without
   const unnamedMissing = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'No secret is chosen.' })
   await expect(unnamedMissing).toContainText('No secret is chosen.')
   await unnamedMissing.locator('.problem-box-text').click()
-  await expect(box).toContainText('Caption service: No secret is chosen.')
+  await expect(box.locator('.problem-box-row')).toHaveText('Caption service')
+  await expect(box.locator('.problem-box-message')).toHaveText('No secret is chosen.')
   await page.screenshot({ path: testInfo.outputPath('unnamed-secret-required.png') })
   const unnamedPoint = await nodeRowPoint(page, 'caption', 'credential')
   await page.mouse.click(unnamedPoint.x, unnamedPoint.y)
@@ -363,7 +364,8 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
   await expect(refusal).toContainText('Image host')
   await refusal.locator('.problem-box-text').click()
   const box = page.getByTestId('problem-box')
-  await expect(box).toContainText('Image host: RipperPC is not trusted to use the secret "image-host".')
+  await expect(box.locator('.problem-box-row')).toHaveText('Image host')
+  await expect(box.locator('.problem-box-message')).toHaveText('RipperPC is not trusted to use the secret "image-host".')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['upload'] ?? {})).toEqual({ credential: 'error' })
   return { panel, box, refusal, trustWrites, jobs }
 }
@@ -1112,7 +1114,7 @@ test('FLOAT slider drafts support pointer, keyboard, Cancel and one undoable Com
     app.registerSchemas([{
       type: 'WidgetEditorsTest', displayName: 'Float sliders', category: 'test', source: 'v3', isOutputNode: false,
       body: [
-        { kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: false, widget: { widgetType: 'FLOAT', options: { display: 'slider', min: -0.5, max: 2.5, step: 0.25, round: 0.01, precision: 2 }, default: 0.5 } },
+        { kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: false, widget: { widgetType: 'FLOAT', options: { display: 'slider', min: -0.5, max: 2.5, step: 0.25, precision: 2 }, default: 0.5 } },
         { kind: 'input', id: 'ordinary', type: { kind: 'concrete', name: 'FLOAT' }, optional: false, widget: { widgetType: 'FLOAT', options: { min: -0.5, max: 2.5 }, default: 0.5 } },
       ],
     }])
@@ -1793,7 +1795,7 @@ test('INT and single-line STRING popover blur does not commit while in-node mult
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
 })
 
-test('FLOAT rejects non-finite input and preserves precision including scientific notation', async ({ page }) => {
+test('FLOAT rejects non-finite input and applies commit precision including scientific notation', async ({ page }) => {
   const value = async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount
   // Non-finite parses (Number('Infinity') is Infinity) but never commits:
   // JSON has no representation for it and the stored value must survive.
@@ -1805,13 +1807,11 @@ test('FLOAT rejects non-finite input and preserves precision including scientifi
     await expect(page.getByTestId('widget-editor')).toHaveCount(0)
     expect(await value(), bad).toBeUndefined()
   }
-  // Full double precision survives the text round trip; no rounding to a
-  // display precision happens at commit.
   await openEditor(page, 'amount')
   let input = page.getByTestId('widget-editor').locator('input')
   await input.fill('0.1234567890123456'); await input.press('Enter')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
-  expect(await value()).toBe(0.1234567890123456)
+  expect(await value()).toBe(0.123457)
   // Scientific notation is ordinary Number syntax.
   await openEditor(page, 'amount'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill('1e-3'); await input.press('Enter')

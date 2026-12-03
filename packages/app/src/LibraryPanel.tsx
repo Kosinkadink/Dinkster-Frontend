@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch, untrack, type JSX } from 'solid-js'
 import type { ConnectionStatus } from '@dinkster/client'
 import type { CollectionEntry, CollectionSource, MessageParams } from '@dinkster/core'
-import { copyText, declaredButtonIcon, ProductSegmented } from '@dinkster/ui'
+import { copyText, declaredButtonIcon, ProductSegmented, ProductScrollbar } from '@dinkster/ui'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { CollectionImage } from './CollectionImage.js'
 import { initialsOf } from './collections.js'
@@ -114,7 +114,7 @@ function LibraryDetailRail(props: {
     props.onAction?.(props.sourceId, entry, actionId)
   }
   return (
-    <aside
+    <><aside
       class="library-detail-rail"
       data-testid="library-detail-rail"
       data-selected={props.entry !== undefined}
@@ -189,7 +189,7 @@ function LibraryDetailRail(props: {
           </>
         )}
       </Show>
-    </aside>
+    </aside><ProductScrollbar /></>
   )
 }
 

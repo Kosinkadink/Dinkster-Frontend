@@ -8,7 +8,7 @@
  * links) lives in the controller/renderer overlay, never in the document.
  */
 
-import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
 import { classifyLibraryChange, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
 import {
   buildScene,
@@ -57,6 +57,10 @@ import {
   type PresenceActor,
   type StoredValueRow,
   type LayoutRow,
+  layoutNode,
+  withPreviewRegion,
+  type NodeLayout,
+  projectNodeLayoutWidth,
   type Scene,
   type SceneLinkEnd,
   type SceneNetStub,
@@ -88,7 +92,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, type CanvasCropBox } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -166,6 +170,7 @@ import {
   type MenuTarget,
   type ResolvedMenuGroup,
   type NodeSchema,
+  type NodeData,
   type CompanionSourceMap,
   type ResolvedGeometryItem,
   type ViewBookmark,
@@ -174,10 +179,7 @@ import {
   type WorkflowDocument,
   widgetRepresentationChoices,
 } from '@dinkster/core'
-import CheckCircle2 from 'lucide-solid/icons/circle-check'
-import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Images, Maximize2, Plus, Rotate3d, Workflow } from 'lucide-solid'
-import FileUp from 'lucide-solid/icons/file-up'
-import LoaderCircle from 'lucide-solid/icons/loader-circle'
+import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Film, Image as ImageIcon, Images, Maximize2, Plus, Rotate3d, Workflow } from 'lucide-solid'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
@@ -235,17 +237,16 @@ import { widgetInputValueCommand } from './widget-editor-command.js'
 import { assetQuickListAllowed } from './editors/AssetQuickList.js'
 import { GLSL_EDITOR_KIND, type EditorHostContext } from './editors.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatExtractInvocation, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
-import { classifyDroppedFile, insertDroppedMedia, insertDroppedLatent, singleUseFileDropChoice, startCanvasFileDrop, watchFileDropGraphOwner } from './file-drop.js'
-import type { LatentMetadata } from './latent-metadata.js'
-import { focusOnArrival, ModalSurface } from './ModalSurface.js'
-import { UploadDestination } from './UploadDestination.js'
-import { AssetFileLocation } from './AssetFileLocation.js'
-import { assetUploadPolicy, assetUploadSizeProblem } from './asset-browser/helpers.js'
-import { desktopFileBridge, importNativeAsset, nativeFileImportAvailable, resolveDroppedAsset } from './desktop-bridge.js'
+import { classifyDroppedFile, dropFolderLoader, dropLoader, dropLoaderInvocation, watchFileDropGraphOwner, type DropLoader } from './file-drop.js'
+import { importAssetFile } from './asset-browser/import-file.js'
+import { failureMessage } from './request-failure.js'
+import { assetUploadPolicy, mediaAcceptsFile, mediaKindForAccept } from './asset-browser/helpers.js'
+import { firstAssetFile } from './asset-browser/mountAssetSource.js'
+import { firstModelFile } from './asset-browser/model-inventory.js'
+import { assetSort } from './asset-browser/control-bar.js'
+import { desktopFileBridge, FileImportError, resolveDroppedAsset } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { readUploadDestination, saveUploadDestination, type UploadDestinationChoice } from './upload-destination.js'
 import { palettePreviewLayout, placementSchemaKey } from './palette-node-preview.js'
-import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import {
@@ -262,6 +263,7 @@ import { videoFramesEdit } from './video-frames.js'
 import { openVideoFramesPicture, VideoFramesSpace } from './InNodeVideoFrames.js'
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
 import { CropSpace, TrimSpace, type MediaPictureSource } from './InNodeMediaSpaces.js'
+import { ShapeSpace } from './InNodeShapeSpace.js'
 import { mediaBeforeRun, applyMediaEdits } from './media-before-run.js'
 import { readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
@@ -1292,6 +1294,34 @@ function forwardOverlayWheel(event: WheelEvent, canvas: HTMLCanvasElement): void
   }))
 }
 
+/** An HTML space drawn over a node on the canvas: clipped to the canvas, with its contents in world units. */
+function EditorSpaceOverlay(props: {
+  readonly rect: EditorWorldRect
+  readonly canvas: HTMLCanvasElement
+  readonly covers?: readonly EditorWorldRect[]
+  /** The contents' box in world units, relative to the overlay. */
+  readonly world: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  readonly scale: number
+  readonly class?: string
+  readonly worldClass?: string
+  readonly testId: string
+  readonly phase?: string
+  /** Drawn under the contents, filling the overlay. */
+  readonly under?: JSX.Element
+  readonly children: JSX.Element
+}) {
+  return <div class={props.class === undefined ? 'node-editor-space-overlay' : `node-editor-space-overlay ${props.class}`}
+    data-testid={props.testId} data-phase={props.phase}
+    style={overlayClipStyle(props.rect, props.canvas, props.covers)}
+    onWheel={(event) => forwardOverlayWheel(event, props.canvas)}>
+    {props.under}
+    <div class={props.worldClass === undefined ? 'node-editor-space-world' : `node-editor-space-world ${props.worldClass}`} style={{
+      left: `${props.world.x * props.scale}px`, top: `${props.world.y * props.scale}px`,
+      width: `${props.world.width}px`, height: `${props.world.height}px`, transform: `scale(${props.scale})`,
+    }}>{props.children}</div>
+  </div>
+}
+
 export function NodeOutputPager(props: {
   readonly title: string
   readonly index: number
@@ -1622,13 +1652,21 @@ export async function dispatchOccurrenceIntention(args: {
   }))
 }
 
-interface CanvasFileDropSurface {
-  readonly state: 'drag' | 'disabled' | 'inspecting' | 'uploading' | 'success' | 'error'
-  readonly title: string
-  readonly detail: string
-  readonly facts?: readonly { readonly label: string; readonly value: string }[]
-  readonly cancelable?: boolean
-  readonly location?: { readonly backend: Extract<Backend, { protocol: 'dinkster' }>; readonly digest: string; readonly project: string }
+/** A Load node being added by a file drop, drawn where it will go until its file is added. */
+interface PendingDropNode {
+  readonly tab: Tab
+  readonly graphId: string
+  readonly signal: AbortSignal
+  readonly name: string
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  /** Where the node's picture will be, relative to the node. */
+  readonly status: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  readonly progress: () => number | undefined
+  readonly stop: () => void
+  readonly paint: (canvas: HTMLCanvasElement, scale: number) => void
 }
 
 /** The graph with each node's values as the scene's occurrence shows them. */
@@ -1658,10 +1696,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly contentMaxHeight: number
     readonly input?: WireDropPin
   }>()
-  const [fileDropSurface, setFileDropSurface] = createSolidSignal<CanvasFileDropSurface>()
+  const [pendingDropNodes, setPendingDropNodes] = createSolidSignal<readonly PendingDropNode[]>([])
+  const [dropWorkflowChoice, setDropWorkflowChoice] = createSolidSignal<{
+    readonly signal: AbortSignal
+    readonly name: string
+    readonly video: boolean
+    readonly x: number
+    readonly y: number
+    readonly open: () => void
+    readonly use?: () => void
+    readonly dismiss: () => void
+  }>()
   let gestureRefusalId = 0
   let gestureRefusalTimer: ReturnType<typeof setTimeout> | undefined
-  let cancelCanvasFileDrop: (() => void) | undefined
   let lastCanvasPointer: { readonly x: number; readonly y: number } | undefined
   const [previewPointer, setPreviewPointer] = createSolidSignal<{ readonly x: number; readonly y: number }>()
   let canvasEl!: HTMLCanvasElement
@@ -1675,7 +1722,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const executions = useSignal(props.app.store.executions)
   const overlayPins = useSignal(props.app.overlayPins)
   const lenses = useSignal(props.app.lenses)
-  const backends = useSignal(props.app.backends)
   const backendsTick = useSignal(props.app.backendsTick)
   const tabTargets = useSignal(props.app.tabTargets)
   const settingsTick = useSignal(props.app.settings.changed)
@@ -1756,10 +1802,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const reportGestureRefusal = (diagnostics: readonly Diagnostic[]): void => {
     logGestureRefusal(diagnostics)
     showGestureRefusal(diagnostics)
-  }
-
-  const presentFileDropResult = (surface: CanvasFileDropSurface | undefined): void => {
-    setFileDropSurface(surface)
   }
 
   onCleanup(() => {
@@ -2515,23 +2557,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (next) repaintMinimap?.()
     else if (cornerMenu() === 'minimap') setCornerMenu(undefined)
   }
-  const [embeddedDropChoice, setEmbeddedDropChoice] = createSolidSignal<{
-    readonly loadImage: () => void
-    readonly openWorkflow: () => void
-    readonly cancel: () => void
-    readonly valid: () => boolean
-  } | undefined>()
-  const [canvasImportChoice, setCanvasImportChoice] = createSolidSignal<{
-    readonly backend: Extract<Backend, { protocol: 'dinkster' }>
-    readonly name: string
-    readonly video: boolean
-    readonly maxBytes?: number
-    readonly confirm: (destination: UploadDestinationChoice) => void
-    readonly cancel: () => void
-    readonly valid: () => boolean
-  }>()
-  const [canvasDestination, setCanvasDestination] = createSolidSignal<UploadDestinationChoice>({ remember: false })
-  const [canvasDestinationAvailable, setCanvasDestinationAvailable] = createSolidSignal(false)
   const [ancestorPromotion, setAncestorPromotion] = createSolidSignal<{
     readonly definitions: readonly { readonly name: string; readonly uses: number; readonly changed: boolean }[]
     readonly description?: string
@@ -2575,10 +2600,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   createEffect(() => {
     tabs(); activeTabId(); docTick(); backendsTick(); tabTargets()
-    const choice = embeddedDropChoice()
-    if (choice !== undefined && !choice.valid()) choice.cancel()
-    const importChoice = canvasImportChoice()
-    if (importChoice !== undefined && !importChoice.valid()) importChoice.cancel()
     const promotion = ancestorPromotion()
     if (promotion !== undefined && !promotionPending() && !promotion.valid()) promotion.cancel()
   })
@@ -5603,6 +5624,39 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // silent no-op; only known schemas can contribute defaults or state.
       const values = { ...(virtualKind?.defaultValues ?? (schema ? (defaultValuesOf(schema) as Record<string, Json>) : {})), ...startValues }
       const dynamic = schema ? initialDynamicStateOf(schema) : {}
+      const fileFields = schema === undefined || virtualKind !== undefined ? []
+        : elabInputsOf(elaborateInterface(schema, { values, dynamic }))
+          .filter((field) => assetQuickListAllowed(field.spec.widget, field.spec.type) &&
+            !Object.hasOwn(startValues ?? {}, valueKeyOf(field)) &&
+            (values[valueKeyOf(field)] === undefined || values[valueKeyOf(field)] === null))
+      if (fileFields.length > 0) {
+        const target = captureLifecycleTarget(tab, visibleGraphId)
+        const backend = props.app.backendForTab(tab)
+        const principal = backend.connection.principalGeneration.get()
+        const project = activeProjectId()
+        const revision = tab.store.revision
+        try {
+          const refs = await Promise.all(fileFields.map((field) => {
+            const spec = field.spec.widget!
+            const accept = Array.isArray(spec.options['accept'])
+              ? spec.options['accept'].filter((item): item is string => typeof item === 'string') : []
+            const kind = spec.kind ?? mediaKindForAccept(accept)
+            // An unavailable catalog leaves this field empty, not the placement unfinished.
+            return (kind?.startsWith('model/') === true
+              ? firstModelFile(backend.connection, kind)
+              : firstAssetFile(backend.connection, accept, kind, assetSort())).catch(() => undefined)
+          }))
+          if (!target.isCurrent() || tab.store.revision !== revision || activeProjectId() !== project ||
+            props.app.backendForTab(tab) !== backend || backend.connection.principalGeneration.get() !== principal ||
+            tab.store.predictedNodeId(graphId) !== expectedId || isReadOnlyTab(tab)) return
+          for (const [index, field] of fileFields.entries()) {
+            const ref = refs[index]
+            if (ref !== undefined) values[valueKeyOf(field)] = ref
+          }
+        } finally {
+          target.dispose()
+        }
+      }
       const addInvocation = {
         command: 'node.add',
         params: {
@@ -7923,417 +7977,357 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     canvasEl.addEventListener('pointermove', rememberPointer)
     canvasEl.addEventListener('pointerleave', forgetPointer)
 
-    let fileDropRequest: { readonly cancel: () => void } | undefined
     let fileDragDepth = 0
     const acceptedFileTransfer = (transfer: DataTransfer | null): transfer is DataTransfer =>
       transfer !== null && transfer.types.includes('Files')
 
     const externallyModalLocked = (): boolean =>
       modalPanel() !== '' ||
-      document.querySelector('[aria-modal="true"]:not([data-modal="embedded-file-drop"]):not([data-modal="canvas-import"])') !== null ||
+      document.querySelector('[aria-modal="true"]') !== null ||
       document.querySelector('.widget-editor[data-dismiss-blocked]') !== null
 
     const fileDropDisabledReason = (): string | undefined => {
-      if (externallyModalLocked()) return 'Close the active modal operation before dropping a file.'
+      if (externallyModalLocked()) return message('fileDrop.closeDialog')
       const tab = activeTab()
-      if (tab === undefined) return 'Open an editable workflow before dropping a file.'
-      if (isReadOnlyTab(tab)) return 'Return to the editable workflow before dropping a file.'
+      if (tab === undefined) return message('fileDrop.noWorkflow')
+      if (isReadOnlyTab(tab)) return message('fileDrop.returnToWorkflow')
       return undefined
     }
 
-    const presentFileDrag = (): void => {
-      if (fileDropRequest !== undefined) return
-      const disabledReason = fileDropDisabledReason()
-      presentFileDropResult(disabledReason === undefined
-        ? {
-            state: 'drag',
-            title: 'Drop file on canvas',
-            detail: 'Add a workflow, image, or latent at this position.',
-          }
-        : {
-            state: 'disabled',
-            title: 'File drop unavailable',
-            detail: disabledReason,
-          })
+    const dropRefused = (name: string, reason: string): void => {
+      props.app.showTransientStatus(message('fileDrop.notAdded', { name }), { tone: 'error', detail: reason, detailBelow: true })
+    }
+
+    const tooLarge = (file: File, kind: string, tab: Tab): string | undefined => {
+      if (desktopFileBridge()?.importFile) return undefined
+      const policy = assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits)
+      return policy.maxBytes === undefined || file.size <= policy.maxBytes ? undefined
+        : message('fileDrop.tooLarge', { size: formatByteSize(file.size), limit: policy.label ?? formatByteSize(policy.maxBytes) })
+    }
+
+    const fileKind = (mediaType: string): 'media/image' | 'media/audio' | 'media/video' | 'data/latent' =>
+      mediaType.startsWith('video/') ? 'media/video' : mediaType.startsWith('audio/') ? 'media/audio'
+        : mediaType === 'application/x-comfy-latent' ? 'data/latent' : 'media/image'
+
+    // A node field a dragged file would fill: the topmost node under the
+    // pointer with exactly one open file field taking the file's type.
+    const fileDropFieldAt = (clientX: number, clientY: number, mediaType: string, name: string) => {
+      const tab = activeTab()
+      if (tab === undefined || isReadOnlyTab(tab) || mediaType === '') return undefined
+      const rect = canvasEl.getBoundingClientRect()
+      const world = renderer.toWorld(clientX - rect.left, clientY - rect.top)
+      const node = [...renderer.getScene().nodes].reverse().find((item) => item.source === undefined && item.frame === undefined &&
+        !item.layout.minimized && world.x >= item.x && world.x <= item.x + item.layout.width &&
+        world.y >= item.y && world.y <= item.y + item.layout.height)
+      if (node === undefined) return undefined
+      const rows = node.layout.rows.flatMap((row) => {
+        if (row.kind !== 'widget' || row.readOnly || row.disabled || row.ghost === true || row.spec === undefined ||
+          !assetQuickListAllowed(row.spec, fileRowLiteralType(row), props.app.registryForTab(tab)?.mergeableTypes) || rowIsDriven(node.id, row)) return []
+        const accept = row.spec.options['accept']
+        return Array.isArray(accept) && mediaAcceptsFile(accept.filter((item): item is string => typeof item === 'string'), mediaType, name) ? [row] : []
+      })
+      return rows.length === 1 ? { tab, node, row: rows[0]! } : undefined
+    }
+
+    const draggedFileType = (transfer: DataTransfer): string => {
+      const files = [...transfer.items].filter((item) => item.kind === 'file')
+      return files.length === 1 ? files[0]!.type : ''
     }
 
     const onFileDragEnter = (event: DragEvent): void => {
       if (!acceptedFileTransfer(event.dataTransfer)) return
       event.preventDefault()
       fileDragDepth += 1
-      presentFileDrag()
     }
 
     const onFileDragOver = (event: DragEvent): void => {
       if (!acceptedFileTransfer(event.dataTransfer)) return
       event.preventDefault()
-      if (event.dataTransfer) event.dataTransfer.dropEffect = fileDropDisabledReason() === undefined ? 'copy' : 'none'
-      if (fileDropSurface() === undefined) presentFileDrag()
+      event.dataTransfer.dropEffect = 'copy'
+      const field = fileDropFieldAt(event.clientX, event.clientY, draggedFileType(event.dataTransfer), '')
+      controller.setFileDropTarget(field === undefined ? undefined : { nodeId: field.node.id, valueKey: field.row.valueKey })
     }
 
     const onFileDragLeave = (event: DragEvent): void => {
       if (!acceptedFileTransfer(event.dataTransfer)) return
       fileDragDepth = Math.max(0, fileDragDepth - 1)
-      if (fileDragDepth !== 0) return
-      const surface = fileDropSurface()
-      if (surface?.state === 'drag' || surface?.state === 'disabled') presentFileDropResult(undefined)
+      if (fileDragDepth === 0) controller.setFileDropTarget(undefined)
     }
 
-    // Shared ingress for a single local file entering the canvas, whether
-    // dropped or pasted: identical guards, classification, upload, and atomic
-    // insertion; only the surface wording differs by origin.
-    const ingestCanvasFile = (file: File, position: { x: number; y: number }, origin: 'drop' | 'paste', frame?: SceneNode, placement?: LinkDropContext['destination']): void => {
-      const gerund = origin === 'drop' ? 'dropping a file' : 'pasting an image'
-      const unavailableTitle = origin === 'drop' ? 'File drop unavailable' : 'Paste unavailable'
-      const openedTab = activeTab()
-      if (fileDropRequest !== undefined) {
-        if (openedTab) props.app.reportProblems(openedTab.id, [diag('warning', 'import', 'fileDrop.busy', origin === 'drop' ? 'Wait for the current file drop to finish' : 'Wait for the current file import to finish')])
-        return
-      }
-      presentFileDropResult(undefined)
-      if (!startCanvasFileDrop(externallyModalLocked(), () => {})) {
-        if (openedTab) props.app.reportProblems(openedTab.id, [diag('warning', 'import', 'fileDrop.modalLocked', `Close the active modal operation before ${gerund}`)])
-        presentFileDropResult({
-          state: 'error',
-          title: unavailableTitle,
-          detail: `Close the active modal operation before ${gerund}.`,
-        })
-        return
-      }
-      if (!openedTab || isReadOnlyTab(openedTab)) {
-        presentFileDropResult({
-          state: 'error',
-          title: unavailableTitle,
-          detail: openedTab === undefined
-            ? `Open an editable workflow before ${gerund}.`
-            : `Return to the editable workflow before ${gerund}.`,
-        })
-        return
-      }
-      let tab = openedTab
-      presentFileDropResult({
-        state: 'inspecting',
-        title: origin === 'drop' ? 'Inspecting dropped file' : 'Inspecting pasted image',
-        detail: 'Checking the file before any upload or workflow change.',
-        cancelable: true,
-      })
+    const activeFileDrops = new Set<() => void>()
+    // One drop or paste: the guards that keep its files with the tab, graph
+    // and project they were dropped on, and the Load nodes it is adding.
+    const startCanvasFileDrop = (frame?: SceneNode) => {
+      let tab = activeTab()!
       const navigationGraphId = currentGraphId(tab)
       const graphId = frame?.frame?.graphId ?? navigationGraphId
       const frameOwned = frameOwnerGuard(frame, renderer.getScene())
-      const localPosition = { x: position.x - (frame?.frame?.offsetX ?? 0), y: position.y - (frame?.frame?.offsetY ?? 0) }
       const backend = props.app.backendForTab(tab)
       const project = activeProjectId()
+      const abort = new AbortController()
       let graphRetired = false
       let settled = false
-      const abort = new AbortController()
-      let stopOwnershipWatch = (): void => {}
       let stopGraphOwnerWatch: (() => void) | undefined
-      let modalObserver: MutationObserver | undefined
-      let request: { readonly cancel: () => void } | undefined
       const finish = (): void => {
         if (settled) return
         settled = true
+        activeFileDrops.delete(finish)
         abort.abort()
-        stopOwnershipWatch()
-        modalObserver?.disconnect()
-        if (fileDropRequest === request) fileDropRequest = undefined
-        if (cancelCanvasFileDrop === request?.cancel) cancelCanvasFileDrop = undefined
-        const surface = fileDropSurface()
-        if (surface?.state === 'inspecting' || surface?.state === 'uploading') setFileDropSurface(undefined)
-        setEmbeddedDropChoice((choice) => choice?.valid === ownerLive ? undefined : choice)
-        setCanvasImportChoice((choice) => choice?.valid === ownerLive ? undefined : choice)
+        stopWatches()
+        stopGraphOwnerWatch?.()
+        setPendingDropNodes((items) => items.filter((item) => item.signal !== abort.signal))
+        setDropWorkflowChoice((choice) => choice?.signal === abort.signal ? undefined : choice)
       }
-      const ownerLive = (): boolean => {
+      const live = (): boolean => {
         const continuing = props.app.liveTabContinuing(tab.store)
-        const live = !settled && continuing !== undefined &&
+        const current = !settled && continuing !== undefined &&
           continuing.id === (props.host?.tabId() ?? props.app.activeTabId.get()) &&
-          activeProjectId() === project &&
-          props.app.backendForTab(continuing) === backend && !graphRetired && currentGraphId(continuing) === navigationGraphId &&
-          frameOwned(continuing.store.doc) &&
-          !isReadOnlyTab(continuing) && !externallyModalLocked()
-        if (live && (continuing !== tab || stopGraphOwnerWatch === undefined)) {
+          activeProjectId() === project && props.app.backendForTab(continuing) === backend && !graphRetired &&
+          currentGraphId(continuing) === navigationGraphId && frameOwned(continuing.store.doc) && !isReadOnlyTab(continuing)
+        if (current && (continuing !== tab || stopGraphOwnerWatch === undefined)) {
           stopGraphOwnerWatch?.()
           tab = continuing
           stopGraphOwnerWatch = watchFileDropGraphOwner({
-            graphId,
-            navigationGraphId,
-            graphStillOwned: frameOwned,
-            document: tab.store.document,
-            graphStack: tab.graphStack,
-            cancel: finish,
-            onRetired: () => { graphRetired = true },
+            graphId, navigationGraphId, graphStillOwned: frameOwned,
+            document: tab.store.document, graphStack: tab.graphStack,
+            cancel: finish, onRetired: () => { graphRetired = true },
           })
         }
-        if (!live && !settled) finish()
-        return live
+        if (!current) finish()
+        return current
       }
-      request = { cancel: finish }
-      fileDropRequest = request
-      cancelCanvasFileDrop = request.cancel
-      const cancelIfOwnerLost = (): void => { ownerLive() }
-      const stopActiveWatch = props.app.activeTabId.subscribe(cancelIfOwnerLost)
-      const stopTabsWatch = props.app.tabs.subscribe(cancelIfOwnerLost)
-      const stopTargetsWatch = props.app.tabTargets.subscribe(cancelIfOwnerLost)
-      // Split layout changes can retarget this editor to another tab
-      // without the app-global active tab moving.
-      const stopSplitWatch = props.app.editorSplits.layout.subscribe(cancelIfOwnerLost)
-      stopOwnershipWatch = (): void => { stopActiveWatch(); stopTabsWatch(); stopTargetsWatch(); stopSplitWatch(); stopGraphOwnerWatch?.() }
-      if (!ownerLive()) return
-      modalObserver = new MutationObserver(cancelIfOwnerLost)
-      modalObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-modal', 'data-dismiss-blocked'] })
-      const report = (code: string, message: string, title = 'File could not be added'): void => {
-        props.app.reportProblems(tab.id, [diag('warning', 'import', code, message)])
-        presentFileDropResult({ state: 'error', title, detail: message })
+      const check = (): void => { live() }
+      const watches = [
+        props.app.activeTabId.subscribe(check),
+        props.app.tabs.subscribe(check),
+        props.app.tabTargets.subscribe(check),
+        // Split layout changes can retarget this editor to another tab
+        // without the app-global active tab moving.
+        props.app.editorSplits.layout.subscribe(check),
+      ]
+      const stopWatches = (): void => { for (const stop of watches.splice(0)) stop() }
+      activeFileDrops.add(finish)
+      let running = 0
+      return {
+        get tab() { return tab },
+        backend, graphId, navigationGraphId, frame, signal: abort.signal, live, finish,
+        /** Ends the drop once its last node is added or refused. */
+        hold: () => { running += 1 },
+        release: () => { running -= 1; if (running === 0) finish() },
       }
-      const uploadLimit = (kind: 'media/image' | 'media/video' | 'data/latent'): number | undefined => {
-        return assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits).maxBytes
+    }
+    type CanvasFileDrop = ReturnType<typeof startCanvasFileDrop>
+
+    // A loader that shows the file's picture shows "Adding" where the picture
+    // will be, at the size the renderer gives that kind's preview. One that
+    // names a folder shows it under its outputs, so removing it moves nothing.
+    const pendingDropLayout = (loader: DropLoader, node: NodeData, mediaType: string, typeDisplayNames?: ReadonlyMap<string, string>) => {
+      const base = layoutNode(loader.schema, node, { ...defaultTokens, typeDisplayNames }, measure, widgetMeasure)
+      if (loader.input.widget?.place === true) {
+        const height = defaultTokens.rowHeight * 2 + canvasPaintTokens.node.editorSpace.pad * 2
+        return { ...base, height: base.height + height, minHeight: base.minHeight + height,
+          status: { x: defaultTokens.padX, y: base.height - defaultTokens.padBottom, width: base.width - defaultTokens.padX * 2, height } }
       }
-      const withinUploadLimit = (kind: 'media/image' | 'media/video' | 'data/latent'): boolean => {
-        if (desktopFileBridge()?.importFile) return true
-        const problem = assetUploadSizeProblem(file, kind, assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits))
-        if (problem === undefined) return true
-        finish()
-        report('fileDrop.tooLarge', problem)
-        return false
-      }
-      const openWorkflow = async (document: unknown, originalPrompt?: JsonObject): Promise<void> => {
-        if (!ownerLive()) { finish(); return }
-        setFileDropSurface({
-          state: 'inspecting',
-          title: 'Opening workflow',
-          detail: 'Validating the dropped workflow before opening it.',
-          cancelable: true,
-        })
-        await props.app.importWorkflowFile({ name: `${origin === 'drop' ? 'dropped' : 'pasted'}-workflow.json`, text: async () => JSON.stringify(document) }, ownerLive, originalPrompt)
-        finish()
-      }
-      const loadLatent = async (metadata: LatentMetadata, existing?: AssetRef): Promise<void> => {
-        if (!ownerLive()) { finish(); return }
-        if (!existing && !withinUploadLimit('data/latent')) return
-        let sizeProblem: string | undefined
-        setFileDropSurface({
-          state: 'uploading',
-          title: 'Adding latent',
-          detail: existing ? 'Using the existing file and preparing Load Latent.' : 'Uploading the latent and preparing Load Latent.',
-          cancelable: true,
-        })
-        const outcome = await insertDroppedLatent({
-          file,
-          graphId,
-          position,
-          tabStillOpen: ownerLive,
-          graphStillOwned: () => !graphRetired,
-          currentGraphId: () => currentGraphId(tab),
-          frozen: () => isReadOnlyTab(tab),
-          document: () => tab.store.doc,
-          schemas: () => props.app.registryForTab(tab)?.schemas.values(),
-          predictedNodeId: () => tab.store.predictedNodeId(graphId),
-          upload: async (body) => {
-            if (existing) return existing
-            if (backend.protocol !== 'dinkster') throw new Error('latent upload requires a Dinkster backend')
-            const imported = await importNativeAsset(backend.baseUrl, file, {
-              name: body.name, mediaType: 'application/x-comfy-latent', kind: 'data/latent',
-            }, ownerLive, { signal: abort.signal })
-            if (!ownerLive()) throw new Error('File import cancelled')
-            if (!imported) {
-              sizeProblem = assetUploadSizeProblem(file, 'data/latent', assetUploadPolicy('data/latent', props.app.registryForTab(tab)?.uploadLimits))
-              if (sizeProblem !== undefined) throw new Error(sizeProblem)
-            }
-            return imported ?? backend.connection.uploadLatentAsset(body, { scope: 'local', name: body.name, signal: abort.signal })
-          },
-          dispatch: async (invocation) => (await props.app.dispatchEditTo(tab, invocation)).ok,
-          onInserted: (nodeId) => { if (activeTab() === tab) controller.setSelection([nodeId]) },
-        })
-        const reportable = ownerLive()
-        finish()
-        if (!reportable) return
-        if (outcome === 'inserted') {
-          const facts = [
-            ...(existing ? [{ label: message('canvasImport.machine'), value: backend.label }, { label: message('canvasImport.file'), value: existing.virtualPath }] : []),
-            ...(metadata.vaeHint === undefined ? [] : [{ label: 'VAE source', value: metadata.vaeHint }]),
-            ...(metadata.latentSpace === undefined ? [] : [{ label: 'Latent space', value: metadata.latentSpace }]),
-          ]
-          presentFileDropResult({
-            state: 'success',
-            title: 'Latent added',
-            detail: existing ? 'Using existing file; no copy made. Load Latent was inserted without running the workflow.' : 'Load Latent was inserted without running the workflow.',
-            ...(existing && backend.protocol === 'dinkster' ? { location: { backend, digest: existing.digest, project } } : {}),
-            ...(facts.length === 0 ? {} : { facts }),
-          })
-        } else if (outcome === 'upload-failed') report(sizeProblem ? 'fileDrop.tooLarge' : 'fileDrop.latentUploadFailed', sizeProblem ?? 'Dropped latent upload failed; no node was inserted', 'Latent could not be added')
-        else if (outcome === 'invalid-asset') report('fileDrop.invalidLatentAsset', 'Latent upload returned an incomplete asset reference; no node was inserted', 'Latent could not be added')
-        else if (outcome === 'schema-missing') report('fileDrop.loadLatentUnavailable', 'The active catalog has no canonical Load Latent ASSET node; no node was inserted', 'Load Latent unavailable')
-        else if (outcome === 'rejected') report('fileDrop.insertLatentRejected', 'Load Latent insertion was rejected atomically', 'Latent could not be added')
-      }
-      const recoverLatentWorkflow = async (metadata: LatentMetadata): Promise<void> => {
-        if (metadata.workflow === undefined) { await loadLatent(metadata); return }
-        if (!ownerLive()) { finish(); return }
-        setFileDropSurface({
-          state: 'inspecting',
-          title: 'Recovering latent workflow',
-          detail: 'Validating the embedded workflow before opening it.',
-          cancelable: true,
-        })
-        const imported = await props.app.importWorkflowFile({
-          name: 'dropped-latent-workflow.json',
-          text: async () => JSON.stringify(metadata.workflow),
-        }, ownerLive)
-        if (imported || !ownerLive()) finish()
-        else await loadLatent(metadata)
-      }
-      const uploadMedia = async (mediaType: string, destination?: UploadDestinationChoice, existing?: AssetRef): Promise<void> => {
-        if (!ownerLive()) { finish(); return }
-        const project = activeProjectId()
-        const video = mediaType.startsWith('video/')
-        const noun = video ? 'video' : 'image'
-        const titleNoun = video ? 'Video' : 'Image'
-        const loaderName = video ? 'Load Video' : 'Load Image'
-        const kind = video ? 'media/video' : 'media/image'
-        if (!existing && !withinUploadLimit(kind)) return
-        let uploaded: AssetRef | undefined
-        let sizeProblem: string | undefined
-        setFileDropSurface({
-          state: 'uploading',
-          title: `Adding ${noun}`,
-          detail: existing ? `Using the existing file and preparing ${loaderName}.` : `Importing the ${noun} and preparing ${loaderName}.`,
-          cancelable: true,
-        })
-        const outcome = await insertDroppedMedia({
-          file,
-          mediaType,
-          graphId,
-          navigationGraphId,
-          position: localPosition,
-          tabStillOpen: ownerLive,
-          graphStillOwned: () => !graphRetired,
-          currentGraphId: () => currentGraphId(tab),
-          frozen: () => isReadOnlyTab(tab),
-          document: () => tab.store.doc,
-          schemas: () => props.app.registryForTab(tab)?.schemas.values(),
-          predictedNodeId: () => tab.store.predictedNodeId(graphId),
-          upload: async (body) => {
-            if (backend.protocol !== 'dinkster') throw new Error('asset upload requires a Dinkster backend')
-            if (existing) { uploaded = existing; return existing }
-            const target = {
-              kind, name: body.name, mediaType,
-              ...(destination?.mount ? { mount: destination.mount } : {}),
-              ...(destination?.folder ? { folder: destination.folder } : {}),
-            }
-            const imported = await importNativeAsset(backend.baseUrl, file, target, ownerLive, { signal: abort.signal })
-            if (!ownerLive()) throw new Error('File import cancelled')
-            if (!imported) {
-              sizeProblem = assetUploadSizeProblem(file, kind, assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits))
-              if (sizeProblem !== undefined) throw new Error(sizeProblem)
-            }
-            uploaded = imported ?? await backend.connection.uploadMediaAsset(
-              body.type === mediaType ? body : new File([body], body.name, { type: mediaType }),
-              { ...target, scope: 'local', kind, signal: abort.signal },
-            )
-            return uploaded
-          },
-          dispatch: async (invocation) => (await dispatchInsertion(tab, invocation, placement)).ok,
-          onInserted: (nodeId) => { if (activeTab() === tab) controller.setSelection([placedSceneItemId(frame, nodeId, renderer.getScene())]) },
-        })
-        const reportable = ownerLive()
-        finish()
-        if (!reportable) return
-        if (outcome === 'inserted' && uploaded !== undefined && backend.protocol === 'dinkster') {
-          if (destination) {
-            try { saveUploadDestination(String(backend.id), project, destination) } catch { /* Storage failure does not undo a successful import. */ }
-          }
-          presentFileDropResult({
-            state: 'success',
-            title: `${titleNoun} added`,
-            detail: `${existing ? 'Using existing file; no copy made. ' : ''}${loaderName} was inserted without running the workflow.`,
-            facts: [{ label: message('canvasImport.machine'), value: backend.label }, { label: message('canvasImport.file'), value: uploaded.virtualPath }],
-            location: { backend, digest: uploaded.digest, project },
-          })
+      const audio = mediaType.startsWith('audio/') ? canvasPaintTokens.node.audioPreview : undefined
+      const tokens = audio === undefined ? defaultTokens : { ...defaultTokens, previewMinHeight: audio.minHeight, previewDefaultHeight: audio.minHeight }
+      const widen = (layout: NodeLayout, minWidth: number): NodeLayout =>
+        ({ ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth: Math.max(layout.minWidth, minWidth) })
+      let layout = withPreviewRegion(mediaType.startsWith('video/') ? widen(base, canvasPaintTokens.node.videoPreview.minWidth) : base, tokens)
+      if (audio !== undefined) layout = widen(layout, audio.minWidth)
+      const picture = layout.preview!
+      return { ...layout, status: { x: picture.x, y: picture.y + tokens.previewCaptionHeight,
+        width: picture.width, height: picture.height - tokens.previewCaptionHeight } }
+    }
+
+    // The Load node is drawn where it will go, with the file named in its
+    // field and "Adding" in place of its picture. The workflow changes once,
+    // when the file is added; a refused file leaves no node and no undo step.
+    const addLoadNode = async (drop: CanvasFileDrop, p: {
+      readonly files: readonly File[]
+      readonly mediaType: string
+      readonly loader: DropLoader
+      readonly position: { readonly x: number; readonly y: number }
+      readonly placement?: LinkDropContext['destination']
+    }): Promise<void> => {
+      drop.hold()
+      const own = new AbortController()
+      const stop = (): void => own.abort()
+      drop.signal.addEventListener('abort', stop)
+      let unshow = (): void => {}
+      try {
+        const tab = drop.tab
+        const name = p.files[0]!.name
+        if (drop.backend.protocol !== 'dinkster') { dropRefused(name, message('fileDrop.needsEngine')); return }
+        const connection = drop.backend.connection
+        const kind = fileKind(p.mediaType)
+        const valueKey = p.loader.input.id
+        let folder: { readonly mount: string; readonly name: string } | undefined
+        if (p.loader.input.widget?.place === true) {
+          const mount = (await connection.fetchMountSettings()).importMount
+          if (!drop.live()) return
+          if (mount === undefined) { dropRefused(name, message('fileDrop.noImportFolder')); return }
+          const now = new Date()
+          const two = (value: number) => String(value).padStart(2, '0')
+          folder = { mount, name: `dropped-${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}` }
         }
-        else if (outcome === 'upload-failed') report(sizeProblem ? 'fileDrop.tooLarge' : 'fileDrop.uploadFailed', sizeProblem ?? `${origin === 'drop' ? 'Dropped' : 'Pasted'} ${noun} import failed; no node was inserted`, `${titleNoun} could not be added`)
-        else if (outcome === 'invalid-asset') report('fileDrop.invalidAsset', `${titleNoun} import returned an incomplete asset reference; no node was inserted`, `${titleNoun} could not be added`)
-        else if (outcome === 'schema-missing') report('fileDrop.loaderUnavailable', `The active catalog has no loader accepting this ${noun}; no node was inserted`, `${loaderName} unavailable`)
-        else if (outcome === 'rejected') report('fileDrop.insertRejected', `${loaderName} insertion was rejected atomically`, `${titleNoun} could not be added`)
+        const shown: Json = folder !== undefined ? `mounts/${folder.mount}/${folder.name}` : {
+          digest: `blake3:${'0'.repeat(64)}`, name, size: p.files[0]!.size, mediaType: p.mediaType, virtualPath: '',
+        }
+        const node: NodeData = { id: asNodeId('__file_drop__'), type: p.loader.schema.type, title: p.loader.schema.displayName,
+          values: { ...(defaultValuesOf(p.loader.schema) as Record<string, Json>), [valueKey]: shown } }
+        const layout = pendingDropLayout(p.loader, node, p.mediaType, props.app.registryForTab(tab)?.typeDisplayNames)
+        const total = p.files.reduce((sum, file) => sum + file.size, 0)
+        const received = p.files.map(() => 0)
+        const [progress, setProgress] = createSolidSignal<number | undefined>(0)
+        const pending: PendingDropNode = {
+          tab, graphId: drop.navigationGraphId, signal: drop.signal, name,
+          x: p.position.x, y: p.position.y, width: layout.width, height: layout.height,
+          status: layout.status,
+          progress, stop,
+          paint: (canvas, scale) => {
+            canvas.style.width = `${layout.width * scale}px`
+            canvas.style.height = `${layout.height * scale}px`
+            const painter = new CanvasRenderer(canvas, renderer.getDesignTokens(), widgetPainter())
+            try {
+              painter.setGridVisible(false)
+              painter.setScene({ graphId: '__file_drop__', nodes: [{ id: node.id, x: 0, y: 0, node, layout, isSubgraph: false }],
+                links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] })
+              painter.setViewport({ x: 0, y: 0, scale })
+              painter.renderNow()
+            } finally { painter.dispose() }
+          },
+        }
+        setPendingDropNodes((items) => [...items, pending])
+        unshow = () => setPendingDropNodes((items) => items.filter((item) => item !== pending))
+        const acceptValue = p.loader.input.widget?.options['accept']
+        const accept = Array.isArray(acceptValue) ? acceptValue.filter((item): item is string => typeof item === 'string') : []
+        const assets: AssetRef[] = []
+        for (const [index, file] of p.files.entries()) {
+          const body = file.type === p.mediaType || desktopFileBridge()?.importFile ? file : new File([file], file.name, { type: p.mediaType })
+          const result = await importAssetFile(body, {
+            baseUrl: drop.backend.baseUrl, connection, accept, kind,
+            policy: assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits),
+            destination: folder === undefined ? {} : { mount: folder.mount, folder: folder.name },
+            current: () => !own.signal.aborted && drop.live(), signal: own.signal,
+            onProgress: (value) => {
+              received[index] = value.phase === 'copying' && value.total !== null ? value.received : file.size
+              setProgress(total > 0 ? Math.min(1, received.reduce((sum, item) => sum + item, 0) / total) : undefined)
+            },
+          })
+          if (result === undefined || own.signal.aborted || !drop.live()) return
+          assets.push(result.asset as AssetRef)
+        }
+        const value: Json = folder !== undefined
+          ? assets[0]!.virtualPath.split('/').slice(0, -1).join('/')
+          : assets[0]! as unknown as Json
+        const local = { x: p.position.x - (drop.frame?.frame?.offsetX ?? 0), y: p.position.y - (drop.frame?.frame?.offsetY ?? 0) }
+        const nodeId = drop.tab.store.predictedNodeId(drop.graphId)
+        const outcome = await dispatchInsertion(drop.tab, dropLoaderInvocation(drop.graphId, local, p.loader, value), p.placement, () => {})
+        if (!outcome.ok) { dropRefused(name, outcome.diagnostics.map((item) => item.message).join(' ')); return }
+        if (nodeId !== undefined && activeTab() === drop.tab) controller.setSelection([placedSceneItemId(drop.frame, nodeId, renderer.getScene())])
+      } catch (error) {
+        if (!own.signal.aborted && drop.live()) dropRefused(p.files[0]!.name, error instanceof FileImportError ? error.message : failureMessage(error))
+      } finally {
+        drop.signal.removeEventListener('abort', stop)
+        unshow()
+        drop.release()
       }
-      const loadMedia = async (mediaType: string): Promise<void> => {
-        if (!ownerLive()) { finish(); return }
-        setEmbeddedDropChoice(undefined)
-        if (backend.protocol !== 'dinkster') { finish(); report('fileDrop.uploadFailed', 'Asset uploads require a native Dinkster backend'); return }
-        const video = mediaType.startsWith('video/')
-        const kind = video ? 'media/video' : 'media/image'
-        if (!withinUploadLimit(kind)) return
-        const maxBytes = await nativeFileImportAvailable(backend.baseUrl) ? undefined : uploadLimit(kind)
-        if (!ownerLive()) return
-        setFileDropSurface(undefined)
-        setCanvasDestination(readUploadDestination(String(backend.id), activeProjectId()))
-        const choice = singleUseFileDropChoice(() => setCanvasImportChoice(undefined))
-        setCanvasImportChoice({
-          backend, name: file.name, video, ...(maxBytes === undefined ? {} : { maxBytes }), valid: ownerLive,
-          confirm: (destination) => { choice.run(() => { void uploadMedia(mediaType, destination) }) },
-          cancel: () => { choice.run(finish) },
-        })
-      }
+    }
+
+    // A dropped workflow opens as it always has; a latent holding one opens
+    // that workflow, or becomes Load Latent when it cannot open.
+    const openDroppedWorkflow = async (drop: CanvasFileDrop, document: unknown, name: string, prompt?: JsonObject): Promise<boolean> => {
+      drop.hold()
+      try { return await props.app.importWorkflowFile({ name, text: async () => JSON.stringify(document) }, drop.live, prompt) }
+      finally { drop.release() }
+    }
+
+    // Shared ingress for local files entering the canvas, whether dropped or
+    // pasted: the same guards, the same nodes, the same refusals.
+    const ingestCanvasFiles = (files: readonly File[], position: { x: number; y: number }, pointer: { x: number; y: number } | undefined, frame?: SceneNode, placement?: LinkDropContext['destination']): void => {
+      const disabled = fileDropDisabledReason()
+      if (disabled !== undefined) { dropRefused(files[0]!.name, disabled); return }
+      const drop = startCanvasFileDrop(frame)
+      drop.hold()
       void (async () => {
-        if (backend.protocol === 'dinkster') {
+        const classified: { readonly file: File; readonly mediaType: string; readonly embedded?: { readonly workflow: unknown; readonly prompt?: JsonObject } }[] = []
+        for (const file of files) {
           let existing: AssetRef | undefined
-          try { existing = await resolveDroppedAsset(backend.baseUrl, file, ownerLive) }
-          catch {
-            if (ownerLive()) { finish(); report('fileDrop.nativeResolutionFailed', 'Could not resolve the existing file. Nothing was uploaded.') }
-            return
+          if (drop.backend.protocol === 'dinkster') {
+            try { existing = await resolveDroppedAsset(drop.backend.baseUrl, file, drop.live) }
+            catch (error) { if (drop.live()) dropRefused(file.name, (error as Error).message); continue }
           }
-          if (!ownerLive()) return
-          if (existing) {
-            if (existing.mediaType === 'image/png' || existing.mediaType === 'image/jpeg' || existing.mediaType === 'image/webp' || existing.mediaType.startsWith('video/')) {
-              await uploadMedia(existing.mediaType, undefined, existing)
-            } else if (existing.mediaType === 'application/x-comfy-latent') {
-              await loadLatent({}, existing)
-            } else {
-              finish()
-              report('fileDrop.unsupportedNativeAsset', 'The existing file is not a supported image, video or latent; no node was inserted. Nothing was uploaded.')
-            }
-            return
-          }
-        }
-        return classifyDroppedFile(file)
-      })().then((classification) => {
-        if (classification === undefined) return
-        if (fileDropRequest !== request || !ownerLive()) {
-          finish()
-          return
-        }
-        if (classification.kind === 'rejected') {
-          finish()
-          // The classifier words its messages for the drop path; reword the
-          // codes a pasted clipboard blob can reach so the surface says so.
-          const pasteMessages: Partial<Record<string, string>> = {
-            'fileDrop.invalidSize': 'Pasted image is empty or exceeds the safe size limit',
-            'fileDrop.readFailed': 'Pasted image could not be read',
-            'fileDrop.unsupported': 'Unsupported pasted image type',
-          }
-          report(classification.code, (origin === 'paste' ? pasteMessages[classification.code] : undefined) ?? classification.message)
-        } else if (classification.kind === 'workflow') {
-          void openWorkflow(classification.document)
-        } else if (classification.kind === 'latent') {
-          void recoverLatentWorkflow(classification.metadata)
-        } else if (classification.kind === 'image' && classification.embeddedWorkflow !== undefined) {
-          const choice = singleUseFileDropChoice(() => setEmbeddedDropChoice(undefined))
-          const cancel = (): void => { choice.run(finish) }
-          setEmbeddedDropChoice({
-            loadImage: () => { choice.run(() => { void loadMedia(classification.mediaType) }) },
-            openWorkflow: () => { choice.run(() => { void openWorkflow(classification.embeddedWorkflow, classification.embeddedPrompt) }) },
-            cancel,
-            valid: ownerLive,
+          if (!drop.live()) return
+          if (existing !== undefined) { classified.push({ file, mediaType: existing.mediaType }); continue }
+          const classification = await classifyDroppedFile(file)
+          if (!drop.live()) return
+          if (classification.kind === 'rejected') dropRefused(file.name, classification.code === 'fileDrop.unsupported' ? message('fileDrop.noLoader') : classification.message)
+          else if (classification.kind === 'workflow') {
+            if (files.length === 1) await openDroppedWorkflow(drop, classification.document, file.name)
+            else dropRefused(file.name, message('fileDrop.workflowAlone'))
+          } else if (classification.kind === 'latent') {
+            if (classification.metadata.workflow !== undefined &&
+              await openDroppedWorkflow(drop, classification.metadata.workflow, 'dropped-latent-workflow.json')) continue
+            if (!drop.live()) return
+            classified.push({ file, mediaType: 'application/x-comfy-latent' })
+          } else classified.push({
+            file, mediaType: classification.mediaType,
+            ...('embeddedWorkflow' in classification && classification.embeddedWorkflow !== undefined ? {
+              embedded: { workflow: classification.embeddedWorkflow, ...(classification.embeddedPrompt === undefined ? {} : { prompt: classification.embeddedPrompt }) },
+            } : {}),
           })
-        } else {
-          void loadMedia(classification.mediaType)
         }
-      }, () => {
-        if (fileDropRequest !== request || !ownerLive()) {
-          finish()
+        const schemas = [...(props.app.registryForTab(drop.tab)?.schemas.values() ?? [])]
+        const loaderFor = (item: (typeof classified)[number]): DropLoader | undefined => {
+          const loader = dropLoader(schemas, item.mediaType, item.file.name)
+          if (loader === undefined) dropRefused(item.file.name, message('fileDrop.noLoader'))
+          return loader
+        }
+        const admitted = classified.filter((item) => {
+          const problem = tooLarge(item.file, fileKind(item.mediaType), drop.tab)
+          if (problem !== undefined) dropRefused(item.file.name, problem)
+          return problem === undefined
+        })
+        // A picture or video that holds its workflow asks which one is meant.
+        const only = admitted.length === 1 && files.length === 1 ? admitted[0]! : undefined
+        if (only?.embedded !== undefined) {
+          const loader = loaderFor(only)
+          drop.hold()
+          setDropWorkflowChoice({
+            signal: drop.signal, name: only.file.name, video: only.mediaType.startsWith('video/'),
+            x: pointer?.x ?? canvasEl.getBoundingClientRect().left + canvasEl.clientWidth / 2,
+            y: pointer?.y ?? canvasEl.getBoundingClientRect().top + canvasEl.clientHeight / 2,
+            open: () => {
+              setDropWorkflowChoice(undefined)
+              void openDroppedWorkflow(drop, only.embedded!.workflow, only.file.name, only.embedded!.prompt).finally(drop.release)
+            },
+            ...(loader === undefined ? {} : { use: () => {
+              setDropWorkflowChoice(undefined)
+              void addLoadNode(drop, { files: [only.file], mediaType: only.mediaType, loader, position, ...(placement === undefined ? {} : { placement }) }).finally(drop.release)
+            } }),
+            dismiss: () => { setDropWorkflowChoice(undefined); drop.release() },
+          })
           return
         }
-        finish()
-        report('fileDrop.readFailed', origin === 'drop' ? 'Dropped file could not be read' : 'Pasted image could not be read')
-      })
+        // Several pictures become one node reading them as a folder; every
+        // other file becomes its own node, set out in a column.
+        const pictures = admitted.filter((item) => item.mediaType.startsWith('image/'))
+        const folderLoader = pictures.length > 1 ? dropFolderLoader(schemas, pictures[0]!.mediaType) : undefined
+        const groups = [
+          ...(folderLoader !== undefined ? [{ files: pictures.map((item) => item.file), mediaType: pictures[0]!.mediaType, loader: folderLoader }] : []),
+          ...admitted.filter((item) => folderLoader === undefined || !item.mediaType.startsWith('image/')).flatMap((item) => {
+            const loader = loaderFor(item)
+            return loader === undefined ? [] : [{ files: [item.file], mediaType: item.mediaType, loader }]
+          }),
+        ]
+        let y = position.y
+        for (const group of groups) {
+          void addLoadNode(drop, { ...group, position: { x: position.x, y }, ...(placement === undefined ? {} : { placement }) })
+          // The next node goes under this one as it is drawn while adding.
+          y += pendingDropLayout(group.loader, { id: asNodeId('__file_drop__'), type: group.loader.schema.type,
+            values: defaultValuesOf(group.loader.schema) as Record<string, Json> }, group.mediaType).height + defaultTokens.rowHeight
+        }
+      })().catch(() => { if (drop.live()) dropRefused(files[0]!.name, message('fileDrop.readFailed')) }).finally(drop.release)
     }
 
     const onFileDrop = (event: DragEvent): void => {
@@ -8341,17 +8335,36 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!acceptedFileTransfer(transfer)) return
       event.preventDefault()
       fileDragDepth = 0
-      if (transfer.files.length !== 1) {
-        const tab = activeTab()
-        if (tab) props.app.reportProblems(tab.id, [diag('warning', 'import', 'fileDrop.multipleFiles', 'Drop exactly one file at a time')])
-        presentFileDropResult({ state: 'error', title: 'File not added', detail: 'Drop exactly one file at a time.' })
+      controller.setFileDropTarget(undefined)
+      const files = [...transfer.files]
+      if (files.length === 0) return
+      // A file dropped onto a node's matching field fills that field; the
+      // field changes only once the file is added, so a refusal loses nothing.
+      const field = files.length === 1 ? fileDropFieldAt(event.clientX, event.clientY, files[0]!.type, files[0]!.name) : undefined
+      if (field !== undefined && fileDropDisabledReason() === undefined) {
+        const problem = tooLarge(files[0]!, fileKind(files[0]!.type), field.tab)
+        if (problem !== undefined) { dropRefused(files[0]!.name, problem); return }
+        const row = field.row
+        void assetFieldImports.start({
+          tab: field.tab, graphId: currentGraphId(field.tab), label: row.name ?? row.label,
+          target: {
+            kind: 'input', nodeId: field.node.id, valueKey: row.valueKey,
+            ...(row.familyOwner !== undefined ? { familyOwner: row.familyOwner } : {}),
+            ...(row.materialize !== undefined ? { materialize: row.materialize } : {}),
+            ...(row.selector !== undefined ? { selector: row.selector } : {}),
+          },
+          spec: row.spec, viewId: row.viewId, declaredType: fileRowLiteralType(row),
+          ...(row.sourceFilename !== undefined ? { sourceFilename: row.sourceFilename } : {}),
+          ...(props.app.registryForTab(field.tab)?.mergeableTypes !== undefined ? { mergeableTypes: props.app.registryForTab(field.tab)!.mergeableTypes! } : {}),
+          multiline: false,
+          rect: { x: field.node.x, y: field.node.y + row.y, width: field.node.layout.width, height: row.height },
+          initial: field.node.node.values[row.valueKey] ?? null,
+        }, files[0]!, { remember: false }, (reason) => dropRefused(files[0]!.name, reason))
         return
       }
-      const file = transfer.files[0]
-      if (!file) return
       const rect = canvasEl.getBoundingClientRect()
       const world = renderer.toWorld(event.clientX - rect.left, event.clientY - rect.top)
-      ingestCanvasFile(file, { x: Math.round(world.x), y: Math.round(world.y) }, 'drop')
+      ingestCanvasFiles(files, { x: Math.round(world.x), y: Math.round(world.y) }, { x: event.clientX, y: event.clientY })
     }
     canvasEl.addEventListener('dragenter', onFileDragEnter)
     canvasEl.addEventListener('dragover', onFileDragOver)
@@ -8518,7 +8531,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const file = new File([image.blob], pastedImageName(image.mediaType), { type: image.mediaType })
             const rect = canvasEl.getBoundingClientRect()
             const position = anchor ?? renderer.toWorld(rect.width / 2, rect.height / 2)
-            ingestCanvasFile(file, { x: Math.round(position.x), y: Math.round(position.y) }, 'paste', frame, destination)
+            ingestCanvasFiles([file], { x: Math.round(position.x), y: Math.round(position.y) }, undefined, frame, destination)
             return
           }
         }
@@ -8847,7 +8860,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       canvasEl.removeEventListener('dragover', onFileDragOver)
       canvasEl.removeEventListener('dragleave', onFileDragLeave)
       canvasEl.removeEventListener('drop', onFileDrop)
-      fileDropRequest?.cancel()
+      for (const finish of [...activeFileDrops]) finish()
       if (savePressTimer !== undefined) clearTimeout(savePressTimer)
       camera.dispose()
       minimap.dispose()
@@ -9048,65 +9061,46 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           activePoint={(item) => { void editorViewport(); return semanticPinPoint(item) }}
         />
       </Show>
-      <Show when={fileDropSurface()} keyed>
-        {(surface) => {
-          const busy = surface.state === 'inspecting' || surface.state === 'uploading'
-          const stateIcon = surface.state === 'success'
-            ? CheckCircle2
-            : surface.state === 'error' || surface.state === 'disabled'
-              ? TriangleAlert
-              : busy ? LoaderCircle : FileUp
-          return (
-            <section
-              class="canvas-file-drop-surface"
-              data-testid="canvas-file-drop-surface"
-              data-state={surface.state}
-              data-has-location={surface.location === undefined ? undefined : 'true'}
-              role={surface.state === 'error' || surface.state === 'disabled' ? 'alert' : 'status'}
-              aria-live={surface.state === 'error' || surface.state === 'disabled' ? 'assertive' : 'polite'}
-              aria-busy={busy ? 'true' : undefined}
-            >
-              <div class="canvas-file-drop-card">
-                <span class="canvas-file-drop-icon" aria-hidden="true"><Icon icon={stateIcon} /></span>
-                <div class="canvas-file-drop-copy">
-                  <strong>{surface.title}</strong>
-                  <span>{surface.detail}</span>
-                  <Show when={surface.facts !== undefined && surface.facts.length > 0}>
-                    <dl class="canvas-file-drop-facts">
-                      <For each={surface.facts}>{(fact) => <><dt>{fact.label}</dt><dd>{fact.value}</dd></>}</For>
-                    </dl>
-                  </Show>
-                  <Show when={surface.location} keyed>{(location) => <AssetFileLocation
-                    connection={location.backend.connection} backendUrl={location.backend.baseUrl}
-                    digest={location.digest} project={location.project}
-                    isCurrent={() => {
-                      const tab = activeTab()
-                      return tab !== undefined && props.app.backendForTab(tab) === location.backend && activeProjectId() === location.project
-                    }} />}</Show>
-                </div>
-                <Show when={surface.cancelable} fallback={
-                  <Show when={surface.state === 'success' || surface.state === 'error'}>
-                    <ProductButton variant="ghost" size="compact"
-                      type="button"
-                      class="canvas-file-drop-action"
-                      aria-label={`Dismiss ${surface.title}`}
-                      onClick={() => presentFileDropResult(undefined)}
-                    >
-                      <Icon icon={X} />
-                    </ProductButton>
-                  </Show>
-                }>
-                  <ProductButton icon={X} size="compact"
-                    type="button"
-                    class="canvas-file-drop-action"
-                    onClick={() => cancelCanvasFileDrop?.()}
-                  >Cancel</ProductButton>
-                </Show>
-              </div>
-            </section>
-          )
-        }}
-      </Show>
+      <For each={pendingDropNodes()}>{(item) => {
+        const rect = () => {
+          const tab = activeTab()
+          if (tab !== item.tab || currentGraphId(tab) !== item.graphId) return undefined
+          const box = { x: item.x, y: item.y, width: item.width, height: item.height }
+          return mediaScreenRect(box, { ...box, x: 0, y: 0 }, editorViewport(), canvasClientRect())
+        }
+        const copy = () => {
+          const progress = item.progress()
+          const percent = progress === undefined ? undefined : `${Math.round(progress * 100)}%`
+          return {
+            phase: 'copying' as const,
+            label: message('fileDrop.adding'),
+            amount: percent,
+            description: percent === undefined ? message('fileDrop.addingFile', { name: item.name }) : message('fileDrop.addingFileAmount', { name: item.name, percent }),
+            value: progress,
+            stopLabel: message('assets.import.stop'),
+            onStop: item.stop,
+          }
+        }
+        return <Show when={rect()}>{(screen) => <EditorSpaceOverlay rect={screen()} canvas={canvasEl} world={item.status}
+          scale={editorViewport().scale} class="canvas-pending-drop" worldClass="canvas-pending-drop-picture" testId="canvas-pending-drop"
+          under={<canvas class="canvas-pending-drop-node" role="img" aria-label={item.name} ref={(canvas) => {
+            createEffect(() => item.paint(canvas, editorViewport().scale))
+          }} />}>
+          <CanvasFileCopy state={copy()} />
+        </EditorSpaceOverlay>}</Show>
+      }}</For>
+      <Show when={dropWorkflowChoice()} keyed>{(choice) => <ProductPointerChoice data-testid="drop-workflow-choice"
+        ref={(element) => queueMicrotask(() => {
+          const box = element.getBoundingClientRect()
+          element.style.left = `${Math.max(12, Math.min(choice.x, window.innerWidth - box.width - 12))}px`
+          element.style.top = `${Math.max(12, Math.min(choice.y, window.innerHeight - box.height - 12))}px`
+        })}
+        message={message('fileDrop.holdsWorkflow', { name: choice.name })}
+        onDismiss={choice.dismiss}
+        actions={[
+          { label: message('fileDrop.openItsWorkflow'), icon: Workflow, onSelect: choice.open },
+          ...(choice.use === undefined ? [] : [{ label: message(choice.video ? 'fileDrop.useAsVideo' : 'fileDrop.useAsImage'), icon: choice.video ? Film : ImageIcon, onSelect: choice.use }]),
+        ]} />}</Show>
       <Show when={gestureRefusal()} keyed>
         {(refusal) => (
           <ProductRefusal
@@ -9253,21 +9247,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...stop,
           }
         }
-        return <Show when={projected()}>{(rect) => <div class="node-editor-space-overlay"
-          data-testid="asset-field-import-status" data-phase={item()!.state.phase}
-          style={overlayClipStyle(rect(), canvasEl, editorCovers(item()!))}
-          onWheel={(event) => forwardOverlayWheel(event, canvasEl)}>
-          <div class="node-editor-space-world" style={{ width: `${item()!.space.width}px`, height: `${item()!.space.height}px`, transform: `scale(${editorViewport().scale})` }}>
-            <CanvasEditorSpace ref={(element) => { element.style.inset = '0' }}>
-              <Show when={refusal()} fallback={<CanvasFileCopy state={copyState()} />}>
-                {(state) => <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message('assets.import.refused'),
-                  body: state().message }}>
-                  {message('assets.import.refused')}
-                </CanvasEditorNote>}
-              </Show>
-            </CanvasEditorSpace>
-          </div>
-        </div>}</Show>
+        return <Show when={projected()}>{(rect) => <EditorSpaceOverlay rect={rect()} canvas={canvasEl} covers={editorCovers(item()!)}
+          world={{ x: 0, y: 0, width: item()!.space.width, height: item()!.space.height }} scale={editorViewport().scale}
+          testId="asset-field-import-status" phase={item()!.state.phase}>
+          <CanvasEditorSpace ref={(element) => { element.style.inset = '0' }}>
+            <Show when={refusal()} fallback={<CanvasFileCopy state={copyState()} />}>
+              {(state) => <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message('assets.import.refused'),
+                body: state().message }}>
+                {message('assets.import.refused')}
+              </CanvasEditorNote>}
+            </Show>
+          </CanvasEditorSpace>
+        </EditorSpaceOverlay>}</Show>
       }}</For>
       <For each={visibleEditorSpaceKeys()}>{(key) => {
         const item = () => editorSpaceByKey().get(key)
@@ -9568,10 +9559,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         createEffect(() => {
           docTick()
           const at = valueTarget()
-          if (at === undefined || !['core.crop', 'core.trim'].includes(at.current.row.viewId)) return
+          if (at === undefined || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return
           const graph = at.tab.store.doc.graphs[at.target.graphId]
           const resolve = props.app.registryForTab(at.tab)?.resolve
-          const inputId = at.current.field.parts?.reads[at.current.row.viewId === 'core.crop' ? 'input' : 'video']
+          const inputId = at.current.field.parts?.reads[{ 'core.crop': 'input', 'core.shape': 'image' }[at.current.row.viewId] ?? 'video']
           const backend = props.app.backendForTab(at.tab)
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
@@ -9599,11 +9590,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
         const mediaPicture = () => {
           const at = valueTarget()
-          if (!at || !['core.crop', 'core.trim'].includes(at.current.row.viewId)) return undefined
+          if (!at || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return undefined
           const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
           const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
-          const defaults = schema ? defaultValuesOf(schema) : {}
-          const row = (part: string) => at.current.field.parts?.writes[part]
+          // A field with nothing stored holds what its row shows: an automatic
+          // field's value in use, else its widget's default, in the scope the
+          // node's choices make active.
+          const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node)) : []
+          const shown = (key: string): Json | undefined => {
+            const input = inputs.find((item) => valueKeyOf(item) === key)
+            return (input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget))) as Json | undefined
+          }
+          const row = (part: string) => at.current.field.parts?.writes[part] ?? at.current.field.parts?.reads[part]
           const fixed = (part: string) => {
             const live = item()
             const graph = at.tab.store.doc.graphs[at.target.graphId]
@@ -9620,7 +9618,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
           return {
             field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part]
-              : row(part) === undefined ? undefined : node?.values[row(part)!] ?? defaults[row(part)!]) as Json | undefined,
+              : row(part) === undefined ? undefined : node?.values[row(part)!] ?? shown(row(part)!)) as Json | undefined,
             choice: (id: string) => node?.dynamic?.[id]?.selected,
             fixed,
             wireColor: (part: string) => {
@@ -9628,7 +9626,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               const input = elabInputsOf(elaborateInterface(schema, node)).find((input) => input.spec.id === row(part))
               return input ? presentedType(defaultTokens, input.spec.type).color : undefined
             },
-            commit: (values: Readonly<Record<string, number>>) => {
+            commit: (values: Readonly<Record<string, Json>>) => {
               const live = item()
               if (!live || live.field.readOnly || live.field.disabled) return
               const written = Object.fromEntries(Object.entries(values).flatMap(([part, value]) => {
@@ -9645,7 +9643,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           // The size the picture knows is stored only with the person's own
           // edit of this node, in the same undo step; opening never writes it.
           const source = pictureSource(), editor = mediaPicture(), at = valueTarget()
-          if (!source || !editor || !at || source.owner !== pictureOwner()) return
+          if (!source || !editor || !at || source.owner !== pictureOwner() || at.current.row.viewId === 'core.shape') return
           const facts = at.current.row.viewId === 'core.crop'
             ? { last_width: source.media.width, last_height: source.media.height }
             : { last_fps: source.media.fps, last_duration: source.duration }
@@ -9772,11 +9770,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <Show when={cameraAngle()}>
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
-              <Show when={mediaPicture()}>{(at) => <Show when={item()?.row.viewId === 'core.crop'} fallback={
+              <Show when={mediaPicture()}>{(at) => <Switch>
+                <Match when={item()?.row.viewId === 'core.shape'}>
+                  <ShapeSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
+                    color={presentedType(defaultTokens, { kind: 'concrete', name: 'MASK' }).color}
+                    measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
+                </Match>
+                <Match when={true}><Show when={item()?.row.viewId === 'core.crop'} fallback={
                 <TrimSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
                   measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
               }><CropSpace source={pictureSource()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
-                measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} /></Show>}</Show>
+                measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} /></Show></Match>
+              </Switch>}</Show>
               <Show when={compare()?.owner} keyed>
                 {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0}
                   measured={(height) => { const current = item(); if (current !== undefined) measureEditorControls(current, height) }} />}
@@ -9867,6 +9872,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           images={[viewer().item]}
           initialIndex={0}
           provenance={mediaViewerProvenance(viewer().title)}
+          tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === outputViewerProvenance()?.backendId)?.baseUrl}
           onRequestClose={closeMediaViewer}
         />}
@@ -9878,6 +9884,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             batch={viewer().preview.output.batch}
             initialIndex={viewer().preview.output.index}
             provenance={viewer().provenance}
+            tabs={props.app.pages}
             backendUrl={props.app.backends.get().find((backend) => backend.id === viewer().provenance.backendId)?.baseUrl}
             onRequestClose={closeOutputViewer}
           />}
@@ -9944,43 +9951,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         actionLabel={message('boundaryPanel.promotion.action', { name: promotion.destination })}
         pending={promotionPending()} error={promotionError()}
         onConfirm={() => void confirmAncestorPromotion()} onCancel={promotion.cancel} />}</Show>
-      <Show when={canvasImportChoice()} keyed>{(choice) => <ModalSurface
-        title={message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog" focusArrives
-        onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); choice.cancel() } }}
-        closeLabel={message('canvasImport.cancel')} onRequestClose={choice.cancel}>
-        <div class="canvas-import-choice">
-          <p>{message('canvasImport.description', { name: choice.name })}</p>
-          <Show when={choice.maxBytes !== undefined}><p data-testid="canvas-import-limit">{message('canvasImport.limit', { size: formatByteSize(choice.maxBytes!) })}</p></Show>
-          <UploadDestination connection={choice.backend.connection} machine={choice.backend.label} multipleMachines={backends().length > 1}
-            value={canvasDestination()} onChange={setCanvasDestination} onAvailabilityChange={setCanvasDestinationAvailable} />
-          <ProductActionFooter>
-            <ProductButton icon={X} type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
-            <Show when={canvasDestinationAvailable()}><ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" ref={focusOnArrival} onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton></Show>
-          </ProductActionFooter>
-        </div>
-      </ModalSurface>}</Show>
-      <Show when={embeddedDropChoice()} keyed>
-        {(choice) => (
-          <ModalSurface
-            title="Embedded workflow found"
-            ariaLabel="Choose how to open the dropped PNG"
-            describedBy="embedded-drop-description"
-            modalId="embedded-file-drop"
-            testId="embedded-file-drop-dialog"
-            closeLabel="Cancel dropped PNG"
-            onRequestClose={choice.cancel}
-          >
-            <div class="embedded-file-drop-choice">
-              <p id="embedded-drop-description">This PNG contains a Comfy workflow. Choose one action; nothing runs automatically.</p>
-              <ProductActionFooter>
-                <ProductButton icon={Images} type="button" variant="primary" autofocus onClick={choice.loadImage}>Load image</ProductButton>
-                <ProductButton icon={Workflow} type="button" onClick={choice.openWorkflow}>Open embedded workflow</ProductButton>
-                <ProductButton icon={X} type="button" onClick={choice.cancel}>Cancel</ProductButton>
-              </ProductActionFooter>
-            </div>
-          </ModalSurface>
-        )}
-      </Show>
       <Show when={controllerMenu()}>
         {(menu) => (
           <div

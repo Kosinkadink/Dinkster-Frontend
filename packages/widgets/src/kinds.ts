@@ -123,10 +123,8 @@ export const intKind: WidgetKind<IntegerWidgetValue> = {
 }
 
 /**
- * NumberWidget edits quantize by positive round, then toFixed(precision), then
- * clamp to bounds; absent precision uses max(0, -floor(log10(round))). False or
- * absent round preserves parsed precision. Step and display formatting do not
- * round stored values. The app commit gate owns this editing-only conversion.
+ * NumberWidget commits use precision and multiple independently of step.
+ * Formatting shows the stored value without hiding digits.
  */
 export const floatKind: WidgetKind<number> = {
   type: 'FLOAT',
@@ -175,6 +173,7 @@ export const imageCompareKind: WidgetKind<null> = {
 
 export const cropKind: WidgetKind<null> = { ...imageCompareKind, type: 'CROP', defaultView: () => 'core.crop' }
 export const trimKind: WidgetKind<null> = { ...imageCompareKind, type: 'TRIM', defaultView: () => 'core.trim' }
+export const shapeKind: WidgetKind<null> = { ...imageCompareKind, type: 'SHAPE', defaultView: () => 'core.shape' }
 export const videoFramesKind: WidgetKind<null> = {
   ...imageCompareKind,
   type: 'VIDEO_FRAMES',
@@ -656,7 +655,7 @@ const positioned = (count: string, items: readonly string[]): string[] =>
 const fmt = (v: unknown): string =>
   typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '.0')) : String(v ?? '')
 
-/** FLOAT compact text keeps schema precision as its minimum, never hiding a nonzero value. */
+/** FLOAT compact text shows the stored value, with one decimal for whole values. */
 export function formatCompactFloat(value: number, spec: WidgetSpec): string {
   return formatWidgetValue(value, spec)
 }
@@ -1107,6 +1106,13 @@ export const cropView: WidgetView<null> = {
   },
   readout: () => [],
 }
+export const shapeView: WidgetView<null> = {
+  ...makeCompactView<null>('core.shape', 'SHAPE'),
+  drawCompact(ctx, _value, spec, state) {
+    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '', t('shapeWidget.open'), state, 'widget.edit', false, { labelFirst: true })
+  },
+  readout: () => [],
+}
 export const trimView: WidgetView<null> = {
   ...makeCompactView<null>('core.trim', 'TRIM'),
   drawCompact(ctx, _value, spec, state) {
@@ -1258,11 +1264,11 @@ export const widgetRegistrationDoors = (registry: WidgetRegistry): WidgetRegistr
 
 export function registerCoreWidgets(doors: WidgetRegistrationDoors): void {
   for (const kind of [intKind, floatKind, stringKind, secretKind, booleanKind, comboKind, multiComboKind,
-    listKind, colorKind, curveKind, compositorKind, assetKind, mountKind, load3dKind, cropKind, trimKind, buttonKind, markdownKind, audioRecordKind, webcamKind, boundingBoxKind, imageCompareKind, videoFramesKind, painterKind, cameraAngleKind, saveTargetKind]) {
+    listKind, colorKind, curveKind, compositorKind, assetKind, mountKind, load3dKind, cropKind, trimKind, shapeKind, buttonKind, markdownKind, audioRecordKind, webcamKind, boundingBoxKind, imageCompareKind, videoFramesKind, painterKind, cameraAngleKind, saveTargetKind]) {
     doors.widgetKind(kind.type, kind as WidgetKind)
   }
   for (const view of [numberView, floatNumberView, floatSliderView, lineView, textView, toggleView, selectView,
-    multiSelectView, listView, colorView, integerColorView, curveView, compositorView, assetView, secretView, mountView, load3dView, cropView, trimView, buttonView, markdownView, audioRecordView, webcamView, boundingBoxView, imageCompareView, videoFramesView, painterView, cameraAngleView, saveTargetView]) {
+    multiSelectView, listView, colorView, integerColorView, curveView, compositorView, assetView, secretView, mountView, load3dView, cropView, trimView, shapeView, buttonView, markdownView, audioRecordView, webcamView, boundingBoxView, imageCompareView, videoFramesView, painterView, cameraAngleView, saveTargetView]) {
     doors.widgetView(view.id, view as WidgetView)
   }
   for (const renderer of [imagePreviewRenderer, videoPreviewRenderer, audioPreviewRenderer, model3dPreviewRenderer]) {

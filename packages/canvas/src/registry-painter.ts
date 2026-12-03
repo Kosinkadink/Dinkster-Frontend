@@ -110,6 +110,7 @@ const RAISED_ROW_ICONS: Readonly<Record<string, NonNullable<ToolboxButton['icon'
   'core.mount': 'folder-output',
   'core.crop': 'crop',
   'core.trim': 'film',
+  'core.shape': 'shapes',
   'core.list': 'list',
   'core.curve': 'spline',
   'core.secret': 'key-round',
@@ -304,7 +305,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     }
     const rowAlpha = ctx.globalAlpha
     // An unset limit stays quiet even when there is no derived number to show.
-    if (unsetNumber && value === undefined && automatic === undefined) ctx.globalAlpha *= paint.connectedOpacity
+    // A setting looked for upstream and not found is an ordinary empty field.
+    if (unsetNumber && value === undefined && automatic === undefined && row.upstreamSetting !== true) ctx.globalAlpha *= paint.connectedOpacity
     // The same word as the open field's mark, in the current language.
     const valueWord = row.kept !== undefined ? KEPT_WORD : automatic !== undefined ? translate('automaticField.auto') : undefined
     const automaticDot = row.kept === undefined && automatic?.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
@@ -387,6 +389,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const valueRight = controller === undefined ? width - rightControl : controllerChipTextRight(width, rowHeight, geometry)
     const fieldWidth = Math.max(0, valueRight - leftControl)
     const multiline = row.viewId === 'core.text'
+    const multilineWordReserve = multiline && automatic !== undefined && row.kept === undefined ? wordReserve + paint.labelValueGap : 0
     const multilineLabelHeight = tokens.multilineText.labelHeight
     const multilineGutter = tokens.multilineText.scrollbarWidth + tokens.multilineText.scrollbarInset
     // The mode icon always shows; the label and value share the rest of the row.
@@ -420,12 +423,28 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
           nameY - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.label)
       }
       paintCenteredText(ctx,
-        fitWidgetLabel(args, multiline ? width - lead - paint.labelClipPadding : labelRight - labelLeft),
+        fitWidgetLabel(args, multiline ? width - lead - paint.labelClipPadding - multilineWordReserve : labelRight - labelLeft),
         x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
         multiline ? chrome.y + multilineLabelHeight / 2 : nameY,
         tokens.fontSize,
       )
       paintLabelMarks({ ...args, value: resolved }, false, numeric, stepperZone)
+      if (multilineWordReserve > 0) {
+        // A text box has no value beside its name, so its "auto" ends the name's line.
+        const wordRight = x + width - paint.labelInset
+        const wordY = chrome.y + multilineLabelHeight / 2
+        ctx.textAlign = 'right'
+        ctx.fillStyle = tokens.colors.label
+        paintCenteredText(ctx, valueWord!, wordRight, wordY, tokens.fontSize)
+        if (automaticDot > 0) {
+          const radius = paint.automaticDot.radius
+          ctx.fillStyle = tokens.colors.warningMark
+          ctx.beginPath()
+          ctx.arc(wordRight - measureWidth(ctx, valueWord!) - paint.automaticDot.gap - radius, wordY, radius, 0, Math.PI * 2)
+          ctx.fill()
+        }
+        ctx.textAlign = 'left'
+      }
     }
     const sliderMin = row.spec.options['min']
     const sliderMax = row.spec.options['max']
@@ -772,22 +791,20 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     if (!multiline) paintLabel()
     const visibleHeight = Math.max(0, multilineBottom - multilineTop - multilinePadding * 2)
     const contentHeight = multilineVisualRows * multilineHeight
-    // Text that does not fit shows the quiet scrollbar; the box never grows to fit.
+    // Text that does not fit shows Dinkster's scrollbar at rest, as the open box
+    // draws it: no track, a thumb 1 unit clear of each side of the gutter, at
+    // least as long as the shared bar's; the box never grows to fit.
     if (multiline && contentHeight > visibleHeight) {
-      const scrollbarWidth = tokens.multilineText.scrollbarWidth
+      const gutter = tokens.multilineText.scrollbarWidth + tokens.multilineText.scrollbarInset
       const trackHeight = Math.max(0, multilineBottom - multilineTop)
       const thumbHeight = Math.min(
         trackHeight,
-        Math.max(scrollbarWidth * paint.scrollbarMinThumbRatio, trackHeight * visibleHeight / contentHeight),
+        Math.max(paint.scrollbarMinThumb, trackHeight * trackHeight / (contentHeight + multilinePadding * 2)),
       )
-      const scrollbarX = x + width - tokens.multilineText.scrollbarInset - scrollbarWidth
-      ctx.fillStyle = tokens.colors.canvasBackground
+      const thumbWidth = gutter - 2
+      ctx.fillStyle = tokens.colors.scrollbarThumb
       ctx.beginPath()
-      ctx.roundRect(scrollbarX, multilineTop, scrollbarWidth, trackHeight, scrollbarWidth / 2)
-      ctx.fill()
-      ctx.fillStyle = tokens.colors.widgetAffordance
-      ctx.beginPath()
-      ctx.roundRect(scrollbarX, multilineTop, scrollbarWidth, thumbHeight, scrollbarWidth / 2)
+      ctx.roundRect(x + width - gutter + 1, multilineTop + 1, thumbWidth, thumbHeight - 2, thumbWidth / 2)
       ctx.fill()
     }
     ctx.globalAlpha = rowAlpha

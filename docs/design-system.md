@@ -543,9 +543,8 @@ The output descriptor editor uses compact `ProductButton` actions,
 containers. The editor retains draft commits, profile probing, read-only
 metadata, exact stored JSON and stale-link disconnection behavior.
 
-Disabled primary buttons use the plain dim body without an outline and secondary text
-without fading their labels. The missing accent fill distinguishes them from
-enabled primary actions while keeping the action name readable.
+Disabled primary buttons keep their accent body and fade as a whole, like every
+dimmed button, so the main action stays recognisable while it is not ready.
 
 | Primitive            | Contract                                                                                                                                          | Adopted surfaces                                                                                                        |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
@@ -607,9 +606,11 @@ remove buttons keep the product coral. A plain
 button uses primary text over an 8%, 12%, then 16% primary-text tint of its
 containing surface, keeping it visible on pages, panels, raised blocks and
 dialogs without an outline. Quiet buttons and keyboard focus rings are
-unchanged, and solid buttons keep their own fill. An unavailable ordinary button
-uses the plain dim body with no outline, preserving its existing words; an
-unavailable solid button keeps secondary text. Pending buttons keep their working fill.
+unchanged, and solid buttons keep their own fill. An unavailable button keeps
+its own fill, border, icon and words and fades as a whole at the shared
+`interaction-disabled-opacity`, with no hover or pressed look and the plain
+cursor; no button has its own dimmed look. Pending buttons keep their working fill
+and spinner and fade at the same strength, in dialogs too.
 
 Each screen and each dialog shows at most one solid coloured button, the one
 that does its main job. Its other actions have dim filled bodies of their role.
@@ -617,14 +618,15 @@ A popover or dialog counts on its own, and so does a confirmation step that
 replaces the button that opened it.
 
 Every scrolling surface in the app, the gallery and the site uses one scrollbar
-from the shared stylesheet: `scrollbar-size` (8 px) with no track or arrows, so
-the surface behind shows, and a fully rounded thumb 1 px clear of each side.
-The thumb is `border-subtle` at rest, `border-hover` under the pointer and
-`border-strong` while dragged. Firefox, which has no `::-webkit-scrollbar`,
-gets `scrollbar-width: thin` with the resting color on a transparent track.
-Chrome ignores the WebKit rules on an element that sets `scrollbar-width` or
-`scrollbar-color`, so a surface does not set either; it may reserve the space
-with `scrollbar-gutter: stable`.
+that Dinkster draws itself, `ProductScrollbar`, and no surface shows the
+browser's, so every browser shows the same bar: `scrollbar-size` (8 px) with
+no track or arrows, so the surface behind shows, and a fully rounded thumb 1 px
+clear of each side. The thumb is `border-subtle` at rest, `border-hover` under
+the pointer and `border-strong` while dragged. Render it right after the
+scrolling element, or inside a popover or floating surface with `inside`. The
+bar overlays the element's inline end; a surface that keeps that space clear
+pads for `--dinkster-scrollbar-size`. The canvas paints a text box's bar the
+same way.
 
 `pnpm check:raw-controls` also rejects undefined `--dinkster-*` references in
 app TypeScript and every app stylesheet. Use a name from the shared projection

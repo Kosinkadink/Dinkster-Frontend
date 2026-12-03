@@ -25,7 +25,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductButton as SharedButton } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -638,7 +638,17 @@ export function CollectionPanel(props: {
     props.onActivate?.(sourceId(), entry)
   }
 
+  /**
+   * A dialog opened from a row, such as the viewer, sits inside the row in the
+   * DOM; its presses and keys are its own and never select rows or close the panel.
+   */
+  const fromNestedDialog = (event: Event): boolean => {
+    const dialog = event.target instanceof Element ? event.target.closest('dialog') : null
+    return dialog !== null && rootEl?.contains(dialog) === true
+  }
+
   const keydown = (event: KeyboardEvent): void => {
+    if (fromNestedDialog(event)) return
     if (event.key === 'Escape' && props.onEscape) {
       event.preventDefault()
       props.onEscape()
@@ -753,8 +763,8 @@ export function CollectionPanel(props: {
       // A host that draws its own entry content already shows these facts, and the tooltip would cover the rows under it.
       data-tooltip-label={props.entryContent === undefined ? `${p.entry.title}${p.entry.subtitle ? `\n${p.entry.subtitle}` : ''}` : undefined}
       tabindex={p.entry.id === rovingId() ? '0' : '-1'}
-      onClick={() => activate(p.entry)}
-      onDblClick={() => { if (props.pick?.confirm) activate(p.entry, true) }}
+      onClick={(event) => { if (!fromNestedDialog(event)) activate(p.entry) }}
+      onDblClick={(event) => { if (props.pick?.confirm && !fromNestedDialog(event)) activate(p.entry, true) }}
     >
       <Show when={props.detailPlacement === 'inline' && mode() === 'list' && p.entry.id === selectedId()} fallback={<>
       <Show when={props.entryContent} fallback={<>
@@ -1066,9 +1076,9 @@ export function CollectionPanel(props: {
         <Show
           when={visibleItems().length > 0}
           fallback={
-            <div id={resultsId} class="collection-state-list" role="listbox" aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}>
+            <><div id={resultsId} class="collection-state-list" role="listbox" aria-label={message('collection.result.ariaLabel', { source: source()?.label ?? message('collection.result.collectionFallback') })}>
               <Show when={panelState()}>{(state) => <StatePresentation state={state()} />}</Show>
-            </div>
+            </div><ProductScrollbar /></>
           }
         >
           <div
@@ -1141,11 +1151,13 @@ export function CollectionPanel(props: {
             </Show>
             </div>}}</For>
           </div>
+          <ProductScrollbar />
         </Show>
         <Show when={(props.detailPlacement !== 'inline' || mode() === 'grid') && (!loading() && !firstLoadFailed() || visibleItems().length > 0)}>
           {props.detailRail?.(selectedEntry())}
         </Show>
       </div>
+      <ProductScrollbar />
 
       <Show when={showCount() || (props.pagination !== 'scroll' && cursor() !== undefined)}>
       <div class="collection-footer" data-count={showCount() ? '' : undefined}>

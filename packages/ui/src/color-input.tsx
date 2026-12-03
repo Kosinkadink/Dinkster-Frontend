@@ -20,6 +20,7 @@ import {
 import { ProductFieldError, ProductTextInput } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { useFieldFocus } from './field-focus.js'
+import { ProductScrollbar } from './scroll.js'
 
 export function ProductColorInput(
   props: Omit<
@@ -223,6 +224,7 @@ export function ProductColorInput(
                 if (controls.hue) controls.hue.tabIndex = 0
               }}
             />
+            <ProductScrollbar target={() => popup} />
           </div>
         </Portal>
       </Show>

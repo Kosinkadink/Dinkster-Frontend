@@ -61,6 +61,7 @@ import { ProductMenu, type ProductMenuItem } from './menu.js'
 import { ProductCanvasHint, ProductProgress } from './messages.js'
 import { BlueprintIcon } from './search.js'
 import { ProductImage } from './image.js'
+import { ProductScrollbar } from './scroll.js'
 import Users from 'lucide-solid/icons/users'
 
 const boardKindIcons = { media: Images, workflow: Workflow, note: Type }
@@ -113,6 +114,7 @@ export function ProductBoardCard(props: {
 }) {
   let card!: HTMLDivElement
   let fields!: HTMLDivElement
+  let inputs!: HTMLDivElement
   onMount(() => {
     if (!props.onContentHeight && !props.onInputPosition) return
     let frame = 0
@@ -233,11 +235,12 @@ export function ProductBoardCard(props: {
           ]}
         />
       </header>
-      <div class="dinkster-board-card-inputs">
+      <div ref={inputs} class="dinkster-board-card-inputs">
         <div ref={fields} class="dinkster-board-card-fields">
           {props.children}
         </div>
       </div>
+      <ProductScrollbar target={() => inputs} />
       <Show when={props.error}>
         {(error) => (
           <p class="dinkster-board-card-error" role="alert">

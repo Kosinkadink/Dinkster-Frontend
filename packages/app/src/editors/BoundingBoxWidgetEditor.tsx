@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '@dinkster/ui'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { Check, X } from 'lucide-solid'
 import { boundingBoxKind, type BoundingBox } from '@dinkster/widgets'
@@ -129,6 +130,7 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
       <ProductButton icon={X} type="button" onClick={props.close}>{message('common.cancel')}</ProductButton>
       <ProductButton icon={Check} type="button" variant="primary" disabled={!valid() || props.commitPending()} onClick={commit}>{message('boundingBoxWidget.apply')}</ProductButton>
     </ProductActionFooter>
+    <ProductScrollbar inside />
   </div>
 }
 

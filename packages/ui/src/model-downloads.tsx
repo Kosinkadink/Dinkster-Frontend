@@ -23,6 +23,7 @@ import {
 } from './controls.js'
 import { ProductProgress } from './messages.js'
 import { ProductMenu } from './menu.js'
+import { ProductScrollbar } from './scroll.js'
 
 interface RowAction {
   readonly label: string
@@ -272,17 +273,10 @@ function DestinationLabel(props: {
 }) {
   let label!: HTMLSpanElement
   let name!: HTMLElement
-  let path!: HTMLSpanElement
   let disposed = false
   const [truncated, setTruncated] = createSignal(false)
-  const placeSpace = () => {
+  const measureName = () => {
     if (disposed || !label || !name) return
-    label.dataset.spaceBelow = 'false'
-    label.dataset.pathBelow = 'false'
-    label.dataset.spaceBelow = String(name.scrollWidth > name.clientWidth)
-    label.dataset.pathBelow = String(
-      path.getBoundingClientRect().height > name.getBoundingClientRect().height,
-    )
     setTruncated(name.scrollWidth > name.clientWidth)
   }
   createEffect(() => {
@@ -290,7 +284,7 @@ function DestinationLabel(props: {
     void props.name
     void props.path
     void props.freeSpace
-    queueMicrotask(placeSpace)
+    queueMicrotask(measureName)
   })
   onMount(() => {
     let width = -1
@@ -298,10 +292,10 @@ function DestinationLabel(props: {
       const next = label.getBoundingClientRect().width
       if (next === width) return
       width = next
-      placeSpace()
+      measureName()
     })
     observer.observe(label)
-    void document.fonts?.ready.then(placeSpace)
+    void document.fonts?.ready.then(measureName)
     onCleanup(() => observer.disconnect())
   })
   onCleanup(() => {
@@ -314,7 +308,7 @@ function DestinationLabel(props: {
       <strong ref={name} data-tooltip-label={truncated() ? props.name : undefined}>
         {props.name}
       </strong>
-      <span ref={path} class="dinkster-model-download-destination-path">{props.path}</span>
+      <span class="dinkster-model-download-destination-path" data-tooltip-label={props.path}>{props.path}</span>
       <Show when={props.freeSpace}>
         <span class="dinkster-model-download-space">{props.freeSpace}</span>
       </Show>
@@ -340,6 +334,7 @@ export function ProductModelDownloads(props: {
     readonly selectedId: string
     readonly emptyLabel: string
     readonly freeSpace: string
+    readonly status?: { readonly label: string; readonly retry?: RowAction }
     readonly locations: readonly {
       readonly id: string
       readonly name: string
@@ -380,32 +375,60 @@ export function ProductModelDownloads(props: {
             return (
               <div class="dinkster-model-download-destination">
                 <Show
-                  when={
-                    !props.rows.some(
-                      (row) =>
-                        row.state === 'downloading' || row.state === 'checking',
-                    )
+                  when={destination().status}
+                  fallback={
+                    <Show
+                      when={
+                        !props.rows.some(
+                          (row) =>
+                            row.state === 'downloading' ||
+                            row.state === 'checking',
+                        )
+                      }
+                      fallback={label()}
+                    >
+                      <ProductMenu
+                        label={destination().label}
+                        triggerName={destination().label}
+                        fill="quiet"
+                        labelContent={label()}
+                        items={destination().locations.map((location) => ({
+                          label: location.name,
+                          labelContent: (
+                            <span class="dinkster-model-download-location">
+                              <span>{location.name}</span>
+                              <span>{location.freeSpace}</span>
+                            </span>
+                          ),
+                          description: location.path,
+                          checked: location.id === destination().selectedId,
+                          onSelect: () => destination().onSelect(location.id),
+                        }))}
+                      />
+                    </Show>
                   }
-                  fallback={label()}
                 >
-                  <ProductMenu
-                    label={destination().label}
-                    triggerName={destination().label}
-                    fill="quiet"
-                    labelContent={label()}
-                    items={destination().locations.map((location) => ({
-                      label: location.name,
-                      labelContent: (
-                        <span class="dinkster-model-download-location">
-                          <span>{location.name}</span>
-                          <span>{location.freeSpace}</span>
-                        </span>
-                      ),
-                      description: location.path,
-                      checked: location.id === destination().selectedId,
-                      onSelect: () => destination().onSelect(location.id),
-                    }))}
-                  />
+                  {(status) => (
+                    <div class="dinkster-model-download-destination-status">
+                      <span class="dinkster-description">
+                        {destination().label}
+                      </span>
+                      <span class="dinkster-description" role="status">
+                        {status().label}
+                      </span>
+                      <Show when={status().retry}>
+                        {(retry) => (
+                          <ProductButton
+                            density="panel"
+                            icon={retry().icon}
+                            onClick={retry().onClick}
+                          >
+                            {retry().label}
+                          </ProductButton>
+                        )}
+                      </Show>
+                    </div>
+                  )}
                 </Show>
               </div>
             )
@@ -434,6 +457,7 @@ export function ProductModelDownloads(props: {
       >
         <Index each={props.rows}>{(row) => <ModelRow row={row()} />}</Index>
       </ul>
+      <ProductScrollbar target={() => list} />
       <footer class="dinkster-model-download-footer">
         <p
           class="dinkster-description"

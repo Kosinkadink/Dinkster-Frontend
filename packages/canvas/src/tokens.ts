@@ -639,7 +639,8 @@ export const canvasPaintTokens = {
       thumbRadius: canvasSemanticTokens.space[4],
     },
     chevron: { stroke: 1.5, topOffset: -2, bottomOffset: 1 },
-    scrollbarMinThumbRatio: 2,
+    // The shortest thumb of a text box's scrollbar, as the shared bar keeps it.
+    scrollbarMinThumb: 24,
     /**
      * The short bar on a text box's bottom edge, measured from the row's
      * bottom. The bar widens under the pointer and while dragged;
@@ -793,6 +794,8 @@ export const IN_NODE_EDITORS: Readonly<Record<string, {
   'core.imageCompare': { picture: 180, controlRows: 3 },
   'core.crop': { picture: 144, controlRows: 1 },
   'core.trim': { picture: 144, controlRows: 3 },
+  // A picked point's x and y, or the frame ruler while the mask has more than one frame.
+  'core.shape': { picture: 200, controlRows: 0 },
   'core.videoFrames': { picture: 180, controlRows: 1 },
   // The camera position under the orbit and elevation pictures.
   'core.cameraAngle': { picture: 150, controlRows: 1 },
@@ -950,6 +953,8 @@ export interface DesignTokens {
     readonly widgetBackground: string
     /** Muted compact-control tracks and glyphs. */
     readonly widgetAffordance: string
+    /** The resting thumb of Dinkster's drawn scrollbar, as the shared DOM bar paints it. */
+    readonly scrollbarThumb: string
     /** Active compact-control state. */
     readonly widgetAffordanceActive: string
     /** Low-contrast bounded-numeric value-zone fill. */
@@ -1042,6 +1047,7 @@ export const previousCanvasTypePaint: Pick<DesignTokens, 'typeColors' | 'typeFal
     IMAGE: '#64B5F6',
     LATENT: '#FF9CF9',
     MASK: '#81C784',
+    REGION: '#9494F5',
     MODEL: '#B39DDB',
     STYLE_MODEL: '#C2FFAE',
     VAE: '#FF6E6E',
@@ -1151,7 +1157,7 @@ export function canvasTypePaintForTheme(theme: 'dark' | 'light'): Pick<DesignTok
         INT: '#9D59BA', BOOLEAN: '#CC4077', COMBO: '#86716A',
       } : {
         CLIP: '#A18600', CLIP_VISION: '#6E8E90', CONDITIONING: '#BA7B24', CONTROL_NET: '#489778',
-        IMAGE: '#4F8EC1', LATENT: '#B770B2', MASK: '#609563', MODEL: '#9280B3',
+        IMAGE: '#4F8EC1', LATENT: '#B770B2', MASK: '#609563', REGION: '#5B5BC0', MODEL: '#9280B3',
         STYLE_MODEL: '#6F9264', VAE: '#DE6060', NOISE: '#888888', GUIDER: '#3C9595',
         SAMPLER: '#A67F7F', SIGMAS: '#739073', TAESD: '#9A8751',
       }),
@@ -1200,6 +1206,7 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     value: tokens.text.primary,
     widgetBackground: tokens.surface.field,
     widgetAffordance: tokens.text.disabled,
+    scrollbarThumb: tokens.border.subtle,
     widgetAffordanceActive: tokens.border.focus,
     widgetRangeFill: tokens.interaction.selectedOverlay,
     widgetRangeFillAccent: accentTint(tokens.border.focus, canvasPaintTokens.widget.rangeFillAccentOpacity),
@@ -1257,6 +1264,7 @@ export function typeColor(tokens: DesignTokens, typeName: string): string {
   // base element (single canonical parser, core-owned).
   let base = typeName
   for (let inner = parseListTypeId(base) ?? parseAssetTypeId(base); inner !== undefined; inner = parseListTypeId(base) ?? parseAssetTypeId(base)) base = inner
+  const canonical = base
   base = typeDisplayAliases[base] ?? base
   const namespaced = base.startsWith('comfy.') || base.startsWith('core.')
     ? base.slice(base.indexOf('.') + 1)
@@ -1265,7 +1273,7 @@ export function typeColor(tokens: DesignTokens, typeName: string): string {
   // like an inherited member (e.g. 'constructor') must miss, not resolve.
   const colorOf = (key: string): string | undefined =>
     Object.hasOwn(tokens.typeColors, key) ? tokens.typeColors[key] : undefined
-  const known = colorOf(base) ?? colorOf(namespaced.toUpperCase())
+  const known = colorOf(canonical) ?? colorOf(base) ?? colorOf(namespaced.toUpperCase())
   if (known) return known
   let h = 0
   for (let i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) >>> 0

@@ -23,6 +23,10 @@ export function CanvasCropOverlay(props: {
   box: CanvasCropBox
   disabled?: boolean
   label: string
+  /** Without the shade, what lies outside the box is not dimmed. */
+  shade?: boolean
+  /** The picture's size in pixels: with it, Shift keeps the box square. */
+  square?: { readonly width: number; readonly height: number } | undefined
   onMove: (box: CanvasCropBox) => void
   onEnd: (cancelled: boolean) => void
 }) {
@@ -44,6 +48,19 @@ export function CanvasCropOverlay(props: {
     if (drag.edge.includes('e')) right = Math.min(1, Math.max(left + 0.001, right + dx))
     if (drag.edge.includes('n')) top = Math.max(0, Math.min(bottom - 0.001, top + dy))
     if (drag.edge.includes('s')) bottom = Math.min(1, Math.max(top + 0.001, bottom + dy))
+    const square = props.square
+    if (square && event.shiftKey) {
+      // Shift keeps the box as wide as it is tall in the picture's pixels; the side held still stays put.
+      const across = drag.edge.length === 2 ? Math.max((right - left) * square.width, (bottom - top) * square.height)
+        : drag.edge === 'e' || drag.edge === 'w' ? (right - left) * square.width : (bottom - top) * square.height
+      const wide = across / square.width, tall = across / square.height
+      if (drag.edge.includes('w')) left = right - wide
+      else if (drag.edge.includes('e')) right = left + wide
+      else { const middle = (left + right) / 2; left = middle - wide / 2; right = middle + wide / 2 }
+      if (drag.edge.includes('n')) top = bottom - tall
+      else if (drag.edge.includes('s')) bottom = top + tall
+      else { const middle = (top + bottom) / 2; top = middle - tall / 2; bottom = middle + tall / 2 }
+    }
     props.onMove({ x: left, y: top, width: right - left, height: bottom - top })
   }
   const end = (event: PointerEvent) => {
@@ -51,9 +68,19 @@ export function CanvasCropOverlay(props: {
     drag = undefined
     props.onEnd(event.type !== 'pointerup')
   }
-  const x = () => props.box.x * 1000, y = () => props.box.y * 1000
-  const width = () => props.box.width * 1000, height = () => props.box.height * 1000
-  return <svg ref={svg} viewBox="0 0 1000 1000" preserveAspectRatio="none" class="dinkster-crop-overlay"
+  // Drawn in the overlay's own layout pixels, so the handles stay square and
+  // one size on any picture shape; the canvas zoom scales them with the node.
+  const [size, setSize] = createSignal({ width: 1000, height: 1000 })
+  onMount(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0) setSize({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(svg)
+    onCleanup(() => observer.disconnect())
+  })
+  const x = () => props.box.x * size().width, y = () => props.box.y * size().height
+  const width = () => props.box.width * size().width, height = () => props.box.height * size().height
+  return <svg ref={svg} viewBox={`0 0 ${size().width} ${size().height}`} preserveAspectRatio="none" class="dinkster-crop-overlay"
     role="img" aria-label={props.label} data-disabled={props.disabled ? 'true' : undefined}
     onPointerDown={(event) => {
       if (props.disabled || event.button !== 0) return
@@ -64,15 +91,18 @@ export function CanvasCropOverlay(props: {
       drag = { id: event.pointerId, edge, ...at, box: { ...props.box } }
       svg.setPointerCapture(event.pointerId)
     }} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
-    <path class="dinkster-crop-shade" fill-rule="evenodd" d={`M0 0H1000V1000H0Z M${x()} ${y()}h${width()}v${height()}h${-width()}Z`} />
+    <path class="dinkster-crop-shade" data-hidden={props.shade === false ? 'true' : undefined} fill-rule="evenodd" d={`M0 0H${size().width}V${size().height}H0Z M${x()} ${y()}h${width()}v${height()}h${-width()}Z`} />
     <rect class="dinkster-crop-box" data-edge="move" x={x()} y={y()} width={width()} height={height()} />
     <For each={['n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se']}>{(edge) => {
       const cx = () => x() + (edge.includes('w') ? 0 : edge.includes('e') ? width() : width() / 2)
       const cy = () => y() + (edge.includes('n') ? 0 : edge.includes('s') ? height() : height() / 2)
-      return <rect class="dinkster-crop-handle" data-edge={edge} x={cx() - 13} y={cy() - 13} width="26" height="26" />
+      return <rect class="dinkster-crop-handle" data-edge={edge} x={cx() - 2.5} y={cy() - 2.5} width="5" height="5" />
     }}</For>
   </svg>
 }
+
+/** How far the crop box's handles reach past the picture, in layout px. */
+export const CANVAS_CROP_REACH = 3
 
 /** The full incoming timeline; the ruler seeks and the kept interval moves as a unit. */
 export function CanvasTrimStrip(props: {
@@ -100,7 +130,9 @@ export function CanvasTrimStrip(props: {
     if (element) element.style.left = `${props.total > 0 ? props.playhead! / props.total * 100 : 0}%`
   })
   onMount(() => {
-    const observer = new ResizeObserver(() => setWidth(svg.getBoundingClientRect().width || 1000))
+    // The layout width, not the on-screen one: the canvas zoom must not
+    // change how many units a grip spans.
+    const observer = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width || 1000))
     observer.observe(svg)
     onCleanup(() => observer.disconnect())
   })
@@ -199,6 +231,8 @@ export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
   frames?: readonly number[] | undefined; sourceFps?: number | undefined; fps?: number | undefined
   playing?: boolean; start?: number; end?: number; seek?: number | undefined; children?: JSX.Element
+  /** Layout px kept clear around the picture, so an overlay can draw past its edges. */
+  inset?: number
   onThumbnails?: (frames: readonly string[]) => void
   onError?: () => void; onFrame?: (index: number) => void
 }) {
@@ -209,10 +243,11 @@ export function CanvasMediaPicture(props: {
   const resize = () => {
     const parent = frame.parentElement
     if (!parent) return
-    const ratio = props.sourceBox.width / props.sourceBox.height
-    const width = Math.min(parent.clientWidth, parent.clientHeight * ratio)
+    const ratio = props.sourceBox.width / props.sourceBox.height, inset = props.inset ?? 0
+    const width = Math.max(0, Math.min(parent.clientWidth - 2 * inset, (parent.clientHeight - 2 * inset) * ratio))
     frame.style.width = `${width}px`
     frame.style.height = `${width / ratio}px`
+    if (inset) frame.style.top = `${inset}px`
   }
   onMount(() => {
     const observer = new ResizeObserver(resize)

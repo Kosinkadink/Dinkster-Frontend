@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, type JSX } from 'solid-js'
-import { CanvasRowFocus, CanvasSidePart, canvasListLayout } from '@dinkster/ui'
+import { CanvasRowFocus, CanvasSidePart } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas, type RowBox } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 
@@ -66,13 +66,7 @@ export function RowFocusOverlay(props: {
   const bounds = visibleCanvas(props.boundary)
   const placement = createMemo(() => {
     const row = rowPlacement(props.focus, props.viewport(), bounds(), sideSize(), true)
-    const viewport = props.viewport()
-    return {
-      ...row,
-      ...canvasListLayout(row.screen, bounds(), 0, sideSize(), row.scale,
-        props.focus.nodeBottom * viewport.scale + viewport.y - row.screen.y,
-        row.screen.y - (props.focus.nodeTop * viewport.scale + viewport.y), row.sideEdges),
-    }
+    return { ...row, sideMaxWidth: row.sideMaxWidth ?? bounds().width / Math.max(1, row.scale) }
   })
   // A scene refresh updates inspection in place, without remounting its open list.
   const side = (

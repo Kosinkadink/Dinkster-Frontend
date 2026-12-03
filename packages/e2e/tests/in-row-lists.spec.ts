@@ -44,7 +44,7 @@ async function openLists(page: Page, values: Record<string, unknown> = {}, width
         widget('steps', 'INT', 20, { min: 1, max: 10000, step: 1 }),
         widget('enabled', 'BOOLEAN', true),
         widget('many', 'COMBO', 0, { options: many }),
-        widget('sampler', 'COMBO', 'missing-default', { options: ['euler', 'dpmpp_2m'] }),
+        widget('sampler', 'COMBO', 'missing-default', { options: ['euler', 'dpmpp_2m', 'res_multistep_ancestral_cfg_pp_long_name'] }),
       ],
     }] as never)
     await window.__dinksterTest!.app.openDocument({
@@ -111,6 +111,28 @@ test('a choice opens one list in its row; a pick stores the option value once an
   const steps = await rowPoint(page, 'steps')
   await page.mouse.click(steps.x, steps.y)
   await expect.poll(() => openLabel(page)).toBe('steps')
+})
+
+test('without field-sizing, as in Firefox, an open list keeps its name and filter on one line', async ({ page }) => {
+  await page.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS) as (condition: string, value?: string) => boolean
+    CSS.supports = ((condition: string, value?: string) => condition.includes('field-sizing')
+      ? false
+      : value === undefined ? supports(condition) : supports(condition, value)) as typeof CSS.supports
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style')
+      style.textContent = 'input { field-sizing: fixed !important; }'
+      document.head.append(style)
+    })
+  })
+  await openLists(page)
+  const style = await rowPoint(page, 'style')
+  await page.mouse.click(style.x, style.y)
+  await expect(filter(page)).toBeFocused()
+  const name = await page.locator('[data-editor-surface="in-row-list"] .dinkster-canvas-field-label').boundingBox()
+  const box = await filter(page).boundingBox()
+  expect(Math.abs(box!.y - name!.y)).toBeLessThan(1)
+  expect(box!.x).toBeGreaterThan(name!.x + name!.width - 1)
 })
 
 test('walking with Tab and Shift+Tab through an open list never changes the choice', async ({ page }) => {
@@ -220,6 +242,40 @@ test('a long list reaches its last entry past the render window and stores its e
   await expect.poll(() => value(page, 'many')).toBe(9980)
 })
 
+test('zoomed in, an open list hangs from its magnified field at the field width inside one outline', async ({ page }) => {
+  await openLists(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1.5 }))
+  const many = await rowPoint(page, 'many')
+  await page.mouse.click(many.x, many.y)
+  await expect(options(page).first()).toBeVisible()
+  const surface = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(surface.locator('.dinkster-canvas-field-side')).toBeVisible()
+  const row = (await surface.locator('.dinkster-canvas-field-row').boundingBox())!
+  const list = (await surface.locator('.dinkster-canvas-field-panel').boundingBox())!
+  expect(row.height).toBeGreaterThan(30)
+  expect(list.x).toBeCloseTo(row.x, 0)
+  expect(list.width).toBeCloseTo(row.width, 0)
+  expect(list.y).toBeCloseTo(row.y + row.height, 0)
+  // The field, its list and its side part share one outline.
+  await expect(surface.locator('.dinkster-canvas-field-outline-path')).toHaveCount(1)
+})
+
+test('an open list\'s side part is only as tall as what it shows, and shows a cut name in full while it is highlighted', async ({ page }) => {
+  await openLists(page)
+  const sampler = await rowPoint(page, 'sampler')
+  await page.mouse.click(sampler.x, sampler.y)
+  await expect(active(page)).toContainText('euler')
+  const side = page.locator('[data-editor-surface="in-row-list"] .dinkster-canvas-field-side')
+  const facts = side.locator('.dinkster-canvas-side-facts')
+  await expect(facts).toHaveText(/^Default\s*missing-default$/)
+  // Only the one Default line: no room kept for a name that is not shown.
+  const line = (await facts.locator('dt').first().boundingBox())!
+  expect((await facts.boundingBox())!.height).toBeLessThan(line.height + 4)
+  await page.keyboard.press('End')
+  await expect(active(page)).toContainText('res_multistep')
+  await expect(side).toContainText('res_multistep_ancestral_cfg_pp_long_name')
+})
+
 test('a pending pick blocks a second store and a refusal keeps the list open; the default link stores the declared default even when the list lacks it', async ({ page }) => {
   await openLists(page)
   // Hold the next store so its pending and refused states can be seen.
@@ -256,5 +312,5 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await expect(filter(page)).toHaveCount(0)
   await page.mouse.click(sampler.x, sampler.y)
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-problem')).toContainText('Not in the current list')
-  await expect(options(page)).toHaveCount(2)
+  await expect(options(page)).toHaveCount(3)
 })

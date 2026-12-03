@@ -1,7 +1,8 @@
 import 'fake-indexeddb/auto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { DINKSTER_SCHEMA_WIRE_VERSION, type ConnectionId, type DinksterNodesPayload } from '@dinkster/core'
 import { KEPT_PROJECTS_PER_BACKEND, keepSchemas, keptRegistry, readKeptSchemas } from '../src/kept-schemas.js'
+import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 const INT = { kind: 'concrete', types: ['INT'] }
 const kept = (wire: number): DinksterNodesPayload => ({
@@ -32,6 +33,36 @@ describe('keptRegistry', () => {
 })
 
 describe('kept node tables', () => {
+  it('reads the table during recovery but publishes it only after the empty workspace can draw', async () => {
+    let release!: () => void
+    const recovery = new Promise<void>((resolve) => { release = resolve })
+    let read!: () => void
+    const requested = new Promise<void>((resolve) => { read = resolve })
+    vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
+    vi.stubGlobal('fetch', async (input: string) => {
+      if (!input.includes('/api/nodes/provisional')) return new Response('{}', { status: 404 })
+      read()
+      return new Response(JSON.stringify(kept(DINKSTER_SCHEMA_WIRE_VERSION)))
+    })
+    const app = createWorkflowApp(null)
+    const backend = app.backendForTab(app.activeTab()!)
+    try {
+      const loading = app.loadKeptSchemas(recovery)
+      await requested
+      await readKeptSchemas(backend.baseUrl, undefined)
+      expect(backend.keptRegistry.get()).toBeUndefined()
+      release()
+      await loading
+      expect(backend.keptRegistry.get()?.resolve('std.math.add_ints')?.displayName).toBe('Add Ints')
+      expect(backend.registry.get()).toBeUndefined()
+    } finally {
+      release()
+      app.dispose()
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
+
   it('keeps the most recently used projects per backend and drops the rest', async () => {
     const table = kept(DINKSTER_SCHEMA_WIRE_VERSION)
     const local = 'http://127.0.0.1:3639'

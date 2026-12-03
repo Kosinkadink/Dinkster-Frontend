@@ -5,7 +5,8 @@ import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, isBrowserPr
 import { importAssetFile } from '../src/asset-browser/import-file.js'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable } from '../src/asset-browser/collection-adapter.js'
 import { clearMetadataCache, inspectAssetMetadata } from '../src/asset-browser/metadata.js'
-import { mountAssetSource, mountAssetSources, normalizeMountEntry } from '../src/asset-browser/mountAssetSource.js'
+import { firstAssetFile, mountAssetSource, mountAssetSources, normalizeMountEntry } from '../src/asset-browser/mountAssetSource.js'
+import { firstModelFile } from '../src/asset-browser/model-inventory.js'
 import type { AssetBrowserItem, AssetSourceAdapter } from '../src/asset-browser/types.js'
 import { initializeProjectScope } from '../src/projects.js'
 
@@ -236,6 +237,38 @@ describe('asset collection source paging', () => {
 })
 
 describe('mount source discovery', () => {
+  it('chooses the first compatible file in display order across pages and leaves an empty list empty', async () => {
+    const newest = { virtualPath: 'mounts/input/z.png', name: 'z.png', digest: 'blake3:z', size: 27, mediaType: 'image/png', kind: 'media/image' }
+    const older = { ...newest, virtualPath: 'mounts/input/a.png', name: 'a.png', digest: 'blake3:a' }
+    const connection = {
+      listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
+      listMountEntries: async (_mount: string | undefined, options: { cursor?: string; sort?: string }) =>
+        options.cursor === undefined ? { entries: [{ ...older, mediaType: 'image/tiff' }], cursor: 'next' }
+          : { entries: options.sort === 'name' ? [older, newest] : [newest, older] },
+    } as unknown as DinksterConnection
+    expect(await firstAssetFile(connection, ['image/png'], 'media/image', 'newest')).toEqual({
+      digest: 'blake3:z', name: 'z.png', size: 27, mediaType: 'image/png', virtualPath: 'mounts/input/z.png',
+    })
+    expect((await firstAssetFile(connection, ['image/png'], 'media/image', 'name'))?.name).toBe('a.png')
+    expect(await firstAssetFile(connection, ['video/*'], 'media/image', 'newest')).toBeUndefined()
+  })
+
+  it('chooses model files by logical model name rather than mount scan order and ignores disabled folders', async () => {
+    const file = (name: string, digest: string) => ({ name, virtualPath: `mounts/models/${name}`, digest: `blake3:${digest.repeat(64)}`,
+      size: 31, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' })
+    const connection = {
+      fetchModelSettings: async () => ({ locations: [{ enabled: false, mounts: ['disabled'] }, { enabled: true, mounts: ['models'] }] }),
+      listMounts: async () => ['disabled', 'models'].map((id) => ({ id, mode: 'read', state: 'ready' })),
+      listMountEntries: async (mount: string) => ({ entries: mount === 'disabled' ? [file('aaa.safetensors', 'a')]
+        : [file('zeta.safetensors', 'b'), file('beta.safetensors', 'c')] }),
+    } as unknown as DinksterConnection
+    expect(await firstModelFile(connection, 'model/checkpoint')).toEqual({
+      digest: `blake3:${'c'.repeat(64)}`, name: 'beta.safetensors', size: 31,
+      mediaType: 'application/x-safetensors', virtualPath: 'mounts/models/beta.safetensors',
+    })
+    expect(await firstModelFile(connection, 'model/vae')).toBeUndefined()
+  })
+
   it('browses ready and scanning mounts while excluding pending and failed mounts', async () => {
     // The live server exposed comfy-input and comfy-models as mode 'read';
     // a filter written against the invented 'readonly' vocabulary silently

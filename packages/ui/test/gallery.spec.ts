@@ -527,6 +527,42 @@ test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and
   await expect.poll(async () => (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!.x + stripThumb.width).toBeCloseTo(stripBox.x + stripBox.width - 1, 0)
 })
 
+test('every element that scrolls on any gallery page draws the shared scrollbar', async ({ page }) => {
+  test.setTimeout(240_000)
+  const source = await readFile(new URL('../gallery/main.tsx', import.meta.url), 'utf8')
+  const routes = [...new Set(Array.from(source.matchAll(/route\(\) === '(#[a-z0-9-]+)'/g), (match) => match[1]!))]
+  expect(routes.length).toBeGreaterThan(40)
+  const missing: string[] = []
+  for (const route of routes) {
+    await page.goto(`/${route}`)
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(150)
+    missing.push(...await page.evaluate((route) => {
+      const elements = Array.from(document.querySelectorAll('body *'))
+        .filter((element) => {
+          const style = getComputedStyle(element)
+          const scrolls = (style.overflowY === 'auto' || style.overflowY === 'scroll') && element.scrollHeight > element.clientHeight + 1
+            || (style.overflowX === 'auto' || style.overflowX === 'scroll') && element.scrollWidth > element.clientWidth + 1
+          return scrolls && !element.hasAttribute('data-dinkster-scroll')
+        })
+        .map((element) => `${route} ${element.tagName.toLowerCase()}.${element.className}`)
+      // The document scrolls with overflow visible, so it needs its own visible page bar.
+      const root = document.documentElement
+      const documentAxes = [
+        ['y', root.scrollHeight - root.clientHeight],
+        ['x', root.scrollWidth - root.clientWidth],
+      ] as const
+      for (const [axis, range] of documentAxes) {
+        if (range > 1 && !document.querySelector(`.dinkster-scrollbar[data-page][data-axis="${axis}"]:not([hidden])`)) {
+          elements.push(`${route} document ${axis}`)
+        }
+      }
+      return elements
+    }, route))
+  }
+  expect(missing).toEqual([])
+})
+
 test('run activity distinguishes concurrent running jobs from queued jobs and respects reduced motion', async ({ page }) => {
   await page.goto('/#controls')
   const one = page.getByRole('img', { name: '1 running', exact: true })
@@ -561,34 +597,38 @@ const token = (page: Page, name: string) =>
     return color
   }, name)
 
-test('unavailable ordinary buttons use the plain body without changing their words', async ({ page }) => {
+test('a dimmed button keeps its own body and fades as a whole', async ({ page }) => {
   await page.goto('/#controls')
-  const plain = page.getByRole('button', { name: 'Neutral dim', exact: true })
-  const plainBody = await background(plain)
-  for (const [role, roleWords] of [
-    ['Add', 'rgb(50, 230, 197)'],
-    ['Remove', 'rgb(255, 150, 140)'],
-    ['Neutral', 'rgb(240, 245, 245)'],
-  ]) {
-    for (const fill of ['', ' solid']) {
+  const opacity = String(Number(await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--dinkster-interaction-disabled-opacity'),
+  )))
+  const look = (locator: Locator) =>
+    locator.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return [style.color, style.backgroundColor, style.borderTopColor, style.filter]
+    })
+  for (const role of ['Add', 'Remove', 'Neutral']) {
+    for (const [usableName, fill] of [[`${role} dim`, ''], [`${role} solid`, ' solid']] as const) {
+      const usable = await look(page.getByRole('button', { name: usableName, exact: true }))
       const button = page.getByRole('button', { name: `${role}${fill} disabled`, exact: true })
-      const words = fill ? 'rgb(164, 181, 183)' : roleWords!
       await expect(button).toBeDisabled()
-      await expect(button).toHaveCSS('color', words)
-      await expect(button).toHaveCSS('background-color', plainBody)
-      await expect(button).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
-      await button.evaluate((element: HTMLButtonElement) => {
-        element.disabled = false
-        element.setAttribute('aria-disabled', 'true')
-      })
-      await expect(button).toHaveCSS('background-color', plainBody)
-      await expect(button).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
-      await expect(button).toHaveCSS('color', words)
+      for (const unavailable of ['disabled', 'aria-disabled']) {
+        if (unavailable === 'aria-disabled')
+          await button.evaluate((element: HTMLButtonElement) => {
+            element.disabled = false
+            element.setAttribute('aria-disabled', 'true')
+          })
+        await button.hover()
+        expect(await look(button)).toEqual(usable)
+        await expect(button).toHaveCSS('opacity', opacity)
+        await expect(button).toHaveCSS('cursor', 'default')
+      }
     }
   }
+  const usableSolid = await look(page.getByRole('button', { name: 'Add solid', exact: true }))
   const pending = page.getByRole('button', { name: 'Add solid pending', exact: true })
   await expect(pending).toHaveAttribute('aria-busy', 'true')
-  expect(await background(pending)).not.toBe(plainBody)
+  expect(await look(pending)).toEqual(usableSolid)
 })
 
 test('solid buttons keep readable text from the first enabled frame', async ({ page }) => {
@@ -1708,7 +1748,7 @@ test('pending confirmation dismissal controls dim without a page root and recove
   await cancel.dispatchEvent('click')
   await expect(dialog).toBeVisible()
   await expect(action).toHaveAttribute('aria-busy', 'true')
-  await expect(action).toHaveCSS('opacity', '1')
+  await expect(action).toHaveCSS('opacity', '0.45')
   await expect(action.locator('.dinkster-spinner')).toBeVisible()
   for (let press = 0; press < 4; press += 1) await page.keyboard.press('Escape')
   await page.mouse.click(1, 1)
@@ -1991,12 +2031,12 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   expect(outlines.minimapGroupBackground).not.toBe(outlines.minimapBackground)
   expect(outlines.zoomBackground).toBe(outlines.minimapGroupBackground)
   expect(outlines.menu).toBe(outlines.bar)
-  // Run is the add look on the opaque accent fill; the list beside it is the neutral button whether Run is on or off.
+  // Run is the add look on the opaque accent fill, which it keeps when dimmed; the list beside it is the neutral button whether Run is on or off.
   expect(outlines.ready.runBackground).toBe('rgb(25, 60, 56)')
   expect(outlines.ready.runColor).toBe('rgb(50, 230, 197)')
   expect(outlines.ready.listBackground).not.toBe(outlines.ready.runBackground)
   expect(outlines.ready.listColor).not.toBe(outlines.ready.runColor)
-  expect(outlines.off.runBackground).not.toBe(outlines.ready.runBackground)
+  expect(outlines.off.runBackground).toBe(outlines.ready.runBackground)
   expect(outlines.off.listBackground).toBe(outlines.ready.listBackground)
   expect(Math.round((await page.getByTestId('canvas-chrome-run-off').locator('.workflow-queue-buttons').boundingBox())!.height)).toBe(36)
   await expect(

@@ -221,7 +221,7 @@ test('source media upload adopts canonical refs and preserves list and cancel se
     scope: 'local', project: 'default', kind: 'media/image', name: 'c.png', mount: 'plates', folder: 'scene-17',
   })
   await page.getByTestId('asset-editor').getByText('Details', { exact: true }).click()
-  await expect(page.getByText('/studio/plates/scene-17/canonical-c.png', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('asset-editor').getByRole('code').filter({ has: page.getByText('/studio/plates/scene-17/canonical-c.png', { exact: true }) })).toBeVisible()
   await page.getByTestId('asset-apply').click()
   await expect(page.getByTestId('asset-editor')).toBeHidden()
   expect(await page.evaluate(() =>

@@ -874,7 +874,7 @@ describe('shared model management', () => {
   const folder = { id: 'studio', path: '/models/checkpoints', mode: 'read' as const, visibility: 'opt-in' as const, kind: 'model/checkpoint' }
   const state = { settings: { version: 1 as const, locations: [folder], downloadLocation: null },
     locations: [{ ...folder, mounts: ['studio-checkpoint'], enabled: false, active: true }],
-    revision: 'revision-one', project: 'work / client', changesAllowed: true, restartRequired: false, pendingRemovals: [], hiddenModels: [] }
+    revision: 'revision-one', project: 'work / client', changesAllowed: true, changesNeedRestart: false, restartRequired: false, pendingRemovals: [], hiddenModels: [] }
 
   it('keeps discovery incomplete and unavailable facts distinct and rejects mismatched or malformed observations', async () => {
     const fixtures = JSON.parse(readFileSync(new URL('./fixtures/model-location-children.json', import.meta.url), 'utf8')) as Record<string, unknown>
@@ -931,6 +931,34 @@ describe('shared model management', () => {
     closing.abort(new Error('Panel closed'))
     await canceled
     expect(transportSignal?.aborted).toBe(true)
+  })
+
+  it('inspects a folder that is not added yet and reads whether folder changes wait for a restart', async () => {
+    const fixtures = JSON.parse(readFileSync(new URL('./fixtures/model-location-children.json', import.meta.url), 'utf8')) as Record<string, Record<string, unknown>>
+    const { location: _location, revision: _revision, ...listing } = fixtures['available']!
+    let payload: unknown = { ...listing, path: '/new models' }
+    let requested: { url: string; init: RequestInit | undefined } | undefined
+    const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'test',
+      webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
+        requested = { url, init }
+        return jsonResponse(200, payload)
+      } })
+    const inspected = await connection.inspectModelFolder('/new models')
+    expect(requested?.url).toBe('/engine/api/models/inspect')
+    expect(requested?.init?.method).toBe('POST')
+    expect(JSON.parse(String(requested?.init?.body))).toEqual({ path: '/new models' })
+    expect(inspected.path).toBe('/new models')
+    expect(inspected.children.status).toBe('available')
+    payload = { ...listing }
+    await expect(connection.inspectModelFolder('/new models')).rejects.toThrow('Malformed model folder children')
+
+    const { changesNeedRestart: _changesNeedRestart, ...olderEngine } = state
+    payload = olderEngine
+    expect((await connection.fetchModelSettings()).changesNeedRestart).toBe(false)
+    payload = { ...state, changesNeedRestart: true }
+    expect((await connection.fetchModelSettings()).changesNeedRestart).toBe(true)
+    payload = { ...state, changesNeedRestart: 'yes' }
+    await expect(connection.fetchModelSettings()).rejects.toThrow('Malformed model settings')
   })
 
   it('preserves shared configuration separately from project state and sends revision-checked edits', async () => {

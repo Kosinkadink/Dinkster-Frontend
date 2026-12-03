@@ -506,7 +506,8 @@ describe('planReplacement rewires', () => {
   })
 
   it('unmapped connections drop explicitly with warnings (review-required)', () => {
-    const rule: ReplacementRule = { from: 'OldNode', cases: [{ to: 'NewNode' }] }
+    const rule: ReplacementRule = { from: 'OldNode', cases: [{ to: 'NewNode', discardInputs: ['in_image'] }] }
+    expect(isReplacementRule(rule)).toBe(true)
     const out = planReplacement(wiredDoc(), 'g0', 'old', rule, resolve)
     const plan = out.plan!
     expect([...plan.dropLinks].sort()).toEqual(['l1', 'l2', 'l3'])

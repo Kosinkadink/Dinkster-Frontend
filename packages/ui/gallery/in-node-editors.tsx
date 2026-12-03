@@ -26,6 +26,10 @@ import {
 import {
   CanvasAnglePicture,
   CanvasCropOverlay,
+  CanvasFrameRuler,
+  CanvasShapeFrame,
+  CanvasShapePoints,
+  CanvasShapeTint,
   CanvasTrimStrip,
   CanvasMediaPlayback,
   CanvasMediaSummary,
@@ -45,6 +49,7 @@ import {
   ProductSection,
   canvasEditorIcons,
   type CanvasCurveStrip,
+  ProductScrollbar,
 } from '../src/index.js'
 import { MARGIN } from './row-editing.js'
 import trimThumbnail from '../../e2e/fixtures/media-overlay/with_metadata.png?url'
@@ -308,6 +313,38 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
         <CanvasMediaSummary incoming="512 x 384 in" kept={state()['known'] === false ? 'Not known before a run' : 'keeps 328 x 292'} />
       </>
     }
+    case 'core.shape': {
+      const look = str(state(), 'shape') ?? 'polygon'
+      const frames = num(state(), 'frames') ?? 1
+      const frame = { width: 1024, height: 1024 }
+      const color = defaultTokens.typeColors['MASK'] ?? ''
+      const [points, setPoints] = createSignal([{ x: 230, y: 170 }, { x: 760, y: 130 }, { x: 900, y: 590 }, { x: 560, y: 880 }, { x: 170, y: 660 }])
+      const [picked, setPicked] = createSignal<number | undefined>(2)
+      const [line, setLine] = createSignal([{ x: 200, y: 340 }, { x: 850, y: 720 }])
+      const [box, setBox] = createSignal({ x: 0.2, y: 0.27, width: 0.6, height: 0.45 })
+      const [at, setAt] = createSignal(Math.round(frames * 0.4))
+      const shape = () => look === 'polygon' ? { kind: 'polygon' as const, points: points() }
+        : look === 'gradient' ? { kind: 'gradient' as const, start: line()[0]!, end: line()[1]! }
+        : { kind: 'ellipse' as const, x: box().x * 1024, y: box().y * 1024, width: box().width * 1024, height: box().height * 1024 }
+      return <>
+        {picture(<CanvasShapeFrame size={frame}>
+          <CanvasShapeTint frame={frame} shape={shape()} color={color} grow={frames > 1 ? at() * 2 : 0} level={frames > 1 ? 1 - at() / frames : 1} />
+          <Show when={look === 'polygon'}><CanvasShapePoints frame={frame} points={points()} look="polygon" color={color} selected={picked()}
+            label="Shape picture" removeLabel="Remove point" onSelect={setPicked} onMove={setPoints} onEnd={() => {}}
+            onAdd={(index, point) => { setPicked(index); setPoints([...points().slice(0, index), point, ...points().slice(index)]) }}
+            onRemove={(index) => { setPicked(undefined); setPoints(points().filter((_, item) => item !== index)) }} /></Show>
+          <Show when={look === 'gradient'}><CanvasShapePoints frame={frame} points={line()} look="line" color={color}
+            label="Shape picture" removeLabel="Remove point" onMove={(moved) => setLine([...moved])} onEnd={() => {}} /></Show>
+          <Show when={look === 'ellipse'}><CanvasCropOverlay box={box()} label="Shape picture" square={frame} shade={false} onMove={setBox} onEnd={() => {}} /></Show>
+          <Show when={frames > 1}><CanvasMediaPlayback playing={false} label="Play" time={`${at() + 1} / ${frames}`} onClick={() => {}} /></Show>
+        </CanvasShapeFrame>)}
+        <Show when={look === 'polygon'}>
+          <CanvasEditorLine dimmed={picked() === undefined}><GalleryNumber label="x" value={points()[picked() ?? 0]?.x} /></CanvasEditorLine>
+          <CanvasEditorLine dimmed={picked() === undefined}><GalleryNumber label="y" value={points()[picked() ?? 0]?.y} /></CanvasEditorLine>
+        </Show>
+        <Show when={frames > 1}><CanvasFrameRuler frame={at()} count={frames} label="Frame" onSeek={setAt} /></Show>
+      </>
+    }
     case 'core.trim': {
       const [window, setWindow] = createSignal({ start: 0.5, end: 2.5 })
       const [playing, setPlaying] = createSignal(false)
@@ -437,7 +474,11 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
         const noBackend = view.id === 'core.audioRecord' &&
           Object.values(example.states ?? {}).some((state) => state['status'] === 'noBackend')
         const space = (example.width ?? GALLERY_NODE_WIDTH) - tokens.rowGeometry.fieldInsetX * 2 - canvasPaintTokens.node.editorSpace.pad * 2
-        return { viewId: view.id, rows: view.measure(spec).rows, ...(noBackend ? { editorControls: noBackendHeight(space) } : {}) }
+        // The shape picture shows the picked point's x and y for a polygon, the frame ruler over time, else no rows.
+        const shape = view.id === 'core.shape' ? example.states?.['picture'] : undefined
+        const shapeRows = shape === undefined ? undefined : shape['shape'] === 'polygon' ? 2 : num(shape, 'frames') !== undefined ? 1 : 0
+        return { viewId: view.id, rows: view.measure(spec).rows,
+          ...(noBackend ? { editorControls: noBackendHeight(space) } : shapeRows !== undefined ? { editorControls: shapeRows * tokens.rowHeight } : {}) }
       }
       const built = createInNodeEditorScene(tokens, measure, widgetMeasure, example, { x: MARGIN, y: MARGIN })
       const node = boxOf(built, example)!
@@ -478,7 +519,7 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
       })
   }
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <div class="dinkster-canvas-example-stage">
         <canvas ref={canvas} role="img" aria-label={`${props.example.caption} in ${props.theme} theme`}
           data-testid={`in-node-editor-${props.example.id}`} />
@@ -496,7 +537,7 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
         </For>
       </div>
       <figcaption class="dinkster-metadata">{`Card ${props.example.card}: ${props.example.caption}`}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -517,6 +558,7 @@ export function InNodeEditorsGallery(props: { theme: 'dark' | 'light' }) {
     ['Curve to steps', (example) => example.card === 40],
     ['Crop', (example) => example.card === 41],
     ['Trim video', (example) => example.card === 42],
+    ['Shape', (example) => example.card === 43],
   ]
   return (
     <For each={groups}>

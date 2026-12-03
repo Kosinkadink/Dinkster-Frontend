@@ -44,6 +44,11 @@ describe('stepNumericValue', () => {
   it('quantizes decimal steps (no binary float noise)', () => {
     expect(stepNumericValue(0.2, 1, float)).toBe(0.3)
     expect(stepNumericValue(0.3, -1, float)).toBe(0.2)
+    const temperature = numericStepConstraints({ widgetType: 'FLOAT', options: { step: 0.05 } })
+    expect(stepNumericValue(0.405, 1, temperature)).toBe(0.455)
+    expect(stepNumericValue(-0.405, -1, temperature)).toBe(-0.455)
+    expect(dragNumericValue(0.405, 4, temperature)).toBe(0.455)
+    expect(stepNumericValue(0.12345678901234, 1, temperature)).toBe(0.17345678901234)
   })
 
   it('clamps to min/max after stepping', () => {
