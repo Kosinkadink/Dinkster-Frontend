@@ -70,17 +70,19 @@ function mount(items: readonly ExecutedImage[] = images, initialIndex = 0, backe
 }
 
 describe('ExecutedImageViewer', () => {
-  it('steps through results by the round arrows, the arrow keys and the strip, drawing no arrow that leads nowhere', () => {
+  it('steps through results by the round arrows, the arrow keys and the strip, dimming the arrow at each end', () => {
     const viewer = mount()
     expect(viewer.root.querySelector('.viewer-name')?.textContent).toBe('a.png')
     expect(viewer.facts()).toBe('PNG1 of 3')
-    expect(viewer.button('Previous')).toBeNull()
+    expect(viewer.button('Previous')!.disabled).toBe(true)
+    viewer.button('Previous')!.click()
+    expect(viewer.facts()).toBe('PNG1 of 3')
     viewer.button('Next')!.click()
     expect(viewer.facts()).toBe('PNG2 of 3')
-    expect(viewer.button('Previous')).not.toBeNull()
+    expect(viewer.button('Previous')!.disabled).toBe(false)
     viewer.key('ArrowRight')
     expect(viewer.root.querySelector('.viewer-name')?.textContent).toBe('c.png')
-    expect(viewer.button('Next')).toBeNull()
+    expect(viewer.button('Next')!.disabled).toBe(true)
     expect(viewer.tiles().map((tile) => tile.getAttribute('aria-current'))).toEqual([null, null, 'true'])
     viewer.tiles()[0]!.click()
     expect(viewer.facts()).toBe('PNG1 of 3')
@@ -297,7 +299,7 @@ describe('ExecutedImageViewer', () => {
     await settle()
     expect(stage().querySelector('.audio-transport')).not.toBeNull()
     expect(stage().querySelector('video')).toBeNull()
-    expect(viewer.button('Next')).toBeNull()
+    expect(viewer.button('Next')!.disabled).toBe(true)
     expect(created.map((blob) => blob.type)).toContain('audio/wav')
     expect(revoke).toHaveBeenCalledWith('blob:media-1')
     // The player that had focus is gone; the viewer keeps the keys.

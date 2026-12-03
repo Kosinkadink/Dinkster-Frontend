@@ -192,7 +192,7 @@ test('a chosen finished run shows four thumbnails in one row and pages the remai
   await page.getByTestId('output-viewer').screenshot({ path: `${proofDir}/native-batch-strip.png` })
   await strip.getByRole('button').last().click()
   await expect(page.getByTestId('output-viewer-position')).toContainText('9 of 9')
-  await expect(page.getByTestId('output-viewer').getByRole('button', { name: 'Next', exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('output-viewer').getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
   await page.getByTestId('output-viewer').screenshot({ path: `${proofDir}/native-batch-last.png` })
   await page.keyboard.press('Escape')
   await expect(all).toBeFocused()

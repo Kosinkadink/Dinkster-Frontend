@@ -667,7 +667,7 @@ export function ViewerBody(props: ViewerResults & {
       const next = pictureFrom(state.b + delta, delta)
       if (next !== undefined) setCompare({ ...state, b: next })
     }
-    // Stepping can remove the focused control, such as a player or an end arrow; the viewer keeps the keys.
+    // Stepping can remove the focused control, such as a player; the viewer keeps the keys.
     if (document.activeElement === null || document.activeElement === document.body) viewer.focus({ preventScroll: true })
   }
   const choose = (next: number) => {
@@ -798,8 +798,6 @@ export function ViewerBody(props: ViewerResults & {
     stage.addEventListener('pointercancel', end)
   }
 
-  let previousArrow: HTMLButtonElement | undefined
-  let nextArrow: HTMLButtonElement | undefined
   let viewer!: HTMLDivElement
   // Autofocus applies only in a dialog; a viewer opened as a tab takes focus itself.
   onMount(() => { if (document.activeElement === document.body) viewer.focus({ preventScroll: true }) })
@@ -901,19 +899,16 @@ export function ViewerBody(props: ViewerResults & {
                 </Show>
               )}</Show>
             </Show>
+            {/* With several results both arrows are drawn; the one at an end is dimmed. */}
             <Show when={compare() === undefined && count() > 1}>
-              <Show when={index() > 0}>
-                <span class="viewer-arrow" data-side="previous">
-                  <ProductIconButton ref={previousArrow} fill="outline" icon={ChevronLeft} label={message('viewer.previous')}
-                    onClick={() => { step(-1); if (index() <= 0) queueMicrotask(() => nextArrow?.focus()) }} />
-                </span>
-              </Show>
-              <Show when={index() < count() - 1}>
-                <span class="viewer-arrow" data-side="next">
-                  <ProductIconButton ref={nextArrow} fill="outline" icon={ChevronRight} label={message('viewer.next')}
-                    onClick={() => { step(1); if (index() >= count() - 1) queueMicrotask(() => previousArrow?.focus()) }} />
-                </span>
-              </Show>
+              <span class="viewer-arrow" data-side="previous">
+                <ProductIconButton fill="outline" icon={ChevronLeft} label={message('viewer.previous')}
+                  disabled={index() <= 0} onClick={() => step(-1)} />
+              </span>
+              <span class="viewer-arrow" data-side="next">
+                <ProductIconButton fill="outline" icon={ChevronRight} label={message('viewer.next')}
+                  disabled={index() >= count() - 1} onClick={() => step(1)} />
+              </span>
             </Show>
           </div>
         )}</Show>
