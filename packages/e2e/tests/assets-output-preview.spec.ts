@@ -89,6 +89,49 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByTestId('node-output-pager')).toHaveCount(1)
 })
 
+test('preview captions follow their node while dragging and stay behind overlapping nodes', async ({ page }) => {
+  const pager = page.getByTestId('node-output-pager')
+  const detail = pager.locator('.node-output-heading-detail')
+  await expect(detail).toHaveText('960 x 640')
+  const before = (await detail.boundingBox())!
+  const start = await page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'save')!
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + 180, y: canvas.top + node.y + node.layout.headerHeight / 2 }
+  })
+  await page.screenshot({ path: `${proofDir}/caption-before.png` })
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.down()
+  await page.mouse.move(start.x + 130, start.y + 75, { steps: 10 })
+  await page.screenshot({ path: `${proofDir}/caption-during.png` })
+  const during = (await detail.boundingBox())!
+  expect(during.x - before.x).toBeCloseTo(130)
+  expect(during.y - before.y).toBeCloseTo(75)
+  await page.mouse.up()
+  await page.screenshot({ path: `${proofDir}/caption-after.png` })
+  await expect.poll(() => detail.boundingBox()).toEqual(during)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const result = await app.dispatchTo(app.activeTab()!, { command: 'node.add', params: {
+      graphId: 'g0', type: 'OutputPreviewProof', position: { x: 650, y: 230 }, values: {},
+    } })
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+  })
+  await page.mouse.move(0, 0)
+  // Browser hit testing honors clipping; an unclipped transparent overlay
+  // would otherwise paint this rear caption over the foreground node.
+  await detail.evaluate((element) => { (element as HTMLElement).style.pointerEvents = 'auto' })
+  for (const scale of [1, 0.6, 1.4]) {
+    await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: -150, y: 0, scale }), scale)
+    await expect.poll(() => detail.evaluate((element) => {
+      const box = element.getBoundingClientRect()
+      return document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2).includes(element)
+    })).toBe(false)
+    await page.screenshot({ path: `${proofDir}/caption-overlap-${scale}.png` })
+  }
+  await detail.evaluate((element) => { (element as HTMLElement).style.removeProperty('pointer-events') })
+})
+
 test('saved output captions name files and reveal full paths without repeating the folder', async ({ page }) => {
   const short = 'mounts/output/review/pass-through_00001_.png'
   const long = `mounts/output/review/important-start-${'asymmetric-image-name-'.repeat(12)}-important-finish.png`
