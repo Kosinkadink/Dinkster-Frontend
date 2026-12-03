@@ -518,8 +518,8 @@ export function storedValueProblems(
 
 /**
  * One line per field whose kind this version cannot draw. The node leaves the
- * field out and keeps its stored value, so the line names the field itself
- * rather than a row.
+ * field out and keeps its stored value, so the line is the node's and names the
+ * field in its chip, as the node names it.
  */
 export function unavailableFieldProblems(
   registry: ReturnType<AppState['widgetRegistryForTab']>,
@@ -528,14 +528,14 @@ export function unavailableFieldProblems(
 ): Diagnostic[] {
   const out: Diagnostic[] = []
   for (const item of node.elaborated?.items ?? []) {
-    const field = item.kind === 'editor' ? { widget: item.widget, name: item.id.slice(item.id.lastIndexOf('.') + 1).replaceAll('_', ' ') }
+    const field = item.kind === 'editor' ? { widget: item.widget, name: item.id.slice(item.id.lastIndexOf('.') + 1).replaceAll('_', ' '), type: undefined }
       : item.kind === 'input' && item.spec.widget !== undefined && item.spec.hidden !== true && item.spec.forceInput !== true
-        ? { widget: item.spec.widget, name: item.spec.displayName ?? item.spec.id } : undefined
+        ? { widget: item.spec.widget, name: item.spec.displayName ?? item.spec.id, type: canonicalTypeIdOf(item.spec.type) } : undefined
     if (field === undefined || registry.kind(field.widget.widgetType) !== undefined) continue
-    const nodeMessage = `${field.name.charAt(0).toUpperCase()}${field.name.slice(1)} is not available in this version of Dinkster.`
-    out.push(diag('warning', 'schema', 'widget.kindUnavailable', `${node.layout.title}: ${nodeMessage}`, {
+    const sentence = 'Not available in this version of Dinkster.'
+    out.push(diag('warning', 'schema', 'widget.kindUnavailable', `${node.layout.title}: ${field.name}: ${sentence}`, {
       refs: [{ graphId, nodeId: node.id }],
-      data: { nodeMessage },
+      data: { nodeMessage: `${field.name}: ${sentence}`, nodeMessageParts: [messageName('input', field.name, field.type), ` ${sentence}`] },
     }))
   }
   return out
