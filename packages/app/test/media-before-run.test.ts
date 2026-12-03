@@ -9,9 +9,10 @@ describe('media before a run', () => {
     // 3 to 6. Three evenly spaced of those four are positions 0, 2 (1.5 rounds
     // to even) and 3.
     // Edges in percent of 10 x 8 keep x 1..8 and y 2..8; a multiple of 4
-    // shrinks that toward its middle to x 2..6 and y 3..7. The second crop
-    // keeps the right half of that, 2 px from x 4. The same numbers are
-    // checked against the Crop node in dinkster-nodes.
+    // shrinks that toward its middle to x 2..6 and y 3..7 (the same numbers
+    // are checked against the Crop node in dinkster-nodes), and the engine
+    // moves a video cut's corner to even pixels: y 2..6. The second crop
+    // keeps the right half of that, 2 px from x 4.
     const edited = applyMediaEdits({ width: 10, height: 8, duration: 3, fps: 4 }, [
       { kind: 'trim', unit: 'time', start: 0.5, length: 2 },
       { kind: 'trim', unit: 'time', start: 0.25, length: 1 },
@@ -19,7 +20,7 @@ describe('media before a run', () => {
       { kind: 'crop', setBy: 'edges', unit: 'percent', numbers: [10, 25, 20, 0], multipleOf: 4 },
       { kind: 'crop', setBy: 'rectangle', unit: 'pixels', numbers: [2, 0, 2, 4], multipleOf: 1 },
     ])
-    expect(edited).toEqual({ width: 2, height: 4, box: { x: 4, y: 3, width: 2, height: 4 }, frames: [3, 5, 6], fps: 3 })
+    expect(edited).toEqual({ width: 2, height: 4, box: { x: 4, y: 2, width: 2, height: 4 }, frames: [3, 5, 6], fps: 3 })
     // Python round(i * 7 / 3) and length // 2, as ComfyUI's Sample Video Frame picks.
     expect(pickFrames(8, { kind: 'evenly-spaced', count: 4 })).toEqual([0, 2, 5, 7])
     expect(pickFrames(8, { kind: 'evenly-spaced', count: 1 })).toEqual([4])
@@ -27,9 +28,16 @@ describe('media before a run', () => {
     expect(pickFrames(8, { kind: 'random', count: 3, seed: 11 })).toEqual([2, 4, 6])
     expect(pickFrames(10, { kind: 'random', count: 4, seed: 2 ** 32 - 1 + 7 })).toEqual([0, 2, 5, 8])
     expect(pickFrames(1000, { kind: 'random', count: 5, seed: 123456789 })).toEqual([526, 692, 731, 863, 947])
-    // A frame trim starting past the end keeps the last frame, as Trim Video's frame_window does.
-    expect(applyMediaEdits({ width: 10, height: 8, frameCount: 12, fps: 6 }, [{ kind: 'trim', unit: 'frames', start: 20, length: 1 }]))
-      .toMatchObject({ frames: [11] })
+    // Trim Video turns frames into time and a later trim adds its start and
+    // replaces the length; a start past the end keeps the last frame. A video
+    // cut at 1,1 of 5 x 3 moves to 0,0 and evens to 4 x 2.
+    const clip = { width: 10, height: 8, frameCount: 12, fps: 6 }
+    const frames = (start: number, length: number) => ({ kind: 'trim', unit: 'frames', start, length }) as const
+    expect(applyMediaEdits(clip, [frames(20, 1)])).toMatchObject({ frames: [11] })
+    expect(applyMediaEdits(clip, [frames(2, 2), { kind: 'trim', unit: 'time', start: 0, length: 1 }])).toMatchObject({ frames: [2, 3, 4, 5, 6, 7] })
+    expect(applyMediaEdits(clip, [frames(2, 2), frames(1, 0)])).toMatchObject({ frames: [3, 4, 5, 6, 7, 8, 9, 10, 11] })
+    expect(applyMediaEdits(clip, [{ kind: 'crop', setBy: 'rectangle', unit: 'pixels', numbers: [1, 1, 5, 3], multipleOf: 1 }]))
+      .toMatchObject({ width: 4, height: 2, box: { x: 0, y: 0, width: 4, height: 2 } })
     expect(applyMediaEdits({ width: 10, height: 8 }, [
       { kind: 'crop', setBy: 'edges', unit: 'percent', numbers: [60, 0, 50, 0], multipleOf: 1 },
     ])).toBe('the crop keeps nothing of the 10 x 8 picture')

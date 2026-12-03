@@ -160,9 +160,10 @@ export const roundHalfUp = (value: number): number => Math.floor(value + 0.5)
 /**
  * The box Crop keeps from a picture of `width` x `height`, as a run works it
  * out: the typed box, clipped to the picture, then shrunk toward its own
- * middle to a multiple. A string says why the crop keeps nothing.
+ * middle to a multiple; a video's cut is then evened as the engine does.
+ * A string says why the crop keeps nothing.
  */
-export function cropBox(edit: Extract<MediaEdit, { kind: 'crop' }>, width: number, height: number):
+export function cropBox(edit: Extract<MediaEdit, { kind: 'crop' }>, width: number, height: number, video = false):
   { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | string {
   let [first, second, third, fourth] = edit.numbers
   if (edit.unit === 'percent') {
@@ -184,7 +185,17 @@ export function cropBox(edit: Extract<MediaEdit, { kind: 'crop' }>, width: numbe
   }
   const [x, keptWidth] = snap(left, right, width)
   const [y, keptHeight] = snap(top, bottom, height)
-  return { x, y, width: keptWidth, height: keptHeight }
+  if (!video) return { x, y, width: keptWidth, height: keptHeight }
+  // A video cut moves the corner down to even pixels and evens the size, the
+  // engine's crop_rectangle; a cut that evens to nothing keeps the whole frame.
+  const evenX = Math.floor(Math.min(x, width - 1) / 2) * 2
+  const evenY = Math.floor(Math.min(y, height - 1) / 2) * 2
+  const clippedWidth = Math.min(keptWidth, width - evenX)
+  const clippedHeight = Math.min(keptHeight, height - evenY)
+  if (evenX === 0 && evenY === 0 && clippedWidth === width && clippedHeight === height) return { x: 0, y: 0, width, height }
+  const evenWidth = Math.floor(clippedWidth / 2) * 2
+  const evenHeight = Math.floor(clippedHeight / 2) * 2
+  return evenWidth > 0 && evenHeight > 0 ? { x: evenX, y: evenY, width: evenWidth, height: evenHeight } : { x: 0, y: 0, width, height }
 }
 
 /** Rounds halves to the even neighbour, as Python's `round` does. */
@@ -250,46 +261,58 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   let box = { x: 0, y: 0, width: facts.width, height: facts.height }
   let size = { width: facts.width, height: facts.height }
   let fps = facts.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
+  const video = facts.fps !== undefined || facts.duration !== undefined || facts.frameCount !== undefined
   const sourceCount = facts.frameCount ?? (fps !== undefined && facts.duration !== undefined ? Math.round(facts.duration * fps) : undefined)
   let frames: number[] | undefined
   // A trim after a trim adds its start to the earlier one and replaces its length, as a run does.
   let trimmed: { readonly before: number[]; start: number; length: number } | undefined
+  const windowOf = ({ before, start, length }: NonNullable<typeof trimmed>): number[] => {
+    const rate = fps!
+    const from = start < 0 ? Math.max(0, before.length / rate + start) : start
+    const end = length > 0 ? from + length : Infinity
+    return before.filter((_, index) => index / rate >= from - 1e-9 && index / rate < end - 1e-9)
+  }
   const current = (): number[] | string => {
     if (trimmed !== undefined) {
-      const { before, length } = trimmed
-      const rate = fps!
-      const start = trimmed.start < 0 ? Math.max(0, before.length / rate + trimmed.start) : trimmed.start
-      const end = length > 0 ? start + length : Infinity
-      frames = before.filter((_, index) => index / rate >= start - 1e-9 && index / rate < end - 1e-9)
+      frames = windowOf(trimmed)
       trimmed = undefined
     }
     if (frames !== undefined) return frames
     if (sourceCount === undefined || fps === undefined) return 'the length of the video is not known before a run'
     return Array.from({ length: sourceCount }, (_, index) => index)
   }
+  const trim = (start: number, length: number): string | undefined => {
+    if (trimmed !== undefined) {
+      trimmed.start += start
+      trimmed.length = length
+      return undefined
+    }
+    const before = current()
+    if (typeof before === 'string') return before
+    trimmed = { before, start, length }
+    return undefined
+  }
   for (const edit of edits) {
     if (edit.kind === 'crop') {
-      const kept = cropBox(edit, size.width, size.height)
+      const kept = cropBox(edit, size.width, size.height, video)
       if (typeof kept === 'string') return kept
       const scaleX = box.width / size.width
       const scaleY = box.height / size.height
       box = { x: box.x + kept.x * scaleX, y: box.y + kept.y * scaleY, width: kept.width * scaleX, height: kept.height * scaleY }
       size = { width: kept.width, height: kept.height }
     } else if (edit.kind === 'trim' && edit.unit === 'time') {
-      if (trimmed !== undefined) {
-        trimmed.start += edit.start
-        trimmed.length = edit.length
-      } else {
-        const before = current()
-        if (typeof before === 'string') return before
-        trimmed = { before, start: edit.start, length: edit.length }
-      }
+      const failed = trim(edit.start, edit.length)
+      if (failed !== undefined) return failed
     } else if (edit.kind === 'trim') {
-      const before = current()
+      // Trim Video turns frames into a time window over what reaches it: a
+      // start past the end keeps the last frame and a count stops at the end
+      // when not strict.
+      const before = trimmed !== undefined ? windowOf(trimmed) : current()
       if (typeof before === 'string') return before
-      // A start past the end keeps the last frame, as Trim Video does when not strict.
       const start = Math.min(edit.start, Math.max(before.length - 1, 0))
-      frames = before.slice(start, edit.length > 0 ? start + edit.length : undefined)
+      const count = edit.length > 0 ? Math.min(edit.length, before.length - start) : 0
+      const failed = trim(start / fps!, count / fps!)
+      if (failed !== undefined) return failed
     } else {
       let before = current()
       if (typeof before === 'string') return before
