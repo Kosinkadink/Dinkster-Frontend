@@ -189,6 +189,7 @@ export type DocumentPrimitiveResolver = (
 export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaResolver): DocumentPrimitiveResolver {
   const resolve = documentResolver(doc, base)
   let consumers: readonly FedConsumer[] | undefined
+  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
   const resolvePrimitive: DocumentPrimitiveResolver = (graphId, node, instancePath) => {
     const schema = resolve(node.type)
@@ -200,10 +201,14 @@ export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaRes
     const samePath = (path: readonly NodeId[]): boolean =>
       instancePath === undefined || JSON.stringify(path) === JSON.stringify(instancePath)
     const fed = new Map<string, FedField>()
+    const paths = new Map<string, readonly NodeId[]>()
     for (const consumer of consumers) {
-      const reaches = consumer.sources.some((source) => 'occurrence' in source && source.graph === graphId &&
+      const sources = consumer.sources.filter((source) => 'occurrence' in source && source.graph === graphId &&
         source.occurrence.node === node.id && source.valueKey === shape.value.id && samePath(source.occurrence.instancePath))
-      if (!reaches) continue
+      if (sources.length === 0) continue
+      for (const source of sources) {
+        if ('occurrence' in source) paths.set(JSON.stringify(source.occurrence.instancePath), source.occurrence.instancePath)
+      }
       const storedValue = doc.graphs[consumer.terminal.graph]?.nodes[consumer.terminal.occurrence.node]?.values[consumer.terminal.valueKey]
       fed.set(JSON.stringify([consumer.terminal.graph, occurrenceKey(consumer.terminal.occurrence), consumer.terminal.valueKey]),
         { name: `${consumer.ref.node}.${consumer.input.displayName ?? consumer.input.id}`, input: consumer.input,
@@ -264,7 +269,17 @@ export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaRes
     for (const limit of ['min', 'max'] as const) {
       if (explicit[limit] !== undefined) explicit[limit] = Math.min(max, Math.max(min, explicit[limit]))
     }
-    const effective = effectivePrimitiveSpec(node.id, shape,
+    let effectiveShape = shape
+    if (shape.value.widget === undefined && shape.value.type.kind !== 'concrete' &&
+      ![...fed.values()].some(({ input }) => input.widget !== undefined)) {
+      typeSolver ??= occurrenceTypeSolver(doc, base)
+      const types = [...paths.values()].map((path) => typeSolver!.solve(graphId, path)?.result.portTypeOf(node.id, 'output', shape.output.id))
+      const type = types[0]
+      if (type !== undefined && canonicalTypeIdOf(type) !== undefined && types.every((other) => other !== undefined && canonicalTypeIdOf(other) === canonicalTypeIdOf(type))) {
+        effectiveShape = { ...shape, value: { ...shape.value, type } }
+      }
+    }
+    const effective = effectivePrimitiveSpec(node.id, effectiveShape,
       [...fed.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, field]) => field),
       explicit, explicitPrimitiveDefault(shape, limitValue) ?? explicitDefault)
     cache.set(key, effective)
