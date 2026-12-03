@@ -844,7 +844,7 @@ it('offers the editor form only after a confirmed empty supervisor and leaves it
   }))
   dispose = render(() => <EditorFirstRunSetup backendUrl="" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
-  expect(document.body.textContent).toContain('Set up Dinkster on this computer')
+  expect(document.querySelector('.dinkster-title')?.textContent).toBe('Set up Dinkster')
   button('Set up').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
