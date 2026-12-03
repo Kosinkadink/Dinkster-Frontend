@@ -13,7 +13,7 @@ import { StatusBar } from './StatusBar.js'
 import { AppToasts } from './AppToasts.js'
 import { activeLocale, asNodeId, asPromptId, diag, documentIdentityOf, documentResolver, executionKey, nodeStatesFromDinksterJob, parseDinksterRuntimePath, resolveImportedNodePacks, t, type CollectionEntry, type Diagnostic, type ExtensionHostUiContributionV1, type Json, type MenuItem, type MessageParams, type ReadonlySignal, type ResolvedMenuGroup, type SharedDocumentSession } from '@dinkster/core'
 import type { DinksterValuesClient, ExecutionState, ExecutionStatus, LibraryProject } from '@dinkster/client'
-import { ProjectImportDialog, listImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
+import { ProjectImportDialog, readImportProjects, type ProjectImportKind } from './ProjectImportDialog.js'
 import { BlueprintIcon, reportProductEvent } from '@dinkster/ui'
 import Database from 'lucide-solid/icons/database'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -707,9 +707,6 @@ export function App(props: {
     backendsTick()
     return app.libraryBackend()?.id
   })
-  const [importProjects, setImportProjects] = createSolidSignal<readonly LibraryProject[]>([])
-  const hasImportProjects = createMemo(() => importProjects().length > 0)
-  let importProjectsBackend: Backend | undefined
   const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
   const blueprintImportKind = {
     get title() { return message('projectImport.blueprints.title') },
@@ -725,21 +722,19 @@ export function App(props: {
     get searchLabel() { return message('projectImport.workflows.search') },
     emptyLabel: (project: string) => message('projectImport.workflows.empty', { project }),
   }
-  createEffect(() => {
+  const importProjects = createMemo(() => {
     libraryOwner()
     backendsTick()
     const backend = app.libraryBackend()
+    const page = createPageLoad<readonly LibraryProject[]>()
+    if (backend?.protocol !== 'dinkster') return page
+    useSignal(backend.connection.principalGeneration)()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    if (backend !== importProjectsBackend) {
-      importProjectsBackend = backend
-      setImportProjects([])
-    }
-    if (backend?.protocol !== 'dinkster') return
-    void listImportProjects(backend.connection, activeProjectId(), controller.signal).then((projects) => {
-      if (!controller.signal.aborted) setImportProjects(projects)
-    }, () => {})
+    untrack(() => { void page.load(readImportProjects(backend.connection, activeProjectId(), controller.signal), { loading: false }) })
+    return page
   })
+  const hasImportProjects = createMemo(() => (importProjects().value()?.length ?? 0) > 0)
   const openProjectImport = (kind: ProjectImportKind): void => {
     const backend = app.libraryBackend()
     if (backend?.protocol !== 'dinkster') return
