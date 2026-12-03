@@ -8932,7 +8932,7 @@ export class AppState {
    * ingress also detects full LiteGraph/ComfyUI workflows and imports them
    * through the schema-aware legacy translator.
    */
-  async importWorkflowFile(file: Pick<File, 'name' | 'text'>, stillOwned: () => boolean = () => true, originalPrompt?: JsonObject): Promise<boolean> {
+  async importWorkflowFile(file: Pick<File, 'name' | 'text'>, stillOwned: () => boolean = () => true, originalPrompt?: JsonObject, origin: 'open' | 'drop' = 'open'): Promise<boolean> {
     const current = this.beginDocumentOpen()
     const destination = this.activeTab()
     const backend = destination === undefined ? this.backends.get()[0]! : this.backendForTab(destination)
@@ -8943,11 +8943,12 @@ export class AppState {
       const title = file.name.replace(/\.json$/i, '') || 'Imported workflow'
       const text = await file.text()
       if (!stillWanted()) return false
-      if (!await this.openDocumentOnBackend(JSON.parse(text) as unknown, title, backend, stillWanted, true, originalPrompt, null)) {
+      const opened = await this.openDocumentOnBackend(JSON.parse(text) as unknown, title, backend, stillWanted, true, originalPrompt, null)
+      if (!opened) {
         if (stillWanted()) this.showTransientStatus(`Could not import ${file.name}: workflow was not opened`, { tone: 'error', persistent: true })
         return false
       }
-      this.showTransientStatus('Imported', { subject: { icon: Workflow, name: file.name } })
+      if (origin === 'drop') this.showTransientStatus('Dropped in', { subject: { icon: Workflow, name: opened.title } })
       return true
     } catch (error) {
       if (!stillWanted()) return false
@@ -8997,13 +8998,13 @@ export class AppState {
     const classification = await classifyDroppedFile(file)
     if (!stillWanted()) return false
     const ownsDestination = () => stillOwned() && activeProjectId() === project
-    if (classification.kind === 'workflow') return this.importWorkflowFile(file, ownsDestination)
+    if (classification.kind === 'workflow') return this.importWorkflowFile(file, ownsDestination, undefined, 'drop')
     if (classification.kind === 'image' && classification.embeddedWorkflow !== undefined) {
       return this.importWorkflowFile({ name: file.name, text: async () => JSON.stringify(classification.embeddedWorkflow) },
-        ownsDestination, classification.embeddedPrompt)
+        ownsDestination, classification.embeddedPrompt, 'drop')
     }
     if (classification.kind === 'latent' && classification.metadata.workflow !== undefined)
-      return this.importWorkflowFile({ name: file.name, text: async () => JSON.stringify(classification.metadata.workflow) }, ownsDestination)
+      return this.importWorkflowFile({ name: file.name, text: async () => JSON.stringify(classification.metadata.workflow) }, ownsDestination, undefined, 'drop')
     this.showTransientStatus(classification.kind === 'rejected' ? classification.message : 'Drop a workflow file to open it.',
       { tone: 'error', persistent: true })
     return false
