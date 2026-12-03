@@ -110,23 +110,26 @@ test('preview captions follow their node while dragging and stay behind overlapp
   await page.mouse.up()
   await page.screenshot({ path: `${proofDir}/caption-after.png` })
   await expect.poll(() => detail.boundingBox()).toEqual(during)
+  // Browser hit testing honors clipping, including text that normally ignores pointers.
+  await detail.evaluate((element) => { (element as HTMLElement).style.pointerEvents = 'auto' })
+  const captionIsExposed = () => detail.evaluate((element) => {
+    const box = element.getBoundingClientRect()
+    return document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2).includes(element)
+  })
+  await expect.poll(captionIsExposed).toBe(true)
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    const result = await app.dispatchTo(app.activeTab()!, { command: 'node.add', params: {
-      graphId: 'g0', type: 'OutputPreviewProof', position: { x: 650, y: 230 }, values: {},
-    } })
-    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    for (const position of [{ x: 650, y: 230 }, { x: 670, y: 240 }]) {
+      const result = await app.dispatchTo(app.activeTab()!, { command: 'node.add', params: {
+        graphId: 'g0', type: 'OutputPreviewProof', position, values: {},
+      } })
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    }
   })
   await page.mouse.move(0, 0)
-  // Browser hit testing honors clipping; an unclipped transparent overlay
-  // would otherwise paint this rear caption over the foreground node.
-  await detail.evaluate((element) => { (element as HTMLElement).style.pointerEvents = 'auto' })
   for (const scale of [1, 0.6, 1.4]) {
     await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: -150, y: 0, scale }), scale)
-    await expect.poll(() => detail.evaluate((element) => {
-      const box = element.getBoundingClientRect()
-      return document.elementsFromPoint(box.x + box.width / 2, box.y + box.height / 2).includes(element)
-    })).toBe(false)
+    await expect.poll(captionIsExposed).toBe(false)
     await page.screenshot({ path: `${proofDir}/caption-overlap-${scale}.png` })
   }
   await detail.evaluate((element) => { (element as HTMLElement).style.removeProperty('pointer-events') })
