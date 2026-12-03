@@ -64,7 +64,23 @@ describe('media before a run', () => {
       },
       links: { l: { id: 'l', from: { node: asNodeId('load'), port: asPortId('video') }, to: { node: asNodeId('read'), port: asPortId('video') } } },
     }) as unknown as GraphDef
-    const resolve = (type: string) => type === 'Loader' ? loader : type === 'Reader' ? reader : undefined
+    const int = (id: string, value: number) => ({ kind: 'input', id, type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {}, default: value } })
+    const cropper = {
+      type: 'Cropper', displayName: 'Cropper', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'input', type: { kind: 'concrete', name: 'VIDEO' }, optional: false },
+        { kind: 'input', id: 'unit', type: { kind: 'concrete', name: 'COMBO' }, optional: false, widget: { widgetType: 'COMBO', options: { options: ['pixels', 'percent'] }, default: 'pixels' } },
+        int('left', 2), int('top', 0), int('right', 0), int('bottom', 0), int('multiple_of', 1),
+        { kind: 'editor', id: 'picture', widget: { widgetType: 'CROP', options: {}, reads: { input: 'input' },
+          writes: { unit: 'unit', left: 'left', top: 'top', right: 'right', bottom: 'bottom', multiple_of: 'multiple_of' } } },
+        { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' } },
+      ],
+    } as unknown as NodeSchema
+    const picker = {
+      type: 'Picker', displayName: 'Picker', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'unit', type: { kind: 'concrete', name: 'COMBO' } }],
+    } as unknown as NodeSchema
+    const resolve = (type: string) => ({ Loader: loader, Reader: reader, Cropper: cropper, Picker: picker } as Record<string, NodeSchema>)[type]
     try {
       expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video',
         edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
@@ -74,6 +90,17 @@ describe('media before a run', () => {
       delete (fresh.nodes['load']!.values as Record<string, unknown>)['frames.start']
       expect(mediaBeforeRun(fresh, resolve, { nodeId: 'read', inputId: 'video' })?.edits).toEqual([
         { kind: 'frames', start: 2, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }])
+      // A unit wired from a node only a run works out leaves the crop unknown, not pixels.
+      const cropped = (wired: boolean) => ({ ...graph('off'),
+        nodes: { ...graph('off').nodes, crop: { id: 'crop', type: 'Cropper', values: {} }, pick: { id: 'pick', type: 'Picker', values: {} } },
+        links: {
+          a: { id: 'a', from: { node: asNodeId('load'), port: asPortId('video') }, to: { node: asNodeId('crop'), port: asPortId('input') } },
+          b: { id: 'b', from: { node: asNodeId('crop'), port: asPortId('video') }, to: { node: asNodeId('read'), port: asPortId('video') } },
+          ...(wired ? { c: { id: 'c', from: { node: asNodeId('pick'), port: asPortId('unit') }, to: { node: asNodeId('crop'), port: asPortId('unit') } } } : {}),
+        } }) as unknown as GraphDef
+      expect(mediaBeforeRun(cropped(false), resolve, { nodeId: 'read', inputId: 'video' })?.edits).toEqual([
+        { kind: 'crop', setBy: 'edges', unit: 'pixels', numbers: [2, 0, 0, 0], multipleOf: 1 }])
+      expect(mediaBeforeRun(cropped(true), resolve, { nodeId: 'read', inputId: 'video' })).toBeUndefined()
     } finally {
       dispose()
     }

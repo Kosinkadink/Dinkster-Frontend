@@ -80,9 +80,9 @@ registerMediaPassThrough('CROP', {
     if (setBy !== 'rectangle' && setBy !== 'edges') return undefined
     const numbers = (setBy === 'rectangle' ? ['x', 'y', 'width', 'height'] : ['left', 'top', 'right', 'bottom']).map((part) => number(field(part)))
     const multipleOf = number(field('multiple_of'))
-    if (numbers.some((value) => value === undefined) || multipleOf === undefined) return undefined
-    return { kind: 'crop', setBy, unit: field('unit') === 'percent' ? 'percent' : 'pixels',
-      numbers: numbers as unknown as readonly [number, number, number, number], multipleOf }
+    const unit = field('unit')
+    if (numbers.some((value) => value === undefined) || multipleOf === undefined || (unit !== 'pixels' && unit !== 'percent')) return undefined
+    return { kind: 'crop', setBy, unit, numbers: numbers as unknown as readonly [number, number, number, number], multipleOf }
   },
 })
 
