@@ -5,7 +5,10 @@ const MAX_JSON_BYTES = 1024 * 1024
 const MAX_ELEMENTS = 100_000
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
-type Metadata = { workflow?: unknown; prompt?: JsonObject }
+/** Savers write the Dinkster document a run was made from under this key, beside ComfyUI's `workflow`. */
+export const EMBEDDED_DINKSTER_WORKFLOW_KEY = 'dinkster_workflow'
+
+type Metadata = { workflow?: unknown; prompt?: JsonObject; dinkster?: unknown }
 type Box = { type: number; start: number; end: number }
 
 const text = (bytes: Uint8Array): string => utf8.decode(bytes).replace(/\0+$/, '')
@@ -15,10 +18,11 @@ const object = (value: unknown): value is JsonObject => value !== null && typeof
 
 function addJson(result: Metadata, key: string, value: string): void {
   key = key.toLowerCase()
-  if (key !== 'workflow' && key !== 'prompt') return
+  if (key !== 'workflow' && key !== 'prompt' && key !== EMBEDDED_DINKSTER_WORKFLOW_KEY) return
   if (new TextEncoder().encode(value).length > MAX_JSON_BYTES) throw new Error('JSON exceeds limit')
   const parsed: unknown = JSON.parse(value)
   if (key === 'workflow') result.workflow = parsed
+  else if (key === EMBEDDED_DINKSTER_WORKFLOW_KEY) result.dinkster = parsed
   else if (object(parsed)) result.prompt = parsed
 }
 
@@ -109,7 +113,7 @@ function readMp4Meta(bytes: Uint8Array, result: Metadata): void {
     const key = keys[item.type - 1]
     if (key === undefined || key.type !== 0x6d647461) continue
     const name = text(bytes.subarray(key.start, key.end))
-    if (name.toLowerCase() !== 'workflow' && name.toLowerCase() !== 'prompt') continue
+    if (!['workflow', 'prompt', EMBEDDED_DINKSTER_WORKFLOW_KEY].includes(name.toLowerCase())) continue
     for (const data of boxes(bytes, item.start, item.end)) {
       if (data.type !== 0x64617461) continue
       if (data.start + 8 > data.end || view.getUint32(data.start) !== 1) throw new Error('Invalid MP4 text data')
@@ -237,7 +241,10 @@ export async function readEmbeddedWorkflow(
       if (new DataView(signature.buffer).getUint32(0) !== 0x1a45dfa3) return undefined
       await walk(0, file.size, 0, 0)
     }
-    return result.workflow !== undefined || result.prompt !== undefined ? result : undefined
+    const workflow = result.dinkster ?? result.workflow
+    return workflow !== undefined || result.prompt !== undefined
+      ? { ...(workflow !== undefined ? { workflow } : {}), ...(result.prompt !== undefined ? { prompt: result.prompt } : {}) }
+      : undefined
   } catch {
     return undefined
   }

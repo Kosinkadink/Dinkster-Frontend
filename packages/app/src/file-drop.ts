@@ -1,7 +1,7 @@
 import { defaultValuesOf, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
 import { readLatentMetadata, type LatentMetadata } from './latent-metadata.js'
 import { mediaAcceptsFile } from './asset-browser/helpers.js'
-import { readEmbeddedWorkflow } from './embedded-workflow.js'
+import { EMBEDDED_DINKSTER_WORKFLOW_KEY, readEmbeddedWorkflow } from './embedded-workflow.js'
 
 const MAX_JSON_BYTES = 8 * 1024 * 1024
 const MAX_PNG_TEXT_BYTES = 16 * 1024 * 1024
@@ -72,7 +72,10 @@ const pngWorkflow = async (file: Pick<File, 'size' | 'slice'>): Promise<{ readon
   let offset: number = PNG_SIGNATURE.length
   let chunks = 0
   let workflow: unknown | undefined
+  let dinkster: unknown | undefined
   let prompt: JsonObject | undefined
+  const metadataKeyword = (keyword: string | undefined): boolean =>
+    keyword === 'workflow' || keyword === 'prompt' || keyword === EMBEDDED_DINKSTER_WORKFLOW_KEY
   let sawHeader = false
   let sawImageData = false
   while (offset < file.size) {
@@ -120,13 +123,13 @@ const pngWorkflow = async (file: Pick<File, 'size' | 'slice'>): Promise<{ readon
     if (type === 'tEXt') {
       const separator = data.indexOf(0)
       keyword = separator < 0 ? undefined : new TextDecoder().decode(data.subarray(0, separator))
-      if (keyword === 'workflow' || keyword === 'prompt') {
+      if (metadataKeyword(keyword)) {
         workflowBytes = data.subarray(separator + 1)
       }
     } else if (type === 'iTXt') {
       const keywordEnd = data.indexOf(0)
       keyword = keywordEnd < 0 ? undefined : new TextDecoder().decode(data.subarray(0, keywordEnd))
-      if (keyword === 'workflow' || keyword === 'prompt') {
+      if (metadataKeyword(keyword)) {
         if (keywordEnd + 3 > data.length) return { ok: false, message: 'PNG workflow text is malformed' }
         const compressed = data[keywordEnd + 1]
         const compressionMethod = data[keywordEnd + 2]
@@ -147,10 +150,11 @@ const pngWorkflow = async (file: Pick<File, 'size' | 'slice'>): Promise<{ readon
     }
     if (workflowBytes !== undefined) {
       if (workflowBytes.byteLength > MAX_WORKFLOW_BYTES) return { ok: false, message: `PNG ${keyword} text exceeds the safe size limit` }
-      if (keyword === 'workflow' ? workflow !== undefined : prompt !== undefined) return { ok: false, message: `PNG contains more than one ${keyword} text entry` }
+      if ((keyword === 'workflow' ? workflow : keyword === 'prompt' ? prompt : dinkster) !== undefined) return { ok: false, message: `PNG contains more than one ${keyword} text entry` }
       try {
         const decoded = decodeJson(workflowBytes)
         if (keyword === 'workflow') workflow = decoded
+        else if (keyword === EMBEDDED_DINKSTER_WORKFLOW_KEY) dinkster = decoded
         else {
           if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) return { ok: false, message: 'PNG prompt must be a JSON object' }
           prompt = decoded as JsonObject
@@ -162,6 +166,7 @@ const pngWorkflow = async (file: Pick<File, 'size' | 'slice'>): Promise<{ readon
     offset = end
     if (type === 'IEND') {
       if (length !== 0 || offset !== file.size || !sawHeader || !sawImageData) return { ok: false, message: 'PNG has an invalid IEND or no image data' }
+      workflow = dinkster ?? workflow
       return { ok: true, ...(workflow !== undefined ? { workflow } : {}), ...(prompt !== undefined ? { prompt } : {}) }
     }
   }

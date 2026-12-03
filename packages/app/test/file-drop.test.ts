@@ -95,6 +95,19 @@ describe('safe file-drop classification', () => {
     })
   })
 
+  it('opens the Dinkster document a picture was saved from rather than its ComfyUI workflow', async () => {
+    const text = (key: string, value: string) => chunk('tEXt', new TextEncoder().encode(`${key}\0${value}`))
+    const dinkster = { graphs: { g0: { nodes: {} } } }
+    for (const chunks of [
+      [text('workflow', '{"nodes":[]}'), text('dinkster_workflow', JSON.stringify(dinkster))],
+      [text('dinkster_workflow', JSON.stringify(dinkster)), text('workflow', '{"nodes":[]}')],
+    ]) {
+      await expect(classifyDroppedFile(file(png(...chunks)))).resolves.toEqual({
+        kind: 'image', mediaType: 'image/png', embeddedWorkflow: dinkster,
+      })
+    }
+  })
+
   it('retains the actual PNG prompt independently of workflow metadata', async () => {
     for (const type of ['tEXt', 'iTXt']) {
       const text = (key: string, value: string) => chunk(type, new TextEncoder().encode(
