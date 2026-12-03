@@ -13,12 +13,17 @@ export interface WorkflowScenesInput {
   readonly locale: string
   readonly seedControllerEnabled: boolean
   readonly schemasPending: boolean
-  readonly current: { readonly scene: Scene; readonly path: readonly string[] }
+  readonly current: { readonly path: readonly string[] } & (
+    | { readonly scene: Scene }
+    | { readonly graphId: string; readonly presentation: Pick<BuildSceneInput,
+      'buttonNoticeHeights' | 'fieldStatus' | 'missingNodeTitles' | 'editorControls' | 'occurrence'> }
+  )
+  readonly onlyCurrent?: boolean
   readonly live: boolean
 }
 export type WorkflowScenes = readonly { readonly scene: Scene; readonly path: readonly string[] }[]
 
-/** Other graph occurrences are diagnostic views, not the canvas's input geometry. */
+/** Scene construction runs with captured host measurement and fact answers. */
 export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRead) => unknown): WorkflowScenes {
   setLocale(input.locale)
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
@@ -30,29 +35,34 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
   widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
   widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
   const result: { scene: Scene; path: readonly string[] }[] = []
+  const currentGraph = 'scene' in input.current ? input.current.scene.graphId : input.current.graphId
   const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): void => {
     if (ancestors.has(graphId)) return
-    const scene = graphId === input.current.scene.graphId && JSON.stringify(path) === JSON.stringify(input.current.path)
+    const isCurrent = graphId === currentGraph && JSON.stringify(path) === JSON.stringify(input.current.path)
+    const scene = isCurrent && 'scene' in input.current
       ? input.current.scene : buildScene({
         document: input.document, graphId, resolve, schemasPending: input.schemasPending,
         tokens: { ...defaultTokens, typeDisplayNames: input.typeDisplayNames },
         seedControllerEnabled: input.seedControllerEnabled,
+        ...(isCurrent && 'presentation' in input.current ? input.current.presentation : {}),
         measure: (text, role) => ask('measure', [text, role]) as number ?? 0,
         widgetMeasure,
+        renderVirtualNode: (node) => ask('virtual', [node]) as ReturnType<NonNullable<BuildSceneInput['renderVirtualNode']>>,
         ...(input.live ? {
           lookupAnswers: (lookup, args) => ask('lookup', [lookup, args]) as ReturnType<NonNullable<BuildSceneInput['lookupAnswers']>>,
           fileFacts: (digest) => ask('file', [digest]) as ReturnType<NonNullable<BuildSceneInput['fileFacts']>>,
           inputFacts: (nodeId, field) => ask('input', [graphId, nodeId, field]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>,
         } satisfies Partial<BuildSceneInput> : {}),
         storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
-        occurrenceView: occurrenceDynamicView(input.document, resolve, path),
+        occurrenceView: occurrenceDynamicView(input.document, resolve, path, path.length === 0 ? graphId : input.document.root),
       })
     result.push({ scene, path })
+    if (input.onlyCurrent) return
     for (const node of Object.values(input.document.graphs[graphId]?.nodes ?? {})) {
       const child = subgraphDefIdOf(node.type)
       if (child !== undefined) visit(child, [...path, node.id], new Set([...ancestors, graphId]))
     }
   }
-  visit(input.document.root, [], new Set())
+  visit(input.onlyCurrent ? currentGraph : input.document.root, input.onlyCurrent ? input.current.path : [], new Set())
   return result
 }

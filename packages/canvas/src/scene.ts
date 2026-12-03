@@ -133,7 +133,12 @@ interface PositionedSceneCacheEntry {
 }
 
 const positionedSceneCache = new WeakMap<GraphDef, PositionedSceneCacheEntry>()
-const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, BuildSceneInput>()
+const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, () => BuildSceneInput>()
+
+/** Reattach host capabilities to frame geometry received from a worker. */
+export function retainFrameSceneInput(scene: Scene, input: () => BuildSceneInput): void {
+  for (const node of scene.nodes) if (node.frame !== undefined && node.source === undefined) frameSceneInputs.set(node.frame, input)
+}
 
 const snapshotGraph = (graph: GraphDef): Readonly<Record<string, unknown>> => Object.fromEntries(
   Object.entries(graph).map(([key, value]) => [
@@ -2644,7 +2649,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         })),
       },
     }
-    frameSceneInputs.set(frame.frame!, input)
+    frameSceneInputs.set(frame.frame!, () => input)
     // Closed-node previews and minimization do not occupy the opened body.
     const layout = { ...frame.layout }
     if (node.node.region?.kind === 'repeat') layout.pins = [...layout.pins, {
@@ -2750,7 +2755,7 @@ export function frameBoundaryGrowthCommands(
   changedFrames: ReadonlySet<string>,
 ): CommandInvocation[] {
   const rootFrame = scene.nodes.find((node) => node.frame !== undefined && node.source === undefined)?.frame
-  const input = rootFrame === undefined ? undefined : frameSceneInputs.get(rootFrame)
+  const input = rootFrame === undefined ? undefined : frameSceneInputs.get(rootFrame)?.()
   if (input === undefined || changedFrames.size === 0) return []
   const next = buildScene({ ...input, document, resolve: documentResolver(document, input.resolve), layoutGeneration: undefined })
   const paddings = new Map(next.nodes.filter((node) => changedFrames.has(node.id))
