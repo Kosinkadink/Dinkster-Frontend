@@ -53,6 +53,8 @@ describe('AppView document-owned previews', () => {
       const open = () => root.querySelector<HTMLButtonElement>('.app-view-row-head button[aria-label="Open image"]') ?? undefined
       await vi.waitFor(() => expect(open()).toBeDefined())
       open()!.click()
+      await vi.waitFor(() => expect(root.ownerDocument.querySelector('button[aria-label="Details"]')).not.toBeNull())
+      root.ownerDocument.querySelector<HTMLButtonElement>('button[aria-label="Details"]')!.click()
       await vi.waitFor(() => expect(button('Show in folder')).toBeDefined())
       button('Show in folder')!.click()
       await vi.waitFor(() => expect(revealFile).toHaveBeenCalledWith('http://owner.test:3639/', {

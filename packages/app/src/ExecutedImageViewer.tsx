@@ -31,7 +31,7 @@ import { PreviewDownload } from './PreviewDownload.js'
 import { assetPlaceLabel } from './asset-browser/control-bar.js'
 import { ProductButton as SharedProductButton, ProductIcon, ProductIconButton, ProductImageUnavailable, ProductMenu } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
-import { activeProjectId } from './projects.js'
+import { activeProjectId, scopedStorageKey } from './projects.js'
 import { failureMessage } from './request-failure.js'
 import type { PageTabDescriptor } from './page-tabs.js'
 import type { WorkflowTabItem } from './WorkflowTabs.js'
@@ -222,40 +222,150 @@ export interface ViewerResults {
 /** The app's page tabs, where Open as tab puts a viewer. */
 export interface ViewerTabHost {
   register(page: PageTabDescriptor<never>): () => void
-  open(pageId: string): unknown
+  open(pageId: string, parameters?: unknown, activate?: boolean): unknown
   descriptor(pageId: string): unknown
   readonly changed: { subscribe(listener: (tabs: readonly WorkflowTabItem[]) => void): () => void }
 }
 
+export const isViewerTab = (tab: WorkflowTabItem): boolean => tab.id.startsWith('page:viewer:')
+
+/** Saved results keep only what a reopened tab needs to read the files again. */
+type SavedResult = Pick<ExecutedImage, 'key' | 'runtimeId' | 'outputId' | 'descriptorIndex' | 'url' | 'kind' | 'mediaType' | 'name' | 'digest' | 'virtualPath'>
+
+interface SavedViewerTab {
+  readonly pageId: string
+  readonly index: number
+  readonly results: readonly SavedResult[]
+  readonly backendUrl?: string
+  readonly backendId: string
+  readonly backendLabel: string
+  readonly showBackend: boolean
+  readonly workflowName: string
+  readonly titles: Readonly<Record<string, string>>
+}
+
+/** Larger result sets keep their tab for the session only. */
+const SAVED_RESULTS_LIMIT = 500
+const viewerTabsKey = (): string => scopedStorageKey('dinkster.viewerTabs')
+
+function readSavedViewerTabs(): SavedViewerTab[] {
+  try {
+    const value: unknown = JSON.parse(globalThis.localStorage?.getItem(viewerTabsKey()) ?? '[]')
+    return Array.isArray(value)
+      ? value.filter((entry): entry is SavedViewerTab => typeof entry?.pageId === 'string' && Array.isArray(entry.results))
+      : []
+  } catch {
+    return []
+  }
+}
+
+function writeSavedViewerTabs(update: (tabs: SavedViewerTab[]) => SavedViewerTab[]): void {
+  try {
+    globalThis.localStorage?.setItem(viewerTabsKey(), JSON.stringify(update(readSavedViewerTabs())))
+  } catch {
+    // Without browser storage the tab still works; it ends with the session.
+  }
+}
+
+/**
+ * Only files the engine keeps are saved: a picture held in memory by the run
+ * that made it cannot be read again after a reload.
+ */
+function savedViewerTab(pageId: string, results: ViewerResults, index: number): SavedViewerTab | undefined {
+  const count = results.batch?.count ?? results.images.length
+  if (count > SAVED_RESULTS_LIMIT) return undefined
+  const kept: SavedResult[] = []
+  let shownAt: number | undefined
+  for (let at = 0; at < count; at++) {
+    const image = results.batch?.imageAt(at) ?? results.images[at]
+    if (image === undefined || image.load !== undefined || image.url === '') continue
+    if (at === index) shownAt = kept.length
+    const { key, runtimeId, outputId, descriptorIndex, url, kind, mediaType, name, digest, virtualPath } = image
+    kept.push({
+      key, runtimeId, outputId, descriptorIndex, url, kind, mediaType,
+      ...(name === undefined ? {} : { name }), ...(digest === undefined ? {} : { digest }), ...(virtualPath === undefined ? {} : { virtualPath }),
+    })
+  }
+  if (shownAt === undefined) return undefined
+  const { provenance } = results
+  return {
+    pageId, index: shownAt, results: kept, backendId: provenance.backendId, backendLabel: provenance.backendLabel,
+    showBackend: provenance.showBackend, workflowName: provenance.workflowName,
+    titles: Object.fromEntries(kept.map((image) => [image.runtimeId, provenance.nodeTitle(image.runtimeId)])),
+    ...(results.backendUrl === undefined ? {} : { backendUrl: results.backendUrl }),
+  }
+}
+
+function registerViewerTab(host: ViewerTabHost, pageId: string, results: ViewerResults, index: number, saved: boolean): void {
+  const count = results.batch?.count ?? results.images.length
+  let shownIndex = clamp(index, count)
+  const shown = results.batch?.imageAt(shownIndex) ?? results.images[shownIndex]!
+  const unregister = host.register({
+    id: pageId,
+    title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId),
+    icon: kindIcon(kindOf(shown.mediaType)),
+    component: () => <ViewerBody images={results.images} batch={results.batch} provenance={results.provenance}
+      backendUrl={results.backendUrl} videoFacts={results.videoFacts}
+      initialIndex={shownIndex} onIndexChange={(next) => {
+        shownIndex = next
+        if (saved) writeSavedViewerTabs((tabs) => tabs.map((tab) => tab.pageId === pageId ? { ...tab, index: next } : tab))
+      }} />,
+  })
+  const unsubscribe = host.changed.subscribe((tabs) => {
+    if (tabs.some((tab) => tab.id === `page:${pageId}`)) return
+    // A closing window unregisters its pages before their tabs leave; only a
+    // tab the user closed is forgotten.
+    if (saved && host.descriptor(pageId) !== undefined) writeSavedViewerTabs((tabs) => tabs.filter((tab) => tab.pageId !== pageId))
+    unsubscribe()
+    unregister()
+  })
+}
+
 /**
  * Opens the shown result in a tab named after its file, or goes to the tab
- * already showing it. The tab keeps the results it was opened with and ends
- * with the session.
+ * already showing it. The tab keeps the results it was opened with. It comes
+ * back when the project is reopened in this browser or app, and can move to
+ * its own window, because its files are saved in browser storage.
  */
 export function openViewerTab(host: ViewerTabHost, results: ViewerResults, index: number): void {
   const count = results.batch?.count ?? results.images.length
-  let shownIndex = clamp(index, count)
+  const shownIndex = clamp(index, count)
   const shown = results.batch?.imageAt(shownIndex) ?? results.images[shownIndex]
   if (shown === undefined) return
   const pageId = `viewer:${shown.key}`
   if (host.descriptor(pageId) === undefined) {
-    const unregister = host.register({
-      id: pageId,
-      title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId),
-      icon: kindIcon(kindOf(shown.mediaType)),
-      component: () => <ViewerBody images={results.images} batch={results.batch} provenance={results.provenance}
-        backendUrl={results.backendUrl} videoFacts={results.videoFacts}
-        initialIndex={shownIndex} onIndexChange={(next) => { shownIndex = next }} />,
-    })
-    host.open(pageId)
-    const unsubscribe = host.changed.subscribe((tabs) => {
-      if (tabs.some((tab) => tab.id === `page:${pageId}`)) return
-      unsubscribe()
-      unregister()
-    })
-    return
+    const saved = savedViewerTab(pageId, results, shownIndex)
+    if (saved !== undefined) writeSavedViewerTabs((tabs) => [...tabs.filter((tab) => tab.pageId !== pageId), saved])
+    registerViewerTab(host, pageId, results, shownIndex, saved !== undefined)
   }
   host.open(pageId)
+}
+
+/**
+ * Brings back the project's saved viewer tabs without moving focus. A tab
+ * whose shown file is gone is forgotten; one the engine cannot answer for yet
+ * stays saved for the next start.
+ */
+export async function restoreViewerTabs(host: ViewerTabHost, videoFactsFor: (backendUrl: string | undefined) => ViewerVideoFacts): Promise<void> {
+  await Promise.all(readSavedViewerTabs().map(async (saved) => {
+    const shown = saved.results[saved.index]
+    if (shown === undefined || host.descriptor(saved.pageId) !== undefined) return
+    const status = await fetch(shown.url, { method: 'HEAD' }).then((response) => response.status, () => undefined)
+    if (status === 404 || status === 410) {
+      writeSavedViewerTabs((tabs) => tabs.filter((tab) => tab.pageId !== saved.pageId))
+      return
+    }
+    if (status === undefined || status >= 400 || host.descriptor(saved.pageId) !== undefined) return
+    registerViewerTab(host, saved.pageId, {
+      images: saved.results,
+      provenance: {
+        backendId: saved.backendId, backendLabel: saved.backendLabel, backendAvailable: true, showBackend: saved.showBackend,
+        workflowName: saved.workflowName, nodeTitle: (runtimeId) => saved.titles[runtimeId] ?? 'Output',
+      },
+      backendUrl: saved.backendUrl, videoFacts: videoFactsFor(saved.backendUrl),
+    }, saved.index, true)
+    host.open(saved.pageId, undefined, false)
+  }))
 }
 
 async function pictureBlob(image: ExecutedImage, signal?: AbortSignal): Promise<Blob> {
@@ -623,7 +733,9 @@ export function ViewerBody(props: ViewerResults & {
   }
   const onPointerDown = (event: PointerEvent) => {
     if (event.button !== 0 || kind() !== 'picture' || !(event.target as Element).closest('.viewer-pane')) return
+    // Cancelling the press keeps the browser from focusing the viewer, which the arrow keys need.
     event.preventDefault()
+    viewer.focus({ preventScroll: true })
     const stage = event.currentTarget as HTMLElement
     stage.setPointerCapture?.(event.pointerId)
     let last = { x: event.clientX, y: event.clientY }
@@ -640,6 +752,9 @@ export function ViewerBody(props: ViewerResults & {
 
   let previousArrow: HTMLButtonElement | undefined
   let nextArrow: HTMLButtonElement | undefined
+  let viewer!: HTMLDivElement
+  // Autofocus applies only in a dialog; a viewer opened as a tab takes focus itself.
+  onMount(() => { if (document.activeElement === document.body) viewer.focus({ preventScroll: true }) })
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
     const target = event.target
@@ -659,7 +774,7 @@ export function ViewerBody(props: ViewerResults & {
   }
 
   return (
-    <div class="viewer" data-testid="viewer" tabIndex={-1} autofocus onKeyDown={onKeyDown}>
+    <div class="viewer" data-testid="viewer" ref={viewer} tabIndex={-1} autofocus onKeyDown={onKeyDown}>
       <div class="viewer-top">
         <div class="viewer-title">
           <Show when={current()}>{(image) => <span class="viewer-name">{title(image())}</span>}</Show>

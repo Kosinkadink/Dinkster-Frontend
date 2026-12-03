@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, openViewerTab } from '../src/ExecutedImageViewer.js'
+import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, openViewerTab, restoreViewerTabs } from '../src/ExecutedImageViewer.js'
 import { type ExecutedImage } from '../src/executed-image-inventory.js'
 import { createPageTabHost, isPageTab, type PageTab } from '../src/page-tabs.js'
 import type { WorkflowTabItem } from '../src/WorkflowTabs.js'
@@ -337,6 +337,32 @@ describe('openViewerTab', () => {
     const again = draw()
     expect(again.root.querySelector('.viewer-name')?.textContent).toBe('b.png')
     again.dispose()
+  })
+
+  it('brings a saved tab back in a reopened window without taking focus, and forgets closed tabs and missing files', async () => {
+    localStorage.clear()
+    const saved = () => JSON.parse(localStorage.getItem('dinkster.viewerTabs') ?? '[]') as { pageId: string; index: number; results: { key: string }[] }[]
+    const inMemory: ExecutedImage = { key: 'r', runtimeId: 'node-1', outputId: 'images', descriptorIndex: 0, url: '', kind: 'rendition', mediaType: 'image/png',
+      load: async () => ({ available: false, error: 'gone' }) as never }
+    const closing = tabHost()
+    openViewerTab(closing.host, { images: [inMemory, images[0]!, images[1]!], provenance }, 2)
+    openViewerTab(closing.host, { images: [images[2]!], provenance }, 0)
+    // A window that closes takes its tabs down with it but must not forget them.
+    closing.host.dispose()
+    expect(saved().map((tab) => [tab.pageId, tab.index, tab.results.map((result) => result.key)]))
+      .toEqual([['viewer:b', 1, ['a', 'b']], ['viewer:c', 0, ['c']]])
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(null, { status: url === '/c.png' ? 404 : 200 })))
+    const reopened = tabHost()
+    reopened.tabs.set([{ id: 'workflow', title: 'Workflow' } as WorkflowTabItem])
+    reopened.active.set('workflow')
+    await restoreViewerTabs(reopened.host, () => async () => undefined)
+    expect(reopened.tabs.get().map((tab) => tab.title)).toEqual(['Workflow', 'b.png'])
+    expect(reopened.active.get()).toBe('workflow')
+    expect(saved().map((tab) => tab.pageId)).toEqual(['viewer:b'])
+
+    reopened.host.close('page:viewer:b')
+    expect(saved()).toEqual([])
   })
 })
 
