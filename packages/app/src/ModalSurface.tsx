@@ -1,4 +1,4 @@
-import { onCleanup, onMount, type JSX } from 'solid-js'
+import { onCleanup, onMount, Show, type JSX } from 'solid-js'
 import X from 'lucide-solid/icons/x'
 import { Icon } from './Icon.js'
 
@@ -30,6 +30,8 @@ export function ModalSurface(props: {
   readonly onBackdropPointerDown?: (event: PointerEvent) => void
   readonly onKeyDown?: JSX.EventHandler<HTMLDialogElement, KeyboardEvent>
   readonly headerActions?: JSX.Element
+  /** The body draws its own top row and close button. */
+  readonly bare?: boolean
   /** Open with the dialog itself focused because its first control arrives later; see focusOnArrival. */
   readonly focusArrives?: boolean
   readonly children: JSX.Element
@@ -85,7 +87,7 @@ export function ModalSurface(props: {
         }
       }}
     >
-      <header class="dock-header">
+      <Show when={!props.bare}><header class="dock-header">
         <span class="dock-title">{props.title}</span>
         {props.headerActions}
         <button
@@ -97,7 +99,7 @@ export function ModalSurface(props: {
         >
           <Icon icon={X} />
         </button>
-      </header>
+      </header></Show>
       <div class="modal-content">{props.children}</div>
     </dialog>
   )

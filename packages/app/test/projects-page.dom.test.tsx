@@ -552,6 +552,25 @@ it('offers setup only after a failed installations read recovers to a known empt
   dispose()
 })
 
+it('reveals saved sandbox controls only with the installed-pack answer', async () => {
+  let finishPacks!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (input) => String(input).includes('/readiness')
+    ? Response.json({ sandboxPacks: true, available: true, detail: '' })
+    : new Promise<Response>((resolve) => { finishPacks = resolve })))
+  const dispose = render(() => <InstallationSandbox root="/installation" engine="main" />, document.body)
+  try {
+    await settle()
+    expect(document.querySelector('[role="switch"]')).toBeNull()
+    finishPacks(Response.json({ available: true, packs: [
+      { pack: 'image-tools', graphicsCard: { requested: true, granted: true }, internetAddresses: [] },
+    ] }))
+    await settle()
+    expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(document.body.textContent).toContain('image-tools')
+    expect(document.querySelector('table')?.textContent).toContain('Uses it')
+  } finally { dispose() }
+})
+
 it('shows sandbox repair commands separately and copies only the chosen command', async () => {
   const commands = [
     'sudo apt install apparmor-profiles',
@@ -2104,14 +2123,17 @@ it('keeps Restore unavailable on failed or empty reviews and requires a new choi
   let mode: 'error' | 'empty' | 'available' = 'error'
   let revision = 0
   let posts = 0
+  let reviewRead: Promise<void> | undefined
+  let finishReview = () => {}
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname.endsWith('/restore')) {
       if (init?.method === 'POST') { posts++; return Response.json({ error: 'plan-changed', message: 'Review a new plan.' }, { status: 409 }) }
+      if (reviewRead) await reviewRead
       if (mode === 'error') return Response.json({ error: 'restore-unavailable', message: 'History cannot be read.' }, { status: 503 })
       revision++
       return Response.json({ plan: { root: stable.root, entry: 19, exact: true, missing: [], alternatives: mode === 'empty' ? [] : [
-        { planId: `review-${revision}`, snapshot: { engine: { version: '1.9' } }, substitutions: [] },
+        { planId: `review-${revision}`, snapshot: { engine: { version: '1.9' } }, substitutions: [{ field: 'engine', before: '1.8', after: '1.9' }] },
       ] }, activeJob: null })
     }
     if (url.pathname.endsWith('/history')) return Response.json({ current: 5, history: [
@@ -2138,11 +2160,25 @@ it('keeps Restore unavailable on failed or empty reviews and requires a new choi
     expect(posts).toBe(1)
     expect(document.querySelector('dialog')!.textContent).toContain('Review a new plan.')
     expect(button('Apply restore')!.disabled).toBe(true)
+    reviewRead = new Promise<void>((resolve) => { finishReview = resolve })
     button('Review again')!.click(); await settle()
+    expect(document.querySelector('dialog [role="combobox"]')!.textContent).toContain('Alternative 1: version 1.9')
+    expect(document.querySelector('dialog')!.textContent).toContain('engine')
+    expect(button('Apply restore')!.disabled).toBe(true)
+    mode = 'error'; finishReview(); await settle()
+    expect(document.querySelector('dialog')!.textContent).toContain('Could not load restore alternatives')
+    expect(document.querySelector('dialog [role="combobox"]')!.textContent).toContain('Alternative 1: version 1.9')
+    expect(document.querySelector('dialog')!.textContent).toContain('engine')
+    expect(button('Apply restore')!.disabled).toBe(true)
+    mode = 'available'; reviewRead = new Promise<void>((resolve) => { finishReview = resolve })
+    button('Try again')!.click(); await settle()
+    expect(document.querySelector('dialog [role="combobox"]')!.textContent).toContain('Alternative 1: version 1.9')
+    expect(button('Apply restore')!.disabled).toBe(true)
+    finishReview(); await settle()
     expect(button('Apply restore')!.disabled).toBe(true)
     expect(document.querySelector('dialog [role="combobox"]')!.textContent).toContain('Choose an alternative')
     expect(posts).toBe(1)
-  } finally { dispose() }
+  } finally { finishReview(); dispose() }
 })
 
 it.each([

@@ -2245,7 +2245,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </>}
         </Show>
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
-          initialIndex={selected().output.index} provenance={selected().provenance}
+          initialIndex={selected().output.index} provenance={selected().provenance} tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === selected().provenance.backendId)?.baseUrl}
           onRequestClose={() => setViewer(undefined)} />}</Show>
       </div>

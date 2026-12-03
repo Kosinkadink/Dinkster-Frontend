@@ -30,20 +30,34 @@ const root = document.getElementById('root')!
 const revealRoot = (): void => {
   requestAnimationFrame(() => root.classList.add('root-shown'))
 }
-let bootEl: HTMLElement | undefined
+let bootIndicator: ReturnType<typeof createBootIndicatorElement> | undefined
+let bootMessageTimer: ReturnType<typeof setTimeout> | undefined
+let bootMessageRead: AbortController | undefined
 const hideBoot = startBootIndicator({
   onShow: () => {
-    bootEl = createBootIndicatorElement().el
-    document.body.appendChild(bootEl)
+    bootIndicator = createBootIndicatorElement()
+    document.body.appendChild(bootIndicator.el)
     revealRoot()
   },
   onShowMessage: () => {
-    const waiting = bootEl?.querySelector<HTMLElement>('.boot-indicator-waiting')
-    if (waiting) waiting.hidden = false
+    const indicator = bootIndicator
+    if (!indicator) return
+    indicator.showWaitingMessage()
+    bootMessageRead = new AbortController()
+    const signal = bootMessageRead.signal
+    const update = async (): Promise<void> => {
+      const home = await readHomeStatus(signal)
+      if (signal.aborted || bootIndicator !== indicator) return
+      indicator.showWaitingMessage(home?.state === 'starting')
+      bootMessageTimer = setTimeout(() => { void update() }, 500)
+    }
+    void update()
   },
   onHide: () => {
-    bootEl?.remove()
-    bootEl = undefined
+    bootMessageRead?.abort()
+    clearTimeout(bootMessageTimer)
+    bootIndicator?.el.remove()
+    bootIndicator = undefined
   },
 })
 

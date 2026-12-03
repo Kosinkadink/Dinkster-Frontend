@@ -4,6 +4,7 @@ import type { LucideIcon } from 'lucide-solid'
 import Camera from 'lucide-solid/icons/camera'
 import Circle from 'lucide-solid/icons/circle'
 import Play from 'lucide-solid/icons/play'
+import Pause from 'lucide-solid/icons/pause'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import Square from 'lucide-solid/icons/square'
 import Trash2 from 'lucide-solid/icons/trash-2'
@@ -324,6 +325,7 @@ export const canvasEditorIcons = {
   record: Circle,
   stop: Square,
   play: Play,
+  pause: Pause,
   remove: Trash2,
   capture: Camera,
   retry: RotateCcw,

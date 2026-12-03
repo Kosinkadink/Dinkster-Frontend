@@ -99,7 +99,7 @@
     {
       "kind": "inlineStyle",
       "path": "packages/app/src/ExecutedImageViewer.tsx",
-      "count": 4,
+      "count": 5,
       "issue": 382
     },
     {
@@ -231,12 +231,6 @@
     {
       "kind": "rawControl",
       "path": "packages/app/src/UniversalSearch.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/VideoEditEditor.tsx",
       "count": 2,
       "issue": 382
     },

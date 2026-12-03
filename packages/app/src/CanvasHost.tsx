@@ -88,7 +88,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog, type CanvasCropBox } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -262,6 +262,8 @@ import { ImageCompareSpace } from './InNodeImageCompareSpace.js'
 import { videoFramesEdit } from './video-frames.js'
 import { openVideoFramesPicture, VideoFramesSpace } from './InNodeVideoFrames.js'
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
+import { CropSpace, TrimSpace, type MediaPictureSource } from './InNodeMediaSpaces.js'
+import { mediaBeforeRun, applyMediaEdits } from './media-before-run.js'
 import { readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
@@ -9053,6 +9055,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               data-testid="canvas-file-drop-surface"
               data-state={surface.state}
               data-has-location={surface.location === undefined ? undefined : 'true'}
+              data-canvas-centre={surface.location === undefined ? 'momentary' : undefined}
               role={surface.state === 'error' || surface.state === 'disabled' ? 'alert' : 'status'}
               aria-live={surface.state === 'error' || surface.state === 'disabled' ? 'assertive' : 'polite'}
               aria-busy={busy ? 'true' : undefined}
@@ -9501,6 +9504,173 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             image_a: streamed.image_a.length > 0 ? streamed.image_a : arrivingImages().image_a,
             image_b: streamed.image_b.length > 0 ? streamed.image_b : arrivingImages().image_b }
         }
+        const [pictureSource, setPictureSource] = createSolidSignal<MediaPictureSource & { owner: string }>()
+        const pictureOwner = () => {
+          const at = valueTarget()
+          return at && JSON.stringify([at.tab.id, at.tab.store.doc.lineage, at.target.graphId, at.target.nodeId])
+        }
+        let pictureKey: string | undefined
+        let pictureIdentity: string | undefined
+        let pictureRequest = 0
+        onCleanup(() => { pictureRequest++ })
+        const [cropRegions, setCropRegions] = createSolidSignal<readonly CanvasCropBox[]>()
+        createEffect(() => {
+          docTick(); executions()
+          setCropRegions(undefined)
+          const at = valueTarget()
+          if (!at || at.current.row.viewId !== 'core.crop') return
+          const backend = props.app.backendForTab(at.tab)
+          const execution = props.app.executionForTab(at.tab)
+          const compiled = props.app.compileTabCached(at.tab)
+          const path = viewInstancePath(at.tab)
+          const depth = at.tab.graphStack.get().lastIndexOf(at.target.graphId)
+          if (backend.protocol !== 'dinkster' || execution?.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || depth < 0
+            || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
+            || execution.artifact.snapshot.lineage !== at.tab.store.doc.lineage) return
+          const ids = occurrencesForView({ instancePath: path.slice(0, depth), runtimeIds: Object.keys(execution.outputs),
+            toSource: execution.artifact.provenance.toSource }).own.get(at.target.nodeId) ?? []
+          const runtimeId = ids.length === 1 ? ids[0] : undefined
+          if (!runtimeId || liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !== true) return
+          const controller = new AbortController()
+          onCleanup(() => controller.abort())
+          const values = backend.connection.values()
+          const query = { jobId: execution.ref.prompt, nodeId: runtimeId,
+            outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.['region'] ?? 'region' }
+          void (async () => {
+            const peek = await values.peek(query, { signal: controller.signal })
+            if (controller.signal.aborted || !peek.available || peek.descriptor.typeId !== 'BOUNDING_BOX') return
+            const info = peek.renditions.find((info) => info.kind === 'boxes' && info.mime === 'application/json')
+            if (!info) return
+            const regions = await values.read(query, peek.descriptor, async () => {
+              const result = await values.rendition(query, info.kind, { signal: controller.signal, descriptor: peek.descriptor,
+                ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
+              if (controller.signal.aborted || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint || result.bytes.byteLength > 16 * 1024 * 1024) return undefined
+              const data: unknown = JSON.parse(new TextDecoder().decode(result.bytes))
+              const box = (value: unknown): CanvasCropBox | undefined => {
+                if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+                const fields = value as Record<string, unknown>
+                return ['x', 'y', 'width', 'height'].every((key) => typeof fields[key] === 'number' && Number.isFinite(fields[key]))
+                  ? { x: fields['x'] as number, y: fields['y'] as number, width: fields['width'] as number, height: fields['height'] as number } : undefined
+              }
+              const frames = Array.isArray(data) ? data.map((frame) => Array.isArray(frame) && frame.length === 1 ? frame[0] : frame) : [data]
+              const boxes = frames.map(box)
+              return boxes.length && boxes.every((box): box is CanvasCropBox => box !== undefined) ? boxes : undefined
+            })
+            if (!controller.signal.aborted) setCropRegions(regions)
+          })().catch(() => { /* An expired result leaves the picture explicitly unknown. */ })
+        })
+        createEffect(() => {
+          docTick()
+          const at = valueTarget()
+          if (at === undefined || !['core.crop', 'core.trim'].includes(at.current.row.viewId)) return
+          const graph = at.tab.store.doc.graphs[at.target.graphId]
+          const resolve = props.app.registryForTab(at.tab)?.resolve
+          const inputId = at.current.field.parts?.reads[at.current.row.viewId === 'core.crop' ? 'input' : 'video']
+          const backend = props.app.backendForTab(at.tab)
+          if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
+          const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
+          const owner = pictureOwner()!
+          const identity = JSON.stringify([owner, backend.id, source])
+          const key = JSON.stringify([identity, backend.fileFacts.generation.get()])
+          if (key === pictureKey) return
+          pictureKey = key
+          const request = ++pictureRequest
+          if (identity !== pictureIdentity) setPictureSource(undefined)
+          pictureIdentity = identity
+          if (!source) return
+          void backend.fileFacts.ensure(source.asset.digest).then(() => {
+            if (request !== pictureRequest) return
+            const facts = backend.fileFacts.read(source.asset.digest)
+            if (!facts?.width || !facts.height) return
+            const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height, ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, source.edits)
+            if (typeof media === 'string') return
+            const count = media.frames?.length ?? facts.frames
+            const duration = count !== undefined && media.fps ? count / media.fps : facts.duration
+            const picture = { owner, src: backend.connection.assetUrl(source.asset.digest), video: source.rendition === 'video', media,
+              sourceFps: facts.fps, count, duration }
+            if (JSON.stringify(untrack(pictureSource)) !== JSON.stringify(picture)) setPictureSource(picture)
+          })
+        })
+        const mediaPicture = () => {
+          const at = valueTarget()
+          if (!at || !['core.crop', 'core.trim'].includes(at.current.row.viewId)) return undefined
+          const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
+          const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
+          const defaults = schema ? defaultValuesOf(schema) : {}
+          const row = (part: string) => at.current.field.parts?.writes[part]
+          const fixed = (part: string) => {
+            const live = item()
+            const graph = at.tab.store.doc.graphs[at.target.graphId]
+            const node = graph?.nodes[at.target.nodeId]
+            const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
+            const inputId = live?.field.parts?.writes[part]
+            const input = schema && node ? elabInputsOf(elaborateInterface(schema, node)).find((input) => input.spec.id === inputId) : undefined
+            const state = schema?.body.some((row) => row.kind === 'state' && row.id === inputId && !row.partOfRun)
+            if (!live || live.field.readOnly || live.field.disabled || (!input && !state) || input?.readOnly || input?.disabled || input?.kept !== undefined || live.wiredParts.has(part)) return true
+            if (!graph || !inputId) return true
+            const index = buildRerouteIndex(graph)
+            const port = portRefKey({ node: asNodeId(at.target.nodeId), port: asPortId(inputId) })
+            return index.inputDriverOf.has(port) || index.netSourceOf.has(port)
+          }
+          return {
+            field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part]
+              : row(part) === undefined ? undefined : node?.values[row(part)!] ?? defaults[row(part)!]) as Json | undefined,
+            choice: (id: string) => node?.dynamic?.[id]?.selected,
+            fixed,
+            wireColor: (part: string) => {
+              if (!at.current.wiredParts.has(part) || !schema || !node) return undefined
+              const input = elabInputsOf(elaborateInterface(schema, node)).find((input) => input.spec.id === row(part))
+              return input ? presentedType(defaultTokens, input.spec.type).color : undefined
+            },
+            commit: (values: Readonly<Record<string, number>>) => {
+              const live = item()
+              if (!live || live.field.readOnly || live.field.disabled) return
+              const written = Object.fromEntries(Object.entries(values).flatMap(([part, value]) => {
+                const inputId = live.field.parts?.writes[part]
+                return inputId === undefined || fixed(part) ? []
+                  : [[inputId, value]]
+              }))
+              if (Object.keys(written).length) void props.app.dispatchEditTo(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId,
+                live.field.materialize, { command: 'node.setValues', params: { graphId: at.target.graphId, nodeId: at.target.nodeId, values: written } }))
+            },
+          }
+        }
+        createEffect(() => {
+          // The size the picture knows is stored only with the person's own
+          // edit of this node, in the same undo step; opening never writes it.
+          const source = pictureSource(), editor = mediaPicture(), at = valueTarget()
+          if (!source || !editor || !at || source.owner !== pictureOwner()) return
+          const facts = at.current.row.viewId === 'core.crop'
+            ? { last_width: source.media.width, last_height: source.media.height }
+            : { last_fps: source.media.fps, last_duration: source.duration }
+          const { graphId, nodeId } = at.target
+          const edits = (invocation: CommandInvocation): boolean => {
+            const params = invocation.params as JsonObject
+            return invocation.command === 'batch' && Array.isArray(params['invocations'])
+              ? (params['invocations'] as unknown as readonly CommandInvocation[]).some(edits)
+              : ['node.setValue', 'node.setValues', 'dynamic.selectOption'].includes(invocation.command)
+                && params['graphId'] === graphId && params['nodeId'] === nodeId
+          }
+          // What feeds the node's inputs: removing or replacing its wire is an edit of the node too.
+          const feeds = (document: WorkflowDocument): string => {
+            const graph = document.graphs[graphId]
+            return JSON.stringify([
+              Object.values(graph?.links ?? {}).filter((link) => isPortEndpoint(link.to) && link.to.node === nodeId).map((link) => [link.from, link.to]),
+              Object.values(graph?.nets ?? {}).filter((net) => net.sinks.some((sink) => sink.node === nodeId)).map((net) => [net.source, net.sinks.filter((sink) => sink.node === nodeId)]),
+            ])
+          }
+          const companion = (tab: Tab, invocation: CommandInvocation, after: WorkflowDocument): CommandInvocation | undefined => {
+            // A deleted node keeps nothing; writing to it would refuse the whole delete.
+            if (tab !== at.tab || after.graphs[graphId]?.nodes[nodeId] === undefined
+              || !(edits(invocation) || feeds(after) !== feeds(tab.store.doc))) return undefined
+            const writes = at.current.field.parts?.writes ?? {}
+            const values = Object.fromEntries(Object.entries(facts).flatMap(([part, value]) =>
+              value !== undefined && writes[part] !== undefined && value !== editor.field(part) && !editor.fixed(part) ? [[writes[part]!, value]] : []))
+            return Object.keys(values).length ? { command: 'node.setValues', params: { graphId, nodeId, values } } : undefined
+          }
+          props.app.editCompanions.add(companion)
+          onCleanup(() => props.app.editCompanions.delete(companion))
+        })
         const cameraAngle = () => {
           const at = valueTarget()
           if (at === undefined || at.current.row.viewId !== 'core.cameraAngle') return undefined
@@ -9596,6 +9766,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <Show when={cameraAngle()}>
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
+              <Show when={mediaPicture()}>{(at) => <Show when={item()?.row.viewId === 'core.crop'} fallback={
+                <TrimSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
+                  measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
+              }><CropSpace source={pictureSource()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
+                measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} /></Show>}</Show>
               <Show when={compare()?.owner} keyed>
                 {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0}
                   measured={(height) => { const current = item(); if (current !== undefined) measureEditorControls(current, height) }} />}
@@ -9686,6 +9861,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           images={[viewer().item]}
           initialIndex={0}
           provenance={mediaViewerProvenance(viewer().title)}
+          tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === outputViewerProvenance()?.backendId)?.baseUrl}
           onRequestClose={closeMediaViewer}
         />}
@@ -9697,6 +9873,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             batch={viewer().preview.output.batch}
             initialIndex={viewer().preview.output.index}
             provenance={viewer().provenance}
+            tabs={props.app.pages}
             backendUrl={props.app.backends.get().find((backend) => backend.id === viewer().provenance.backendId)?.baseUrl}
             onRequestClose={closeOutputViewer}
           />}

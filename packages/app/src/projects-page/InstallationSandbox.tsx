@@ -60,16 +60,25 @@ export function InstallationSandbox(props: {
     if (!response.ok) throw await requestFailure(response)
     return response.json()
   }
-  const readReadiness = async () => Promise.all([
-    request<Omit<Readiness, 'restartRequired'>>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`),
-    props.onRestart
-      ? request<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(`facts?${new URLSearchParams({ root: props.root })}`)
-      : Promise.resolve({ engines: [] }),
-  ]).then(([status, facts]) => {
+  const readReadiness = async () => {
+    const statusRead = Promise.all([
+      request<Omit<Readiness, 'restartRequired'>>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`),
+      props.onRestart
+        ? request<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(`facts?${new URLSearchParams({ root: props.root })}`)
+        : Promise.resolve({ engines: [] }),
+    ]).catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
+    const packRead = packs.load(async () => {
+      const result = await readPacks().then((value) => ({ value }), (error: unknown) => ({ error }))
+      await statusRead
+      if ('error' in result) throw result.error
+      return result.value
+    })
+    const [status, facts] = await statusRead
+    const windows = status.status === 'ok' && status.platform === 'windows' && status.mechanism === 'windows-process-container'
+    if (status.sandboxPacks && !(windows && !status.available)) await packRead
     const running = facts.engines.find((engine) => engine.name === props.engine && (engine.state === 'ready' || engine.state === 'starting'))
     return { ...status, restartRequired: running !== undefined && (running.sandboxPacks === true) !== status.sandboxPacks }
-  })
-    .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
+  }
   const readPacks = async () => {
     const result = await request<{ available: boolean; packs: readonly Pack[] | null; message?: string }>(`packs?${query()}`)
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.packsUnavailable')) })
@@ -77,7 +86,7 @@ export function InstallationSandbox(props: {
     return result.packs
   }
   const refresh = async () => {
-    await Promise.all([readiness.load(readReadiness), packs.load(readPacks)])
+    await readiness.load(readReadiness)
   }
   void refresh()
 

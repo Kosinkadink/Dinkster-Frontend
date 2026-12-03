@@ -140,7 +140,7 @@ import type { AppTab } from './app-page-tabs.js'
 import { WorkflowQueueControl } from './WorkflowQueueControl.js'
 import { EngineRunControl } from './EngineRunControl.js'
 import { ChosenRun, RunDetails, RunActivityControl, RunRow, tookText, type ChosenRunFact, RunSection, placeInLine, runAge, runIsPending, useNow } from './RunControls.js'
-import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
+import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, isViewerTab, restoreViewerTabs, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import { executedFiles, executedImageInventory, executedImageLabel, executedMediaItems, isPlayableMedia, type ExecutedImage } from './executed-image-inventory.js'
 import { ExecutionSquare, RunSquare, fileIcon, runStatusIcon } from './RunThumbnail.js'
 import {
@@ -539,6 +539,13 @@ export function App(props: {
   })
   const tabs = useSignal(app.tabs)
   const shellTabs = useSignal(app.pages.changed)
+  onMount(() => {
+    void restoreViewerTabs(app.pages, (backendUrl) => async (digest) => {
+      const backend = app.backends.get().find((candidate) => candidate.baseUrl === backendUrl)
+      await backend?.fileFacts.ensure(digest)
+      return backend?.fileFacts.read(digest)
+    })
+  })
   const settingsRequest = useSignal(app.settingsOpenRequest)
   const activeTabId = useSignal(app.activeTabId)
   const dirtyTabs = useSignal(app.dirtyTabs)
@@ -594,7 +601,7 @@ export function App(props: {
     entry.kind === 'panel' ? [entry.panelId] : []))
   const windowTabs = (): readonly AppTab[] => {
     const context = managedContext()
-    if (context.kind === 'workflow') return tabs().filter((tab) => tab.id === context.workflowId)
+    if (context.kind === 'workflow') return shellTabs().filter((tab) => tab.id === context.workflowId)
     if (context.kind === 'panel') return shellTabs()
     const detached = detachedWorkflowIds()
     return shellTabs().filter((tab) => !detached.has(tab.id))
@@ -987,7 +994,8 @@ export function App(props: {
     ).toString()
     window.open(url, params['dinksterWindow'], 'popup,width=1200,height=800')
   }
-  const popOutWorkflow = (tab: Tab, screenX?: number, screenY?: number): void => {
+  /** Moves a workflow, or a viewer tab, to a window of its own. */
+  const popOutWorkflow = (tab: AppTab, screenX?: number, screenY?: number): void => {
     app.flushPersistTabs()
     const desktop = desktopBridge()
     if (desktop) {
@@ -1237,8 +1245,8 @@ export function App(props: {
             }
           } else {
             // Outside the region entirely: release pops the tab out, which
-            // only primary windows support.
-            refused = managedContext().kind !== 'primary'
+            // only primary windows support, for workflows and viewer tabs.
+            refused = managedContext().kind !== 'primary' || (isPageTab(tab) && !isViewerTab(tab))
           }
         }
       }
@@ -1276,7 +1284,7 @@ export function App(props: {
           updateSplitLayout((layout) => moveTabToGroup(layout, tab.id, stripDrop.groupId, stripDrop.index))
         } else if (action === 'commit' && pane !== undefined) {
           updateSplitLayout((layout) => splitDropNextLayout(layout, pane, tab.id))
-        } else if (started && outsideRegion && !overSource && managedContext().kind === 'primary' && !isPageTab(tab)) {
+        } else if (started && outsideRegion && !overSource && managedContext().kind === 'primary' && (!isPageTab(tab) || isViewerTab(tab))) {
           popOutWorkflow(tab, event.screenX, event.screenY)
         } else if (action === 'commit' && overSource && preview !== undefined) {
           app.pages.setTabs(applySubsetOrder(shellTabs(), preview.order))
@@ -1754,6 +1762,7 @@ export function App(props: {
           previews: {}, activities: [], logs: [], logsDropped: 0,
           errors: run.error?.message === undefined ? [] : [diag('error', 'runtime', 'history.failed', run.error.message)],
           jobRef: runId, ...(run.sourceDocument === undefined ? {} : { sourceDocument: run.sourceDocument }),
+          ...(run.workflowName === undefined ? {} : { workflowName: run.workflowName }),
           queuedAt: run.submittedAt * 1000, endedAt: run.finishedAt * 1000,
         }
         const values = backend.connection.historyValues(run)
@@ -3430,7 +3439,7 @@ export function App(props: {
               <ProductButton icon={Workflow} variant="primary" type="button" onClick={() => app.createWorkflow()}>{message('shell.workflow.new')}</ProductButton>
             </div>
           </Show>
-          <Show when={managedContext().kind === 'workflow' && !paneActiveTab()}>
+          <Show when={managedContext().kind === 'workflow' && !paneTab()}>
             <div class="detached-workspace-state" data-testid="detached-workflow-missing">
               <h2>{message('shell.workflow.unavailable.title')}</h2>
               <p>{message('shell.workflow.unavailable.description')}</p>
@@ -4085,7 +4094,6 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
   const message = useAppMessage()
   const backendTick = useSignal(props.app.backendsTick)
   const [viewerIndex, setViewerIndex] = createSolidSignal<number>()
-  const [viewerGrid, setViewerGrid] = createSolidSignal(false)
   const [failed, setFailed] = createSolidSignal<ReadonlySet<string>>(new Set())
   const currentExecutionKey = createMemo(() => props.execution.key)
   const values = () => {
@@ -4095,7 +4103,6 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
   createEffect(() => {
     currentExecutionKey()
     setViewerIndex(undefined)
-    setViewerGrid(false)
     setFailed(new Set<string>())
   })
   const images = createMemo(() => executedImageInventory(props.execution, {
@@ -4156,7 +4163,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
                 type="button"
                 class="output-thumbnail"
                 aria-label={`Open ${executedImageLabel(image, index, images().length)}`}
-                onClick={(event) => { event.stopPropagation(); setViewerGrid(false); setViewerIndex(index) }}
+                onClick={(event) => { event.stopPropagation(); setViewerIndex(index) }}
               >
                 <span class="output-thumbnail-preview">
                   <Show when={!failed().has(image.key)} fallback={<ProductImageUnavailable />}>
@@ -4173,7 +4180,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
         </For>
         <Show when={images().length > 4}>
           <ProductButton size="compact" aria-label={message('runs.outputs.all', { count: images().length })}
-            onClick={(event) => { event.stopPropagation(); setViewerGrid(true); setViewerIndex(0) }}>+{images().length - 4}</ProductButton>
+            onClick={(event) => { event.stopPropagation(); setViewerIndex(4) }}>+{images().length - 4}</ProductButton>
         </Show>
         <For each={files()}>{(file) => (
           <ProductButton type="button" class="output-file-tile" data-kind={file.mediaType.split('/')[0]}
@@ -4181,7 +4188,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
             onClick={(event) => {
               event.stopPropagation()
               const index = viewerItems().findIndex((item) => item.kind === 'artifact' && item.digest === file.digest && isPlayableMedia(item.mediaType))
-              if (index >= 0) { setViewerGrid(false); setViewerIndex(index); return }
+              if (index >= 0) { setViewerIndex(index); return }
               void openSavedFile(props.app.assetUrlForExecution(props.execution.ref, file.digest), file.mediaType)
             }}>
             <ProductIcon icon={fileIcon(file.mediaType)} />
@@ -4191,7 +4198,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       </div>
       {props.chosen}
       <Show when={viewerIndex() !== undefined}>
-        <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} initialMode={viewerGrid() ? 'grid' : 'single'} provenance={provenance()} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
+        <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} provenance={provenance()} tabs={props.app.pages} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
           videoFacts={async (digest) => {
             const backend = props.app.backendFor(props.execution.ref.connection)
             await backend?.fileFacts.ensure(digest)
