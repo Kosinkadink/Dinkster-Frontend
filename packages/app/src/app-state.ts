@@ -250,6 +250,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layou
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
+import { WorkflowViewWorker } from './workflow-view-worker.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
 import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, persistedWorkflowDocument, withPersistenceSources } from './workflow-persistence-value.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
@@ -282,7 +283,7 @@ import {
 import { createCoreLensRegistry } from './lenses.js'
 import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, isReadOnlyTab, type EditorBindingContext, type EditorKindDescriptor } from './editors.js'
 import { validFile3dAsset } from './file3d-preview.js'
-import { isAssetRef, savedAssetLocation, stampAssetLocations, workflowAssetOccurrences, workflowModelOccurrences, type AssetLocationHint, type WorkflowModelOccurrence } from './workflow-asset-locations.js'
+import { isAssetRef, savedAssetLocation, stampAssetLocations, workflowAssetOccurrences, workflowModelOccurrences, workflowDependencies, type AssetLocationHint, type WorkflowAssetOccurrence, type WorkflowDependencies, type WorkflowDependenciesInput, type WorkflowModelOccurrence } from './workflow-asset-locations.js'
 import { DockLayout } from './dock-layout.js'
 import { EditorSplitStore } from './editor-split-store.js'
 import { setPanelOpen } from './panel-location.js'
@@ -4005,6 +4006,7 @@ export class AppState {
     this.flushPersistTabs(true)
     this.workflowPersistenceCodec.dispose()
     this.workflowProblemWorker.dispose()
+    this.workflowDependenciesWorker.dispose()
     this.disableWorkspaceAuthority(false)
     if (this.persistTimer !== undefined) clearTimeout(this.persistTimer)
     this.persistTimer = undefined
@@ -4564,6 +4566,9 @@ export class AppState {
 
   private readonly workflowAssetChecks = new Map<DocumentSession, {
     readonly backend: Backend
+    readonly registry: SchemaRegistry | undefined
+    readonly generation: number
+    document: WorkflowDocument
     readonly signature: string
     readonly status: ConnectionStatus
     readonly controller: AbortController
@@ -4575,29 +4580,39 @@ export class AppState {
   private readonly workflowModelChecks = new Map<DocumentSession, {
     readonly backend: Backend
     readonly registry: SchemaRegistry | undefined
-    readonly document: WorkflowDocument
+    document: WorkflowDocument
     readonly signature: string
     readonly status: ConnectionStatus
     readonly controller: AbortController
   }>()
 
-  private refreshWorkflowModels(tab: Tab): void {
+  private readonly emptyDependencySchemas = new Map<string, NodeSchema>()
+  private readonly workflowDependenciesWorker = new WorkflowViewWorker<WorkflowDependenciesInput, WorkflowDependencies>(
+    () => new Worker(new URL('./workflow-dependencies-worker-entry.ts', import.meta.url), { type: 'module' }),
+    workflowDependencies, () => {
+      if (!this.disposed) for (const tab of this.tabs.get()) this.refreshWorkflowAssets(tab)
+    })
+
+  private refreshWorkflowModels(tab: Tab, models: readonly WorkflowModelOccurrence[]): void {
     const backend = this.backendForTab(tab)
     const registry = this.registryForTab(tab)
     const document = tab.store.doc
-    const occurrences = registry === undefined || backend.protocol !== 'dinkster' ? [] : workflowModelOccurrences(document, registry.resolve, lookupAnswersOf(backend.lookups))
+    const occurrences = registry === undefined || backend.protocol !== 'dinkster' ? [] : models
       .filter((occurrence) => occurrence.asset === undefined)
     const signature = JSON.stringify(occurrences)
     const status = backend.connection.status.get()
     const previous = this.workflowModelChecks.get(tab.store)
-    if (previous?.backend === backend && previous.registry === registry && previous.document === document &&
-        previous.signature === signature && previous.status === status) return
+    if (previous?.backend === backend && previous.registry === registry &&
+        previous.signature === signature && previous.status === status) {
+      previous.document = document
+      return
+    }
     previous?.controller.abort()
     const check = { backend, registry, document, signature, status, controller: new AbortController() }
     this.workflowModelChecks.set(tab.store, check)
     const isCurrent = (): boolean => !this.disposed && !check.controller.signal.aborted &&
       this.workflowModelChecks.get(tab.store) === check && this.tabs.get().includes(tab) &&
-      tab.store.doc === document && this.backendForTab(tab) === backend && this.registryForTab(tab) === registry
+      tab.store.doc === check.document && this.backendForTab(tab) === backend && this.registryForTab(tab) === registry
     const publish = (diagnostics: readonly Diagnostic[]): void => {
       if (!isCurrent()) return
       this.problems.update((problems) => [
@@ -4770,41 +4785,57 @@ export class AppState {
     })
   }
 
-  private refreshWorkflowAssets(tab: Tab): void {
-    if (this.disposed || isReadOnlyTab(tab)) return
-    this.refreshWorkflowModels(tab)
+  private refreshWorkflowAssets(tab: Tab): Promise<void> {
+    if (this.disposed || isReadOnlyTab(tab)) return Promise.resolve()
     const backend = this.backendForTab(tab)
-    const occurrences = workflowAssetOccurrences(tab.store.doc, this.registryForTab(tab)?.resolve)
-    const signature = JSON.stringify(occurrences)
+    const registry = this.registryForTab(tab)
+    const document = tab.store.doc
+    const generation = backend.lookupGeneration.get()
+    let lookupAnswers: ElaborateOptions['lookupAnswers']
+    const snapshot = this.workflowDependenciesWorker.snapshot(tab.id, { document,
+      schemas: registry?.schemas ?? this.emptyDependencySchemas,
+      typeDisplayNames: registry?.resolve.typeDisplayNames, typeAcceptance: registry?.resolve.typeAcceptance?.(),
+    }, JSON.stringify([backend.id, generation]), ({ args }) => {
+      lookupAnswers ??= lookupAnswersOf({ entry: backend.lookups.snapshot() })
+      return lookupAnswers(...args as Parameters<NonNullable<ElaborateOptions['lookupAnswers']>>)
+    })
+    if (snapshot.pending || snapshot.result === undefined) {
+      return snapshot.completion.then(() => this.workflowAssetChecks.get(tab.store)?.completion)
+    }
+    const occurrences = snapshot.result.assets
+    const models = snapshot.result.models
+    this.refreshWorkflowModels(tab, models)
+    const signature = JSON.stringify([occurrences, models])
     const status = backend.connection.status.get()
     const previous = this.workflowAssetChecks.get(tab.store)
-    if (previous?.backend === backend && previous.signature === signature && previous.status === status) {
-      this.refreshWorkflowFileFacts(tab)
-      return
+    if (previous?.backend === backend && previous.registry === registry && previous.generation === generation &&
+        previous.signature === signature && previous.status === status) {
+      previous.document = document
+      this.refreshWorkflowFileFacts(tab, occurrences)
+      return previous.completion
     }
     previous?.controller.abort()
-    const check = { backend, signature, status, controller: new AbortController(), completion: Promise.resolve() }
+    const check = { backend, registry, generation, document, signature, status, controller: new AbortController(), completion: Promise.resolve() }
     this.workflowAssetChecks.set(tab.store, check)
     const isCurrent = (): boolean => !this.disposed && !check.controller.signal.aborted &&
       this.workflowAssetChecks.get(tab.store) === check && this.tabs.get().includes(tab) &&
-      this.backendForTab(tab) === backend
+      this.backendForTab(tab) === backend && tab.store.doc === check.document && this.registryForTab(tab) === registry &&
+      backend.lookupGeneration.get() === generation
     const publish = (diagnostics: readonly Diagnostic[]): void => {
       if (!isCurrent()) return
-      this.refreshWorkflowFileFacts(tab, diagnostics)
+      this.refreshWorkflowFileFacts(tab, occurrences, diagnostics)
     }
     publish([])
-    if (backend.protocol !== 'dinkster' || occurrences.length === 0) return
+    if (backend.protocol !== 'dinkster' || occurrences.length === 0) return check.completion
     const unchecked = (): void => publish([diag('warning', 'validation', 'asset.availability.unchecked',
       `Could not check workflow asset presence on ${backend.label}. No files were acquired.`)])
-    if (status !== 'connected') return
+    if (status !== 'connected') return check.completion
     const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
     const observation = backend.connection.checkAssetAvailability(occurrences.map(({ asset }) => asset.digest), {
       scope: 'local', signal,
     }).then(async (rows) => {
       if (signal.aborted) return unchecked()
       const missing = new Set(rows.filter((row) => row.status === 'missing').map((row) => row.digest))
-      const registry = this.registryForTab(tab)
-      const models = registry === undefined ? [] : workflowModelOccurrences(tab.store.doc, registry.resolve, lookupAnswersOf(backend.lookups))
       publish(occurrences.filter(({ asset }) => missing.has(asset.digest)).map((occurrence) => {
         const { graph, node, input, index, asset } = occurrence
         const hint = this.workflowAssetLocations.get(tab.store)?.get(asset.digest) ?? savedAssetLocation(tab.store.doc, occurrence)
@@ -4836,12 +4867,12 @@ export class AppState {
       signal.addEventListener('abort', () => resolve(), { once: true })
       void observation.then(resolve, resolve)
     })
+    return check.completion
   }
 
-  private refreshWorkflowFileFacts(tab: Tab, availability?: readonly Diagnostic[]): void {
+  private refreshWorkflowFileFacts(tab: Tab, occurrences: readonly WorkflowAssetOccurrence[], availability?: readonly Diagnostic[]): void {
     const backend = this.backendForTab(tab)
     const provider = backend.fileFacts
-    const occurrences = workflowAssetOccurrences(tab.store.doc, this.registryForTab(tab)?.resolve)
     const owned = this.problems.get().filter((problem) => problem.owner === tab.id)
     const missing = new Set((availability ?? owned).filter((problem) => problem.code === 'asset.availability.missing')
       .map((problem) => problem.data?.['digest']))
@@ -4873,6 +4904,7 @@ export class AppState {
     for (const [id, watcher] of this.persistWatchers) {
       if (live.get(id) === watcher.tab) continue // same session, still good
       watcher.unsubscribe()
+      this.workflowDependenciesWorker.release(id)
       this.workflowAssetChecks.get(watcher.tab.store)?.controller.abort()
       this.workflowAssetChecks.delete(watcher.tab.store)
       this.workflowModelChecks.get(watcher.tab.store)?.controller.abort()
@@ -9105,11 +9137,14 @@ export class AppState {
   }
 
   private async documentWithAssetLocations(tab: Tab): Promise<WorkflowDocument> {
+    const document = tab.store.doc
     const snapshot = this.stampedDocumentOf(tab)
+    await this.refreshWorkflowAssets(tab)
+    if (this.disposed || tab.store.doc !== document || !this.tabs.get().includes(tab)) return snapshot
     const check = this.workflowAssetChecks.get(tab.store)
     if (!check) return snapshot
     await check.completion
-    if (this.disposed || check.controller.signal.aborted || this.workflowAssetChecks.get(tab.store) !== check ||
+    if (this.disposed || tab.store.doc !== document || check.controller.signal.aborted || this.workflowAssetChecks.get(tab.store) !== check ||
         !this.tabs.get().includes(tab) || this.backendForTab(tab) !== check.backend) return snapshot
     return stampAssetLocations(snapshot, this.workflowAssetLocations.get(tab.store))
   }
