@@ -42,6 +42,7 @@ import {
   ProductConfirmationDialog,
   ProductErrorBanner,
   ProductField,
+  ProductFieldError,
   ProductIcon,
   ProductMenu,
   createPageLoad,
@@ -1081,6 +1082,8 @@ export function ProjectsView(props: {
   const [templateCatalog, setTemplateCatalog] = createSignal<ProjectTemplateCatalog>()
   const [templateChoice, setTemplateChoice] = createSignal<ProjectTemplateChoice>()
   const [pickingTemplate, setPickingTemplate] = createSignal(false)
+  const [templateMissing, setTemplateMissing] = createSignal(false)
+  createEffect(() => { if (startChoice() !== 'template' || templateChoice()) setTemplateMissing(false) })
   let templateRead = 0
   let templatesLive = true
   onCleanup(() => { templatesLive = false; templateRead++ })
@@ -1156,6 +1159,10 @@ export function ProjectsView(props: {
     setCreating(true)
     try {
       if (startChoice() === 'template' && !await refreshTemplates()) return
+      if (startChoice() === 'template' && !templateChoice()) {
+        setTemplateMissing(true)
+        return
+      }
       const trimmed = name().trim()
       const startWith = startingContents()
       if (trimmed === '' || !filesFolder().trim() || !startWith) return
@@ -1262,10 +1269,11 @@ export function ProjectsView(props: {
             <ProductButton density="panel" icon={LayoutTemplate} disabled={creationLocked()}
               onClick={() => { void refreshTemplates().then((catalog) => { if (catalog && !creationLocked()) setPickingTemplate(true) }) }}>{message(templateChoice() ? 'projects.facts.change' : 'projects.new.choose')}</ProductButton>
           </div>
+          <Show when={templateMissing()}><ProductFieldError testId="new-project-template-missing">{message('projects.new.templateMissing')}</ProductFieldError></Show>
         </Show>
         <div class="dinkster-actions">
           <ProductButton icon={X} disabled={creating()} onClick={cancelCreation}>{message('projects.action.cancel')}</ProductButton>
-          <ProductButton icon={FolderOpen} type="submit" intent="add" fill="solid" disabled={name().trim() === '' || !filesFolder().trim() || !startingContents() || (startChoice() === 'template' && !templateCatalog()) || creating() || readingWorkflow() || choosingFolder()}>
+          <ProductButton icon={FolderOpen} type="submit" intent="add" fill="solid" disabled={name().trim() === '' || !filesFolder().trim() || (!startingContents() && startChoice() !== 'template') || (startChoice() === 'template' && !templateCatalog()) || creating() || readingWorkflow() || choosingFolder()}>
             {message('projects.new.create')}
           </ProductButton>
         </div>
