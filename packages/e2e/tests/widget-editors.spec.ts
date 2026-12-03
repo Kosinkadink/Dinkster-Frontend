@@ -520,6 +520,8 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   await expect(settings.getByRole('switch')).toHaveCount(0)
   answerMachines(true)
   await expect(settings).toContainText('Could not load machines')
+  const retryBox = await settings.getByRole('button', { name: 'Try again', exact: true }).boundingBox()
+  expect(retryBox!.width).toBe(retryBox!.height)
   expect(await known()).toEqual(pendingPositions)
   await settings.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(settings.getByRole('status')).toHaveText('Loading machines...')
