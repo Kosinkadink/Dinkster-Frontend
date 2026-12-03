@@ -290,5 +290,5 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await expect(filter(page)).toHaveCount(0)
   await page.mouse.click(sampler.x, sampler.y)
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-problem')).toContainText('Not in the current list')
-  await expect(options(page)).toHaveCount(2)
+  await expect(options(page)).toHaveCount(3)
 })
