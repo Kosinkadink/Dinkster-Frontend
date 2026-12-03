@@ -104,7 +104,8 @@ export function ShapeSpace(props: ShapeSpaceProps) {
     return frames && shapePath(frames)
   }, undefined, { equals: same })
   const levels = createMemo(() => {
-    if (props.choice('level') !== 'values') return undefined
+    // Levels are a pin: with nothing wired the node sets no level.
+    if (props.choice('level') !== 'values' || !wired('values')) return undefined
     const values = props.field('values')
     const list = Array.isArray(values) ? values.map(number) : [number(values)]
     return list.length && list.every((value) => value !== undefined) ? { list: list as number[], each: Array.isArray(values) } : undefined
