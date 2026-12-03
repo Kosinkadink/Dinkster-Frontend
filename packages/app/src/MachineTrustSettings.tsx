@@ -1,6 +1,6 @@
 import { createEffect, createSignal, Index, Show } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type MachineInfo } from '@dinkster/client'
-import { createPageLoad, ProductConfirmation, ProductLink, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductConfirmation, ProductInlineProblem, ProductLink, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import Square from 'lucide-solid/icons/square'
@@ -100,46 +100,55 @@ export function MachineTrustSettings(props: {
     : machine.trustSource === 'service' ? message('machineSettings.service')
     : message(machine.trusted ? 'machineSettings.trusted' : 'machineSettings.notTrusted')
   return <section ref={root} class="dinkster-stack" data-testid="machine-trust-settings">
-    <ProductPageLoad page={page} read={read} loadingLabel={message('machineSettings.loading')}>
-      <ProductSettingsSection title={message('machineSettings.title')}>
+    <ProductSettingsSection title={message('machineSettings.title')}>
+      <div class="dinkster-stack">
         <p class="dinkster-settings-note">{message('machineSettings.description')}</p>
-        <Index each={machines()}>{(machine, index) => {
-          const id = `machine-trust-${index}`
-          const rowError = () => error()?.name === machine().name && stopping() !== machine().name ? error()!.text : undefined
-          return <div data-machine={machine().name}>
-            <ProductSettingRow id={id} label={label(machine())} description={status(machine())} error={rowError()}
-              modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: label(machine()) })}
-              copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.(machine().name)}
-              menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: machine().name, onSelect: () => props.onCopyId?.(machine().name) }] : []}>
-              <Show when={machine().canChangeTrust && machine().machineId !== null && machine().trustSource !== 'account' && machine().trustSource !== 'service'} fallback={
-                // The engine knows nothing about an offline machine without an identity, so its row says nothing about trust.
-                <Show when={machine().machineId !== null || machine().status === 'connected'}><div class="machine-trust-locked" data-insecure={machine().machineId === null}>
-                  <output id={id} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
-                  <Show when={machine().canStopTrust && stopping() !== machine().name}>
-                    <ProductButton density="panel" icon={Square} intent="remove" disabled={saving() !== undefined}
-                      onClick={() => { setError(undefined); setStopping(machine().name) }}>{message('machineSettings.stop')}</ProductButton>
-                  </Show>
-                </div></Show>
-              }>
-                <ProductSwitch id={id} label={message('machineSettings.trust', { name: machine().name })}
-                  aria-describedby={`${id}-description${rowError() === undefined ? '' : ` ${id}-error`}`}
-                  checked={machine().trusted} onChange={(trusted) => { void change(machine(), trusted) }} />
+        <Show when={props.accountMachinesUrl}>{(url) => <p class="dinkster-settings-note">
+          <ProductLink href={url()} target="_blank" rel="noopener noreferrer">{message('machineSettings.accountComputers')}</ProductLink>
+        </p>}</Show>
+        <div aria-busy={page.pending()}>
+          <Show when={page.value() === undefined && !page.error()}>
+            <p class="dinkster-settings-note" role="status">{message('machineSettings.loading')}</p>
+          </Show>
+          <Index each={machines()}>{(machine, index) => {
+            const id = `machine-trust-${index}`
+            const rowError = () => error()?.name === machine().name && stopping() !== machine().name ? error()!.text : undefined
+            return <div data-machine={machine().name}>
+              <ProductSettingRow id={id} label={label(machine())} description={status(machine())} error={rowError()}
+                modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: label(machine()) })}
+                copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.(machine().name)}
+                menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: machine().name, onSelect: () => props.onCopyId?.(machine().name) }] : []}>
+                <Show when={machine().canChangeTrust && machine().machineId !== null && machine().trustSource !== 'account' && machine().trustSource !== 'service'} fallback={
+                  // The engine knows nothing about an offline machine without an identity, so its row says nothing about trust.
+                  <Show when={machine().machineId !== null || machine().status === 'connected'}><div class="machine-trust-locked" data-insecure={machine().machineId === null}>
+                    <output id={id} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
+                    <Show when={machine().canStopTrust && stopping() !== machine().name}>
+                      <ProductButton density="panel" icon={Square} intent="remove" disabled={saving() !== undefined}
+                        onClick={() => { setError(undefined); setStopping(machine().name) }}>{message('machineSettings.stop')}</ProductButton>
+                    </Show>
+                  </div></Show>
+                }>
+                  <ProductSwitch id={id} label={message('machineSettings.trust', { name: machine().name })}
+                    aria-describedby={`${id}-description${rowError() === undefined ? '' : ` ${id}-error`}`}
+                    checked={machine().trusted} onChange={(trusted) => { void change(machine(), trusted) }} />
+                </Show>
+              </ProductSettingRow>
+              <Show when={stopping() === machine().name}>
+                <ProductConfirmation surface="inherit"
+                  consequence={message('machineSettings.stopConsequence', { name: machine().name })}
+                  actionLabel={message('machineSettings.stop')} intent="remove"
+                  pending={saving() === machine().name}
+                  error={error()?.name === machine().name ? error()!.text : undefined}
+                  onCancel={() => { setStopping(undefined) }} onConfirm={() => { void stop(machine()) }} />
               </Show>
-            </ProductSettingRow>
-            <Show when={stopping() === machine().name}>
-              <ProductConfirmation surface="inherit"
-                consequence={message('machineSettings.stopConsequence', { name: machine().name })}
-                actionLabel={message('machineSettings.stop')} intent="remove"
-                pending={saving() === machine().name}
-                error={error()?.name === machine().name ? error()!.text : undefined}
-                onCancel={() => { setStopping(undefined) }} onConfirm={() => { void stop(machine()) }} />
-            </Show>
-          </div>
-        }}</Index>
-      </ProductSettingsSection>
-    </ProductPageLoad>
-    <Show when={props.accountMachinesUrl}>{(url) => <p class="dinkster-settings-note">
-      <ProductLink href={url()} target="_blank" rel="noopener noreferrer">{message('machineSettings.accountComputers')}</ProductLink>
-    </p>}</Show>
+            </div>
+          }}</Index>
+          <Show when={page.error()} keyed>{(failure) => <p class="dinkster-settings-note">
+            <ProductInlineProblem message={failure.message} retryDisabled={page.pending()}
+              onRetry={!(failure instanceof PageLoadError) || failure.retryable ? () => { void page.load(read) } : undefined} />
+          </p>}</Show>
+        </div>
+      </div>
+    </ProductSettingsSection>
   </section>
 }
