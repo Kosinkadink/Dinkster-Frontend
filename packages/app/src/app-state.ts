@@ -5593,6 +5593,7 @@ export class AppState {
         this.backendsTick.update((value) => value + 1)
       })
       const disposeLibraryChanges = connection.onLibraryChanged(() => {
+        invalidatePageReads(connection)
         for (const tab of this.tabs.get()) {
           if (isReadOnlyTab(tab) || this.backendForTab(tab) !== nativeBackend) continue
           this.workflowAssetChecks.get(tab.store)?.controller.abort()

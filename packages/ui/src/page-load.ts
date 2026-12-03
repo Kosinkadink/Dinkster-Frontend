@@ -1,6 +1,7 @@
 import { batch, createSignal, onCleanup, untrack } from 'solid-js'
 
 export const LOADING_DELAY_MS = 200
+export const LOADING_MINIMUM_MS = 300
 
 export interface PageReadKey {
   readonly owner: object
@@ -95,6 +96,14 @@ export function retainedPageRead<T>(
     retained: { owner, key },
     ...(cacheable ? { cacheable } : {}),
   })
+}
+
+/** Inspect a complete observation without starting its revalidation. */
+export function retainedPageValue<T>(read: PageRead<T>): T | undefined {
+  const key = read.retained
+  return key === undefined
+    ? undefined
+    : (retained.get(key.owner)?.get(key.key)?.answer?.value as T | undefined)
 }
 
 /** Writes discard prior observations, including any reads still in flight. */
@@ -202,7 +211,7 @@ export function createPageLoad<T>(initial?: T) {
     if (current !== generation) return
     clearTimeout(loadingTimer)
     if (shownAt !== undefined) {
-      const remaining = 300 - (performance.now() - shownAt)
+      const remaining = LOADING_MINIMUM_MS - (performance.now() - shownAt)
       if (remaining > 0)
         await new Promise<void>((resolve) => {
           finishWait = resolve
