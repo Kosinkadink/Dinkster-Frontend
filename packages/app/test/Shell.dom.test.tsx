@@ -225,11 +225,8 @@ describe('the one app shell', () => {
     expect(copy.querySelector('[id]')).toBeNull()
     expect(view.root.querySelector('[data-testid="app-shell-cover"]')?.classList.contains('app-shell-covered')).toBe(true)
 
-    // Drawn but not yet named: the copy keeps the old name on screen rather than an empty top bar.
+    // The new editor can draw before its project name answers.
     drawn()
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(held().childElementCount).toBe(1)
-    view.root.querySelector('[data-testid="app-shell-editor"] header')!.innerHTML = '<span class="dinkster-project-name">teapot</span>'
     await vi.waitFor(() => expect(held().childElementCount).toBe(0))
     await vi.waitFor(() => expect(view.root.querySelector('[data-testid="app-shell-cover"]')?.classList.contains('app-shell-covered')).toBe(false))
     expect(view.text('app-shell-editor')).toContain('editor teapot')
@@ -248,17 +245,15 @@ describe('the one app shell', () => {
     expect(location.search).toBe('')
   })
 
-  it('keeps the projects page opaque until the editor can arrive with its project name', async () => {
+  it('reveals the mounted editor without waiting for its project name', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }))
     const view = mount()
     const host = view.root.querySelector<HTMLElement>('[data-testid="app-shell-editor"]')!
     view.unnamed.add('film')
     view.shell.openProject('film', { root: '/same', engine: 'main' })
     await vi.waitFor(() => expect(view.editors).toEqual(['film']), { timeout: 3000 })
-    expect(view.page()).not.toBeNull()
-    expect(view.page()!.classList.contains('app-shell-faded')).toBe(false)
-    host.querySelector('header')!.innerHTML = '<span class="dinkster-project-name">film</span>'
     await vi.waitFor(() => expect(view.page()).toBeNull(), { timeout: 3000 })
+    expect(host.querySelector('.dinkster-project-name')).toBeNull()
     expect(view.text('app-shell-editor')).toContain('film')
     view.dispose()
   })

@@ -392,6 +392,7 @@ export function dispatchAppCommandKey(
 
 export function App(props: {
   app: AppState
+  projectOpening?: boolean
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
@@ -906,7 +907,7 @@ export function App(props: {
     if (pending && !pending.every(pendingCloseStillCurrent)) setPendingCloseOthers(undefined)
   })
 
-  const activeTab = () => windowTabs().find((t): t is Tab => !isPageTab(t) && t.id === activeTabId())
+  const activeTab = () => props.projectOpening ? undefined : windowTabs().find((t): t is Tab => !isPageTab(t) && t.id === activeTabId())
   const [boundaryStateTick, setBoundaryStateTick] = createSolidSignal(0)
   createEffect(() => {
     const tab = activeTab()
@@ -1083,6 +1084,7 @@ export function App(props: {
   // editors inside) mounted across layout changes.
   let paneEntriesPrev: readonly { readonly id: string }[] = []
   const paneList = createMemo(() => {
+    if (props.projectOpening) return []
     const ids = layoutGroups(displayLayout().root).map((group) => group.id)
     const next = ids.map((id) => paneEntriesPrev.find((entry) => entry.id === id) ?? { id })
     paneEntriesPrev = next
@@ -2390,6 +2392,7 @@ export function App(props: {
    * editor consumed from double-firing as a command.
    */
   const onCommandKeyDown = (e: KeyboardEvent): void => {
+    if (props.projectOpening) return
     dispatchAppCommandKey(app, e, shellTabs().some((tab) => tab.id === activeTabId()))
   }
   window.addEventListener('keydown', onCommandKeyDown)
@@ -3576,7 +3579,7 @@ export function App(props: {
         </section>
       )}</Show>
       <Show when={managedContext().kind !== 'panel'}>
-      <div class="shell" ref={(el) => { shellEl = el }}>
+      <div class="shell" inert={props.projectOpening === true} aria-busy={props.projectOpening === true} ref={(el) => { shellEl = el }}>
       <AssetConsentDialog app={app} />
       <MachineSignInDialog session={account} />
       <ImportAssetResolutionDialog app={app} />
