@@ -18,6 +18,7 @@
 
 import type { Json } from '../format/document.js'
 import { ownJson } from '../format/json.js'
+import { isReplacementJoins, type ReplacementJoin } from './import-model.js'
 
 // ---------------------------------------------------------------------------
 // Predicates (closed, serializable - evaluated against document state)
@@ -133,6 +134,8 @@ export interface ReplacementCase {
   readonly when?: ReplacementPredicate
   /** A loss the matched replacement must show without blocking execution. */
   readonly warning?: string
+  /** Exact source pass-through outputs not produced by the target. */
+  readonly joins?: readonly ReplacementJoin[]
   /** Target node type. */
   readonly to: string
   /** Helper nodes keyed by case-local structural id. */
@@ -399,11 +402,12 @@ const isReplacementLink = (v: unknown): v is ReplacementLink =>
 
 const isCase = (v: unknown): v is ReplacementCase => {
   if (!isObj(v)) return false
-  const allowed = new Set(['when', 'warning', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies'])
+  const allowed = new Set(['when', 'warning', 'joins', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies'])
   if (Object.keys(v).some((key) => !allowed.has(key))) return false
   if (typeof v.to !== 'string' || v.to.length === 0) return false
   if (v.when !== undefined && !isPredicate(v.when)) return false
   if (v.warning !== undefined && typeof v.warning !== 'string') return false
+  if (v.joins !== undefined && !isReplacementJoins(v.joins)) return false
   if (
     v.nodes !== undefined &&
     !(
@@ -492,6 +496,10 @@ const isCase = (v: unknown): v is ReplacementCase => {
     sourceOutputs.add(sourceOutput)
   }
   const sourceFamilies = new Set<string>()
+  for (const join of (v.joins ?? []) as readonly ReplacementJoin[]) {
+    if (sourceOutputs.has(join.output)) return false
+    sourceOutputs.add(join.output)
+  }
   for (const family of Object.values(
     (v.outputFamilies as Record<string, OutputFamilyMapping> | undefined) ?? {},
   )) {
@@ -537,6 +545,7 @@ const isCase = (v: unknown): v is ReplacementCase => {
  */
 export const isReplacementRule = (v: unknown): v is ReplacementRule => {
   if (!isObj(v)) return false
+  if ('kind' in v) return false
   if (typeof v.from !== 'string' || v.from.length === 0) return false
   for (const field of ['fromSignature', 'fromVersion']) {
     if (v[field] !== undefined && (typeof v[field] !== 'string' || v[field].length === 0)) return false
