@@ -66,7 +66,7 @@
 .model-visibility-action .product-button[data-variant='danger'] { border-color: var(--dinkster-danger-border); color: var(--dinkster-action-primary-text); background: var(--dinkster-danger-foreground); }
 .model-visibility-action .model-hide-outline:hover:not(:disabled) { border-color: var(--dinkster-danger-border); background: var(--dinkster-danger-wash); }
 .model-visibility-action .model-hide-outline:active:not(:disabled) { border-color: var(--dinkster-danger-border); background: var(--dinkster-danger-wash-pressed); }
-.model-visibility-action .product-button[data-variant='danger']:is(:hover, :active):not(:disabled) { background: var(--dinkster-danger-foreground); }
+.model-visibility-action .product-button[data-variant='danger']:is(:hover, :active):not(:disabled, [aria-disabled='true']) { background: var(--dinkster-danger-foreground); }
 .model-location-form {
   display: grid;
   gap: var(--dinkster-space-12);
