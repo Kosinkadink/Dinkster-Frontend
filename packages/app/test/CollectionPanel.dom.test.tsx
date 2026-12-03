@@ -658,3 +658,26 @@ describe('CollectionPanel folder navigation', () => {
     unmount()
   })
 })
+
+describe('CollectionPanel dialogs opened from a row', () => {
+  it('keeps presses and Escape inside a row dialog from selecting the row or closing the panel', async () => {
+    const source: CollectionSource = { id: 'runs', label: 'Runs', page: async () => ({ items: [file('run')] }) }
+    const activate = vi.fn()
+    const escape = vi.fn()
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <CollectionPanel sources={[source]} listOnly onActivate={activate} onEscape={escape}
+      entryContent={() => <dialog open><button type="button">Details</button></dialog>} />, root)
+    try {
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="run"]')).not.toBeNull())
+      const inside = root.querySelector<HTMLButtonElement>('dialog button')!
+      inside.click()
+      inside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      expect(activate).not.toHaveBeenCalled()
+      expect(escape).not.toHaveBeenCalled()
+      root.querySelector<HTMLElement>('[data-entry="run"]')!.click()
+      expect(activate).toHaveBeenCalledTimes(1)
+    } finally {
+      dispose()
+    }
+  })
+})

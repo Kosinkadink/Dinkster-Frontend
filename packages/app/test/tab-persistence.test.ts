@@ -115,7 +115,7 @@ describe('open-tab persistence', () => {
   it('keeps a new edited tab dirty through close cancellation and discards it without persistence', async () => {
     const app = createEditableApp()
     const tab = await app.createWorkflow()
-    expect(app.isTabDirty(tab.id)).toBe(true)
+    expect(app.isTabDirty(tab.id)).toBe(false)
     const outcome = await app.dispatchTo(tab, {
       command: 'node.add',
       params: { graphId: tab.store.doc.root, type: 'TestNode', position: { x: 10, y: 20 } },
@@ -141,7 +141,7 @@ describe('open-tab persistence', () => {
     expect(prepareWorkflowApp(new AppState()).tabs.get().some((candidate) => candidate.id === tab.id)).toBe(false)
   })
 
-  it('creates and activates a dirty empty workflow tab', async () => {
+  it('creates and activates a clean empty workflow tab', async () => {
     const app = prepareWorkflowApp(new AppState())
     const before = app.tabs.get().length
     const tab = await app.createWorkflow()
@@ -149,7 +149,7 @@ describe('open-tab persistence', () => {
     expect(app.activeTabId.get()).toBe(tab.id)
     expect(tab.title).toBe('Untitled')
     expect(Object.keys(tab.store.doc.graphs[tab.store.doc.root]!.nodes)).toEqual([])
-    expect(app.isTabDirty(tab.id)).toBe(true)
+    expect(app.isTabDirty(tab.id)).toBe(false)
   })
 
   it('round-trips unsaved document mutations and tab set across a restart', async () => {

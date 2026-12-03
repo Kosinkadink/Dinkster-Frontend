@@ -223,9 +223,12 @@ export function InstallationRestore(props: {
   const page = createPageLoad<RestorePlan>()
   const [choice, setChoice] = createSignal('')
   const [invalid, setInvalid] = createSignal(false)
-  const read = async () => {
+  createEffect(() => {
+    page.value()
     setChoice('')
     setInvalid(false)
+  })
+  const read = async () => {
     const result = await request<{ plan: RestorePlan }>(`installations/restore?${new URLSearchParams({ root: props.root, entry: String(props.entry) })}`)
       .catch((failure: Error) => { throw pageLoadFailure(failure.cause ?? failure, message('installations.restore.readFailed')) })
     return result.plan

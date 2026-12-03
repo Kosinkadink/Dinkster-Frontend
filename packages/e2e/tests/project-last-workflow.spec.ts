@@ -10,8 +10,8 @@ function document(lineage: string, name: string) {
   return {
     format: 'dinkster-workflow', formatVersion: 1, lineage, root: 'g0',
     meta: { description: name },
-    graphs: { g0: { id: 'g0', name, nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
-    view: { graphs: { g0: { nodes: {} } } },
+    graphs: { g0: { id: 'g0', name, nodes: { n0: { id: 'n0', type: 'std.math.add_ints', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+    view: { graphs: { g0: { nodes: { n0: { position: { x: 120, y: 80 } } } } } },
   }
 }
 

@@ -638,7 +638,17 @@ export function CollectionPanel(props: {
     props.onActivate?.(sourceId(), entry)
   }
 
+  /**
+   * A dialog opened from a row, such as the viewer, sits inside the row in the
+   * DOM; its presses and keys are its own and never select rows or close the panel.
+   */
+  const fromNestedDialog = (event: Event): boolean => {
+    const dialog = event.target instanceof Element ? event.target.closest('dialog') : null
+    return dialog !== null && rootEl?.contains(dialog) === true
+  }
+
   const keydown = (event: KeyboardEvent): void => {
+    if (fromNestedDialog(event)) return
     if (event.key === 'Escape' && props.onEscape) {
       event.preventDefault()
       props.onEscape()
@@ -753,8 +763,8 @@ export function CollectionPanel(props: {
       // A host that draws its own entry content already shows these facts, and the tooltip would cover the rows under it.
       data-tooltip-label={props.entryContent === undefined ? `${p.entry.title}${p.entry.subtitle ? `\n${p.entry.subtitle}` : ''}` : undefined}
       tabindex={p.entry.id === rovingId() ? '0' : '-1'}
-      onClick={() => activate(p.entry)}
-      onDblClick={() => { if (props.pick?.confirm) activate(p.entry, true) }}
+      onClick={(event) => { if (!fromNestedDialog(event)) activate(p.entry) }}
+      onDblClick={(event) => { if (props.pick?.confirm && !fromNestedDialog(event)) activate(p.entry, true) }}
     >
       <Show when={props.detailPlacement === 'inline' && mode() === 'list' && p.entry.id === selectedId()} fallback={<>
       <Show when={props.entryContent} fallback={<>

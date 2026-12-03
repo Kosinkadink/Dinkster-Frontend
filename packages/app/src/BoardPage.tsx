@@ -514,7 +514,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
         backendAvailable: !!boardBackend(), showBackend: false, workflowName: props.entry.title,
         nodeTitle: () => 'Board',
       }}
-      backendUrl={props.entry.baseUrl} onRequestClose={() => setCompare(undefined)}
+      backendUrl={props.entry.baseUrl} tabs={props.app.pages} onRequestClose={() => setCompare(undefined)}
     />}</Show>
     <Show when={mediaPicker()} keyed>{(request) => {
       const authority = request.backend.scopedClient.remoteChoiceAuthority()

@@ -9023,6 +9023,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               data-testid="canvas-file-drop-surface"
               data-state={surface.state}
               data-has-location={surface.location === undefined ? undefined : 'true'}
+              data-canvas-centre={surface.location === undefined ? 'momentary' : undefined}
               role={surface.state === 'error' || surface.state === 'disabled' ? 'alert' : 'status'}
               aria-live={surface.state === 'error' || surface.state === 'disabled' ? 'assertive' : 'polite'}
               aria-busy={busy ? 'true' : undefined}
@@ -9563,7 +9564,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!at || !['core.crop', 'core.trim'].includes(at.current.row.viewId)) return undefined
           const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
           const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
-          const defaults = schema ? defaultValuesOf(schema) : {}
+          // A field with nothing stored holds what its row shows: an automatic
+          // field's value in use, else its widget's default, in the scope the
+          // node's choices make active.
+          const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node)) : []
+          const shown = (key: string): Json | undefined => {
+            const input = inputs.find((item) => valueKeyOf(item) === key)
+            return (input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget))) as Json | undefined
+          }
           const row = (part: string) => at.current.field.parts?.writes[part]
           const fixed = (part: string) => {
             const live = item()
@@ -9581,7 +9589,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
           return {
             field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part]
-              : row(part) === undefined ? undefined : node?.values[row(part)!] ?? defaults[row(part)!]) as Json | undefined,
+              : row(part) === undefined ? undefined : node?.values[row(part)!] ?? shown(row(part)!)) as Json | undefined,
             choice: (id: string) => node?.dynamic?.[id]?.selected,
             fixed,
             wireColor: (part: string) => {
@@ -9828,6 +9836,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           images={[viewer().item]}
           initialIndex={0}
           provenance={mediaViewerProvenance(viewer().title)}
+          tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === outputViewerProvenance()?.backendId)?.baseUrl}
           onRequestClose={closeMediaViewer}
         />}
@@ -9839,6 +9848,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             batch={viewer().preview.output.batch}
             initialIndex={viewer().preview.output.index}
             provenance={viewer().provenance}
+            tabs={props.app.pages}
             backendUrl={props.app.backends.get().find((backend) => backend.id === viewer().provenance.backendId)?.baseUrl}
             onRequestClose={closeOutputViewer}
           />}
