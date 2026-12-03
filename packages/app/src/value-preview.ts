@@ -108,6 +108,8 @@ export function valueViewOf(
   const label = typeIdDisplayLabel(typeId, names)
   const rows: (readonly [string, string])[] = [[t('preview.value.kind'), label]]
   for (const [key, value] of Object.entries(descriptor.meta ?? {})) {
+    // Which pack made the value is bookkeeping, not a fact about it.
+    if (key.startsWith('producer.')) continue
     const text = factText(key, value)
     if (text !== undefined) rows.push([factLabel(key), text])
   }
