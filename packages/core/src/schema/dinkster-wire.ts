@@ -111,6 +111,8 @@ interface WireEntry {
   /** Typed primitive identity output declaration. */
   readonly knownValue?: unknown
   readonly mirror?: unknown
+  /** Exact list count or its declared input/group source. */
+  readonly listCount?: unknown
   /** Compatibility-only presentation marker. */
   readonly hidden?: unknown
   /** Execution-affecting media policies. */
@@ -1420,6 +1422,8 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
   if (mirror !== undefined && (represents !== undefined || knownValue !== undefined)) {
     throw new Error(`output '${id}' mirror cannot overlap another estimate`)
   }
+  const listCount = decodeOutputListCount(entry.listCount)
+  if (listCount !== undefined && type.kind !== 'list') throw new Error('output.listCount needs a list output')
   return {
     kind: 'output',
     id,
@@ -1429,6 +1433,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
     ...(represents !== undefined ? { represents } : {}),
     ...(knownValue !== undefined ? { knownValue } : {}),
     ...(mirror !== undefined ? { mirror } : {}),
+    ...(listCount !== undefined ? { listCount } : {}),
   }
 }
 
@@ -1854,7 +1859,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 }
 
 const OUTPUT_FIELDS = [
-  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror',
+  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'listCount',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible',
 ]
 
@@ -2350,9 +2355,27 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     }
     for (const row of allRowsOf(baseSchema.body)) {
       if (row.kind === 'input' || row.kind === 'output') validateTupleDeclaration(row.type, row.kind === 'output')
+      if (row.kind === 'output' && typeof row.listCount === 'object' && !('formula' in row.listCount) &&
+          !decodedOutputs.includes(row)) {
+        throw new Error('count sources require top-level input/output rows')
+      }
     }
     if (additionalInputs !== undefined) validateTupleDeclaration(additionalInputs, false)
     for (const output of decodedOutputs) {
+      const count = output.listCount
+      if (typeof count === 'object' && !('formula' in count)) {
+        if (count.group === undefined) {
+          if (decodedInputs.get(count.input)?.type.kind !== 'list') {
+            throw new Error(`output '${output.id}' listCount must name a list input`)
+          }
+        } else {
+          const group = [...scopeRowsOf(baseSchema.body)].find((row) => row.kind === 'group' && row.id === count.group)
+          const source = group?.kind !== 'group' ? undefined : group.value !== undefined
+            ? group.value.id === count.input ? group.value : undefined
+            : [...scopeRowsOf(group.member ?? [])].find((row) => row.kind === 'input' && row.id === count.input)
+          if (source?.kind !== 'input') throw new Error(`output '${output.id}' listCount must name an input in its group`)
+        }
+      }
       const knownValue = output.knownValue
       if (knownValue === undefined) continue
       const input = decodedInputs.get(knownValue.input)
@@ -2533,6 +2556,19 @@ function decodeOutputRepresents(raw: unknown): OutputRepresents | undefined {
   }
   const applies = represents['applies'] === undefined ? undefined : decodeApplies(represents['applies'], 'output.represents.applies')
   return { input, rendition, ...(applies === undefined ? {} : { applies }) }
+}
+
+function decodeOutputListCount(raw: unknown): OutputSpec['listCount'] {
+  if (raw === undefined) return undefined
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw) || raw < 0) throw new Error('output.listCount must be a safe nonnegative integer')
+    return raw
+  }
+  const count = wireObject(raw, 'output.listCount')
+  if ('formula' in count) return wireFormula(count, 'output.listCount')
+  rejectUnknownFields(count, ['input', 'group'], 'output.listCount')
+  const input = wireRowId(count['input'], 'output.listCount.input')
+  return count['group'] === undefined ? { input } : { input, group: wireRowId(count['group'], 'output.listCount.group') }
 }
 
 function decodeOutputKnownValue(raw: unknown): OutputKnownValue | undefined {
