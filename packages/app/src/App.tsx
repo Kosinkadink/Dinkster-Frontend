@@ -3447,7 +3447,7 @@ export function App(props: {
             <ProductNoDocument title={message('noDocument.title')} hint={message('noDocument.drop')} recentTitle={message('noDocument.recent')}
               actions={<>
                 <SharedProductButton icon={Workflow} intent="add" fill="solid" onClick={() => void app.createWorkflow()}>{message('shell.workflow.new')}</SharedProductButton>
-                <SharedProductButton icon={LayoutTemplate} fill="solid" onClick={() => openTemplates()}>{message('noDocument.template')}</SharedProductButton>
+                <Show when={templatesAvailable()}><SharedProductButton icon={LayoutTemplate} fill="solid" onClick={() => openTemplates()}>{message('noDocument.template')}</SharedProductButton></Show>
                 <SharedProductButton icon={Library} fill="solid" onClick={() => setPanelOpen(app.panels, app.dock, 'library', 'left', true)}>{message('noDocument.library')}</SharedProductButton>
               </>}
               recent={recentDocuments().length > 0 ? <ProductList label={message('noDocument.recent')}><For each={recentDocuments()}>{(entry) =>
