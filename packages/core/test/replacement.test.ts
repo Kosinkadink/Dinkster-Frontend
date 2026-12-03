@@ -22,6 +22,8 @@ import { createReplacementRegistry } from '../src/replace/registry.js'
 import { registerSchemaRules, replacementInvocation, scanReplacements } from '../src/replace/scan.js'
 import type { BodyRow, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeExpr } from '../src/schema/model.js'
 import { boundaryOf, boundaryItems } from '../src/format/document.js'
+import { compile } from '../src/compile/compile.js'
+import { joinedNodeRemovalInvocation, planReplacementJoins } from '../src/replace/join-plan.js'
 
 // ---------------------------------------------------------------------------
 // Builders
@@ -178,6 +180,77 @@ const basicRule: ReplacementRule = {
     },
   ],
 }
+
+describe('removing a pass-through node', () => {
+  it('keeps the named value at every consumer, refuses changed plans, and undoes the whole removal', () => {
+    const FLOAT: TypeExpr = { kind: 'concrete', name: 'FLOAT' }
+    const number = (id: string, value: number) => widgetInput(id, value, {
+      widget: { widgetType: 'FLOAT', options: {}, default: value },
+    })
+    const primitive = schemaOf('Float', [number('value', 0),
+      { kind: 'output', id: 'out', type: FLOAT, knownValue: { input: 'value' } }])
+    const pass = schemaOf('Pass', [number('a', 99), number('b', 42),
+      { kind: 'output', id: 'out', type: FLOAT }])
+    const sink = { ...schemaOf('Sink', [number('value', -1)]), isOutputNode: true }
+    const available = [primitive, pass, sink]
+    const resolver = (type: string) => available.find((schema) => schema.type === type)
+    for (const mode of ['wire', 'literal', 'boundary', 'boundary-route'] as const) {
+      const exposed = mode === 'boundary' || mode === 'boundary-route'
+      const inner = graph({ id: 'g0', nodes: {
+        old: node('old', 'Pass', { a: 99, b: 0 }),
+        src: node('src', 'Float', { value: 31 }),
+        dst: node('dst', 'Sink'), dst2: node('dst2', 'Sink'),
+      }, links: {
+        ...(mode === 'wire' ? { incoming: link('incoming', port('src', 'out'), port('old', 'b')) } : {}),
+        ...(mode === 'boundary-route' ? { incoming: link('incoming', { reroute: 'r1' }, port('old', 'b')) } : {}),
+        outgoing: link('outgoing', port('old', 'out'), port('dst', 'value')),
+      }, nets: { fanout: net('fanout', port('old', 'out'), [port('dst2', 'value')]) },
+      ...(mode === 'boundary-route' ? { reroutes: { r1: { id: 'r1' } as GraphDef['reroutes'][string] } } : {}),
+      ...(exposed ? { boundary: boundaryOf([
+        { id: 'amount', promoted: true, binds: { kind: 'port', ...port('old', 'b'),
+          ...(mode === 'boundary-route' ? { viaReroute: 'r1' as never } : {}) } },
+      ], [{ id: 'result', binds: { kind: 'port', ...port('old', 'out') } }]) } : {}) })
+      const before = exposed ? doc({ g0: inner, root: graph({ id: 'root', nodes: {
+        inst: node('inst', '#g0', { amount: 37 }), outside: node('outside', 'Sink'),
+      }, links: { external: link('external', port('inst', 'result'), port('outside', 'value')) } }) }, 'root') : doc({ g0: inner })
+      const planned = planReplacementJoins(before, 'g0', 'old', pass, [{ input: 'b', output: 'out' }], available, resolver)
+      expect(planned.diagnostics).toEqual([])
+      expect(planned.plan).toBeDefined()
+      const invocation = joinedNodeRemovalInvocation(before, planned.plan!)!
+      const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => resolver }))
+      const applied = store.dispatch(invocation)
+      expect(applied.ok, JSON.stringify(applied.diagnostics)).toBe(true)
+      expect(store.doc.graphs.g0!.nodes.old).toBeUndefined()
+      const result = compile({ document: store.doc, revision: 1, resolve: resolver, scope: { kind: 'full' },
+        connection: 'join' as never, schemaHash: 'join' })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+      const expected = mode === 'wire' ? 31 : mode === 'literal' ? 0 : 37
+      const values = Object.values(result.artifact.prompt).filter((node) => node.class_type === 'Sink')
+        .map((node) => node.inputs.value)
+      expect(values).toEqual(exposed ? [expected, expected, expected] : [expected, expected])
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.g0!.nodes).toEqual(before.graphs.g0!.nodes)
+      expect(store.doc.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+      expect(store.doc.graphs.g0!.nets).toEqual(before.graphs.g0!.nets)
+      expect(store.doc.graphs.g0!.boundary).toEqual(before.graphs.g0!.boundary)
+      expect(store.redo()).toBe(true)
+      expect(store.doc.graphs.g0!.nodes.old).toBeUndefined()
+      const changed = structuredClone(before)
+      ;(changed.graphs.g0!.nodes as Record<string, unknown>).old = node('old', 'Pass', { b: 73 })
+      const staleStore = new DocumentStore(changed, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => resolver }))
+      expect(staleStore.dispatch(invocation).ok).toBe(false)
+      expect(staleStore.doc).toEqual(changed)
+      const changedSchemaStore = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => (type) => type === 'Sink'
+          ? { ...sink, body: [input('value')] } : resolver(type) }))
+      expect(changedSchemaStore.dispatch(invocation).ok).toBe(false)
+      expect(changedSchemaStore.doc).toEqual(before)
+    }
+  })
+})
 
 // ---------------------------------------------------------------------------
 // Rule shape validation
