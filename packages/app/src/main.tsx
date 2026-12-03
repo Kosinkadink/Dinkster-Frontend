@@ -102,7 +102,7 @@ async function bootstrap(): Promise<void> {
       {...(initialProject !== undefined ? { initialProject } : {})}
       {...(frontends !== undefined ? { initialFrontends: frontends } : {})}
       onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame, currentHome) => {
-      const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, currentHome ?? await readHomeStatus(), shell, projectName, onFrame)
+      const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, currentHome?.state === 'ready' ? currentHome : await readHomeStatus(), shell, projectName, onFrame)
       return dispose
     }} />, root)
     revealRoot()
