@@ -370,7 +370,9 @@ function PicturePane(props: {
           <Show when={layer.mark}>{(mark) => <span class="viewer-mark" data-side={mark()}>{mark()}</span>}</Show>
         </div>
       )}</For>
-      <Show when={props.split}>{(split) => (
+      <Show when={props.split !== undefined}>{(_) => {
+        const split = () => props.split ?? 50
+        return (
         <div class="viewer-split-line" role="slider" tabIndex={0} aria-label={message('viewer.compare.splitLine')} aria-orientation="horizontal"
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split())}
           onPointerDown={dragSplit}
@@ -382,7 +384,8 @@ function PicturePane(props: {
             event.preventDefault()
             props.onSplit?.(Math.max(0, Math.min(100, next)))
           }}><span class="viewer-split-grip" aria-hidden="true"><ProductIcon icon={ChevronLeft} /><ProductIcon icon={ChevronRight} /></span></div>
-      )}</Show>
+        )
+      }}</Show>
     </div>
   )
 }
@@ -471,7 +474,9 @@ export function ViewerBody(props: ViewerResults & {
   const count = () => props.batch?.count ?? props.images.length
   const imageAt = (index: number): ExecutedImage | undefined => props.batch?.imageAt(index) ?? props.images[index]
   const [index, setIndex] = createSolidSignal(clamp(props.initialIndex, count()))
-  const current = createMemo(() => imageAt(clamp(index(), count())))
+  // Owners hand over fresh copies of the same results; the shown one stays mounted while its key holds.
+  const sameItem = (a: ExecutedImage | undefined, b: ExecutedImage | undefined) => a?.key === b?.key
+  const current = createMemo(() => imageAt(clamp(index(), count())), undefined, { equals: sameItem })
   const kind = () => kindOf(current()?.mediaType ?? '')
   // Comparing lines up two pictures; a list with a video or a sound is stepped through one item at a time.
   const comparable = createMemo(() => count() > 1 && (props.batch !== undefined || props.images.every((image) => kindOf(image.mediaType) === 'picture')))
@@ -492,7 +497,7 @@ export function ViewerBody(props: ViewerResults & {
   const recordSize = (image: ExecutedImage, element: HTMLImageElement) => {
     if (element.naturalWidth > 0 && element.naturalHeight > 0) remember(setSizes, image.key, { width: element.naturalWidth, height: element.naturalHeight })
   }
-  const pictureB = createMemo(() => { const state = compare(); return state === undefined ? undefined : imageAt(clamp(state.b, count())) })
+  const pictureB = createMemo(() => { const state = compare(); return state === undefined ? undefined : imageAt(clamp(state.b, count())) }, undefined, { equals: sameItem })
   createEffect(() => { if (index() >= count()) setIndex(Math.max(0, count() - 1)) })
   createEffect(() => props.onIndexChange?.(index()))
 

@@ -134,7 +134,12 @@ describe('ExecutedImageViewer', () => {
     viewer.key('ArrowLeft')
     expect(viewer.tiles().map((tile) => tile.dataset['mark'])).toEqual(['A', 'B', undefined])
     const line = viewer.root.querySelector<HTMLElement>('[role="slider"]')!
-    line.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }))
+    line.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    expect(viewer.root.querySelector('[role="slider"]')?.getAttribute('aria-valuenow')).toBe('0')
+    line.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }))
+    line.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }))
+    line.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }))
+    line.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }))
     expect(line.getAttribute('aria-valuenow')).toBe('40')
     expect(viewer.root.querySelector<HTMLElement>('.viewer-pane')!.style.getPropertyValue('--viewer-split')).toBe('40%')
     expect(viewer.tiles().map((tile) => tile.dataset['mark'])).toEqual(['A', 'B', undefined])
@@ -319,7 +324,7 @@ describe('openViewerTab', () => {
   it('draws the viewer in the tab without Close or Open as tab, and keeps the result it was stepped to', () => {
     const { host, tabs } = tabHost()
     openViewerTab(host, { images, provenance }, 0)
-    const page = host.descriptor(tabs.get()[0]!.pageId as string)!
+    const page = host.descriptor((tabs.get()[0] as PageTab).pageId)!
     const draw = () => {
       const root = document.createElement('div'); document.body.append(root)
       return { root, dispose: render(() => page.component({ tab: tabs.get()[0] as PageTab, close: () => {}, replaceWithWorkflow: () => false }), root) }

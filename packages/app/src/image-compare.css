@@ -1,5 +1,6 @@
 .output-preview-color { padding: 4px 8px; background: var(--dinkster-surface-inset); color: var(--dinkster-text-primary); font-size: var(--dinkster-type-metadata-size); overflow-wrap: anywhere; }
 .viewer-layer .output-preview-color { position: absolute; bottom: 0; left: 0; right: 0; }
+.viewer-strip-tile .output-preview-color { display: none; }
 .app-image-controls button { min-height: 36px; color: var(--dinkster-text-primary); background: var(--dinkster-surface-inset); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
 .app-image-controls button:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
 .app-image-controls button:disabled { color: var(--dinkster-text-disabled); }

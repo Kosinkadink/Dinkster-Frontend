@@ -137,6 +137,7 @@
 
 @media (max-width: 700px) {
   .viewer-top { flex-wrap: wrap; }
+  .viewer-actions { flex: 1 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
   .viewer-main[data-details] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 40%); }
   .viewer-main[data-details] > .viewer-details { border-top: 1px solid var(--dinkster-border-subtle); border-left: 0; }
 }
