@@ -49,7 +49,7 @@ export function CropSpace(props: MediaSpaceProps) {
     const current = edit(), dimensions = size()
     const region = props.regions?.[0]
     if (!known() && region) return region
-    return current && dimensions.width > 0 && dimensions.height > 0 ? cropBox(current, dimensions.width, dimensions.height) : undefined
+    return current && dimensions.width > 0 && dimensions.height > 0 ? cropBox(current, dimensions.width, dimensions.height, props.source?.video ?? false) : undefined
   })
   const normalized = (): CanvasCropBox | undefined => {
     const box = kept(), dimensions = size()
