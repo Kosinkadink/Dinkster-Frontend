@@ -9,6 +9,7 @@ import { failureMessage } from '../request-failure.js'
 export function DeleteProjectDialog(props: {
   readonly project: LibraryProject
   readonly unsavedWorkflows: number
+  readonly unsavedBoards: number
   readonly read: (project: LibraryProject) => Promise<ProjectRemoval>
   readonly remove: (project: LibraryProject, folders?: Pick<ProjectRemoval, 'folderRevision' | 'projectFoldersRevision'>) => Promise<ProjectDeletion>
   readonly onDeleted: (project: LibraryProject, result: ProjectDeletion) => Promise<void>
@@ -77,8 +78,11 @@ export function DeleteProjectDialog(props: {
               preview.sessions ? message(preview.sessions === 1 ? 'projects.delete.session.one' : 'projects.delete.session.many', { count: preview.sessions }) : ''].filter(Boolean).join(message('projects.delete.and')),
           })}
         </ProductNotice></Show>
-        <Show when={props.unsavedWorkflows}><ProductNotice tone="warning">
-          {message(props.unsavedWorkflows === 1 ? 'projects.delete.unsaved.one' : 'projects.delete.unsaved.many', { count: props.unsavedWorkflows })}
+        <Show when={props.unsavedWorkflows || props.unsavedBoards}><ProductNotice tone="warning">
+          {message(props.unsavedWorkflows + props.unsavedBoards === 1 ? 'projects.delete.unsavedChanges.one' : 'projects.delete.unsavedChanges.many', {
+            work: [props.unsavedWorkflows ? message(props.unsavedWorkflows === 1 ? 'projects.delete.workflow.one' : 'projects.delete.workflow.many', { count: props.unsavedWorkflows }) : '',
+              props.unsavedBoards ? message(props.unsavedBoards === 1 ? 'projects.delete.board.one' : 'projects.delete.board.many', { count: props.unsavedBoards }) : ''].filter(Boolean).join(message('projects.delete.and')),
+          })}
         </ProductNotice></Show>
         <Show when={!files()} fallback={<>
           <ProductNotice tone="warning">{message(selected().length === 1 ? 'projects.delete.removeFiles.one' : 'projects.delete.removeFiles.many', totals())}</ProductNotice>

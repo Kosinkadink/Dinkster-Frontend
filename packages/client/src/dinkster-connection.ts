@@ -4794,14 +4794,13 @@ export class DinksterConnection {
     return { id: row['id'], snapshot: row['snapshot'] }
   }
 
-  /** One page of projects; deleted ones only when `includeDeleted` asks for them. */
-  async listProjects(cursor?: string, signal?: AbortSignal, includeDeleted = false): Promise<{
+  /** One page of live projects. */
+  async listProjects(cursor?: string, signal?: AbortSignal): Promise<{
     readonly items: readonly LibraryProject[]
     readonly cursor: string | null
   }> {
     const query = new URLSearchParams({ limit: '100' })
     if (cursor !== undefined) query.set('cursor', cursor)
-    if (includeDeleted) query.set('includeDeleted', 'true')
     const res = await this.fetchFn(`${this.baseUrl}/api/projects?${query}`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as Record<string, unknown> | null

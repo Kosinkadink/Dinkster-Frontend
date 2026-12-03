@@ -1542,9 +1542,13 @@ it('removes a project permanently, selects the next one and offers no Restore', 
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
   const old = { ...project('p-old', 'Old storyboard', hoursAgo(24 * 40)), deleted: true, revision: 3, modified: new Date(NOW - 60_000).toISOString() }
   const data = source([...projects, old])
-  render(() => <ProjectsView shell={shell()} source={data} />, document.body)
+  data.unsavedWorkflows = async () => new Map([['p-valley', 1]])
+  const installations = data.installations
+  data.installations = async () => ({ ...await installations(), engine: 'ready' })
+  const [boards, setBoards] = createSignal(1)
+  render(() => <ProjectsView shell={{ ...shell(), unsavedBoards: (id) => id === 'p-valley' ? boards() : 0 }} source={data} />, document.body)
   await settle()
-  expect(rows()).toEqual(['Film grain testsOpened 2 hours ago', 'Valley matte paintingsOpened yesterday', 'Bookshop dioramaNever opened'])
+  expect(rows()).toEqual(['Film grain testsOpened 2 hours ago', 'Valley matte paintingsOpened yesterday - 1 unsaved workflow', 'Bookshop dioramaNever opened'])
   expect(document.querySelector('[data-testid="deleted-projects"]')).toBeNull()
 
   document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
@@ -1575,6 +1579,9 @@ it('removes a project permanently, selects the next one and offers no Restore', 
   await openDelete()
   expect(document.querySelector('dialog')?.textContent).toContain('2 runs and 1 board session are in progress. They are stopped.')
   expect(document.querySelector('dialog')?.textContent).toContain('Boards2')
+  expect(document.querySelector('dialog')?.textContent).toContain('1 workflow and 1 board have unsaved changes. They are discarded.')
+  setBoards(0)
+  expect(document.querySelector('dialog')?.textContent).toContain('1 workflow has unsaved changes. They are discarded.')
   const toggle = () => document.querySelector<HTMLButtonElement>('dialog [role="switch"]')!
   expect(toggle().getAttribute('aria-checked')).toBe('false')
   toggle().click()

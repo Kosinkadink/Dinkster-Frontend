@@ -4432,14 +4432,6 @@ describe('workflow library wire', () => {
     await expect(stale.deleteProject('p-film', 2)).rejects.toThrow('changed elsewhere')
   })
 
-  it('listProjects asks for deleted projects only when told to', async () => {
-    const { conn, requests } = submitHarness(() => jsonResponse(200, { items: [], cursor: null }))
-    await conn.listProjects()
-    await conn.listProjects(undefined, undefined, true)
-    expect(new URL(requests[0]!.url).searchParams.has('includeDeleted')).toBe(false)
-    expect(new URL(requests[1]!.url).searchParams.get('includeDeleted')).toBe('true')
-  })
-
   it('listLibrary throws on a rejected cursor (restart from page one)', async () => {
     const { conn } = submitHarness(() => jsonResponse(400, { error: 'cursor-query-mismatch' }))
     await expect(conn.listLibrary({ scope: 'local', cursor: 'stale' })).rejects.toThrow('400')

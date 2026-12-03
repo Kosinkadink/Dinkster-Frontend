@@ -75,7 +75,7 @@ import { AccountControl, createAccountSession } from '../AccountControl.js'
 import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../ShellChrome.js'
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../tooltips.js'
 import { useSignal } from '../solid-adapter.js'
-import { DEFAULT_PROJECT_ID } from '../projects.js'
+import { clearProjectBrowserState, DEFAULT_PROJECT_ID } from '../projects.js'
 import { readProjectInstallation } from '../shell-route.js'
 import '@dinkster/ui/styles.css'
 import './projects-page.css'
@@ -157,6 +157,8 @@ export interface ProjectsPageShell {
     | undefined
   readonly selectedProjectId: () => string | undefined
   readonly editorProjectName: () => string | undefined
+  readonly unsavedBoards?: (projectId: string) => number
+  readonly projectDeleted?: (projectId: string) => Promise<void>
   openProject(projectId: string, installation?: PageInstallation, projectName?: string): void
   showProjects(options?: { readonly newProject?: boolean; readonly installationRoot?: string }): void
   returnToEditor(): void
@@ -709,6 +711,8 @@ export function ProjectsView(props: {
   const removed = async (project: LibraryProject, result: ProjectDeletion) => {
     const list = live() ?? []
     const index = list.findIndex((entry) => entry.id === project.id)
+    if (props.shell.projectDeleted) await props.shell.projectDeleted(project.id)
+    else clearProjectBrowserState(project.id)
     await setProjects((current) => current?.filter((entry) => entry.id !== project.id))
     setChosen((list[index + 1] ?? list[index - 1])?.id)
     closeDialog()
@@ -1018,6 +1022,7 @@ export function ProjectsView(props: {
         </Show>
         <Show when={dialog() === 'delete'}>
           <DeleteProjectDialog project={project()} unsavedWorkflows={page.value()?.unsaved.get(project().id) ?? 0}
+            unsavedBoards={props.shell.unsavedBoards?.(project().id) ?? 0}
             read={props.source.projectRemoval} remove={props.source.deleteProject} onDeleted={removed} onCancel={closeDialog} />
         </Show>
       </>

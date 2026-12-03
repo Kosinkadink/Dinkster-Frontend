@@ -162,3 +162,26 @@ export function scopedSharedName(baseName: string): string {
   if (activePerson !== undefined) return `${baseName}--person-${encodeURIComponent(activePerson)}--p-${activeProject}`
   return activeProject === DEFAULT_PROJECT_ID ? baseName : `${baseName}--p-${activeProject}`
 }
+
+/** Call after closing the editor so its final persistence cannot recreate discarded work. */
+export function clearProjectBrowserState(projectId: string, storage?: Storage): void {
+  if (!validProjectId(projectId) || projectId === DEFAULT_PROJECT_ID) return
+  const local = `dinkster.p.${projectId}.`
+  try {
+    const current = storage ?? globalThis.localStorage
+    if (!current) return
+    const keys = Array.from({ length: current.length }, (_, index) => current.key(index))
+    for (const key of keys) {
+      if (key && (key.startsWith(local) || /^dinkster\.person\..+\.p\.([a-z0-9-]+)\./u.exec(key)?.[1] === projectId)) current.removeItem(key)
+    }
+    const original = current.getItem(PROJECTS_KEY)
+    if (original) {
+      const envelope = readEnvelope(current)
+      if (envelope.projects.some((project) => project.id === projectId)) {
+        current.setItem(PROJECTS_KEY, JSON.stringify({ ...envelope, projects: envelope.projects.filter((project) => project.id !== projectId) }))
+      }
+    }
+  } catch {
+    // Storage-blocked browsers can discard the live editor without persistent state access.
+  }
+}
