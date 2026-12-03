@@ -6,6 +6,43 @@ const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, {
 
 const catalogTest = test.extend({ widgetDocument: false })
 
+catalogTest('empty Crop and Trim picture spaces keep their height across populated documents', async ({ page }) => {
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'editor-measurements', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.registerSchemas(['CROP', 'TRIM'].map((widgetType) => ({
+      type: widgetType, displayName: widgetType, category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'input', type: { kind: 'concrete', name: 'IMAGE' }, optional: true },
+        { kind: 'editor', id: 'picture', widget: { widgetType, options: { unfolded: true }, reads: { input: 'input' } } },
+      ],
+    })))
+  })
+  const heights = () => page.locator('.dinkster-canvas-editor').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height))
+  let first: number[] = []
+  for (let index = 0; index < 3; index += 1) {
+    await page.evaluate(async (index) => {
+      const app = window.__dinksterTest!.app
+      await app.openDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: `editor-measurements-${index}`, root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Picture spaces', nextOrdinal: 2, links: {}, nets: {}, reroutes: {},
+          nodes: { crop: { id: 'crop', type: 'CROP', values: {} }, trim: { id: 'trim', type: 'TRIM', values: {} } } } },
+        view: { graphs: { g0: { nodes: { crop: { position: { x: 50, y: 50 } }, trim: { position: { x: 450, y: 50 } } } } } },
+      }, `Picture spaces ${index}`)
+      window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+    }, index)
+    await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
+    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['', ''])
+    if (index === 0) {
+      await expect.poll(heights).toEqual([158, 158])
+      first = await heights()
+    } else await expect.poll(heights).toEqual(first)
+  }
+})
+
 catalogTest('secret rows save and remove through the selected connection without changing the workflow', async ({ page }, testInfo) => {
   let source: 'account' | 'deployment' | null = null
   let principal = 'account-a'

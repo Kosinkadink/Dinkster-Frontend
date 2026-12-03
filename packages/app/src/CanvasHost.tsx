@@ -6958,9 +6958,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       refreshPresentationNodes()
       setEditorSpaces((previous) => {
+        const scope = `${tab.id}:${currentGraphId(tab)}:${(viewInstancePath(tab) ?? []).join('/')}:`
+        // Controls report their height on mount, so their lifetime must match the measurement scope.
         const next = editorSpaceItems([...renderer.getScene().nodes, ...(panelFace === undefined ? [] : [panelFace])], editorWires)
+          .map((item) => ({ ...item, key: `${scope}${item.key}` }))
         const keys = new Set(next.map((item) => item.key))
-        return [...next, ...previous.filter((item) => !keys.has(item.key) && presentationNodes().get(item.nodeId)?.layout.rows.some((row) =>
+        return [...next, ...previous.filter((item) => item.key.startsWith(scope) && !keys.has(item.key) && presentationNodes().get(item.nodeId)?.layout.rows.some((row) =>
           row.kind === 'editorSpace' && row.valueKey === item.row.valueKey)).map((item) => ({ ...item, departing: true }))]
       })
       setNodeBoxes(renderer.getScene().nodes.map((node) => ({ id: node.id, box: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height } })))
