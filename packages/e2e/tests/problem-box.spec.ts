@@ -3,7 +3,7 @@
  * tabs, the box opened by a tab click and nothing else, highlight from a line
  * to its row, and one list behind the tab, the box and Problems.
  */
-import { expect, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, mockProjectPacks, openRailPanel, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 interface Rect { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
 const overlaps = (a: Rect, b: Rect): boolean => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
@@ -447,4 +447,70 @@ test('a long declared fix wraps inside a narrow Problems panel and stays one wor
   })
   await page.mouse.click(box.x, box.y)
   await expect.poll(values).toEqual({ w: 6 })
+})
+
+test('removing a missing node refuses a used output until its wire is removed', async ({ page }) => {
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 2, dinkster: { version: 'join-fix-fixture', schemaWire: 2 },
+    nodes: {
+      ImageSource: { body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } }] },
+      ImagePreview: { displayName: 'Preview image', outputNode: true,
+        body: [{ kind: 'input', id: 'image', required: true, type: { kind: 'concrete', types: ['IMAGE'] } }],
+        replacements: [{ kind: 'join', from: 'MissingImageEffect', apply: 'fix', joins: [{ input: 'image', output: 'image' }],
+          sourceBody: [
+            { kind: 'input', id: 'image', required: true, type: { kind: 'concrete', types: ['IMAGE'] } },
+            { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+            { kind: 'output', id: 'mask', type: { kind: 'concrete', types: ['IMAGE'] } },
+          ] }],
+      },
+    },
+  } }))
+  await page.reload()
+  await waitForWorkspaceReady(page, 2)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.openDocument({ version: 0.4, nodes: [
+      { id: 1, type: 'ImageSource', pos: [30, 80], outputs: [{ name: 'image', links: [1] }] },
+      { id: 2, type: 'MissingImageEffect', pos: [350, 80], inputs: [{ name: 'image', link: 1 }],
+        outputs: [{ name: 'image', links: [2] }, { name: 'mask', links: [3] }] },
+      { id: 3, type: 'ImagePreview', pos: [760, 80], inputs: [{ name: 'image', link: 2 }] },
+      { id: 4, type: 'ImagePreview', pos: [760, 360], inputs: [{ name: 'image', link: 3 }] },
+    ], links: [[1, 1, 0, 2, 0, 'IMAGE'], [2, 2, 0, 3, 0, 'IMAGE'], [3, 2, 1, 4, 0, 'IMAGE']] }, 'Missing image effect')
+    const tab = app.activeTab()!
+    const result = app.compileTab(tab)!
+    if (!result.ok) app.reportProblems(tab.id, result.diagnostics)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await openRailPanel(page, 'Problems')
+  const panel = page.getByTestId('problems-panel')
+  await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+  const errorTab = await tabPoint(page, 'n2', 'core.problem.error')
+  await page.mouse.click(errorTab.x, errorTab.y)
+  const box = page.getByTestId('problem-box')
+  const remove = box.getByRole('button', { name: 'Remove and join wires', exact: true })
+  await expect(box).toContainText('Removing it and joining its wires changes the result.')
+  await expect(remove).toHaveAttribute('data-role', 'remove')
+  const original = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+  await remove.click()
+  const refusal = 'Its mask output is still used by Preview image. Unplug it first.'
+  await expect(box).toContainText(refusal)
+  await expect(box.getByRole('button', { name: 'Check again', exact: true })).toBeVisible()
+  await page.getByTestId('graph-canvas').focus()
+  await expect(panel).toContainText(refusal)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(original)
+  expect((await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'link.disconnect', params: { graphId: 'g0', linkId: 'l3' },
+  }))).ok).toBe(true)
+  await panel.getByRole('button', { name: 'Check again', exact: true }).click()
+  await panel.getByRole('button', { name: 'Remove and join wires', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n2 === undefined)).toBe(true)
+  expect(await page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links)
+    .map((link) => [link.from, link.to]))).toEqual([
+    [{ node: 'n1', port: 'image' }, { node: 'n3', port: 'image' }],
+  ])
+  await page.getByTestId('graph-canvas').focus()
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n2 !== undefined)).toBe(true)
+  expect(await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links))).toHaveLength(2)
 })
