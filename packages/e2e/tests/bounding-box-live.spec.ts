@@ -59,7 +59,8 @@ test('crop fields submit exact pixels, preview the source and preserve undo', as
   await page.getByTestId('bounding-box-editor').screenshot({ path: screenshot })
   await testInfo.attach('crop-source', { path: screenshot, contentType: 'image/png' })
   await page.locator('#bounding-box-width').fill('')
-  await expect(page.getByRole('button', { name: 'Apply crop', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: 'Apply crop', exact: true }).click()
+  await expect(page.getByTestId('bounding-box-editor').getByText('Enter a width.', { exact: true })).toBeVisible()
   const viewport = page.viewportSize()!
   for (const theme of ['dark']) {
     await page.evaluate((theme) => { document.documentElement.dataset['theme'] = theme }, theme)
@@ -76,7 +77,7 @@ test('crop fields submit exact pixels, preview the source and preserve undo', as
       const background = luminance(style.backgroundColor)
       return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05)
     })
-    expect(contrast, `${theme} disabled crop action contrast`).toBeGreaterThanOrEqual(4.5)
+    expect(contrast, `${theme} crop action contrast`).toBeGreaterThanOrEqual(4.5)
     for (const height of [viewport.height, viewport.height - 100]) {
       await page.setViewportSize({ ...viewport, height })
       await expect.poll(() => page.getByTestId('bounding-box-editor').evaluate((editor) => {

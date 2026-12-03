@@ -2869,6 +2869,8 @@ button.dinkster-row-main { cursor: pointer; }
 .binding-capture { width: 100%; cursor: pointer; }
 .product-field-actions { grid-area: actions; display: flex; align-items: center; justify-content: flex-end; gap: var(--dinkster-space-4); }
 .product-field-message { grid-area: message; justify-self: end; width: max-content; max-width: 100%; min-width: 0; overflow-wrap: anywhere; margin: 0; color: var(--dinkster-danger-foreground); font-size: var(--dinkster-type-metadata-size); font-weight: var(--dinkster-weight-regular); line-height: var(--dinkster-type-metadata-line); text-align: start; }
+.product-field-control:has(> .dinkster-field-error) { flex-wrap: wrap; row-gap: var(--dinkster-space-4); }
+.product-field-control > .dinkster-field-error { flex-basis: 100%; }
 .product-field-message[data-tone='warning'] { display: flex; align-items: baseline; gap: var(--dinkster-space-4); color: var(--dinkster-warning-foreground); }
 .product-field-message > svg { flex: none; align-self: center; }
 .product-field-message[data-tone='status'] { color: var(--dinkster-info-foreground); }

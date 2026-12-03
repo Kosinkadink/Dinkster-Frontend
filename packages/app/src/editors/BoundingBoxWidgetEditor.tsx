@@ -124,7 +124,7 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
     <For each={fields}>{(field) => {
       const id = `bounding-box-${field}`
       return <ProductField controlId={id} label={message(`boundingBoxWidget.${field}`)} layout="compact">
-        <ProductTextInput id={id} aria-labelledby={productFieldIds(id).label} value={draft()[field]} inputmode="numeric" disabled={props.commitPending()}
+        <ProductTextInput id={id} aria-labelledby={productFieldIds(id).label} aria-invalid={attempted() && draft()[field].trim() === '' ? 'true' : undefined} value={draft()[field]} inputmode="numeric" disabled={props.commitPending()}
           ref={(element) => { if (field === 'x') queueMicrotask(() => { if (element.isConnected) { element.focus(); element.select() } }) }}
           onInput={(event) => { const value = event.currentTarget.value; setDraft((previous) => ({ ...previous, [field]: value })) }} />
         <Show when={attempted() && draft()[field].trim() === ''}><ProductFieldError>{message(`boundingBoxWidget.${field}Missing`)}</ProductFieldError></Show>
