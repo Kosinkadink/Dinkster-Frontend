@@ -1,0 +1,41 @@
+import { render } from 'solid-js/web'
+import { afterEach, expect, it, vi } from 'vitest'
+import { CropSpace, TrimSpace, type MediaPictureSource } from '../src/InNodeMediaSpaces.js'
+
+let dispose: (() => void) | undefined
+afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks() })
+const source: MediaPictureSource = { src: '/chosen.png', video: false,
+  media: { width: 800, height: 400, box: { x: 0, y: 0, width: 800, height: 400 }, fps: 24, frames: undefined },
+  duration: 6, count: 144, sourceFps: 24 }
+const root = () => { const element = document.createElement('div'); document.body.append(element); return element }
+const drag = (element: Element, handle: string, from: [number, number], to: [number, number]) => {
+  const svg = element.querySelector(handle)!.closest('svg')!
+  svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+  svg.setPointerCapture = () => {}
+  element.querySelector(handle)!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: from[0], clientY: from[1] }))
+  svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: to[0], clientY: to[1] }))
+  svg.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }))
+}
+
+it('writes the four crop edges in percent only when the corner drag ends', () => {
+  const values = { left: 10, top: 20, right: 30, bottom: 10, multiple_of: 1, unit: 'percent' }
+  let written: unknown
+  const element = root()
+  dispose = render(() => <CropSpace source={source} field={(part) => values[part as keyof typeof values]}
+    choice={() => 'edges'} fixed={() => false} commit={(value) => { written = value }} />, element)
+  expect(written).toBeUndefined()
+  drag(element, '[data-edge="se"]', [700, 450], [853, 351])
+  expect(written).toEqual({ left: 10, top: 20, right: 14.7, bottom: 29.8 })
+})
+
+it('writes a trim duration, not its end time, and zero when the end reaches the source end', () => {
+  const values = { start_time: 0.5, duration: 2 }
+  let written: unknown
+  const element = root()
+  dispose = render(() => <TrimSpace source={source} field={(part) => part === 'last_duration' ? 6 : values[part as keyof typeof values]}
+    choice={() => 'time'} fixed={() => false} commit={(value) => { written = value }} />, element)
+  drag(element, '[data-handle="end"]', [417, 10], [750, 10])
+  expect(written).toEqual({ start_time: 0.5, duration: 4 })
+  drag(element, '[data-handle="end"]', [417, 10], [1000, 10])
+  expect(written).toEqual({ start_time: 0.5, duration: 0 })
+})

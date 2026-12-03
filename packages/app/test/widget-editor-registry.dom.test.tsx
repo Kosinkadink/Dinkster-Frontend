@@ -349,46 +349,6 @@ it('bounds an expanded Step plot without changing extreme source points', () => 
   } finally { dispose() }
 })
 
-it.each([
-  { node: 'dinkster.video.video_trim', id: 'trim', feature: 'trim', stored: { trim: { start_time: 2, duration: 3 } },
-    shown: { 'video-trim-start-seconds': '2', 'video-trim-duration-seconds': '3' } },
-  { node: 'dinkster.video.video_crop', id: 'crop', feature: 'crop', stored: { crop: { x: 16, y: 8, width: 320, height: 240 } },
-    shown: { 'video-crop-x': '16', 'video-crop-y': '8', 'video-crop-width': '320', 'video-crop-height': '240' } },
-])('opens $node at its stored value and closing unchanged writes nothing', async ({ node, id, feature, stored, shown }) => {
-  // The rows these nodes declare: the edit is the input the widget sits on, and Trim writes a strict duration row.
-  const schema = parseDinksterSchema(node, { body: [
-    { kind: 'input', id: 'video', type: { kind: 'concrete', types: ['VIDEO'] } },
-    { kind: 'input', id, type: { kind: 'concrete', types: ['VIDEO_EDIT'] }, default: {},
-      widget: { type: 'VIDEO_EDIT', features: [feature], ...(feature === 'trim' ? { writes: { strict_duration: 'strict_duration' } } : {}) } },
-    ...(feature === 'trim' ? [{ kind: 'input', id: 'strict_duration', type: { kind: 'concrete', types: ['BOOLEAN'] }, default: false }] : []),
-  ] } as never).schema!
-  const imported = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: [] }], links: [] }, () => schema).document!
-  const store = new DocumentStore(imported, coreCommandRegistry())
-  store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: id, value: stored } })
-  const before = store.doc.graphs.g0!.nodes.n1!.values
-  const revision = store.revision
-  const tab = { store } as unknown as Tab
-  const registry = createWidgetRegistry()
-  const app = { widgetRegistry: registry, widgetRegistryForTab: () => registry,
-    registryForTab: () => ({ resolve: () => schema }), executionForTab: () => undefined,
-    dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
-  } as unknown as AppState
-  const input = inputsOf(schema).find((row) => row.id === id)!
-  const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <WidgetEditor app={app} ed={{
-    tab, graphId: 'g0', label: id, spec: input.widget, declaredType: input.type, multiline: false,
-    target: { kind: 'input', nodeId: 'n1', valueKey: id, parts: { reads: {}, writes: input.widget!.writes ?? {} } },
-    rect: { x: 0, y: 0, width: 180, height: 24 }, initial: stored,
-  }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
-  for (const [testId, value] of Object.entries(shown))
-    expect(root.querySelector<HTMLInputElement>(`[data-testid="${testId}"]`)?.value, testId).toBe(value)
-  root.querySelector<HTMLButtonElement>('[data-testid="video-edit-apply"]')!.click()
-  await Promise.resolve()
-  expect(store.revision).toBe(revision)
-  expect(store.doc.graphs.g0!.nodes.n1!.values).toEqual(before)
-  dispose()
-})
-
 it('bounds decoded crop previews and releases late results', async () => {
   const inputId = 'crop_region'
   const initial = { x: 0, y: 0, width: 12, height: 7 }

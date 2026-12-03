@@ -25,6 +25,10 @@ import {
 } from '../../canvas/gallery/in-node-editors.js'
 import {
   CanvasAnglePicture,
+  CanvasCropOverlay,
+  CanvasTrimStrip,
+  CanvasMediaPlayback,
+  CanvasMediaSummary,
   CanvasCurvePlot,
   CanvasEditorButtons,
   CanvasEditorChoice,
@@ -37,11 +41,13 @@ import {
   CanvasEditorSection,
   CanvasEditorSpace,
   CanvasRecorderStrip,
+  ProductButton,
   ProductSection,
   canvasEditorIcons,
   type CanvasCurveStrip,
 } from '../src/index.js'
 import { MARGIN } from './row-editing.js'
+import trimThumbnail from '../../e2e/fixtures/media-overlay/with_metadata.png?url'
 
 type SpaceRow = Extract<LayoutRow, { kind: 'editorSpace' }>
 
@@ -293,6 +299,33 @@ function EditorBody(props: { row: SpaceRow; example: InNodeEditorExample; declar
         </>
       )
     }
+    case 'core.crop': {
+      const [box, setBox] = createSignal({ x: 0.12, y: 0.08, width: 0.64, height: 0.76 })
+      return <>
+        {picture(<><Still kind="image-a" /><Show when={state()['known'] !== false}>
+          <CanvasCropOverlay box={box()} label="Crop picture" onMove={setBox} onEnd={() => {}} />
+        </Show></>)}
+        <CanvasMediaSummary incoming="512 x 384 in" kept={state()['known'] === false ? 'Not known before a run' : 'keeps 328 x 292'} />
+      </>
+    }
+    case 'core.trim': {
+      const [window, setWindow] = createSignal({ start: 0.5, end: 2.5 })
+      const [playing, setPlaying] = createSignal(false)
+      const [playhead, setPlayhead] = createSignal(0.5)
+      const frames = state()['frames'] === true
+      const format = (value: number) => frames ? `${Math.round(value * 24)} frames` : `${value.toFixed(2)} s`
+      return <>
+        {picture(<><Still kind="image-a" /><CanvasMediaPlayback playing={playing()} label={playing() ? 'Pause' : 'Play'} time={format(playhead())}
+          onClick={() => setPlaying(!playing())} /></>)}
+        <CanvasTrimStrip start={window().start} end={window().end} total={6} playhead={playhead()} label="Trim picture" format={format}
+          thumbnails={Array.from({ length: 10 }, () => trimThumbnail)}
+          minimumSpan={1 / 24} startFixed={state()['wired'] === 'start'} endFixed={state()['wired'] === 'duration'}
+          startColor={state()['wired'] === 'start' ? defaultTokens.typeColors['FLOAT'] : undefined}
+          endColor={state()['wired'] === 'duration' ? defaultTokens.typeColors['FLOAT'] : undefined}
+          onSeek={setPlayhead} onMove={(start, end, preview) => { setWindow({ start, end }); setPlayhead(preview) }} onEnd={() => {}} />
+        <CanvasMediaSummary incoming={`${format(6)} in`} kept={`keeps ${frames ? Math.round(window().start * 24) : format(window().start)} to ${frames ? Math.round(window().end * 24) : format(window().end)}, ${Math.round((window().end - window().start) * 24)} frames`} />
+      </>
+    }
     case 'core.cameraAngle': {
       const wired = () => str(state(), 'wired')
       const known = () => state()['known'] !== false
@@ -482,6 +515,8 @@ export function InNodeEditorsGallery(props: { theme: 'dark' | 'light' }) {
     ['Curve', (example) => example.card >= 34 && example.card <= 36],
     ['Off the node', (example) => example.card >= 37 && example.card <= 39],
     ['Curve to steps', (example) => example.card === 40],
+    ['Crop', (example) => example.card === 41],
+    ['Trim video', (example) => example.card === 42],
   ]
   return (
     <For each={groups}>

@@ -235,12 +235,6 @@
       "issue": 382
     },
     {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/VideoEditEditor.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
       "kind": "rawControl",
       "path": "packages/app/src/VideoPreview.tsx",
       "count": 5,
