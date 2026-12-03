@@ -1559,7 +1559,7 @@ for (const theme of ['dark'] as const) {
   })
 
   for (const [id, label] of canvasGalleryPages.filter(
-    ([id]) => !['tabs', 'tabs-content', 'exposure-rows', 'row-summaries'].includes(id),
+    ([id]) => !['tabs', 'tabs-content', 'exposure-rows', 'row-summaries', 'types'].includes(id),
   )) {
     for (const input of id === 'widget-states'
       ? galleryWidgetInputs
