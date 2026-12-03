@@ -604,6 +604,22 @@ describe('choices', () => {
     expect(elabInputsOf(none).map((input) => input.address.port)).toEqual(['mode'])
   })
 
+  it('draws a required choice of exactly off and on as the on/off switch, true for on', () => {
+    const frames = choiceOf('frames', [{ key: 'on', rows: [intInput('count')] }, { key: 'off', rows: [] }], { default: 'off' })
+    const on = elaborateInterface(schemaOf([frames]), { values: {}, dynamic: { frames: { selected: 'on' } } })
+    expect(elabInputsOf(on).map((input) => input.address.port)).toEqual(['frames', 'frames.count'])
+    expect(elabInputsOf(on)[0]).toMatchObject({
+      origin: { kind: 'selector', construct: 'frames', selected: 'on' },
+      derivedValue: true,
+      spec: { type: { kind: 'concrete', name: 'BOOLEAN' }, widget: { widgetType: 'BOOLEAN', options: { labelOn: 'on', labelOff: 'off' }, default: false } },
+    })
+    const off = elaborateInterface(schemaOf([frames]), { values: {}, dynamic: { frames: { selected: 'off' } } })
+    expect(elabInputsOf(off).map((input) => [input.address.port, input.derivedValue])).toEqual([['frames', false]])
+    // An optional off/on choice may be none, which a switch cannot show.
+    const optional = elaborateInterface(schemaOf([choiceOf('frames', frames.options, { required: false })]), { values: {}, dynamic: {} })
+    expect(elabInputsOf(optional)[0]!.spec.widget?.widgetType).toBe('COMBO')
+  })
+
   it('shows the declared start option for a required choice with nothing stored; a run refuses it', () => {
     const combo = choiceOf('resize_type', [
       { key: 'scale dimensions', rows: [intInput('width')] },
