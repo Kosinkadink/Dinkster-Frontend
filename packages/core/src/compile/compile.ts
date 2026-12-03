@@ -2039,21 +2039,26 @@ function compileImpl(
   /**
    * The runtime type of a widget-held literal when it DIFFERS from the
    * input's declared type. Asset-source references stored by an ASSET widget
-   * on a concrete
+   * or an IMAGE/AUDIO capture editor on a concrete
    * NON-asset-reference input have runtime type asset<T> (one ref: decode
    * arm, incl. asset<list<T>> onto a list<T> input) or list<asset<T>> (N
    * refs: merge arm onto scalar T, lift arm onto list<T>), never the
    * declared type. Undefined everywhere else: asset-REFERENCE destinations
    * (bare ASSET, asset<...>, lists of either) receive refs AS-IS per
    * the joint pins - stamping there would route a valid plain delivery into
-   * the coercion planner, which has no asset-to-asset vocabulary; non-ASSET
+   * the coercion planner, which has no asset-to-asset vocabulary; other
    * widgets and non-ref-shaped values pass through untouched. No scalar-T
    * ASSET binding is schema-expressible today (backend AssetWidget binding
    * policy, 72c0719) - this keeps lowering correct for fixtures and for
    * the ledgered relaxation, with the server planner enforcing anyway.
    */
   const assetSourceTypeOf = (input: ElaboratedInput, value: Json): string | undefined => {
-    if (!isAssetWidgetInput(input.spec)) return undefined
+    const type = input.spec.type
+    const mediaSource = type.kind === 'concrete' && isAssetRefValue(value) && (
+      type.name === 'IMAGE' && value.mediaType.startsWith('image/') ||
+      type.name === 'AUDIO' && value.mediaType.startsWith('audio/')
+    )
+    if (!isAssetWidgetInput(input.spec) && !mediaSource) return undefined
     if (input.spec.widget?.selection === true && input.spec.type.kind === 'union') {
       if (typeof value === 'string') return 'COMBO'
       if (isAssetRefValue(value)) return 'ASSET'

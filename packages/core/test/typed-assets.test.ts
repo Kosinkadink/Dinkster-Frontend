@@ -463,6 +463,15 @@ describe('asset-source stamping on concrete destinations', () => {
     IntValue: schemaOf('IntValue', [
       { kind: 'input', id: 'in', type: concrete('INT'), optional: false, widget: { widgetType: 'INT', options: {} } } as InputSpec,
     ]),
+    Camera: schemaOf('Camera', [
+      { ...input('in', concrete('IMAGE')), socketless: true, widget: { widgetType: 'WEBCAM', options: {} } },
+    ]),
+    Recorder: schemaOf('Recorder', [
+      { ...input('in', concrete('AUDIO')), socketless: true, widget: { widgetType: 'AUDIO_RECORD', options: {} } },
+    ]),
+    EditorKindCamera: schemaOf('EditorKindCamera', [
+      { ...input('in', concrete('WEBCAM')), widget: { widgetType: 'WEBCAM', options: {} } },
+    ]),
     ImageSink: schemaOf('ImageSink', [input('in', concrete(IMG))]),
     ImageListSink: schemaOf('ImageListSink', [input('in', list(concrete(IMG)))]),
     IntSink: schemaOf('IntSink', [input('in', concrete('INT'))]),
@@ -544,5 +553,24 @@ describe('asset-source stamping on concrete destinations', () => {
       if (result.ok) expect(result.artifact.prompt['a']!.inputs['in']).toEqual(ref)
     })
 
+  })
+
+  it('stamps captured media for decoding without changing editor-kind declarations', () => {
+    const clip = { ...ref, name: 'recording.webm', mediaType: 'audio/webm' }
+    const result = compileWith({
+      camera: { type: 'Camera', values: { in: ref } },
+      recorder: { type: 'Recorder', values: { in: clip } },
+      existing: { type: 'EditorKindCamera', values: { in: ref } },
+      mismatched: { type: 'Camera', values: { in: clip } },
+    }, {})
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (result.ok) {
+      expect(result.artifact.prompt['camera']!.inputs['in'])
+        .toEqual({ $typed: { type: 'asset<IMAGE>', value: ref } })
+      expect(result.artifact.prompt['recorder']!.inputs['in'])
+        .toEqual({ $typed: { type: 'asset<AUDIO>', value: clip } })
+      expect(result.artifact.prompt['existing']!.inputs['in']).toEqual(ref)
+      expect(result.artifact.prompt['mismatched']!.inputs['in']).toEqual(clip)
+    }
   })
 })
