@@ -810,7 +810,7 @@
   "modelSettings.editNotice": "Changes affect this shared location in every project. Making it writable explicitly permits downloads; no existing files will be moved or deleted.",
   "modelSettings.staleEdit": "This location changed while you were editing. Refresh folders, then reopen the edit before saving.",
   "modelSettings.description": "Model folders shared by every project. A ComfyUI models folder works as it is and can stay read only.",
-  "modelSettings.project": "\"Used by\" applies to every project. The \"Use ... in this project\" box under each folder changes this project only.",
+  "modelSettings.project": "\"Used by\" applies to every project. The check box under each folder changes this project only.",
   "modelSettings.restart": "Folder changes take effect when the engine restarts.",
   "modelSettings.download": "Default download folder",
   "modelSettings.noDownload": "No folder allows downloads. Add one to download models; models already in read-only folders still work.",
