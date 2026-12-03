@@ -350,7 +350,6 @@
   "storagePanel.stopSavingNotice": "Choose where new files will be saved. Existing files stay in this folder.",
   "storagePanel.accessFailed": "Could not change saving access for \"{folder}\". {reason}",
   "storagePanel.choose": "Choose",
-  "storagePanel.folderRequired": "Choose or type a folder.",
   "storagePanel.addModelFolder": "Add a model folder",
   "storagePanel.usedBy": "Used by",
   "storagePanel.everyProject": "Every project",

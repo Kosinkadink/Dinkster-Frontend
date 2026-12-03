@@ -143,7 +143,6 @@ export function ModelSettings(props: {
     const current = state()
     if (!current) return
     if (!current.changesAllowed) { setError(message('projectFolders.disabled')); return }
-    if (!path().trim()) { setError(message('storagePanel.folderRequired')); return }
     if (!id().trim()) return
     if (editing() && !changed()) { props.onCancel?.(); return }
     if (editing() && current.revision !== editRevision) { setError(message('modelSettings.staleEdit')); return }
@@ -303,7 +302,7 @@ export function ModelSettings(props: {
       <Show when={!current().changesAllowed}><ProductNotice tone="info">{message('projectFolders.disabled')}</ProductNotice></Show>
       <div class="dinkster-dialog-actions">
         <SharedButton icon={X} disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton>
-        <SharedButton icon={editing() ? Save : Folder} type="submit" intent="add" fill="solid" pending={busy()}>{message(editing() ? 'modelSettings.save' : 'storagePanel.addFolder')}</SharedButton>
+        <SharedButton icon={editing() ? Save : Folder} type="submit" intent="add" fill="solid" pending={busy()} disabled={!path().trim()}>{message(editing() ? 'modelSettings.save' : 'storagePanel.addFolder')}</SharedButton>
       </div>
       <p class="dinkster-description">{message('storagePanel.restartHint')}</p>
     </form>}</Show>
