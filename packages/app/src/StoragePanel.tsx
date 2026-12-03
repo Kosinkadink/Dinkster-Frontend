@@ -115,6 +115,8 @@ export function StorageFolders(props: {
   const [confirmRestart, setConfirmRestart] = createSignal(false)
   const [editing, setEditing] = createSignal<'model' | 'models' | 'add-model' | 'folders' | 'order'>()
   const [editModel, setEditModel] = createSignal<string>()
+  // A folder page opened from Model management returns there.
+  const [fromModels, setFromModels] = createSignal(false)
   const [leaving, setLeaving] = createSignal<{ readonly id: string; readonly model: boolean; readonly saving?: boolean; readonly location?: string }>()
   const [replacement, setReplacement] = createSignal('')
   const [notification, setNotification] = createSignal<{ readonly message: string }>()
@@ -171,6 +173,7 @@ export function StorageFolders(props: {
     setRestartError(false)
     setConfirmRestart(false)
     setEditing(undefined)
+    setFromModels(false)
     setLeaving(undefined)
     onCleanup(connection.onMountsChanged(() => { void load() }))
     onCleanup(() => { generation++; read++ })
@@ -178,8 +181,17 @@ export function StorageFolders(props: {
   })
   createEffect(() => {
     const request = props.focus
-    if (request !== undefined) setEditing(request.hiddenModels ? 'models' : request.addModelFolder ? 'add-model' : undefined)
+    if (request === undefined) return
+    setFromModels(false)
+    setEditing(request.hiddenModels ? 'models' : request.addModelFolder ? 'add-model' : undefined)
   })
+  const nested = () => fromModels() && (editing() === 'model' || editing() === 'add-model')
+  const close = (page: NonNullable<ReturnType<typeof editing>>) => {
+    const back = nested()
+    setFromModels(false)
+    setEditing(back ? 'models' : undefined)
+    if (page !== 'order') void load()
+  }
   const perform = async (action: () => Promise<unknown>, notify = true) => {
     if (busy()) return
     const owner = generation
@@ -720,12 +732,13 @@ export function StorageFolders(props: {
           <ProductList label={message('storagePanel.unused', { count: unusedCount() })} variant="plain"><For each={unusedPlaces()}>{(place) => placeRow(place, undefined, false)}</For></ProductList>
         </ProductDisclosure></Show>
       </>}>
-        {(editor) => <PanelPage title={message(pageTitles[editor()])} from={message('storagePanel.title')}
-          onBack={() => { const leaving = editor(); setEditing(undefined); if (leaving !== 'order') void load() }}>
+        {(editor) => <PanelPage title={message(pageTitles[editor()])} from={message(nested() ? pageTitles.models : 'storagePanel.title')}
+          onBack={() => close(editor())}>
           <Show when={editor() === 'order'}>{orderPage()}</Show>
-          <Show when={editor() === 'model'}><ModelSettings variant="storage" connection={props.connection} backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></Show>
-          <Show when={editor() === 'add-model'}><ModelSettings variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></Show>
-          <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { void load() }} /></Show>
+          <Show when={editor() === 'model'}><ModelSettings variant="storage" connection={props.connection} backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => close('model')} onChanged={() => close('model')} /></Show>
+          <Show when={editor() === 'add-model'}><ModelSettings variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onChanged={() => close('add-model')} /></Show>
+          <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { void load() }}
+            onAddFolder={() => { setFromModels(true); setEditing('add-model') }} onEditFolder={(id) => { setFromModels(true); setEditModel(id); setEditing('model') }} /></Show>
           <Show when={editor() === 'folders'}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); void load() }} /></Show>
         </PanelPage>}
       </Show>
