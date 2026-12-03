@@ -642,7 +642,7 @@ export function checkBody(
             // Different options may each hold a layout row with one id: only one
             // option is shown, and a section's saved open state is shared.
             const layout = { section: new Set<string>(), button: new Set<string>(), note: new Set<string>(), editor: new Set<string>() }
-            visit(option.rows, depth + 1, inner, { ...choiceIds, ...layout }, sharedRows, choiceFrames)
+            visit(option.rows, depth + 1, inner, { ...choiceIds, ...layout, output: new Set(choiceIds.output) }, sharedRows, choiceFrames)
           }
           break
         }
