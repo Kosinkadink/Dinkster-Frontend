@@ -75,7 +75,9 @@ export function ShapeSpace(props: ShapeSpaceProps) {
   createEffect(on([kind, src], () => { setPicked(undefined); setDraftPoints(undefined); setDraftBox(undefined); setFailed(false) }, { defer: true }))
 
   const typedPoints = () => readShapePoints(props.field('points'))
-  const points = () => draftPoints() ?? (kind() === 'gradient' ? line() : typedPoints()) ?? []
+  // Field reads rerun on any store change; equal values keep the picture from redrawing.
+  const same = <T,>(a: T, b: T) => JSON.stringify(a) === JSON.stringify(b)
+  const points = createMemo(() => draftPoints() ?? (kind() === 'gradient' ? line() : typedPoints()) ?? [], undefined, { equals: same })
   const line = (): readonly CanvasShapePoint[] | undefined => {
     const [sx, sy, ex, ey] = ['start_x', 'start_y', 'end_x', 'end_y'].map((part) => number(props.field(part)))
     return sx === undefined || sy === undefined || ex === undefined || ey === undefined ? undefined : [{ x: sx, y: sy }, { x: ex, y: ey }]
@@ -86,7 +88,7 @@ export function ShapeSpace(props: ShapeSpaceProps) {
     // The node puts a centred shape's left edge at x less half its width, rounded down.
     return { x: centered() ? x - Math.floor(width / 2) : x, y: centered() ? y - Math.floor(height / 2) : y, width, height }
   }
-  const shape = (): CanvasShape | undefined => {
+  const shape = createMemo((): CanvasShape | undefined => {
     const size = frame()
     if (!size) return undefined
     const moved = draftBox()
@@ -103,7 +105,7 @@ export function ShapeSpace(props: ShapeSpaceProps) {
       }
       default: return undefined
     }
-  }
+  }, undefined, { equals: same })
 
   // Over time: the frame the picture shows, with the node's growth and level at that frame.
   const frames = () => Math.max(1, Math.round(number(props.field('frames')) ?? 1))
@@ -119,14 +121,14 @@ export function ShapeSpace(props: ShapeSpaceProps) {
     })
     onCleanup(() => cancelAnimationFrame(animation))
   })
-  const level = () => {
+  const level = createMemo(() => {
     const curve = readCurve(props.field('level'))
     if (!curve) return 1
     const position = frameIndex() / Math.max(1, frames() - 1)
     const start = curve.points[0]!.position, end = curve.points.at(-1)!.position
     return curveInterpolator(curve)(start * (1 - position) + end * position)
-  }
-  const grow = () => (number(props.field('grow')) ?? 0) * frameIndex()
+  })
+  const grow = createMemo(() => (number(props.field('grow')) ?? 0) * frameIndex())
 
   const fixed = (...parts: string[]) => parts.some(props.fixed)
   const commitPoints = (next: readonly CanvasShapePoint[]) => {
