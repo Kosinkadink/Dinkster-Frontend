@@ -246,6 +246,23 @@ test('JSON bytes import through the existing workflow ingress while script bytes
   await dropBytes(page, [...new TextEncoder().encode('<script>alert(1)</script>')], 'workflow.json', 'application/json')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get().some((problem) => problem.code === 'fileDrop.unsupported'))).toBe(true)
   expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))).toBe(before)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    for (const tab of app.tabs.get()) if (tab.id !== 'file-drop-json') app.closeTab(tab.id)
+  })
+  await page.getByTestId('tab-close').click()
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
+  await expect(page.getByTestId('no-document')).toBeVisible()
+  await expect(page.locator('.canvas-stage-toolbar')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Recent', exact: true })).toHaveCount(0)
+  await page.locator('.canvas-stage').evaluate((stage, workflow) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([JSON.stringify({ ...workflow, lineage: 'no-tab-drop' })], 'Open from no tab.json', { type: 'application/json' }))
+    stage.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  }, workflow)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()?.id)).toBe('no-tab-drop')
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.getByTestId('no-document')).toHaveCount(0)
 })
 
 test('embedded PNG is keyboard-modal and Cancel leaves graph and history unchanged', async ({ page }) => {

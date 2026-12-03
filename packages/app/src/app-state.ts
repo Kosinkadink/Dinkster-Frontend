@@ -295,6 +295,8 @@ import { ProblemFixes, problemFixKey } from './problem-fixes.js'
 import { RemoteTemplateCatalog, type RemoteTemplateDescriptor } from './template-catalog.js'
 import type { CatalogNode } from './node-catalog.js'
 import { activeProjectId, migrateBrowserProjects, scopedSharedName, scopedStorageKey } from './projects.js'
+import { classifyDroppedFile } from './file-drop.js'
+import { RecentDocuments, type RecentDocument } from './recent-documents.js'
 import { keepSchemas, keptRegistry, newerKeptTable, readKeptSchemas } from './kept-schemas.js'
 import { ExtensionEditorHost, HostUiContributionRegistry, HostUiProviderHost } from './host-ui.js'
 import { ExtensionWorld } from './extension-world.js'
@@ -3153,6 +3155,7 @@ export class AppState {
   readonly activeTabId: Signal<string> = createSignal('')
   readonly pages: ReturnType<typeof createAppPageTabs>
   readonly boards: BoardWorkspace
+  readonly recentDocuments = new RecentDocuments()
   readonly boardCardSubmissions = createSignal<ReadonlyMap<string, {
     readonly controller: AbortController
     readonly entry: BoardEntry
@@ -3506,6 +3509,7 @@ export class AppState {
     this.editorSplits = new EditorSplitStore(this.settings)
     this.pages = createAppPageTabs(this)
     this.uninstallBoardPages = installBoardPages(this)
+    this.boards.libraryChanged.subscribe(() => this.rememberActiveDocument())
     const resultSubscriptions = [this.store.executions, this.boards.entries, this.backendsTick]
       .map((signal) => signal.subscribe(() => this.deliverBoardResults()))
     resultSubscriptions.push(this.boards.entries.subscribe(() => this.refreshBoardWorkflowPresence()))
@@ -3901,6 +3905,7 @@ export class AppState {
       this.syncWorkspaceTabs()
     })
     this.activeTabId.subscribe((activeId) => {
+      this.rememberActiveDocument()
       this.workflowOpenIntent += 1
       this.boardWorkflowJump.set(undefined)
       this.clearBoardWorkflowPresence()
@@ -8950,6 +8955,53 @@ export class AppState {
     }
   }
 
+  private rememberActiveDocument(): void {
+    const tab = this.activeTab()
+    const saved = tab === undefined ? undefined : this.savedWorkflows.get(tab.id)
+    if (saved?.recordId !== undefined && saved.baseUrl !== undefined) {
+      this.recentDocuments.remember({ kind: 'workflow', recordId: saved.recordId, baseUrl: saved.baseUrl, title: tab!.title })
+      return
+    }
+    const board = this.boards.entries.get().find((entry) => `page:board:${entry.id}` === this.activeTabId.get())
+    const recordId = board === undefined ? undefined : this.boards.savedRecordId(board.id)
+    if (board !== undefined && recordId !== undefined)
+      this.recentDocuments.remember({ kind: 'board', recordId, baseUrl: board.baseUrl, title: board.title })
+  }
+
+  async openRecentDocument(entry: RecentDocument): Promise<boolean> {
+    const backend = this.backends.get().find((backend) => backend.baseUrl === entry.baseUrl && backend.protocol === 'dinkster')
+    if (!backend) {
+      this.showTransientStatus('The backend for this document is not connected.', { tone: 'error', persistent: true })
+      return false
+    }
+    if (entry.kind === 'workflow') return this.openFromLibrary(entry.recordId, backend.id)
+    const current = this.beginDocumentOpen()
+    try {
+      const board = await this.boards.openSaved(entry.recordId, backend.baseUrl, current)
+      return current() && this.pages.open(`board:${board.id}`) !== undefined
+    } catch (error) {
+      if (current()) this.showTransientStatus(failureMessage(error, 'The board could not be opened.'), { tone: 'error', persistent: true })
+      return false
+    }
+  }
+
+  async importWorkflowDrop(file: File, stillOwned: () => boolean): Promise<boolean> {
+    const current = this.beginDocumentOpen()
+    const project = activeProjectId()
+    const stillWanted = () => current() && stillOwned() && activeProjectId() === project
+    const classification = await classifyDroppedFile(file)
+    if (!stillWanted()) return false
+    const ownsDestination = () => stillOwned() && activeProjectId() === project
+    if (classification.kind === 'workflow') return this.importWorkflowFile(file, ownsDestination)
+    if (classification.kind === 'image' && classification.embeddedWorkflow !== undefined) {
+      return this.importWorkflowFile({ name: file.name, text: async () => JSON.stringify(classification.embeddedWorkflow) },
+        ownsDestination, classification.embeddedPrompt)
+    }
+    this.showTransientStatus(classification.kind === 'rejected' ? classification.message : 'Drop a workflow file to open it.',
+      { tone: 'error', persistent: true })
+    return false
+  }
+
   private openWorkflowFilePicker(): void {
     const input = document.createElement('input')
     input.type = 'file'
@@ -9057,6 +9109,7 @@ export class AppState {
     }
     this.setSavedWorkflow(tab.id, saved)
     this.applySavedWorkflow(tab, saved)
+    this.rememberActiveDocument()
     this.syncWorkspaceTabs()
     await this.workspaceOperationSubmission
     this.schedulePersistTabs()

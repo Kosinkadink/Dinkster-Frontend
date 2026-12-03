@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { canvasPaintTokens, widgetValueText } from '@dinkster/canvas'
-import { copyText, ProductCanvasHint, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
+import { copyText, ProductCanvasHint, ProductNoDocument, ProductList, ProductListRow, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -3152,6 +3152,8 @@ export function App(props: {
    */
   const EditorGroupPane = (p: { readonly groupId: string }) => {
     let sectionElement!: HTMLElement
+    const recentDocuments = useSignal(app.recentDocuments.entries)
+    const now = useNow()
     const group = (): EditorGroup =>
       findGroup(displayLayout(), p.groupId) ?? { kind: 'group', id: p.groupId, tabIds: [], activeTabId: '' }
     const paneFocused = (): boolean => displayLayout().focusedGroupId === p.groupId
@@ -3187,17 +3189,11 @@ export function App(props: {
       tabId: () => group().activeTabId,
       focused: () => paneFocused(),
     }
-    /**
-     * This pane's editor descriptor. No tab defaults to the graph editor so
-     * the canvas host stays mounted because it owns the empty state;
-     * same-kind tab switches return the SAME descriptor object, so the
-     * keyed Show below never remounts the editor and per-tab view state
-     * survives.
-     */
+    // Same-kind tab switches retain the editor; no document releases its scene and controls.
     const paneEditorKind = () => paneActiveTab()?.editorKind ?? GRAPH_EDITOR_KIND
     const paneDescriptor = () => {
       editorsTick()
-      return app.editors.get(paneEditorKind())
+      return paneActiveTab() ? app.editors.get(paneEditorKind()) : undefined
     }
     const [paneGraphStack, setPaneGraphStack] = createSolidSignal<readonly string[]>([])
     createEffect(() => {
@@ -3430,8 +3426,35 @@ export function App(props: {
           aria-label={paneTab() ? undefined : message('shell.workflow.editor')}
           aria-labelledby={paneTab() ? workflowTabDomId(paneTab()!.id) : undefined}
           tabindex="0"
+          onDragOver={(event) => {
+            if (paneTab() || !event.dataTransfer?.types.includes('Files')) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = 'copy'
+          }}
+          onDrop={(event) => {
+            if (paneTab() || !event.dataTransfer?.types.includes('Files')) return
+            event.preventDefault()
+            if (event.dataTransfer.files.length !== 1) {
+              app.showTransientStatus('Drop exactly one workflow file at a time.', { tone: 'error', persistent: true })
+              return
+            }
+            const file = event.dataTransfer.files[0]
+            if (file) void app.importWorkflowDrop(file, () => !paneTab() && document.querySelector('[aria-modal="true"]') === null)
+          }}
         >
           <Show when={panePage()} fallback={<>
+          <Show when={managedContext().kind === 'primary' && !paneTab() && detachedWorkflowIds().size === 0}>
+            <ProductNoDocument title={message('noDocument.title')} hint={message('noDocument.drop')} recentTitle={message('noDocument.recent')}
+              actions={<>
+                <SharedProductButton icon={Workflow} intent="add" fill="solid" onClick={() => void app.createWorkflow()}>{message('shell.workflow.new')}</SharedProductButton>
+                <SharedProductButton icon={LayoutTemplate} fill="solid" onClick={() => openTemplates()}>{message('noDocument.template')}</SharedProductButton>
+                <SharedProductButton icon={Library} fill="solid" onClick={() => setPanelOpen(app.panels, app.dock, 'library', 'left', true)}>{message('noDocument.library')}</SharedProductButton>
+              </>}
+              recent={recentDocuments().length > 0 ? <ProductList label={message('noDocument.recent')}><For each={recentDocuments()}>{(entry) =>
+                  <ProductListRow title={entry.title} leading={<ProductIcon icon={entry.kind === 'board' ? Images : Workflow} />}
+                    trailing={runAge(entry.openedAt, now())} onActivate={() => void app.openRecentDocument(entry)} />
+                }</For></ProductList> : undefined} />
+          </Show>
           <Show when={managedContext().kind === 'primary' && !paneActiveTab() && detachedWorkflowIds().size > 0}>
             <div class="detached-workspace-state" data-testid="detached-workspace-state">
               <h2>{message('shell.workflow.detached.title')}</h2>
@@ -3446,7 +3469,7 @@ export function App(props: {
               <ProductButton icon={PanelTop} type="button" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
             </div>
           </Show>
-          <div class="canvas-stage-toolbar" ref={(toolbar) => {
+          <Show when={paneActiveTab()}><div class="canvas-stage-toolbar" ref={(toolbar) => {
             onMount(() => {
               const stage = toolbar.parentElement!
               const measure = (): void => {
@@ -3538,15 +3561,15 @@ export function App(props: {
                 </Show>
               )}
             </Show>
-          </div>
+          </div></Show>
           <Show
             when={paneDescriptor()}
             keyed
             fallback={
-              <div class="editor-unavailable">
+              <Show when={paneActiveTab()}><div class="editor-unavailable">
                 <ProductEmptyState tone="error" testId="editor-missing"
                   title={message('shell.editor.missing', { kind: paneEditorKind() })} />
-              </div>
+              </div></Show>
             }
           >
             {(editor) => editor.component(host)}
