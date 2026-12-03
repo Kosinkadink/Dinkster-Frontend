@@ -24,6 +24,60 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+it('keeps the workflow import menu usable across same-backend project refreshes but clears it for another backend', async () => {
+  app = new AppState()
+  const backend = app.backends.get()[0]!
+  const next = app.addBackend('http://next.test:9000', 'Next workstation', false, 'dinkster')!
+  const projects = { items: [{ id: 'other', name: 'Other studio', created: '2026-01-01', revision: 1, deleted: false }], cursor: null }
+  for (const owner of [backend, next]) {
+    vi.spyOn(owner.connection, 'listLibrary').mockResolvedValue({ records: [] })
+    vi.spyOn(owner.connection, 'listMounts').mockResolvedValue([])
+    vi.spyOn(owner.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+    owner.registry.set(buildDinksterRegistry(owner.id, {
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      dinkster: { version: '1.0.0', schemaWire: DINKSTER_SCHEMA_WIRE_VERSION }, nodes: {},
+    }))
+    vi.spyOn(owner.connection, 'fetchSchemas').mockResolvedValue(owner.registry.get()!)
+    ;(owner.connection.status as Signal<ConnectionStatus>).set('connected')
+  }
+  const list = vi.spyOn(backend.connection, 'listProjects').mockResolvedValue(projects)
+  let finishNext!: (value: typeof projects) => void
+  vi.spyOn(next.connection, 'listProjects').mockImplementation(() => new Promise((resolve) => { finishNext = resolve }))
+  await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
+  const host = document.createElement('div')
+  document.body.append(host)
+  dispose = render(() => <App app={app} />, host)
+  host.querySelector<HTMLButtonElement>('[data-testid="library-toggle"]')!.click()
+  const library = () => document.querySelector('[data-testid="library-overlay"]')!
+  library().querySelector<HTMLInputElement>('[data-testid="library-source-tabs"] input[value="workflows"]')!.click()
+  const options = () => library().querySelector<HTMLButtonElement>('button[aria-label="Options"]')
+  await vi.waitFor(() => expect(options()).not.toBeNull())
+  options()!.click()
+  const action = () => [...library().querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find((button) => button.textContent === 'Add from another project')
+  await vi.waitFor(() => expect(action()).toBeDefined())
+  let finish!: (value: typeof projects) => void
+  let started!: () => void
+  const pending = new Promise<void>((resolve) => { started = resolve })
+  list.mockImplementation(() => new Promise((resolve) => { finish = resolve; started() }))
+  backend.supervisor.set({ protocol: 1, state: 'ready', detail: 'Refreshed' })
+  await pending
+  expect(options()?.getAttribute('aria-expanded')).toBe('true')
+  expect(action()?.disabled).toBe(false)
+  finish(projects)
+  await vi.waitFor(() => expect(options()?.getAttribute('aria-expanded')).toBe('true'))
+  action()!.click()
+  await vi.waitFor(() => expect(document.querySelector('[data-testid="project-import"]')).not.toBeNull())
+  app.modalPanel.set('')
+  app.setTabTarget(app.activeTab()!.id, next.id)
+  await vi.waitFor(() => {
+    expect(finishNext).toBeDefined()
+    expect(options()).toBeNull()
+  })
+  finishNext({ items: [], cursor: null })
+  await vi.waitFor(() => expect(options()).toBeNull())
+})
+
 it('retains the loaded Library page and the Assets models search through dock resize and supervisor updates', async () => {
   app = new AppState()
   const backend = app.backends.get()[0]!

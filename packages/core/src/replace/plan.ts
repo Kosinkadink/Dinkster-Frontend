@@ -1272,6 +1272,14 @@ function planReplacementForCase(
           return
         }
         out = t.map[raw]!
+      } else if (t.kind === 'field') {
+        let member: Json | undefined = raw
+        for (const key of t.path) {
+          member = member !== null && typeof member === 'object' && !Array.isArray(member) && Object.hasOwn(member, key)
+            ? (member as Readonly<Record<string, Json>>)[key] : undefined
+          if (member === undefined) return
+        }
+        out = member
       } else {
         if (typeof raw !== 'number') {
           errors.push(diag('error', 'replace.transform.scale', `replace: '${mapping.input}' is not a number; cannot scale`))

@@ -173,6 +173,12 @@ export const imageCompareKind: WidgetKind<null> = {
   defaultView: () => 'core.imageCompare',
 }
 
+export const videoFramesKind: WidgetKind<null> = {
+  ...imageCompareKind,
+  type: 'VIDEO_FRAMES',
+  defaultView: () => 'core.videoFrames',
+}
+
 /** The painter: an editor row that writes a mask file; it has no value of its own. */
 export const painterKind: WidgetKind<Json> = {
   type: 'PAINTER',
@@ -1121,6 +1127,14 @@ export const imageCompareView: WidgetView<null> = {
   },
   readout: () => [],
 }
+export const videoFramesView: WidgetView<null> = {
+  ...makeCompactView<null>('core.videoFrames', 'VIDEO_FRAMES'),
+  drawCompact(ctx, _value, spec, state) {
+    compactRow(ctx, (spec.options['display_name'] as string | undefined) ?? '',
+      t('inNodeFrames.open'), state, 'widget.edit', false, { labelFirst: true })
+  },
+  readout: () => [],
+}
 export const painterView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.painter', 'PAINTER'),
   drawCompact(ctx, _value, spec, state) {
@@ -1304,11 +1318,11 @@ export const widgetRegistrationDoors = (registry: WidgetRegistry): WidgetRegistr
 
 export function registerCoreWidgets(doors: WidgetRegistrationDoors): void {
   for (const kind of [intKind, floatKind, stringKind, secretKind, booleanKind, comboKind, multiComboKind,
-    listKind, colorKind, curveKind, compositorKind, assetKind, mountKind, load3dKind, videoEditKind, buttonKind, markdownKind, audioRecordKind, webcamKind, boundingBoxKind, imageCompareKind, painterKind, cameraAngleKind, saveTargetKind]) {
+    listKind, colorKind, curveKind, compositorKind, assetKind, mountKind, load3dKind, videoEditKind, buttonKind, markdownKind, audioRecordKind, webcamKind, boundingBoxKind, imageCompareKind, videoFramesKind, painterKind, cameraAngleKind, saveTargetKind]) {
     doors.widgetKind(kind.type, kind as WidgetKind)
   }
   for (const view of [numberView, floatNumberView, floatSliderView, lineView, textView, toggleView, selectView,
-    multiSelectView, listView, colorView, integerColorView, curveView, compositorView, assetView, secretView, mountView, load3dView, videoEditView, buttonView, markdownView, audioRecordView, webcamView, boundingBoxView, imageCompareView, painterView, cameraAngleView, saveTargetView]) {
+    multiSelectView, listView, colorView, integerColorView, curveView, compositorView, assetView, secretView, mountView, load3dView, videoEditView, buttonView, markdownView, audioRecordView, webcamView, boundingBoxView, imageCompareView, videoFramesView, painterView, cameraAngleView, saveTargetView]) {
     doors.widgetView(view.id, view as WidgetView)
   }
   for (const renderer of [imagePreviewRenderer, videoPreviewRenderer, model3dPreviewRenderer]) {

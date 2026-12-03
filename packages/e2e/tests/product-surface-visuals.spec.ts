@@ -474,13 +474,16 @@ test('App view and in-node value failures stay below their controls without noti
     const dispatch = app.dispatchTo.bind(app)
     const editApp = app as unknown as { dispatchEditTo: typeof app.dispatchTo }
     const dispatchEdit = editApp.dispatchEditTo.bind(app)
+    const refused = (invocation: Parameters<typeof app.dispatchTo>[1]) =>
+      (invocation.command === 'node.setValue' && ['staticChoice', 'notes'].includes((invocation.params as { inputId: string }).inputId)) || invocation.command === 'text.splice'
     app.dispatchTo = (tab, invocation) => {
-      if ((invocation.command === 'node.setValue' && (invocation.params as { inputId: string }).inputId === 'staticChoice') || invocation.command === 'text.splice') {
-        throw new Error('This value could not be saved.')
-      }
+      if (refused(invocation)) throw new Error('This value could not be saved.')
       return dispatch(tab, invocation)
     }
-    editApp.dispatchEditTo = () => { throw new Error('This value could not be saved.') }
+    editApp.dispatchEditTo = (tab, invocation) => {
+      if (refused(invocation)) throw new Error('This value could not be saved.')
+      return dispatchEdit(tab, invocation)
+    }
     app.registerSchemas([{
       type: 'AppNoticeVisual', displayName: 'App feedback', category: 'test', source: 'visual', isOutputNode: true,
       body: [

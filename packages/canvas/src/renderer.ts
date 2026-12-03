@@ -2170,16 +2170,20 @@ export class CanvasRenderer {
       let baseLayout = node.previewCapable === true || (preview !== undefined && !panel)
         ? withCompactPreviewRegion(node.layout, tokens)
         : node.layout
-      if (!panel && node.audioPreview === true && baseLayout.preview?.compact === true) {
+      if (!panel && baseLayout.preview?.compact === true) {
         const ctx = this.canvas.getContext('2d')!
         const caption = canvasPaintTokens.preview.caption
         ctx.save()
         ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
         const labelWidth = measureWidth(ctx, 'Preview')
         ctx.font = `${Math.max(canvasPaintTokens.type.smallMinSize, tokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${tokens.fontFamily}`
-        const detailWidth = measureWidth(ctx, 'no sound yet')
+        const detailWidth = measureWidth(ctx, node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'no picture yet')
         ctx.restore()
         const minWidth = Math.max(baseLayout.minWidth, Math.ceil(tokens.padX * 2 + caption.padLeft + labelWidth + caption.gap + Math.ceil(detailWidth) + caption.padRight))
+        baseLayout = { ...projectNodeLayoutWidth(baseLayout, Math.max(baseLayout.width, minWidth)), minWidth }
+      }
+      if (node.videoPreview === true) {
+        const minWidth = Math.max(baseLayout.minWidth, canvasPaintTokens.node.videoPreview.minWidth)
         baseLayout = { ...projectNodeLayoutWidth(baseLayout, Math.max(baseLayout.width, minWidth)), minWidth }
       }
       if (panel) {
@@ -4061,7 +4065,9 @@ export class CanvasRenderer {
 
   /** Live geometry shared by canvas paint and host overlays; scene and hit geometry stay committed. */
   nodeForPaint(node: SceneNode): SceneNode {
-    const frameBounds = this.frameDragBounds.get(node.id)
+    const preview = this.overlay.resizePreview
+    const frameBounds = node.frame !== undefined && preview?.nodeId === node.id
+      ? preview : this.frameDragBounds.get(node.id)
     if (frameBounds !== undefined) {
       const dx = node.x - frameBounds.x
       const dy = node.y - frameBounds.y
@@ -4114,18 +4120,14 @@ export class CanvasRenderer {
     }
     const picture = this.overlay.pictureHeight
     if (picture?.nodeId === node.id) return { ...node, layout: projectPictureHeight(node.layout, picture.valueKey, picture.height) }
-    const preview = this.overlay.resizePreview
-    if (preview?.nodeId !== node.id) return node
+    if (preview?.nodeId !== node.id || node.frame !== undefined) return node
     const layout = projectNodeLayoutHeight(node.layout, preview.height, this.tokens)
     const resized = projectNodeLayoutWidth(layout, preview.width)
     return {
       ...node,
       x: preview.x,
       y: preview.y,
-      layout: node.frame === undefined || node.regionKind !== 'repeat' ? resized : { ...resized,
-        pins: resized.pins.map((pin) => pin.direction === 'out' && pin.repeatControl === undefined
-          ? { ...pin, x: preview.width - canvasPaintTokens.region.inset / 2 } : pin),
-      },
+      layout: resized,
     }
   }
 

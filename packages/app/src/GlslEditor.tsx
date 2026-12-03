@@ -184,7 +184,7 @@ export function GlslEditor(props: {
     setApplying(true)
     const editing = session
     try {
-      const outcome = await props.app.dispatchTo(tab, {
+      const outcome = await props.app.dispatchEditTo(tab, {
         command: 'node.setValue',
         params: {
           graphId: request.graphId,

@@ -464,6 +464,7 @@ export function ProductProjectRows(props: {
 export function ProductProjectHeader(props: {
   title: string
   subtitle?: string | undefined
+  problem?: JSX.Element
   actions?: JSX.Element
 }) {
   const back = useContext(ProjectBack)
@@ -474,6 +475,9 @@ export function ProductProjectHeader(props: {
         <h2 class="dinkster-title">{props.title}</h2>
         <Show when={props.subtitle}>
           <p class="dinkster-description">{props.subtitle}</p>
+        </Show>
+        <Show when={props.problem !== undefined}>
+          <div class="dinkster-project-problem">{props.problem}</div>
         </Show>
       </div>
       <div class="dinkster-actions">{props.actions}</div>
@@ -488,6 +492,7 @@ export interface ProductProjectFact {
   detail?: string | undefined
   note?: JSX.Element
   noteAlign?: 'row' | 'value'
+  problem?: JSX.Element
   action?: JSX.Element
 }
 
@@ -639,6 +644,11 @@ export function ProductProjectFacts(props: {
                     </dd>
                     <Show when={item.note}>
                       <dd class="dinkster-project-fact-note" data-align={item.noteAlign}>{item.note}</dd>
+                    </Show>
+                    <Show when={item.problem !== undefined}>
+                      <dd class="dinkster-project-fact-note">
+                        <div class="dinkster-project-problem">{item.problem}</div>
+                      </dd>
                     </Show>
                   </div>
                 )}

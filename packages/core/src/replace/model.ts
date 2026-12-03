@@ -45,6 +45,8 @@ export type ValueTransform =
   | { readonly kind: 'enumRename'; readonly map: Readonly<Record<string, string>> }
   /** Numeric `value * factor + offset`; a non-number source is an ERROR. */
   | { readonly kind: 'scale'; readonly factor: number; readonly offset?: number }
+  /** The member at `path` inside a stored object; a missing path leaves the target at its default. */
+  | { readonly kind: 'field'; readonly path: readonly string[] }
 
 // ---------------------------------------------------------------------------
 // Mapping sources (what feeds one TARGET input)
@@ -229,6 +231,8 @@ const isTransform = (v: unknown): v is ValueTransform => {
     return isObj(v.map) && Object.values(v.map).every((x) => typeof x === 'string')
   if (v.kind === 'scale')
     return typeof v.factor === 'number' && (v.offset === undefined || typeof v.offset === 'number')
+  if (v.kind === 'field')
+    return Array.isArray(v.path) && v.path.length > 0 && v.path.every((key) => typeof key === 'string' && key.length > 0)
   return false
 }
 

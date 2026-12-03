@@ -138,7 +138,7 @@ test(PHYSICAL_MICROPHONE
 
   const point = await inputPoint(page)
   await page.mouse.click(point.x, point.y)
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   await page.getByTestId('asset-record').click()
   const recorder = page.getByTestId('audio-recorder')
   await expect(recorder).toBeVisible()

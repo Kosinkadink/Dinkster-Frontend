@@ -40,7 +40,7 @@ import { tabPicture } from './tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
 import { ContextMenu } from './ContextMenu.js'
 import { menuFlat } from './menu-target.js'
-import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
+import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runAttributionLabel } from './run-attribution.js'
 import { executionActivity } from './execution-activity.js'
@@ -595,18 +595,15 @@ export function App(props: {
   onCleanup(() => areaNavigation.dispose())
   const navigationChanged = useSignal(areaNavigation.changed)
   const navigationFocused = useSignal(areaNavigation.focused)
-  const navigationLabel = (direction: NavigationDirection): string => {
+  const navigationPlace = (direction: NavigationDirection) => {
     navigationChanged(); navigationFocused(); windowTabs(); panelsTick(); dockLayoutState()
-    const place = areaNavigation.place(direction)
+    return areaNavigation.place(direction)
+  }
+  const navigationLabel = (direction: NavigationDirection): string => {
+    const place = navigationPlace(direction)
     if (place === undefined) return message(direction < 0 ? 'shell.history.nothingBack' : 'shell.history.nothingForward')
     if (place.kind === 'closed') return message(place.zone === 'left' ? 'shell.history.closeLeft' : place.zone === 'right' ? 'shell.history.closeRight' : 'shell.history.closeBottom')
     return message(direction < 0 ? 'shell.history.back' : 'shell.history.forward', { place: place.title })
-  }
-  /** With nothing to go to, the arrow only shows its tooltip. */
-  const navigate = (direction: NavigationDirection, button?: HTMLElement): void => {
-    if (areaNavigation.go(direction) || button === undefined) return
-    const rect = button.getBoundingClientRect()
-    tooltips.show({ kind: 'dom', element: button, label: navigationLabel(direction) }, { x: rect.left + rect.width / 2, y: rect.bottom + 8, element: button }, undefined, true)
   }
   /** The area under a press or a focus move; elsewhere (bars, dialogs) leaves the focused area alone. */
   const followNavigationFocus = (event: Event): void => {
@@ -626,11 +623,11 @@ export function App(props: {
   const unregisterNavigation = [
     app.frontendDoors.command('navigation.back', {
       get label() { return message('command.navigation.back') },
-      run: () => navigate(-1),
+      run: () => { areaNavigation.go(-1) },
     }),
     app.frontendDoors.command('navigation.forward', {
       get label() { return message('command.navigation.forward') },
-      run: () => navigate(1),
+      run: () => { areaNavigation.go(1) },
     }),
   ]
   onCleanup(() => unregisterNavigation.forEach((dispose) => dispose()))
@@ -669,22 +666,15 @@ export function App(props: {
   const logsDropped = useSignal(app.logsDropped)
   // Built-in browsable collections; sources are live (corpus re-read per
   // page), so one instance each for the app's lifetime is correct.
-  const builtinLibrarySources = [workflowsSource(app), boardsSource(app), blueprintsSource(app), packsSource(app), templatesSource(app)]
+  const builtinLibrarySources = [workflowsSource(app), boardsSource(app), blueprintsSource(app), packsSource(app)]
   const storedRuns = runsSource(app)
   const browserHistory = historySource(app)
-  const libraryTemplatesEnabled = createMemo(() => {
-    tabs()
-    activeTabId()
-    backendsTick()
-    return app.libraryBackend()?.templatesEnabled.get() === true
-  })
   const libraryBoardsEnabled = createMemo(() => {
     settingsTick()
     return app.settings.get<boolean>('features.board.enabled')
   })
   const librarySources = createMemo(() => builtinLibrarySources.filter((source) =>
-    (source.id !== 'templates' || libraryTemplatesEnabled()) &&
-    (source.id !== 'boards' || libraryBoardsEnabled())))
+    source.id !== 'boards' || libraryBoardsEnabled()))
   // The backend the library browses (the active tab's target). A memo so
   // the panel re-pages exactly when the resolved backend IDENTITY changes
   // (tab switch onto another backend, retarget, backend removal) - not on
@@ -697,6 +687,8 @@ export function App(props: {
     return app.libraryBackend()?.id
   })
   const [importProjects, setImportProjects] = createSolidSignal<readonly LibraryProject[]>([])
+  const hasImportProjects = createMemo(() => importProjects().length > 0)
+  let importProjectsBackend: Backend | undefined
   const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
   const blueprintImportKind = {
     get title() { return message('projectImport.blueprints.title') },
@@ -718,7 +710,10 @@ export function App(props: {
     const backend = app.libraryBackend()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    setImportProjects([])
+    if (backend !== importProjectsBackend) {
+      importProjectsBackend = backend
+      setImportProjects([])
+    }
     if (backend?.protocol !== 'dinkster') return
     void listImportProjects(backend.connection, activeProjectId(), controller.signal).then((projects) => {
       if (!controller.signal.aborted) setImportProjects(projects)
@@ -744,12 +739,12 @@ export function App(props: {
   onCleanup(app.frontendDoors.command('blueprint.importProject', {
     get label() { return message('projectImport.blueprints.title') },
     run: openBlueprintImport,
-    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && importProjects().length > 0,
+    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && hasImportProjects(),
   }))
   onCleanup(app.frontendDoors.command('workflow.importProject', {
     get label() { return message('projectImport.workflows.title') },
     run: openWorkflowImport,
-    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && importProjects().length > 0,
+    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && hasImportProjects(),
   }))
   // Re-page the open library when the corpus behind it moves: backends
   // (dis)connect/reload packs, executions arrive or change status, or the
@@ -808,19 +803,6 @@ export function App(props: {
         workflowId: entry.id,
         ...(backend && backend.baseUrl !== '' ? { backendUrl: backend.baseUrl } : {}),
       }))
-      return
-    }
-    if (sourceId === 'templates' && actionId === 'open') {
-      if (entry.owner === undefined) return
-      const ref = entry.ref as TemplateCollectionRef | undefined
-      const opening = ref?.kind === 'remote'
-        ? app.openRemoteTemplate(ref.template, entry.title, entry.owner)
-        : ref?.kind === 'local'
-          ? app.openTemplate(ref.pack, ref.id, entry.title, entry.owner)
-          : Promise.resolve(false)
-      void opening.then((ok) => {
-        if (ok) setPanelOpen(app.panels, app.dock, 'library', 'left', false)
-      })
       return
     }
     if (sourceId !== 'runs' || entry.owner === undefined) return
@@ -1543,8 +1525,8 @@ export function App(props: {
     <LibraryPanel
       sources={librarySources()}
       blueprintsFocus={blueprintLibraryRequest()}
-      onImportBlueprints={importProjects().length > 0 ? openBlueprintImport : undefined}
-      onImportWorkflows={importProjects().length > 0 ? openWorkflowImport : undefined}
+      onImportBlueprints={hasImportProjects() ? openBlueprintImport : undefined}
+      onImportWorkflows={hasImportProjects() ? openWorkflowImport : undefined}
       backend={() => {
         const backend = activeBackend()
         return { label: backend.label, protocol: backend.protocol, status: statusOf(backend) }
@@ -3650,8 +3632,8 @@ export function App(props: {
           </Show>
         </>}
         navigation={<>
-          <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" onClick={(event) => navigate(-1, event.currentTarget)} />
-          <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" onClick={(event) => navigate(1, event.currentTarget)} />
+          <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" disabled={navigationPlace(-1) === undefined} onClick={() => areaNavigation.go(-1)} />
+          <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" disabled={navigationPlace(1) === undefined} onClick={() => areaNavigation.go(1)} />
         </>}
         search={<UniversalSearchTrigger shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
         actions={(narrow) => <>

@@ -316,19 +316,21 @@ it('keeps recorded facts with their selected installation through late replies, 
   let sizeUnavailable = false
   let nightlyUnavailable = false
   let noBuild = false
+  let heldReads: Promise<void> | undefined
   vi.stubGlobal('fetch', vi.fn(async (input) => {
     const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/usage') || url.pathname.endsWith('/space')) await heldReads
     if (url.pathname === '/supervisor/installations/usage') {
       expect([...url.searchParams.keys()]).toEqual(['root'])
-      if (url.searchParams.get('root') === stable.root) return stableUsage
+      if (url.searchParams.get('root') === stable.root) return stableUsage.then((response) => response.clone())
       return usageUnavailable
         ? Response.json({ error: 'usage-unavailable', message: 'Project library cannot be read' }, { status: usageDenied ? 403 : 503 })
         : Response.json({ root: nightly.root, projects: count })
     }
     if (url.pathname.endsWith('/space')) {
-      if (url.searchParams.get('root') === stable.root) return stableSpace
+      if (url.searchParams.get('root') === stable.root) return stableSpace.then((response) => response.clone())
       return sizeUnavailable
-        ? Response.json({ error: 'space-unavailable', message: 'Allocation cannot be measured' }, { status: 503 })
+        ? Response.json({ error: 'space-unavailable', message: 'Allocation cannot be measured' }, { status: usageDenied ? 403 : 503 })
         : Response.json({ root: nightly.root, space: { allocatedBytes: size, observedAllocatedBytes: 17, complete: size !== null, store: '/shared/software' } })
     }
     if (url.pathname.endsWith('/facts')) {
@@ -362,6 +364,18 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('3 GB')
   expect(facts().textContent).toContain('Includes the shared software store')
   expect(facts().textContent).toContain('0.3.7')
+  const retainedFacts = facts()
+  let release!: () => void
+  heldReads = new Promise<void>((resolve) => { release = resolve })
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(summary().textContent).toContain('Used by 23 projects')
+  expect(facts().textContent).toContain('3 GB')
+  expect(facts().textContent).toContain('Includes the shared software store')
+  expect(facts()).toBe(retainedFacts)
+  release()
+  heldReads = undefined
+  await settle()
   finishStable(Response.json({ root: stable.root, host: { kind: 'local' }, current: 2, build: { version: '0.1.2', variant: 'linux-cpu', label: 'CPU only' }, engines: [] }))
   finishStableSpace(Response.json({ root: stable.root, space: { allocatedBytes: 9 * 1024 ** 3, store: null } }))
   finishStableUsage(Response.json({ root: stable.root, projects: 97 }))
@@ -384,6 +398,15 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('Installed software only')
   expect(facts().textContent).not.toContain('Includes the shared software store')
   expect(summary().textContent).toContain('Running - Used by 0 projects')
+  heldReads = new Promise<void>((resolve) => { release = resolve })
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(summary().textContent).toContain('Used by 0 projects')
+  expect(facts().textContent).toContain('0 B')
+  expect(facts().textContent).toContain('Installed software only')
+  release()
+  heldReads = undefined
+  await settle()
   nightlyUnavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
@@ -411,6 +434,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size')
+  expect(facts().querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
   const sizeFailures: RequestFailure[] = []
   subscribeRequestFailures((failure) => sizeFailures.push(failure), true)()
@@ -454,8 +478,17 @@ it('keeps recorded facts with their selected installation through late replies, 
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('You do not have access')
+  expect(summary().querySelector('[role="alert"]')?.textContent).toContain('You do not have access to project usage')
   expect(document.querySelector('[role="alert"] button')).toBeNull()
+  expect(summary().textContent).toContain('Used by 1 project')
   expect(facts().textContent).toContain('2 GB')
+  sizeUnavailable = true
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(facts().textContent).toContain('2 GB')
+  expect(facts().textContent).toContain('Includes the shared software store')
+  expect(facts().querySelector('[role="alert"]')?.textContent).toContain('You do not have access to installation size')
+  expect(facts().querySelector('[role="alert"] button')).toBeNull()
   dispose()
 })
 
@@ -1816,13 +1849,18 @@ it('keeps the project name and exact template choice through picker cancellation
   name.dispatchEvent(new Event('input', { bubbles: true }))
   document.querySelector<HTMLInputElement>('input[type="radio"][value="template"]')!.click()
   expect(document.body.textContent).toContain('No template selected')
-  expect(button('Create')!.disabled).toBe(true)
+  expect(button('Create')!.disabled).toBe(false)
+  button('Create')!.click()
+  await settle()
+  expect(document.querySelector('[data-testid="new-project-template-missing"]')?.textContent).toBe('Choose a template first.')
+  expect(created).toBeUndefined()
   button('Choose')!.click()
   await settle()
   const tile = (title: string) => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) => row.textContent?.includes(title))!
   tile('lines starter').click()
   button('Use template')!.click()
   await settle()
+  expect(document.querySelector('[data-testid="new-project-template-missing"]')).toBeNull()
   expect(document.querySelector<HTMLInputElement>('#new-project-name')!.value).toBe('My template project')
   expect(document.querySelector('[role="group"][aria-label="Template"]')?.textContent).toContain('lines starter')
   expect(created).toBeUndefined()
@@ -2213,6 +2251,7 @@ it('checks Move destinations before starting and follows the original row throug
       return Response.json(job)
     }
     if (url.searchParams.has('destination')) return Response.json({ destination: url.searchParams.get('destination'), freeBytes: null })
+    if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({
@@ -2222,6 +2261,7 @@ it('checks Move destinations before starting and follows the original row throug
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Move to another folder')!.click()
+    await vi.advanceTimersByTimeAsync(0)
     const input = document.querySelector<HTMLInputElement>('dialog input')!
     const submit = () => document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     expect(input.value).toBe('')
@@ -2381,6 +2421,7 @@ it('builds development sources from structured inputs and keeps plan and start r
       return pendingStart
     }
     if (url.pathname.endsWith('/jobs/dev-build')) return Response.json(job)
+    if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
@@ -2388,6 +2429,7 @@ it('builds development sources from structured inputs and keeps plan and start r
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Use development sources')!.click()
+    await vi.advanceTimersByTimeAsync(0)
     const form = () => document.querySelector<HTMLFormElement>('form')!
     const submit = () => form().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     const inputs = () => [...form().querySelectorAll<HTMLInputElement>('input:not([type="hidden"])')]
@@ -2459,6 +2501,7 @@ it('ignores stale Git refs without losing typed commits or changing the released
       plan = JSON.parse(String(init?.body))
       return Response.json({ plan: { id: 'refused', refusals: { 'editor.version': { code: 'other' } } }, activeJob: null })
     }
+    if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
@@ -2466,6 +2509,7 @@ it('ignores stale Git refs without losing typed commits or changing the released
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Use development sources')!.click()
+    await vi.advanceTimersByTimeAsync(0)
     const form = document.querySelector<HTMLFormElement>('form')!
     const source = form.querySelector<HTMLInputElement>('input')!
     const edit = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })) }

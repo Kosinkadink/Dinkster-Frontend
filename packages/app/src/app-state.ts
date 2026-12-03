@@ -123,6 +123,8 @@ import {
   type StoredSaveTargetFix,
   storedRuleFixes,
   applyStoredProblemFixes,
+  onEditParts,
+  runSteps,
   type StoredNumberFix,
   type StoredProblemFix,
   type PressOutcome,
@@ -184,6 +186,9 @@ import {
 } from '@dinkster/core'
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
 import { FileFacts } from './file-facts.js'
+import { videoInputFacts } from './video-frames.js'
+import { videoTiming } from './video-preview.js'
+import { editorInputSource } from './in-node-editor-source.js'
 import {
   DINKSTER_GRAPH_FEATURE_PLACEMENT,
   DinksterConnection,
@@ -7338,8 +7343,48 @@ export class AppState {
     return outcome
   }
 
-  /** A person's edit and its newly caused numeric corrections share one undo step. */
+  /** A direct edit, its declared steps and numeric corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
+    if (isReadOnlyTab(tab)) return this.dispatchTo(tab, invocation, reportFailure)
+    const store = tab.store
+    const prepared = store.prepareDispatch?.(invocation)
+    if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
+    if (!prepared.ok) {
+      reportFailure(prepared.diagnostics)
+      return prepared
+    }
+    if (prepared.forward.length === 0) return prepared.commit()
+    const host = createActionHost(this, undefined, { tab, graphId: prepared.document.root, nodeId: '', button: '' })
+    const parts = onEditParts(prepared.currentDocument, prepared.document, invocation, host, tab.instancePath.get())
+    if (parts.length > 0) {
+      let stored: Extract<CommandOutcome, { ok: true }> | undefined
+      return runSteps(store, parts, host, {
+        onEdit: true, noWait: true, lead: [invocation],
+        dispatch: (invocation) => this.dispatchCorrectedEditTo(tab, invocation, reportFailure),
+        unchanged: (document) => tab.store === store && document === prepared.currentDocument,
+        stillCurrent: () => this.tabs.get().includes(tab) && tab.store === store,
+        onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
+      }).then(async (outcome): Promise<CommandOutcome> => {
+        let result: CommandOutcome = stored ?? { ok: false, diagnostics: [] }
+        if (stored === undefined && tab.store === store && store.doc === prepared.currentDocument && this.tabs.get().includes(tab)) {
+          result = await this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
+        }
+        const message = outcome.kind === 'failed' && result.ok
+          ? outcome.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : outcome.message
+        const diagnostics = outcome.message === undefined ? [] : parts.map((part) => diag(
+          'warning', 'command', 'onEdit.result', message!,
+          { refs: [{ graphId: part.graphId, nodeId: part.nodeId, valueKey: part.field, portId: part.field }] }))
+        this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id || problem.code !== 'onEdit.result' ||
+          !parts.some((part) => problem.refs?.some((ref) => ref.graphId === part.graphId && ref.nodeId === part.nodeId && ref.valueKey === part.field))))
+        this.reportProblems(tab.id, diagnostics)
+        if (diagnostics.length > 0) reportFailure(diagnostics)
+        return { ...result, diagnostics: [...result.diagnostics, ...diagnostics] }
+      })
+    }
+    return this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
+  }
+
+  private dispatchCorrectedEditTo(tab: Tab, invocation: CommandInvocation, reportFailure: (diagnostics: readonly Diagnostic[]) => void): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation, reportFailure)
     const store = tab.store
     const prepared = store.prepareDispatch?.(invocation)
@@ -10162,6 +10207,43 @@ export class AppState {
     return true
   }
 
+  /** Held media facts; reading never starts a request or decodes a picture. */
+  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['fileFacts']>> {
+    const graph = tab.store.doc.graphs[graphId]
+    const resolve = this.registryForTab(tab)?.resolve
+    if (!graph || !resolve) return undefined
+    const backend = this.backendForTab(tab)
+    const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
+    if (chosen) return chosen
+    const execution = this.executionForTab(tab)
+    if (execution?.status !== 'completed') return undefined
+    const source = editorInputSource(this, tab, { graphId, nodeId, inputId: path }, undefined, () => {
+      const registry = this.registryForTab(tab)
+      if (!registry) return undefined
+      const generation = backend.lookupGeneration.get()
+      const extensions = this.extensionRevision.get()
+      const cached = this.videoFactCompiles.get(tab)
+      if (cached?.document === tab.store.doc && cached.registry === registry && cached.connection === backend.id &&
+          cached.generation === generation && cached.extensions === extensions) return cached.result
+      const input = this.compileInputForTab(tab, { kind: 'full' })
+      // Compare upstream recipes without asking these same incoming facts recursively.
+      const result = input && compile({ ...input, inputFacts: () => undefined })
+      this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, result })
+      return result
+    })
+    if (source?.kind !== 'producer') return undefined
+    const descriptor = execution.outputs[source.query.nodeId]?.[source.query.outputId]
+    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return undefined
+    const facts = videoTiming(descriptor['meta'])
+    const { frameCount, frameCountKind: _kind, ...numeric } = facts
+    return { ...numeric, ...(frameCount === undefined ? {} : { frames: frameCount }) }
+  }
+
+  private readonly videoFactCompiles = new WeakMap<Tab, {
+    document: WorkflowDocument; registry: SchemaRegistry; connection: ConnectionId; generation: number; extensions: number
+    result: CompileResult | undefined
+  }>()
+
   /**
    * The shared CompileInput for a tab's TARGET backend: its registry
    * resolve, identity, schema hash, and capability-negotiated graph wire
@@ -10186,7 +10268,8 @@ export class AppState {
       ...(registry.graphFeatures ? { graphFeatures: registry.graphFeatures } : {}),
       // An automatic lookup field copied into another node passes on the
       // answer its row shows; a frozen view of a run calls no lookups.
-      ...(tab.execution === undefined ? { lookupAnswers: lookupAnswersOf(backend.lookups), fileFacts: backend.fileFacts.read } : {}),
+      ...(tab.execution === undefined ? { lookupAnswers: lookupAnswersOf(backend.lookups), fileFacts: backend.fileFacts.read,
+        inputFacts: (graphId: string, nodeId: string, path: string) => this.inputFactsForTab(tab, graphId, nodeId, path) } : {}),
     }
   }
 

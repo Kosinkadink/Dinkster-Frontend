@@ -32,6 +32,40 @@ const editLimit = async (root: HTMLElement, name: string, value: string) => {
   await flush()
 }
 
+it('publishes complete resources once and keeps live telemetry updating afterward', async () => {
+  let answerDetails!: (value: MemoryStatus) => void
+  let answerSettings!: (value: unknown) => void
+  let push!: (value: MemoryStatus) => void
+  const connection = {
+    status: coreSignal<ConnectionStatus>('connected'),
+    fetchMemoryStatus: (details = false) => details ? new Promise<MemoryStatus>((resolve) => { answerDetails = resolve }) : Promise.resolve(payload),
+    onMemoryStatus: (listener: (value: MemoryStatus) => void) => { push = listener; return () => {} },
+    fetchRuntimeSettings: () => new Promise((resolve) => { answerSettings = resolve }),
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
+  try {
+    expect.soft(root.textContent).not.toContain('Loading resources...')
+    await flush()
+    expect.soft(root.querySelector('.dinkster-resource-card')).toBeNull()
+    answerDetails(payload); await flush()
+    expect.soft(root.querySelector('.dinkster-resource-card')).toBeNull()
+    answerSettings({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': { value: 1e9, writable: true } } })
+    await flush()
+    expect(root.textContent).toContain('Flux model')
+    expect(root.textContent).toContain('Limits')
+    const first = root.textContent
+    await flush()
+    expect(root.textContent).toBe(first)
+    const card = root.querySelector('.dinkster-resource-card')
+    push({ ...payload, memoryGovernor: { 'vram:cuda:0': { ...payload.memoryGovernor!['vram:cuda:0']!, measured: { freeBytes: 2e9, totalBytes: 12e9, gpuName: 'Measured GPU' } } } })
+    await flush()
+    expect(root.querySelector('.dinkster-resource-card')).toBe(card)
+    expect(root.textContent).toContain('9.3 of 11.2 GB')
+    expect(root.textContent).not.toContain('Loading resources...')
+  } finally { unmount() }
+})
+
 it('matches multi-card limit numbers to headings and applies edits to the matching device', async () => {
   const card = payload.memoryGovernor!['vram:cuda:0']!
   let push: ((next: MemoryStatus) => void) | undefined
@@ -138,18 +172,18 @@ it('ends initial loading after a telemetry failure and retries before recovery',
   let push: ((next: MemoryStatus) => void) | undefined
   const connection = {
     status: coreSignal<ConnectionStatus>('connected'),
-    fetchMemoryStatus: () => new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }),
+    fetchMemoryStatus: (details = false) => details ? Promise.resolve(payload) : new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }),
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
     fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
-  expect(root.textContent).toContain('Loading resources...')
+  expect(root.textContent).not.toContain('Loading resources...')
   reject!(new RequestFailure('GET', '/memory/status', 503, 'Telemetry unavailable.')); await flush()
   expect(root.textContent).toContain('Could not load resources')
   expect(root.textContent).not.toContain('Loading resources...')
   root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
-  expect(root.textContent).toContain('Could not load resources')
+  expect(root.textContent).not.toContain('Could not load resources')
   expect(root.textContent).not.toContain('Loading resources...')
   const card = payload.memoryGovernor!['vram:cuda:0']!
   const measured = { ...card.measured!, gpuName: 'Intel(R) Arc(TM) B570 Graphics' }

@@ -143,6 +143,10 @@ import {
   samePortRef,
   serializeSelection,
   serializeSurfaceSelections,
+  exposedParameters,
+  exposedKey,
+  exposedPreviews,
+  exposedPreviewKey,
   type AskRequest,
   type AssetRef,
   type CommandInvocation,
@@ -230,7 +234,7 @@ import { GLSL_EDITOR_KIND, type EditorHostContext } from './editors.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatExtractInvocation, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
 import { classifyDroppedFile, insertDroppedMedia, insertDroppedLatent, singleUseFileDropChoice, startCanvasFileDrop, watchFileDropGraphOwner } from './file-drop.js'
 import type { LatentMetadata } from './latent-metadata.js'
-import { ModalSurface } from './ModalSurface.js'
+import { focusOnArrival, ModalSurface } from './ModalSurface.js'
 import { UploadDestination } from './UploadDestination.js'
 import { AssetFileLocation } from './AssetFileLocation.js'
 import { assetUploadPolicy, assetUploadSizeProblem } from './asset-browser/helpers.js'
@@ -251,6 +255,8 @@ import {
 import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from './InNodeEditorSpaces.js'
 import { Load3dSpace } from './InNodeLoad3dSpace.js'
 import { ImageCompareSpace } from './InNodeImageCompareSpace.js'
+import { videoFramesEdit } from './video-frames.js'
+import { openVideoFramesPicture, VideoFramesSpace } from './InNodeVideoFrames.js'
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
 import { readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
@@ -2496,6 +2502,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly valid: () => boolean
   }>()
   const [canvasDestination, setCanvasDestination] = createSolidSignal<UploadDestinationChoice>({ remember: false })
+  const [canvasDestinationAvailable, setCanvasDestinationAvailable] = createSolidSignal(false)
   const [ancestorPromotion, setAncestorPromotion] = createSolidSignal<{
     readonly definitions: readonly { readonly name: string; readonly uses: number; readonly changed: boolean }[]
     readonly description?: string
@@ -3207,7 +3214,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return
           }
         }
-        const insideEditor = isInside(event, EDITOR_SURFACES)
+        const onNumberName = isInside(event,
+          '.widget-in-row-field:is([data-editor-mode="INT"], [data-editor-mode="FLOAT"]) .dinkster-canvas-field-label')
+        const insideEditor = !onNumberName && isInside(event, EDITOR_SURFACES)
         // A dismiss-blocked editor is modal: an outside press must neither
         // dismiss it NOR activate anything underneath (a second widget
         // would replace the editor mid-upload; a lens switch would rebuild
@@ -3884,44 +3893,40 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       tab: Tab,
       node: SceneNode,
       row: Extract<LayoutRow, { kind: 'widget' }>,
+      exposed = new Set(exposedParameters(tab.store.doc).map(exposedKey)),
     ): MenuActionItem | undefined => {
       const target = widgetMenuTarget(node.id, row)
-      const ctx = canvasMenuContext({
-        doc: tab.store.doc,
-        namedNets: props.app.settings.get<boolean>('features.namedNets.enabled'),
-        graphId: currentGraphId(tab),
-        target,
-        selection: {
-          nodes: [...controller.getSelection()],
-          links: [...controller.getLinkSelection()],
-          reroutes: [...controller.getRerouteSelection()],
-        },
-        worldX: node.x + row.inset,
-        worldY: node.y + row.y,
-      })
-      const item = props.app.menuRegistry.resolve(ctx)
-        .flatMap((group) => group.items)
-        .find((candidate) => candidate.id === 'core.widget.expose.toggle')
-      return item?.action !== undefined ? item as MenuActionItem : undefined
+      if (!props.app.exposureEnabled || target.kind !== 'widget' || target.synthetic === true) return undefined
+      const home = target.owner ?? { graphId: currentGraphId(tab), nodeId: target.nodeId, inputId: target.inputId }
+      if (!tab.store.doc.graphs[home.graphId]?.nodes[home.nodeId]) return undefined
+      const active = exposed.has(exposedKey(home))
+      return {
+        id: 'core.widget.expose.toggle',
+        label: active ? 'Remove from app view' : 'Expose in app view',
+        checked: active,
+        action: { kind: 'command', invocation: {
+          command: active ? 'params.unexpose' : 'params.expose',
+          params: home,
+        } },
+      }
     }
-    const previewExposureItem = (tab: Tab, node: SceneNode): MenuActionItem | undefined => {
-      const ctx = canvasMenuContext({
-        doc: tab.store.doc,
-        namedNets: props.app.settings.get<boolean>('features.namedNets.enabled'),
-        graphId: currentGraphId(tab),
-        target: { kind: 'node', nodeId: node.id, previewSurface: true },
-        selection: {
-          nodes: [...controller.getSelection()],
-          links: [...controller.getLinkSelection()],
-          reroutes: [...controller.getRerouteSelection()],
-        },
-        worldX: node.x + node.layout.width / 2,
-        worldY: node.y + node.layout.height / 2,
-      })
-      const item = props.app.menuRegistry.resolve(ctx)
-        .flatMap((group) => group.items)
-        .find((candidate) => candidate.id === 'core.node.preview.expose.toggle')
-      return item?.action !== undefined ? item as MenuActionItem : undefined
+    const previewExposureItem = (
+      tab: Tab,
+      node: SceneNode,
+      exposed = new Set(exposedPreviews(tab.store.doc).map(exposedPreviewKey)),
+    ): MenuActionItem | undefined => {
+      const home = { graphId: currentGraphId(tab), nodeId: node.id }
+      if (!props.app.exposureEnabled || !tab.store.doc.graphs[home.graphId]?.nodes[home.nodeId]) return undefined
+      const active = exposed.has(exposedPreviewKey(home))
+      return {
+        id: 'core.node.preview.expose.toggle',
+        label: active ? 'Remove from app view' : 'Promote to app view',
+        checked: active,
+        action: { kind: 'command', invocation: {
+          command: active ? 'previews.unexpose' : 'previews.expose',
+          params: home,
+        } },
+      }
     }
     lifecycleSelectNodes = (ids) => controller.setSelection(ids)
     /** A node's own menu buttons share the body button availability rules. */
@@ -5878,6 +5883,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       readonly seedControllerEnabled: boolean
       readonly plannerAvailable: boolean
       readonly recordedAutomatic: ExecutionState['automaticValues']
+      readonly inputFactsExecution: ExecutionState | undefined
       readonly lookups: LookupClient | undefined
       readonly lookupGeneration: number
       readonly keptNumberRows: ReadonlySet<string>
@@ -5970,6 +5976,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const plannerAvailable = occurrenceOwner !== undefined && occurrencePlanner() !== undefined
       const recordedAutomatic = frozenAutomatic()
+      executions()
+      const execution = isReadOnlyTab(tab) ? undefined : props.app.executionForTab(tab)
+      const inputFactsExecution = execution?.status === 'completed' ? execution : undefined
       // A read-only view calls no lookups.
       const lookupBackend = !isReadOnlyTab(tab) ? props.app.backendForTab(tab) : undefined
       const lookups = lookupBackend?.lookups
@@ -5993,6 +6002,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         previousBuild.seedControllerEnabled === seedControllerEnabled &&
         previousBuild.plannerAvailable === plannerAvailable &&
         previousBuild.recordedAutomatic === recordedAutomatic &&
+        previousBuild.inputFactsExecution === inputFactsExecution &&
         previousBuild.lookups === lookups &&
         previousBuild.lookupGeneration === lookupGeneration &&
         previousBuild.keptNumberRows === keptRows &&
@@ -6023,6 +6033,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           fieldStatus,
           ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
           ...(fileFacts === undefined ? {} : { fileFacts }),
+          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, graphId, nodeId, inputId) }),
           graphId,
           resolve,
           schemasPending: reg === undefined,
@@ -6059,6 +6070,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           seedControllerEnabled,
           ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
           ...(fileFacts === undefined ? {} : { fileFacts }),
+          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, id, nodeId, inputId) }),
           storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey, id, into) &&
             storedValueProblems(widgetRegistry(), id, row, value).some((d) => d.severity !== 'info'),
           occurrenceView: occurrenceDynamicView(doc, resolve, into),
@@ -6099,6 +6111,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         seedControllerEnabled,
         plannerAvailable,
         recordedAutomatic,
+        inputFactsExecution,
         lookups,
         lookupGeneration,
         keptNumberRows: keptRows,
@@ -6675,11 +6688,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         frozen,
         exactProducer,
       }
+      const exposed = lens.widgetRowAffordance
+        ? new Set(exposedParameters(tab.store.doc).map(exposedKey))
+        : undefined
+      const previewExposed = lens.previewSurfaceAffordance
+        ? new Set(exposedPreviews(tab.store.doc).map(exposedPreviewKey))
+        : undefined
       const exposureAffordances = lens.widgetRowAffordance
         ? new Map(scene.nodes.flatMap((node) => {
             const rows = new Map(node.layout.rows.flatMap((row) => {
               if (row.kind !== 'widget') return []
-              const item = widgetExposureItem(tab, node, row)
+              const item = widgetExposureItem(tab, node, row, exposed)
               return item === undefined
                 ? []
                 : [[row.inputId, { active: item.checked === true, label: item.label, disabled: item.disabled === true }] as const]
@@ -6690,7 +6709,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const exposureA11yTargets = lens.widgetRowAffordance
         ? scene.nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
             if (row.kind !== 'widget') return []
-            const item = widgetExposureItem(tab, node, row)
+            const item = widgetExposureItem(tab, node, row, exposed)
             return item === undefined
               ? []
               : [{
@@ -6710,7 +6729,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const previewExposureAffordances = lens.previewSurfaceAffordance
         ? new Map(scene.nodes.flatMap((node) => {
             if (node.previewCapable !== true && model.previews[node.id] === undefined && model.outputTexts[node.id] === undefined) return []
-            const item = previewExposureItem(tab, node)
+            const item = previewExposureItem(tab, node, previewExposed)
             return item === undefined
               ? []
               : [[node.id, { active: item.checked === true, label: item.label, disabled: item.disabled === true }] as const]
@@ -6719,7 +6738,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const previewExposureA11yTargets = lens.previewSurfaceAffordance
         ? scene.nodes.flatMap((node) => {
             if (node.previewCapable !== true && model.previews[node.id] === undefined && model.outputTexts[node.id] === undefined) return []
-            const item = previewExposureItem(tab, node)
+            const item = previewExposureItem(tab, node, previewExposed)
             return item === undefined
               ? []
               : [{
@@ -7146,7 +7165,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               const current = props.app.liveTabContinuing(tab.store)
               if (!isCurrent() || current === undefined) throw new Error('Secret context changed')
               if (chosen === initialName) return
-              const outcome = await props.app.dispatchTo(current,
+              const outcome = await props.app.dispatchEditTo(current,
                 withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
                   command: 'node.setValue',
                   params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: chosen },
@@ -9373,6 +9392,37 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             },
           }
         }
+        const [framesPicture, setFramesPicture] = createSolidSignal<Awaited<ReturnType<typeof openVideoFramesPicture>>>()
+        createEffect(() => {
+          docTick(); executions()
+          const at = valueTarget()
+          setFramesPicture(undefined)
+          if (!at || at.current.row.viewId !== 'core.videoFrames' || !at.current.field.parts) return
+          const parts = at.current.field.parts
+          const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
+          const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
+          const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node, undefined, {
+            fileFacts: props.app.backendForTab(at.tab).fileFacts.read,
+            inputFacts: (path) => props.app.inputFactsForTab(at.tab, at.target.graphId, at.target.nodeId, path),
+          })) : []
+          const edit = videoFramesEdit({
+            field: (part) => {
+              const id = parts.reads[part]
+              if (!id) return undefined
+              if (at.current.wiredParts.has(part)) return at.current.carriedParts[part]
+              const input = inputs.find((entry) => valueKeyOf(entry) === id)
+              return (node?.values[id] ?? input?.automatic?.value ?? input?.derivedValue ??
+                (input?.spec.widget && effectiveWidgetDefault(input.spec.widget))) as Json | undefined
+            },
+            choice: (id) => node?.dynamic?.[id]?.selected,
+          })
+          if (!edit) return
+          const controller = new AbortController()
+          onCleanup(() => controller.abort())
+          void openVideoFramesPicture(props.app, at.tab, { graphId: at.target.graphId, nodeId: at.target.nodeId, parts, edit }, controller.signal)
+            .then((picture) => { if (!controller.signal.aborted) setFramesPicture(picture) })
+            .catch(() => { /* Unknown or expired sources leave the picture unavailable. */ })
+        })
         const compare = () => {
           const at = valueTarget()
           if (at === undefined || at.current.row.viewId !== 'core.imageCompare') return undefined
@@ -9480,6 +9530,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <Show when={compare()?.owner} keyed>
                 {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0}
                   measured={(height) => { const current = item(); if (current !== undefined) measureEditorControls(current, height) }} />}
+              </Show>
+              <Show when={item()?.row.viewId === 'core.videoFrames'}>
+                <VideoFramesSpace picture={framesPicture()} measured={(height) => {
+                  const current = item(); if (current !== undefined) measureEditorControls(current, height)
+                }} />
               </Show>
               </>}</Show>
             </NodeEditorSpaceOverlay>
@@ -9640,17 +9695,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         pending={promotionPending()} error={promotionError()}
         onConfirm={() => void confirmAncestorPromotion()} onCancel={promotion.cancel} />}</Show>
       <Show when={canvasImportChoice()} keyed>{(choice) => <ModalSurface
-        title={message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog"
+        title={message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog" focusArrives
         onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); choice.cancel() } }}
         closeLabel={message('canvasImport.cancel')} onRequestClose={choice.cancel}>
         <div class="canvas-import-choice">
           <p>{message('canvasImport.description', { name: choice.name })}</p>
           <Show when={choice.maxBytes !== undefined}><p data-testid="canvas-import-limit">{message('canvasImport.limit', { size: formatByteSize(choice.maxBytes!) })}</p></Show>
           <UploadDestination connection={choice.backend.connection} machine={choice.backend.label} multipleMachines={backends().length > 1}
-            value={canvasDestination()} onChange={setCanvasDestination} />
+            value={canvasDestination()} onChange={setCanvasDestination} onAvailabilityChange={setCanvasDestinationAvailable} />
           <ProductActionFooter>
             <ProductButton icon={X} type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
-            <ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" autofocus onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
+            <Show when={canvasDestinationAvailable()}><ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" ref={focusOnArrival} onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton></Show>
           </ProductActionFooter>
         </div>
       </ModalSurface>}</Show>

@@ -318,7 +318,8 @@ export function rowKind(row: InputSpec | StateSpec): FormulaNameKind {
 }
 
 const isAssetType = (type: TypeExpr): boolean =>
-  type.kind === 'asset' || (type.kind === 'concrete' && type.name === 'ASSET')
+  type.kind === 'asset' || (type.kind === 'concrete' && ['ASSET', 'VIDEO'].includes(type.name)) ||
+  (type.kind === 'union' && type.names.some((name) => ['ASSET', 'VIDEO'].includes(name)))
 
 /** The names one scope's own rows give a formula, and which of them are inputs or assets. */
 export interface ScopeNames {

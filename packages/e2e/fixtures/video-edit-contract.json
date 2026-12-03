@@ -3,6 +3,7 @@
     "kind": "backend-schema-contract-fixture",
     "sourceRepository": "https://github.com/Kosinkadink/dinkster-nodes",
     "sourceCommit": "cd9a5f261656811290336515ba70efe6dd40587c",
+    "mountInputContractCommit": "3d2171f25e886e68614931f88f063c60ce547f90",
     "schemaSerializerRepository": "https://github.com/Kosinkadink/Dinkster",
     "schemaSerializerCheckout": "c3e17a61db483faed59c403792dc9b5648a7ee47",
     "runtimeExecution": false
@@ -56,7 +57,7 @@
               "type": {
                 "kind": "concrete",
                 "types": [
-                  "STRING"
+                  "MOUNT"
                 ]
               },
               "required": false,

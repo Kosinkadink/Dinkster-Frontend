@@ -42,6 +42,7 @@ import {
   ProductConfirmationDialog,
   ProductErrorBanner,
   ProductField,
+  ProductFieldError,
   ProductIcon,
   ProductMenu,
   createPageLoad,
@@ -1081,6 +1082,8 @@ export function ProjectsView(props: {
   const [templateCatalog, setTemplateCatalog] = createSignal<ProjectTemplateCatalog>()
   const [templateChoice, setTemplateChoice] = createSignal<ProjectTemplateChoice>()
   const [pickingTemplate, setPickingTemplate] = createSignal(false)
+  const [templateMissing, setTemplateMissing] = createSignal(false)
+  createEffect(() => { if (startChoice() !== 'template' || templateChoice()) setTemplateMissing(false) })
   let templateRead = 0
   let templatesLive = true
   onCleanup(() => { templatesLive = false; templateRead++ })
@@ -1156,6 +1159,10 @@ export function ProjectsView(props: {
     setCreating(true)
     try {
       if (startChoice() === 'template' && !await refreshTemplates()) return
+      if (startChoice() === 'template' && !templateChoice()) {
+        setTemplateMissing(true)
+        return
+      }
       const trimmed = name().trim()
       const startWith = startingContents()
       if (trimmed === '' || !filesFolder().trim() || !startWith) return
@@ -1199,6 +1206,8 @@ export function ProjectsView(props: {
     <>
       <ProductProjectHeader title={message('projects.new.title')} />
       <Show when={createError()}>{(error) => <ProductErrorBanner onDismiss={() => setCreateError(undefined)}>{error()}</ProductErrorBanner>}</Show>
+      <div class="dinkster-stack">
+      <folderChooser.Content>
       <form
         class="dinkster-project-form"
         onSubmit={(event) => {
@@ -1216,12 +1225,12 @@ export function ProjectsView(props: {
         />
         <div class="dinkster-project-form-folder">
           <span>{message('projects.facts.filesFolder')}</span>
-          <span class="dinkster-project-form-path">
-            <Show when={folderChooser.available()} fallback={<ProductTextInput aria-label={message('projects.facts.filesFolder')} value={filesFolder()} disabled={creationLocked()} onInput={(event) => setFilesChoice(event.currentTarget.value)} />}>
+          <Show when={folderChooser.available()} fallback={<ProductTextInput aria-label={message('projects.facts.filesFolder')} value={filesFolder()} disabled={creationLocked()} onInput={(event) => setFilesChoice(event.currentTarget.value)} />}>
+            <span class="dinkster-project-form-path">
               <span data-testid="new-project-files" data-tooltip-label={filesFolder() || undefined}>{filesFolder() || message('projects.new.folderUnknown')}</span>
-            </Show>
-            <Show when={folderChooser.available()}><ProductButton density="panel" icon={Pencil} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }}>{message('projects.facts.change')}</ProductButton></Show>
-          </span>
+              <ProductButton density="panel" icon={Pencil} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }}>{message('projects.facts.change')}</ProductButton>
+            </span>
+          </Show>
         </div>
         <label for="new-project-runs-on">{message('projects.facts.runsOn')}</label>
         <ProductSelect id="new-project-runs-on" value={chosenInstallation()?.root ?? ''}
@@ -1262,14 +1271,17 @@ export function ProjectsView(props: {
             <ProductButton density="panel" icon={LayoutTemplate} disabled={creationLocked()}
               onClick={() => { void refreshTemplates().then((catalog) => { if (catalog && !creationLocked()) setPickingTemplate(true) }) }}>{message(templateChoice() ? 'projects.facts.change' : 'projects.new.choose')}</ProductButton>
           </div>
+          <Show when={templateMissing()}><ProductFieldError testId="new-project-template-missing">{message('projects.new.templateMissing')}</ProductFieldError></Show>
         </Show>
         <div class="dinkster-actions">
           <ProductButton icon={X} disabled={creating()} onClick={cancelCreation}>{message('projects.action.cancel')}</ProductButton>
-          <ProductButton icon={FolderOpen} type="submit" intent="add" fill="solid" disabled={name().trim() === '' || !filesFolder().trim() || !startingContents() || (startChoice() === 'template' && !templateCatalog()) || creating() || readingWorkflow() || choosingFolder()}>
+          <ProductButton icon={FolderOpen} type="submit" intent="add" fill="solid" disabled={name().trim() === '' || !filesFolder().trim() || (!startingContents() && startChoice() !== 'template') || (startChoice() === 'template' && !templateCatalog()) || creating() || readingWorkflow() || choosingFolder()}>
             {message('projects.new.create')}
           </ProductButton>
         </div>
       </form>
+      </folderChooser.Content>
+      </div>
       <folderChooser.Dialog />
     </>
   )
