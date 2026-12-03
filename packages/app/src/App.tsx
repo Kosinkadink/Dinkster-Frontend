@@ -4044,7 +4044,6 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
   const message = useAppMessage()
   const backendTick = useSignal(props.app.backendsTick)
   const [viewerIndex, setViewerIndex] = createSolidSignal<number>()
-  const [viewerGrid, setViewerGrid] = createSolidSignal(false)
   const [failed, setFailed] = createSolidSignal<ReadonlySet<string>>(new Set())
   const currentExecutionKey = createMemo(() => props.execution.key)
   const values = () => {
@@ -4054,7 +4053,6 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
   createEffect(() => {
     currentExecutionKey()
     setViewerIndex(undefined)
-    setViewerGrid(false)
     setFailed(new Set<string>())
   })
   const images = createMemo(() => executedImageInventory(props.execution, {
@@ -4115,7 +4113,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
                 type="button"
                 class="output-thumbnail"
                 aria-label={`Open ${executedImageLabel(image, index, images().length)}`}
-                onClick={(event) => { event.stopPropagation(); setViewerGrid(false); setViewerIndex(index) }}
+                onClick={(event) => { event.stopPropagation(); setViewerIndex(index) }}
               >
                 <span class="output-thumbnail-preview">
                   <Show when={!failed().has(image.key)} fallback={<ProductImageUnavailable />}>
@@ -4132,7 +4130,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
         </For>
         <Show when={images().length > 4}>
           <ProductButton size="compact" aria-label={message('runs.outputs.all', { count: images().length })}
-            onClick={(event) => { event.stopPropagation(); setViewerGrid(true); setViewerIndex(0) }}>+{images().length - 4}</ProductButton>
+            onClick={(event) => { event.stopPropagation(); setViewerIndex(4) }}>+{images().length - 4}</ProductButton>
         </Show>
         <For each={files()}>{(file) => (
           <ProductButton type="button" class="output-file-tile" data-kind={file.mediaType.split('/')[0]}
@@ -4140,7 +4138,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
             onClick={(event) => {
               event.stopPropagation()
               const index = viewerItems().findIndex((item) => item.kind === 'artifact' && item.digest === file.digest && isPlayableMedia(item.mediaType))
-              if (index >= 0) { setViewerGrid(false); setViewerIndex(index); return }
+              if (index >= 0) { setViewerIndex(index); return }
               void openSavedFile(props.app.assetUrlForExecution(props.execution.ref, file.digest), file.mediaType)
             }}>
             <ProductIcon icon={fileIcon(file.mediaType)} />
@@ -4150,7 +4148,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       </div>
       {props.chosen}
       <Show when={viewerIndex() !== undefined}>
-        <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} initialMode={viewerGrid() ? 'grid' : 'single'} provenance={provenance()} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
+        <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} provenance={provenance()} tabs={props.app.pages} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
           videoFacts={async (digest) => {
             const backend = props.app.backendFor(props.execution.ref.connection)
             await backend?.fileFacts.ensure(digest)

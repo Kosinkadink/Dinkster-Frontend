@@ -1,7 +1,11 @@
+import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
+import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExecutedImageViewer, executionOutputProvenance } from '../src/ExecutedImageViewer.js'
+import { ExecutedImageViewer, ViewerImage, executionOutputProvenance, openViewerTab } from '../src/ExecutedImageViewer.js'
 import { type ExecutedImage } from '../src/executed-image-inventory.js'
+import { createPageTabHost, isPageTab, type PageTab } from '../src/page-tabs.js'
+import type { WorkflowTabItem } from '../src/WorkflowTabs.js'
 
 beforeEach(() => {
   vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) {
@@ -20,8 +24,9 @@ afterEach(() => {
 })
 
 const images: ExecutedImage[] = [
-  { key: 'a', runtimeId: 'node-1', outputId: 'images', descriptorIndex: 0, url: '/a.png', name: 'a.png', kind: 'asset', mediaType: 'image/png', virtualPath: 'mounts/output/long/output/path/a.png' },
-  { key: 'b', runtimeId: 'node-2', outputId: 'image', descriptorIndex: 0, url: '/b.png', digest: `blake3:${'b'.repeat(64)}`, virtualPath: 'mounts/output/ComfyUI_00001.png', kind: 'asset', mediaType: 'image/png' },
+  { key: 'a', runtimeId: 'node-1', outputId: 'images', descriptorIndex: 0, url: '/a.png', name: 'a.png', kind: 'asset', mediaType: 'image/png', virtualPath: 'mounts/output/renders/a.png' },
+  { key: 'b', runtimeId: 'node-2', outputId: 'image', descriptorIndex: 0, url: '/b.png', name: 'b.png', digest: `blake3:${'b'.repeat(64)}`, virtualPath: 'mounts/output/ComfyUI_00001.png', kind: 'asset', mediaType: 'image/png' },
+  { key: 'c', runtimeId: 'node-2', outputId: 'image', descriptorIndex: 1, url: '/c.png', name: 'c.png', kind: 'asset', mediaType: 'image/png' },
 ]
 
 const provenance = {
@@ -51,123 +56,160 @@ describe('executionOutputProvenance', () => {
   })
 })
 
-function mount(initialIndex = 0, backendUrl?: string) {
+function mount(items: readonly ExecutedImage[] = images, initialIndex = 0, backendUrl?: string) {
   const root = document.createElement('div')
   document.body.append(root)
   const close = vi.fn()
-  const dispose = render(() => <ExecutedImageViewer images={images} initialIndex={initialIndex} provenance={{ ...provenance, backendAvailable: backendUrl !== undefined }} backendUrl={backendUrl} onRequestClose={close} />, root)
-  return { root, close, dispose }
+  const dispose = render(() => <ExecutedImageViewer images={items} initialIndex={initialIndex} provenance={{ ...provenance, backendAvailable: backendUrl !== undefined }} backendUrl={backendUrl} onRequestClose={close} />, root)
+  const button = (label: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  const named = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((element) => element.textContent === text)
+  const facts = () => root.querySelector('[data-testid="output-viewer-position"]')!.textContent
+  const tiles = () => [...root.querySelectorAll<HTMLButtonElement>('.viewer-strip-tile')]
+  const key = (name: string) => root.querySelector('.viewer')!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }))
+  return { root, close, dispose, button, named, facts, tiles, key }
 }
 
 describe('ExecutedImageViewer', () => {
-
-  it('pages in single mode by buttons and Arrow keys with truthful position labels', () => {
-    const mounted = mount()
-    expect(mounted.root.querySelector('[data-testid="output-viewer-position"]')?.textContent).toBe('1 / 2')
-    const next = mounted.root.querySelector<HTMLButtonElement>('[aria-label="Next image"]')!
-    next.click()
-    expect(mounted.root.querySelector('[data-testid="output-viewer-position"]')?.textContent).toBe('2 / 2')
-    expect(mounted.root.querySelector('img')?.getAttribute('alt')).toContain('Image 2 of 2, node node-2, output image, descriptor 1')
-    mounted.root.querySelector('dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
-    expect(mounted.root.querySelector('[data-testid="output-viewer-position"]')?.textContent).toBe('1 / 2')
-    mounted.dispose()
+  it('steps through results by the round arrows, the arrow keys and the strip, drawing no arrow that leads nowhere', () => {
+    const viewer = mount()
+    expect(viewer.root.querySelector('.viewer-name')?.textContent).toBe('a.png')
+    expect(viewer.facts()).toBe('PNG1 of 3')
+    expect(viewer.button('Previous')).toBeNull()
+    viewer.button('Next')!.click()
+    expect(viewer.facts()).toBe('PNG2 of 3')
+    expect(viewer.button('Previous')).not.toBeNull()
+    viewer.key('ArrowRight')
+    expect(viewer.root.querySelector('.viewer-name')?.textContent).toBe('c.png')
+    expect(viewer.button('Next')).toBeNull()
+    expect(viewer.tiles().map((tile) => tile.getAttribute('aria-current'))).toEqual([null, null, 'true'])
+    viewer.tiles()[0]!.click()
+    expect(viewer.facts()).toBe('PNG1 of 3')
+    viewer.key('ArrowLeft')
+    expect(viewer.facts()).toBe('PNG1 of 3')
+    viewer.dispose()
   })
 
-  it('switches grid/single modes, selects a thumbnail, and exposes fit/100/zoom controls', () => {
-    const mounted = mount(1)
-    mounted.root.querySelector<HTMLButtonElement>('[aria-label="Show all images"]')!.click()
-    expect(mounted.root.querySelectorAll('[data-testid="output-viewer-grid"] button')).toHaveLength(2)
-    expect(mounted.root.querySelectorAll('[data-testid="output-viewer-grid"] button')[1]?.getAttribute('aria-pressed')).toBe('true')
-    expect(mounted.root.querySelector('[role="toolbar"]')?.textContent).not.toContain('Previous')
-    expect(mounted.root.querySelector('[role="toolbar"]')?.textContent).not.toContain('Next')
-    expect(mounted.root.querySelector('[role="toolbar"]')?.textContent).not.toContain('of 2')
-    mounted.root.querySelector<HTMLButtonElement>('[aria-label*="Image 1 of 2"]')!.click()
-    expect(mounted.root.querySelector('[data-testid="output-viewer-position"]')?.textContent).toBe('1 / 2')
-    mounted.root.querySelector<HTMLButtonElement>('[aria-label="100%"]')!.click()
-    expect(mounted.root.querySelector('[data-testid="output-viewer-image"]')?.getAttribute('data-scale')).toBe('100')
-    const image = mounted.root.querySelector<HTMLImageElement>('[data-testid="output-viewer-image"] img')!
-    Object.defineProperties(image, { naturalWidth: { value: 640 }, naturalHeight: { value: 480 } })
-    image.dispatchEvent(new Event('load'))
-    expect(image.style.width).toBe('640px')
-    expect(image.style.height).toBe('480px')
-    expect(mounted.root.querySelector('.output-facts')?.textContent).toContain('Size640 x 480')
-    mounted.root.querySelector<HTMLButtonElement>('[aria-label="Zoom in"]')!.click()
-    expect(mounted.root.querySelector('[data-testid="output-viewer-image"]')?.getAttribute('data-scale')).toBe('125')
-    expect(image.style.width).toBe('800px')
-    expect(image.style.height).toBe('600px')
-    mounted.root.querySelector<HTMLButtonElement>('[aria-label="Fit image"]')!.click()
-    expect(mounted.root.querySelector('[data-testid="output-viewer-image"]')?.getAttribute('data-scale')).toBe('fit')
-    mounted.dispose()
+  it('shows one picture without a strip, arrows, position or Compare, and closes from its own Close button', () => {
+    const viewer = mount([images[1]!])
+    expect(viewer.root.querySelector('.viewer-strip')).toBeNull()
+    expect(viewer.button('Previous')).toBeNull()
+    expect(viewer.button('Next')).toBeNull()
+    expect(viewer.facts()).toBe('PNG')
+    expect(viewer.named('Compare')).toBeUndefined()
+    expect(viewer.button('Open as tab')).toBeNull()
+    expect(viewer.root.querySelector('.dock-header')).toBeNull()
+    viewer.button('Close')!.click()
+    expect(viewer.close).toHaveBeenCalledOnce()
+    viewer.dispose()
   })
 
-  it('shows an explicit unavailable state when image decode fails', () => {
-    const mounted = mount()
-    mounted.root.querySelector('img')!.dispatchEvent(new Event('error'))
-    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('Image unavailable')
-    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('a.png')
-    mounted.dispose()
+  it('keeps Details open while stepping and names the file, its place, node and workflow without technical identities', () => {
+    const viewer = mount()
+    expect(viewer.root.querySelector('.viewer-details')).toBeNull()
+    viewer.button('Details')!.click()
+    expect(viewer.button('Details')!.getAttribute('aria-pressed')).toBe('true')
+    expect(viewer.root.querySelector('.viewer-details')?.textContent).toBe('Namea.pngKindPNG imageSaved inOutputs / rendersMade bySave imageWorkflowPicture')
+    viewer.key('ArrowRight')
+    expect(viewer.root.querySelector('.viewer-details')?.textContent).toContain('Nameb.png')
+    expect(viewer.root.querySelector('.viewer-details')?.textContent).toContain('Saved inOutputs')
+    expect(viewer.root.textContent).not.toContain('blake3:')
+    expect(viewer.root.textContent).not.toContain(provenance.backendId)
+    expect(viewer.root.textContent).not.toContain('Removed render backend')
+    viewer.dispose()
   })
 
-  it('names the workflow and producing node without exposing technical identities or single-image paging', () => {
-    const root = document.createElement('div')
-    document.body.append(root)
-    const dispose = render(() => <ExecutedImageViewer images={[images[1]!]} initialIndex={0} initialMode="grid" provenance={provenance} onRequestClose={() => {}} />, root)
-    expect(root.querySelector('.dock-title')?.textContent).toBe('Picture')
-    expect(root.querySelector('.output-viewer-details h3')?.textContent).toBe('Save image')
-    expect(root.querySelector('.output-facts')?.textContent).toBe('TypePNGWritten pathmounts/output/ComfyUI_00001.png')
-    expect(root.textContent).not.toContain('blake3:')
-    expect(root.textContent).not.toContain(provenance.backendId)
-    expect(root.querySelector('[aria-label="Previous image"]')).toBeNull()
-    expect(root.querySelector('[aria-label="Next image"]')).toBeNull()
-    expect(root.querySelector('[data-testid="output-viewer-position"]')).toBeNull()
-    expect([...root.querySelectorAll('[role="toolbar"] button')].map((button) => button.getAttribute('aria-label') ?? button.textContent)).toEqual(['Fit image', '100%', 'Zoom out', 'Zoom in'])
-    dispose()
+  it('compares the shown picture with the one chosen in the strip, split or side by side', () => {
+    const viewer = mount()
+    viewer.named('Compare')!.click()
+    expect(viewer.named('Compare')!.getAttribute('aria-pressed')).toBe('true')
+    expect(viewer.tiles().map((tile) => tile.dataset['mark'])).toEqual(['A', 'B', undefined])
+    expect(viewer.button('Next')).toBeNull()
+    viewer.tiles()[2]!.click()
+    expect(viewer.tiles().map((tile) => tile.dataset['mark'])).toEqual(['A', undefined, 'B'])
+    expect([...viewer.root.querySelectorAll('.viewer-layer img')].map((image) => image.getAttribute('src'))).toEqual(['/a.png', '/c.png'])
+    expect(viewer.root.querySelector('.viewer-layer[data-clipped] img')?.getAttribute('src')).toBe('/c.png')
+    // The arrow keys move B and pass over A.
+    viewer.key('ArrowLeft')
+    expect(viewer.tiles().map((tile) => tile.dataset['mark'])).toEqual(['A', 'B', undefined])
+    viewer.key('ArrowLeft')
+    expect(viewer.tiles().map((tile) => tile.dataset['mark'])).toEqual(['A', 'B', undefined])
+    const line = viewer.root.querySelector<HTMLElement>('[role="slider"]')!
+    line.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', shiftKey: true, bubbles: true }))
+    expect(line.getAttribute('aria-valuenow')).toBe('40')
+    expect(viewer.root.querySelector<HTMLElement>('.viewer-pane')!.style.getPropertyValue('--viewer-split')).toBe('40%')
+    expect(viewer.tiles().map((tile) => tile.dataset['mark'])).toEqual(['A', 'B', undefined])
+    viewer.button('Side by side')!.click()
+    expect(viewer.root.querySelectorAll('.viewer-side > .viewer-pane')).toHaveLength(2)
+    expect(viewer.root.querySelector('[role="slider"]')).toBeNull()
+    viewer.named('Compare')!.click()
+    expect(viewer.facts()).toBe('PNG1 of 3')
+    viewer.dispose()
   })
 
-  it('shows only usable grid directions and keeps picture order across pages', () => {
-    const root = document.createElement('div')
-    document.body.append(root)
-    const five = Array.from({ length: 5 }, (_, index) => ({ ...images[0]!, key: `picture-${index}`, name: `picture-${index}.png` }))
-    const dispose = render(() => <ExecutedImageViewer images={five} initialIndex={0} initialMode="grid" provenance={provenance} onRequestClose={() => {}} />, root)
-    const toolbar = root.querySelector('[role="toolbar"]')!
-    const button = (label: string) => [...toolbar.querySelectorAll<HTMLButtonElement>('button')].find((element) => element.textContent === label)
-    expect(button('Previous')).toBeUndefined()
-    expect(toolbar.textContent).toContain('1-4 of 5')
-    button('Next')!.click()
-    expect(button('Next')).toBeUndefined()
-    expect(toolbar.textContent).toContain('5 of 5')
-    expect(toolbar.textContent).not.toContain('5-5')
-    expect(root.querySelector('[data-testid="output-viewer-grid"]')?.textContent).toContain('picture-4.png')
-    expect(root.querySelectorAll('[role="listitem"]')).toHaveLength(1)
-    button('Previous')!.click()
-    expect(button('Previous')).toBeUndefined()
-    expect(root.querySelectorAll('[role="listitem"]')).toHaveLength(4)
-    expect(root.querySelector('[data-testid="output-viewer-grid"]')?.textContent).not.toContain('picture-4.png')
-    dispose()
+  it('zooms with the wheel around the pointer and moves both side-by-side pictures together', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('viewer-pane') ? 832 : 0 })
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('viewer-pane') ? 632 : 0 })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('viewer-pane') ? new DOMRect(0, 0, 832, 632) : new DOMRect()
+    })
+    const viewer = mount()
+    for (const image of viewer.root.querySelectorAll<HTMLImageElement>('.viewer-layer img')) {
+      Object.defineProperties(image, { naturalWidth: { value: 1600 }, naturalHeight: { value: 1200 } })
+      image.dispatchEvent(new Event('load'))
+    }
+    const picture = () => viewer.root.querySelector<HTMLImageElement>('.viewer-layer img')!
+    // Fit leaves 16px on each side: 800 / 1600 and 600 / 1200 both give half size.
+    expect(picture().style.width).toBe('800px')
+    expect(picture().style.height).toBe('600px')
+    const wheel = new WheelEvent('wheel', { deltaY: -200, bubbles: true, cancelable: true })
+    Object.defineProperties(wheel, { clientX: { value: 616 }, clientY: { value: 116 } })
+    viewer.root.querySelector('.viewer-layer')!.dispatchEvent(wheel)
+    const scale = 0.5 * Math.exp(0.3)
+    expect(Number.parseFloat(picture().style.width)).toBeCloseTo(1600 * scale, 3)
+    // The point under the pointer, 200px right of and 200px above the middle, stays under it.
+    const shift = 200 * (1 - Math.exp(0.3))
+    const [x, y] = [...picture().style.transform.matchAll(/translate\((-?[\d.]+)px, (-?[\d.]+)px\)/g)][0]!.slice(1).map(Number)
+    expect(x).toBeCloseTo(shift, 3)
+    expect(y).toBeCloseTo(-shift, 3)
+    expect(viewer.root.querySelector('[data-testid="output-viewer-image"]')?.getAttribute('data-scale')).toBe(String(Math.round(scale * 100)))
+    viewer.named('Compare')!.click()
+    viewer.button('Side by side')!.click()
+    const b = viewer.root.querySelectorAll<HTMLImageElement>('.viewer-side img')[1]!
+    Object.defineProperties(b, { naturalWidth: { value: 1600 }, naturalHeight: { value: 1200 } })
+    b.dispatchEvent(new Event('load'))
+    const transforms = [...viewer.root.querySelectorAll<HTMLImageElement>('.viewer-side img')].map((image) => image.style.transform)
+    expect(transforms).toHaveLength(2)
+    expect(transforms[1]).toBe(transforms[0])
+    viewer.dispose()
   })
 
-  it('reveals the saved output through its backend identity and reports native failure without leaking paths', async () => {
+  it('shows an explicit unavailable state when a picture fails to decode', () => {
+    const viewer = mount()
+    viewer.root.querySelector('.viewer-layer img')!.dispatchEvent(new Event('error'))
+    expect(viewer.root.querySelector('.viewer-stage [role="alert"]')?.textContent).toBe('Image unavailablea.png')
+    viewer.dispose()
+  })
+
+  it('offers Show in folder in Details only where the desktop app can open the folder, and reports failure without leaking paths', async () => {
     const revealFile = vi.fn().mockRejectedValue(new Error('/private/operator/path'))
     window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: true }), revealFile } as any
-    const mounted = mount(1, 'http://owner.test:3639')
+    const viewer = mount(images, 1, 'http://owner.test:3639')
     try {
-      expect(mounted.root.querySelector('.output-facts')?.textContent).toContain('mounts/output/ComfyUI_00001.png')
-      expect(mounted.root.querySelectorAll('.output-facts wbr')).toHaveLength(2)
-      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Show in folder'))
-      const revealButton = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Show in folder')!
-      revealButton.click()
-      await vi.waitFor(() => expect(mounted.root.textContent).toContain("Could not open the saved file's folder"))
+      viewer.button('Details')!.click()
+      await vi.waitFor(() => expect(viewer.named('Show in folder')).toBeDefined())
+      viewer.named('Show in folder')!.click()
+      await vi.waitFor(() => expect(viewer.root.textContent).toContain("Could not open the saved file's folder"))
       expect(revealFile).toHaveBeenCalledWith('http://owner.test:3639/', {
         digest: images[1]!.digest, scope: 'local', project: 'default',
       })
-      expect(mounted.root.textContent).not.toContain('/private/operator/path')
-      mounted.root.querySelector<HTMLButtonElement>('[aria-label="Previous image"]')!.click()
-      expect(mounted.root.textContent).not.toContain('Show in folder')
-    } finally { mounted.dispose() }
+      expect(viewer.root.textContent).not.toContain('/private/operator/path')
+      viewer.key('ArrowLeft')
+      expect(viewer.named('Show in folder')).toBeUndefined()
+    } finally { viewer.dispose() }
   })
 
   it.each(['browser', 'denied', 'failed', 'disconnected'])(
-    'does not offer native reveal when the owner capability is %s', async (capability) => {
+    'does not offer Show in folder when the owner capability is %s', async (capability) => {
       const revealFile = vi.fn()
       if (capability !== 'browser') window.dinksterDesktop = {
         fileCapabilities: async () => {
@@ -175,59 +217,24 @@ describe('ExecutedImageViewer', () => {
           return { nativeFolderChoice: false, reveal: capability === 'disconnected' }
         }, revealFile,
       } as any
-      const mounted = mount(1, capability === 'disconnected' ? undefined : 'http://remote.test')
+      const viewer = mount(images, 1, capability === 'disconnected' ? undefined : 'http://remote.test')
       try {
+        viewer.button('Details')!.click()
         await Promise.resolve()
         await Promise.resolve()
-        expect(mounted.root.textContent).not.toContain('Show in folder')
+        expect(viewer.named('Show in folder')).toBeUndefined()
         expect(revealFile).not.toHaveBeenCalled()
-      } finally { mounted.dispose() }
+      } finally { viewer.dispose() }
     },
   )
 
-  it('keeps compare sides independent and leaves slider arrow keys with the slider', () => {
-    const mounted = mount()
-    const button = (text: string) => [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === text)!
-    button('Compare slider').click()
-    mounted.root.querySelector<HTMLButtonElement>('[aria-label="Next left image"]')!.click()
-    expect(mounted.root.querySelector<HTMLInputElement>('[aria-label="Left image number"]')!.value).toBe('2')
-    expect(mounted.root.querySelector<HTMLInputElement>('[aria-label="Right image number"]')!.value).toBe('2')
-    const range = mounted.root.querySelector<HTMLElement>('[aria-label="Compare split"]')!
-    range.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
-    for (let i = 0; i < 35; i++) range.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-    expect(range.getAttribute('aria-valuenow')).toBe('35')
-    expect(mounted.root.querySelector<HTMLElement>('figure')!.style.clipPath).toBe('inset(0 65% 0 0)')
-    range.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
-    expect(mounted.root.querySelector<HTMLInputElement>('[aria-label="Left image number"]')!.value).toBe('2')
-    button('Side by side').click()
-    mounted.root.querySelector<HTMLButtonElement>('[aria-label="Previous right image"]')!.click()
-    expect(mounted.root.querySelector<HTMLInputElement>('[aria-label="Left image number"]')!.value).toBe('2')
-    expect(mounted.root.querySelector<HTMLInputElement>('[aria-label="Right image number"]')!.value).toBe('1')
-    mounted.dispose()
-  })
-
-  it('restores blank and clamped compare selections even when the selected index does not change', () => {
-    const mounted = mount()
-    ;[...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Compare slider')!.click()
-    for (const [side, expected, invalid] of [['Left', '1', '0'], ['Right', '2', '99']] as const) {
-      const input = mounted.root.querySelector<HTMLInputElement>(`[aria-label="${side} image number"]`)!
-      for (const value of ['', invalid, `${expected}.5`]) {
-        input.value = value
-        input.dispatchEvent(new Event('change', { bubbles: true }))
-        expect(input.value).toBe(expected)
-        expect(input.checkValidity()).toBe(true)
-      }
-    }
-    mounted.dispose()
-  })
-
-  it('bounds huge batches to four mounted grid requests, cancels hidden tiles, and revokes URLs', async () => {
+  it('mounts only the strip tiles in view for a huge batch, cancels the rest, and revokes every URL', async () => {
     const root = document.createElement('div'); document.body.append(root)
     const requests: { index: number; signal: AbortSignal }[] = []
     const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:batch')
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const dispose = render(() => <ExecutedImageViewer images={[]} initialIndex={0} provenance={provenance} onRequestClose={() => {}}
-      batch={{ count: 1000000, imageAt: (index) => ({ ...images[0]!, key: `batch-${index}`, kind: 'rendition', batchIndex: index,
+    const dispose = render(() => <ExecutedImageViewer images={[]} initialIndex={500000} provenance={provenance} onRequestClose={() => {}}
+      batch={{ count: 1000000, imageAt: (index) => ({ ...images[0]!, key: `batch-${index}`, kind: 'rendition', batchIndex: index, name: undefined as never,
         load: async (signal) => {
           requests.push({ index, signal })
           return { available: true, bytes: new ArrayBuffer(1), mime: 'image/png', kind: 'png', fingerprint: 'batch', colorTransform: 'PQ to sRGB' }
@@ -235,21 +242,19 @@ describe('ExecutedImageViewer', () => {
       }) }} />, root)
     await Promise.resolve(); await Promise.resolve()
     expect(root.textContent).toContain('PQ to sRGB (display only)')
-    root.querySelector<HTMLButtonElement>('[aria-label="Show all images"]')!.click()
-    await Promise.resolve(); await Promise.resolve()
-    expect(root.querySelectorAll('[role="listitem"]')).toHaveLength(4)
-    expect(requests.filter((request) => !request.signal.aborted)).toHaveLength(4)
-    const next = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Next')!
-    next.click()
-    await Promise.resolve(); await Promise.resolve()
-    expect(requests.filter((request) => !request.signal.aborted).map((request) => request.index)).toEqual([4, 5, 6, 7])
+    const live = () => requests.filter((request) => !request.signal.aborted).map((request) => request.index)
+    expect(live().length).toBeLessThan(40)
+    expect(live()).toContain(500000)
+    expect(live().every((index) => Math.abs(index - 500000) < 20)).toBe(true)
+    expect(root.querySelector('[data-testid="output-viewer-position"]')?.textContent).toBe('PNG500,001 of 1,000,000')
     dispose()
     expect(requests.every((request) => request.signal.aborted)).toBe(true)
     expect(revoke).toHaveBeenCalledTimes(create.mock.calls.length)
   })
 
-  it('plays a video and a sound among pictures, steps across them, and offers no compare or zoom for them', async () => {
-    const root = document.createElement('div'); document.body.append(root)
+  it('plays a video and a sound among pictures, steps across them, and offers no compare, zoom or copy for them', async () => {
+    vi.stubGlobal('ClipboardItem', class {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { write: vi.fn() } })
     const created: Blob[] = []
     vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => { created.push(blob as Blob); return `blob:media-${created.length}` })
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -260,37 +265,86 @@ describe('ExecutedImageViewer', () => {
       { key: 'video', runtimeId: 'node-3', outputId: 'saved file', descriptorIndex: 0, url: '/clip.mp4', name: 'clip.mp4', kind: 'artifact', mediaType: 'video/mp4' },
       { key: 'sound', runtimeId: 'node-4', outputId: 'saved file', descriptorIndex: 1, url: '/birds.wav', name: 'birds.wav', kind: 'artifact', mediaType: 'audio/wav' },
     ]
-    const dispose = render(() => <ExecutedImageViewer images={items} initialIndex={1} provenance={provenance} onRequestClose={() => {}} />, root)
+    const viewer = mount(items, 1)
     const settle = async () => { for (let turn = 0; turn < 6; turn++) await Promise.resolve() }
-    const stage = () => root.querySelector('[data-testid="output-viewer-image"]')!
-    const labels = () => [...root.querySelectorAll('button')].map((button) => button.getAttribute('aria-label') ?? button.textContent)
+    const stage = () => viewer.root.querySelector('[data-testid="output-viewer-image"]')!
     await settle()
     expect(stage().querySelector('video')).not.toBeNull()
-    expect(stage().querySelector('img')).toBeNull()
     expect(created.map((blob) => blob.type)).toContain('video/mp4')
-    expect(root.querySelector('[data-testid="output-viewer-position"]')!.textContent).toBe('2 / 3')
-    expect(labels()).not.toContain('Compare slider')
-    expect(labels()).not.toContain('Fit image')
-    root.querySelector<HTMLButtonElement>('[aria-label="Next image"]')!.click()
+    expect(viewer.facts()).toBe('MP42 of 3')
+    expect(viewer.named('Compare')).toBeUndefined()
+    expect(viewer.button('Zoom')).toBeNull()
+    expect(viewer.button('Copy')).toBeNull()
+    expect(viewer.root.querySelector('a[aria-label="Download"]')?.getAttribute('href')).toBe('/clip.mp4')
+    viewer.button('Next')!.click()
     await settle()
     expect(stage().querySelector('.audio-transport')).not.toBeNull()
-    // At the last item Next is not drawn, and focus moves to Previous.
-    expect(root.querySelector('[aria-label="Next image"]')).toBeNull()
     expect(stage().querySelector('video')).toBeNull()
+    expect(viewer.button('Next')).toBeNull()
     expect(created.map((blob) => blob.type)).toContain('audio/wav')
     expect(revoke).toHaveBeenCalledWith('blob:media-1')
-    root.querySelector('dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
-    await settle()
-    expect(stage().querySelector('video')).not.toBeNull()
-    root.querySelector<HTMLButtonElement>('[aria-label="Previous image"]')!.click()
+    viewer.key('ArrowLeft')
+    viewer.key('ArrowLeft')
     await settle()
     expect(stage().querySelector('img')).not.toBeNull()
-    expect(root.querySelector('[aria-label="Previous image"]')).toBeNull()
-    expect(labels()).toContain('Fit image')
-    root.querySelector<HTMLButtonElement>('[aria-label="Show all images"]')!.click()
-    await settle()
-    expect([...root.querySelectorAll('[data-testid="output-viewer-grid"] [role="listitem"] button')].map((button) => button.getAttribute('aria-label')?.split(',')[0]))
-      .toEqual(['Image 1 of 3', 'Video 2 of 3', 'Sound 3 of 3'])
+    expect(viewer.button('Copy')).not.toBeNull()
+    expect(viewer.tiles().map((tile) => tile.getAttribute('aria-label'))).toEqual(['a.png, 1 of 3', 'clip.mp4, 2 of 3', 'birds.wav, 3 of 3'])
+    viewer.dispose()
+  })
+})
+
+describe('openViewerTab', () => {
+  function tabHost() {
+    const tabs = createCoreSignal<readonly (WorkflowTabItem | PageTab)[]>([])
+    const active = createCoreSignal('')
+    const host = createPageTabHost<WorkflowTabItem>({ tabs: tabs.get, setTabs: tabs.set, activeId: active.get, setActiveId: active.set })
+    return { host: { ...host, changed: tabs }, tabs, active }
+  }
+
+  it('opens the shown result in a tab named after its file, goes to that tab again, and forgets it once closed', () => {
+    const { host, tabs, active } = tabHost()
+    const results = { images, provenance }
+    openViewerTab(host, results, 1)
+    expect(tabs.get().map((tab) => tab.title)).toEqual(['b.png'])
+    openViewerTab(host, results, 0)
+    openViewerTab(host, results, 1)
+    expect(tabs.get().map((tab) => tab.title)).toEqual(['b.png', 'a.png'])
+    expect(tabs.get().find((tab) => tab.id === active.get())?.title).toBe('b.png')
+    host.close(tabs.get()[0]!.id)
+    expect(host.descriptor('viewer:b')).toBeUndefined()
+    openViewerTab(host, results, 1)
+    expect(tabs.get().filter(isPageTab).map((tab) => tab.title)).toEqual(['a.png', 'b.png'])
+  })
+
+  it('draws the viewer in the tab without Close or Open as tab, and keeps the result it was stepped to', () => {
+    const { host, tabs } = tabHost()
+    openViewerTab(host, { images, provenance }, 0)
+    const page = host.descriptor(tabs.get()[0]!.pageId as string)!
+    const draw = () => {
+      const root = document.createElement('div'); document.body.append(root)
+      return { root, dispose: render(() => page.component({ tab: tabs.get()[0] as PageTab, close: () => {}, replaceWithWorkflow: () => false }), root) }
+    }
+    const first = draw()
+    expect(first.root.querySelector('button[aria-label="Close"]')).toBeNull()
+    expect(first.root.querySelector('button[aria-label="Open as tab"]')).toBeNull()
+    first.root.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click()
+    first.dispose()
+    const again = draw()
+    expect(again.root.querySelector('.viewer-name')?.textContent).toBe('b.png')
+    again.dispose()
+  })
+})
+
+describe('ViewerImage', () => {
+  it('keeps a loaded picture when its owner hands it a fresh copy of the same item', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const [item, setItem] = createSignal(images[0]!)
+    const dispose = render(() => <ViewerImage image={item()} alt="" onError={() => {}} />, root)
+    root.querySelector('img')!.dispatchEvent(new Event('load'))
+    expect(root.querySelector('.output-image-pending')).toBeNull()
+    setItem({ ...images[0]! })
+    expect(root.querySelector('.output-image-pending')).toBeNull()
     dispose()
   })
 })
+

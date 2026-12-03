@@ -1,13 +1,22 @@
-import { createEffect, createMemo, createSignal as createSolidSignal, For, Show, onCleanup, type JSX } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { ConnectionStatus, ExecutionState, SchemaRegistry } from '@dinkster/client'
 import { documentIdentityOf, documentResolver } from '@dinkster/core'
-import Minus from 'lucide-solid/icons/minus'
-import Plus from 'lucide-solid/icons/plus'
-import ExternalLink from 'lucide-solid/icons/external-link'
+import AudioLines from 'lucide-solid/icons/audio-lines'
+import Check from 'lucide-solid/icons/check'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import AudioLines from 'lucide-solid/icons/audio-lines'
+import Columns2 from 'lucide-solid/icons/columns-2'
+import Copy from 'lucide-solid/icons/copy'
+import Download from 'lucide-solid/icons/download'
 import Film from 'lucide-solid/icons/film'
+import FolderOpen from 'lucide-solid/icons/folder-open'
+import GitCompare from 'lucide-solid/icons/git-compare'
+import ImageIcon from 'lucide-solid/icons/image'
+import Info from 'lucide-solid/icons/info'
+import PanelTop from 'lucide-solid/icons/panel-top'
+import SquareSplitHorizontal from 'lucide-solid/icons/square-split-horizontal'
+import X from 'lucide-solid/icons/x'
+import type { LucideIcon } from 'lucide-solid'
 import type { NodePreview } from '@dinkster/canvas'
 import { resolveNodeOccurrence } from './problem-display.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -17,13 +26,15 @@ import { AudioTransport } from './AudioTransport.js'
 import { fileVideoInspection, type VideoNodePreview } from './video-preview.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
-import { ProductNumberInput } from './ProductNumberInput.js'
-import { ProductSlider } from './ProductSlider.js'
 import { ProductNotice } from './ProductForm.js'
-import { ProductIcon, ProductIconButton, ProductImageUnavailable } from '@dinkster/ui'
+import { PreviewDownload } from './PreviewDownload.js'
+import { assetPlaceLabel } from './asset-browser/control-bar.js'
+import { ProductButton as SharedProductButton, ProductIcon, ProductIconButton, ProductImageUnavailable, ProductMenu } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { failureMessage } from './request-failure.js'
+import type { PageTabDescriptor } from './page-tabs.js'
+import type { WorkflowTabItem } from './WorkflowTabs.js'
 import './image-compare.css'
 
 export interface ExecutionOutputProvenance {
@@ -74,7 +85,8 @@ export function ViewerImage(props: {
   readonly fit?: boolean
   /** Draws the transparency checker behind the picture. */
   readonly checker?: boolean
-  readonly style?: JSX.CSSProperties
+  /** The picture's size and position, where the viewer places it. */
+  readonly placement?: JSX.CSSProperties | undefined
   readonly onLoad?: (element: HTMLImageElement) => void
   readonly onError: (message?: string) => void
 }) {
@@ -83,8 +95,12 @@ export function ViewerImage(props: {
   const [ready, setReady] = createSolidSignal(false)
   createEffect(() => {
     const image = props.image
+    // A fresh copy of the same item keeps its loaded picture: the img stays and fires no second load.
+    if (image.load === undefined) {
+      if (image.url !== untrack(url)) { setReady(false); setUrl(image.url) }
+      return
+    }
     setReady(false)
-    if (image.load === undefined) { setUrl(image.url); return }
     const controller = new AbortController()
     let ownedUrl: string | undefined
     setUrl('')
@@ -118,7 +134,7 @@ export function ViewerImage(props: {
   return <>
     <Show when={!ready()}><span class="output-image-pending" aria-hidden="true" /></Show>
     <Show when={url()}>
-      <img src={url()} alt={props.alt} classList={{ fit: props.fit === true, 'dinkster-transparency-checker': props.checker === true }} style={props.style}
+      <img src={url()} alt={props.alt} classList={{ fit: props.fit === true, 'dinkster-transparency-checker': props.checker === true }} style={props.placement}
         onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
     <Show when={color()}>{(label) => <span class="output-preview-color">Preview color: {label()} (display only)</span>}</Show>
@@ -134,6 +150,7 @@ function ViewerMedia(props: {
   readonly item: ExecutedImage
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
   readonly onDuration: (seconds: number) => void
+  readonly onFrameRate: (fps: number) => void
   readonly onError: (message?: string) => void
   readonly videoFacts?: ViewerVideoFacts | undefined
 }) {
@@ -141,7 +158,12 @@ function ViewerMedia(props: {
   const [media, setMedia] = createSolidSignal<NodePreview>()
   createEffect(() => {
     const item = props.item
-    if (item.media !== undefined) { setMedia(item.media); return }
+    if (item.media !== undefined) {
+      const fps = (item.media as VideoNodePreview).videoInspection?.fps
+      if (fps !== undefined) props.onFrameRate(fps)
+      setMedia(item.media)
+      return
+    }
     setMedia(undefined)
     const controller = new AbortController()
     let ownedUrl: string | undefined
@@ -152,8 +174,10 @@ function ViewerMedia(props: {
     void fetch(item.url, { signal: controller.signal }).then(async (response) => {
       if (!response.ok) throw new Error(`Media unavailable: ${response.status}`)
       const blob = new Blob([await response.arrayBuffer()], { type: item.mediaType })
-      const videoInspection = fileVideoInspection(await facts)
+      const known = await facts
+      const videoInspection = fileVideoInspection(known)
       if (controller.signal.aborted) return
+      if (known?.fps !== undefined) props.onFrameRate(known.fps)
       ownedUrl = URL.createObjectURL(blob)
       setMedia({ kind: kind(), mime: item.mediaType, src: ownedUrl, ...(videoInspection === undefined ? {} : { videoInspection }) } as VideoNodePreview)
     }).catch((error: unknown) => {
@@ -166,7 +190,7 @@ function ViewerMedia(props: {
   })
   return <Show when={media()} keyed fallback={<span class="output-image-pending" aria-hidden="true" />}>
     {(current) => <Show when={kind() === 'video'} fallback={<AudioTransport media={current} interactive decodeWaveform={current.audio === undefined} onDuration={props.onDuration} />}>
-      <VideoPreview media={current} autoplay={false} onDimensions={props.onDimensions} />
+      <VideoPreview media={current} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} />
     </Show>}
   </Show>
 }
@@ -176,66 +200,326 @@ const clock = (seconds: number): string => {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
 }
 
-export function ExecutedImageFacts(props: {
-  readonly image: ExecutedImage
-  readonly pictureCount?: number
-  readonly backendLabel?: string | undefined
-  readonly dimensions?: { readonly width: number; readonly height: number } | undefined
-  /** A sound's length in seconds. */
-  readonly length?: number | undefined
-  readonly onReveal?: (() => void) | undefined
-  readonly revealing?: boolean | undefined
-}) {
-  const message = useAppMessage()
-  return (
-    <dl class="output-facts">
-      <div><dt>Type</dt><dd>{props.image.mediaType.split('/').at(-1)?.toUpperCase()}</dd></div>
-      <Show when={props.image.batchIndex !== undefined && (props.pictureCount ?? 0) > 1}><div><dt>{message('assets.selection.picture')}</dt><dd>{message('outputs.image.position', { index: props.image.batchIndex! + 1, count: props.pictureCount! })}</dd></div></Show>
-      <Show when={props.dimensions}>{(dimensions) => <div><dt>{message('assets.fact.size')}</dt><dd>{dimensions().width} x {dimensions().height}</dd></div>}</Show>
-      <Show when={(props.length ?? 0) > 0}><div><dt>{message('outputs.media.length')}</dt><dd>{clock(props.length!)}</dd></div></Show>
-      <Show when={props.backendLabel}><div><dt>Backend</dt><dd>{props.backendLabel}</dd></div></Show>
-      <Show when={props.image.name}><div><dt>Name</dt><dd>{props.image.name}</dd></div></Show>
-      <Show when={props.image.virtualPath}>{(virtualPath) => <div><dt>{message('outputFile.writtenPath')}</dt><dd>
-        <For each={virtualPath().split('/')}>{(segment, index) => <>{index() > 0 && <><span>/</span><wbr /></>}{segment}</>}</For>
-      </dd></div>}</Show>
-      <Show when={props.onReveal}><div><dt>{message('outputFile.file')}</dt><dd><ProductButton icon={ExternalLink} size="compact" type="button" disabled={props.revealing} onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></dd></div></Show>
-    </dl>
-  )
-}
+/** Fitted to the window, or a scale of the picture's own pixels. */
+type Zoom = 'fit' | number
+const ZOOM_STEPS = [0.25, 0.5, 1, 2, 4] as const
+/** Strip tile pitch: a 64px tile and an 8px gap, as `.viewer-strip-tile` draws them. */
+const TILE = 72
+type Kind = 'picture' | 'video' | 'sound'
+const kindOf = (mediaType: string): Kind => mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'sound' : 'picture'
+const kindIcon = (kind: Kind): LucideIcon => kind === 'video' ? Film : kind === 'sound' ? AudioLines : ImageIcon
+const format = (mediaType: string): string => mediaType.split('/').at(-1)?.toUpperCase() ?? ''
 
-export function ExecutedImageViewer(props: {
+/** What a viewer shows: the results it was opened with and where they came from. */
+export interface ViewerResults {
   readonly images: readonly ExecutedImage[]
   readonly batch?: ExecutedImageBatch | undefined
-  readonly initialIndex: number
-  readonly initialMode?: 'single' | 'grid' | 'side-by-side'
   readonly provenance: ExecutionOutputProvenance
   readonly backendUrl?: string | undefined
   readonly videoFacts?: ViewerVideoFacts | undefined
-  readonly onRequestClose: () => void
+}
+
+/** The app's page tabs, where Open as tab puts a viewer. */
+export interface ViewerTabHost {
+  register(page: PageTabDescriptor<never>): () => void
+  open(pageId: string): unknown
+  descriptor(pageId: string): unknown
+  readonly changed: { subscribe(listener: (tabs: readonly WorkflowTabItem[]) => void): () => void }
+}
+
+/**
+ * Opens the shown result in a tab named after its file, or goes to the tab
+ * already showing it. The tab keeps the results it was opened with and ends
+ * with the session.
+ */
+export function openViewerTab(host: ViewerTabHost, results: ViewerResults, index: number): void {
+  const count = results.batch?.count ?? results.images.length
+  let shownIndex = clamp(index, count)
+  const shown = results.batch?.imageAt(shownIndex) ?? results.images[shownIndex]
+  if (shown === undefined) return
+  const pageId = `viewer:${shown.key}`
+  if (host.descriptor(pageId) === undefined) {
+    const unregister = host.register({
+      id: pageId,
+      title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId),
+      icon: kindIcon(kindOf(shown.mediaType)),
+      component: () => <ViewerBody images={results.images} batch={results.batch} provenance={results.provenance}
+        backendUrl={results.backendUrl} videoFacts={results.videoFacts}
+        initialIndex={shownIndex} onIndexChange={(next) => { shownIndex = next }} />,
+    })
+    host.open(pageId)
+    const unsubscribe = host.changed.subscribe((tabs) => {
+      if (tabs.some((tab) => tab.id === `page:${pageId}`)) return
+      unsubscribe()
+      unregister()
+    })
+    return
+  }
+  host.open(pageId)
+}
+
+async function pictureBlob(image: ExecutedImage, signal?: AbortSignal): Promise<Blob> {
+  if (image.load !== undefined) {
+    const result = await image.load(signal ?? new AbortController().signal)
+    if (!result.available) throw new Error(result.error)
+    return new Blob([result.bytes], { type: result.mime })
+  }
+  const response = await fetch(image.url, signal === undefined ? {} : { signal })
+  if (!response.ok) throw new Error(`Image unavailable: ${response.status}`)
+  return new Blob([await response.arrayBuffer()], { type: image.mediaType })
+}
+
+/** The clipboard takes pictures as PNG only. */
+async function pngOf(blob: Blob): Promise<Blob> {
+  if (blob.type === 'image/png') return blob
+  const bitmap = await createImageBitmap(blob)
+  const canvas = document.createElement('canvas')
+  canvas.width = bitmap.width
+  canvas.height = bitmap.height
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
+  bitmap.close()
+  return new Promise((resolve, reject) => canvas.toBlob((png) => png ? resolve(png) : reject(new Error('The picture could not be encoded.')), 'image/png'))
+}
+
+const canCopyPictures = (): boolean =>
+  typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function'
+
+/** "Outputs / renders" for `mounts/output/renders/picture.png`. */
+function savedIn(virtualPath: string, message: (key: string) => string): string {
+  const folders = virtualPath.split('/').slice(0, -1)
+  if (folders[0] === 'mounts') folders.shift()
+  if (folders.length === 0) return ''
+  return [assetPlaceLabel(folders[0]!, message), ...folders.slice(1)].join(' / ')
+}
+
+/** Fit leaves a margin of this many pixels around the picture. */
+const FIT_MARGIN = 16
+const fitScale = (box: { readonly width: number; readonly height: number }, natural: { readonly width: number; readonly height: number }): number =>
+  box.width > 2 * FIT_MARGIN && box.height > 2 * FIT_MARGIN
+    ? Math.min((box.width - 2 * FIT_MARGIN) / natural.width, (box.height - 2 * FIT_MARGIN) / natural.height)
+    : 1
+
+interface Layer {
+  readonly image: ExecutedImage
+  readonly alt: string
+  /** The letter a compared picture carries in its corner. */
+  readonly mark?: 'A' | 'B'
+  /** The right part of a split, cut at the split line. */
+  readonly clipped?: boolean
+}
+
+/** One picture area. Every pane of a viewer shares one zoom and one pan, so side by side moves together. */
+function PicturePane(props: {
+  readonly layers: readonly Layer[]
+  readonly zoom: Zoom
+  readonly pan: { readonly x: number; readonly y: number }
+  /** Where the split line is, in percent of the pane's width. */
+  readonly split?: number | undefined
+  readonly onSplit?: (percent: number) => void
+  readonly naturalSize: (image: ExecutedImage) => { readonly width: number; readonly height: number } | undefined
+  readonly failure: (image: ExecutedImage) => string | undefined
+  readonly onLoad: (image: ExecutedImage, element: HTMLImageElement) => void
+  readonly onError: (image: ExecutedImage, message?: string) => void
 }) {
-  const pageZoom = Math.max(1, Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1)
-  const compactLayout = window.innerWidth / pageZoom <= 700
-  const count = () => props.batch?.count ?? props.images.length
-  const imageAt = (index: number) => props.batch?.imageAt(index) ?? props.images[index]
-  const [index, setIndex] = createSolidSignal(clamp(props.initialIndex, count()))
-  const [rightIndex, setRightIndex] = createSolidSignal(clamp(props.initialIndex + 1, count()))
-  const [mode, setMode] = createSolidSignal<'single' | 'grid' | 'slider' | 'side-by-side'>(count() > 1 ? props.initialMode ?? 'single' : 'single')
-  const [split, setSplit] = createSolidSignal(50)
-  const [gridPage, setGridPage] = createSolidSignal(Math.floor(index() / 4))
-  const gridImages = createMemo(() => Array.from({ length: Math.min(4, Math.max(0, count() - gridPage() * 4)) }, (_, slot) => {
-    const index = gridPage() * 4 + slot
-    return { image: imageAt(index)!, index }
-  }))
-  const [scale, setScale] = createSolidSignal<'fit' | number>('fit')
-  const [failedKeys, setFailedKeys] = createSolidSignal<ReadonlyMap<string, string>>(new Map())
-  const [naturalSizes, setNaturalSizes] = createSolidSignal<ReadonlyMap<string, { readonly width: number; readonly height: number }>>(new Map())
-  const [lengths, setLengths] = createSolidSignal<ReadonlyMap<string, number>>(new Map())
-  const current = createMemo(() => imageAt(clamp(index(), count())))
-  const currentPlays = () => isPlayableMedia(current()?.mediaType ?? '')
-  // Comparing lines up two pictures; a list with a video or a sound shows one item at a time or the grid.
-  const comparable = createMemo(() => props.batch !== undefined || props.images.every((image) => !isPlayableMedia(image.mediaType)))
-  const right = createMemo(() => imageAt(clamp(rightIndex(), count())))
   const message = useAppMessage()
+  let element!: HTMLDivElement
+  const [box, setBox] = createSolidSignal({ width: 0, height: 0 })
+  onMount(() => {
+    const measure = () => setBox({ width: element.clientWidth, height: element.clientHeight })
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    onCleanup(() => observer.disconnect())
+  })
+  const placement = (image: ExecutedImage): JSX.CSSProperties | undefined => {
+    const natural = props.naturalSize(image)
+    if (natural === undefined || natural.width <= 0 || natural.height <= 0) return undefined
+    const scale = props.zoom !== 'fit' ? props.zoom : fitScale(box(), natural)
+    return {
+      width: `${natural.width * scale}px`,
+      height: `${natural.height * scale}px`,
+      transform: `translate(-50%, -50%) translate(${props.pan.x}px, ${props.pan.y}px)`,
+    }
+  }
+  const dragSplit = (event: PointerEvent): void => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    const handle = event.currentTarget as HTMLElement
+    handle.setPointerCapture?.(event.pointerId)
+    const move = (next: PointerEvent) => {
+      const rect = element.getBoundingClientRect()
+      if (rect.width > 0) props.onSplit?.(Math.max(0, Math.min(100, (next.clientX - rect.left) / rect.width * 100)))
+    }
+    const end = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', end); handle.removeEventListener('pointercancel', end) }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', end)
+    handle.addEventListener('pointercancel', end)
+  }
+  return (
+    <div class="viewer-pane" ref={element} style={props.split === undefined ? undefined : { '--viewer-split': `${props.split}%` }}>
+      <For each={props.layers}>{(layer) => (
+        <div class="viewer-layer" data-clipped={layer.clipped ? '' : undefined}>
+          <Show when={props.failure(layer.image)} fallback={
+            <ViewerImage image={layer.image} alt={layer.alt} checker fit={placement(layer.image) === undefined} placement={placement(layer.image)}
+              onLoad={(image) => props.onLoad(layer.image, image)} onError={(reason) => props.onError(layer.image, reason)} />
+          }>{(reason) => (
+            <div class="output-viewer-unavailable" role="alert"><strong>{reason()}</strong><Show when={layer.image.name}><span>{layer.image.name}</span></Show></div>
+          )}</Show>
+          <Show when={layer.mark}>{(mark) => <span class="viewer-mark" data-side={mark()}>{mark()}</span>}</Show>
+        </div>
+      )}</For>
+      <Show when={props.split}>{(split) => (
+        <div class="viewer-split-line" role="slider" tabIndex={0} aria-label={message('viewer.compare.splitLine')} aria-orientation="horizontal"
+          aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(split())}
+          onPointerDown={dragSplit}
+          onKeyDown={(event) => {
+            const step = event.shiftKey ? 10 : 1
+            const next = event.key === 'ArrowLeft' ? split() - step : event.key === 'ArrowRight' ? split() + step
+              : event.key === 'Home' ? 0 : event.key === 'End' ? 100 : undefined
+            if (next === undefined) return
+            event.preventDefault()
+            props.onSplit?.(Math.max(0, Math.min(100, next)))
+          }}><span class="viewer-split-grip" aria-hidden="true"><ProductIcon icon={ChevronLeft} /><ProductIcon icon={ChevronRight} /></span></div>
+      )}</Show>
+    </div>
+  )
+}
+
+/** The small pictures along the bottom. Only the tiles in view are mounted, so a long batch loads a screenful. */
+function ResultStrip(props: {
+  readonly count: number
+  readonly imageAt: (index: number) => ExecutedImage | undefined
+  readonly shown: number
+  readonly compared?: { readonly a: number; readonly b: number } | undefined
+  readonly title: (image: ExecutedImage) => string
+  readonly failure: (image: ExecutedImage) => string | undefined
+  readonly onLoad: (image: ExecutedImage, element: HTMLImageElement) => void
+  readonly onError: (image: ExecutedImage, message?: string) => void
+  readonly onChoose: (index: number) => void
+}) {
+  const message = useAppMessage()
+  let scroller!: HTMLDivElement
+  const [view, setView] = createSolidSignal({ left: 0, width: 0 })
+  const measure = () => setView({ left: scroller.scrollLeft, width: scroller.clientWidth })
+  onMount(() => {
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(scroller)
+    onCleanup(() => observer.disconnect())
+  })
+  createEffect(() => {
+    const left = (props.compared?.b ?? props.shown) * TILE
+    const width = scroller.clientWidth
+    if (width <= 0 || (left >= scroller.scrollLeft && left + TILE <= scroller.scrollLeft + width)) return
+    scroller.scrollLeft = left - (width - TILE) / 2
+    measure()
+  })
+  const indexes = createMemo(() => {
+    // Without layout (a hidden viewer) the tiles around the shown result stand in for the view.
+    const width = view().width > 0 ? view().width : 960
+    const left = view().width > 0 ? view().left : Math.max(0, props.shown * TILE - width / 2)
+    const first = Math.max(0, Math.floor(left / TILE) - 4)
+    const last = Math.min(props.count, Math.ceil((left + width) / TILE) + 4)
+    return Array.from({ length: Math.max(0, last - first) }, (_, offset) => first + offset)
+  })
+  return (
+    <div class="viewer-strip" ref={scroller} onScroll={measure}>
+      <div class="viewer-strip-track" role="list" aria-label={message('viewer.results')}
+        style={{ width: `${props.count * TILE - (TILE - 64)}px`, 'padding-left': `${(indexes()[0] ?? 0) * TILE}px` }}>
+        <For each={indexes()}>{(index) => {
+          const image = () => props.imageAt(index)
+          const mark = () => props.compared === undefined ? undefined : index === props.compared.a ? 'A' : index === props.compared.b ? 'B' : undefined
+          return <Show when={image()}>{(item) => (
+            <div role="listitem">
+              <ProductButton class="viewer-strip-tile" type="button" size="compact"
+                aria-label={`${props.title(item())}, ${message('outputs.image.position', { index: index + 1, count: props.count })}`}
+                aria-current={props.compared === undefined && index === props.shown ? 'true' : undefined}
+                data-mark={mark()}
+                onClick={() => props.onChoose(index)}>
+                <Show when={kindOf(item().mediaType) === 'picture'} fallback={<ProductIcon icon={kindIcon(kindOf(item().mediaType))} />}>
+                  <Show when={!props.failure(item())} fallback={<ProductImageUnavailable />}>
+                    <ViewerImage image={item()} alt="" checker onLoad={(element) => props.onLoad(item(), element)} onError={(reason) => props.onError(item(), reason)} />
+                  </Show>
+                </Show>
+                <Show when={mark()}>{(letter) => <span class="viewer-mark" data-side={letter()}>{letter()}</span>}</Show>
+              </ProductButton>
+            </div>
+          )}</Show>
+        }}</For>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The viewer: the shown result fills the window under one row of buttons,
+ * with every result in a strip along the bottom. A modal and a page tab both
+ * draw this; Close and Open as tab are offered only where they work.
+ */
+export function ViewerBody(props: ViewerResults & {
+  readonly initialIndex: number
+  /** Opens comparing the first two pictures side by side. */
+  readonly initialSideBySide?: boolean
+  readonly onIndexChange?: (index: number) => void
+  readonly onClose?: (() => void) | undefined
+  readonly onOpenAsTab?: ((index: number) => void) | undefined
+}) {
+  const message = useAppMessage()
+  const count = () => props.batch?.count ?? props.images.length
+  const imageAt = (index: number): ExecutedImage | undefined => props.batch?.imageAt(index) ?? props.images[index]
+  const [index, setIndex] = createSolidSignal(clamp(props.initialIndex, count()))
+  const current = createMemo(() => imageAt(clamp(index(), count())))
+  const kind = () => kindOf(current()?.mediaType ?? '')
+  // Comparing lines up two pictures; a list with a video or a sound is stepped through one item at a time.
+  const comparable = createMemo(() => count() > 1 && (props.batch !== undefined || props.images.every((image) => kindOf(image.mediaType) === 'picture')))
+  const [compare, setCompare] = createSolidSignal<{ readonly layout: 'split' | 'side'; readonly b: number } | undefined>(
+    props.initialSideBySide === true && comparable() ? { layout: 'side', b: clamp(index() + 1, count()) } : undefined)
+  const [split, setSplit] = createSolidSignal(50)
+  const [zoom, setZoom] = createSolidSignal<Zoom>('fit')
+  const [pan, setPan] = createSolidSignal({ x: 0, y: 0 })
+  const [details, setDetails] = createSolidSignal(false)
+  const [failures, setFailures] = createSolidSignal<ReadonlyMap<string, string>>(new Map())
+  const [sizes, setSizes] = createSolidSignal<ReadonlyMap<string, { readonly width: number; readonly height: number }>>(new Map())
+  const [lengths, setLengths] = createSolidSignal<ReadonlyMap<string, number>>(new Map())
+  const [rates, setRates] = createSolidSignal<ReadonlyMap<string, number>>(new Map())
+  const remember = <T,>(set: (update: (map: ReadonlyMap<string, T>) => ReadonlyMap<string, T>) => void, key: string, value: T) =>
+    set((map) => new Map([...map].slice(-63)).set(key, value))
+  const failure = (image: ExecutedImage) => failures().get(image.key)
+  const markFailed = (image: ExecutedImage, reason = message('viewer.unavailable')) => remember(setFailures, image.key, reason)
+  const recordSize = (image: ExecutedImage, element: HTMLImageElement) => {
+    if (element.naturalWidth > 0 && element.naturalHeight > 0) remember(setSizes, image.key, { width: element.naturalWidth, height: element.naturalHeight })
+  }
+  const pictureB = createMemo(() => { const state = compare(); return state === undefined ? undefined : imageAt(clamp(state.b, count())) })
+  createEffect(() => { if (index() >= count()) setIndex(Math.max(0, count() - 1)) })
+  createEffect(() => props.onIndexChange?.(index()))
+
+  const resetView = () => batch(() => { setZoom('fit'); setPan({ x: 0, y: 0 }) })
+  const show = (next: number) => {
+    const target = clamp(next, count())
+    if (target === index()) return
+    batch(() => { setIndex(target); resetView() })
+  }
+  const step = (delta: number) => {
+    const state = compare()
+    if (state === undefined) { show(index() + delta); return }
+    let next = state.b + delta
+    if (next === index()) next += delta
+    if (next >= 0 && next < count()) setCompare({ ...state, b: next })
+  }
+  const choose = (next: number) => {
+    const state = compare()
+    if (state === undefined) show(next)
+    else if (next !== index()) setCompare({ ...state, b: next })
+  }
+  const toggleCompare = () => {
+    if (compare() !== undefined) { setCompare(undefined); return }
+    setCompare({ layout: 'split', b: index() + 1 < count() ? index() + 1 : index() - 1 })
+  }
+
+  // Show in folder, where the desktop app can open the saved file's folder.
   const [canReveal, setCanReveal] = createSolidSignal(false)
   const [revealing, setRevealing] = createSolidSignal(false)
   const [revealFailed, setRevealFailed] = createSolidSignal(false)
@@ -272,195 +556,255 @@ export function ExecutedImageViewer(props: {
       setRevealing(false)
     }
   }
-  const select = (next: number): void => {
-    setIndex(clamp(next, count()))
-    setMode('single')
-  }
-  const markFailed = (key: string, message = 'Image unavailable'): void => {
-    setFailedKeys((current) => new Map([...current].slice(-63)).set(key, message))
-  }
-  const recordSize = (image: ExecutedImage, element: HTMLImageElement): void => {
-    setNaturalSizes((current) => new Map([...current].slice(-63)).set(image.key, { width: element.naturalWidth, height: element.naturalHeight }))
-  }
-  const imageStyle = (image: ExecutedImage): JSX.CSSProperties => {
-    const value = scale()
-    const size = naturalSizes().get(image.key)
-    if (value === 'fit' || size === undefined) return {}
-    return {
-      width: `${size.width * value / 100}px`,
-      height: `${size.height * value / 100}px`,
-      'max-width': 'none',
-    }
-  }
-  const page = (delta: number): void => select(index() + delta)
-  let previousButton: HTMLButtonElement | undefined
-  let nextButton: HTMLButtonElement | undefined
-  createEffect(() => {
-    if (index() >= count()) setIndex(Math.max(0, count() - 1))
-  })
 
-  const CompareSide = (side: { readonly name: 'Left' | 'Right' }) => {
-    const selected = () => side.name === 'Left' ? index() : rightIndex()
-    const change = (next: number) => side.name === 'Left' ? setIndex(clamp(next, count())) : setRightIndex(clamp(next, count()))
-    return <div class="output-compare-selection" role="group" aria-label={`${side.name} batch selection`}
-      onKeyDown={(event) => {
-        if (event.target instanceof HTMLInputElement) return
-        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-          event.preventDefault(); event.stopPropagation(); change(selected() + (event.key === 'ArrowRight' ? 1 : -1))
-        }
-      }}>
-      <strong>{side.name}</strong>
-      <ProductButton icon={ChevronLeft} size="compact" type="button" aria-label={`Previous ${side.name.toLowerCase()} image`} disabled={selected() === 0} onClick={() => change(selected() - 1)}>Previous</ProductButton>
-      <label>Image <ProductNumberInput ariaLabel={`${side.name} image number`} integer min={1} max={count()} value={selected() + 1}
-        normalizeCommit={(raw) => {
-          const parsed = raw.trim() === '' ? NaN : Number(raw)
-          return String(Number.isFinite(parsed) ? clamp(parsed - 1, count()) + 1 : selected() + 1)
-        }} onCommit={(raw) => change(Number(raw) - 1)} /></label>
-      <span>of {count()}</span>
-      <ProductButton icon={ChevronRight} size="compact" type="button" aria-label={`Next ${side.name.toLowerCase()} image`} disabled={selected() >= count() - 1} onClick={() => change(selected() + 1)}>Next</ProductButton>
-    </div>
+  const [copied, setCopied] = createSolidSignal<'copied' | 'failed'>()
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => clearTimeout(copiedTimer))
+  const copy = (image: ExecutedImage) => {
+    clearTimeout(copiedTimer)
+    setCopied(undefined)
+    void navigator.clipboard.write([new ClipboardItem({ 'image/png': pictureBlob(image).then(pngOf) })]).then(
+      () => setCopied('copied'), () => setCopied('failed'),
+    ).finally(() => { copiedTimer = setTimeout(() => setCopied(undefined), 2000) })
+  }
+  const download = (image: ExecutedImage): NonNullable<NodePreview['download']> | undefined => {
+    const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId)}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
+    const media = image.media?.download
+    if (media !== undefined) return media
+    if (image.load !== undefined) return { src: image.url || '#', name, load: (signal) => pictureBlob(image, signal) }
+    return image.url ? { src: image.url, name } : undefined
+  }
+
+  const title = (image: ExecutedImage) => image.name ?? props.provenance.nodeTitle(image.runtimeId)
+  const facts = createMemo(() => {
+    const image = current()
+    if (image === undefined) return []
+    const size = sizes().get(image.key)
+    const length = lengths().get(image.key)
+    const rate = rates().get(image.key)
+    return [
+      kind() === 'sound' || size === undefined ? undefined : `${size.width} x ${size.height}`,
+      format(image.mediaType),
+      kind() !== 'picture' && (length ?? 0) > 0 ? clock(length!) : undefined,
+      kind() === 'video' && rate !== undefined ? message('videoPreview.fps', { rate: Number(rate.toFixed(3)) }) : undefined,
+      count() > 1 && compare() === undefined ? message('outputs.image.position', { index: index() + 1, count: count() }) : undefined,
+    ].filter((fact): fact is string => fact !== undefined && fact !== '')
+  })
+  const zoomLabel = () => { const value = zoom(); return value === 'fit' ? message('viewer.zoom.fit') : `${Math.round(value * 100)}%` }
+
+  // The wheel zooms around the pointer; a drag moves the picture.
+  const paneScale = (pane: HTMLElement, image: ExecutedImage | undefined): number | undefined => {
+    const natural = image === undefined ? undefined : sizes().get(image.key)
+    if (natural === undefined) return undefined
+    const value = zoom()
+    return value !== 'fit' ? value : fitScale({ width: pane.clientWidth, height: pane.clientHeight }, natural)
+  }
+  const onWheel = (event: WheelEvent) => {
+    const pane = (event.target as Element | null)?.closest<HTMLElement>('.viewer-pane')
+    const image = current()
+    if (!pane || image === undefined || kind() !== 'picture') return
+    const before = paneScale(pane, image)
+    if (before === undefined || !(before > 0)) return
+    event.preventDefault()
+    const after = Math.max(0.02, Math.min(32, before * Math.exp(-event.deltaY * 0.0015)))
+    const rect = pane.getBoundingClientRect()
+    const cx = event.clientX - (rect.left + rect.width / 2)
+    const cy = event.clientY - (rect.top + rect.height / 2)
+    const { x, y } = pan()
+    batch(() => {
+      setZoom(after)
+      setPan({ x: cx - (cx - x) * (after / before), y: cy - (cy - y) * (after / before) })
+    })
+  }
+  const onPointerDown = (event: PointerEvent) => {
+    if (event.button !== 0 || kind() !== 'picture' || !(event.target as Element).closest('.viewer-pane')) return
+    event.preventDefault()
+    const stage = event.currentTarget as HTMLElement
+    stage.setPointerCapture?.(event.pointerId)
+    let last = { x: event.clientX, y: event.clientY }
+    const move = (next: PointerEvent) => {
+      const delta = { x: next.clientX - last.x, y: next.clientY - last.y }
+      last = { x: next.clientX, y: next.clientY }
+      setPan((value) => ({ x: value.x + delta.x, y: value.y + delta.y }))
+    }
+    const end = () => { stage.removeEventListener('pointermove', move); stage.removeEventListener('pointerup', end); stage.removeEventListener('pointercancel', end) }
+    stage.addEventListener('pointermove', move)
+    stage.addEventListener('pointerup', end)
+    stage.addEventListener('pointercancel', end)
+  }
+
+  let previousArrow: HTMLButtonElement | undefined
+  let nextArrow: HTMLButtonElement | undefined
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+    const target = event.target
+    if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) return
+    if (target instanceof Element && target.closest('[role="slider"], [role="menu"]')) return
+    event.preventDefault()
+    step(event.key === 'ArrowRight' ? 1 : -1)
+  }
+
+  const paneProps = {
+    get zoom() { return zoom() },
+    get pan() { return pan() },
+    naturalSize: (image: ExecutedImage) => sizes().get(image.key),
+    failure,
+    onLoad: recordSize,
+    onError: (image: ExecutedImage, reason?: string) => markFailed(image, reason),
   }
 
   return (
+    <div class="viewer" data-testid="viewer" tabIndex={-1} autofocus onKeyDown={onKeyDown}>
+      <div class="viewer-top">
+        <div class="viewer-title">
+          <Show when={current()}>{(image) => <span class="viewer-name">{title(image())}</span>}</Show>
+          <span class="viewer-facts" data-testid="output-viewer-position">
+            <For each={facts()}>{(fact) => <span>{fact}</span>}</For>
+          </span>
+        </div>
+        <div class="viewer-actions" role="toolbar" aria-label={message('viewer.actions')}>
+          <Show when={comparable()}>
+            <SharedProductButton icon={GitCompare} aria-pressed={compare() !== undefined} onClick={toggleCompare}>{message('viewer.compare')}</SharedProductButton>
+          </Show>
+          <Show when={compare()}>{(state) => (
+            <span class="viewer-segment" role="group" aria-label={message('viewer.compare.layout')}>
+              <ProductIconButton fill="outline" icon={SquareSplitHorizontal} label={message('viewer.compare.split')} aria-pressed={state().layout === 'split'}
+                onClick={() => setCompare({ ...state(), layout: 'split' })} />
+              <ProductIconButton fill="outline" icon={Columns2} label={message('viewer.compare.sideBySide')} aria-pressed={state().layout === 'side'}
+                onClick={() => setCompare({ ...state(), layout: 'side' })} />
+            </span>
+          )}</Show>
+          <Show when={current() !== undefined && kind() === 'picture'}>
+            <ProductMenu label={message('viewer.zoom')} labelContent={zoomLabel()} align="end" items={[
+              { label: message('viewer.zoom.fit'), checked: zoom() === 'fit', onSelect: resetView },
+              ...ZOOM_STEPS.map((value) => ({
+                label: `${value * 100}%`, checked: zoom() === value,
+                onSelect: () => batch(() => { setZoom(value); setPan({ x: 0, y: 0 }) }),
+              })),
+            ]} />
+          </Show>
+          <Show when={current() !== undefined && kind() === 'picture' && canCopyPictures() ? current() : undefined}>{(image) => (
+            <ProductIconButton fill="outline" icon={copied() === 'copied' ? Check : Copy}
+              label={message(copied() === 'copied' ? 'viewer.copied' : copied() === 'failed' ? 'viewer.copyFailed' : 'viewer.copy')}
+              onClick={() => copy(image())} />
+          )}</Show>
+          <Show when={current() === undefined ? undefined : download(current()!)} keyed>{(file) => (
+            <PreviewDownload class="viewer-download" download={file} label={message('viewer.download')} icon={Download} />
+          )}</Show>
+          <Show when={current()}>
+            <ProductIconButton fill="outline" icon={Info} label={message('viewer.details')} aria-pressed={details()} onClick={() => setDetails(!details())} />
+          </Show>
+          <Show when={props.onOpenAsTab}>{(open) => (
+            <ProductIconButton fill="outline" icon={PanelTop} label={message('settingsDialog.openAsTab')} onClick={() => open()(index())} />
+          )}</Show>
+          <Show when={props.onClose}>{(close) => (
+            <ProductIconButton fill="outline" icon={X} label={message('viewer.close')} data-testid="modal-close" onClick={() => close()()} />
+          )}</Show>
+        </div>
+      </div>
+      <div class="viewer-main" data-details={details() ? '' : undefined}>
+        <Show when={current()} keyed fallback={<div class="output-viewer-unavailable" role="alert">{message('viewer.empty')}</div>}>{(image) => (
+          <div class="viewer-stage" data-testid="output-viewer-image" data-media={kind() === 'picture' ? undefined : kind() === 'video' ? 'video' : 'audio'}
+            data-scale={kind() === 'picture' ? (zoom() === 'fit' ? 'fit' : String(Math.round((zoom() as number) * 100))) : undefined}
+            style={kind() === 'video' && sizes().has(image.key) ? { '--viewer-video-aspect': `${sizes().get(image.key)!.width} / ${sizes().get(image.key)!.height}` } : undefined}
+            onWheel={onWheel} onPointerDown={onPointerDown}>
+            <Show when={kind() === 'picture'} fallback={
+              <Show when={!failure(image)} fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failure(image)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}>
+                <ViewerMedia item={image}
+                  onDimensions={(size) => { if (size.width > 0 && size.height > 0) remember(setSizes, image.key, size) }}
+                  onDuration={(seconds) => remember(setLengths, image.key, seconds)}
+                  onFrameRate={(fps) => remember(setRates, image.key, fps)}
+                  onError={(reason) => markFailed(image, reason)} videoFacts={props.videoFacts} />
+              </Show>
+            }>
+              <Show when={compare()} fallback={
+                <PicturePane {...paneProps} layers={[{ image, alt: executedImageLabel(image, index(), count()) }]} />
+              }>{(state) => (
+                <Show when={state().layout === 'split'} fallback={
+                  <div class="viewer-side">
+                    <PicturePane {...paneProps} layers={[{ image, alt: executedImageLabel(image, index(), count()), mark: 'A' }]} />
+                    <Show when={pictureB()}>{(b) => <PicturePane {...paneProps} layers={[{ image: b(), alt: executedImageLabel(b(), state().b, count()), mark: 'B' }]} />}</Show>
+                  </div>
+                }>
+                  <PicturePane {...paneProps} split={split()} onSplit={setSplit} layers={[
+                    { image, alt: executedImageLabel(image, index(), count()), mark: 'A' },
+                    ...(pictureB() === undefined ? [] : [{ image: pictureB()!, alt: executedImageLabel(pictureB()!, state().b, count()), mark: 'B' as const, clipped: true }]),
+                  ]} />
+                </Show>
+              )}</Show>
+            </Show>
+            <Show when={compare() === undefined && count() > 1}>
+              <Show when={index() > 0}>
+                <span class="viewer-arrow" data-side="previous">
+                  <ProductIconButton ref={previousArrow} fill="outline" icon={ChevronLeft} label={message('viewer.previous')}
+                    onClick={() => { step(-1); if (index() <= 0) queueMicrotask(() => nextArrow?.focus()) }} />
+                </span>
+              </Show>
+              <Show when={index() < count() - 1}>
+                <span class="viewer-arrow" data-side="next">
+                  <ProductIconButton ref={nextArrow} fill="outline" icon={ChevronRight} label={message('viewer.next')}
+                    onClick={() => { step(1); if (index() >= count() - 1) queueMicrotask(() => previousArrow?.focus()) }} />
+                </span>
+              </Show>
+            </Show>
+          </div>
+        )}</Show>
+        <Show when={details() ? current() : undefined}>{(image) => (
+          <aside class="viewer-details" aria-label={message('viewer.details')}>
+            <dl class="output-facts">
+              <div><dt>{message('viewer.fact.name')}</dt><dd>{title(image())}</dd></div>
+              <div><dt>{message('viewer.fact.kind')}</dt><dd>{message(`viewer.kind.${kindOf(image().mediaType)}`, { format: format(image().mediaType) })}</dd></div>
+              <Show when={kindOf(image().mediaType) === 'sound' ? undefined : sizes().get(image().key)}>{(size) => <div><dt>{message('assets.fact.size')}</dt><dd>{size().width} x {size().height}</dd></div>}</Show>
+              <Show when={kindOf(image().mediaType) !== 'picture' && (lengths().get(image().key) ?? 0) > 0}><div><dt>{message('outputs.media.length')}</dt><dd>{clock(lengths().get(image().key)!)}</dd></div></Show>
+              <Show when={image().virtualPath ? savedIn(image().virtualPath!, message) : ''}>{(place) => <div><dt>{message('viewer.fact.savedIn')}</dt><dd>{place()}</dd></div>}</Show>
+              <div><dt>{message('viewer.fact.madeBy')}</dt><dd>{props.provenance.nodeTitle(image().runtimeId)}</dd></div>
+              <div><dt>{message('viewer.fact.workflow')}</dt><dd>{props.provenance.workflowName}</dd></div>
+              <Show when={props.provenance.showBackend}><div><dt>{message('viewer.fact.backend')}</dt><dd>{props.provenance.backendLabel}</dd></div></Show>
+            </dl>
+            <Show when={canReveal()}>
+              <SharedProductButton icon={FolderOpen} density="panel" pending={revealing()} onClick={() => void reveal()}>{message('outputFile.showInFolder')}</SharedProductButton>
+            </Show>
+            <Show when={revealFailed()}><ProductNotice tone="error">{message('outputFile.revealFailed')}</ProductNotice></Show>
+          </aside>
+        )}</Show>
+      </div>
+      <Show when={count() > 1}>
+        <ResultStrip count={count()} imageAt={imageAt} shown={index()} title={title}
+          compared={compare() === undefined ? undefined : { a: index(), b: compare()!.b }}
+          failure={failure} onLoad={recordSize} onError={(image, reason) => markFailed(image, reason)} onChoose={choose} />
+      </Show>
+    </div>
+  )
+}
+
+export function ExecutedImageViewer(props: ViewerResults & {
+  readonly initialIndex: number
+  readonly initialMode?: 'single' | 'side-by-side'
+  /** Where Open as tab moves the viewer; without it the viewer offers no tab. */
+  readonly tabs?: ViewerTabHost | undefined
+  readonly onRequestClose: () => void
+}) {
+  const message = useAppMessage()
+  const pageZoom = Math.max(1, Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1)
+  return (
     <ModalSurface
-      title={props.provenance.workflowName}
-      ariaLabel="Execution output viewer"
+      bare
+      title={message('viewer.title')}
       modalId="execution-images"
       testId="output-viewer"
       style={{
-        '--output-page-zoom': String(pageZoom),
-        // The shown video's shape, which sizes its picture so the controls sit right under it.
-        ...(() => {
-          const image = current()
-          const size = image !== undefined && isPlayableMedia(image.mediaType) ? naturalSizes().get(image.key) : undefined
-          return size === undefined ? {} : { '--viewer-video-aspect': `${size.width} / ${size.height}` }
-        })(),
-        width: `min(1120px, calc(100vw / ${pageZoom} - 24px))`,
-        height: `min(820px, calc(100vh / ${pageZoom} - 24px))`,
+        width: `calc(100vw / ${pageZoom} - 16px)`,
+        height: `calc(100vh / ${pageZoom} - 16px)`,
       }}
       onRequestClose={props.onRequestClose}
-      onKeyDown={(event) => {
-        if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) return
-        if (mode() !== 'single') return
-        if (event.key === 'ArrowLeft') { event.preventDefault(); page(-1) }
-        if (event.key === 'ArrowRight') { event.preventDefault(); page(1) }
-      }}
     >
-      <div class="output-viewer-toolbar" role="toolbar" aria-label="Image viewer controls">
-        <Show when={count() > 1}>
-        <ProductButton size="compact" type="button" aria-pressed={mode() === 'single'} onClick={() => setMode('single')}>Single</ProductButton>
-        <ProductButton size="compact" type="button" aria-label="Show all images" aria-pressed={mode() === 'grid'} onClick={() => { setGridPage(Math.floor(index() / 4)); setMode('grid') }}>Grid</ProductButton>
-        <Show when={comparable()}>
-        <ProductButton size="compact" type="button" aria-pressed={mode() === 'slider'} onClick={() => setMode('slider')}>Compare slider</ProductButton>
-        <ProductButton size="compact" type="button" aria-pressed={mode() === 'side-by-side'} onClick={() => setMode('side-by-side')}>Side by side</ProductButton>
-        </Show>
-        </Show>
-        <Show when={mode() === 'single'}>
-          <Show when={count() > 1}>
-          {/* An end has no button there rather than a greyed one; pressing up to an end keeps focus on the other button. */}
-          <Show when={index() > 0}>
-            <ProductButton ref={previousButton} icon={ChevronLeft} size="compact" type="button" aria-label="Previous image" onClick={() => { page(-1); if (index() <= 0) queueMicrotask(() => nextButton?.focus()) }}>Previous</ProductButton>
-          </Show>
-          <span data-testid="output-viewer-position" aria-live="polite">{index() + 1} / {count()}</span>
-          <Show when={index() < count() - 1}>
-            <ProductButton ref={nextButton} icon={ChevronRight} size="compact" type="button" aria-label="Next image" onClick={() => { page(1); if (index() >= count() - 1) queueMicrotask(() => previousButton?.focus()) }}>Next</ProductButton>
-          </Show>
-          </Show>
-          <Show when={!currentPlays()}>
-          <ProductButton size="compact" type="button" aria-label="Fit image" aria-pressed={scale() === 'fit'} onClick={() => setScale('fit')}>Fit</ProductButton>
-          <ProductButton size="compact" type="button" aria-label="100%" aria-pressed={scale() === 100} onClick={() => setScale(100)}>100%</ProductButton>
-          <ProductIconButton label={message('canvas.corner.zoomOut')} icon={Minus} onClick={() => setScale((value) => Math.max(25, (value === 'fit' ? 100 : value) - 25))} />
-          <ProductIconButton label={message('canvas.corner.zoomIn')} icon={Plus} onClick={() => setScale((value) => Math.min(400, (value === 'fit' ? 100 : value) + 25))} />
-          </Show>
-        </Show>
-        <Show when={mode() === 'grid' && count() > 4}>
-          <Show when={gridPage() > 0}><ProductButton icon={ChevronLeft} size="compact" type="button" onClick={() => setGridPage((page) => page - 1)}>{message('appView.images.previousShort')}</ProductButton></Show>
-          <span>{gridPage() * 4 + 1}<Show when={gridPage() * 4 + 1 < count()}>-{Math.min(count(), gridPage() * 4 + 4)}</Show> of {count()}</span>
-          <Show when={(gridPage() + 1) * 4 < count()}><ProductButton icon={ChevronRight} size="compact" type="button" onClick={() => setGridPage((page) => page + 1)}>{message('appView.images.nextShort')}</ProductButton></Show>
-        </Show>
-      </div>
-      <Show when={mode() === 'slider' || mode() === 'side-by-side'}>
-        <div class="output-compare-controls"><CompareSide name="Left" /><CompareSide name="Right" /></div>
-        <Show when={mode() === 'slider'}>
-          <label class="output-compare-range">Compare split: {split()}%
-            <ProductSlider min={0} max={100} value={split()} ariaLabel="Compare split" onInput={setSplit} />
-          </label>
-        </Show>
-        <div class="output-compare-stage" classList={{ slider: mode() === 'slider' }} data-testid="output-compare-stage">
-          <For each={[current, right]}>{(image, side) => <Show when={image()} keyed>{(selected) =>
-            <figure style={mode() === 'slider' && side() === 0 ? { 'clip-path': `inset(0 ${100 - split()}% 0 0)`, 'z-index': 1 } : {}}>
-              <Show when={!failedKeys().has(selected.key)} fallback={<span role="alert">{failedKeys().get(selected.key)}</span>}>
-              <ViewerImage image={selected} alt={`${side() === 0 ? 'Left' : 'Right'} image ${selected.batchIndex === undefined ? (side() === 0 ? index() : rightIndex()) + 1 : selected.batchIndex + 1}`}
-                fit onLoad={(element) => recordSize(selected, element)} onError={(message) => markFailed(selected.key, message)} />
-              </Show>
-            </figure>
-          }</Show>}</For>
-        </div>
-      </Show>
-      <Show when={mode() === 'single' || mode() === 'grid'}>
-      <Show when={mode() === 'grid'} fallback={
-        <Show when={current()} keyed fallback={<div class="output-viewer-unavailable" role="alert">No execution images are available.</div>}>
-          {(image) => (
-            <div class="output-viewer-single" classList={{ compact: compactLayout }}>
-              <div class="output-viewer-stage" data-testid="output-viewer-image" data-scale={isPlayableMedia(image.mediaType) ? undefined : scale()}
-                data-media={isPlayableMedia(image.mediaType) ? image.mediaType.split('/')[0] : undefined}>
-                <Show
-                  when={!failedKeys().has(image.key)}
-                  fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failedKeys().get(image.key)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}
-                >
-                  <Show when={isPlayableMedia(image.mediaType)} fallback={
-                    <ViewerImage
-                      image={image}
-                      alt={executedImageLabel(image, index(), count())}
-                      fit={scale() === 'fit'}
-                      checker
-                      style={imageStyle(image)}
-                      onLoad={(element) => recordSize(image, element)}
-                      onError={(message) => markFailed(image.key, message)}
-                    />
-                  }>
-                    <ViewerMedia item={image}
-                      onDimensions={(size) => { if (size.width > 0 && size.height > 0) setNaturalSizes((current) => new Map([...current].slice(-63)).set(image.key, size)) }}
-                      onDuration={(seconds) => setLengths((current) => new Map([...current].slice(-63)).set(image.key, seconds))}
-                      onError={(message) => markFailed(image.key, message)} videoFacts={props.videoFacts} />
-                  </Show>
-                </Show>
-              </div>
-              <aside class="output-viewer-details" aria-label="Selected output identity">
-                <h3>{props.provenance.nodeTitle(image.runtimeId)}<Show when={count() > 1}><span class="output-viewer-grid-identity"> {message('outputs.image.position', { index: index() + 1, count: count() })}</span></Show></h3>
-                <ExecutedImageFacts image={image} pictureCount={props.batch?.count ?? props.images.filter((entry) => entry.runtimeId === image.runtimeId && entry.outputId === image.outputId).length} backendLabel={props.provenance.showBackend ? props.provenance.backendLabel : undefined} dimensions={naturalSizes().get(image.key)} length={lengths().get(image.key)} revealing={revealing()} {...(canReveal() ? { onReveal: () => void reveal() } : {})} />
-                <Show when={revealFailed()}><ProductNotice tone="error">{message('outputFile.revealFailed')}</ProductNotice></Show>
-              </aside>
-            </div>
-          )}
-        </Show>
-      }>
-        <div class="output-viewer-grid" data-testid="output-viewer-grid" role="list" aria-label={`${count()} execution images`}>
-          <For each={gridImages()}>{({ image, index: itemIndex }) => (
-            <div role="listitem">
-              <ProductButton
-                size="compact"
-                type="button"
-                aria-label={executedImageLabel(image, itemIndex, count())}
-                aria-pressed={itemIndex === index()}
-                onClick={() => select(itemIndex)}
-              >
-                <span class="output-viewer-grid-preview" data-media={isPlayableMedia(image.mediaType) ? '' : undefined}>
-                  <Show when={!isPlayableMedia(image.mediaType)} fallback={<ProductIcon icon={image.mediaType.startsWith('video/') ? Film : AudioLines} />}>
-                  <Show when={!failedKeys().has(image.key)} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={image} alt="" checker onLoad={(element) => recordSize(image, element)} onError={(message) => markFailed(image.key, message)} />
-                  </Show>
-                  </Show>
-                </span>
-                <span class="output-viewer-grid-position">{props.provenance.nodeTitle(image.runtimeId)}</span>
-                <span class="output-viewer-grid-identity">{message('outputs.image.position', { index: itemIndex + 1, count: count() })}</span>
-                <Show when={image.name}><span class="output-viewer-grid-identity">{image.name}</span></Show>
-              </ProductButton>
-            </div>
-          )}</For>
-        </div>
-      </Show>
-      </Show>
+      <ViewerBody images={props.images} batch={props.batch} provenance={props.provenance} backendUrl={props.backendUrl} videoFacts={props.videoFacts}
+        initialIndex={props.initialIndex} initialSideBySide={props.initialMode === 'side-by-side'}
+        onClose={props.onRequestClose}
+        onOpenAsTab={props.tabs === undefined ? undefined : (index) => {
+          openViewerTab(props.tabs!, { images: props.images, batch: props.batch, provenance: props.provenance, backendUrl: props.backendUrl, videoFacts: props.videoFacts }, index)
+          props.onRequestClose()
+        }} />
     </ModalSurface>
   )
 }

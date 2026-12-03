@@ -18,6 +18,8 @@ export function VideoPreview(props: {
   readonly onPreferences?: ((preferences: VideoPreferences) => void) | undefined
   readonly onActiveChange?: ((active: boolean) => void) | undefined
   readonly onDimensions?: (dimensions: { width: number; height: number }) => void
+  /** The video's length in seconds, for a heading that shows it. */
+  readonly onDuration?: ((seconds: number) => void) | undefined
   /** Whether the video starts by itself, from Settings; otherwise the preferences say. */
   readonly autoplay?: boolean | undefined
   /** The video's size and frame rate for a heading: "1280 x 720, 24 fps". */
@@ -246,6 +248,7 @@ export function VideoPreview(props: {
       if (index !== current) void seek(index)
     }
   }
+  createEffect(() => { if (total() > 0) props.onDuration?.(total()) })
   // The original size when the engine reports it, else the size the browser decoded.
   createEffect(() => {
     const known = inspection()
