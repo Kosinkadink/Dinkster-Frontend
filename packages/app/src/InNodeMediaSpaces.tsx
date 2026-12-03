@@ -1,5 +1,5 @@
 import type { Json } from '@dinkster/core'
-import { CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaPlayback, CanvasMediaSummary, CanvasTrimStrip, type CanvasCropBox } from '@dinkster/ui'
+import { CANVAS_CROP_REACH, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaPlayback, CanvasMediaSummary, CanvasTrimStrip, type CanvasCropBox } from '@dinkster/ui'
 import { Show, createEffect, createMemo, createSignal } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
@@ -67,7 +67,7 @@ export function CropSpace(props: MediaSpaceProps) {
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
-      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video}
+      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video} inset={CANVAS_CROP_REACH}
         sourceBox={source().media.box} frames={source().media.frames} sourceFps={source().sourceFps} fps={source().media.fps}
         onError={() => setFailed(true)}>
         <Show when={draft() ?? normalized()}>{(box) => <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}

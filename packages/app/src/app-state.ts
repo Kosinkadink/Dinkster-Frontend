@@ -9895,13 +9895,14 @@ export class AppState {
    * answers: this browser's copy or the table the always-on process recorded
    * from the engine, whichever was recorded last.
    */
-  async loadKeptSchemas(): Promise<void> {
+  async loadKeptSchemas(readyToBuild?: Promise<unknown>): Promise<void> {
     const project = activeProjectId()
     await Promise.all(this.backends.get().map(async (backend) => {
       const kept = newerKeptTable(...await Promise.all([
         readKeptSchemas(backend.baseUrl, project),
         backend.connection.fetchProvisionalSchemas(),
       ]))
+      await readyToBuild
       if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) ||
           kept === undefined || backend.registry.get() !== undefined) return
       backend.keptRegistry.set(keptRegistry(backend.id, kept))

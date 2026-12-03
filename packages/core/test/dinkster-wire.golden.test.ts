@@ -555,6 +555,24 @@ describe('Dinkster schema wire', () => {
     }
   })
 
+  it('decodes a setting found upstream on an optional field with no default', () => {
+    const image = { kind: 'input', id: 'images', type: concrete('IMAGE') }
+    const setting = (row: Record<string, unknown>) => parseDinksterSchema('SettingsFixture', { outputNode: true, body: [image, {
+      kind: 'input', id: 'model', type: concrete('ASSET'), required: false, automatic: { upstream: 'model', input: 'images' }, ...row,
+    }] } as never)
+    const decoded = setting({})
+    expect(decoded.diagnostics).toEqual([])
+    expect(inputsOf(decoded.schema!).find((input) => input.id === 'model')?.automatic).toEqual({ upstream: 'model', input: 'images' })
+    const cfg = setting({ id: 'cfg', type: { kind: 'union', types: ['INT', 'FLOAT'] }, automatic: { upstream: 'cfg', input: 'images' } })
+    expect(inputsOf(cfg.schema!).find((input) => input.id === 'cfg')?.automatic).toEqual({ upstream: 'cfg', input: 'images' })
+    for (const invalid of [
+      { default: null, required: true }, { type: concrete('STRING'), default: 'x' }, { type: concrete('STRING') },
+      { automatic: { upstream: 'width', input: 'images' } }, { automatic: { upstream: 'model', input: 'images', extra: 1 } },
+    ]) {
+      expect(setting(invalid).schema).toBeUndefined()
+    }
+  })
+
   it('keeps socketless widget values positional and compilable in direct and nested inputs', () => {
     const fields = [
       { kind: 'input', id: 'color', type: concrete('STRING'), default: '#123456', pin: false, widget: { type: 'COLOR' } },

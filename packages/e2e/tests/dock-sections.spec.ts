@@ -138,7 +138,7 @@ test('a bottom-zone panel docks into the right zone', async ({ page }) => {
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
   await page.mouse.move(to.x, to.y, { steps: 4 })
-  await expect(page.getByTestId('panel-drag-target')).toHaveAttribute('data-allowed', 'true')
+  await expect(strip.locator('.panel-tab-drop-slot')).toBeVisible()
   await page.mouse.up()
 
   expect((await zoneSections(page, 'right')).flat()).toContain('logs')
@@ -158,7 +158,7 @@ test('the bottom zone splits into side-by-side sections', async ({ page }) => {
   await page.mouse.move(queueFrom.x, queueFrom.y)
   await page.mouse.down()
   await page.mouse.move(stripTo.x, stripTo.y, { steps: 4 })
-  await expect(page.getByTestId('panel-drag-target')).toHaveAttribute('data-allowed', 'true')
+  await expect(bottomStrip.locator('.panel-tab-drop-slot')).toBeVisible()
   await page.mouse.up()
   expect(await page.evaluate(() =>
     (window.__dinksterTest!.app as unknown as SectionedTestApp).panels.placementOf('runs'))).toBe('bottom')

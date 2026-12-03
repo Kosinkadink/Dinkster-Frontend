@@ -249,7 +249,7 @@
   text-transform: uppercase;
 }
 .asset-match-candidates button:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
-.asset-match-candidates button:disabled { color: var(--dinkster-text-disabled); cursor: not-allowed; opacity: var(--dinkster-interaction-disabled-opacity); }
+.asset-match-candidates button:disabled { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .asset-selection-summary,
 .asset-unresolved-import,
 .asset-browser-section {

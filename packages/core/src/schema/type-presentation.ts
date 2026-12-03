@@ -7,6 +7,7 @@ export const typeDisplayAliases: Readonly<Record<string, string>> = Object.freez
     'comfy.IMAGE': 'IMAGE',
     'comfy.MASK': 'MASK',
     REGION: 'regions',
+    POINTS: 'points',
   }),
 )
 

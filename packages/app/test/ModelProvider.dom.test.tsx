@@ -37,7 +37,7 @@ it('masks and clears private input, confirms forgetting, and never starts a mode
     fetchModelSettings: async () => settings, onMountsChanged: () => () => {},
     updateModelSettings: async () => settings, setModelLocationEnabled: async () => settings,
   }
-  const dispose = render(() => <ModelSettings connection={folders} providerConnection={connection} backendLabel="Engine" backendUrl="https://remote.example" />, root)
+  const dispose = render(() => <ModelSettings connection={folders} providerConnection={connection} backendUrl="https://remote.example" />, root)
   try {
     await Promise.resolve(); await Promise.resolve()
     expect(root.querySelector('[data-testid="model-provider"]')).toBeNull()

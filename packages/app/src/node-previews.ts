@@ -487,7 +487,10 @@ export function deriveNodePreviewSurface(args: {
   const decoded = args.loader.resolve(source)
   const batch = source.imageBatch
   const refusal = source.refusal
-  const batchShape = batch?.imageAt(Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, batch.count - 1))).descriptor?.meta?.['shape'] as readonly number[] | undefined
+  const batchDescriptor = batch?.imageAt(Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, batch.count - 1))).descriptor
+  const batchShape = batchDescriptor?.typeId === 'POINTS'
+    ? [batch!.count, batchDescriptor.meta!['height'] as number, batchDescriptor.meta!['width'] as number]
+    : batchDescriptor?.meta?.['shape'] as readonly number[] | undefined
   if (refusal !== undefined) executedOutput = { key: args.outputKey, images: [], count: 1, index: 0, mediaKind: 'image', refusal }
   if (batch !== undefined) {
     executedOutput = {

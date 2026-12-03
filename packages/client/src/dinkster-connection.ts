@@ -4321,10 +4321,11 @@ export class DinksterConnection {
       ...(payload.importMount !== undefined ? { importMount: payload.importMount as string | null } : {}) }
   }
 
-  async updateProjectFolders(mounts: readonly string[], outputMount: string | null): Promise<void> {
+  /** `inputMount` names the folder files added to this project are copied to; omitted keeps it. */
+  async updateProjectFolders(mounts: readonly string[], outputMount: string | null, inputMount?: string): Promise<void> {
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/projects/${encodeURIComponent(this.project ?? 'default')}`, {
       method: 'PUT', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mounts, outputMount }),
+      body: JSON.stringify({ mounts, outputMount, ...(inputMount === undefined ? {} : { inputMount }) }),
     })
     if (!res.ok) throw await requestFailure(res, 'error')
   }

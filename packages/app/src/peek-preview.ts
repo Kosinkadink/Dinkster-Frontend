@@ -124,8 +124,12 @@ export class ImageBatchUnsupportedError extends Error {
   constructor() { super('IMAGE batch preview unavailable: backend does not advertise the PNG batch parameter.') }
 }
 
-/** Only a declared IMAGE batch axis is pageable; list length is a separate axis. */
+/** Image batches and Points frames are pageable; list length is a separate axis. */
 export function imageBatchCount(descriptor: ValueDescriptor): number | undefined {
+  if (descriptor.typeId === 'POINTS') {
+    const count = descriptor.meta?.['frameCount']
+    return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : undefined
+  }
   if (!/(?:^|\.)image$/i.test(parseAssetTypeId(descriptor.typeId) ?? descriptor.typeId)) return undefined
   const shape = descriptor.meta?.['shape']
   if (!Array.isArray(shape) || shape.length !== 4 || ![1, 2, 3, 4].includes(shape[3] as number)) return undefined
@@ -319,7 +323,10 @@ export async function fetchPeekRendition(
     for (const info of renditions) {
       const { kind } = info
       if (batchCount !== undefined) {
-        const shape = peeked.descriptor.meta!['shape'] as number[]
+        const meta = peeked.descriptor.meta!
+        const shape = peeked.descriptor.typeId === 'POINTS'
+          ? [batchCount, meta['height'] as number, meta['width'] as number]
+          : meta['shape'] as number[]
         const maxEdge = info.limits?.['maxEdge']
         const scale = maxEdge !== undefined && maxEdge > 0 ? Math.min(1, maxEdge / Math.max(shape[1]!, shape[2]!)) : 1
         if (Math.ceil(shape[1]! * scale) * Math.ceil(shape[2]! * scale) > 16 * 1024 * 1024) {
