@@ -80,7 +80,6 @@ export function createBootIndicatorElement(): {
   el.className = 'boot-indicator'
   el.innerHTML = [
     '<div class="boot-indicator-inner">',
-    '<img class="brand-symbol boot-indicator-pulse" src="/branding/svg/dinkster-symbol-color.svg" alt="" />',
     '<div class="brand-wordmark boot-indicator-name">',
     '<img class="brand-on-dark" src="/branding/svg/dinkster-wordmark-color-dark.svg" alt="Dinkster" />',
     '<img class="brand-on-light" src="/branding/svg/dinkster-wordmark-color-light.svg" alt="Dinkster" />',

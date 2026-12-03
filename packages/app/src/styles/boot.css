@@ -16,15 +16,8 @@
   flex-direction: column;
   align-items: center;
   gap: 14px;
-}
-.boot-indicator-pulse {
-  width: 64px;
-  height: 64px;
-  animation: dinkster-boot-pulse 1.4s ease-in-out infinite;
-}
-@keyframes dinkster-boot-pulse {
-  0%, 100% { opacity: 0.65; }
-  50% { opacity: 1; }
+  /* Keep the wordmark in place without the separate symbol above it. */
+  padding-top: 78px;
 }
 .boot-indicator-name {
   font-size: var(--dinkster-type-title-size);
@@ -35,8 +28,4 @@
 .boot-indicator-waiting {
   font-size: var(--dinkster-type-metadata-size);
   color: var(--dinkster-text-secondary);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .boot-indicator-pulse { animation: none; }
 }

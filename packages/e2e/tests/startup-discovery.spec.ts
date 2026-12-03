@@ -39,9 +39,14 @@ test('slow font startup shows the boot message before the native shell', async (
   await page.route('/api/nodes*', (route) => route.fulfill({ json: NATIVE_TABLE }))
   try {
     await page.goto('/', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.boot-indicator img:visible')).toHaveCount(1)
+    await expect(page.locator('.boot-indicator img:visible')).toHaveAttribute('alt', 'Dinkster')
     await expect(page.locator('.boot-indicator-waiting')).toHaveText('Starting Dinkster...')
     await expect(page.locator('.boot-indicator-waiting')).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('native-font-startup.png') })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.boot-indicator img:visible')).toHaveCount(1)
+    await expect(page.locator('.boot-indicator img:visible')).toHaveAttribute('alt', 'Dinkster')
   } finally {
     await page.evaluate(() => Reflect.get(window, 'releaseStartupFonts')())
   }
