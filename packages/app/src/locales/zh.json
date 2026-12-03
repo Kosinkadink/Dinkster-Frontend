@@ -1110,6 +1110,7 @@
   "assets.models.hiddenFact": "已在此项目中隐藏",
   "assets.notice.noOutput": "未设置输出挂载。",
   "assets.readingFolder": "正在读取文件夹...",
+  "assets.sourceReading": "读取中",
   "assets.order.label": "文件排序",
   "assets.order.newest": "最新优先",
   "assets.order.name": "名称",

@@ -1085,6 +1085,7 @@
   "assets.models.hiddenFact": "hidden in this project",
   "assets.notice.noOutput": "No output mount is set.",
   "assets.readingFolder": "Reading folder...",
+  "assets.sourceReading": "Reading",
   "assets.order.label": "Sort files",
   "assets.order.newest": "Newest first",
   "assets.order.name": "Name",

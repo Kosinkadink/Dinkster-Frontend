@@ -72,7 +72,7 @@ export function AssetSelectionEditor(props: {
     <Show when={!error()}>
     <div class="asset-editor-body">
       <section class="asset-browser-section" aria-label="Source options" inert={reading()} aria-busy={reading()}>
-        <Show when={options() !== undefined} fallback={<p class="asset-source-description">Reading</p>}>
+        <Show when={options() !== undefined} fallback={<p class="asset-source-description">{message('assets.sourceReading')}</p>}>
           <CollectionPanel sources={sources()} variant="select" defaultMode="list" searchPriority="primary"
             searchLabel="Search source options" searchPlaceholder="Search source options"
             pick={{ pickable: () => true, onPick: (entry) => setSelected(entry.id), selected: (entry) => entry.id === selected() }}
@@ -84,7 +84,7 @@ export function AssetSelectionEditor(props: {
         <header class="asset-section-heading"><div><span class="asset-section-eyebrow">Selection</span>
           <h3>{selected() ?? 'Nothing selected'}</h3></div></header>
         <Show when={displayed()} fallback={<p class="asset-source-description">{options() === undefined
-          ? 'Reading' : selected() === undefined
+          ? message('assets.sourceReading') : selected() === undefined
             ? 'Choose a source option from the list.' : 'This option is not currently available under the granted roots.'}</p>}>
           {(option) => <p class="asset-source-description">{option().shape === 'literal' ? 'This option opens no file.'
             : option().shape === 'pair' ? 'Both files are resolved together inside one granted root.'
