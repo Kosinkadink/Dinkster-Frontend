@@ -495,7 +495,8 @@ test('without an active workflow Runs shows all workflows, and the earlier choic
   await expect(scope).toHaveAttribute('data-selected-id', 'all')
   await chooseRunScope(page, 'workflow')
   await page.evaluate((ids) => {
-    for (const id of ids) window.__dinksterTest!.app.pages.close(id)
+    const pages = (window.__dinksterTest!.app as unknown as { pages: { close(id: string): void } }).pages
+    for (const id of ids) pages.close(id)
   }, [boardTab, pageTab])
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
