@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { widgetValueText } from '@dinkster/canvas'
-import { copyText, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
+import { copyText, animateProductNumber, createProductMenuPresence, createPageLoad, retainedPageRead, ProductDisclosure } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -2982,29 +2982,31 @@ export function App(props: {
     onCleanup(() => controller.abort())
   })
   const account = createAccountSession(() => app.connection, '')
-  const [projectList, setProjectList] = createSolidSignal<readonly ProductProject[]>()
-  const [projectListFailed, setProjectListFailed] = createSolidSignal(false)
+  const projectPrincipal = createMemo(() => {
+    const connection = backends()[0]?.connection
+    return connection ? useSignal(connection.principalGeneration) : () => 0
+  })
+  const projectList = createMemo(() => {
+    const connection = backends()[0]?.connection
+    const generation = projectPrincipal()()
+    const page = createPageLoad<readonly ProductProject[]>()
+    let controller: AbortController | undefined
+    const read = async (): Promise<readonly ProductProject[]> => {
+      controller?.abort()
+      controller = new AbortController()
+      if (!connection) throw new Error(message('request.projectsLoadFailed'))
+      const answer = await connection.listProjects(undefined, controller.signal)
+      return answer.items.filter((project) => !project.deleted).map(({ id, name }) => ({ id, name }))
+    }
+    onCleanup(() => controller?.abort())
+    return { page, read: connection ? retainedPageRead(connection, JSON.stringify(['project-menu', generation]), read) : read }
+  })
   const [projectsFocusNew, setProjectsFocusNew] = createSolidSignal(false)
-  let projectListRead: AbortController | undefined
   // The menu shows the first page of projects, read again each time it opens.
   const readProjectList = (): void => {
-    projectListRead?.abort()
-    setProjectListFailed(false)
-    const backend = backends()[0]
-    if (backend === undefined) {
-      setProjectListFailed(true)
-      return
-    }
-    const controller = new AbortController()
-    projectListRead = controller
-    backend.connection.listProjects(undefined, controller.signal).then((page) => {
-      setProjectListFailed(false)
-      setProjectList(page.items.filter((project) => !project.deleted).map(({ id, name }) => ({ id, name })))
-    }, () => {
-      if (!controller.signal.aborted) setProjectListFailed(true)
-    })
+    const current = projectList()
+    void current.page.load(current.read)
   }
-  onCleanup(() => projectListRead?.abort())
   const openProjects = (focusNewProject: boolean): void => {
     setProjectsFocusNew(focusNewProject)
     app.modalPanel.set('projects')
@@ -3616,8 +3618,8 @@ export function App(props: {
             }>{(name) => (
               <ProductProjectMenu
                 name={name}
-                projects={projectList()?.filter((project) => project.id !== activeProjectId())}
-                failed={projectListFailed()}
+                projects={projectList().page.value()?.filter((project) => project.id !== activeProjectId())}
+                failed={projectList().page.error() !== undefined}
                 onOpen={readProjectList}
                 onSwitch={switchProject}
                 onOpenWindow={openProjectWindow}

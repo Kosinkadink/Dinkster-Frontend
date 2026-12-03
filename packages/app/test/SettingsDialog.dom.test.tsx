@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
 import { render } from 'solid-js/web'
-import { createSignal } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { DinksterConnection, RequestFailure, type LibraryStorage, type ModelSettingsState, type PackSettings } from '@dinkster/client'
 import { asConnectionId, createSignal as coreSignal, registerCatalog, setLocale, t } from '@dinkster/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -340,7 +340,8 @@ describe('SettingsDialog search', () => {
       fetchLibraryStorage: () => storageRead, updateLibraryStorageLimit: async () => {},
       clearLibraryStorage: async () => { throw new Error('Clear must remain blocked') } }
     const root = document.createElement('div'); document.body.append(root)
-    const unmount = render(() => <LibraryStorageSettings connection={connection} />, root)
+    const [visible, setVisible] = createSignal(true)
+    const unmount = render(() => <Show when={visible()}><LibraryStorageSettings connection={connection} /></Show>, root)
     const button = (name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === name)!
     const reading = () => root.querySelector<HTMLButtonElement>('#library-storage-reading')
     try {
@@ -350,6 +351,18 @@ describe('SettingsDialog search', () => {
       finishSettings(enabled)
       await vi.waitFor(() => expect(reading()?.getAttribute('aria-checked')).toBe('true'))
       expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
+      let finishReopen!: (value: LibraryStorage) => void
+      settingsRead = Promise.resolve(enabled)
+      storageRead = new Promise((resolve) => { finishReopen = resolve })
+      setVisible(false)
+      setVisible(true)
+      expect(reading()?.getAttribute('aria-checked')).toBe('true')
+      expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
+      expect(root.textContent).not.toContain('Loading storage sizes')
+      const restored = reading()
+      finishReopen(status)
+      await vi.waitFor(() => expect(root.querySelector('[aria-busy="true"]')).toBeNull())
+      expect(reading()).toBe(restored)
       const mounted = reading()
       storageRead = Promise.reject(new RequestFailure('GET', '/api/library/storage', 503, 'Accounting unavailable'))
       button('Refresh').click()
