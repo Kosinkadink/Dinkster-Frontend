@@ -106,6 +106,7 @@ try {
           await expect(facts).toContainText('3 GB')
           await expect(facts).toContainText('Includes the shared software store')
         }
+        await page.waitForTimeout(750)
         await page.screenshot({ path: `${out}/${name}-failed.png`, fullPage: true })
         if (state === 'failure') {
           recovered = true
