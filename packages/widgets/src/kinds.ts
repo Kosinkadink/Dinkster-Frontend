@@ -1296,6 +1296,7 @@ const mediaPreviewRenderer = (
 
 export const imagePreviewRenderer = mediaPreviewRenderer('core.image-preview', 'image', 'image')
 export const videoPreviewRenderer = mediaPreviewRenderer('core.video-preview', 'video', 'video')
+export const audioPreviewRenderer = mediaPreviewRenderer('core.audio-preview', 'audio', 'audio')
 // model3d claims the model/* MIME family (model/gltf-binary and model/ply
 // gaussian splats today); the host
 // renders a poster still in-canvas and mounts an orbit viewport on demand.
@@ -1325,7 +1326,7 @@ export function registerCoreWidgets(doors: WidgetRegistrationDoors): void {
     multiSelectView, listView, colorView, integerColorView, curveView, compositorView, assetView, secretView, mountView, load3dView, videoEditView, buttonView, markdownView, audioRecordView, webcamView, boundingBoxView, imageCompareView, videoFramesView, painterView, cameraAngleView, saveTargetView]) {
     doors.widgetView(view.id, view as WidgetView)
   }
-  for (const renderer of [imagePreviewRenderer, videoPreviewRenderer, model3dPreviewRenderer]) {
+  for (const renderer of [imagePreviewRenderer, videoPreviewRenderer, audioPreviewRenderer, model3dPreviewRenderer]) {
     doors.previewRenderer(renderer.id, renderer)
   }
 }

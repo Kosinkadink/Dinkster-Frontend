@@ -1151,7 +1151,7 @@ export function NodeMediaOverlay(props: {
         }</Show>
         <div class="node-media-body">
           <Show when={props.media.kind === 'video'} fallback={
-            <AudioTransport media={props.media} interactive onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
+            <AudioTransport media={props.media} interactive decodeWaveform={props.media.audio === undefined} onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
           }>
             <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
               autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload}
@@ -1959,7 +1959,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       opacity: paint.opacity,
       paintScale: paint.scale,
       ...(node === undefined ? {} : {
-        node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
+        node: dragged({ x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }, item.id),
       }),
       ...(resized?.id !== item.id || preview === undefined ? {} : {
         preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
@@ -1994,7 +1994,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const active = activeCanvasMedia()
     const selected = selectedNodeIds()
     return boundedVisibleOverlayKeys(
-      mediaPreviews(),
+      [...mediaPreviewById().values()],
       (item) => item.id,
       (item) => mediaScreenRect(item.node, item.preview, viewport, canvas) !== undefined,
       (item) => active.has(`media:${item.id}`) || selected.has(item.id),
@@ -2008,7 +2008,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const selected = selectedNodeIds()
     const viewer = outputViewerKey()
     return boundedVisibleOverlayKeys(
-      outputImagePreviews().filter((item) => item.output.count > 1 || item.download !== undefined || item.output.batch !== undefined || item.output.refusal !== undefined || item.output.images[item.output.index]?.virtualPath !== undefined),
+      [...outputImagePreviewByKey().values()].filter((item) => item.output.count > 1 || item.download !== undefined || item.output.batch !== undefined || item.output.refusal !== undefined || item.output.images[item.output.index]?.virtualPath !== undefined),
       (item) => item.output.key,
       (item) => {
         const rect = mediaScreenRect(item.node, item.preview, viewport, canvas)

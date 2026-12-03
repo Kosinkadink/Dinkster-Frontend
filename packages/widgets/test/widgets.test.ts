@@ -336,12 +336,12 @@ describe('registry', () => {
     expect(r.viewsFor('INT')).toEqual([alt, base])
   })
 
-  it('registers consumed core image, video, and model3d preview renderers by MIME channel', () => {
+  it('registers consumed core media preview renderers by MIME channel', () => {
     const r = registry()
     expect(r.previewRendererFor('image/png')?.mediaKind).toBe('image')
     expect(r.previewRendererFor('video/webm')?.mediaKind).toBe('video')
     expect(r.previewRendererFor('model/gltf-binary')?.mediaKind).toBe('model3d')
-    expect(r.previewRendererFor('audio/wav')).toBeUndefined()
+    expect(r.previewRendererFor('audio/wav')?.mediaKind).toBe('audio')
     expect(r.previewRendererFor('application/json')).toBeUndefined()
   })
 
