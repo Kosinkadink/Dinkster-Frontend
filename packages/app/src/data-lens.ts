@@ -112,7 +112,12 @@ const projectRecordedOutputs = (
       // A list reads as its count; a model, a conditioning or the like has nothing to read.
       const lengths = new Set(summaries.map((summary) => summary.length))
       rows.push(lengths.size === 1
-        ? { label, port: outputId, text: t('canvas.results.count', { count: summaries[0]!.length!, amount: String(summaries[0]!.length!) }), tone: exact ? 'value' : 'stale' }
+        ? {
+            label, port: outputId,
+            text: t('canvas.results.count', { count: summaries[0]!.length!, amount: String(summaries[0]!.length!) }),
+            shortText: String(summaries[0]!.length!),
+            tone: exact ? 'value' : 'stale',
+          }
         : { label, port: outputId, text: t('canvas.results.varies'), tone: 'muted' })
     }
   }

@@ -81,7 +81,7 @@ describe('deriveDataPanels: output rows', () => {
       runtimeIdsOf: (id) => [id],
       frozen: true,
     })
-    expect(panels['a']).toEqual([{ label: 'imgs', port: 'imgs', text: '48 items', tone: 'value' }])
+    expect(panels['a']).toEqual([{ label: 'imgs', port: 'imgs', text: '48 items', shortText: '48', tone: 'value' }])
   })
 
   it('projects exactly one unambiguous string through the data-lens truth source', () => {

@@ -406,6 +406,8 @@ export interface DataPanelRow {
   /** The output this row reports: the row sits on that output pin's line. */
   readonly port?: string
   readonly text: string
+  /** Shown instead of text when text does not fit, such as a list's count without its word. */
+  readonly shortText?: string
   readonly accessibleDescription?: string
   readonly tone?: 'value' | 'muted' | 'stale'
 }
@@ -5805,7 +5807,10 @@ export class CanvasRenderer {
       const clockRoom = stale ? paint.clockSize + paint.clockGap : 0
       // Values italicize like companions ("derived, not stored").
       ctx.font = `${result.tone === 'muted' ? '' : 'italic '}${valueSize}px ${t.fontFamily}`
-      const text = fitText(ctx, result.text, Math.max(0, end - left - clockRoom))
+      const room = Math.max(0, end - left - clockRoom)
+      const text = result.shortText !== undefined && measureWidth(ctx, result.text) > room
+        ? fitText(ctx, result.shortText, room)
+        : fitText(ctx, result.text, room)
       if (text === '') continue
       ctx.fillStyle = result.tone === 'muted' ? t.colors.label : t.colors.companionValue
       ctx.textAlign = 'right'
