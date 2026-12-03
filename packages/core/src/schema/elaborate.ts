@@ -748,10 +748,11 @@ export const DEFAULT_ELAB_BUDGET: ElabBudget = {
 
 /**
  * The facts the engine reads from a chosen file. A video also gives its
- * stream's ticks per second and the time its first frame starts at, which a
- * picture before a run needs to keep the frames a run keeps.
+ * stream's ticks per second, the time its first frame starts at, and how many
+ * frames sit off even spacing, which a picture before a run needs to keep the
+ * frames a run keeps.
  */
-export type FileFactName = 'width' | 'height' | 'frames' | 'fps' | 'duration' | 'tickRate' | 'startTime'
+export type FileFactName = 'width' | 'height' | 'frames' | 'fps' | 'duration' | 'tickRate' | 'startTime' | 'unevenFrames'
 
 export interface ElaborateOptions {
   readonly budget?: Partial<ElabBudget>

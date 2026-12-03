@@ -277,12 +277,13 @@ const zero: Ratio = [0n, 1n]
  * Trims follow the run step by step: Trim Video turns frames into seconds
  * over the frames that reach it (round(duration * fps)), a trim at start 0
  * keeping the rest passes the video on, and a later trim adds the earlier
- * starts to its own and replaces the earlier ones; the engine then keeps
- * `min(duration, what is left)` from the start, and the frames whose times
- * fall in that window, compared in the stream's ticks when the file's facts
- * give them.
+ * starts to its own and replaces the earlier ones; the engine then counts a
+ * start before 0 from the end, keeps `min(duration, what is left)` from the
+ * start, and the frames whose times fall in that window, compared in the
+ * stream's ticks when the file's facts give them. When the facts say some
+ * frames sit off even spacing, a trim gives only a run knows.
  */
-export function applyMediaEdits(facts: { readonly width: number; readonly height: number; readonly duration?: number; readonly fps?: number; readonly frameCount?: number; readonly tickRate?: number; readonly startTime?: number },
+export function applyMediaEdits(facts: { readonly width: number; readonly height: number; readonly duration?: number; readonly fps?: number; readonly frameCount?: number; readonly tickRate?: number; readonly startTime?: number; readonly unevenFrames?: number },
   edits: readonly MediaEdit[]): EditedMedia | string {
   let box = { x: 0, y: 0, width: facts.width, height: facts.height }
   let size = { width: facts.width, height: facts.height }
@@ -299,9 +300,16 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   const unknownLength = 'the length of the video is not known before a run'
   const baseFrames = (): number[] | string => base ?? (sourceCount === undefined ? unknownLength : Array.from({ length: sourceCount }, (_, index) => index))
   // The engine's trim_window: the seconds kept from the start.
+  // A start before 0 counts from the end, as trim_window does: max(0, duration + start).
+  const startOf = (trim: { start: number }): Ratio => {
+    const start = ratioOf(trim.start)
+    if (!below(start, zero)) return start
+    const fromEnd = plus(baseDuration!, start)
+    return below(fromEnd, zero) ? zero : fromEnd
+  }
   const kept = (trim: { start: number; length: number }): Ratio | string => {
     if (baseDuration === undefined) return unknownLength
-    const start = ratioOf(trim.start)
+    const start = startOf(trim)
     const left = below(start, baseDuration) ? plus(baseDuration, times(start, [-1n, 1n])) : zero
     const length = ratioOf(trim.length)
     const selected = trim.length > 0 && below(length, left) ? length : left
@@ -313,7 +321,7 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
     const selected = kept(held)
     if (typeof selected === 'string') return selected
     const rate = ratioOf(fps!)
-    const start = ratioOf(held.start)
+    const start = startOf(held)
     const end = plus(start, selected)
     const time = (index: number): Ratio => ratio(BigInt(index) * rate[1], rate[0])
     if (facts.tickRate === undefined || base !== undefined) return frames.filter((_, index) => !below(time(index), start) && below(time(index), end))
@@ -331,6 +339,7 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   const trim = (start: number, length: number): string | undefined => {
     if (start === 0 && length === 0) return undefined
     if (fps === undefined) return unknownLength
+    if (base === undefined && (facts.unevenFrames ?? 0) > 0) return 'the frames of this video are not evenly spaced, so only a run knows which frames a trim keeps'
     held = { start: start + (held?.start ?? 0), length }
     changed = true
     const selected = kept(held)

@@ -48,11 +48,11 @@ export class FileFacts {
         const facts: Partial<Record<FileFactName, number>> = {}
         if (raw !== undefined) {
           if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('The engine returned invalid file facts.')
-          for (const key of ['width', 'height', 'frames', 'fps', 'duration', 'tickRate', 'startTime'] as const) {
+          for (const key of ['width', 'height', 'frames', 'fps', 'duration', 'tickRate', 'startTime', 'unevenFrames'] as const) {
             const value = (raw as Record<string, unknown>)[key]
             if (value === undefined) continue
             if (typeof value !== 'number' || !Number.isFinite(value) || (value < 0 && key !== 'startTime') ||
-                ((key === 'width' || key === 'height' || key === 'frames') && !Number.isSafeInteger(value))) {
+                ((key === 'width' || key === 'height' || key === 'frames' || key === 'unevenFrames') && !Number.isSafeInteger(value))) {
               throw new Error('The engine returned invalid file facts.')
             }
             facts[key] = value
