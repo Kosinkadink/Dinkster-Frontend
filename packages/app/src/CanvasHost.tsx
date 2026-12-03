@@ -1969,7 +1969,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const active = activeCanvasMedia()
     const selected = selectedNodeIds()
     return boundedVisibleOverlayKeys(
-      mediaPreviews(),
+      [...mediaPreviewById().values()],
       (item) => item.id,
       (item) => mediaScreenRect(item.node, item.preview, viewport, canvas) !== undefined,
       (item) => active.has(`media:${item.id}`) || selected.has(item.id),
@@ -1983,7 +1983,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const selected = selectedNodeIds()
     const viewer = outputViewerKey()
     return boundedVisibleOverlayKeys(
-      outputImagePreviews().filter((item) => item.output.count > 1 || item.download !== undefined || item.output.batch !== undefined || item.output.refusal !== undefined || item.output.images[item.output.index]?.virtualPath !== undefined),
+      [...outputImagePreviewByKey().values()].filter((item) => item.output.count > 1 || item.download !== undefined || item.output.batch !== undefined || item.output.refusal !== undefined || item.output.images[item.output.index]?.virtualPath !== undefined),
       (item) => item.output.key,
       (item) => {
         const rect = mediaScreenRect(item.node, item.preview, viewport, canvas)
