@@ -333,18 +333,13 @@ PageUp/PageDown update only the draft. Commit/Enter uses the normal validated,
 undoable value command; Cancel/Escape discards the draft. Moving focus alone
 does not commit. Clicking away keeps the existing valid-changed-text commit.
 
-FLOAT `round` follows the reference NumberWidget callback: multiply
-`Math.round(value / round)` by a positive finite round, then apply explicit
-`precision` or `max(0, -floor(log10(round)))` decimal places, then clamp to
-bounds. Thus 1.24 with round 0.25 becomes 1.3 without precision, but 1.25 with
-precision 2. False or absent round preserves parsed precision; step affects
-slider movement, not typed-text rounding. Display precision never changes the
-stored value. The native NUMBER descriptor currently carries round but not
-precision; explicit precision is honored when supplied by a WidgetSpec.
-The reference is ComfyUI_frontend `2dde8ae00c36b43e0ec84bc6f3a60caad5119303`,
-`useFloatWidget.ts`'s `onFloatValueChange` callback, used by NumberWidget.
-`widget-commit.test.ts` states independent expected values, including negative
-half-step ties toward positive infinity and explicit zero precision.
+FLOAT text commits round to six decimal places by default. An optional
+`precision` overrides that decimal count. Optional positive `multiple` moves
+the value to its nearest increment, with half-increment ties toward positive
+infinity. For example, 1.24 with multiple 0.25 commits as 1.25. The field then
+shows the stored value, never a separately rounded display. Step controls
+buttons, arrow keys and dragging, not typed-text precision: plus adds 0.05 to
+0.405 to give 0.455, without snapping to a step grid or showing float noise.
 
 ## Numeric union inputs
 
@@ -395,8 +390,7 @@ document. INT values outside JavaScript's safe numeric range use quoted
 canonical decimal integers. The exposed AppView field displays items joined
 by newlines and commits one typed item per line on blur, retaining the draft
 and stored value when a line cannot be read as the declared item type. Empty
-lists are valid. FLOAT precision applies per element; `round: false`
-preserves the entered numbers.
+lists are valid. FLOAT precision and multiple apply per element.
 
 List inputs do not turn scalars into singleton lists or flatten nested output
 payloads. Without an explicit list default, the displayed and submitted
@@ -875,12 +869,9 @@ command-dispatch authority. The app passes its handle directly to the generic
 host suggestion surface; static extension providers remain available for
 other completion sources.
 
-FLOAT compact text uses explicit nonnegative integer precision when present;
-otherwise it derives fixed precision from the effective schema step
-and shows at least one fractional digit (`step: 1` and `step: 0.1` show
-`0.0`; `step: 0.01` shows `0.00`). Scientific-notation steps are normalized
-deterministically, trailing zeros remain visible, and formatting never changes
-the stored number. INT remains integer-formatted.
+FLOAT compact text shows every stored digit, with no trailing-zero padding
+and no rounding. Whole values keep one decimal digit, such as `1.0`.
+Neither step nor precision limits the display. INT remains integer-formatted.
 
 The type pill uses the same `typeColor` resolver and design tokens as canvas
 pins and noodles, including namespaced ids such as `comfy.IMAGE`. Its text is
@@ -1112,10 +1103,9 @@ NUMBER constraint exactness follows the socket type. FLOAT accepts finite
 numeric bounds and positive steps, including whole-valued doubles beyond the
 safe integer range, but never decimal strings. INT requires safe numeric
 integers or canonical exact decimal strings for bounds and positive steps.
-FLOAT `round` is independent of step: a positive finite precision quantizes
-committed text, while explicit `false` preserves its parsed value unchanged.
-Absent `round` also leaves commits unquantized. INT rejects `round`; zero,
-negative or nonfinite precisions, `true`, strings and explicit null are invalid.
+FLOAT `precision` is an optional nonnegative integer decimal count, and
+`multiple` is an optional positive finite increment. Both affect committed
+values, not their display. The removed `round` option is not accepted.
 
 This table inventories every family registered by `registerCoreWidgets`. The
 schema column names only metadata currently carried by `WidgetSpec`; absence is

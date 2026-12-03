@@ -396,7 +396,7 @@ export function ExposedParameterInput(props: {
         ariaLabelledBy={props.labelId} value={numberValue()} min={numberAttr(spec(), 'min')} max={numberAttr(spec(), 'max')}
         step={numberAttr(spec(), 'step') ?? (spec().widgetType === 'INT' ? 1 : 'any')}
         onCommitAsync={async (raw, current) => {
-          const parsed = parseNumericCommit(raw, spec().widgetType as 'INT' | 'FLOAT', spec().options['round'], spec().options['precision'])
+          const parsed = parseNumericCommit(raw, spec().widgetType as 'INT' | 'FLOAT', spec().options['precision'], spec().options['multiple'])
           if (parsed.ok) return props.onCommit(parsed.value, current)
           props.onError(parsed.error)
           return false

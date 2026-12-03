@@ -216,7 +216,7 @@ export function numericStepPrecision(step: number): number {
   const [coefficient, exponentText] = Math.abs(step).toString().toLowerCase().split('e')
   const fraction = coefficient?.split('.')[1]?.length ?? 0
   const exponent = Number(exponentText ?? 0)
-  return Math.min(20, Math.max(0, fraction - exponent))
+  return Math.min(100, Math.max(0, fraction - exponent))
 }
 
 const quantize = (value: number): number => Math.round(value * 1e12) / 1e12
@@ -237,7 +237,9 @@ export function stepNumericValue(
     return integerWidgetValue(nextIntegerValue(value, direction, constraints) ?? value)
   }
   const numericCurrent = typeof current === 'number' ? current : 0
-  const stepped = quantize(numericCurrent + direction * constraints.step)
+  const stepped = Number((numericCurrent + direction * constraints.step).toFixed(
+    Math.max(numericStepPrecision(Math.abs(numericCurrent)), numericStepPrecision(constraints.step)),
+  ))
   // A step that would pass a limit goes to the nearest special value beyond it, if any.
   if (direction === 1 && stepped > constraints.max) {
     const special = constraints.special.find((value) => value > constraints.max && value > numericCurrent)
@@ -288,7 +290,9 @@ export function dragNumericValue(
   }
   const numericStart = typeof start === 'number' ? start : 0
   if (steps === 0) return numericStart
-  const moved = quantize(numericStart + steps * constraints.step)
+  const moved = Number((numericStart + steps * constraints.step).toFixed(
+    Math.max(numericStepPrecision(Math.abs(numericStart)), numericStepPrecision(constraints.step)),
+  ))
   return Math.min(constraints.max, Math.max(constraints.min, moved))
 }
 
