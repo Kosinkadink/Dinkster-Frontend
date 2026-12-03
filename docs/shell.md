@@ -1028,8 +1028,8 @@ row is fully visible even at fractional shell dimensions.
 ## Boot indicator
 
 Before the shell mounts, `main.tsx` loads fonts and reads the native window
-context when present. The boot indicator fills that window with a centered pulse
-and the product name. Startup constructs a native Dinkster connection directly;
+context when present. The boot indicator fills that window with a breathing
+product wordmark. Startup constructs a native Dinkster connection directly;
 backend metadata loads after construction rather than blocking the shell on
 a protocol-choice probe. URL-based backend addition recognizes only a native
 engine or supervisor and reports a named problem for stock ComfyUI servers.
@@ -1044,8 +1044,9 @@ Timing contract (`packages/app/src/boot-indicator.ts`):
 
 - The indicator appears only after **150ms**. A fast boot that loads
   and renders before then never flashes it.
-- After **3000ms** an additional line names what it is waiting on
-  ("Starting Dinkster...").
+- After **3000ms** an additional line reads "Loading...". While the always-on
+  process confirms that Dinkster is starting, it reads "Starting Dinkster...";
+  the status is reread until the indicator is removed.
 - `hide()` cancels both timers and removes the element. It is called the
   moment the editor frame or projects page is mounted. Workflow recovery,
   node tables and the project name do not hold back the editor frame.
