@@ -7,6 +7,7 @@ import type {
   SchemaResolver,
   TypeDisplayNames,
 } from '@dinkster/core'
+import type { ExecutionSubmitter } from './execution-store.js'
 
 export interface SchemaRegistry {
   readonly connection: ConnectionId
@@ -80,5 +81,6 @@ export type SubmitResult =
        * ExecutionRef stays the local handle; jobRef is the server identity.
        */
       readonly jobRef?: string
+      readonly submittedBy?: ExecutionSubmitter
     }
   | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] }

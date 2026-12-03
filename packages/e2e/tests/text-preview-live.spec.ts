@@ -71,6 +71,15 @@ test('completed text previews preserve exact strings after running and reloading
     return ['decimal', 'numeric', 'json'].map((id) => renderer.getNodeOutputTexts()[id]?.text ?? null)
   })).toEqual([null, expected.numeric, expected.json])
   await page.screenshot({ path: testInfo.outputPath('before-run-text-previews.png') })
+  let releaseJobReads!: () => void
+  const jobReads = new Promise<void>((resolve) => { releaseJobReads = resolve })
+  // A completed stream must survive reload before its later job-detail read.
+  await page.route(/\/api\/jobs\/[^/]+\/[^/?]+(?:\?.*)?$/, async (route) => {
+    await jobReads
+    await route.continue()
+  })
+  page.once('framenavigated', releaseJobReads)
+  page.once('close', releaseJobReads)
   await page.getByTestId('queue-button').click()
   await expect.poll(() => page.evaluate(() =>
     [...window.__dinksterTest!.app.store.executions.get().values()].map((run) => run.status),
@@ -92,6 +101,7 @@ test('completed text previews preserve exact strings after running and reloading
   await expect.poll(rendered).toEqual(expectedRendered)
   await page.screenshot({ path: testInfo.outputPath('completed-text-previews.png') })
   await page.reload()
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
   await waitForWorkspaceReady(page)
   try {
     await expect.poll(rendered).toEqual(expectedRendered)
