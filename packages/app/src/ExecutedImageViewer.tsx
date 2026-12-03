@@ -42,8 +42,10 @@ export interface ExecutionOutputProvenance {
   readonly backendLabel: string
   readonly backendAvailable: boolean
   readonly showBackend: boolean
-  readonly workflowName: string
-  nodeTitle(runtimeId: string): string
+  /** Undefined or empty when the run does not say; Details then leaves the fact out. */
+  readonly workflowName: string | undefined
+  /** The title of the node that made a result, when the run's document can name it. */
+  nodeTitle(runtimeId: string): string | undefined
 }
 
 export function executionOutputProvenance(
@@ -62,16 +64,19 @@ export function executionOutputProvenance(
     backendLabel: backend?.label ?? 'Removed backend',
     backendAvailable: backend?.connection.status.get() === 'connected',
     showBackend,
-    workflowName: execution.workflowName ?? (snapshot && snapshot.graphs[snapshot.root]?.name) ?? 'Run',
+    workflowName: execution.workflowName ?? (snapshot && snapshot.graphs[snapshot.root]?.name),
     nodeTitle(runtimeId) {
       const identity = documentIdentityOf(runtimeId, artifact?.provenance.toSource)
       const occurrence = snapshot && identity ? resolveNodeOccurrence(snapshot, identity.occurrence) : undefined
       const node = snapshot && occurrence ? snapshot.graphs[occurrence.graphId]?.nodes[occurrence.nodeId] : undefined
       const registry = backend?.registry?.get()
-      return node?.title || (node && snapshot && registry ? documentResolver(snapshot, registry.resolve)(node.type)?.displayName : undefined) || 'Output'
+      return node?.title || (node && snapshot && registry ? documentResolver(snapshot, registry.resolve)(node.type)?.displayName : undefined) || undefined
     },
   }
 }
+
+/** What a result without a file name or a known node is called. */
+const UNNAMED_OUTPUT = 'Output'
 
 /** The engine's facts for a saved file, by digest: size, frame count, frame rate and length. */
 export type ViewerVideoFacts = (digest: string) => Promise<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined>
@@ -240,7 +245,7 @@ interface SavedViewerTab {
   readonly backendId: string
   readonly backendLabel: string
   readonly showBackend: boolean
-  readonly workflowName: string
+  readonly workflowName?: string
   readonly titles: Readonly<Record<string, string>>
 }
 
@@ -290,25 +295,34 @@ function savedViewerTab(pageId: string, results: ViewerResults, index: number): 
   const { provenance } = results
   return {
     pageId, index: shownAt, results: kept, backendId: provenance.backendId, backendLabel: provenance.backendLabel,
-    showBackend: provenance.showBackend, workflowName: provenance.workflowName,
-    titles: Object.fromEntries(kept.map((image) => [image.runtimeId, provenance.nodeTitle(image.runtimeId)])),
+    showBackend: provenance.showBackend,
+    ...(provenance.workflowName ? { workflowName: provenance.workflowName } : {}),
+    titles: Object.fromEntries(kept.flatMap((image) => { const title = provenance.nodeTitle(image.runtimeId); return title === undefined ? [] : [[image.runtimeId, title]] })),
     ...(results.backendUrl === undefined ? {} : { backendUrl: results.backendUrl }),
   }
 }
 
 function registerViewerTab(host: ViewerTabHost, pageId: string, results: ViewerResults, index: number, saved: boolean): void {
   const count = results.batch?.count ?? results.images.length
+  const imageAt = (at: number) => results.batch?.imageAt(at) ?? results.images[at]
   let shownIndex = clamp(index, count)
-  const shown = results.batch?.imageAt(shownIndex) ?? results.images[shownIndex]!
+  // The tab is named after the result it was opened on, which its page id carries.
+  const opened = pageId.slice('viewer:'.length)
+  const shown = results.images.find((image) => image.key === opened) ?? imageAt(shownIndex)!
   const unregister = host.register({
     id: pageId,
-    title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId),
+    title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId) ?? UNNAMED_OUTPUT,
     icon: kindIcon(kindOf(shown.mediaType)),
     component: () => <ViewerBody images={results.images} batch={results.batch} provenance={results.provenance}
       backendUrl={results.backendUrl} videoFacts={results.videoFacts}
       initialIndex={shownIndex} onIndexChange={(next) => {
         shownIndex = next
-        if (saved) writeSavedViewerTabs((tabs) => tabs.map((tab) => tab.pageId === pageId ? { ...tab, index: next } : tab))
+        // Saved results leave out pictures held only in memory, so the position is found by key.
+        const key = imageAt(next)?.key
+        if (saved) writeSavedViewerTabs((tabs) => tabs.map((tab) => {
+          const at = tab.pageId === pageId ? tab.results.findIndex((result) => result.key === key) : -1
+          return at < 0 ? tab : { ...tab, index: at }
+        }))
       }} />,
   })
   const unsubscribe = host.changed.subscribe((tabs) => {
@@ -360,7 +374,7 @@ export async function restoreViewerTabs(host: ViewerTabHost, videoFactsFor: (bac
       images: saved.results,
       provenance: {
         backendId: saved.backendId, backendLabel: saved.backendLabel, backendAvailable: true, showBackend: saved.showBackend,
-        workflowName: saved.workflowName, nodeTitle: (runtimeId) => saved.titles[runtimeId] ?? 'Output',
+        workflowName: saved.workflowName, nodeTitle: (runtimeId) => saved.titles[runtimeId],
       },
       backendUrl: saved.backendUrl, videoFacts: videoFactsFor(saved.backendUrl),
     }, saved.index, true)
@@ -608,10 +622,19 @@ export function ViewerBody(props: ViewerResults & {
   const sameItem = (a: ExecutedImage | undefined, b: ExecutedImage | undefined) => a?.key === b?.key
   const current = createMemo(() => imageAt(clamp(index(), count())), undefined, { equals: sameItem })
   const kind = () => kindOf(current()?.mediaType ?? '')
-  // Comparing lines up two pictures; a list with a video or a sound is stepped through one item at a time.
-  const comparable = createMemo(() => count() > 1 && (props.batch !== undefined || props.images.every((image) => kindOf(image.mediaType) === 'picture')))
+  // Comparing lines up two pictures, so it is offered while a picture is shown and
+  // another picture is among the results; videos and sounds are never A or B.
+  const isPicture = (at: number) => kindOf(imageAt(at)?.mediaType ?? '') === 'picture'
+  /** The nearest other picture from `from` in the direction of `delta`. */
+  const pictureFrom = (from: number, delta: number): number | undefined => {
+    for (let at = from; at >= 0 && at < count(); at += delta) if (at !== index() && isPicture(at)) return at
+    return undefined
+  }
+  const otherPicture = () => pictureFrom(index() + 1, 1) ?? pictureFrom(index() - 1, -1)
+  const comparable = createMemo(() => kind() === 'picture' && count() > 1 &&
+    (props.batch !== undefined || props.images.filter((image) => kindOf(image.mediaType) === 'picture').length > 1))
   const [compare, setCompare] = createSolidSignal<{ readonly layout: 'split' | 'side'; readonly b: number } | undefined>(
-    props.initialSideBySide === true && comparable() ? { layout: 'side', b: clamp(index() + 1, count()) } : undefined)
+    props.initialSideBySide === true && comparable() ? { layout: 'side', b: otherPicture() ?? index() } : undefined)
   const [split, setSplit] = createSolidSignal(50)
   const [zoom, setZoom] = createSolidSignal<Zoom>('fit')
   const [pan, setPan] = createSolidSignal({ x: 0, y: 0 })
@@ -640,18 +663,19 @@ export function ViewerBody(props: ViewerResults & {
   const step = (delta: number) => {
     const state = compare()
     if (state === undefined) { show(index() + delta); return }
-    let next = state.b + delta
-    if (next === index()) next += delta
-    if (next >= 0 && next < count()) setCompare({ ...state, b: next })
+    const next = pictureFrom(state.b + delta, delta)
+    if (next !== undefined) setCompare({ ...state, b: next })
   }
   const choose = (next: number) => {
     const state = compare()
     if (state === undefined) show(next)
+    else if (!isPicture(next)) batch(() => { setCompare(undefined); show(next) })
     else if (next !== index()) setCompare({ ...state, b: next })
   }
   const toggleCompare = () => {
-    if (compare() !== undefined) { setCompare(undefined); return }
-    setCompare({ layout: 'split', b: index() + 1 < count() ? index() + 1 : index() - 1 })
+    const b = otherPicture()
+    if (compare() !== undefined || b === undefined) { setCompare(undefined); return }
+    setCompare({ layout: 'split', b })
   }
 
   // Show in folder, where the desktop app can open the saved file's folder.
@@ -703,14 +727,14 @@ export function ViewerBody(props: ViewerResults & {
     ).finally(() => { copiedTimer = setTimeout(() => setCopied(undefined), 2000) })
   }
   const download = (image: ExecutedImage): NonNullable<NodePreview['download']> | undefined => {
-    const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId)}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
+    const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
     const media = image.media?.download
     if (media !== undefined) return media
     if (image.load !== undefined) return { src: image.url || '#', name, load: (signal) => pictureBlob(image, signal) }
     return image.url ? { src: image.url, name } : undefined
   }
 
-  const title = (image: ExecutedImage) => image.name ?? props.provenance.nodeTitle(image.runtimeId)
+  const title = (image: ExecutedImage) => image.name ?? props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT
   const facts = createMemo(() => {
     const image = current()
     if (image === undefined) return []
@@ -897,8 +921,8 @@ export function ViewerBody(props: ViewerResults & {
               <Show when={kindOf(image().mediaType) === 'sound' ? undefined : sizes().get(image().key)}>{(size) => <div><dt>{message('assets.fact.size')}</dt><dd>{size().width} x {size().height}</dd></div>}</Show>
               <Show when={kindOf(image().mediaType) !== 'picture' && (lengths().get(image().key) ?? 0) > 0}><div><dt>{message('outputs.media.length')}</dt><dd>{clock(lengths().get(image().key)!)}</dd></div></Show>
               <Show when={image().virtualPath ? savedIn(image().virtualPath!, message) : ''}>{(place) => <div><dt>{message('viewer.fact.savedIn')}</dt><dd>{place()}</dd></div>}</Show>
-              <div><dt>{message('viewer.fact.madeBy')}</dt><dd>{props.provenance.nodeTitle(image().runtimeId)}</dd></div>
-              <div><dt>{message('viewer.fact.workflow')}</dt><dd>{props.provenance.workflowName}</dd></div>
+              <Show when={props.provenance.nodeTitle(image().runtimeId)}>{(node) => <div><dt>{message('viewer.fact.madeBy')}</dt><dd>{node()}</dd></div>}</Show>
+              <Show when={props.provenance.workflowName}>{(workflow) => <div><dt>{message('viewer.fact.workflow')}</dt><dd>{workflow()}</dd></div>}</Show>
               <Show when={props.provenance.showBackend}><div><dt>{message('viewer.fact.backend')}</dt><dd>{props.provenance.backendLabel}</dd></div></Show>
             </dl>
             <Show when={canReveal()}>

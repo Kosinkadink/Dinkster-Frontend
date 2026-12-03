@@ -118,6 +118,15 @@ describe('ExecutedImageViewer', () => {
     viewer.dispose()
   })
 
+  it('leaves the node and workflow out of Details when the run cannot name them', () => {
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <ExecutedImageViewer images={images} initialIndex={0} onRequestClose={() => {}}
+      provenance={{ ...provenance, workflowName: undefined, nodeTitle: () => undefined }} />, root)
+    root.querySelector<HTMLButtonElement>('button[aria-label="Details"]')!.click()
+    expect(root.querySelector('.viewer-details')?.textContent).toBe('Namea.pngKindPNG imageSaved inOutputs / renders')
+    dispose()
+  })
+
   it('compares the shown picture with the one chosen in the strip, split or side by side', () => {
     const viewer = mount()
     viewer.named('Compare')!.click()
@@ -296,6 +305,28 @@ describe('ExecutedImageViewer', () => {
     expect(viewer.tiles().map((tile) => tile.getAttribute('aria-label'))).toEqual(['a.png, 1 of 3', 'clip.mp4, 2 of 3', 'birds.wav, 3 of 3'])
     viewer.dispose()
   })
+
+  it('compares pictures among a run that also saved a video, passing over the video for B', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:clip')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1]))))
+    const clip: ExecutedImage = { key: 'video', runtimeId: 'node-3', outputId: 'saved file', descriptorIndex: 0, url: '/clip.mp4', name: 'clip.mp4', kind: 'artifact', mediaType: 'video/mp4' }
+    const viewer = mount([images[0]!, clip, images[1]!, images[2]!], 0)
+    const marks = () => viewer.tiles().map((tile) => tile.dataset['mark'])
+    viewer.named('Compare')!.click()
+    expect(marks()).toEqual(['A', undefined, 'B', undefined])
+    viewer.key('ArrowLeft')
+    expect(marks()).toEqual(['A', undefined, 'B', undefined])
+    viewer.key('ArrowRight')
+    expect(marks()).toEqual(['A', undefined, undefined, 'B'])
+    // Choosing the video ends comparing and shows it; Compare is not offered on a video.
+    viewer.tiles()[1]!.click()
+    for (let turn = 0; turn < 6; turn++) await Promise.resolve()
+    expect(marks()).toEqual([undefined, undefined, undefined, undefined])
+    expect(viewer.root.querySelector('[data-testid="output-viewer-image"] video')).not.toBeNull()
+    expect(viewer.named('Compare')).toBeUndefined()
+    viewer.dispose()
+  })
 })
 
 describe('openViewerTab', () => {
@@ -347,10 +378,16 @@ describe('openViewerTab', () => {
     const closing = tabHost()
     openViewerTab(closing.host, { images: [inMemory, images[0]!, images[1]!], provenance }, 2)
     openViewerTab(closing.host, { images: [images[2]!], provenance }, 0)
+    // Stepping back to a.png keeps its place among the saved results, which leave out the in-memory picture.
+    const root = document.createElement('div'); document.body.append(root)
+    const tab = closing.tabs.get().find((candidate) => candidate.id === 'page:viewer:b') as PageTab
+    const drawn = render(() => closing.host.descriptor('viewer:b')!.component({ tab, close: () => {}, replaceWithWorkflow: () => false }), root)
+    root.querySelector<HTMLButtonElement>('button[aria-label="Previous"]')!.click()
+    drawn()
     // A window that closes takes its tabs down with it but must not forget them.
     closing.host.dispose()
     expect(saved().map((tab) => [tab.pageId, tab.index, tab.results.map((result) => result.key)]))
-      .toEqual([['viewer:b', 1, ['a', 'b']], ['viewer:c', 0, ['c']]])
+      .toEqual([['viewer:b', 0, ['a', 'b']], ['viewer:c', 0, ['c']]])
 
     vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(null, { status: url === '/c.png' ? 404 : 200 })))
     const reopened = tabHost()

@@ -1737,6 +1737,7 @@ export function App(props: {
           previews: {}, activities: [], logs: [], logsDropped: 0,
           errors: run.error?.message === undefined ? [] : [diag('error', 'runtime', 'history.failed', run.error.message)],
           jobRef: runId, ...(run.sourceDocument === undefined ? {} : { sourceDocument: run.sourceDocument }),
+          ...(run.workflowName === undefined ? {} : { workflowName: run.workflowName }),
           queuedAt: run.submittedAt * 1000, endedAt: run.finishedAt * 1000,
         }
         const values = backend.connection.historyValues(run)
