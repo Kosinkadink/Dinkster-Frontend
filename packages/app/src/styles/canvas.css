@@ -175,7 +175,7 @@
   color: var(--dinkster-text-primary);
   background: var(--dinkster-action-neutral-bg);
 }
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button):hover { background: var(--dinkster-action-neutral-hover); }
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button):hover:where(:not(:disabled, [aria-disabled='true'])) { background: var(--dinkster-action-neutral-hover); }
 :is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 :is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button, a) > .dinkster-icon { width: 12px; height: 12px; }
 /* Without room left of the count, the buttons take the size's place at the right. */
