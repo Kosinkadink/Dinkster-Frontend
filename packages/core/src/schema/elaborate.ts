@@ -2943,7 +2943,8 @@ function elaboratePass(
       if (outcome.kind !== 'value' || outcome.value !== false) continue
       const fields = fieldsRead(rule.check.formula)
       if (fields.length === 1) problems.add(fields[0]!)
-      diagnostics.push(diag(rule.fix.length > 0 ? 'warning' : 'error', 'schema', 'node.rule.failed', rule.message, {
+      const message = answer(rule.message, topScope, 'string') || 'The input does not satisfy this rule.'
+      diagnostics.push(diag(rule.fix.length > 0 ? 'warning' : 'error', 'schema', 'node.rule.failed', message, {
         data: { rule: index, hasFix: rule.fix.length > 0, fields },
         ...(fields.length === 1 && options.nodeId !== undefined
           ? { anchor: { port: { node: options.nodeId, port: asPortId(fields[0]!) } } }

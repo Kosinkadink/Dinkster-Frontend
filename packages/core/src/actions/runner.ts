@@ -653,7 +653,7 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
     const fields = diagnostic.data?.['fields'] as readonly string[]
     let steps: readonly Step[]
     try { steps = decodeSteps(rule.fix) } catch { return [] }
-    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: rule.message, fields, stamp,
+    return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: diagnostic.message, fields, stamp,
       part: { ...target, prefix: '', steps } }]
   })
 }
