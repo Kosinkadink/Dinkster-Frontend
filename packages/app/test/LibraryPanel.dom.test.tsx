@@ -179,6 +179,26 @@ describe('LibraryPanel', () => {
     dispose()
   })
 
+  it('offers New Board in the empty Boards tab, and in the toolbar once Boards are listed', async () => {
+    for (const boards of [[], [{ id: 'mood', title: 'Mood board' }]]) {
+      const root = document.createElement('div')
+      document.body.append(root)
+      const onNewBoard = vi.fn()
+      const dispose = render(() => <LibraryPanel backend={() => backend} onNewBoard={onNewBoard}
+        sources={[source('workflows', 'Workflows', []), source('boards', 'Boards', boards)]} />, root)
+      tab(root, 'boards')!.click()
+      await vi.waitFor(() => expect(root.textContent).toContain(boards.length === 0 ? 'No boards yet' : 'Mood board'))
+      const buttons = root.querySelectorAll<HTMLButtonElement>('[data-testid="library-new-board"]')
+      expect(buttons).toHaveLength(1)
+      expect(buttons[0]!.closest('.collection-toolbar') !== null).toBe(boards.length > 0)
+      expect(buttons[0]!.textContent).toBe('New board')
+      buttons[0]!.click()
+      expect(onNewBoard).toHaveBeenCalledTimes(1)
+      dispose()
+      root.remove()
+    }
+  })
+
   it('presents backend provenance, the tabs in one row, and each item on the shared row', async () => {
     const root = document.createElement('div')
     document.body.append(root)
@@ -213,7 +233,7 @@ describe('LibraryPanel', () => {
     expect(root.querySelector('[data-testid="collection-mode"]')).toBeNull()
     tab(root, 'boards')!.click()
     expect(root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search boards')
-    await vi.waitFor(() => expect(root.textContent).toContain('No saved Boards'))
+    await vi.waitFor(() => expect(root.textContent).toContain('No boards yet'))
     setBackendContext({ ...backend, status: 'disconnected' })
     await vi.waitFor(() => expect(root.querySelector('.library-backend-context')?.textContent).toContain('disconnected'))
     expect(root.querySelector('[data-testid="library-overlay"]')?.getAttribute('data-source')).toBe('boards')

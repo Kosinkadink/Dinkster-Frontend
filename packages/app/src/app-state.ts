@@ -9860,12 +9860,14 @@ export class AppState {
    * from the engine, whichever was recorded last.
    */
   async loadKeptSchemas(): Promise<void> {
+    const project = activeProjectId()
     await Promise.all(this.backends.get().map(async (backend) => {
       const kept = newerKeptTable(...await Promise.all([
-        readKeptSchemas(backend.baseUrl, activeProjectId()),
+        readKeptSchemas(backend.baseUrl, project),
         backend.connection.fetchProvisionalSchemas(),
       ]))
-      if (kept === undefined || backend.registry.get() !== undefined) return
+      if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) ||
+          kept === undefined || backend.registry.get() !== undefined) return
       backend.keptRegistry.set(keptRegistry(backend.id, kept))
     }))
   }

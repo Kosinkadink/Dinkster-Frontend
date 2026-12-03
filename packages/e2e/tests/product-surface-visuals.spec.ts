@@ -1039,10 +1039,10 @@ test('A reopened workflow draws from the kept node definitions until the real on
       problems: window.__dinksterTest!.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
     }
   })
-  // The first scene after the reload already draws from the kept copy.
+  // Kept definitions fill in without waiting for the live table or holding the frame.
   await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 4)
+  await expect.poll(async () => (await drawn()).nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
   const first = await drawn()
-  expect(first.nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
   await expect.poll(drawn).toEqual({
     schemas: 'loading', registry: false, run: true, problems: 0, rows: first.rows,
     nodes: { source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' },
@@ -1168,16 +1168,16 @@ test('A reopened workflow draws from the engine\'s recorded node definitions unl
       rows: nodes.find((node) => node.id === 'sink')?.layout.rows.length,
     }
   })
-  const firstScene = async () => {
+  const sceneWithDefinitions = async (nodes: Record<string, string>) => {
     await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 2)
+    await expect.poll(async () => (await drawn()).nodes).toEqual(nodes)
     return drawn()
   }
 
-  // No copy in this browser yet: the first frame draws every node from the record, and Run waits for the engine.
+  // No browser copy yet: the recorded definitions fill in while Run waits for the engine.
   hold()
   await page.goto('/')
-  const first = await firstScene()
-  expect(first.nodes).toEqual({ source: 'Source', sink: 'Recorded sink' })
+  const first = await sceneWithDefinitions({ source: 'Source', sink: 'Recorded sink' })
   await expect.poll(drawn).toEqual({ registry: false, run: true, nodes: { source: 'Source', sink: 'Recorded sink' }, rows: first.rows })
   await page.screenshot({ path: test.info().outputPath('recorded-definitions-first-frame.png') })
   release()
@@ -1195,14 +1195,14 @@ test('A reopened workflow draws from the engine\'s recorded node definitions unl
   record = recorded(1)
   hold()
   await page.reload()
-  expect((await firstScene()).nodes).toEqual({ source: 'Source', sink: 'Sink' })
+  await sceneWithDefinitions({ source: 'Source', sink: 'Sink' })
   release()
 
   // A record made after the browser's copy is the one drawn.
   record = recorded(Date.now() + 60_000)
   hold()
   await page.reload()
-  expect((await firstScene()).nodes).toEqual({ source: 'Source', sink: 'Recorded sink' })
+  await sceneWithDefinitions({ source: 'Source', sink: 'Recorded sink' })
   expect((await drawn()).registry).toBe(false)
   release()
   await expect.poll(drawn).toEqual({ registry: true, run: false, nodes: { source: 'Source', sink: 'Sink' }, rows: first.rows! + 1 })

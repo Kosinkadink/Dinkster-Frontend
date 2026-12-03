@@ -1047,11 +1047,12 @@ Timing contract (`packages/app/src/boot-indicator.ts`):
 - After **3000ms** an additional line names what it is waiting on
   ("Starting Dinkster...").
 - `hide()` cancels both timers and removes the element. It is called the
-  moment setup completes, before Solid's `render()`.
+  moment the editor frame or projects page is mounted. Workflow recovery,
+  node tables and the project name do not hold back the editor frame.
 
 The indicator is plain DOM/CSS (no framework, no new dependencies) and
-never blocks or delays startup - it is appended to `#root` and removed
-before `render()` replaces the root's content.
+never blocks or delays startup - it is appended to the document body so
+rendering the shell cannot remove it before visible content is ready.
 
 Coverage: `app/test/boot-indicator.test.ts` pins the show-after-delay,
 no-flash-on-fast-boot, message-after-3000ms, hide-cancels-both-timers,
