@@ -40,23 +40,12 @@ export function CropSpace(props: MediaSpaceProps) {
   const parts = () => props.choice('set_by') === 'rectangle' ? RECTANGLE : EDGES
   const known = () => ['rectangle', 'edges'].includes(props.choice('set_by') ?? 'edges')
   const edit = (): Extract<MediaEdit, { kind: 'crop' }> | undefined => {
-    const numbers = parts().map((part) => number(props.field(part)))
+    const numbers = parts().map((part) => number(draftValues()?.[part] ?? props.field(part)))
     const multipleOf = number(props.field('multiple_of'))
     if (!known() || numbers.some((value) => value === undefined) || multipleOf === undefined) return undefined
     return { kind: 'crop', setBy: props.choice('set_by') === 'rectangle' ? 'rectangle' : 'edges',
       unit: props.field('unit') === 'percent' ? 'percent' : 'pixels',
       numbers: numbers as [number, number, number, number], multipleOf }
-  }
-  const kept = createMemo(() => {
-    const current = edit(), dimensions = size()
-    const region = props.regions?.[0]
-    if (!known() && region) return region
-    return current && dimensions.width > 0 && dimensions.height > 0 ? cropBox(current, dimensions.width, dimensions.height, props.source?.video ?? false) : undefined
-  })
-  const normalized = (): CanvasCropBox | undefined => {
-    const box = kept(), dimensions = size()
-    return typeof box !== 'object' ? undefined : { x: box.x / dimensions.width, y: box.y / dimensions.height,
-      width: box.width / dimensions.width, height: box.height / dimensions.height }
   }
   const fixed = () => !props.source || !known() || parts().some(props.fixed)
   const draftValues = createMemo(() => {
@@ -70,6 +59,17 @@ export function CropSpace(props: MediaSpaceProps) {
     const step = percent ? 0.1 : 1
     return Object.fromEntries(parts().map((part, index) => [part, Number((roundHalfUp(values[index]! / step) * step).toFixed(1))]))
   })
+  const kept = createMemo(() => {
+    const current = edit(), dimensions = size()
+    const region = props.regions?.[0]
+    if (!known() && region) return region
+    return current && dimensions.width > 0 && dimensions.height > 0 ? cropBox(current, dimensions.width, dimensions.height, props.source?.video ?? false) : undefined
+  })
+  const normalized = (): CanvasCropBox | undefined => {
+    const box = kept(), dimensions = size()
+    return typeof box !== 'object' ? undefined : { x: box.x / dimensions.width, y: box.y / dimensions.height,
+      width: box.width / dimensions.width, height: box.height / dimensions.height }
+  }
   createEffect(() => preview?.(draftValues()))
   onCleanup(() => preview?.(undefined))
   const note = () => {

@@ -28,12 +28,15 @@ it('previews crop numbers during a drag and writes them only on drop, clearing a
     choice={() => 'edges'} fixed={() => false} preview={(value) => { preview = value }}
     commit={(value) => { written = value; commits++ }} />, element)
   expect(written).toBeUndefined()
+  expect(element.textContent).toContain('keeps 480 x 280')
   const held = () => {
     expect(preview).toEqual({ left: 10, top: 20, right: 14.7, bottom: 29.8 })
+    expect(element.textContent).toContain('keeps 602 x 201')
     expect(written).toBeUndefined()
   }
   drag(element, '[data-edge="se"]', [700, 450], [853, 351], held, true)
   expect(preview).toBeUndefined()
+  expect(element.textContent).toContain('keeps 480 x 280')
   expect(commits).toBe(0)
   drag(element, '[data-edge="se"]', [700, 450], [853, 351], held)
   expect(written).toEqual({ left: 10, top: 20, right: 14.7, bottom: 29.8 })
