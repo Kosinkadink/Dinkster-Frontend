@@ -6553,7 +6553,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const count = held('pick.count') ?? (incoming?.has('pick.count') ? undefined : 1)
         const size = props.app.inputFactsForTab(tab, scene.graphId, node.id, 'batch')?.frames
         if (typeof count !== 'number' || size === undefined || count <= size) return []
-        const text = message('assets.batch.tooManyFrames', { count, size })
+        const text = message('assets.batch.tooManyItems', { count, size })
         return [diag('error', 'validation', 'image.batch.count', `${layout.title}: ${text}`, {
           refs: [{ graphId: scene.graphId, nodeId: node.id, portId: 'pick.count', valueKey: 'pick.count', direction: 'input' }],
           data: { input: 'pick.count', nodeMessage: text },
