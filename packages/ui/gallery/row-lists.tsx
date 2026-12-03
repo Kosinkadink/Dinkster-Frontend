@@ -456,10 +456,11 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'narrow',
         title: 'No side room',
-        caption: 'No room on either side of the node: the side part goes under the list, inside the same outline.',
+        caption: 'No room on either side of the node: the side part sits directly above the field and the list hangs below, inside one outline.',
         node: 'preset',
         open: 'preset',
         place: 'narrow',
+        canvas: { height: 400, nodeY: 110 },
         list: { options: presets(), highlight: 0, actions: refresh },
         side: presetSide,
       },

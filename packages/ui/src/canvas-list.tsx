@@ -135,9 +135,10 @@ export interface CanvasListLayout extends CanvasSideLayout {
  * canvas, which never moves for them. The list goes under the row, or over
  * it when the room under it is too short and the room over it is larger,
  * and takes the room there is. The side part stays beside the row, touching
- * it, as `canvasSideLayout` places it; under or over the field it goes past
- * the list, never over it, joining the end of the row and list inside their
- * outline; it is never detached under or over the node.
+ * it, as `canvasSideLayout` places it. Without room beside the row it sits
+ * against the field on the side away from the list, or past the list when
+ * that side has no room, never over it, inside the outline of the row and
+ * list; it is never detached under or over the node.
  * The side part's top is measured from the top of
  * the row and list together, as the row field's frame places it.
  *
@@ -182,7 +183,10 @@ export function canvasListLayout(
   const beside = canvasSideLayout(row, bounds, side, scale, undefined, undefined, edges)
   if (beside.place === 'right' || beside.place === 'left')
     return { ...beside, sideTop: beside.sideTop + offset, sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
-  // Under or over: the side part goes past the list.
+  // Under or over: the side part sits against the field, away from the list,
+  // or past the list when that side has no room.
+  if (listPlace === 'below' && side.height <= roomAbove)
+    return { place: 'above-field', sideTop: -side.height, sideMaxHeight: roomAbove, sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
   const box = {
     x: row.x,
     y: row.y - offset * zoom,
