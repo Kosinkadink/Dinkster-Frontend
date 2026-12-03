@@ -49,8 +49,8 @@
       "muted": "#74888B"
     },
     "action": {
-      "primaryBg": "#32E6C5",
-      "primaryText": "#0E1414"
+      "primaryBg": "#077169",
+      "primaryText": "#F0F5F5"
     },
     "status": {
       "success": "#32E6A5",

@@ -2028,8 +2028,8 @@ button.dinkster-row-main { cursor: pointer; }
 .workflow-queue-buttons > .engine-run-control > .dinkster-button:only-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .workflow-queue-buttons > .dinkster-button[aria-expanded] { min-width: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-8); border-top-left-radius: 0; border-bottom-left-radius: 0; font-size: var(--dinkster-type-metadata-size); }
 .workflow-queue-buttons > .dinkster-button[aria-expanded] svg { width: 15px; height: 15px; }
-/* A hairline in the label colour parts Run from its list without breaking the bar. */
-.workflow-queue-buttons[data-fill='solid'] > .dinkster-button[aria-expanded] { box-shadow: inset var(--dinkster-border-width) 0 0 var(--dinkster-action-primary-text); }
+/* A dark hairline parts Run from its list without breaking the bar. */
+.workflow-queue-buttons[data-fill='solid'] > .dinkster-button[aria-expanded] { box-shadow: inset var(--dinkster-border-width) 0 0 var(--dinkster-surface-canvas); }
 .workflow-queue-buttons[data-fill='solid'] :is(.dinkster-run-activity-running, .dinkster-run-activity-waiting) { color: inherit; }
 .workflow-queue-buttons > .dinkster-button:focus-visible,
 .workflow-queue-buttons > .engine-run-control > .dinkster-button:focus-visible,
@@ -2044,7 +2044,7 @@ button.dinkster-row-main { cursor: pointer; }
 .workflow-queue-buttons[data-fill='solid'] > .workflow-queue-cancel { background: var(--dinkster-action-primary-bg); }
 .workflow-queue-buttons[data-fill='solid'] > .workflow-queue-cancel > .dinkster-button { color: var(--dinkster-action-primary-text); }
 /* Under the pointer the X keeps its coral, on a dark chip so it reads against the fill. */
-.workflow-queue-buttons[data-fill='solid'] > .workflow-queue-cancel > .dinkster-button:not(:disabled, [aria-disabled='true']):hover { color: var(--dinkster-danger-foreground); background: var(--dinkster-action-primary-text); }
+.workflow-queue-buttons[data-fill='solid'] > .workflow-queue-cancel > .dinkster-button:not(:disabled, [aria-disabled='true']):hover { color: var(--dinkster-danger-foreground); background: var(--dinkster-surface-canvas); }
 /* A run's progress: one 4 px bar of two 2 px lines, the whole workflow above and the running node below in the same cyan, fainter. */
 .run-progress { display: grid; grid-template-rows: 2px 2px; height: 4px; overflow: hidden; border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-border-subtle); }
 .run-progress > .dinkster-product-progress { width: 100%; height: 2px; border-radius: 0; background: transparent; }
@@ -2467,9 +2467,6 @@ button.dinkster-row-main { cursor: pointer; }
 
 .engine-run-control { position: relative; display: inline-flex; align-items: stretch; }
 .engine-run-control > .dinkster-button, .engine-run-starting { min-height: calc(var(--dinkster-space-32) + var(--dinkster-space-4)); }
-.engine-run-control[data-state='stopped'] > .dinkster-button { color: var(--dinkster-success-foreground); background: var(--dinkster-success-button-fill); }
-.engine-run-control[data-state='stopped'] > .dinkster-button:hover:not(:disabled) { background: var(--dinkster-success-wash); }
-.engine-run-control[data-state='stopped'] > .dinkster-button:active:not(:disabled) { background: var(--dinkster-success-wash-pressed); }
 .engine-run-control > .dinkster-button[data-role='remove'] { background: var(--dinkster-danger-button-fill); }
 .engine-run-control > .dinkster-button[data-role='remove']:hover:not(:disabled) { background: var(--dinkster-danger-wash); }
 .engine-run-control > .dinkster-button[data-role='remove']:active:not(:disabled) { background: var(--dinkster-danger-wash-pressed); }

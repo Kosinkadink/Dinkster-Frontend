@@ -121,7 +121,7 @@ export function RunControlsGallery() {
       )}</For>
       <Example id="list" shape="list" caption="The list beside Run, for this workflow: rows named by their state.">
         <div class="workflow-queue-popover dinkster-run-controls-list">
-          <header><span class="workflow-queue-heading-name">Long run</span><span>1 running, 2 queued</span></header>
+          <header><span class="workflow-queue-heading-name">Runs</span><span>1 running, 2 queued</span></header>
           <div class="workflow-queue-list">
             <div class="run-rows dinkster-list-rows" role="list" aria-label="Workflow jobs">
               {row(running, 'Running', false, 'run-controls-list-row')}

@@ -1947,8 +1947,8 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   expect(outlines.minimapGroupBackground).not.toBe(outlines.minimapBackground)
   expect(outlines.zoomBackground).toBe(outlines.minimapGroupBackground)
   expect(outlines.menu).toBe(outlines.bar)
-  // Run and its list are one solid bar with a dark label; with Run off both take the same neutral fill.
-  expect(outlines.ready.runBackground).toBe('rgb(50, 230, 197)')
+  // Run and its list are one solid teal bar with a light label; with Run off both take the same neutral fill.
+  expect(outlines.ready.runBackground).toBe('rgb(7, 113, 105)')
   expect(outlines.ready.listBackground).toBe(outlines.ready.runBackground)
   expect(outlines.ready.listColor).toBe(outlines.ready.runColor)
   expect(outlines.off.runBackground).not.toBe(outlines.ready.runBackground)

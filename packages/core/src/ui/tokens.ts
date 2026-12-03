@@ -239,7 +239,8 @@ export const semanticTokensForTheme = (
       secondary: colors.text.secondary,
       muted: colors.text.muted,
       disabled: colors.text.muted,
-      inverse: colors.action.primaryText,
+      // Dark ink on bright fills such as the coral remove button.
+      inverse: theme === 'dark' ? colors.bg.canvas : colors.action.primaryText,
       onSelected: colors.text.primary,
     },
     border: {
@@ -274,7 +275,7 @@ export const semanticTokensForTheme = (
     action: {
       ...colors.action,
       removeText:
-        theme === 'dark' ? colors.action.primaryText : colors.bg.surface,
+        theme === 'dark' ? colors.bg.canvas : colors.bg.surface,
       // The lightest 8-bit coral step meeting 4.5:1 on the pressed raised fill.
       removeButtonText:
         theme === 'dark'

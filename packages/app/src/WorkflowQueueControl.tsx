@@ -1,4 +1,4 @@
-import { For, Show, children, createEffect, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, type JSX } from 'solid-js'
+import { For, Show, children, createComputed, createContext, createEffect, createSignal as createSolidSignal, createUniqueId, onCleanup, onMount, type JSX } from 'solid-js'
 import type { ExecutionState } from '@dinkster/client'
 import { executionKey, type ExecutionRef, type LineageId } from '@dinkster/core'
 import Play from 'lucide-solid/icons/play'
@@ -16,6 +16,9 @@ export interface WorkflowQueueOwner {
   readonly title: string
   readonly lineage: LineageId
 }
+
+/** Lets a control that takes Run's place, such as the engine's Start, give the bar its solid fill while it is shown. */
+export const RunBarLead = createContext<(active: () => boolean) => void>()
 
 /** Running jobs first, then the queue in its order, then finished runs newest first. */
 const runOrder = (executions: readonly ExecutionState[]) => {
@@ -46,11 +49,15 @@ export function WorkflowQueueControl(props: {
   readonly thumbnail?: ((entry: ExecutionState) => JSX.Element) | undefined
 }) {
   const message = useAppMessage()
-  // How many Run buttons are on screen: the list and cancel buttons take Run's solid fill only beside an available Run.
-  const [runShown, setRunShown] = createSolidSignal(0)
+  // The list and cancel buttons take the solid fill only beside an available solid lead: Run, or the engine's Start.
+  const [solidLeads, setSolidLeads] = createSolidSignal(0)
+  const solidLead = (active: () => boolean): void => createComputed(() => {
+    if (!active()) return
+    setSolidLeads((count) => count + 1)
+    onCleanup(() => setSolidLeads((count) => count - 1))
+  })
   const runButton = () => <Show when={props.onQueue}>{(onQueue) => {
-    setRunShown((count) => count + 1)
-    onCleanup(() => setRunShown((count) => count - 1))
+    solidLead(() => props.canQueue)
     return <ProductButton
       fill="solid"
       icon={Play}
@@ -64,8 +71,8 @@ export function WorkflowQueueControl(props: {
       {message('appView.queue')}
     </ProductButton>
   }}</Show>
-  const runControl = children(() => props.runControl?.(runButton) ?? runButton())
-  const barFill = () => runShown() > 0 && props.canQueue ? 'solid' : 'outline'
+  const runControl = children(() => <RunBarLead.Provider value={solidLead}>{props.runControl?.(runButton) ?? runButton()}</RunBarLead.Provider>)
+  const barFill = () => solidLeads() > 0 ? 'solid' : 'outline'
   const [open, setOpen] = createSolidSignal(false)
   createEffect(() => { if (props.hideRunList) setOpen(false) })
   const popoverId = `workflow-queue-popover-${createUniqueId()}`
@@ -200,8 +207,11 @@ export function WorkflowQueueControl(props: {
             }
           }}
         >
-          <header><span class="workflow-queue-heading-name">{props.owner.title}</span><span>{summary()}</span></header>
-          <Show when={props.executions.length > 0} fallback={<ProductEmptyState title="No jobs for this workflow." />}>
+          <header>
+            <span class="workflow-queue-heading-name">{message('shell.panel.runs.title')}</span>
+            <Show when={activity().running > 0 || activity().waiting > 0}><span>{summary()}</span></Show>
+          </header>
+          <Show when={props.executions.length > 0} fallback={<ProductEmptyState title={message('runs.empty')} />}>
             <div
               ref={list}
               class="workflow-queue-list"

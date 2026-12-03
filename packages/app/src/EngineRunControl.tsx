@@ -1,4 +1,4 @@
-import { Match, Show, Switch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, type JSX } from 'solid-js'
+import { Match, Show, Switch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, useContext, type JSX } from 'solid-js'
 import { fetchSupervisorEngineLog, type SupervisorStatus } from '@dinkster/client'
 import { ProductButton, ProductCodeBlock, ProductDialog, ProductIcon, ProductLoading, ProductSpinner } from '@dinkster/ui'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
@@ -6,6 +6,7 @@ import Power from 'lucide-solid/icons/power'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Server from 'lucide-solid/icons/server'
 import { useAppMessage } from './locale.js'
+import { RunBarLead } from './WorkflowQueueControl.js'
 import { SandboxRemediation, sandboxRemediationCommands } from './SandboxRemediation.js'
 import ScrollText from 'lucide-solid/icons/scroll-text'
 
@@ -17,6 +18,8 @@ export function EngineRunControl(props: {
   readonly children?: JSX.Element
 }) {
   const message = useAppMessage()
+  // Start takes Run's place in the Run bar, so the bar keeps its solid fill beside it.
+  useContext(RunBarLead)?.(() => props.status.state === 'stopped')
   const [reasonOpen, setReasonOpen] = createSignal(false)
   const [restarting, setRestarting] = createSignal(false)
   const [logOpen, setLogOpen] = createSignal(false)
@@ -92,7 +95,7 @@ export function EngineRunControl(props: {
           </span>
         </Match>
         <Match when={props.status.state === 'stopped'}>
-          <ProductButton icon={Power} data-testid="engine-start" pending={restarting()} onClick={() => void restart()}>
+          <ProductButton fill="solid" icon={Power} data-testid="engine-start" pending={restarting()} onClick={() => void restart()}>
             {message('shell.engine.start')}
           </ProductButton>
         </Match>
