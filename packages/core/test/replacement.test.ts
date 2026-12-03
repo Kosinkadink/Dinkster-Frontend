@@ -24,6 +24,7 @@ import type { BodyRow, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeExpr } 
 import { boundaryOf, boundaryItems } from '../src/format/document.js'
 import { compile } from '../src/compile/compile.js'
 import { joinedNodeRemovalInvocation, planReplacementJoins } from '../src/replace/join-plan.js'
+import { importLitegraph } from '../src/format/import-litegraph.js'
 
 // ---------------------------------------------------------------------------
 // Builders
@@ -221,6 +222,22 @@ describe('removing a pass-through node', () => {
     expect(store.doc).toEqual(before)
     expect(store.redo()).toBe(true)
     expect(store.doc.graphs.g0!.nodes.old!.type).toBe('Preview')
+
+    const imported = importLitegraph({ nodes: [
+      { id: 1, type: 'Producer', outputs: [{ name: 'out', type: 'IMAGE', links: [1] }] },
+      { id: 2, type: 'Producer', outputs: [{ name: 'out', type: 'IMAGE', links: [2] }] },
+      { id: 3, type: 'PreviewOld', inputs: [{ name: 'image', type: 'IMAGE', link: 1 },
+        { name: 'mask', type: 'IMAGE', link: 2 }], outputs: [{ name: 'image', type: 'IMAGE', links: [3] }] },
+      { id: 4, type: 'Consumer', inputs: [{ name: 'in', type: 'IMAGE', link: 3 }] },
+    ], links: [[1, 1, 0, 3, 0, 'IMAGE'], [2, 2, 0, 3, 1, 'IMAGE'], [3, 3, 0, 4, 0, 'IMAGE']] },
+    resolver, undefined, [{ schema: target, interfaces: available, rule }], available)
+    expect(imported.document?.graphs.g0!.nodes.n3!.type).toBe('Preview')
+    const importedResult = compile({ document: imported.document!, revision: 1, resolve: resolver, scope: { kind: 'full' },
+      connection: 'join' as never, schemaHash: 'join' })
+    expect(importedResult.ok, JSON.stringify(!importedResult.ok && importedResult.diagnostics)).toBe(true)
+    if (!importedResult.ok) throw new Error(JSON.stringify(importedResult.diagnostics))
+    expect(importedResult.artifact.prompt.n3!.inputs.value).toEqual(['n1', 0])
+    expect(importedResult.artifact.prompt.n4!.inputs.in).toEqual(['n1', 0])
 
     const FLOAT: TypeExpr = { kind: 'concrete', name: 'FLOAT' }
     const primitive = schemaOf('Float', [widgetInput('value', 73, {
