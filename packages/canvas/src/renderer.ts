@@ -4065,7 +4065,9 @@ export class CanvasRenderer {
 
   /** Live geometry shared by canvas paint and host overlays; scene and hit geometry stay committed. */
   nodeForPaint(node: SceneNode): SceneNode {
-    const frameBounds = this.frameDragBounds.get(node.id)
+    const preview = this.overlay.resizePreview
+    const frameBounds = node.frame !== undefined && preview?.nodeId === node.id
+      ? preview : this.frameDragBounds.get(node.id)
     if (frameBounds !== undefined) {
       const dx = node.x - frameBounds.x
       const dy = node.y - frameBounds.y
@@ -4118,18 +4120,14 @@ export class CanvasRenderer {
     }
     const picture = this.overlay.pictureHeight
     if (picture?.nodeId === node.id) return { ...node, layout: projectPictureHeight(node.layout, picture.valueKey, picture.height) }
-    const preview = this.overlay.resizePreview
-    if (preview?.nodeId !== node.id) return node
+    if (preview?.nodeId !== node.id || node.frame !== undefined) return node
     const layout = projectNodeLayoutHeight(node.layout, preview.height, this.tokens)
     const resized = projectNodeLayoutWidth(layout, preview.width)
     return {
       ...node,
       x: preview.x,
       y: preview.y,
-      layout: node.frame === undefined || node.regionKind !== 'repeat' ? resized : { ...resized,
-        pins: resized.pins.map((pin) => pin.direction === 'out' && pin.repeatControl === undefined
-          ? { ...pin, x: preview.width - canvasPaintTokens.region.inset / 2 } : pin),
-      },
+      layout: resized,
     }
   }
 
