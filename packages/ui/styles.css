@@ -287,8 +287,6 @@
 /* Solid text and fill change together so enabling a neutral disabled button never puts dark text over its old dark fill. */
 .dinkster-button[data-fill='solid'] { color: var(--dinkster-action-primary-text); background: var(--dinkster-action-primary-bg); border-color: var(--dinkster-action-primary-bg); transition: none; }
 .dinkster-button[data-role='remove'][data-fill='solid'] { color: var(--dinkster-action-remove-text); background: var(--dinkster-danger-foreground); border-color: var(--dinkster-danger-border); }
-/* An add action that must hide what lies behind it, such as Run over the canvas: the add look on the opaque accent fill. */
-.dinkster-button[data-role='add'][data-fill='solid'] { color: var(--dinkster-accent-foreground); background: var(--dinkster-accent-fill); border-color: var(--dinkster-accent-fill); }
 .dinkster-button[data-fill='quiet'] { border-color: transparent; background: transparent; }
 .dinkster-menu-trigger[data-fill='quiet'][aria-expanded='true']:not(:active) { background: var(--dinkster-interaction-pressed); }
 .dinkster-button[data-icon-only] { width: var(--dinkster-control-compact-height); padding: 0; }
@@ -307,7 +305,6 @@
 .dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-action-primary-bg); filter: brightness(0.9); }
 .dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):active { background: var(--dinkster-action-primary-bg); filter: brightness(0.8); }
 .dinkster-button[data-role='remove'][data-fill='solid']:not(:disabled, [aria-disabled='true']):is(:hover, :active) { background: var(--dinkster-danger-foreground); }
-.dinkster-button[data-role='add'][data-fill='solid']:not(:disabled, [aria-disabled='true']):is(:hover, :active) { background: var(--dinkster-accent-fill); }
 /* Unavailable actions use the plain dim body. Pending actions keep their working colour. */
 .dinkster-button:not([data-fill='quiet']):is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { background: var(--dinkster-action-neutral-bg); border-color: transparent; }
 .dinkster-button[data-fill='solid']:is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { color: var(--dinkster-text-secondary); background: var(--dinkster-action-neutral-bg); border-color: transparent; opacity: 1; filter: none; }
@@ -2014,7 +2011,7 @@ button.dinkster-row-main { cursor: pointer; }
 .lens-menu-heading { margin-top: 5px; padding: 7px; color: var(--dinkster-text-disabled); border-top: 1px solid var(--dinkster-border-subtle); font-size: var(--dinkster-type-metadata-size); text-transform: uppercase; }
 .lens-menu > .lens-menu-heading:first-child { margin-top: 0; border-top: 0; }
 /* A gallery frame holding the canvas chrome over a piece of canvas. */
-/* Run, its runs list and the cancel X are one bar of shared buttons: Run on the opaque accent fill, the list and X on the neutral fill. */
+/* Run, its runs list and the cancel X are one outlined bar of shared buttons: Run on the opaque accent fill, the list and X on the neutral fill. */
 .workflow-queue-control {
   position: relative;
   font-size: var(--dinkster-type-body-size);
@@ -2024,8 +2021,12 @@ button.dinkster-row-main { cursor: pointer; }
   align-items: stretch;
   margin-left: auto;
 }
-/* The panel color under the bar keeps the canvas from showing through the neutral fill. */
-.workflow-queue-buttons { position: relative; display: flex; align-items: stretch; width: fit-content; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); }
+/* The panel color under the bar keeps the canvas from showing through the neutral fill; the outline is the other floating canvas controls' outline. */
+.workflow-queue-buttons { position: relative; display: flex; align-items: stretch; width: fit-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); }
+/* Run, or Start engine in its place, is the add look on the opaque accent fill, so the canvas does not show through; hover and press take the shared solid step. */
+.workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-accent-fill); }
+.workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-accent-fill); filter: brightness(0.9); }
+.workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']):active { background: var(--dinkster-accent-fill); filter: brightness(0.8); }
 /* As tall as the engine's Start and Restart, which take Run's place. */
 .workflow-queue-buttons > .dinkster-button { min-height: calc(var(--dinkster-space-32) + var(--dinkster-space-4)); }
 .workflow-queue-buttons > .dinkster-button:not([aria-expanded]),

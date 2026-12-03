@@ -48,7 +48,6 @@ export function WorkflowQueueControl(props: {
   const message = useAppMessage()
   const runButton = () => <Show when={props.onQueue}>{(onQueue) => <ProductButton
       intent="add"
-      fill="solid"
       icon={Play}
       data-testid="queue-button"
       aria-label={`Run ${props.owner.title}`}
