@@ -29,6 +29,22 @@
 @supports not selector(::-webkit-scrollbar) {
   * { scrollbar-width: thin; scrollbar-color: var(--dinkster-border-subtle) transparent; }
 }
+/* Dinkster draws every scrollbar itself (ProductScrollbar) and hides the browser's: no track, an 8 px bar with a 6 px fully rounded thumb that brightens under the pointer and while dragged. */
+:where([data-dinkster-scroll]:not(html)) { position: relative; }
+[data-dinkster-scroll] { scrollbar-width: none; }
+[data-dinkster-scroll]::-webkit-scrollbar { display: none; }
+.dinkster-scrollbar { position: absolute; z-index: 1; margin: 0; padding: 0; touch-action: none; }
+.dinkster-scrollbar[hidden] { display: none; }
+.dinkster-scrollbar:is([data-placement='fixed'], [data-page]) { position: fixed; }
+.dinkster-scrollbar[data-axis='y'] { width: var(--dinkster-scrollbar-size); }
+.dinkster-scrollbar[data-axis='x'] { height: var(--dinkster-scrollbar-size); }
+.dinkster-scrollbar[data-page][data-axis='y'] { top: 0; right: 0; bottom: 0; }
+.dinkster-scrollbar[data-page][data-axis='x'] { right: 0; bottom: 0; left: 0; }
+.dinkster-scrollbar-thumb { position: absolute; border: var(--dinkster-border-width) solid transparent; border-radius: var(--dinkster-radius-capsule); background-color: var(--dinkster-border-subtle); background-clip: padding-box; }
+.dinkster-scrollbar[data-axis='y'] > .dinkster-scrollbar-thumb { right: 0; left: 0; }
+.dinkster-scrollbar[data-axis='x'] > .dinkster-scrollbar-thumb { top: 0; bottom: 0; }
+.dinkster-scrollbar-thumb:hover { background-color: var(--dinkster-border-hover); }
+.dinkster-scrollbar[data-dragging] > .dinkster-scrollbar-thumb { background-color: var(--dinkster-border-strong); }
 :root[data-shell-topbar] { scroll-padding-top: calc(var(--dinkster-top-bar-height) + var(--dinkster-space-16)); }
 .dinkster-shell { display: grid; min-height: 100dvh; grid-template: var(--dinkster-top-bar-height) 1fr / var(--dinkster-sidebar-width) minmax(0, 1fr); }
 /* Mounted controls can establish keyboard focus before the first paint. */
@@ -3068,6 +3084,19 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-root .dinkster-resize-handle[data-axis='vertical']:focus-visible { outline: none; }
 .dinkster-resize-handle[data-axis='vertical']:focus-visible::before { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: calc(var(--dinkster-space-4) / 2); }
 :root[data-control-focus='pointer'] .dinkster-resize-handle[data-axis='vertical']:focus-visible::before { outline: none; }
+/* Gallery examples of the drawn scrollbar. */
+.dinkster-scrollbar-examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--dinkster-space-16); }
+.dinkster-scrollbar-example { display: grid; align-content: start; gap: var(--dinkster-space-8); min-width: 0; }
+.dinkster-scrollbar-example-title { margin: 0; font-size: var(--dinkster-type-body-size); font-weight: var(--dinkster-weight-bold); }
+.dinkster-scrollbar-example-list { display: grid; align-content: start; gap: 2px; height: calc(var(--dinkster-space-32) * 6); margin: 0; padding: var(--dinkster-space-4); overflow-y: auto; list-style: none; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); }
+.dinkster-scrollbar-example-row { padding: var(--dinkster-space-8) var(--dinkster-space-12); border-radius: var(--dinkster-radius-small); }
+.dinkster-scrollbar-example-row:hover { background: var(--dinkster-surface-raised); }
+.dinkster-scrollbar-example-strip { display: flex; gap: var(--dinkster-space-8); padding: var(--dinkster-space-8) var(--dinkster-space-8) var(--dinkster-space-16); overflow-x: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); }
+.dinkster-scrollbar-example-strip-row { display: flex; gap: var(--dinkster-space-4); }
+.dinkster-scrollbar-example-cell { flex: none; padding: var(--dinkster-space-8) var(--dinkster-space-12); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-raised); white-space: nowrap; }
+.dinkster-scrollbar-example-table { display: grid; align-content: start; gap: var(--dinkster-space-4); height: calc(var(--dinkster-space-32) * 6); padding: var(--dinkster-space-8); overflow: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); }
+.dinkster-scrollbar-example-panel { display: grid; align-content: start; gap: var(--dinkster-space-12); height: calc(var(--dinkster-space-32) * 8); padding: var(--dinkster-space-12); overflow-y: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }
+.dinkster-scrollbar-example-panel > .dinkster-scrollbar-example-list { height: calc(var(--dinkster-space-32) * 5); }
 .dinkster-resize-example { position: relative; width: 100%; min-width: 0; }
 .dinkster-resize-example > .dinkster-textarea { display: block; width: 100%; height: 160px; min-height: 112px; max-height: 288px; field-sizing: fixed; }
 .dinkster-resize-example-panel { width: 320px; max-width: 100%; min-width: 160px; height: 160px; min-height: 112px; max-height: 288px; padding: var(--dinkster-space-16) var(--dinkster-space-24) var(--dinkster-space-24) var(--dinkster-space-16); overflow: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }

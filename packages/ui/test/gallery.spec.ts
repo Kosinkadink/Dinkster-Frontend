@@ -483,6 +483,50 @@ test('multiline fields grow, scroll at their height cap, and shrink after deleti
   expect(await height()).toBe(short)
 })
 
+test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and pages', async ({ page }) => {
+  await page.goto('/#scrollbars')
+  const list = page.locator('[data-example="vertical"]')
+  const bar = page.locator('[data-example="vertical"] + .dinkster-scrollbar[data-axis="y"]')
+  const thumb = bar.locator('.dinkster-scrollbar-thumb')
+  const color = () => thumb.evaluate((element) => getComputedStyle(element).backgroundColor)
+  expect(await list.evaluate((element: HTMLElement) => ({ native: getComputedStyle(element).scrollbarWidth, width: element.offsetWidth - element.clientWidth }))).toEqual({ native: 'none', width: 2 })
+  await expect(bar).toBeVisible()
+  await expect(page.locator('[data-example="vertical"] ~ .dinkster-scrollbar[data-axis="x"]').first()).toBeHidden()
+  expect(await color()).toBe(await token(page, '--dinkster-border-subtle'))
+  const track = (await bar.boundingBox())!
+  const listBox = (await list.boundingBox())!
+  expect(track.x + track.width).toBeCloseTo(listBox.x + listBox.width - 1, 0)
+  expect(track.width).toBe(8)
+
+  await list.evaluate((element) => { element.scrollTop = (element.scrollHeight - element.clientHeight) / 2 })
+  await expect.poll(async () => (await thumb.boundingBox())!.y - track.y).toBeCloseTo((track.height - (await thumb.boundingBox())!.height) / 2, 0)
+  await list.evaluate((element) => { element.scrollTop = 0 })
+  await expect.poll(async () => (await thumb.boundingBox())!.y).toBeCloseTo(track.y, 0)
+
+  const start = (await thumb.boundingBox())!
+  await page.mouse.move(start.x + 4, start.y + start.height / 2)
+  await expect.poll(color).toBe(await token(page, '--dinkster-border-hover'))
+  await page.mouse.down()
+  await page.mouse.move(start.x + 4, start.y + start.height / 2 + 40, { steps: 4 })
+  expect(await color()).toBe(await token(page, '--dinkster-border-strong'))
+  const range = await list.evaluate((element) => element.scrollHeight - element.clientHeight)
+  expect(await list.evaluate((element) => element.scrollTop)).toBeCloseTo(40 * range / (track.height - start.height), -1)
+  await page.mouse.up()
+
+  const before = await list.evaluate((element) => element.scrollTop)
+  await page.mouse.click(track.x + 4, track.y + track.height - 2)
+  const pageLength = await list.evaluate((element) => element.clientHeight * 0.875)
+  expect(await list.evaluate((element) => element.scrollTop)).toBeCloseTo(before + pageLength, 0)
+
+  const strip = page.locator('[data-example="horizontal"]')
+  await expect(page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"]')).toBeVisible()
+  await expect(page.locator('[data-example="horizontal"] + .dinkster-scrollbar[data-axis="y"]')).toBeHidden()
+  await strip.evaluate((element) => { element.scrollLeft = element.scrollWidth })
+  const stripThumb = (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!
+  const stripBox = (await strip.boundingBox())!
+  await expect.poll(async () => (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!.x + stripThumb.width).toBeCloseTo(stripBox.x + stripBox.width - 1, 0)
+})
+
 test('run activity distinguishes concurrent running jobs from queued jobs and respects reduced motion', async ({ page }) => {
   await page.goto('/#controls')
   const one = page.getByRole('img', { name: '1 running', exact: true })
