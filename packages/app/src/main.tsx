@@ -222,7 +222,7 @@ async function startEditor(
   // Empty canvases need document authority, not a synchronous node-table build.
   const emptyFrame = options.restoreProject && emptyWorkspace
     ? opening.then(() => new Promise<void>((resolve) => {
-      requestAnimationFrame(() => setTimeout(resolve, 0))
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
     }), () => undefined)
     : undefined
   void app.loadKeptSchemas(emptyFrame).catch((error: unknown) => console.warn('Kept node tables unavailable', error))
