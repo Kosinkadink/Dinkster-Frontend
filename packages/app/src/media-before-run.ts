@@ -282,6 +282,8 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
     return Array.from({ length: sourceCount }, (_, index) => index)
   }
   const trim = (start: number, length: number): string | undefined => {
+    // Trim Video at start 0 keeping the rest passes the video on unchanged.
+    if (start === 0 && length === 0) return undefined
     if (trimmed !== undefined) {
       trimmed.start += start
       trimmed.length = length

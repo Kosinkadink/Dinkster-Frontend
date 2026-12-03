@@ -36,6 +36,8 @@ describe('media before a run', () => {
     expect(applyMediaEdits(clip, [frames(20, 1)])).toMatchObject({ frames: [11] })
     expect(applyMediaEdits(clip, [frames(2, 2), { kind: 'trim', unit: 'time', start: 0, length: 1 }])).toMatchObject({ frames: [2, 3, 4, 5, 6, 7] })
     expect(applyMediaEdits(clip, [frames(2, 2), frames(1, 0)])).toMatchObject({ frames: [3, 4, 5, 6, 7, 8, 9, 10, 11] })
+    // A trim at its defaults (start 0, keep the rest) changes nothing.
+    expect(applyMediaEdits(clip, [frames(2, 2), { kind: 'trim', unit: 'time', start: 0, length: 0 }])).toMatchObject({ frames: [2, 3] })
     expect(applyMediaEdits(clip, [{ kind: 'crop', setBy: 'rectangle', unit: 'pixels', numbers: [1, 1, 5, 3], multipleOf: 1 }]))
       .toMatchObject({ width: 4, height: 2, box: { x: 0, y: 0, width: 4, height: 2 } })
     expect(applyMediaEdits({ width: 10, height: 8 }, [
