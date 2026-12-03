@@ -697,6 +697,8 @@ export function App(props: {
     return app.libraryBackend()?.id
   })
   const [importProjects, setImportProjects] = createSolidSignal<readonly LibraryProject[]>([])
+  const hasImportProjects = createMemo(() => importProjects().length > 0)
+  let importProjectsBackend: Backend | undefined
   const [importTarget, setImportTarget] = createSolidSignal<{ backend: Backend; project: string; kind: ProjectImportKind }>()
   const blueprintImportKind = {
     get title() { return message('projectImport.blueprints.title') },
@@ -718,7 +720,10 @@ export function App(props: {
     const backend = app.libraryBackend()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    setImportProjects([])
+    if (backend !== importProjectsBackend) {
+      importProjectsBackend = backend
+      setImportProjects([])
+    }
     if (backend?.protocol !== 'dinkster') return
     void listImportProjects(backend.connection, activeProjectId(), controller.signal).then((projects) => {
       if (!controller.signal.aborted) setImportProjects(projects)
@@ -744,12 +749,12 @@ export function App(props: {
   onCleanup(app.frontendDoors.command('blueprint.importProject', {
     get label() { return message('projectImport.blueprints.title') },
     run: openBlueprintImport,
-    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && importProjects().length > 0,
+    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && hasImportProjects(),
   }))
   onCleanup(app.frontendDoors.command('workflow.importProject', {
     get label() { return message('projectImport.workflows.title') },
     run: openWorkflowImport,
-    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && importProjects().length > 0,
+    enabled: () => app.libraryBackend()?.protocol === 'dinkster' && hasImportProjects(),
   }))
   // Re-page the open library when the corpus behind it moves: backends
   // (dis)connect/reload packs, executions arrive or change status, or the
@@ -1543,8 +1548,8 @@ export function App(props: {
     <LibraryPanel
       sources={librarySources()}
       blueprintsFocus={blueprintLibraryRequest()}
-      onImportBlueprints={importProjects().length > 0 ? openBlueprintImport : undefined}
-      onImportWorkflows={importProjects().length > 0 ? openWorkflowImport : undefined}
+      onImportBlueprints={hasImportProjects() ? openBlueprintImport : undefined}
+      onImportWorkflows={hasImportProjects() ? openWorkflowImport : undefined}
       backend={() => {
         const backend = activeBackend()
         return { label: backend.label, protocol: backend.protocol, status: statusOf(backend) }
