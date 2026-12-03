@@ -746,6 +746,13 @@ export const DEFAULT_ELAB_BUDGET: ElabBudget = {
   maxMembers: 512,
 }
 
+/**
+ * The facts the engine reads from a chosen file. A video also gives its
+ * stream's ticks per second and the time its first frame starts at, which a
+ * picture before a run needs to keep the frames a run keeps.
+ */
+export type FileFactName = 'width' | 'height' | 'frames' | 'fps' | 'duration' | 'tickRate' | 'startTime'
+
 export interface ElaborateOptions {
   readonly budget?: Partial<ElabBudget>
   /**
@@ -777,7 +784,7 @@ export interface ElaborateOptions {
    * JSON numbers for dimensions and frame counts become formula integers;
    * rates and durations stay decimals, including integral rates and durations.
    */
-  readonly fileFacts?: (digest: string) => Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>>> | undefined
+  readonly fileFacts?: (digest: string) => Readonly<Partial<Record<FileFactName, number>>> | undefined
   /**
    * Flattened ids of rows that have a problem (an error or a warning) found
    * outside elaboration. Such a row, and every box that holds it, shows even

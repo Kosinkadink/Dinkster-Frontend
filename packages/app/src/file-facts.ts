@@ -1,4 +1,4 @@
-import { createSignal, type ElaborateOptions } from '@dinkster/core'
+import { createSignal, type ElaborateOptions, type FileFactName } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
 
@@ -45,13 +45,13 @@ export class FileFacts {
         }
         const source = metadata as Record<string, unknown>
         const raw = source['facts']
-        const facts: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> = {}
+        const facts: Partial<Record<FileFactName, number>> = {}
         if (raw !== undefined) {
           if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('The engine returned invalid file facts.')
-          for (const key of ['width', 'height', 'frames', 'fps', 'duration'] as const) {
+          for (const key of ['width', 'height', 'frames', 'fps', 'duration', 'tickRate', 'startTime'] as const) {
             const value = (raw as Record<string, unknown>)[key]
             if (value === undefined) continue
-            if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 ||
+            if (typeof value !== 'number' || !Number.isFinite(value) || (value < 0 && key !== 'startTime') ||
                 ((key === 'width' || key === 'height' || key === 'frames') && !Number.isSafeInteger(value))) {
               throw new Error('The engine returned invalid file facts.')
             }
