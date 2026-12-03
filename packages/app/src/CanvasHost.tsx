@@ -262,7 +262,7 @@ import { openVideoFramesPicture, VideoFramesSpace } from './InNodeVideoFrames.js
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
 import { CropSpace, TrimSpace, type MediaPictureSource } from './InNodeMediaSpaces.js'
 import { ShapeSpace } from './InNodeShapeSpace.js'
-import { mediaBeforeRun, applyMediaEdits } from './media-before-run.js'
+import { mediaBeforeRun, applyMediaEdits, pointsBeforeRun } from './media-before-run.js'
 import { readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
@@ -9514,6 +9514,60 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             if (!controller.signal.aborted) setCropRegions(regions)
           })().catch(() => { /* An expired result leaves the picture explicitly unknown. */ })
         })
+        // Points wired into the shape picture: placed in a Points node's picture
+        // before a run, or read from the node that gives them once a run holds them.
+        const [shapeWired, setShapeWired] = createSolidSignal<Readonly<Record<string, Json>>>({})
+        createEffect(() => {
+          docTick(); executions()
+          const at = valueTarget()
+          if (!at || at.current.row.viewId !== 'core.shape') { setShapeWired({}); return }
+          const graph = at.tab.store.doc.graphs[at.target.graphId]
+          const resolve = props.app.registryForTab(at.tab)?.resolve
+          const backend = props.app.backendForTab(at.tab)
+          const known: Record<string, Json> = {}
+          const later: [string, { readonly producer: string; readonly output: string }][] = []
+          for (const part of ['points', 'position']) {
+            const inputId = at.current.field.parts?.writes[part] ?? at.current.field.parts?.reads[part]
+            if (!graph || !resolve || !inputId || !at.current.wiredParts.has(part)) continue
+            const source = pointsBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
+            if (source && 'value' in source) known[part] = source.value
+            else if (source) later.push([part, source])
+          }
+          if (JSON.stringify(untrack(shapeWired)) !== JSON.stringify(known)) setShapeWired(known)
+          const execution = props.app.executionForTab(at.tab)
+          const compiled = props.app.compileTabCached(at.tab)
+          const path = viewInstancePath(at.tab)
+          const depth = at.tab.graphStack.get().lastIndexOf(at.target.graphId)
+          if (!later.length || backend.protocol !== 'dinkster' || execution?.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || depth < 0
+            || execution.ref.connection !== backend.id || compiled.artifact.connection !== backend.id
+            || execution.artifact.snapshot.lineage !== at.tab.store.doc.lineage) return
+          const own = occurrencesForView({ instancePath: path.slice(0, depth), runtimeIds: Object.keys(execution.outputs),
+            toSource: execution.artifact.provenance.toSource }).own
+          const exact = liveExactnessFor(compiled.artifact, execution.artifact)
+          const controller = new AbortController()
+          onCleanup(() => controller.abort())
+          const values = backend.connection.values()
+          for (const [part, source] of later) {
+            const ids = own.get(source.producer) ?? []
+            const runtimeId = ids.length === 1 ? ids[0] : undefined
+            if (!runtimeId || exact?.(runtimeId) !== true) continue
+            const query = { jobId: execution.ref.prompt, nodeId: runtimeId,
+              outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output }
+            void (async () => {
+              const peek = await values.peek(query, { signal: controller.signal })
+              if (controller.signal.aborted || !peek.available || peek.descriptor.typeId !== 'POINTS') return
+              const info = peek.renditions.find((info) => info.kind === 'points' && info.mime === 'application/json')
+              if (!info) return
+              const value = await values.read(query, peek.descriptor, async () => {
+                const result = await values.rendition(query, info.kind, { signal: controller.signal, descriptor: peek.descriptor,
+                  ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
+                if (controller.signal.aborted || !result.available || result.mime !== info.mime || result.fingerprint !== peek.descriptor.fingerprint || result.bytes.byteLength > 16 * 1024 * 1024) return undefined
+                return JSON.parse(new TextDecoder().decode(result.bytes)) as Json
+              })
+              if (!controller.signal.aborted && value !== undefined) setShapeWired((previous) => ({ ...previous, [part]: value }))
+            })().catch(() => { /* An expired result leaves the wired points unknown. */ })
+          }
+        })
         createEffect(() => {
           docTick()
           const at = valueTarget()
@@ -9557,7 +9611,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node)) : []
           const shown = (key: string): Json | undefined => {
             const input = inputs.find((item) => valueKeyOf(item) === key)
-            return (input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget))) as Json | undefined
+            // A field with no widget, such as Points, holds its declared default.
+            return (input?.derivedValue ?? input?.automatic?.value ?? (input?.spec.widget === undefined ? input?.spec.ext?.['default'] : effectiveWidgetDefault(input.spec.widget))) as Json | undefined
           }
           const row = (part: string) => at.current.field.parts?.writes[part] ?? at.current.field.parts?.reads[part]
           const fixed = (part: string) => {
@@ -9575,7 +9630,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return index.inputDriverOf.has(port) || index.netSourceOf.has(port)
           }
           return {
-            field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part]
+            field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part] ?? shapeWired()[part]
               : row(part) === undefined ? undefined : node?.values[row(part)!] ?? shown(row(part)!)) as Json | undefined,
             choice: (id: string) => node?.dynamic?.[id]?.selected,
             fixed,
@@ -9730,7 +9785,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               </Show>
               <Show when={mediaPicture()}>{(at) => <Switch>
                 <Match when={item()?.row.viewId === 'core.shape'}>
-                  <ShapeSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
+                  <ShapeSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
+                    points={item()?.field.spec.options?.['points'] === true}
                     color={presentedType(defaultTokens, { kind: 'concrete', name: 'MASK' }).color}
                     measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
                 </Match>
