@@ -763,6 +763,18 @@ test('latent workflow metadata uses normal workflow recovery without upload or e
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()?.id)).toBe('latent-recovered-workflow')
   expect(await page.evaluate(() => (window as unknown as { __latentUploads: number }).__latentUploads)).toBe(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    for (const tab of app.tabs.get()) app.closeTab(tab.id)
+  })
+  await expect(page.getByTestId('no-document')).toBeVisible()
+  await page.locator('.canvas-stage').evaluate((stage, bytes) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([Uint8Array.from(bytes)], 'recovery.latent', { type: 'application/octet-stream' }))
+    stage.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  }, [...latentBytes({ workflow: JSON.stringify({ ...workflow, lineage: 'latent-no-tab' }) })])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()?.id)).toBe('latent-no-tab')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
 })
 
 test('latent without a valid workflow uploads canonically and inserts Load Latent without auto-execution', async ({ page }) => {

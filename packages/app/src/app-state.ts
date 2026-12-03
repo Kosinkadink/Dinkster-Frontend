@@ -8997,6 +8997,8 @@ export class AppState {
       return this.importWorkflowFile({ name: file.name, text: async () => JSON.stringify(classification.embeddedWorkflow) },
         ownsDestination, classification.embeddedPrompt)
     }
+    if (classification.kind === 'latent' && classification.metadata.workflow !== undefined)
+      return this.importWorkflowFile({ name: file.name, text: async () => JSON.stringify(classification.metadata.workflow) }, ownsDestination)
     this.showTransientStatus(classification.kind === 'rejected' ? classification.message : 'Drop a workflow file to open it.',
       { tone: 'error', persistent: true })
     return false
