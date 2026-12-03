@@ -171,6 +171,8 @@ interface MenuItemBase {
   readonly disabled?: boolean
   /** Why a disabled row is off, shown as its tooltip. */
   readonly disabledReason?: string
+  /** Draw this row dimmed while disabled instead of leaving it out, for a row that will work later, such as Undo. */
+  readonly keepWhenDisabled?: boolean
 }
 
 /** A terminal row. Invoking it dispatches its command or named host action. */

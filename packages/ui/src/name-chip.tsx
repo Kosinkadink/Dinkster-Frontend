@@ -18,6 +18,8 @@ export function ProductNameChip(props: {
   readonly name: string
   /** Canonical type id of an input or output; without it the pin dot is neutral. */
   readonly type?: string | undefined
+  /** A field drawn without a pin shows no dot. */
+  readonly pinless?: boolean | undefined
 }) {
   const dot = () => {
     const type = props.type
@@ -28,7 +30,7 @@ export function ProductNameChip(props: {
     </svg>
   }
   return <span class="dinkster-name-chip" data-kind={props.kind} data-testid="name-chip">
-    <Show when={props.kind === 'input'}>{dot()}</Show>
+    <Show when={props.kind === 'input' && props.pinless !== true}>{dot()}</Show>
     <Show when={props.kind === 'subgraph'}><LucideBaseIcon class="dinkster-name-chip-icon" iconNode={SUBGRAPH_ICON as IconNode} aria-hidden="true" /></Show>
     <Show when={props.kind === 'workflow'}><Workflow class="dinkster-name-chip-icon" aria-hidden="true" /></Show>
     <span class="dinkster-name-chip-text">{props.name}</span>
@@ -52,5 +54,5 @@ export function ProductMessageText(props: {
   return <For each={parts()}>{(part) => typeof part === 'string'
     ? props.text?.(part) ?? part
     : part.kind === 'node' ? <ProductNodeName name={part.text} />
-    : <ProductNameChip kind={part.kind} name={part.text} type={part.type} />}</For>
+    : <ProductNameChip kind={part.kind} name={part.text} type={part.type} pinless={part.pinless} />}</For>
 }

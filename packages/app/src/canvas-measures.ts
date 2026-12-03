@@ -54,5 +54,6 @@ export function canvasMeasures(registry: () => WidgetRegistry, uploadsRefused?: 
     return viewId === 'core.audioRecord' && uploadsRefused?.() === true ? { viewId, rows, editorControls: noUploadsHeight() } : { viewId, rows }
   }
   widgetMeasure.representations = (spec) => registry().kind(spec.widgetType)?.representations?.(spec)
+  widgetMeasure.unavailable = (spec) => registry().kind(spec.widgetType) === undefined
   return { measure, widgetMeasure }
 }

@@ -293,7 +293,7 @@ it.each(['Linux x86_64', 'MacIntel'])('creates documents with Alt shortcuts and 
   expect(templateKey.defaultPrevented).toBe(true)
   await vi.waitFor(() => expect(host.querySelector('[data-testid="templates-page"]')).not.toBeNull())
   host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
-  await vi.waitFor(() => expect(host.querySelectorAll('[role="menuitem"]')).toHaveLength(2))
+  await vi.waitFor(() => expect(host.querySelectorAll('[role="menuitem"]')).toHaveLength(3))
   expect([...host.querySelectorAll('[role="menuitem"] kbd')].map((key) => key.textContent)).toEqual(['Alt+N', 'Alt+T'])
   app.keybindings.set('workflow.new', 'Alt+Shift+N')
   await vi.waitFor(() => expect([...host.querySelectorAll('[role="menuitem"] kbd')].map((key) => key.textContent)).toEqual(['Alt+Shift+N', 'Alt+T']))
@@ -317,7 +317,7 @@ it('does not register disabled template surfaces and withdraws enabled surfaces'
   }
   expectDisabled()
   host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
-  await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow']))
+  await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow', 'Board']))
   const initialCount = app.tabs.get().length
   host.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click()
   await vi.waitFor(() => expect(app.tabs.get()).toHaveLength(initialCount + 1))
@@ -328,7 +328,7 @@ it('does not register disabled template surfaces and withdraws enabled surfaces'
   await vi.waitFor(() => expect(host.querySelector('[data-testid="template-empty-canvas"]')?.textContent).toBe('Double-click to add a nodeor start from a template'))
   host.querySelector<HTMLButtonElement>('[data-testid="new-tab"] button')!.click()
   expect(app.tabs.get()).toHaveLength(count)
-  await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow', 'From a template']))
+  await vi.waitFor(() => expect([...host.querySelectorAll('.dinkster-menu-item-label')].map((row) => row.textContent)).toEqual(['Blank workflow', 'From a template', 'Board']))
   ;[...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((row) => row.querySelector('.dinkster-menu-item-label')?.textContent === 'Blank workflow')!.click()
   await vi.waitFor(() => expect(app.tabs.get()).toHaveLength(count + 1))
   expect(host.querySelector('[role="menuitem"]')).toBeNull()

@@ -4,8 +4,8 @@
  */
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
-import { widgetValueText } from '@dinkster/canvas'
-import { copyText, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
+import { canvasPaintTokens, widgetValueText } from '@dinkster/canvas'
+import { copyText, ProductCanvasHint, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -213,12 +213,16 @@ const splitDropNextLayout = (layout: EditorLayout, target: SplitDropTarget, tabI
 }
 
 const APP_MENU_COMMAND_GROUPS = [
-  { group: '10-open', ids: ['workflow.open', 'workflow.importFile', 'board.new'] },
-  { group: '20-write', ids: ['workflow.save', 'workflow.export'] },
-  { group: '30-edit', ids: ['edit.undo', 'edit.redo', 'edit.selectAll', 'subgraph.manageDefinitions'] },
-  { group: '40-view', ids: ['view.zoomIn', 'view.zoomOut', 'view.fitSelection', 'layout.customize'] },
-  { group: '50-settings', ids: ['settings.open'] },
+  { group: '10-menus', items: [
+    { submenu: 'appMenu.file', ids: ['workflow.open', 'workflow.importFile', 'workflow.save', 'workflow.saveAs', 'workflow.export'] },
+    { submenu: 'appMenu.edit', ids: ['edit.undo', 'edit.redo', 'edit.selectAll', 'subgraph.manageDefinitions'] },
+    { submenu: 'appMenu.view', ids: ['view.zoomIn', 'view.zoomOut', 'view.fitSelection', 'layout.customize'] },
+  ] },
+  { group: '50-settings', items: ['settings.open'] },
 ] as const
+
+/** Rows that stay in place, dimmed, while there is nothing for them to do yet. */
+const APP_MENU_DIMMED_WHEN_UNAVAILABLE = new Set(['edit.undo', 'edit.redo'])
 
 /** A Dinkster menu row that is not a command, such as the account's while the left bar is hidden. */
 export interface AppMenuAction {
@@ -246,6 +250,7 @@ const flatAppMenuActions = (actions: readonly AppMenuAction[]): readonly AppMenu
 export function DinksterAppMenu(props: {
   commands: CommandRegistry
   keybindings: KeybindingRegistry
+  disabled?: boolean
   /** Signals that invalidate ContextMenu's deliberate per-open snapshot. */
   invalidationSignals?: () => readonly ReadonlySignal<unknown>[]
   /** Rows before the commands, in their own group. */
@@ -264,17 +269,23 @@ export function DinksterAppMenu(props: {
     setOpen(false)
     if (restoreFocus) queueMicrotask(() => button.focus())
   }
-  const groups = (): readonly ResolvedMenuGroup[] => [...accountGroup(), ...APP_MENU_COMMAND_GROUPS.flatMap(({ group, ids }): ResolvedMenuGroup[] => {
-    const items = ids.flatMap((id): MenuItem[] => {
-      const command = props.commands.get(id)
-      const shortcut = props.keybindings.combo(id)
-      return command ? [{
-        id,
-        label: command.label,
-        ...(shortcut ? { shortcut } : {}),
-        action: { kind: 'host', action: id },
-        ...(command.enabled?.() === false ? { disabled: true } : {}),
-      }] : []
+  const commandItem = (id: string): MenuItem[] => {
+    const command = props.commands.get(id)
+    const shortcut = props.keybindings.combo(id)
+    return command ? [{
+      id,
+      label: command.label,
+      ...(shortcut ? { shortcut } : {}),
+      action: { kind: 'host', action: id },
+      ...(command.enabled?.() === false ? { disabled: true } : {}),
+      ...(APP_MENU_DIMMED_WHEN_UNAVAILABLE.has(id) ? { keepWhenDisabled: true } : {}),
+    }] : []
+  }
+  const groups = (): readonly ResolvedMenuGroup[] => [...accountGroup(), ...APP_MENU_COMMAND_GROUPS.flatMap(({ group, items: entries }): ResolvedMenuGroup[] => {
+    const items = entries.flatMap((entry): MenuItem[] => {
+      if (typeof entry === 'string') return commandItem(entry)
+      const children = entry.ids.flatMap(commandItem)
+      return children.length > 0 ? [{ id: entry.submenu, label: message(entry.submenu), children }] : []
     })
     return items.length > 0 ? [{ group, items }] : []
   })]
@@ -329,6 +340,7 @@ export function DinksterAppMenu(props: {
         icon={() => <ProductBrandMark />}
         ref={button}
         data-testid="dinkster-menu-button"
+        disabled={props.disabled}
         aria-haspopup="menu"
         aria-expanded={open()}
         onPointerDown={(event) => { if (open()) event.preventDefault() }}
@@ -392,6 +404,7 @@ export function dispatchAppCommandKey(
 
 export function App(props: {
   app: AppState
+  projectOpening?: boolean
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
@@ -537,6 +550,7 @@ export function App(props: {
   const activeTabId = useSignal(app.activeTabId)
   const dirtyTabs = useSignal(app.dirtyTabs)
   const documentNameProblems = useSignal(app.documentNameProblems)
+  const saveAsRequest = useSignal(app.saveAsRequest)
   const tabResultClears = useSignal(app.clearedTabResults)
   const collabTabs = useSignal(app.collabTabs)
   const boards = useSignal(app.boards.entries)
@@ -910,7 +924,7 @@ export function App(props: {
     if (pending && !pending.every(pendingCloseStillCurrent)) setPendingCloseOthers(undefined)
   })
 
-  const activeTab = () => windowTabs().find((t): t is Tab => !isPageTab(t) && t.id === activeTabId())
+  const activeTab = () => props.projectOpening ? undefined : windowTabs().find((t): t is Tab => !isPageTab(t) && t.id === activeTabId())
   const [boundaryStateTick, setBoundaryStateTick] = createSolidSignal(0)
   createEffect(() => {
     const tab = activeTab()
@@ -1088,6 +1102,7 @@ export function App(props: {
   // editors inside) mounted across layout changes.
   let paneEntriesPrev: readonly { readonly id: string }[] = []
   const paneList = createMemo(() => {
+    if (props.projectOpening) return []
     const ids = layoutGroups(displayLayout().root).map((group) => group.id)
     const next = ids.map((id) => paneEntriesPrev.find((entry) => entry.id === id) ?? { id })
     paneEntriesPrev = next
@@ -1528,6 +1543,15 @@ export function App(props: {
       } />
     </Show>
   }
+  const newBoardAvailable = (): boolean => {
+    settingsTick()
+    backendsTick()
+    const command = app.commands.get('board.new')
+    return command !== undefined && command.enabled?.() !== false
+  }
+  const newBoardFromLibrary = (): void => {
+    void Promise.resolve(app.commands.get('board.new')?.run()).then(() => setPanelOpen(app.panels, app.dock, 'library', 'left', false))
+  }
   const LibraryBody = () => (
     <BackendMetadataState inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
@@ -1535,6 +1559,7 @@ export function App(props: {
       blueprintsFocus={blueprintLibraryRequest()}
       onImportBlueprints={hasImportProjects() ? openBlueprintImport : undefined}
       onImportWorkflows={hasImportProjects() ? openWorkflowImport : undefined}
+      onNewBoard={newBoardAvailable() ? newBoardFromLibrary : undefined}
       backend={() => {
         const backend = activeBackend()
         return { label: backend.label, protocol: backend.protocol, status: statusOf(backend) }
@@ -2353,10 +2378,8 @@ export function App(props: {
         }} />
       </Show>
       <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
-        <div class="template-empty-canvas" data-testid="template-empty-canvas">
-          <span>{message('templatesEntry.addNode')}</span>
-          <span>{message('templatesEntry.or')}{' '}<SharedProductButton density="panel" icon={LayoutTemplate} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))}>{message('templateGallery.open')}</SharedProductButton></span>
-        </div>
+        <ProductCanvasHint testId="template-empty-canvas" hint={message('templatesEntry.addNode')} or={message('templatesEntry.or')}
+          action={{ icon: LayoutTemplate, label: message('templateGallery.open'), onClick: () => openTemplates(app.backendForTab(activeEditorTab()!)) }} />
       </Show>
     </div>
   }
@@ -2396,6 +2419,7 @@ export function App(props: {
    * editor consumed from double-firing as a command.
    */
   const onCommandKeyDown = (e: KeyboardEvent): void => {
+    if (props.projectOpening) return
     dispatchAppCommandKey(app, e, shellTabs().some((tab) => tab.id === activeTabId()))
   }
   window.addEventListener('keydown', onCommandKeyDown)
@@ -3300,6 +3324,14 @@ export function App(props: {
               const board = boardForTab(tab.id)
               return board ? board.name : tab.title
             }}
+            saveAsRequested={(tab) => saveAsRequest() === tab.id}
+            clearSaveAsRequest={() => app.saveAsRequest.set(undefined)}
+            onSaveAs={async (tab, title) => {
+              const problem = await app.saveWorkflowAs(tab.id, title)
+              // A popped-out window shows only its own workflow, and Save as replaces it with a new one.
+              if (problem === undefined && managedContext().kind === 'workflow') redockCurrentWindow()
+              return problem
+            }}
             onDuplicate={(tab) => {
               if (isPageTab(tab)) return
               void app.duplicateTab(tab.id).then((copy) => {
@@ -3321,6 +3353,11 @@ export function App(props: {
                 get visible() { backendsTick(); return activeBackend().templatesEnabled.get() },
                 get keys() { return documentKeys('workflow.openTemplateGallery') },
                 onSelect: () => { app.commands.get('workflow.openTemplateGallery')?.run() } },
+              { label: message('templatesEntry.board'), icon: Images,
+                get visible() { settingsTick(); return app.commands.get('board.new') !== undefined },
+                get disabled() { backendsTick(); return app.commands.get('board.new')?.enabled?.() === false },
+                get keys() { return documentKeys('board.new') },
+                onSelect: () => { void app.commands.get('board.new')?.run() } },
             ]}
             canShare={(tab) => {
               if (isPageTab(tab)) {
@@ -3526,6 +3563,7 @@ export function App(props: {
     <DinksterAppMenu
       commands={app.commands}
       keybindings={app.keybindings}
+      disabled={props.projectOpening === true}
       invalidationSignals={() => [
         activeLocale,
         app.settings.changed,
@@ -3582,7 +3620,7 @@ export function App(props: {
         </section>
       )}</Show>
       <Show when={managedContext().kind !== 'panel'}>
-      <div class="shell" ref={(el) => { shellEl = el }}>
+      <div class="shell" aria-busy={props.projectOpening === true} ref={(el) => { shellEl = el }}>
       <AssetConsentDialog app={app} />
       <MachineSignInDialog session={account} />
       <ImportAssetResolutionDialog app={app} />
@@ -3621,7 +3659,7 @@ export function App(props: {
           <Show when={managedContext().kind === 'primary'}>
             {/* Until the library names the project, the button is the folder alone. */}
             <Show when={projectName()} keyed fallback={
-              <ProductIconButton label={message('shell.panel.projects.title')} icon={FolderOpen} data-testid="projects-button" data-tooltip-label={message('shell.panel.projects.title')} data-tooltip-detail={message('shell.panel.projects.description')} onClick={() => openProjects(false)} />
+              <ProductIconButton label={message('shell.panel.projects.title')} icon={FolderOpen} data-testid="projects-button" data-tooltip-label={message('shell.panel.projects.title')} data-tooltip-detail={message('shell.panel.projects.description')} onClick={() => props.shell ? props.shell.showProjects() : openProjects(false)} />
             }>{(name) => (
               <ProductProjectMenu
                 name={name}
@@ -3631,7 +3669,7 @@ export function App(props: {
                 onSwitch={switchProject}
                 onOpenWindow={openProjectWindow}
                 onAllProjects={() => {
-                  app.flushPersistTabs(true)
+                  if (!props.projectOpening) app.flushPersistTabs(true)
                   if (props.shell) props.shell.showProjects()
                   else openProjects(false)
                 }}
@@ -3644,7 +3682,7 @@ export function App(props: {
           <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" disabled={navigationPlace(-1) === undefined} onClick={() => areaNavigation.go(-1)} />
           <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" disabled={navigationPlace(1) === undefined} onClick={() => areaNavigation.go(1)} />
         </>}
-        search={<UniversalSearchTrigger shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
+        search={<UniversalSearchTrigger disabled={props.projectOpening === true} shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
         actions={(narrow) => <>
           <RunActivityControl
             executions={(executions(), app.executionList())}
@@ -3659,7 +3697,7 @@ export function App(props: {
           <Show when={managedContext().kind === 'workflow'}>
             <ProductWindowAction label={message('shell.window.moveToMain')} icon={PanelTop} data-testid="redock-workflow" onClick={redockCurrentWindow} />
           </Show>
-          <ProductIconButton label={message('shell.panel.workspace.title')} icon={Users} data-testid="collab-button" data-tooltip-label={message('shell.panel.workspace.title')} data-tooltip-detail={message('shell.panel.workspace.description')} onClick={() => app.modalPanel.set('collab')} />
+          <ProductIconButton disabled={props.projectOpening} label={message('shell.panel.workspace.title')} icon={Users} data-testid="collab-button" data-tooltip-label={message('shell.panel.workspace.title')} data-tooltip-detail={message('shell.panel.workspace.description')} onClick={() => app.modalPanel.set('collab')} />
           <span class="app-layout-menu" ref={layoutMenu}><ProductMenu
             label={message('command.layout.customize')}
             icon={SlidersHorizontal}
@@ -3746,7 +3784,7 @@ export function App(props: {
           </ProductErrorBanner>
         </div>
       </Show>
-      <div class="body" ref={bodyElement} onPointerDown={beginPanelDrag}>
+      <div class="body" inert={props.projectOpening === true} ref={bodyElement} onPointerDown={beginPanelDrag}>
         <IconBar
           hidden={!activityBarVisible()}
           logo={logoInLeftBar() ? appMenu : undefined}
@@ -3809,8 +3847,14 @@ export function App(props: {
           <div
             class="editor-split-region"
             data-testid="editor-split-region"
+            data-opening={props.projectOpening === true ? '' : undefined}
+            data-grid={(settingsTick(), app.settings.get<boolean>('canvas.grid.visible')) ? '' : undefined}
             ref={setRegionElement}
-            style={{ '--canvas-fixes-width': `calc(${regionSize().width}px - var(--dinkster-space-24))` }}
+            style={{
+              '--canvas-fixes-width': `calc(${regionSize().width}px - var(--dinkster-space-24))`,
+              '--canvas-grid-spacing': `${canvasPaintTokens.grid.spacing}px`,
+              '--canvas-grid-radius': `${canvasPaintTokens.grid.dotRadius}px`,
+            }}
           >
             <For each={paneList()}>
               {(pane) => <EditorGroupPane groupId={pane.id} />}
