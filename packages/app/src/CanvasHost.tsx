@@ -9590,7 +9590,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ])
           }
           const companion = (tab: Tab, invocation: CommandInvocation, after: WorkflowDocument): CommandInvocation | undefined => {
-            if (tab !== at.tab || !(edits(invocation) || feeds(after) !== feeds(tab.store.doc))) return undefined
+            // A deleted node keeps nothing; writing to it would refuse the whole delete.
+            if (tab !== at.tab || after.graphs[graphId]?.nodes[nodeId] === undefined
+              || !(edits(invocation) || feeds(after) !== feeds(tab.store.doc))) return undefined
             const writes = at.current.field.parts?.writes ?? {}
             const values = Object.fromEntries(Object.entries(facts).flatMap(([part, value]) =>
               value !== undefined && writes[part] !== undefined && value !== editor.field(part) && !editor.fixed(part) ? [[writes[part]!, value]] : []))
