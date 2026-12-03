@@ -265,7 +265,7 @@ export function VideoEditEditor(props: VideoEditEditorProps) {
         <section class="video-edit-section" aria-label="Crop video">
           <header><strong>Crop</strong><span>Source pixels - chroma-even</span></header>
           <div class="video-crop-stage" data-testid="video-crop-stage" style={{ 'aspect-ratio': dimensions() ? `${dimensions()!.width} / ${dimensions()!.height}` : '16 / 9' }}>
-            <Show when={frame().url}>{(url) => <img src={url()} alt="Crop source frame" onError={() => setDecodeError('The crop source frame could not be displayed.')} />}</Show>
+            <Show when={frame().url}>{(url) => <img src={url()} class="dinkster-transparency-checker" alt="Crop source frame" onError={() => setDecodeError('The crop source frame could not be displayed.')} />}</Show>
             <div class="video-crop-selection" style={cropRect() === undefined ? undefined : {
               left: `${cropRect()!.x / dimensions()!.width * 100}%`,
               top: `${cropRect()!.y / dimensions()!.height * 100}%`,

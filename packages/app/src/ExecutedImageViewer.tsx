@@ -72,6 +72,8 @@ export function ViewerImage(props: {
   readonly image: ExecutedImage
   readonly alt: string
   readonly fit?: boolean
+  /** Draws the transparency checker behind the picture. */
+  readonly checker?: boolean
   readonly style?: JSX.CSSProperties
   readonly onLoad?: (element: HTMLImageElement) => void
   readonly onError: (message?: string) => void
@@ -116,7 +118,7 @@ export function ViewerImage(props: {
   return <>
     <Show when={!ready()}><span class="output-image-pending" aria-hidden="true" /></Show>
     <Show when={url()}>
-      <img src={url()} alt={props.alt} classList={{ fit: props.fit === true }} style={props.style}
+      <img src={url()} alt={props.alt} classList={{ fit: props.fit === true, 'dinkster-transparency-checker': props.checker === true }} style={props.style}
         onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
     <Show when={color()}>{(label) => <span class="output-preview-color">Preview color: {label()} (display only)</span>}</Show>
@@ -411,6 +413,7 @@ export function ExecutedImageViewer(props: {
                       image={image}
                       alt={executedImageLabel(image, index(), count())}
                       fit={scale() === 'fit'}
+                      checker
                       style={imageStyle(image)}
                       onLoad={(element) => recordSize(image, element)}
                       onError={(message) => markFailed(image.key, message)}
@@ -445,7 +448,7 @@ export function ExecutedImageViewer(props: {
                 <span class="output-viewer-grid-preview" data-media={isPlayableMedia(image.mediaType) ? '' : undefined}>
                   <Show when={!isPlayableMedia(image.mediaType)} fallback={<ProductIcon icon={image.mediaType.startsWith('video/') ? Film : AudioLines} />}>
                   <Show when={!failedKeys().has(image.key)} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={image} alt="" onLoad={(element) => recordSize(image, element)} onError={(message) => markFailed(image.key, message)} />
+                    <ViewerImage image={image} alt="" checker onLoad={(element) => recordSize(image, element)} onError={(message) => markFailed(image.key, message)} />
                   </Show>
                   </Show>
                 </span>

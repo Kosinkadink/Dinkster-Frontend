@@ -21,8 +21,6 @@ textarea {
 html,
 body,
 #root {
-  --image-canvas-checker: var(--dinkster-surface-raised);
-  --image-canvas-background: var(--dinkster-surface-panel);
   --image-tool-rail-width: 150px;
   margin: 0;
   height: 100%;

@@ -4119,7 +4119,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
               >
                 <span class="output-thumbnail-preview">
                   <Show when={!failed().has(image.key)} fallback={<ProductImageUnavailable />}>
-                    <ViewerImage image={image} alt="" onError={() => markFailed(image.key)} />
+                    <ViewerImage image={image} alt="" checker onError={() => markFailed(image.key)} />
                   </Show>
                   <span class="output-thumbnail-position">Output {index + 1} of {images().length}</span>
                 </span>

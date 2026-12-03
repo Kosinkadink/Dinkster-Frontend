@@ -52,14 +52,6 @@
   display: grid;
   gap: var(--dinkster-space-8);
 }
-.outputs .output-thumbnail-preview,
-.output-viewer-single .output-viewer-stage,
-.output-viewer-grid .output-viewer-grid-preview,
-.app-preview-surface .app-preview-image {
-  background-color: var(--image-canvas-background);
-  background-image: conic-gradient(var(--image-canvas-checker) 25%, transparent 0 50%, var(--image-canvas-checker) 0 75%, transparent 0);
-  background-size: 16px 16px;
-}
 .output-iteration-group { display: grid; min-width: 0; gap: var(--dinkster-space-8); }
 .output-iteration-group > h3 { margin: 0; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); font-weight: var(--dinkster-weight-bold); }
 .output-iteration-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: var(--dinkster-space-8); }
@@ -87,8 +79,8 @@
 .output-viewer-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--dinkster-space-8); padding: var(--dinkster-space-8); border-bottom: 1px solid var(--dinkster-border-subtle); }
 .output-viewer-single { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 32%); }
 .output-viewer-stage { position: relative; min-height: 0; overflow: auto; display: grid; place-items: center; padding: var(--dinkster-space-12); background: var(--dinkster-surface-canvas); }
-/* A video fills the stage with its controls; a sound's transport sits across it at its own height. The checkerboard is for pictures. */
-.output-viewer-single .output-viewer-stage[data-media] { overflow: hidden; place-items: stretch; padding: 0; background: var(--dinkster-surface-canvas); }
+/* A video fills the stage with its controls; a sound's transport sits across it at its own height. */
+.output-viewer-single .output-viewer-stage[data-media] { overflow: hidden; place-items: stretch; padding: 0; }
 .output-viewer-stage[data-media='audio'] { align-content: center; padding: var(--dinkster-space-12); }
 /* The picture keeps the video's shape, so the scrub line and buttons sit right under it; the pair is centred in the stage. */
 .output-viewer-stage[data-media='video'] .video-preview { justify-content: center; }
@@ -103,9 +95,10 @@
 .output-viewer-grid > [role='listitem'] { min-width: 0; }
 .output-viewer-grid .product-button { display: grid; width: 100%; min-width: 0; gap: var(--dinkster-space-4); overflow: hidden; border: 0; background: var(--dinkster-surface-quiet); text-align: left; }
 .output-viewer-grid-preview { display: grid; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; place-items: center; background: var(--dinkster-surface-canvas); border-radius: var(--dinkster-radius-small); }
-.output-viewer-grid img { width: 100%; height: 100%; object-fit: contain; }
+/* The picture's own box is the picture, so its transparency checker starts at the picture's corner. */
+.output-viewer-grid img { max-width: 100%; max-height: 100%; width: auto; height: auto; }
 .output-viewer-grid .product-button:has(> .output-viewer-grid-preview[data-media]) { grid-template-columns: minmax(0, 1fr); }
-.output-viewer-grid .output-viewer-grid-preview[data-media] { color: var(--dinkster-text-secondary); background: var(--dinkster-surface-canvas); }
+.output-viewer-grid .output-viewer-grid-preview[data-media] { color: var(--dinkster-text-secondary); }
 .output-viewer-grid-preview[data-media] > .dinkster-icon { width: 28px; height: 28px; }
 .output-viewer-grid-position { color: var(--dinkster-text-primary); font-weight: var(--dinkster-weight-bold); }
 .output-viewer-grid-identity { min-width: 0; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); font-weight: var(--dinkster-weight-regular); overflow-wrap: anywhere; word-break: break-word; }

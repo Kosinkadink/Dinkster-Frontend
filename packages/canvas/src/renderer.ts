@@ -2067,6 +2067,9 @@ export class CanvasRenderer {
       tileContext.fillRect(half, half, half, half)
       this.previewChecker = ctx.createPattern(tile, 'repeat')
     }
+    // Squares start at the picture's top-left corner, so they move with the
+    // node and scale with it instead of sliding under it on a graph-fixed grid.
+    this.previewChecker?.setTransform({ e: fit.x, f: fit.y })
     // The checker stops one device pixel inside the picture: an edge that
     // falls part way across a pixel would otherwise show the checker through
     // the picture's partly covered edge pixels as a dashed line.
