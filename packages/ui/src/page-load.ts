@@ -20,17 +20,22 @@ const retained = new WeakMap<
 function keepEqual(previous: unknown, next: unknown): unknown {
   if (Object.is(previous, next)) return previous
   if (Array.isArray(previous) && Array.isArray(next)) {
-    const byId = new Map(
+    const key = previous.some(
+      (row) => row && typeof row === 'object' && 'id' in row,
+    )
+      ? 'id'
+      : 'path'
+    const byKey = new Map(
       previous.flatMap((row) =>
-        row && typeof row === 'object' && 'id' in row
-          ? [[row.id, row] as const]
+        row && typeof row === 'object' && key in row
+          ? [[row[key], row] as const]
           : [],
       ),
     )
     const rows = next.map((row, index) =>
       keepEqual(
-        row && typeof row === 'object' && 'id' in row
-          ? byId.get(row.id)
+        row && typeof row === 'object' && key in row
+          ? byKey.get(row[key])
           : previous[index],
         row,
       ),
@@ -72,6 +77,12 @@ export function retainedPageRead<T>(
   return Object.assign(read, { retained: { owner, key } })
 }
 
+/** Writes discard prior observations, including any reads still in flight. */
+export function invalidatePageReads(owner: object): void {
+  for (const entry of retained.get(owner)?.values() ?? []) entry.request = {}
+  retained.delete(owner)
+}
+
 export class PageLoadError extends Error {
   constructor(
     message: string,
@@ -104,6 +115,7 @@ export function createPageLoad<T>() {
       retainValue?: boolean | 'until-loading'
       cache?: PageReadKey
       cacheable?: (value: T) => boolean
+      loading?: boolean
     } = {},
   ): Promise<void> => {
     const current = ++generation
@@ -125,6 +137,7 @@ export function createPageLoad<T>() {
     let revealTimer: ReturnType<typeof setTimeout> | undefined
     let finishWait = () => {}
     const loadingTimer = setTimeout(() => {
+      if (options.loading === false) return
       batch(() => {
         if (options.retainValue === 'until-loading' && cached === undefined)
           setResult(undefined)
