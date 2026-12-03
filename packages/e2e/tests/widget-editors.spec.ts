@@ -26,8 +26,9 @@ catalogTest('empty Crop and Trim picture spaces keep their height across populat
   })
   const heights = () => page.locator('.dinkster-canvas-editor').evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height))
   let first: number[] = []
+  const tabs: string[] = []
   for (let index = 0; index < 3; index += 1) {
-    await page.evaluate(async (index) => {
+    tabs.push(await page.evaluate(async (index) => {
       const app = window.__dinksterTest!.app
       await app.openDocument({
         format: 'dinkster-workflow', formatVersion: 1, lineage: `editor-measurements-${index}`, root: 'g0',
@@ -36,13 +37,18 @@ catalogTest('empty Crop and Trim picture spaces keep their height across populat
         view: { graphs: { g0: { nodes: { crop: { position: { x: 50, y: 50 } }, trim: { position: { x: 450, y: 50 } } } } } },
       }, `Picture spaces ${index}`)
       window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-    }, index)
+      return app.activeTab()!.id
+    }, index))
     await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
     await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['', ''])
     if (index === 0) {
       await expect.poll(async () => { const current = await heights(); return current[0] === current[1] }).toBe(true)
       first = await heights()
     } else await expect.poll(heights).toEqual(first)
+  }
+  for (const id of tabs) {
+    await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), id)
+    await expect.poll(heights).toEqual(first)
   }
 })
 
