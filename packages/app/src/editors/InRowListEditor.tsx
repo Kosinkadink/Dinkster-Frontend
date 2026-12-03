@@ -1,7 +1,9 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Component } from 'solid-js'
+import { createStore, reconcile } from 'solid-js/store'
 import { effectiveWidgetDefault, formatWidgetValue, type Json } from '@dinkster/core'
 import type { MountSettings } from '@dinkster/client'
 import {
+  createPageLoad,
   CanvasListSideLink,
   CanvasRowList,
   CanvasSidePart,
@@ -19,7 +21,7 @@ import { createRemoteCombo } from './ComboEditorImplementation.js'
 import { ComboOptionsEditor } from './ComboOptionsEditor.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
-import { fetchSavePlaces, placeLabel } from '../storage-places.js'
+import { savePlacesRead, placeLabel } from '../storage-places.js'
 import X from 'lucide-solid/icons/x'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
@@ -94,27 +96,20 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const bounds = visibleCanvas(host.boundary)
   const message = useAppMessage()
   const mount = ed.viewId === 'core.mount'
-  const [mountSettings, setMountSettings] = createSignal<MountSettings>()
-  const [mountFailed, setMountFailed] = createSignal(false)
+  const mounts = createPageLoad<MountSettings>()
+  const mountSettings = mounts.value
   let live = true
   onCleanup(() => { live = false })
-  let mountRequest = 0
   const loadMounts = (): void => {
-    const request = ++mountRequest
-    setMountSettings(undefined)
-    setMountFailed(false)
     const backend = host.app.backendForTab(ed.tab)
-    if (backend.protocol !== 'dinkster') { setMountFailed(true); return }
-    void fetchSavePlaces(backend.connection).then((settings) => {
-      if (live && request === mountRequest) setMountSettings(settings)
-    }).catch(() => {
-      if (live && request === mountRequest) setMountFailed(true)
-    })
+    void mounts.load(backend.protocol === 'dinkster' ? savePlacesRead(backend.connection)
+      : () => Promise.reject(new Error('Mounts unavailable')), { retainValue: backend.protocol === 'dinkster' })
   }
   if (mount) {
     loadMounts()
-    const stop = host.app.backendForTab(ed.tab).connection.onMountsChanged(loadMounts)
-    onCleanup(stop)
+    const connection = host.app.backendForTab(ed.tab).connection
+    onCleanup(connection.onMountsChanged(loadMounts))
+    onCleanup(connection.principalGeneration.subscribe(loadMounts))
   }
 
   const declared = comboOptions(spec)
@@ -215,7 +210,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     // Two options with one label and nothing else to tell them apart show their values.
     if (parts.length === 0 && (duplicates().get(option.label) ?? 0) > 1) parts.push(JSON.stringify(option.value))
     return {
-      key: `option:${index}`,
+      key: `option:${mount ? String(option.value) : index}`,
       label: option.label,
       ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
       ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
@@ -235,7 +230,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     })
     return all
   })
-  const shown = createMemo(() => listed().slice(window().start, window().end))
+  const [shown, setShown] = createStore<CanvasListOption[]>([])
+  createEffect(() => setShown(reconcile(listed().slice(window().start, window().end), { key: 'key' })))
   const target = ed.target
   const focusRow = (): void => {
     if (target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
@@ -283,9 +279,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   })
   const status = createMemo<CanvasListStatus | undefined>(() => {
     if (props.commitPending() && picked() !== undefined) return { tone: 'busy', text: message('choiceList.storing', { value: picked()! }) }
-    if (mount) return mountFailed()
+    if (mount) return mounts.error() !== undefined
       ? { tone: 'error', text: message('mountWidget.loadFailed'), action: { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, onClick: loadMounts } }
-      : mountSettings() === undefined ? { tone: 'busy', text: message('mountWidget.loading') } : undefined
+      : mounts.loading() ? { tone: 'busy', text: message('mountWidget.loading') } : undefined
     const state = lookupState()
     if (state === undefined || lookup === undefined) return undefined
     const tryAgain = { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, disabled: refreshing(), onClick: () => lookup.refresh() }
@@ -411,7 +407,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   let frame!: HTMLDivElement
   const [cut, setCut] = createSignal<{ readonly label: string; readonly detail?: string }>()
   createEffect(() => {
-    void [highlight(), shown()]
+    void [highlight(), ...shown]
     queueMicrotask(() => {
       const active = frame?.querySelector<HTMLElement>('.dinkster-canvas-list-option[data-active="true"]')
       const name = active?.querySelector<HTMLElement>('.dinkster-canvas-list-label')
@@ -580,7 +576,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           earlierLabel={(count) => message('choiceList.earlier', { count })}
           moreLabel={(count) => message('choiceList.more', { count })}
           placeholder={message('choiceList.filter')}
-          options={shown()}
+          options={shown}
           {...(highlight() === undefined || zone().kind !== 'list' ? {} : { highlight: highlight()! - window().start })}
           onHighlight={(index) => { setZone({ kind: 'list' }); setHighlight(index + window().start) }}
           onPick={(index) => activate(index + window().start)}

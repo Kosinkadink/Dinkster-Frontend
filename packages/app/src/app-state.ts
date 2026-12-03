@@ -5582,6 +5582,7 @@ export class AppState {
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       // A mount's scan commits as a mount ping; a local file a lookup waited on may be checked now.
       const disposeLookupFiles = connection.onMountsChanged(() => {
+        invalidatePageReads(connection)
         fileFacts.reset()
         this.problemFixes.invalidateMounts(nativeBackend)
         lookups.filesChanged()
