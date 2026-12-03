@@ -55,7 +55,7 @@ interface InstallationFacts {
 }
 
 interface InstallationSpace {
-  readonly space: { readonly allocatedBytes: number | null; readonly store: string | null }
+  readonly space: { readonly allocatedBytes: number | null }
 }
 
 function SelectedInstallationHeader(props: { readonly root: string; readonly name: string; readonly status: string; readonly revision?: number | undefined; readonly actions?: JSX.Element }) {
@@ -227,14 +227,12 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
         { label: message('installations.size'), value: <Show when={space.error()} fallback={
           <Show when={space.value()} fallback={space.pending()
             ? <span class="dinkster-project-fact-detail">{message('installations.sizeLoading')}</span> : message('installations.sizeUnknown')}>
-            {(result) => result().space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result().space.allocatedBytes!)}
+            {(result) => <>{result().space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result().space.allocatedBytes!)}</>}
           </Show>}>
           {(error) => <ProductInlineProblem message={error().message}
             onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace) } : undefined}
             retryDisabled={space.pending()} />}
-        </Show>,
-          note: space.value() && space.value()!.space.allocatedBytes !== null
-            ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined },
+        </Show>, info: message('installations.sizeInfo') },
       ],
     ]} />}
   </ProductPageLoad>

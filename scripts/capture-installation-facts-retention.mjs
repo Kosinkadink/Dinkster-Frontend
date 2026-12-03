@@ -97,7 +97,6 @@ try {
         if (comparison !== 'before') {
           await expect(header).toContainText('used by 23 projects')
           await expect(facts).toContainText(state === 'zero' ? '0 B' : state === 'unknown' ? 'Not known' : '3 GB')
-          if (state !== 'unknown') await expect(facts).toContainText(state === 'zero' ? 'Installed software only' : 'Includes the shared software store')
           expect(await header.boundingBox()).toEqual(geometry)
           expect(await heading.evaluate(node => node === document.querySelector('.dinkster-project-header h2'))).toBe(true)
         } else await expect(header).toContainText('Reading project usage')
@@ -105,7 +104,6 @@ try {
       }
       if (state === 'failure' || state === 'refusal') {
         await expect(page.getByRole('alert').first()).toBeVisible()
-        if (comparison !== 'before') await expect(facts).toContainText('Includes the shared software store')
         await page.waitForTimeout(750)
         if (selection === 'problems') {
           expect(await header.boundingBox()).toEqual(geometry)
@@ -142,8 +140,6 @@ try {
       } else {
         await expect(header).toContainText('used by 7 projects')
         await expect(facts).toContainText('5 GB')
-        await expect(facts).toContainText('Installed software only')
-        await expect(facts).not.toContainText('Includes the shared software store')
       }
       expect(errors).toEqual([])
       await page.waitForTimeout(500)

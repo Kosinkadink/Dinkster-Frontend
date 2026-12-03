@@ -388,6 +388,7 @@ function outputPicture(hue: number, seed: number): string {
  * project's detail. Every value here is mock data.
  */
 export function ProjectsGallery() {
+  const sizeInfo = 'Installed software, including any shared software store. Models, outputs and workflows are not counted.'
   const [state, setState] = createSignal<State>('ready')
   const [platform, setPlatform] =
     createSignal<keyof typeof platforms>('browser')
@@ -1036,8 +1037,8 @@ export function ProjectsGallery() {
                   <ProductProjectFacts label="About this installation" columns={[
                     [{ label: 'Engine host', value: 'This computer' }],
                     [installation() === 'nightly'
-                      ? { label: 'Size', value: <ProductInlineProblem message="Could not measure" onRetry={() => setActivity('Installation size retry requested')} /> }
-                      : { label: 'Size', value: '3 GB', note: 'Installed software only. Models, outputs and workflows are not counted.' }],
+                      ? { label: 'Size', value: <ProductInlineProblem message="Could not measure" onRetry={() => setActivity('Installation size retry requested')} />, info: sizeInfo }
+                      : { label: 'Size', value: '3 GB', info: sizeInfo }],
                   ]} />
                 </ProductProjectsView>
               </Match>

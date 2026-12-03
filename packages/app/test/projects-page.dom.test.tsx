@@ -354,6 +354,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   const facts = () => document.querySelector('[aria-label="About this installation"]')!
   expect(facts().textContent).toContain(nightly.root)
   expect(facts().textContent).toContain('NVIDIA graphics')
+  expect(facts().querySelector('.dinkster-project-fact-info')?.getAttribute('data-tooltip-label')).toBe('Installed software, including any shared software store. Models, outputs and workflows are not counted.')
   expect(facts().textContent).toContain('WSL2')
   expect(facts().textContent).toContain('WSL2 - private Linux disk')
   const copyButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Copy Windows model folder')!
@@ -362,7 +363,6 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(facts().textContent).toContain('Copying models')
   expect(facts().textContent).toContain('3 GB')
-  expect(facts().textContent).toContain('Includes the shared software store')
   expect(facts().textContent).toContain('0.3.7')
   const retainedFacts = facts()
   let release!: () => void
@@ -371,7 +371,6 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(summary().textContent).toContain('used by 23 projects')
   expect(facts().textContent).toContain('3 GB')
-  expect(facts().textContent).toContain('Includes the shared software store')
   expect(facts()).toBe(retainedFacts)
   release()
   heldReads = undefined
@@ -395,15 +394,12 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).not.toContain('Copy Windows model folder')
   expect(facts().textContent).toContain('CPU only')
   expect(facts().textContent).toContain('0 B')
-  expect(facts().textContent).toContain('Installed software only')
-  expect(facts().textContent).not.toContain('Includes the shared software store')
   expect(summary().textContent).toContain('Runningused by 0 projects')
   heldReads = new Promise<void>((resolve) => { release = resolve })
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(summary().textContent).toContain('used by 0 projects')
   expect(facts().textContent).toContain('0 B')
-  expect(facts().textContent).toContain('Installed software only')
   release()
   heldReads = undefined
   await settle()
@@ -429,7 +425,6 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('Not known')
   expect(facts().textContent).not.toContain('17 B')
   expect(facts().textContent).not.toContain('0 B')
-  expect(facts().textContent).not.toContain('Includes the shared software store')
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
@@ -486,7 +481,6 @@ it('keeps recorded facts with their selected installation through late replies, 
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(facts().textContent).not.toContain('2 GB')
-  expect(facts().textContent).toContain('Includes the shared software store')
   expect(facts().querySelector('[role="alert"]')?.textContent).toBe('No access')
   expect(facts().querySelector('[role="alert"] button')).toBeNull()
   dispose()

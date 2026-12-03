@@ -16,6 +16,7 @@ import {
   type JSX,
 } from 'solid-js'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import Info from 'lucide-solid/icons/info'
 import Plus from 'lucide-solid/icons/plus'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { ProductButton, ProductIcon, ProductTextInput } from './controls.js'
@@ -498,6 +499,8 @@ export interface ProductProjectFact {
   detail?: string | undefined
   note?: JSX.Element
   noteAlign?: 'row' | 'value'
+  /** What the fact covers, behind an information icon beside its label, shown on hover and focus. */
+  info?: string | undefined
   action?: JSX.Element
 }
 
@@ -634,7 +637,17 @@ export function ProductProjectFacts(props: {
               <For each={column()}>
                 {(item) => (
                   <div class="dinkster-project-fact">
-                    <dt>{item.label}</dt>
+                    <dt>
+                      {item.label}
+                      <Show when={item.info}>
+                        {(info) => (
+                          <span class="dinkster-project-fact-info" tabindex="0" role="img"
+                            aria-label={info()} data-tooltip-label={info()}>
+                            <ProductIcon icon={Info} />
+                          </span>
+                        )}
+                      </Show>
+                    </dt>
                     <dd>
                       <div class="dinkster-project-fact-value">
                         {item.value}
