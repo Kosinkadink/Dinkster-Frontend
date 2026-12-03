@@ -194,6 +194,21 @@ describe('static schemas', () => {
     expect(strength.spec.section).toBe('adv')
   })
 
+  it('keeps a choice output address when its selected type changes', () => {
+    const image = output('images')
+    const list = output('images', 'IMAGE', { type: { kind: 'list', element: image.type } })
+    const schema = schemaOf([choiceOf('as', [
+      { key: 'list', rows: [list] },
+      { key: 'batch', rows: [image] },
+    ])])
+    checkBody(schema.body)
+    for (const [selected, type] of [['list', list.type], ['batch', image.type]] as const) {
+      const active = elaborateInterface(schema, { values: {}, dynamic: { as: { selected } } })
+      expect(elabOutputsOf(active).map((row) => [row.address.port, row.spec.type])).toEqual([['as.images', type]])
+    }
+    expect(() => checkBody([choiceOf('as', [{ key: 'batch', rows: [image, image] }])])).toThrow('declared twice')
+  })
+
   it('censuses every option of a choice, including a shared row two options use, without changing the active interface', () => {
     const schema = schemaOf([choiceOf('mode', [
       { key: 'a', rows: [{ kind: 'use', id: 'file' }] },
