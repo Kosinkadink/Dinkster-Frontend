@@ -920,7 +920,12 @@ export function buildScene(input: BuildSceneInput): Scene {
     const lookups = { ...(input.lookupAnswers === undefined ? {} : { lookupAnswers: input.lookupAnswers }),
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       ...(input.inputFacts === undefined ? {} : { inputFacts: (path: string) => input.inputFacts!(nodeId, path) }),
-      upstream: (port: string, setting: UpstreamSetting) => findUpstreamSetting(input.document, input.resolve, input.graphId, nodeId, port, setting) }
+      upstream: (port: string, setting: UpstreamSetting) => findUpstreamSetting(input.document, input.resolve, input.graphId, nodeId, port, setting),
+      // A row's formula may ask the kind wired into an input (linked_type).
+      incomingType: (path: string) => {
+        const type = solvedTypes.portTypeOf(asNodeId(nodeId), 'input', path)
+        return type === undefined ? undefined : canonicalTypeIdOf(type)
+      } }
     const elaborated = elaborateInterface(schema, node, connectivity, problemRows.size > 0 ? { problemRows, ...lookups } : lookups)
     const check = input.storedValueProblem
     for (const item of elabInputsOf(elaborated)) {
