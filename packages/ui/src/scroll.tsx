@@ -256,7 +256,7 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
         || (visible.x && dx !== 0 && style.overscrollBehaviorX !== 'auto')
         || (visible.y && dy !== 0 && style.overscrollBehaviorY !== 'auto')) {
         event.preventDefault()
-        event.stopPropagation()
+        if (!target.contains(bar)) event.stopPropagation()
       }
     }
     if (!page) bar.addEventListener('wheel', wheel, { passive: false })
@@ -271,7 +271,14 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
     })
   }
 
+  // Inside rails must notify the list's pointer handlers before stopping at its boundary.
+  const stopRailWheel = (event: WheelEvent): void => {
+    if (event.defaultPrevented && [y.bar, x.bar].some((bar) => bar.contains(event.target as Node)))
+      event.stopPropagation()
+  }
+  target.addEventListener('wheel', stopRailWheel)
   return () => {
+    target.removeEventListener('wheel', stopRailWheel)
     if (frame !== 0) cancelAnimationFrame(frame)
     stopRepeat()
     resized.disconnect()
