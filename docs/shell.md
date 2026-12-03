@@ -102,9 +102,9 @@ side panel records each change of the panel it shows, including opening and
 closing, and the tab area records each change of the active tab. The arrows
 act on the area last clicked or focused, or the one that last changed because
 of the user. Steps whose panel left the area or whose tab closed are skipped.
-The arrows are never dimmed; their one-line tooltip names the destination
-("Back to Backends"), and with nothing to go to a click only shows "Nothing to
-go back to".
+Their one-line tooltip names the destination ("Back to Backends"). With
+nothing to go to, the arrow is disabled, drawn at the shared disabled strength,
+and its tooltip reads "Nothing to go back to".
 
 The **Dinkster** wordmark is the application menu. It uses the same grouped,
 keyboard-navigable menu idiom as canvas context menus: click or Enter opens,

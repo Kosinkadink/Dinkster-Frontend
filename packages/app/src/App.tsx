@@ -595,18 +595,15 @@ export function App(props: {
   onCleanup(() => areaNavigation.dispose())
   const navigationChanged = useSignal(areaNavigation.changed)
   const navigationFocused = useSignal(areaNavigation.focused)
-  const navigationLabel = (direction: NavigationDirection): string => {
+  const navigationPlace = (direction: NavigationDirection) => {
     navigationChanged(); navigationFocused(); windowTabs(); panelsTick(); dockLayoutState()
-    const place = areaNavigation.place(direction)
+    return areaNavigation.place(direction)
+  }
+  const navigationLabel = (direction: NavigationDirection): string => {
+    const place = navigationPlace(direction)
     if (place === undefined) return message(direction < 0 ? 'shell.history.nothingBack' : 'shell.history.nothingForward')
     if (place.kind === 'closed') return message(place.zone === 'left' ? 'shell.history.closeLeft' : place.zone === 'right' ? 'shell.history.closeRight' : 'shell.history.closeBottom')
     return message(direction < 0 ? 'shell.history.back' : 'shell.history.forward', { place: place.title })
-  }
-  /** With nothing to go to, the arrow only shows its tooltip. */
-  const navigate = (direction: NavigationDirection, button?: HTMLElement): void => {
-    if (areaNavigation.go(direction) || button === undefined) return
-    const rect = button.getBoundingClientRect()
-    tooltips.show({ kind: 'dom', element: button, label: navigationLabel(direction) }, { x: rect.left + rect.width / 2, y: rect.bottom + 8, element: button }, undefined, true)
   }
   /** The area under a press or a focus move; elsewhere (bars, dialogs) leaves the focused area alone. */
   const followNavigationFocus = (event: Event): void => {
@@ -626,11 +623,11 @@ export function App(props: {
   const unregisterNavigation = [
     app.frontendDoors.command('navigation.back', {
       get label() { return message('command.navigation.back') },
-      run: () => navigate(-1),
+      run: () => { areaNavigation.go(-1) },
     }),
     app.frontendDoors.command('navigation.forward', {
       get label() { return message('command.navigation.forward') },
-      run: () => navigate(1),
+      run: () => { areaNavigation.go(1) },
     }),
   ]
   onCleanup(() => unregisterNavigation.forEach((dispose) => dispose()))
@@ -3635,8 +3632,8 @@ export function App(props: {
           </Show>
         </>}
         navigation={<>
-          <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" onClick={(event) => navigate(-1, event.currentTarget)} />
-          <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" onClick={(event) => navigate(1, event.currentTarget)} />
+          <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" disabled={navigationPlace(-1) === undefined} onClick={() => areaNavigation.go(-1)} />
+          <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" disabled={navigationPlace(1) === undefined} onClick={() => areaNavigation.go(1)} />
         </>}
         search={<UniversalSearchTrigger shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
         actions={(narrow) => <>

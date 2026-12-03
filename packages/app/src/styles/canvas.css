@@ -409,7 +409,6 @@
 .crumb-level[data-current] { flex-shrink: 1; }
 .crumb-level[data-current] .crumb {
   font-weight: var(--dinkster-weight-bold);
-  color: var(--dinkster-text-primary);
   cursor: default;
 }
 .crumb-level[data-current] .crumb:hover { background: transparent; }

@@ -500,6 +500,7 @@ it.each([true, false])('adds a model folder with download destination enabled: %
 })
 
 it.each([true, false])('keeps a refused mount form and adds with saving allowed: %s', async (writable) => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ places: [] }))
   const mounts: MountDescriptor[] = []
   let refused = true
   const connection = {
@@ -522,6 +523,7 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
   expect([...root.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(['Add a model folder', 'Add a mount'])
   ;[...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === 'Add a mount')!.click()
   expect(root.querySelector('h2')?.textContent).toBe('Add a mount')
+  await vi.waitFor(() => expect([...root.querySelectorAll('label')].some((row) => row.textContent === 'Folder')).toBe(true))
   const field = (label: string) => root.querySelector<HTMLInputElement>(`#${[...root.querySelectorAll('label')].find((row) => row.textContent === label)!.htmlFor}`)!
   const folder = field('Folder'); folder.value = '/archive/plates'; folder.dispatchEvent(new Event('input', { bubbles: true }))
   const name = field('Name'); name.value = 'footage'; name.dispatchEvent(new Event('input', { bubbles: true }))

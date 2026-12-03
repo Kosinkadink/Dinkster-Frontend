@@ -4,16 +4,21 @@ import {
   createSignal,
   onCleanup,
   type Accessor,
+  type JSX,
 } from 'solid-js'
-import { requestFetch } from '@dinkster/client'
+import { requestFailure, requestFetch } from '@dinkster/client'
 import {
+  createPageLoad,
   ProductFolderDialog,
   ProductFolderError,
+  ProductPageLoad,
   type ProductFolderListing,
   type ProductFolderPlace,
   type ProductFolderSource,
 } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
+import { useAppMessage } from './locale.js'
+import { pageLoadFailure } from './request-failure.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -28,9 +33,10 @@ interface FolderPlaces {
 
 /** Every caller uses the same capability and choice, regardless of its shell. */
 export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
-  const [places, setPlaces] = createSignal<readonly ProductFolderPlace[]>([])
-  const [native, setNative] = createSignal(false)
+  const message = useAppMessage()
+  const page = createPageLoad<{ readonly native: boolean; readonly places: readonly ProductFolderPlace[] }>()
   const [initialPath, setInitialPath] = createSignal<string>()
+  let abort: AbortController | undefined
   let finish: ((path: string | undefined) => void) | undefined
   const close = (path?: string) => {
     const resolve = finish
@@ -38,48 +44,54 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
     setInitialPath(undefined)
     resolve?.(path)
   }
-  createEffect(() => {
+  const read = async () => {
     const base = backendUrl()
-    const abort = new AbortController()
-    setPlaces([])
-    setNative(false)
-    close()
-    onCleanup(() => {
-      abort.abort()
-      close()
-    })
-    void (async () => {
+    abort?.abort()
+    const request = new AbortController()
+    abort = request
+    try {
       const bridge = desktopFileBridge()
       const url = new URL(base || '/', window.location.href).href
-      if (bridge && (await bridge.fileCapabilities(url)).nativeFolderChoice) {
-        if (!abort.signal.aborted) setNative(true)
-        return
-      }
+      const native = bridge ? (await bridge.fileCapabilities(url)).nativeFolderChoice : false
+      request.signal.throwIfAborted()
+      if (native) return { native: true, places: [] }
       const response = await fetchRequest(
         `${base.replace(/\/$/, '')}/supervisor/folders/places`,
-        { cache: 'no-store', signal: abort.signal },
+        { cache: 'no-store', signal: request.signal },
       )
-      if (!response.ok) return
+      if (!response.ok) throw await requestFailure(response)
       const body = (await response.json()) as FolderPlaces
-      if (abort.signal.aborted) return
-      setPlaces(
-        body.places.map((place) => ({
+      request.signal.throwIfAborted()
+      return {
+        native: false,
+        places: body.places.map((place) => ({
           path: place.path,
           label: place.name,
           ...(place.freeBytes === null ? {} : { freeBytes: place.freeBytes }),
         })),
-      )
-    })().catch(() => undefined)
+      }
+    } catch (failure) {
+      throw pageLoadFailure(failure, message('folders.choiceFailed'))
+    }
+  }
+  createEffect(() => {
+    backendUrl()
+    close()
+    void page.load(read, { retainValue: false })
+    onCleanup(() => {
+      abort?.abort()
+      close()
+    })
   })
   const source: ProductFolderSource = {
-    async open(path, nearest) {
+    async open(path, nearest, signal) {
       const query = new URLSearchParams({
         path,
         ...(nearest ? { nearest: 'true' } : {}),
       })
       const response = await fetchRequest(
         `${backendUrl().replace(/\/$/, '')}/supervisor/folders?${query}`,
-        { cache: 'no-store' },
+        { cache: 'no-store', signal: signal ?? null },
       )
       if (!response.ok)
         throw new ProductFolderError(
@@ -104,16 +116,25 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
     },
   }
   return {
-    available: () => native() || places().length > 0,
+    ready: () => page.value() !== undefined && !page.pending(),
+    available: () => !page.pending() && Boolean(page.value()?.native || page.value()?.places.length),
+    Content: (props: { readonly when?: boolean; readonly children: JSX.Element }) => (
+      <Show when={props.when !== false} fallback={props.children}>
+      <ProductPageLoad page={page} read={read} loadingLabel={message('folders.choiceLoading')}>
+        {() => props.children}
+      </ProductPageLoad>
+      </Show>
+    ),
     async choose(path = ''): Promise<string | undefined> {
-      if (native()) {
+      if (page.pending()) return undefined
+      if (page.value()?.native) {
         const base = backendUrl()
         const result = await desktopFileBridge()!.chooseDirectory(
           new URL(base || '/', window.location.href).href,
         )
         return base === backendUrl() ? result : undefined
       }
-      if (!places().length || finish) return undefined
+      if (!page.value()?.places.length || finish) return undefined
       return new Promise((resolve) => {
         finish = resolve
         setInitialPath(path)
@@ -122,7 +143,7 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
     Dialog: () => (
       <Show when={initialPath() !== undefined}>
         <ProductFolderDialog
-          places={places()}
+          places={page.value()?.places ?? []}
           source={source}
           initialPath={initialPath()!}
           onChoose={close}

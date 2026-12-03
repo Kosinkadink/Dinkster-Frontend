@@ -329,6 +329,12 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       ? { y: chrome.y + paint.curve.inset, size: sketchSize }
       : undefined
     const nameY = y + rowHeight / 2
+    // One chosen file shows its picture in place of the type icon and none
+    // beside its name, so an empty field, or one whose picture is loading or
+    // missing, keeps the icon. Several files keep a picture per name.
+    const filePictures = row.viewId === 'core.asset' && !row.unfolded ? args.editorSummary?.thumbnails : undefined
+    const oneFile = filePictures?.length === 1
+    const ownPicture = oneFile ? filePictures[0] ?? undefined : undefined
     if (openerIcon !== undefined) {
       ctx.fillStyle = tokens.colors.widgetRaised
       ctx.strokeStyle = tokens.colors.nodeIdleOutline
@@ -341,8 +347,19 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         row.unfolded ? [chrome.radius, chrome.radius, 0, 0] : chrome.radius)
       ctx.fill()
       if (!row.unfolded) ctx.stroke()
-      paintToolboxIcon(ctx, openerIcon, x + paint.opener.iconInset,
-        nameY - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.value)
+      if (ownPicture !== undefined) {
+        const { iconInset, iconSize } = paint.opener
+        const top = Math.round(nameY - iconSize / 2)
+        ctx.save()
+        ctx.beginPath()
+        ctx.roundRect(x + iconInset, top, iconSize, iconSize, paint.valueThumbnail.radius)
+        ctx.clip()
+        ctx.drawImage(ownPicture, x + iconInset, top, iconSize, iconSize)
+        ctx.restore()
+      } else {
+        paintToolboxIcon(ctx, openerIcon, x + paint.opener.iconInset,
+          nameY - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.value)
+      }
       // Mount opens a list; other editors point down only while unfolded.
       if (!row.readOnly && !row.disabled) {
         paintToolboxIcon(ctx, row.unfolded || row.viewId === 'core.mount' ? 'chevron-down' : 'chevron-right', x + width - paint.opener.trailingInset - paint.opener.iconSize,
@@ -588,7 +605,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             const line = run.split('\n')[0] ?? ''
             const fit = rowSummary(ctx, { ...summaryFitOf(run, style),
               ...(row.viewId === 'core.asset' && style['placeholder'] !== true ? { fileNames: true } : {}),
-              ...(!row.unfolded && summary?.thumbnails !== undefined ? { thumbnails: summary.thumbnails } : {}),
+              ...(!row.unfolded && !oneFile && summary?.thumbnails !== undefined ? { thumbnails: summary.thumbnails } : {}),
             }, besideName)
             const fitWidth = labelFirst ? maxFitWidth
               : Math.min(maxFitWidth, rowValueWidth(ctx, row.label, fit.text, rowAvailable, nameWidth, nameFloor))

@@ -83,7 +83,8 @@ describe('exact asset location actions', () => {
         await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
         expect(button('Add mount')!.getAttribute('aria-busy')).not.toBe('true')
       } else {
-        await vi.waitFor(() => expect(button('Choose folder')).toBeUndefined())
+        await vi.waitFor(() => expect(root.querySelector('input')).not.toBeNull())
+        expect(button('Choose folder')).toBeUndefined()
         const input = root.querySelector<HTMLInputElement>('input')!
         input.value = '/data/models'
         input.dispatchEvent(new Event('input', { bubbles: true }))
