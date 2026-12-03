@@ -1251,8 +1251,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-tile-detail { flex: none; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); white-space: nowrap; }
 .dinkster-segmented { display: inline-flex; flex-wrap: wrap; padding: var(--dinkster-space-4); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
 .dinkster-segmented-fit { position: relative; min-width: 0; }
-.dinkster-segmented-fit > .dinkster-segmented { width: max-content; flex-wrap: nowrap; }
-.dinkster-segmented-fit[data-collapsed] > .dinkster-segmented { position: absolute; visibility: hidden; clip: rect(0, 0, 0, 0); }
+.dinkster-segmented-measure > .dinkster-segmented { width: max-content; flex-wrap: nowrap; }
+.dinkster-segmented-fit[data-collapsed] > .dinkster-segmented-measure { position: absolute; inset-inline: 0; overflow: clip; visibility: hidden; }
 .dinkster-segment { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); min-height: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-12); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-secondary); white-space: nowrap; cursor: pointer; user-select: none; }
 .dinkster-segment:hover { color: var(--dinkster-text-primary); }
 .dinkster-segment:has(:checked) { background: var(--dinkster-surface-selected); color: var(--dinkster-text-primary); }

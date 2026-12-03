@@ -406,7 +406,7 @@ export function ProductSegmented(props: {
   return (
     <Show when={props.overflow === 'select'} fallback={segments()}>
       <div ref={container} class="dinkster-segmented-fit" data-collapsed={collapsed() ? '' : undefined}>
-        {segments()}
+        <div class="dinkster-segmented-measure">{segments()}</div>
         <Show when={collapsed()}>
           <ProductSelect aria-label={props.label} value={props.value} onChange={props.onChange}
             disabled={props.options.every((option) => option.disabled !== undefined)}
