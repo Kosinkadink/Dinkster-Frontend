@@ -37,27 +37,6 @@ const updateCrc32 = (crc: number, bytes: Uint8Array): number => {
   return crc
 }
 
-/** Synchronous one-shot gate for mutually exclusive embedded-PNG actions. */
-export function singleUseFileDropChoice(clear: () => void): { readonly run: (action: () => void) => boolean } {
-  let consumed = false
-  return {
-    run: (action) => {
-      if (consumed) return false
-      consumed = true
-      clear()
-      action()
-      return true
-    },
-  }
-}
-
-/** One lock gate shared by the CanvasHost drop entry and its focused tests. */
-export function startCanvasFileDrop(locked: boolean, start: () => void): boolean {
-  if (locked) return false
-  start()
-  return true
-}
-
 /** Cancel a pending drop as soon as its graph is deleted or navigated away from. */
 export function watchFileDropGraphOwner(p: {
   readonly graphId: string
@@ -251,123 +230,56 @@ export async function classifyDroppedFile(file: Pick<File, 'name' | 'size' | 'sl
   return rejected('fileDrop.unsupported', 'Unsupported dropped file type')
 }
 
-export type MediaInsertOutcome = 'inserted' | 'upload-failed' | 'invalid-asset' | 'stale-tab' | 'stale-graph' | 'frozen' | 'schema-missing' | 'rejected'
-export type LatentInsertOutcome = MediaInsertOutcome
+/** The catalog node and its file field that a dropped file of this type becomes. */
+export interface DropLoader {
+  readonly schema: NodeSchema
+  readonly input: InputSpec
+}
 
-const loaderForMediaType = (
-  schemas: Iterable<NodeSchema>,
-  mediaType: string,
-  name: string,
-): { readonly schema: NodeSchema; readonly input: InputSpec } | undefined => {
-  let fallback: { readonly schema: NodeSchema; readonly input: InputSpec } | undefined
+const assetAccept = (item: InputSpec): readonly string[] | undefined => {
+  const accept = item.widget?.options['accept']
+  return Array.isArray(accept) && accept.every((value) => typeof value === 'string') ? accept : undefined
+}
+
+/**
+ * The loader whose one visible file field takes this media type. A loader
+ * naming the type exactly wins over one taking its whole family, and a field
+ * that declares another media kind never takes it.
+ */
+export function dropLoader(schemas: Iterable<NodeSchema>, mediaType: string, name: string): DropLoader | undefined {
+  let fallback: DropLoader | undefined
   const family = mediaType.slice(0, mediaType.indexOf('/'))
   const kind = ['image', 'audio', 'video'].includes(family) ? `media/${family}` : undefined
   for (const schema of schemas) {
     const matching = inputsOf(schema).filter((item) => {
-      if (item.hidden === true || item.widget?.widgetType !== 'ASSET') return false
+      if (item.hidden === true || item.widget?.widgetType !== 'ASSET' || item.widget.place === true || item.widget.selection === true) return false
       if (kind !== undefined && item.widget.kind !== undefined && item.widget.kind !== kind) return false
-      const accept = item.widget.options['accept']
-      return Array.isArray(accept) && accept.every((value) => typeof value === 'string') &&
-        mediaAcceptsFile(accept, mediaType, name)
+      const accept = assetAccept(item)
+      return accept !== undefined && mediaAcceptsFile(accept, mediaType, name)
     })
     if (matching.length !== 1) continue
     const candidate = { schema, input: matching[0]! }
-    const accept = matching[0]!.widget!.options['accept'] as readonly string[]
-    if (mediaAcceptsFile(accept.filter((pattern) => !pattern.endsWith('/*')), mediaType, name)) return candidate
+    if (mediaAcceptsFile(assetAccept(matching[0]!)!.filter((pattern) => !pattern.endsWith('/*')), mediaType, name)) return candidate
     fallback ??= candidate
   }
   return fallback
 }
 
-/** Upload and atomically insert a catalog loader for the media MIME type. */
-export async function insertDroppedMedia(p: {
-  readonly file: File
-  readonly mediaType: string
-  readonly graphId: string
-  readonly navigationGraphId?: string
-  readonly position: { readonly x: number; readonly y: number }
-  readonly tabStillOpen: () => boolean
-  readonly graphStillOwned: () => boolean
-  readonly currentGraphId: () => string
-  readonly frozen: () => boolean
-  readonly document: () => WorkflowDocument
-  readonly schemas: () => Iterable<NodeSchema> | undefined
-  readonly predictedNodeId: () => string | undefined
-  readonly upload: (body: File) => Promise<AssetRef>
-  readonly dispatch: (invocation: CommandInvocation) => boolean | Promise<boolean>
-  readonly onInserted: (nodeId: string, loaderName: string) => void
-}): Promise<MediaInsertOutcome> {
-  if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== (p.navigationGraphId ?? p.graphId) || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
-  if (p.frozen()) return 'frozen'
-  let asset: AssetRef
-  try { asset = await p.upload(p.file) }
-  catch { return 'upload-failed' }
-  if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== (p.navigationGraphId ?? p.graphId) || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
-  if (p.frozen()) return 'frozen'
-  if (!/^blake3:[0-9a-f]{64}$/.test(asset.digest) || asset.name === '' ||
-    !Number.isSafeInteger(asset.size) || asset.size < 0 || asset.mediaType !== p.mediaType ||
-    typeof asset.virtualPath !== 'string') return 'invalid-asset'
-  const schemas = p.schemas()
-  const loader = schemas === undefined ? undefined : loaderForMediaType(schemas, p.mediaType, asset.name)
-  if (loader === undefined) return 'schema-missing'
-  const { schema, input: assetInput } = loader
-  const nodeId = p.predictedNodeId()
-  if (nodeId === undefined) return 'stale-graph'
-  const values = { ...(defaultValuesOf(schema) as Record<string, Json>), [assetInput.id]: asset as unknown as Json }
-  const invocation: CommandInvocation = {
-    command: 'batch',
-    params: { invocations: [{ command: 'node.add', params: { graphId: p.graphId, type: schema.type, position: p.position, values } }] } as unknown as Json,
+/** The loader whose one visible folder field reads files of this type, as several dropped pictures become. */
+export function dropFolderLoader(schemas: Iterable<NodeSchema>, mediaType: string): DropLoader | undefined {
+  for (const schema of schemas) {
+    const matching = inputsOf(schema).filter((item) => item.hidden !== true && item.widget?.widgetType === 'ASSET' &&
+      item.widget.place === true && mediaAcceptsFile(assetAccept(item) ?? [], mediaType, ''))
+    if (matching.length === 1) return { schema, input: matching[0]! }
   }
-  if (!await p.dispatch(invocation)) return 'rejected'
-  p.onInserted(nodeId, schema.displayName)
-  return 'inserted'
+  return undefined
 }
 
-const validLatentAsset = (asset: AssetRef): boolean =>
-  /^blake3:[0-9a-f]{64}$/.test(asset.digest) && asset.name !== '' &&
-  Number.isSafeInteger(asset.size) && asset.size >= 0 &&
-  asset.mediaType === 'application/x-comfy-latent' && typeof asset.virtualPath === 'string'
-
-/** Upload and atomically insert a catalog loader for the latent MIME type. */
-export async function insertDroppedLatent(p: {
-  readonly file: File
-  readonly graphId: string
-  readonly position: { readonly x: number; readonly y: number }
-  readonly tabStillOpen: () => boolean
-  readonly graphStillOwned: () => boolean
-  readonly currentGraphId: () => string
-  readonly frozen: () => boolean
-  readonly document: () => WorkflowDocument
-  readonly schemas: () => Iterable<NodeSchema> | undefined
-  readonly predictedNodeId: () => string | undefined
-  readonly upload: (file: File) => Promise<AssetRef>
-  readonly dispatch: (invocation: CommandInvocation) => boolean | Promise<boolean>
-  readonly onInserted: (nodeId: string) => void
-}): Promise<LatentInsertOutcome> {
-  if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
-  if (p.frozen()) return 'frozen'
-  let asset: AssetRef
-  try { asset = await p.upload(p.file) }
-  catch { return 'upload-failed' }
-  if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
-  if (p.frozen()) return 'frozen'
-  if (!validLatentAsset(asset)) return 'invalid-asset'
-  const schemas = p.schemas()
-  const loader = schemas === undefined ? undefined : loaderForMediaType(schemas, asset.mediaType, asset.name)
-  if (loader === undefined) return 'schema-missing'
-  const { schema, input: assetInput } = loader
-  const nodeId = p.predictedNodeId()
-  if (nodeId === undefined) return 'stale-graph'
-  const values = { ...(defaultValuesOf(schema) as Record<string, Json>), [assetInput.id]: asset as unknown as Json }
-  const invocation: CommandInvocation = {
+/** One undo step that adds the loader at `position` holding `value`. */
+export function dropLoaderInvocation(graphId: string, position: { readonly x: number; readonly y: number }, loader: DropLoader, value: Json): CommandInvocation {
+  const values = { ...(defaultValuesOf(loader.schema) as Record<string, Json>), [loader.input.id]: value }
+  return {
     command: 'batch',
-    params: { invocations: [{ command: 'node.add', params: { graphId: p.graphId, type: schema.type, position: p.position, values } }] } as unknown as Json,
+    params: { invocations: [{ command: 'node.add', params: { graphId, type: loader.schema.type, position, values } }] } as unknown as Json,
   }
-  if (!await p.dispatch(invocation)) return 'rejected'
-  p.onInserted(nodeId)
-  return 'inserted'
 }
