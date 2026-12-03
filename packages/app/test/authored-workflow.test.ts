@@ -6,6 +6,7 @@ import { buildDinksterRegistry } from '@dinkster/client'
 import { historicalRegistry } from './historical-schemas.js'
 import { AppState } from '../src/app-state.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { problemFixIsImmediate, problemFixLabel, problemFixMessage } from '../src/problem-fixes.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
 import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
 
@@ -106,7 +107,37 @@ describe('authored workflows on a native backend', () => {
         expect(tab.store.doc.graphs.g0!.nodes.n2).toMatchObject({ type: 'DebugImage', ext: { 'importer.joinRule': rule } })
         const saved = structuredClone(tab.store.doc)
         await app.openDocument(JSON.parse(JSON.stringify(saved)), 'Native debug')
-        expect(app.activeTab()!.store.doc).toEqual(saved)
+        const reopened = app.activeTab()!
+        expect(reopened.store.doc).toEqual(saved)
+        app.problemFixes.diagnostics(reopened)
+        const offer = app.problemFixes.scan(reopened).find((fix) => fix.offered.kind === 'import-join')!
+        expect(offer).toBeDefined()
+        expect(problemFixLabel(offer)).toBe('Remove and join wires')
+        expect(problemFixMessage(offer)).toBe('This node is not installed. Removing it and joining its wires changes the result.')
+        expect(problemFixIsImmediate(offer)).toBe(false)
+        expect(app.scanTabProblemFixes(reopened)).toEqual([])
+        const blocked = app.compileTab(reopened)!
+        expect(blocked.ok).toBe(false)
+        if (blocked.ok) throw new Error('Missing result-changing node must block Run')
+        const missing = blocked.diagnostics.find((diagnostic) => diagnostic.code === 'compile.schema.unknown')!
+        expect(app.problemFixes.forProblem(reopened, missing)).toBe(offer)
+        expect(reopened.store.dispatch({ command: 'node.setValue', params: {
+          graphId: 'g0', nodeId: 'n1', inputId: 'width', value: 72,
+        } }).ok).toBe(true)
+        await app.problemFixes.apply(reopened, [offer])
+        expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeDefined()
+        expect(app.problemFixes.scan(reopened).find((fix) => fix.key === offer.key)?.state).toBe('stale')
+        app.problemFixes.recheck(reopened, offer.key)
+        const before = reopened.store.doc
+        await app.problemFixes.apply(reopened, app.problemFixes.scan(reopened))
+        expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeUndefined()
+        const compiled = app.compileTab(reopened)!
+        expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
+        if (compiled.ok) expect(compiled.artifact.prompt.n3!.inputs.images).toEqual(['n1', 0])
+        expect(reopened.store.undo()).toBe(true)
+        expect(reopened.store.doc).toEqual(before)
+        expect(reopened.store.redo()).toBe(true)
+        expect(reopened.store.doc.graphs.g0!.nodes.n2).toBeUndefined()
       }
     }
   })

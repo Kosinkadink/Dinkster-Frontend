@@ -1,11 +1,20 @@
-import { asNodeId, createSignal, diag, isOutsideStep, messageName, ruleProblemRefs, t, type Diagnostic, type DocumentSession, type StoredProblemFix, type StoredSaveTargetFix } from '@dinkster/core'
+import { asNodeId, canonicalJson, createSignal, diag, isJoinReplacementRule, isOutsideStep, joinedNodeRemovalInvocation, messageName, outputJoinSourceGuard, parseDinksterSchema, planReplacementJoins, ruleProblemRefs, t, type Diagnostic, type DocumentSession, type JoinReplacementRule, type StoredProblemFix, type StoredSaveTargetFix } from '@dinkster/core'
 import Check from 'lucide-solid/icons/check'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Wrench from 'lucide-solid/icons/wrench'
 import type { MountSettings } from '@dinkster/client'
 import type { AppState, Backend, Tab } from './app-state.js'
+import { isReadOnlyTab } from './editors.js'
+import { resolveNodeOccurrence } from './problem-display.js'
 import { fetchSavePlaces } from './storage-places.js'
+
+interface ImportedJoinFix {
+  readonly kind: 'import-join'
+  readonly part: { readonly graphId: string; readonly nodeId: string }
+  readonly rule: JoinReplacementRule
+  readonly stamp: string
+}
 
 interface SaveTargetGroup {
   readonly kind: 'save-targets'
@@ -23,7 +32,7 @@ const saveTargetStamp = (fixes: readonly StoredSaveTargetFix[]): string => JSON.
 
 export interface ProblemFix {
   readonly key: string
-  readonly offered: StoredProblemFix | SaveTargetGroup
+  readonly offered: StoredProblemFix | SaveTargetGroup | ImportedJoinFix
   readonly state: 'offered' | 'storing' | 'stale'
   readonly message?: string
 }
@@ -32,12 +41,14 @@ export function problemFixLabel(fix: ProblemFix, message: typeof t = t): string 
   return fix.state === 'storing' ? message('problemFix.storing')
     : fix.state === 'stale' ? message('problemFix.checkAgain')
     : fix.offered.kind === 'save-targets' ? message(fix.offered.defaultReady ? 'problemFix.useProjectDefaultForAll' : 'problems.action.modelStorage')
+    : fix.offered.kind === 'import-join' ? message('problemFix.removeAndJoin')
     : fix.offered.kind === 'rule' ? fix.offered.label
     : message('problemFix.useNumber', { value: String(fix.offered.after) })
 }
 
 export function problemFixLabels(fix: ProblemFix, message: typeof t = t): readonly string[] {
   return [fix.offered.kind === 'save-targets' ? message('problemFix.useProjectDefaultForAll')
+    : fix.offered.kind === 'import-join' ? message('problemFix.removeAndJoin')
     : fix.offered.kind === 'rule' ? fix.offered.label : message('problemFix.useNumber', { value: String(fix.offered.after) }),
     message('problemFix.storing'), message('problemFix.checkAgain'),
     ...(fix.offered.kind === 'save-targets' ? [message('problems.action.modelStorage')] : [])]
@@ -45,7 +56,10 @@ export function problemFixLabels(fix: ProblemFix, message: typeof t = t): readon
 
 export const problemFixIcon = (fix: ProblemFix) => fix.state === 'stale' ? RotateCw
   : fix.offered.kind === 'save-targets' && !fix.offered.defaultReady ? FolderOpen
-  : fix.offered.kind === 'rule' ? Wrench : Check
+  : fix.offered.kind === 'rule' || fix.offered.kind === 'import-join' ? Wrench : Check
+
+export const problemFixMessage = (fix: ProblemFix): string | undefined => fix.offered.kind === 'import-join'
+  ? fix.message ?? t('problemFix.removalChangesResult') : undefined
 
 export const problemFixKey = (fix: StoredProblemFix): string => JSON.stringify([
   fix.part.graphId, fix.part.instancePath ?? [], fix.part.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey,
@@ -53,6 +67,7 @@ export const problemFixKey = (fix: StoredProblemFix): string => JSON.stringify([
 
 /** Fix all never opens another interaction or starts a lookup. */
 export function problemFixIsImmediate(fix: ProblemFix): boolean {
+  if (fix.offered.kind === 'import-join') return false
   if (fix.offered.kind === 'save-targets') return fix.offered.defaultReady
   return fix.offered.part.steps.every((step) => {
     if (isOutsideStep(step)) return false
@@ -113,6 +128,21 @@ export class ProblemFixes {
   scan(tab: Tab): readonly ProblemFix[] {
     const live: { key: string; offered: ProblemFix['offered'] }[] = this.app.scanTabProblemFixes(tab)
       .map((offered) => ({ key: problemFixKey(offered), offered }))
+    const registry = this.app.registryForTab(tab)
+    if (!isReadOnlyTab(tab) && registry !== undefined) for (const graph of Object.values(tab.store.doc.graphs)) {
+      for (const node of Object.values(graph.nodes)) {
+        const rule = node.ext?.['importer.joinRule']
+        if (registry.resolve(node.type) !== undefined || !isJoinReplacementRule(rule) || rule.apply !== 'fix' ||
+          rule.from !== node.type || parseDinksterSchema(node.type, { body: rule.sourceBody }).schema === undefined ||
+          rule.fromVersion !== undefined && (node.ext?.['importer.comfyNodeType'] !== node.type ||
+            node.ext?.['importer.comfyNodeVersion'] !== rule.fromVersion) ||
+          rule.fromSignature !== undefined && tab.store.doc.environment?.nodes[node.type]?.signature !== rule.fromSignature) continue
+        live.push({ key: JSON.stringify(['import-join', graph.id, node.id]), offered: {
+          kind: 'import-join', part: { graphId: graph.id, nodeId: node.id }, rule,
+          stamp: outputJoinSourceGuard(tab.store.doc, graph.id),
+        } })
+      }
+    }
     let offers = this.offers.get(tab.store)
     if (offers === undefined) { offers = new Map(); this.offers.set(tab.store, offers) }
     const targets = this.saveTargets(tab)
@@ -164,15 +194,20 @@ export class ProblemFixes {
 
   forProblem(tab: Tab, diagnostic: Diagnostic): ProblemFix | undefined {
     const key = diagnostic.data?.['problemFixKey']
-    const fix = typeof key === 'string' ? this.offers.get(tab.store)?.get(key) : undefined
+    const missing = ['compile.schema.unknown', 'schema.unresolvedType', 'validation.unknown-node-type', 'import.schema.missing'].includes(diagnostic.code)
+    const target = !missing ? undefined : diagnostic.anchor?.occurrence === undefined ? diagnostic.refs?.[0]
+      : resolveNodeOccurrence(tab.store.doc, diagnostic.anchor.occurrence)
+    const fix = this.offers.get(tab.store)?.get(typeof key === 'string' ? key
+      : JSON.stringify(['import-join', target?.graphId, target?.nodeId]))
     return fix?.offered.kind === 'number' && this.app.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'ask'
       ? undefined : fix
   }
 
   diagnostics(tab: Tab): readonly Diagnostic[] {
     const registry = this.app.registryForTab(tab)
-    return this.scan(tab).map((fix) => {
+    return this.scan(tab).flatMap((fix): readonly Diagnostic[] => {
       const { offered } = fix
+      if (offered.kind === 'import-join') return []
       if (offered.kind === 'save-targets') {
         const names = [...new Set(offered.fixes.map((target) => target.before.mount))]
         const mounts = names.map((name) => JSON.stringify(name)).join(', ')
@@ -180,10 +215,10 @@ export class ProblemFixes {
           : `${names.length === 1
             ? t(offered.defaultMount === undefined ? 'saveTargetWidget.bothTitle' : 'saveTargetWidget.bothUnavailableTitle', { id: names[0]!, mount: offered.defaultMount ?? '' })
             : t(offered.defaultMount === undefined ? 'problemFix.saveTargetsNoDefault' : 'problemFix.saveTargetsUnavailableDefault', { mounts, mount: offered.defaultMount ?? '' })} ${t('saveTargetWidget.noDefaultBody')}`
-        return diag('warning', 'environment', 'saveTarget.mountsMissing', fix.message ?? missing,
+        return [diag('warning', 'environment', 'saveTarget.mountsMissing', fix.message ?? missing,
           { data: { problemFixKey: fix.key },
             refs: offered.fixes.map((target) => ({ graphId: target.part.graphId, nodeId: target.part.nodeId,
-              valueKey: target.valueKey, portId: target.valueKey, direction: 'input' as const })) })
+              valueKey: target.valueKey, portId: target.valueKey, direction: 'input' as const })) })]
       }
       const node = tab.store.doc.graphs[offered.part.graphId]?.nodes[offered.part.nodeId]
       const title = node?.title || (node === undefined ? offered.part.nodeId : registry?.resolve(node.type)?.displayName ?? node.type)
@@ -199,8 +234,8 @@ export class ProblemFixes {
           anchor: { occurrence: { instancePath: (offered.part.instancePath ?? []).map(asNodeId), node: asNodeId(offered.part.nodeId) } },
           data,
         })
-      return offered.kind === 'rule'
-        ? { ...diagnostic, refs: ruleProblemRefs(diagnostic, offered.part.graphId, offered.part.nodeId) } : diagnostic
+      return [offered.kind === 'rule'
+        ? { ...diagnostic, refs: ruleProblemRefs(diagnostic, offered.part.graphId, offered.part.nodeId) } : diagnostic]
     })
   }
 
@@ -225,11 +260,37 @@ export class ProblemFixes {
 
   async apply(tab: Tab, fixes: readonly ProblemFix[], options: { readonly noWait?: boolean } = {}): Promise<void> {
     const offers = this.offers.get(tab.store)
-    if (fixes.length === 0 || fixes.some((fix) => fix.state !== 'offered' || offers?.get(fix.key) !== fix)) return
+    if (isReadOnlyTab(tab) || fixes.length === 0 || fixes.some((fix) => fix.state !== 'offered' || offers?.get(fix.key) !== fix) ||
+      fixes.some((fix) => fix.offered.kind === 'import-join') && fixes.length !== 1) return
     for (const fix of fixes) offers!.set(fix.key, { ...fix, state: 'storing' })
     this.changed.update((value) => value + 1)
     try {
-      const regular = fixes.flatMap((fix) => fix.offered.kind === 'save-targets' ? [] : [fix.offered])
+      const join = fixes[0]!
+      if (join.offered.kind === 'import-join') {
+        const { graphId, nodeId } = join.offered.part
+        const current = this.scan(tab).find((fix) => fix.key === join.key)?.offered
+        const registry = this.app.registryForTab(tab)
+        const document = tab.store.doc
+        const node = document.graphs[graphId]?.nodes[nodeId]
+        const rule = node?.ext?.['importer.joinRule']
+        let message = t('problemFix.workflowChanged')
+        if (current?.kind === 'import-join' && registry !== undefined && isJoinReplacementRule(rule) &&
+          outputJoinSourceGuard(document, graphId) === join.offered.stamp && canonicalJson(rule) === canonicalJson(join.offered.rule)) {
+          const source = parseDinksterSchema(node!.type, { body: rule.sourceBody }).schema!
+          const planned = planReplacementJoins(document, graphId, nodeId, source, rule.joins,
+            registry.schemas.values(), registry.resolve, new Set(), tab.store.allocationActor)
+          const invocation = planned.plan === undefined ? undefined
+            : joinedNodeRemovalInvocation(document, planned.plan, tab.store.allocationActor)
+          if (invocation !== undefined) {
+            const result = await this.app.dispatchTo(tab, invocation, () => {})
+            if (result.ok) { offers!.delete(join.key); return }
+            message = result.diagnostics[0]?.message ?? message
+          } else message = planned.diagnostics[0]?.message ?? t('problemFix.joinCannotKeepWires')
+        }
+        offers!.set(join.key, { ...join, state: 'stale', message })
+        return
+      }
+      const regular = fixes.flatMap((fix) => fix.offered.kind === 'save-targets' || fix.offered.kind === 'import-join' ? [] : [fix.offered])
       const group = fixes.find((fix) => fix.offered.kind === 'save-targets')?.offered
       const targets = group?.kind === 'save-targets' ? group : undefined
       const store = tab.store
@@ -257,7 +318,8 @@ export class ProblemFixes {
       }
     } catch (error) {
       for (const fix of fixes) offers!.set(fix.key, { ...fix, state: 'stale', message: String(error) })
+    } finally {
+      this.changed.update((value) => value + 1)
     }
-    this.changed.update((value) => value + 1)
   }
 }
