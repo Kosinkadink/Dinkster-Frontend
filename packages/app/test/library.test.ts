@@ -1818,6 +1818,23 @@ describe('openFromLibrary', () => {
 })
 
 describe('sourceDocument stamp on queue', () => {
+  it('opens files silently and names the destination only for dropped workflows', async () => {
+    await nativeSetup()
+    const file = { name: 'Landscape.json', text: async () => JSON.stringify(CHAIN_DOC) }
+    app.toastNotifications.set([])
+    expect(await app.importWorkflowFile(file)).toBe(true)
+    expect(app.toastNotifications.get()).toEqual([])
+    expect(app.activeTab()!.title).toBe('Landscape')
+    expect(await app.importWorkflowFile(file, () => true, undefined, 'drop')).toBe(true)
+    expect(app.toastNotifications.get()).toMatchObject([
+      { message: 'Dropped in', subject: { name: 'Landscape' } },
+    ])
+    const dropped = app.activeTab()
+    expect(await app.importWorkflowFile(file, () => false, undefined, 'drop')).toBe(false)
+    expect(app.activeTab()).toBe(dropped)
+    expect(app.toastNotifications.get()).toHaveLength(1)
+  })
+
   it('rejects hostile or non-object original prompts without replacing the live tab', async () => {
     const { tab } = (await nativeSetup())
     const accessor = vi.fn(() => { throw new Error('accessor ran') })

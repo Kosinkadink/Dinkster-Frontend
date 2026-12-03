@@ -8193,15 +8193,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     // A dropped workflow opens as it always has; a latent holding one opens
     // that workflow, or becomes Load Latent when it cannot open.
-    const openDroppedWorkflow = async (drop: CanvasFileDrop, document: unknown, name: string, prompt?: JsonObject): Promise<boolean> => {
+    const openDroppedWorkflow = async (drop: CanvasFileDrop, document: unknown, name: string, prompt?: JsonObject, origin: 'open' | 'drop' = 'drop'): Promise<boolean> => {
       drop.hold()
-      try { return await props.app.importWorkflowFile({ name, text: async () => JSON.stringify(document) }, drop.live, prompt) }
+      try { return await props.app.importWorkflowFile({ name, text: async () => JSON.stringify(document) }, drop.live, prompt, origin) }
       finally { drop.release() }
     }
 
     // Shared ingress for local files entering the canvas, whether dropped or
     // pasted: the same guards, the same nodes, the same refusals.
     const ingestCanvasFiles = (files: readonly File[], position: { x: number; y: number }, pointer: { x: number; y: number } | undefined, frame?: SceneNode, placement?: LinkDropContext['destination']): void => {
+      const origin = pointer === undefined ? 'open' : 'drop'
       const disabled = fileDropDisabledReason()
       if (disabled !== undefined) { dropRefused(files[0]!.name, disabled); return }
       const drop = startCanvasFileDrop(frame)
@@ -8220,11 +8221,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!drop.live()) return
           if (classification.kind === 'rejected') dropRefused(file.name, classification.code === 'fileDrop.unsupported' ? message('fileDrop.noLoader') : classification.message)
           else if (classification.kind === 'workflow') {
-            if (files.length === 1) await openDroppedWorkflow(drop, classification.document, file.name)
+            if (files.length === 1) await openDroppedWorkflow(drop, classification.document, file.name, undefined, origin)
             else dropRefused(file.name, message('fileDrop.workflowAlone'))
           } else if (classification.kind === 'latent') {
             if (classification.metadata.workflow !== undefined &&
-              await openDroppedWorkflow(drop, classification.metadata.workflow, 'dropped-latent-workflow.json')) continue
+              await openDroppedWorkflow(drop, classification.metadata.workflow, 'dropped-latent-workflow.json', undefined, origin)) continue
             if (!drop.live()) return
             classified.push({ file, mediaType: 'application/x-comfy-latent' })
           } else classified.push({
@@ -8256,7 +8257,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             y: pointer?.y ?? canvasEl.getBoundingClientRect().top + canvasEl.clientHeight / 2,
             open: () => {
               setDropWorkflowChoice(undefined)
-              void openDroppedWorkflow(drop, only.embedded!.workflow, only.file.name, only.embedded!.prompt).finally(drop.release)
+              void openDroppedWorkflow(drop, only.embedded!.workflow, only.file.name, only.embedded!.prompt, only.mediaType.startsWith('video/') ? 'open' : origin).finally(drop.release)
             },
             ...(loader === undefined ? {} : { use: () => {
               setDropWorkflowChoice(undefined)
