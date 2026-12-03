@@ -79,7 +79,7 @@ export function CanvasCropOverlay(props: {
     <For each={['n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se']}>{(edge) => {
       const cx = () => x() + (edge.includes('w') ? 0 : edge.includes('e') ? width() : width() / 2)
       const cy = () => y() + (edge.includes('n') ? 0 : edge.includes('s') ? height() : height() / 2)
-      return <rect class="dinkster-crop-handle" data-edge={edge} x={cx() - 3.5} y={cy() - 3.5} width="7" height="7" />
+      return <rect class="dinkster-crop-handle" data-edge={edge} x={cx() - 2.5} y={cy() - 2.5} width="5" height="5" />
     }}</For>
   </svg>
 }
