@@ -186,6 +186,34 @@ function withChoices(slotVariants: Readonly<Record<string, string>>): Replacemen
 
 describe('wire-28 dynamic replacement targets', () => {
 
+  it('preserves downstream wires when an output moves under a selected choice', () => {
+    const wire = fixture.schemas.find((schema) => schema.nodeType === 'fixture.dynamic-modern')!
+    const decodedChoice = parseDinksterNodes({ schemaVersion: 2, nodes: {
+      [wire.nodeType]: { ...wire, body: [
+        { kind: 'choice', id: 'as', required: false, default: 'list', options: [
+          { key: 'list', rows: [result] },
+          { key: 'batch', rows: [{ ...result, id: 'batch' }] },
+        ] },
+      ] },
+    } }).schemas.get(wire.nodeType)!
+    const choiceResolve = (type: string) => type === wire.nodeType ? decodedChoice : resolve(type)
+    const choiceRule: ReplacementRule = {
+      from: rule.from,
+      cases: [{ to: wire.nodeType, slotVariants: { as: 'list' }, outputs: { 'as.result': 'result' } }],
+    }
+    const before = sourceDocument()
+    const planned = planReplacement(before, 'g0', 'old', choiceRule, choiceResolve)
+    expect(planned.plan).toBeDefined()
+    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => choiceResolve }))
+    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+    expect(store.doc.graphs.g0!.links.result!.from).toEqual(port('old', 'as.result'))
+    const inactive: ReplacementRule = { ...choiceRule,
+      cases: [{ to: wire.nodeType, slotVariants: { as: 'batch' }, outputs: { 'as.result': 'result' } }],
+    }
+    expect(planReplacement(before, 'g0', 'old', inactive, choiceResolve).plan).toBeUndefined()
+  })
+
   it('applies and restores dynamic state atomically through undo and redo', () => {
     const before = sourceDocument()
     const plan = planReplacement(before, 'g0', 'old', rule, resolve).plan!
