@@ -1,6 +1,12 @@
 {
   "cropWidget.open": "Crop picture",
   "trimWidget.open": "Trim picture",
+  "shapeWidget.open": "Shape picture",
+  "inNodeShape.removePoint": "Remove point",
+  "inNodeShape.frame": "{frame} / {count}",
+  "inNodeShape.frames": "Frame",
+  "inNodeShape.x": "x",
+  "inNodeShape.y": "y",
   "inNodeMedia.notKnown": "Not known before a run",
   "inNodeMedia.noPicture": "No picture chosen yet",
   "inNodeMedia.unavailable": "Picture unavailable",
