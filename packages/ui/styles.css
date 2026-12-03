@@ -2027,6 +2027,7 @@ button.dinkster-row-main { cursor: pointer; }
 .workflow-queue-buttons > .dinkster-button:not([aria-expanded]),
 .workflow-queue-buttons > .engine-run-control > .dinkster-button:only-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .workflow-queue-buttons > .dinkster-button[aria-expanded] { min-width: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-8); border-top-left-radius: 0; border-bottom-left-radius: 0; font-size: var(--dinkster-type-metadata-size); }
+.workflow-queue-buttons > .dinkster-button[aria-expanded] svg { width: 15px; height: 15px; }
 /* A hairline in the label colour parts Run from its list without breaking the bar. */
 .workflow-queue-buttons[data-fill='solid'] > .dinkster-button[aria-expanded] { box-shadow: inset var(--dinkster-border-width) 0 0 var(--dinkster-action-primary-text); }
 .workflow-queue-buttons[data-fill='solid'] :is(.dinkster-run-activity-running, .dinkster-run-activity-waiting) { color: inherit; }
@@ -2042,6 +2043,8 @@ button.dinkster-row-main { cursor: pointer; }
 .workflow-queue-cancel { display: inline-flex; align-items: center; padding-right: var(--dinkster-space-8); border-radius: 0 var(--dinkster-radius-control) var(--dinkster-radius-control) 0; background: var(--dinkster-action-neutral-bg); }
 .workflow-queue-buttons[data-fill='solid'] > .workflow-queue-cancel { background: var(--dinkster-action-primary-bg); }
 .workflow-queue-buttons[data-fill='solid'] > .workflow-queue-cancel > .dinkster-button { color: var(--dinkster-action-primary-text); }
+/* Under the pointer the X keeps its coral, on a dark chip so it reads against the fill. */
+.workflow-queue-buttons[data-fill='solid'] > .workflow-queue-cancel > .dinkster-button:not(:disabled, [aria-disabled='true']):hover { color: var(--dinkster-danger-foreground); background: var(--dinkster-action-primary-text); }
 /* A run's progress: one 4 px bar of two 2 px lines, the whole workflow above and the running node below in the same cyan, fainter. */
 .run-progress { display: grid; grid-template-rows: 2px 2px; height: 4px; overflow: hidden; border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-border-subtle); }
 .run-progress > .dinkster-product-progress { width: 100%; height: 2px; border-radius: 0; background: transparent; }
