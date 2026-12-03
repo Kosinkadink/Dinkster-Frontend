@@ -75,7 +75,7 @@ export type ProjectsPageComponent = (props: { readonly shell: ShellNavigation })
 export const projectsPage: ProjectsPageComponent | undefined = ProjectsPage
 
 /** Mounts one project's editor into ``host``; resolves once it has drawn, with its disposer. */
-export type MountEditor = (projectId: string, host: HTMLElement, shell: ShellNavigation, initialProjectName?: string) => Promise<() => void>
+export type MountEditor = (projectId: string, host: HTMLElement, shell: ShellNavigation, initialProjectName?: string, onFrame?: (dispose: () => void) => void) => Promise<() => void>
 
 const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -100,6 +100,7 @@ export function Shell(props: {
   readonly home: HomeStatus
   readonly page: ProjectsPageComponent
   readonly mountEditor: MountEditor
+  readonly onContentReady?: () => void
   /** Leaves this page for another address; a stand-in in tests. */
   readonly navigate?: (url: string) => void
 }): JSX.Element {
@@ -139,6 +140,7 @@ export function Shell(props: {
     const fade = ++pageFade
     if (shown) {
       setPageShown(true)
+      props.onContentReady?.()
       await new Promise(requestAnimationFrame)
     }
     if (fade !== pageFade) return
@@ -178,17 +180,6 @@ export function Shell(props: {
     copy.setAttribute('aria-hidden', 'true')
     heldHost.replaceChildren(copy)
     return () => copy.remove()
-  }
-
-  /**
-   * The new top bar names its project once the library answers. The arrival waits for that, a
-   * second at most, so the name arrives with the icons rather than appearing on its own.
-   */
-  const projectNamed = async (run: number): Promise<void> => {
-    const until = performance.now() + 1000
-    while (run === attempt && editorHost.querySelector('.dinkster-project-name') === null && performance.now() < until) {
-      await new Promise(requestAnimationFrame)
-    }
   }
 
   /** Hides the new editor's arriving parts at once, before anything over it fades. */
@@ -231,7 +222,10 @@ export function Shell(props: {
       setEditorProject(undefined)
       setEditorProjectName(undefined)
       try {
-        const dispose = await props.mountEditor(projectId, editorHost, navigation, initialProjectName)
+        const dispose = await props.mountEditor(projectId, editorHost, navigation, initialProjectName, (dispose) => {
+          if (run !== attempt) dispose()
+          else disposeEditor = dispose
+        })
         if (run !== attempt) dispose()
         else {
           disposeEditor = dispose
@@ -333,7 +327,6 @@ export function Shell(props: {
     try {
       await recovery.read(() => mount(projectId, run, initialProjectName))
       if (run === attempt) editorInstallation = openInstallation
-      await projectNamed(run)
     } catch (error) {
       if (run !== attempt) return
       push({ kind: 'projects', newProject: false })
@@ -345,6 +338,7 @@ export function Shell(props: {
       release?.()
     }
     if (run !== attempt) return
+    props.onContentReady?.()
     push({ kind: 'editor', projectId })
     recordOpened(projectId)
     setOpening(undefined)
@@ -477,6 +471,7 @@ export function Shell(props: {
     })
     const initial = view()
     if (initial.kind === 'editor') void open(initial.projectId)
+    else props.onContentReady?.()
   })
 
   return (
