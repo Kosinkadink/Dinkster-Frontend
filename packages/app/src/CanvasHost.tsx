@@ -59,6 +59,8 @@ import {
   type LayoutRow,
   layoutNode,
   withPreviewRegion,
+  type NodeLayout,
+  projectNodeLayoutWidth,
   type Scene,
   type SceneLinkEnd,
   type SceneNetStub,
@@ -8073,20 +8075,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     type CanvasFileDrop = ReturnType<typeof startCanvasFileDrop>
 
     // A loader that shows the file's picture shows "Adding" where the picture
-    // will be; one that names a folder shows it under that field.
-    const pendingDropLayout = (loader: DropLoader, node: NodeData, typeDisplayNames?: ReadonlyMap<string, string>) => {
-      const tokens = { ...defaultTokens, typeDisplayNames }
+    // will be, at the size the renderer gives that kind's preview. One that
+    // names a folder shows it under its outputs, so removing it moves nothing.
+    const pendingDropLayout = (loader: DropLoader, node: NodeData, mediaType: string, typeDisplayNames?: ReadonlyMap<string, string>) => {
+      const base = layoutNode(loader.schema, node, { ...defaultTokens, typeDisplayNames }, measure, widgetMeasure)
       if (loader.input.widget?.place === true) {
-        const layout = layoutNode(loader.schema, node, tokens, measure, widgetMeasure,
-          { fieldStatus: { [loader.input.id]: defaultTokens.rowHeight * 2 + canvasPaintTokens.node.editorSpace.pad * 2 } })
-        const row = layout.rows.find((item: LayoutRow) => item.kind === 'fieldStatus')!
-        const pad = canvasPaintTokens.node.editorSpace.pad
-        return { ...layout, status: { x: row.inset - pad, y: row.y, width: layout.width - row.inset * 2 + pad * 2, height: row.height } }
+        const height = defaultTokens.rowHeight * 2 + canvasPaintTokens.node.editorSpace.pad * 2
+        return { ...base, height: base.height + height, minHeight: base.minHeight + height,
+          status: { x: defaultTokens.padX, y: base.height - defaultTokens.padBottom, width: base.width - defaultTokens.padX * 2, height } }
       }
-      const layout = withPreviewRegion(layoutNode(loader.schema, node, tokens, measure, widgetMeasure), defaultTokens)
+      const audio = mediaType.startsWith('audio/') ? canvasPaintTokens.node.audioPreview : undefined
+      const tokens = audio === undefined ? defaultTokens : { ...defaultTokens, previewMinHeight: audio.minHeight, previewDefaultHeight: audio.minHeight }
+      const widen = (layout: NodeLayout, minWidth: number): NodeLayout =>
+        ({ ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth: Math.max(layout.minWidth, minWidth) })
+      let layout = withPreviewRegion(mediaType.startsWith('video/') ? widen(base, canvasPaintTokens.node.videoPreview.minWidth) : base, tokens)
+      if (audio !== undefined) layout = widen(layout, audio.minWidth)
       const picture = layout.preview!
-      return { ...layout, status: { x: picture.x, y: picture.y + defaultTokens.previewCaptionHeight,
-        width: picture.width, height: picture.height - defaultTokens.previewCaptionHeight } }
+      return { ...layout, status: { x: picture.x, y: picture.y + tokens.previewCaptionHeight,
+        width: picture.width, height: picture.height - tokens.previewCaptionHeight } }
     }
 
     // The Load node is drawn where it will go, with the file named in its
@@ -8125,7 +8131,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         const node: NodeData = { id: asNodeId('__file_drop__'), type: p.loader.schema.type, title: p.loader.schema.displayName,
           values: { ...(defaultValuesOf(p.loader.schema) as Record<string, Json>), [valueKey]: shown } }
-        const layout = pendingDropLayout(p.loader, node, props.app.registryForTab(tab)?.typeDisplayNames)
+        const layout = pendingDropLayout(p.loader, node, p.mediaType, props.app.registryForTab(tab)?.typeDisplayNames)
         const total = p.files.reduce((sum, file) => sum + file.size, 0)
         const received = p.files.map(() => 0)
         const [progress, setProgress] = createSolidSignal<number | undefined>(0)
@@ -8275,7 +8281,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           void addLoadNode(drop, { ...group, position: { x: position.x, y }, ...(placement === undefined ? {} : { placement }) })
           // The next node goes under this one as it is drawn while adding.
           y += pendingDropLayout(group.loader, { id: asNodeId('__file_drop__'), type: group.loader.schema.type,
-            values: defaultValuesOf(group.loader.schema) as Record<string, Json> }).height + defaultTokens.rowHeight
+            values: defaultValuesOf(group.loader.schema) as Record<string, Json> }, group.mediaType).height + defaultTokens.rowHeight
         }
       })().catch(() => { if (drop.live()) dropRefused(files[0]!.name, message('fileDrop.readFailed')) }).finally(drop.release)
     }
