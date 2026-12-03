@@ -1574,7 +1574,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-color-checker-light { fill: var(--dinkster-checker-light); }
 .dinkster-canvas-color-checker-dark { fill: var(--dinkster-checker-dark); }
 /* The transparency checker behind a picture. It goes on the picture element itself, so its squares start at the picture's top-left corner and move and scale with it. */
-.dinkster-transparency-checker { background-color: var(--dinkster-surface-panel); background-image: conic-gradient(var(--dinkster-surface-raised) 25%, transparent 0 50%, var(--dinkster-surface-raised) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
+.dinkster-transparency-checker, .dinkster-media-picture canvas[data-checker='true'] { background-color: var(--dinkster-surface-panel); background-image: conic-gradient(var(--dinkster-surface-raised) 25%, transparent 0 50%, var(--dinkster-surface-raised) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
 .dinkster-canvas-color-code { display: inline-flex; align-items: center; gap: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); white-space: nowrap; vertical-align: top; font-family: var(--dinkster-font-mono); }
 .dinkster-canvas-side-facts:has(.dinkster-canvas-color-code) { display: flex; flex-direction: column; }
 .dinkster-canvas-side-fact:has(.dinkster-canvas-color-code) { display: flex; flex-wrap: wrap; column-gap: var(--dinkster-space-12); }
@@ -1897,6 +1897,7 @@ button.dinkster-row-main { cursor: pointer; }
 
 .dinkster-media-picture { position: absolute; inset: 0; max-width: 100%; max-height: 100%; margin: auto; }
 .dinkster-media-picture canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.dinkster-media-picture canvas[data-checker='true'] { background-color: var(--dinkster-surface-inset); background-image: conic-gradient(var(--dinkster-border-subtle) 25%, transparent 0 50%, var(--dinkster-border-subtle) 0 75%, transparent 0); }
 /* Above the picture area's height bar, so the handles on the picture's bottom edge take the pointer. */
 .dinkster-crop-overlay { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible; touch-action: none; user-select: none; }
 .dinkster-crop-shade { fill: var(--dinkster-surface-canvas); fill-opacity: 0.65; pointer-events: none; }
