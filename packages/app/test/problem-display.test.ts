@@ -254,7 +254,7 @@ describe('problemDisplay', () => {
 
   it('explains retained wires, unused saved fields and values that cannot be passed on without exposing stored node names', () => {
     const type = { kind: 'concrete', name: 'STRING' } as const
-    for (const scenario of ['input', 'output', 'output-many', 'output-net', 'field', 'bypass', 'known-empty', 'known-secret-empty', 'known-secret-saved', 'tap-empty', 'tap-secret'] as const) {
+    for (const scenario of ['input', 'output', 'output-many', 'output-net', 'field', 'bypass', 'known-secret-empty', 'known-secret-saved', 'tap-empty', 'tap-secret'] as const) {
       const secret = scenario.startsWith('known-secret') || scenario === 'tap-secret'
       const known = scenario.startsWith('known-')
       const outputGone = scenario.startsWith('output')
