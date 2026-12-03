@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '@dinkster/ui'
 import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
 import type { NodePreviewSurface, PreviewLoader } from './node-previews.js'
@@ -197,9 +198,9 @@ export function AppPreviewSurface(props: {
       </Show>
       <Show when={props.surface.text}>
         {(text) => (
-          <pre classList={{ 'app-preview-text': true, stale: text().stale === true }} data-testid="app-preview-text">
+          <><pre classList={{ 'app-preview-text': true, stale: text().stale === true }} data-testid="app-preview-text">
             {text().text}
-          </pre>
+          </pre><ProductScrollbar /></>
         )}
       </Show>
     </div>

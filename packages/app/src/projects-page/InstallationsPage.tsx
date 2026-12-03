@@ -7,6 +7,7 @@ import {
   PageLoadError,
   ProductButton,
   ProductErrorBanner,
+  ProductInlineProblem,
   ProductList,
   ProductListRow,
   ProductMenu,
@@ -54,7 +55,7 @@ interface InstallationFacts {
 }
 
 interface InstallationSpace {
-  readonly space: { readonly allocatedBytes: number | null; readonly store: string | null }
+  readonly space: { readonly allocatedBytes: number | null }
 }
 
 function SelectedInstallationHeader(props: { readonly root: string; readonly name: string; readonly status: string; readonly revision?: number | undefined; readonly actions?: JSX.Element }) {
@@ -75,15 +76,13 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
     globalThis.addEventListener('focus', refresh)
     onCleanup(() => globalThis.removeEventListener('focus', refresh))
   })
-  const summary = () => {
-    if (usage.value() === undefined && usage.pending()) return message('installations.usageLoading')
+  const detail = () => {
     const count = usage.value()?.projects
     return count == null ? undefined : message('installations.usedBy', { count })
   }
-  return <ProductProjectHeader title={props.name} subtitle={[props.status, summary()].filter(Boolean).join(' - ')}
-    actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
-      action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-        ? <ProductButton density="panel" icon={RotateCcw} disabled={usage.pending()} onClick={refresh}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>} />
+  return <ProductProjectHeader title={props.name} subtitle={props.status} detail={usage.error() ? undefined : detail()}
+    actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductInlineProblem message={error().message}
+      onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? refresh : undefined} retryDisabled={usage.pending()} />}</Show>} />
 }
 
 interface InstallationHistory {
@@ -99,7 +98,7 @@ interface InstallationHistory {
   }[]
 }
 
-function SelectedInstallationHistory(props: { readonly root: string; readonly revision?: number | undefined; readonly onRestore: (entry: number) => void; readonly disabled: boolean }) {
+function SelectedInstallationHistory(props: { readonly root: string; readonly revision?: number | undefined; readonly onRestore: (entry: number, time: string) => void; readonly disabled: boolean }) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
   const page = createPageLoad<InstallationHistory>()
@@ -135,7 +134,7 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
               description={<time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })}</time>}
               trailing={entry.kind !== 'import' && entry.generation === record.current ? message('installations.history.current') : undefined}
               action={entry.kind !== 'import' && entry.generation === record.current ? undefined : <Show when={!props.disabled && !page.pending() && !page.error()}><ProductButton density="panel" icon={ArchiveRestore}
-                onClick={() => props.onRestore(entry.id)}>{message('installations.restore.title')}</ProductButton></Show>} />}</For>
+                onClick={() => props.onRestore(entry.id, entry.timestamp)}>{message('installations.restore.title')}</ProductButton></Show>} />}</For>
           </ProductList>
         </ProductPanel>
       </ProductProjectSection>
@@ -225,14 +224,15 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
             <ProductButton density="panel" icon={CircleArrowUp}
               onClick={() => props.onUpdate(update.value()!.plan.id)}>{message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
           </Show> },
-        { label: message('installations.size'), value: <Show when={space.value()} fallback={message(space.pending() ? 'installations.sizeLoading' : 'installations.sizeUnknown')}>
-          {(result) => result().space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result().space.allocatedBytes!)}
-        </Show>,
-          note: space.value() && space.value()!.space.allocatedBytes !== null
-            ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined,
-          problem: <Show when={space.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
-            action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-              ? <ProductButton density="panel" icon={RotateCcw} disabled={space.pending()} onClick={() => { void space.load(readSpace) }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show> },
+        { label: message('installations.size'), value: <Show when={space.error()} fallback={
+          <Show when={space.value()} fallback={space.pending()
+            ? <span class="dinkster-project-fact-detail">{message('installations.sizeLoading')}</span> : message('installations.sizeUnknown')}>
+            {(result) => <>{result().space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result().space.allocatedBytes!)}</>}
+          </Show>}>
+          {(error) => <ProductInlineProblem message={error().message}
+            onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace) } : undefined}
+            retryDisabled={space.pending()} />}
+        </Show>, info: message('installations.sizeInfo') },
       ],
     ]} />}
   </ProductPageLoad>
@@ -257,7 +257,7 @@ export function InstallationsView(props: {
   const platform = windowBarPlatform(() => document.documentElement)
   const canSetupWsl = () => platform() === 'win32' && Boolean(bridge?.wslStatus && bridge.prepareWsl && bridge.wslProjectRoot && bridge.wslJob && bridge.cancelWslJob)
   const [narrowDetail, setNarrowDetail] = createSignal(false)
-  const [restoring, setRestoring] = createSignal<{ root: string; entry: number }>()
+  const [restoring, setRestoring] = createSignal<{ root: string; entry: number; time: string }>()
   const [moving, setMoving] = createSignal<{ root: string; name: string }>()
   const [developing, setDeveloping] = createSignal<{ root: string; name: string }>()
   const [removing, setRemoving] = createSignal<{ root: string; name: string; running: boolean }>()
@@ -431,14 +431,14 @@ export function InstallationsView(props: {
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => changeEngine(installation(), 'restart') : undefined} />
                 <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}
-                  onRestore={(entry) => setRestoring({ root, entry })} />
+                  onRestore={(entry, time) => setRestoring({ root, entry, time })} />
               </>}</Show>
             </div>}
           </Show>}>{(target) => <InstallationDevelopment root={target.root} name={target.name} jobs={jobs}
             onDismiss={() => setDeveloping(undefined)} />}</Show>
         </Show>
       </ProductPageLoad>
-      <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} entry={target.entry} jobs={jobs}
+      <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} entry={target.entry} time={target.time} jobs={jobs}
         onDismiss={() => setRestoring(undefined)} />}</Show>
       <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} name={target.name} jobs={jobs}
         onDismiss={() => setMoving(undefined)} />}</Show>

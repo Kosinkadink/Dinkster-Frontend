@@ -6,7 +6,6 @@ import {
   type NodeSchema,
   type WidgetRegistry,
   type TypeDisplayNames,
-  inputsOf,
   typeExprFromTypeId,
 } from '@dinkster/core'
 import {
@@ -47,18 +46,10 @@ export function palettePreviewSchema(entry: PaletteEntry, names?: TypeDisplayNam
 
 /** Build the display-only node used by the palette preview. */
 export function transientPreviewNode(schema: NodeSchema): NodeData {
-  const values = defaultValuesOf(schema) as Record<string, Json>
-  for (const item of inputsOf(schema)) {
-    if (item.widget?.widgetType !== 'COMBO' || values[item.id] !== undefined) continue
-    const options = item.widget.options.options
-    if (!Array.isArray(options) || options.length === 0) continue
-    const first = options[0]
-    values[item.id] = (Array.isArray(first) ? first[0] : first) as Json
-  }
   return {
     id: asNodeId('__palette_preview__'),
     type: schema.type,
-    values,
+    values: defaultValuesOf(schema) as Record<string, Json>,
     title: schema.displayName,
   }
 }

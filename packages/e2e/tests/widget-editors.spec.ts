@@ -223,7 +223,8 @@ catalogTest('secret rows save and remove through the selected connection without
   const unnamedMissing = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'No secret is chosen.' })
   await expect(unnamedMissing).toContainText('No secret is chosen.')
   await unnamedMissing.locator('.problem-box-text').click()
-  await expect(box).toContainText('Caption service: No secret is chosen.')
+  await expect(box.locator('.problem-box-row')).toHaveText('Caption service')
+  await expect(box.locator('.problem-box-message')).toHaveText('No secret is chosen.')
   await page.screenshot({ path: testInfo.outputPath('unnamed-secret-required.png') })
   const unnamedPoint = await nodeRowPoint(page, 'caption', 'credential')
   await page.mouse.click(unnamedPoint.x, unnamedPoint.y)
@@ -363,7 +364,8 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
   await expect(refusal).toContainText('Image host')
   await refusal.locator('.problem-box-text').click()
   const box = page.getByTestId('problem-box')
-  await expect(box).toContainText('Image host: RipperPC is not trusted to use the secret "image-host".')
+  await expect(box.locator('.problem-box-row')).toHaveText('Image host')
+  await expect(box.locator('.problem-box-message')).toHaveText('RipperPC is not trusted to use the secret "image-host".')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['upload'] ?? {})).toEqual({ credential: 'error' })
   return { panel, box, refusal, trustWrites, jobs }
 }

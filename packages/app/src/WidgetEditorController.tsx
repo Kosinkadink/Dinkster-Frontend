@@ -32,7 +32,7 @@ import {
   type WidgetSpec,
 } from '@dinkster/core'
 import { defaultTokens, typeColor, type DynamicEditOwner } from '@dinkster/canvas'
-import { ProductResizeHandle } from '@dinkster/ui'
+import { ProductResizeHandle, ProductScrollbar } from '@dinkster/ui'
 import type { AppState, Tab } from './app-state.js'
 import { isReadOnlyTab } from './editors.js'
 import { RequestFailure } from '@dinkster/client'
@@ -481,9 +481,11 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
           errorText="Unable to render extension widget editor."
         />
       </div>
+      <ProductScrollbar />
       <Show when={ed.hostUi?.sizing?.resizable === true}>
         <ProductResizeHandle target={() => popoverEl!} label={message('common.resize', { label: ed.label })} />
       </Show>
+      <ProductScrollbar inside />
     </div>
   )
   const EditorContent = () => props.implementation !== undefined ? (

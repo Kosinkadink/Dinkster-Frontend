@@ -1,3 +1,4 @@
+import { ProductScrollbar } from './scroll.js'
 import { For, Show, createSignal, onCleanup, onMount } from 'solid-js'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import Check from 'lucide-solid/icons/check'
@@ -325,6 +326,7 @@ export function ProductFolderDialog(props: {
               <p class="dinkster-description">{strings.folderEmpty}</p>
             </Show>
           </div>
+          <ProductScrollbar />
         </div>
         <footer class="dinkster-folder-footer">
           <ProductButton

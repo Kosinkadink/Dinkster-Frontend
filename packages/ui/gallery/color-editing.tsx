@@ -52,6 +52,7 @@ import {
   canvasColorLayout,
   canvasSideLayout,
   useProductStrings,
+  ProductScrollbar,
 } from '../src/index.js'
 import { MARGIN, NODE_WIDTH, SIDE_ROOM } from './row-editing.js'
 
@@ -309,7 +310,7 @@ function ColorEditingExampleCard(props: {
   )
 
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <div ref={stage} class="dinkster-canvas-example-stage">
         <canvas
           ref={canvas}
@@ -363,7 +364,7 @@ function ColorEditingExampleCard(props: {
         </Show>
       </div>
       <figcaption class="dinkster-metadata">{example().caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 

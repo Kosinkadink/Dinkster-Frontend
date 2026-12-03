@@ -801,7 +801,8 @@ test('right-zone tab strip keeps every tab in a row that scrolls sideways, with 
 
   // The thin bar sits over the row's bottom edge, clear of the selected
   // tab's underline, and dragging its thumb scrolls the row.
-  const thumb = zone.getByTestId('dock-zone-tab-scrollbar').locator('.dock-zone-tab-scrollbar-thumb')
+  const tabBar = tablist.locator('xpath=following-sibling::*[contains(@class, "dinkster-scrollbar")][@data-axis="x"]')
+  const thumb = tabBar.locator('.dinkster-scrollbar-thumb')
   await expect(thumb).toBeVisible()
   const thumbBox = (await thumb.boundingBox())!
   const selectedBox = (await zone.locator('[role="tab"][aria-selected="true"]').boundingBox())!
@@ -880,7 +881,7 @@ test('right-zone tab strip keeps every tab in a row that scrolls sideways, with 
   await expect(overflowButton).not.toBeVisible()
   await expect(menu).not.toBeVisible()
   // The panel body stays put whether tabs are cut or not.
-  await expect(zone.getByTestId('dock-zone-tab-scrollbar')).toBeHidden()
+  await expect(tabBar).toBeHidden()
   expect((await body.boundingBox())!.y).toBe(clippedBodyTop)
   await page.keyboard.press('Home')
   await expect(overflowButton).toBeVisible()
