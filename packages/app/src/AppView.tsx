@@ -74,7 +74,7 @@ import { isTextTarget } from './settings.js'
 import { parseNumericCommit, parsePrimitiveListCommit, widgetCommitError } from './widget-commit.js'
 import { Icon } from './Icon.js'
 import { ProductButton, ProductCheckbox, ProductTextArea, ProductTextInput } from './ProductControls.js'
-import { ProductButton as SharedProductButton, ProductFieldError, ProductIcon, ProductTextArea as SharedProductTextArea } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductFieldError, ProductIcon, ProductTextArea as SharedProductTextArea, ProductScrollbar } from '@dinkster/ui'
 import { CancelExecutionButton } from './CancelExecutionButton.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductSelect, type ProductSelectOption } from './ProductSelect.js'
@@ -2245,7 +2245,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </>}
         </Show>
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
-          initialIndex={selected().output.index} provenance={selected().provenance}
+          initialIndex={selected().output.index} provenance={selected().provenance} tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === selected().provenance.backendId)?.baseUrl}
           onRequestClose={() => setViewer(undefined)} />}</Show>
       </div>
@@ -2440,6 +2440,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <ProductButton size="compact" type="button" class="app-layout-grid-resize corner" data-testid="app-layout-grid-resize-corner" data-grid-keyboard-target="corner" aria-label={message('appView.grid.resize', { label: flowLabel(gridProps.item) })} aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Escape" tabindex={0} onPointerDown={(event) => beginGridPointer(event, gridProps.item, 'corner')} onKeyDown={(event) => gridKeyDown(event, gridProps.item, 'corner')} onKeyUp={(event) => gridKeyUp(event, gridProps.item, 'corner')} />
         </Show>
         <FlowPlacement item={gridProps.item} index={gridProps.index} count={gridItems().length} inGrid />
+        <ProductScrollbar />
       </div>
     )
   }
@@ -2587,7 +2588,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   }
 
   return (
-    <div
+    <><div
       ref={appViewElement}
       classList={{
         'app-view': true,
@@ -2788,6 +2789,6 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </Show>
         </div>
       </Show>
-    </div>
+    </div><ProductScrollbar /></>
   )
 }

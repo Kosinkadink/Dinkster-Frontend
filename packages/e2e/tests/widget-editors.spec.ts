@@ -223,7 +223,8 @@ catalogTest('secret rows save and remove through the selected connection without
   const unnamedMissing = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'No secret is chosen.' })
   await expect(unnamedMissing).toContainText('No secret is chosen.')
   await unnamedMissing.locator('.problem-box-text').click()
-  await expect(box).toContainText('Caption service: No secret is chosen.')
+  await expect(box.locator('.problem-box-row')).toHaveText('Caption service')
+  await expect(box.locator('.problem-box-message')).toHaveText('No secret is chosen.')
   await page.screenshot({ path: testInfo.outputPath('unnamed-secret-required.png') })
   const unnamedPoint = await nodeRowPoint(page, 'caption', 'credential')
   await page.mouse.click(unnamedPoint.x, unnamedPoint.y)
@@ -363,7 +364,8 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
   await expect(refusal).toContainText('Image host')
   await refusal.locator('.problem-box-text').click()
   const box = page.getByTestId('problem-box')
-  await expect(box).toContainText('Image host: RipperPC is not trusted to use the secret "image-host".')
+  await expect(box.locator('.problem-box-row')).toHaveText('Image host')
+  await expect(box.locator('.problem-box-message')).toHaveText('RipperPC is not trusted to use the secret "image-host".')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['upload'] ?? {})).toEqual({ credential: 'error' })
   return { panel, box, refusal, trustWrites, jobs }
 }
@@ -945,7 +947,6 @@ test.beforeEach(async ({ page, widgetDocument }) => {
         ] }),
         widget('empty', 'COMBO', '', { options: [] }),
         widget('asset', 'ASSET', null, { accept: ['image/png'] }),
-        widget('video_edit', 'VIDEO_EDIT', {}, { features: ['trim', 'crop'] }),
         { ...widget('strict_duration', 'BOOLEAN', false), type: { kind: 'concrete', name: 'BOOLEAN' } },
       ],
     }])
@@ -953,11 +954,6 @@ test.beforeEach(async ({ page, widgetDocument }) => {
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'widget-editors', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: {
         widgets: { id: 'widgets', type: 'WidgetEditorsTest', values: {
-          video_edit: {
-            imported: { future: ['keep', 7] },
-            trim: { start_time: 1.25, duration: 3.5, future_trim: true },
-            crop: { x: 100, y: 40, width: 1280, height: 720, future_crop: 'keep' },
-          },
           strict_duration: false,
         } },
         other: { id: 'other', type: 'WidgetEditorsTest', values: {} },

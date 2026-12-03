@@ -11,6 +11,7 @@ export type FileDropClassification =
   | { readonly kind: 'workflow'; readonly document: unknown }
   | { readonly kind: 'image'; readonly mediaType: 'image/png' | 'image/jpeg' | 'image/webp'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
   | { readonly kind: 'video'; readonly mediaType: 'video/mp4' | 'video/webm' }
+  | { readonly kind: 'audio'; readonly mediaType: 'audio/wav' | 'audio/flac' | 'audio/mpeg' | 'audio/ogg' | 'audio/mp4' }
   | { readonly kind: 'latent'; readonly metadata: LatentMetadata }
   | { readonly kind: 'rejected'; readonly code: string; readonly message: string }
 
@@ -214,6 +215,18 @@ const CLASSIFIERS: readonly Classifier[] = [
   },
   { classify: (bytes) => startsWith(bytes, [0xff, 0xd8, 0xff]) ? { kind: 'image', mediaType: 'image/jpeg' } : undefined },
   { classify: (bytes) => startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes.subarray(8), [0x57, 0x45, 0x42, 0x50]) ? { kind: 'image', mediaType: 'image/webp' } : undefined },
+  { classify: (bytes) => startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes.subarray(8), [0x57, 0x41, 0x56, 0x45]) ? { kind: 'audio', mediaType: 'audio/wav' } : undefined },
+  { classify: (bytes) => startsWith(bytes, [0x66, 0x4c, 0x61, 0x43]) ? { kind: 'audio', mediaType: 'audio/flac' } : undefined },
+  { classify: (bytes) => startsWith(bytes, [0x49, 0x44, 0x33]) || (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0 && ((bytes[1] ?? 0) & 0x06) !== 0) ? { kind: 'audio', mediaType: 'audio/mpeg' } : undefined },
+  {
+    classify: (bytes) => {
+      if (!startsWith(bytes, [0x4f, 0x67, 0x67, 0x53]) || bytes.length < 28) return undefined
+      const packet = bytes.subarray(27 + bytes[26]!)
+      return startsWith(packet, [0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64]) || startsWith(packet, [1, 0x76, 0x6f, 0x72, 0x62, 0x69, 0x73])
+        ? { kind: 'audio', mediaType: 'audio/ogg' } : undefined
+    },
+  },
+  { classify: (bytes) => startsWith(bytes.subarray(4), [0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]) ? { kind: 'audio', mediaType: 'audio/mp4' } : undefined },
   { classify: (bytes) => bytes.length >= 12 && startsWith(bytes.subarray(4), [0x66, 0x74, 0x79, 0x70]) ? { kind: 'video', mediaType: 'video/mp4' } : undefined },
   { classify: (bytes) => startsWith(bytes, [0x1a, 0x45, 0xdf, 0xa3]) ? { kind: 'video', mediaType: 'video/webm' } : undefined },
 ]
@@ -247,9 +260,12 @@ const loaderForMediaType = (
   name: string,
 ): { readonly schema: NodeSchema; readonly input: InputSpec } | undefined => {
   let fallback: { readonly schema: NodeSchema; readonly input: InputSpec } | undefined
+  const family = mediaType.slice(0, mediaType.indexOf('/'))
+  const kind = ['image', 'audio', 'video'].includes(family) ? `media/${family}` : undefined
   for (const schema of schemas) {
     const matching = inputsOf(schema).filter((item) => {
       if (item.hidden === true || item.widget?.widgetType !== 'ASSET') return false
+      if (kind !== undefined && item.widget.kind !== undefined && item.widget.kind !== kind) return false
       const accept = item.widget.options['accept']
       return Array.isArray(accept) && accept.every((value) => typeof value === 'string') &&
         mediaAcceptsFile(accept, mediaType, name)
@@ -279,7 +295,7 @@ export async function insertDroppedMedia(p: {
   readonly predictedNodeId: () => string | undefined
   readonly upload: (body: File) => Promise<AssetRef>
   readonly dispatch: (invocation: CommandInvocation) => boolean | Promise<boolean>
-  readonly onInserted: (nodeId: string) => void
+  readonly onInserted: (nodeId: string, loaderName: string) => void
 }): Promise<MediaInsertOutcome> {
   if (!p.tabStillOpen()) return 'stale-tab'
   if (!p.graphStillOwned() || p.currentGraphId() !== (p.navigationGraphId ?? p.graphId) || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
@@ -305,7 +321,7 @@ export async function insertDroppedMedia(p: {
     params: { invocations: [{ command: 'node.add', params: { graphId: p.graphId, type: schema.type, position: p.position, values } }] } as unknown as Json,
   }
   if (!await p.dispatch(invocation)) return 'rejected'
-  p.onInserted(nodeId)
+  p.onInserted(nodeId, schema.displayName)
   return 'inserted'
 }
 

@@ -6,7 +6,7 @@ import type { AppState, CollabTabState, Tab } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
 import { actorColor, actorLabel } from './collab-presence.js'
 import { ProductNotice } from './ProductForm.js'
-import { ProductConfirmation } from '@dinkster/ui'
+import { ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState, ProductListRow, ProductPanelHeader } from './ProductSurfaces.js'
 import { useSignal } from './solid-adapter.js'
@@ -296,7 +296,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   })
 
   return (
-    <div ref={panel} class="collab-panel" data-testid="collab-panel">
+    <><div ref={panel} class="collab-panel" data-testid="collab-panel">
       <p class="collab-announcer" role="status" aria-live="polite" aria-atomic="true">{announcement()}</p>
 
       <section class="collab-current" aria-labelledby="collab-current-heading">
@@ -412,6 +412,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                       )}
                     </For>
                   </ul>
+                  <ProductScrollbar />
                 </section>
                 </Show>
 
@@ -581,8 +582,9 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
               }}
             </For>
           </ul>
+          <ProductScrollbar />
         </Show>
       </section>
-    </div>
+    </div><ProductScrollbar /></>
   )
 }

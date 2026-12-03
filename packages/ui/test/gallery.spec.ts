@@ -527,6 +527,42 @@ test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and
   await expect.poll(async () => (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!.x + stripThumb.width).toBeCloseTo(stripBox.x + stripBox.width - 1, 0)
 })
 
+test('every element that scrolls on any gallery page draws the shared scrollbar', async ({ page }) => {
+  test.setTimeout(240_000)
+  const source = await readFile(new URL('../gallery/main.tsx', import.meta.url), 'utf8')
+  const routes = [...new Set(Array.from(source.matchAll(/route\(\) === '(#[a-z0-9-]+)'/g), (match) => match[1]!))]
+  expect(routes.length).toBeGreaterThan(40)
+  const missing: string[] = []
+  for (const route of routes) {
+    await page.goto(`/${route}`)
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(150)
+    missing.push(...await page.evaluate((route) => {
+      const elements = Array.from(document.querySelectorAll('body *'))
+        .filter((element) => {
+          const style = getComputedStyle(element)
+          const scrolls = (style.overflowY === 'auto' || style.overflowY === 'scroll') && element.scrollHeight > element.clientHeight + 1
+            || (style.overflowX === 'auto' || style.overflowX === 'scroll') && element.scrollWidth > element.clientWidth + 1
+          return scrolls && !element.hasAttribute('data-dinkster-scroll')
+        })
+        .map((element) => `${route} ${element.tagName.toLowerCase()}.${element.className}`)
+      // The document scrolls with overflow visible, so it needs its own visible page bar.
+      const root = document.documentElement
+      const documentAxes = [
+        ['y', root.scrollHeight - root.clientHeight],
+        ['x', root.scrollWidth - root.clientWidth],
+      ] as const
+      for (const [axis, range] of documentAxes) {
+        if (range > 1 && !document.querySelector(`.dinkster-scrollbar[data-page][data-axis="${axis}"]:not([hidden])`)) {
+          elements.push(`${route} document ${axis}`)
+        }
+      }
+      return elements
+    }, route))
+  }
+  expect(missing).toEqual([])
+})
+
 test('run activity distinguishes concurrent running jobs from queued jobs and respects reduced motion', async ({ page }) => {
   await page.goto('/#controls')
   const one = page.getByRole('img', { name: '1 running', exact: true })
@@ -1937,7 +1973,7 @@ test('context menus keep 12 px sides, one label column and a check column only w
   ).toHaveScreenshot('context-menus.png')
 })
 
-test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and the runs list beside Run takes the outline of the bars', async ({
+test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and Run sits on its teal fill beside a neutral runs list', async ({
   page,
 }) => {
   await page.goto('/#canvas-chrome')
@@ -1972,10 +2008,10 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   const outlines = await page.evaluate(() => {
     const style = (selector: string) => getComputedStyle(document.querySelector(selector)!)
     const run = (id: string) => ({
-      run: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-submit`).borderTopColor,
-      list: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-toggle`).borderTopColor,
-      runBackground: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-submit`).backgroundColor,
-      listBackground: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-toggle`).backgroundColor,
+      runBackground: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="queue-button"]`).backgroundColor,
+      listBackground: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="workflow-queue-toggle"]`).backgroundColor,
+      runColor: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="queue-button"]`).color,
+      listColor: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="workflow-queue-toggle"]`).color,
     })
     return {
       bar: style('[data-testid="canvas-chrome-corner-small"] .canvas-corner-bar').borderTopColor,
@@ -1983,8 +2019,6 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
       minimapBackground: style('[data-testid="canvas-chrome-corner-settings"] [data-testid="minimap-settings"]').backgroundColor,
       minimapGroupBackground: style('[data-testid="canvas-chrome-corner-settings"] .canvas-corner-split').backgroundColor,
       zoomBackground: style('[data-testid="canvas-chrome-corner-zoom"] [data-testid="canvas-zoom-level"]').backgroundColor,
-      fitColor: style('[data-testid="canvas-chrome-corner-small"] [data-testid="canvas-fit-view"]').color,
-      listColor: style('[data-testid="canvas-chrome-run-ready"] .workflow-queue-toggle').color,
       ready: run('ready'),
       off: run('off'),
     }
@@ -1992,14 +2026,14 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   expect(outlines.minimapBackground).toBe('rgba(0, 0, 0, 0)')
   expect(outlines.minimapGroupBackground).not.toBe(outlines.minimapBackground)
   expect(outlines.zoomBackground).toBe(outlines.minimapGroupBackground)
-  expect(outlines.ready.list).toBe(outlines.bar)
   expect(outlines.menu).toBe(outlines.bar)
-  expect(outlines.listColor).toBe(outlines.fitColor)
-  expect(outlines.ready.run).not.toBe(outlines.bar)
-  expect(outlines.off.list).toBe(outlines.ready.list)
+  // Run is the add look on the opaque accent fill; the list beside it is the neutral button whether Run is on or off.
+  expect(outlines.ready.runBackground).toBe('rgb(25, 60, 56)')
+  expect(outlines.ready.runColor).toBe('rgb(50, 230, 197)')
+  expect(outlines.ready.listBackground).not.toBe(outlines.ready.runBackground)
+  expect(outlines.ready.listColor).not.toBe(outlines.ready.runColor)
+  expect(outlines.off.runBackground).not.toBe(outlines.ready.runBackground)
   expect(outlines.off.listBackground).toBe(outlines.ready.listBackground)
-  expect(outlines.off.run).toBe(outlines.bar)
-  expect(outlines.off.runBackground).toBe('rgba(0, 0, 0, 0)')
   expect(Math.round((await page.getByTestId('canvas-chrome-run-off').locator('.workflow-queue-buttons').boundingBox())!.height)).toBe(36)
   await expect(
     page.getByRole('heading', { name: 'Canvas corner, view bar and Run' }).locator('xpath=ancestor::section[1]'),

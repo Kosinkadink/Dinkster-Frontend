@@ -4,7 +4,7 @@ import { syntheticWorkflow } from '@dinkster/core'
 import { uuidv4 } from '@dinkster/client'
 import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
-import { readHomeStatus } from './shell-route.js'
+import { readHomeStatus, readInstallationFrontends, readProjectInstallation, type HomeStatus } from './shell-route.js'
 import { AppState, isReadOnlyTab } from './app-state.js'
 import { currentProjectPerson, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
@@ -30,20 +30,34 @@ const root = document.getElementById('root')!
 const revealRoot = (): void => {
   requestAnimationFrame(() => root.classList.add('root-shown'))
 }
-let bootEl: HTMLElement | undefined
+let bootIndicator: ReturnType<typeof createBootIndicatorElement> | undefined
+let bootMessageTimer: ReturnType<typeof setTimeout> | undefined
+let bootMessageRead: AbortController | undefined
 const hideBoot = startBootIndicator({
   onShow: () => {
-    bootEl = createBootIndicatorElement().el
-    document.body.appendChild(bootEl)
+    bootIndicator = createBootIndicatorElement()
+    document.body.appendChild(bootIndicator.el)
     revealRoot()
   },
   onShowMessage: () => {
-    const waiting = bootEl?.querySelector<HTMLElement>('.boot-indicator-waiting')
-    if (waiting) waiting.hidden = false
+    const indicator = bootIndicator
+    if (!indicator) return
+    indicator.showWaitingMessage()
+    bootMessageRead = new AbortController()
+    const signal = bootMessageRead.signal
+    const update = async (): Promise<void> => {
+      const home = await readHomeStatus(signal)
+      if (signal.aborted || bootIndicator !== indicator) return
+      indicator.showWaitingMessage(home?.state === 'starting')
+      bootMessageTimer = setTimeout(() => { void update() }, 500)
+    }
+    void update()
   },
   onHide: () => {
-    bootEl?.remove()
-    bootEl = undefined
+    bootMessageRead?.abort()
+    clearTimeout(bootMessageTimer)
+    bootIndicator?.el.remove()
+    bootIndicator = undefined
   },
 })
 
@@ -61,7 +75,12 @@ declare global {
 }
 
 async function bootstrap(): Promise<void> {
+  const project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
   const homeRead = projectsPage === undefined ? undefined : readHomeStatus()
+  // These reads choose the route, not the project scope or the person on its engine.
+  const installationRead = projectsPage !== undefined && validProjectId(project)
+    ? readProjectInstallation(project).then((installation) => ({ projectId: project, installation })).catch(() => undefined) : undefined
+  const frontendsRead = installationRead === undefined ? undefined : readInstallationFrontends().catch(() => undefined)
   // Canvas measurement must use the same loaded faces as DOM text.
   await Promise.all([
     document.fonts.load('400 13px "Noto Sans"'),
@@ -76,17 +95,20 @@ async function bootstrap(): Promise<void> {
     : undefined
   const home = await homeRead
   if (home !== undefined && projectsPage !== undefined) {
+    const [initialProject, frontends] = await Promise.all([installationRead, frontendsRead])
     // The projects page shares the editor's language.
     bindPersistedLocale(globalThis.localStorage, document.documentElement, navigator.language, desktopLocale)
-    render(() => <Shell home={home} page={projectsPage!} onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame) => {
-      const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, shell, projectName, onFrame)
+    render(() => <Shell home={home} page={projectsPage!}
+      {...(initialProject !== undefined ? { initialProject } : {})}
+      {...(frontends !== undefined ? { initialFrontends: frontends } : {})}
+      onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame, currentHome) => {
+      const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, currentHome?.state === 'ready' ? currentHome : await readHomeStatus(), shell, projectName, onFrame)
       return dispose
     }} />, root)
     revealRoot()
     return
   }
-  const project = new URLSearchParams(location.search).get(PROJECT_URL_PARAM)
-  if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow)
+  if (validProjectId(project)) await startProjectEditor(root, project, desktopLocale, desktopWindow, home)
   else await startEditor(root, desktopLocale, desktopWindow, undefined)
   hideBoot()
   revealRoot()
@@ -98,11 +120,11 @@ async function startProjectEditor(
   projectId: string,
   desktopLocale: string | undefined,
   desktopWindow: Parameters<typeof App>[0]['desktopWindow'],
+  home: HomeStatus | undefined,
   shell?: ShellNavigation,
   projectName?: string,
   onFrame?: (dispose: () => void) => void,
 ): Promise<() => void> {
-  const home = await readHomeStatus()
   if (home === undefined || home.state === 'ready') {
     const person = await currentProjectPerson()
     initializeProjectScope(projectId, person)
@@ -200,6 +222,7 @@ async function startEditor(
   const disposeRender = render(() => <App
     app={app}
     projectOpening={projectOpening()}
+    awaitNodeTables
     initialProjectName={projectName}
     {...(desktopWindow ? { desktopWindow } : {})}
     {...(shell ? { shell } : {})}

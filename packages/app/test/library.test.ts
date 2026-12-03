@@ -1102,6 +1102,78 @@ describe('Board card sources', () => {
 })
 
 describe('Board Library persistence', () => {
+  it('warns about empty documents only after they have been saved with content', async () => {
+    app.dispose()
+    vi.stubGlobal('window', new EventTarget())
+    app = createWorkflowApp(null)
+    const { backend } = await nativeSetup()
+    for (const tab of [...app.tabs.get()]) app.closeTab(tab.id)
+    const leavingWarns = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const workflow = await app.createWorkflow()
+    app.setTabTarget(workflow.id, backend.id)
+    expect(app.isTabDirty(workflow.id)).toBe(false)
+    expect(leavingWarns()).toBe(false)
+    const addNode = () => workflow.store.dispatch({ command: 'node.add', params: {
+      graphId: workflow.store.doc.root, type: 'std.math.add_ints', position: { x: 10, y: 20 },
+    } })
+    const removeNodes = () => workflow.store.dispatch({ command: 'node.remove', params: {
+      graphId: workflow.store.doc.root, nodeIds: Object.keys(workflow.store.doc.graphs[workflow.store.doc.root]!.nodes),
+    } })
+    expect(addNode().ok).toBe(true)
+    expect(app.isTabDirty(workflow.id)).toBe(true)
+    expect(leavingWarns()).toBe(true)
+    expect(removeNodes().ok).toBe(true)
+    expect(app.isTabDirty(workflow.id)).toBe(false)
+    expect(leavingWarns()).toBe(false)
+    const confirm = vi.fn(() => false)
+    expect(app.requestCloseTab(workflow.id, confirm)).toBe(true)
+    expect(confirm).not.toHaveBeenCalled()
+
+    const board = app.boards.open(emptyBoard(), 'Empty board', backend.baseUrl)
+    app.settings.set('features.board.enabled', true)
+    app.pages.open(`board:${board.id}`)
+    const addNote = () => board.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'note', kind: 'note', text: 'Keep this', rect: { x: 10, y: 20, width: 180, height: 90 } },
+    ] } })
+    const removeNote = () => board.session.dispatch({ command: 'board.item.remove', params: { ids: ['note'] } })
+    expect(app.boards.isDirty(board.id)).toBe(false)
+    expect(leavingWarns()).toBe(false)
+    expect(addNote().ok).toBe(true)
+    expect(app.boards.isDirty(board.id)).toBe(true)
+    expect(leavingWarns()).toBe(true)
+    expect(removeNote().ok).toBe(true)
+    expect(app.boards.isDirty(board.id)).toBe(false)
+    expect(leavingWarns()).toBe(false)
+
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(DIGEST)
+    vi.spyOn(backend.connection, 'createLibraryRecord').mockImplementation(async (value) => record({ ...value, id: value.name }))
+    expect(addNote().ok).toBe(true)
+    await app.boards.save(board.id)
+    expect(app.boards.isDirty(board.id)).toBe(false)
+    expect(removeNote().ok).toBe(true)
+    expect(app.boards.isDirty(board.id)).toBe(true)
+    expect(leavingWarns()).toBe(true)
+    app.pages.close(`page:board:${board.id}`)
+
+    const savedWorkflow = await app.createWorkflow()
+    app.setTabTarget(savedWorkflow.id, backend.id)
+    expect(savedWorkflow.store.dispatch({ command: 'node.add', params: {
+      graphId: savedWorkflow.store.doc.root, type: 'std.math.add_ints', position: { x: 30, y: 40 },
+    } }).ok).toBe(true)
+    expect(await app.saveWorkflow(savedWorkflow.id)).toBe(true)
+    expect(app.isTabDirty(savedWorkflow.id)).toBe(false)
+    expect(savedWorkflow.store.dispatch({ command: 'node.remove', params: {
+      graphId: savedWorkflow.store.doc.root, nodeIds: Object.keys(savedWorkflow.store.doc.graphs[savedWorkflow.store.doc.root]!.nodes),
+    } }).ok).toBe(true)
+    expect(app.isTabDirty(savedWorkflow.id)).toBe(true)
+    expect(leavingWarns()).toBe(true)
+    expect(app.requestCloseTab(savedWorkflow.id, confirm)).toBe(false)
+  })
+
   it('saves and reopens every item kind with membership and media facts, then patches the linked record without losing newer edits', async () => {
     const { backend } = await nativeSetup()
     const { connection, baseUrl } = backend
@@ -1242,6 +1314,9 @@ describe('Board Library persistence', () => {
     const { backend } = await nativeSetup()
     const { connection, baseUrl } = backend
     const entry = app.boards.open(emptyBoard(), 'References', baseUrl)
+    entry.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'note', kind: 'note', text: 'Unsaved reference', rect: { x: 20, y: 30, width: 160, height: 80 } },
+    ] } })
     let release!: (digest: string) => void
     const upload = vi.spyOn(connection, 'uploadAsset').mockReturnValue(new Promise<string>((resolve) => { release = resolve }))
     const saving = app.boards.save(entry.id)

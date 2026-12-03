@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises'
 import type { ExecutionState } from '@dinkster/client'
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 import { requireBackendNodes } from './required-nodes.js'
@@ -106,8 +107,10 @@ test('completed text previews preserve exact strings after running and reloading
           backends: app.backends.get().map((backend) => ({ id: backend.id, status: backend.schemaState.get(), hash: Reflect.get(backend.registry.get() ?? {}, 'hash') })),
         }
       })
+      const path = testInfo.outputPath('reload-restoration.json')
+      await writeFile(path, JSON.stringify({ state, responses }, null, 2))
       await testInfo.attach('reload-restoration', {
-        body: JSON.stringify({ state, responses }, null, 2), contentType: 'application/json',
+        path, contentType: 'application/json',
       })
     } catch (diagnosticError) {
       console.warn('Could not capture reload restoration evidence', diagnosticError)

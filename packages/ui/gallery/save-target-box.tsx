@@ -36,6 +36,7 @@ import {
   ProductSection,
   type CanvasTargetMount,
   type CanvasTargetMounts,
+  ProductScrollbar,
 } from '../src/index.js'
 import { MARGIN } from './row-editing.js'
 import { InNodeEditorExampleCard } from './in-node-editors.js'
@@ -250,7 +251,7 @@ function SaveTargetExampleCard(props: {
 
   const [menuOpen, setMenuOpen] = createSignal(example().id === 'foldout-changed')
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <div class="dinkster-canvas-example-stage" onContextMenu={(event) => {
         if (example().id !== 'foldout-changed') return
         event.preventDefault()
@@ -288,7 +289,7 @@ function SaveTargetExampleCard(props: {
         </Show>
       </div>
       <figcaption class="dinkster-metadata">{example().caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 

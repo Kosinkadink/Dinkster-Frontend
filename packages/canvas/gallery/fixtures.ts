@@ -236,7 +236,6 @@ export const galleryWidgetInputs: readonly InputSpec[] = [
     width: 512,
     height: 384,
   }),
-  widget('video_edit', 'VIDEO_EDIT', {}),
 ]
 
 /** Placement and stored state for one gallery node beyond its values. */
@@ -795,7 +794,6 @@ export function createCanvasGalleryFixture(
         'bounding_box',
         'compare',
         'save_target',
-        'video_edit',
         'list',
         'curve',
         'camera_angle',
@@ -838,7 +836,6 @@ export function createCanvasGalleryFixture(
         virtualPath: 'input/webcam-frame.png',
       },
       save_target: { mount: 'output', prefix: 'portraits/take' },
-      video_edit: { trim: { start_time: 2, duration: 5 } },
     })
     const empty = {
       checkpoint: null,
@@ -846,7 +843,6 @@ export function createCanvasGalleryFixture(
       recording: null,
       webcam: null,
       save_target: null,
-      video_edit: {},
       list: [],
       curve: {
         points: [

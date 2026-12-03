@@ -55,6 +55,7 @@ import {
   CanvasSidePart,
   ProductSection,
   canvasSideLayout,
+  ProductScrollbar,
 } from '../src/index.js'
 
 type WidgetRow = Extract<LayoutRow, { kind: 'widget' }>
@@ -684,7 +685,7 @@ export function RowEditingExample(props: {
     stage.style.height = `${Math.max(canvas.clientHeight, current.screen.y + sideBottom + MARGIN) + (props.example.listRoom ?? 0)}px`
   })
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <div ref={stage} class="dinkster-canvas-example-stage">
         <canvas
           ref={canvas}
@@ -750,7 +751,7 @@ export function RowEditingExample(props: {
         </Show>
       </div>
       <figcaption class="dinkster-metadata">{props.example.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 

@@ -108,7 +108,8 @@ const RAISED_ROW_ICONS: Readonly<Record<string, NonNullable<ToolboxButton['icon'
   'core.videoFrames': 'film',
   'core.saveTarget': 'folder-output',
   'core.mount': 'folder-output',
-  'core.videoEdit': 'film',
+  'core.crop': 'crop',
+  'core.trim': 'film',
   'core.list': 'list',
   'core.curve': 'spline',
   'core.secret': 'key-round',
@@ -771,22 +772,20 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     if (!multiline) paintLabel()
     const visibleHeight = Math.max(0, multilineBottom - multilineTop - multilinePadding * 2)
     const contentHeight = multilineVisualRows * multilineHeight
-    // Text that does not fit shows the quiet scrollbar; the box never grows to fit.
+    // Text that does not fit shows Dinkster's scrollbar at rest, as the open box
+    // draws it: no track, a thumb 1 unit clear of each side of the gutter, at
+    // least as long as the shared bar's; the box never grows to fit.
     if (multiline && contentHeight > visibleHeight) {
-      const scrollbarWidth = tokens.multilineText.scrollbarWidth
+      const gutter = tokens.multilineText.scrollbarWidth + tokens.multilineText.scrollbarInset
       const trackHeight = Math.max(0, multilineBottom - multilineTop)
       const thumbHeight = Math.min(
         trackHeight,
-        Math.max(scrollbarWidth * paint.scrollbarMinThumbRatio, trackHeight * visibleHeight / contentHeight),
+        Math.max(paint.scrollbarMinThumb, trackHeight * trackHeight / (contentHeight + multilinePadding * 2)),
       )
-      const scrollbarX = x + width - tokens.multilineText.scrollbarInset - scrollbarWidth
-      ctx.fillStyle = tokens.colors.canvasBackground
+      const thumbWidth = gutter - 2
+      ctx.fillStyle = tokens.colors.scrollbarThumb
       ctx.beginPath()
-      ctx.roundRect(scrollbarX, multilineTop, scrollbarWidth, trackHeight, scrollbarWidth / 2)
-      ctx.fill()
-      ctx.fillStyle = tokens.colors.widgetAffordance
-      ctx.beginPath()
-      ctx.roundRect(scrollbarX, multilineTop, scrollbarWidth, thumbHeight, scrollbarWidth / 2)
+      ctx.roundRect(x + width - gutter + 1, multilineTop + 1, thumbWidth, thumbHeight - 2, thumbWidth / 2)
       ctx.fill()
     }
     ctx.globalAlpha = rowAlpha

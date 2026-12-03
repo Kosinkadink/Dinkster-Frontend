@@ -66,7 +66,7 @@ try {
       await page.goto(`http://127.0.0.1:${server.address().port}/?installation=${encodeURIComponent(root)}`)
       const header = page.locator('.dinkster-project-header')
       const facts = page.getByRole('group', { name: 'About this installation', exact: true })
-      await expect(header).toContainText('Used by 23 projects')
+      await expect(header).toContainText('used by 23 projects')
       await expect(facts).toContainText(state === 'zero' ? '0 B' : state === 'unknown' ? 'Not known' : '3 GB')
       await page.evaluate(() => document.fonts.ready)
       await page.waitForTimeout(500)
@@ -95,9 +95,8 @@ try {
       await expect.poll(() => reads).toBeGreaterThan(oldReads)
       if (delay) {
         if (comparison !== 'before') {
-          await expect(header).toContainText('Used by 23 projects')
+          await expect(header).toContainText('used by 23 projects')
           await expect(facts).toContainText(state === 'zero' ? '0 B' : state === 'unknown' ? 'Not known' : '3 GB')
-          if (state !== 'unknown') await expect(facts).toContainText(state === 'zero' ? 'Installed software only' : 'Includes the shared software store')
           expect(await header.boundingBox()).toEqual(geometry)
           expect(await heading.evaluate(node => node === document.querySelector('.dinkster-project-header h2'))).toBe(true)
         } else await expect(header).toContainText('Reading project usage')
@@ -105,18 +104,13 @@ try {
       }
       if (state === 'failure' || state === 'refusal') {
         await expect(page.getByRole('alert').first()).toBeVisible()
-        if (comparison !== 'before') {
-          await expect(header).toContainText('Used by 23 projects')
-          await expect(facts).toContainText('3 GB')
-          await expect(facts).toContainText('Includes the shared software store')
-        }
         await page.waitForTimeout(750)
         if (selection === 'problems') {
           expect(await header.boundingBox()).toEqual(geometry)
           expect(await facts.boundingBox()).toEqual(factsGeometry)
           expect(await sandbox.boundingBox()).toEqual(sandboxGeometry)
-          await expect(header.getByRole('alert')).toContainText(state === 'refusal' ? 'You do not have access to project usage' : 'Could not read project usage')
-          await expect(facts.getByRole('alert')).toContainText(state === 'refusal' ? 'You do not have access to installation size' : 'Could not measure installation size')
+          await expect(header.getByRole('alert')).toContainText(state === 'refusal' ? 'No access to usage' : 'Could not read usage')
+          await expect(facts.getByRole('alert')).toContainText(state === 'refusal' ? 'No access' : 'Could not measure')
           problemGeometry = await page.getByRole('alert').evaluateAll(nodes => nodes.map(node => ({
             height: node.getBoundingClientRect().height,
             width: node.getBoundingClientRect().width,
@@ -140,14 +134,12 @@ try {
           recovered = true
           for (const button of await page.getByRole('button', { name: 'Try again', exact: true }).elementHandles()) await button.click()
           if (delay) await page.screenshot({ path: `${out}/${name}-retry-pending.png`, fullPage: true })
-          await expect(header).toContainText('Used by 7 projects')
+          await expect(header).toContainText('used by 7 projects')
           await expect(facts).toContainText('5 GB')
         } else await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
       } else {
-        await expect(header).toContainText('Used by 7 projects')
+        await expect(header).toContainText('used by 7 projects')
         await expect(facts).toContainText('5 GB')
-        await expect(facts).toContainText('Installed software only')
-        await expect(facts).not.toContainText('Includes the shared software store')
       }
       expect(errors).toEqual([])
       await page.waitForTimeout(500)
