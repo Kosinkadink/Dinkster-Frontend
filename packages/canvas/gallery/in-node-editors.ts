@@ -3,6 +3,7 @@ import {
   documentResolver,
   loadDocument,
   type BodyRow,
+  type EditorSpec,
   type InputSpec,
   type Json,
   type NodeSchema,
@@ -37,6 +38,8 @@ const editor = (id: string, widgetType: string, options: Record<string, unknown>
   ...(socketless ? { socketless: true } : {}),
   widget: { widgetType, options },
 })
+/** A picture the node declares as an editor row: like the node's, it has no label of its own. */
+const picture = (widgetType: string, options: Record<string, unknown> = {}): EditorSpec => ({ kind: 'editor', id: 'picture', widget: { widgetType, options: { unfolded: true, ...options } } })
 const output = (id: string, type = id): OutputSpec => ({ kind: 'output', id, type: concrete(type) })
 const schema = (type: string, body: readonly BodyRow[]): NodeSchema =>
   ({ type, displayName: type, category: 'gallery', source: 'v3', isOutputNode: false, body })
@@ -46,11 +49,11 @@ const schema = (type: string, body: readonly BodyRow[]): NodeSchema =>
 export const GALLERY_NODE_WIDTH = 280
 
 export const inNodeEditorSchemas: readonly NodeSchema[] = [
-  schema('Crop', [socket('input', 'IMAGE'), editor('picture', 'CROP', { unfolded: true }, true),
+  schema('Crop', [socket('input', 'IMAGE'), picture('CROP'),
     field('left', 'FLOAT', 12), field('top', 'FLOAT', 8), field('right', 'FLOAT', 24), field('bottom', 'FLOAT', 16), output('result', 'IMAGE')]),
-  schema('Create Mask', [editor('picture', 'SHAPE', { unfolded: true }, true), output('mask', 'MASK')]),
-  schema('Points', [editor('picture', 'SHAPE', { unfolded: true, points: true }, true), output('points', 'POINTS')]),
-  schema('Trim Video', [socket('video', 'VIDEO'), editor('picture', 'TRIM', { unfolded: true }, true),
+  schema('Create Mask', [picture('SHAPE'), output('mask', 'MASK')]),
+  schema('Points', [picture('SHAPE', { points: true }), output('points', 'POINTS')]),
+  schema('Trim Video', [socket('video', 'VIDEO'), picture('TRIM'),
     field('start_time', 'FLOAT', 0.5), field('duration', 'FLOAT', 2), output('video', 'VIDEO')]),
   schema('Record Audio', [editor('audio', 'AUDIO_RECORD', { unfolded: true }), output('AUDIO')]),
   schema('Record two clips', [editor('first', 'AUDIO_RECORD'), editor('second', 'AUDIO_RECORD'), output('AUDIO')]),
