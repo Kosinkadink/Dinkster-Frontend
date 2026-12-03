@@ -528,14 +528,14 @@ export function unavailableFieldProblems(
 ): Diagnostic[] {
   const out: Diagnostic[] = []
   for (const item of node.elaborated?.items ?? []) {
-    const field = item.kind === 'editor' ? { widget: item.widget, name: item.id.slice(item.id.lastIndexOf('.') + 1).replaceAll('_', ' '), type: undefined }
+    const field = item.kind === 'editor' ? { widget: item.widget, name: item.id.slice(item.id.lastIndexOf('.') + 1).replaceAll('_', ' '), type: undefined, pinless: true }
       : item.kind === 'input' && item.spec.widget !== undefined && item.spec.hidden !== true && item.spec.forceInput !== true
-        ? { widget: item.spec.widget, name: item.spec.displayName ?? item.spec.id, type: canonicalTypeIdOf(item.spec.type) } : undefined
+        ? { widget: item.spec.widget, name: item.spec.displayName ?? item.spec.id, type: canonicalTypeIdOf(item.spec.type), pinless: item.spec.socketless === true } : undefined
     if (field === undefined || registry.kind(field.widget.widgetType) !== undefined) continue
     const sentence = 'Not available in this version of Dinkster.'
     out.push(diag('warning', 'schema', 'widget.kindUnavailable', `${node.layout.title}: ${field.name}: ${sentence}`, {
       refs: [{ graphId, nodeId: node.id }],
-      data: { nodeMessage: `${field.name}: ${sentence}`, nodeMessageParts: [messageName('input', field.name, field.type), ` ${sentence}`] },
+      data: { nodeMessage: `${field.name}: ${sentence}`, nodeMessageParts: [field.pinless ? { kind: 'input', text: field.name, pinless: true } : messageName('input', field.name, field.type), ` ${sentence}`] },
     }))
   }
   return out

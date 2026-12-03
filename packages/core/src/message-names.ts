@@ -14,6 +14,8 @@ export interface MessageName {
   readonly text: string
   /** Canonical type id of an input or output, which colors its pin dot. */
   readonly type?: string
+  /** A field the node draws without a pin, whose name has no pin dot. */
+  readonly pinless?: true
 }
 
 export type MessagePart = string | MessageName
