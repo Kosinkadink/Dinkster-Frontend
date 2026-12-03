@@ -2,7 +2,7 @@ import type { Json, JsonObject } from '@dinkster/core'
 import { CanvasCropOverlay, CanvasEditorControls, CanvasEditorLine, CanvasEditorNumber, CanvasEditorPicture, CanvasFrameRuler, CanvasMediaPicture,
   CanvasMediaPlayback, CanvasShapeFrame, CanvasShapePoints, CanvasShapeTint, type CanvasCropBox, type CanvasShape, type CanvasShapePoint } from '@dinkster/ui'
 import { curveInterpolator, isCurveValue, type CurveValue } from '@dinkster/widgets'
-import { Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from 'solid-js'
+import { Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, untrack, type JSX } from 'solid-js'
 import type { MediaSpaceProps } from './InNodeMediaSpaces.js'
 import { useAppMessage } from './locale.js'
 
@@ -114,7 +114,8 @@ export function ShapeSpace(props: ShapeSpaceProps) {
   createEffect(() => { if (frameIndex() > frames() - 1) setFrameIndex(frames() - 1) })
   createEffect(() => {
     if (!playing() || frames() < 2) return
-    const began = performance.now(), from = frameIndex(), count = frames()
+    // Read untracked: each frame it sets must not restart this effect, or a restarted loop escapes its cleanup.
+    const began = performance.now(), from = untrack(frameIndex), count = frames()
     let animation = requestAnimationFrame(function tick(now) {
       setFrameIndex((from + Math.floor((now - began) * PLAY_RATE / 1000)) % count)
       animation = requestAnimationFrame(tick)

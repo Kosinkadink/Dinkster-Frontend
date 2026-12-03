@@ -39,3 +39,38 @@ it('writes a centred box by its middle, rounded down as the node draws it', () =
   svg.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }))
   expect(written).toEqual({ x: 125, y: 100, shape_width: 51, shape_height: 40 })
 })
+
+it('stops on the frame it shows when paused, and holds a frame chosen on the ruler', () => {
+  // Animation frames run only when the test steps them.
+  let queued = new Map<number, FrameRequestCallback>(), next = 1, now = performance.now()
+  const realRequest = window.requestAnimationFrame, realCancel = window.cancelAnimationFrame
+  window.requestAnimationFrame = (callback) => { queued.set(next, callback); return next++ }
+  window.cancelAnimationFrame = (id) => { queued.delete(id) }
+  const step = (ms: number) => { now += ms; const due = queued; queued = new Map(); for (const callback of due.values()) callback(now) }
+  try {
+    const element = root()
+    dispose = render(() => <ShapeSpace source={undefined} color="green"
+      field={(part) => ({ frame_width: 512, frame_height: 512, x: 256, y: 256, shape_width: 100, shape_height: 100, frames: 49 } as Record<string, Json>)[part]}
+      choice={(id) => id === 'shape' ? 'ellipse' : 'typed'} fixed={() => false} commit={() => {}} />, element)
+    const shown = () => element.querySelector('[role="slider"]')!.getAttribute('aria-valuenow')
+    const play = element.querySelector<HTMLButtonElement>('.dinkster-canvas-editor-picture button')!
+    play.click()
+    for (let index = 0; index < 20; index++) step(50)
+    expect(Number(shown())).toBeGreaterThan(0)
+    play.click()
+    const paused = shown()
+    for (let index = 0; index < 20; index++) step(50)
+    expect(shown()).toBe(paused)
+    expect(queued.size).toBe(0)
+    play.click()
+    for (let index = 0; index < 5; index++) step(50)
+    const ruler = element.querySelector<HTMLElement>('[role="slider"]')!
+    ruler.focus()
+    ruler.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    const chosen = shown()
+    for (let index = 0; index < 20; index++) step(50)
+    expect(shown()).toBe(chosen)
+  } finally {
+    window.requestAnimationFrame = realRequest; window.cancelAnimationFrame = realCancel
+  }
+})
