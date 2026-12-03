@@ -2731,7 +2731,7 @@
   "shell.status.composingPacks": "组合包 {done}/{total}",
   "shell.status.frameRate": "{fps} FPS / 最慢 {slowest} ms",
   "shell.status.frameRateMeasuring": "正在测量帧率...",
-  "shell.status.loadingSchemas": "加载模式...",
+  "shell.status.loadingSchemas": "加载节点...",
   "shell.status.nodesNotLoaded": "节点未加载",
   "shell.status.nodeSchemas": "{count} 个节点模式",
   "shell.status.problems": "{count, plural, one {# 个问题} other {# 个问题}}，最高严重性为{severity}",

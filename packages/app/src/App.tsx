@@ -4,7 +4,7 @@
  */
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
-import { widgetValueText } from '@dinkster/canvas'
+import { canvasPaintTokens, widgetValueText } from '@dinkster/canvas'
 import { copyText, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
@@ -3809,8 +3809,14 @@ export function App(props: {
           <div
             class="editor-split-region"
             data-testid="editor-split-region"
+            data-opening={props.projectOpening === true ? '' : undefined}
+            data-grid={(settingsTick(), app.settings.get<boolean>('canvas.grid.visible')) ? '' : undefined}
             ref={setRegionElement}
-            style={{ '--canvas-fixes-width': `calc(${regionSize().width}px - var(--dinkster-space-24))` }}
+            style={{
+              '--canvas-fixes-width': `calc(${regionSize().width}px - var(--dinkster-space-24))`,
+              '--canvas-grid-spacing': `${canvasPaintTokens.grid.spacing}px`,
+              '--canvas-grid-radius': `${canvasPaintTokens.grid.dotRadius}px`,
+            }}
           >
             <For each={paneList()}>
               {(pane) => <EditorGroupPane groupId={pane.id} />}

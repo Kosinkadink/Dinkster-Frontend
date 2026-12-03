@@ -68,7 +68,7 @@ it('counts only the focused workflow and opens its explanatory panels without to
   setSetupStatus('not-set-up')
   app.backendsTick.update((value) => value + 1)
   expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('not set up')
-  expect(root.textContent).not.toContain('Loading schemas')
+  expect(root.textContent).not.toContain('Loading nodes')
   backend.supervisor.set({ protocol: 1, state: 'stopped', role: 'home', installations: 1 })
   setSetupStatus('setting-up')
   app.backendsTick.update((value) => value + 1)
@@ -113,7 +113,7 @@ it('counts only the focused workflow and opens its explanatory panels without to
   expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('disconnected')
   expect(root.querySelector('.status-catalog')).toBeNull()
   status.set('connected')
-  expect(root.querySelector('.status-catalog')?.textContent).toContain('Loading schemas...')
+  expect(root.querySelector('.status-catalog')?.textContent).toContain('Loading nodes...')
 })
 
 it('combines connected backend work, opens App log and withdraws stale work on disconnect', async () => {
