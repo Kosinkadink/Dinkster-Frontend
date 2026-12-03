@@ -61,7 +61,7 @@ try {
       await panel.getByRole('button', { name: 'Add', exact: true }).click()
       await page.getByRole('menuitem', { name: 'Add a mount', exact: true }).click()
       if (delay) {
-        await expect(panel.getByText('Loading folder choice...', { exact: true })).toBeVisible()
+        await expect(panel.getByText('Loading folder choice', { exact: true })).toBeVisible()
         await expect(panel.locator('input')).toHaveCount(0)
         await page.screenshot({ path: `${out}/${name}-loading.png`, fullPage: true })
       }
