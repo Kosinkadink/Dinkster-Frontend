@@ -71,6 +71,7 @@ import {
   connectSharedSession,
   type HistorySnapshot,
   type HistorySnapshotRecord,
+  type PreparedDocumentDispatch,
   type LinkEndpoint,
   type PatchOp,
   replayHistoryOps,
@@ -7520,7 +7521,7 @@ export class AppState {
       ...companions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
     ] } }
     const store = tab.store
-    const prepared = store.prepareDispatch?.(invocation)
+    const prepared = (companions.length === 0 ? alone : undefined) ?? store.prepareDispatch?.(invocation)
     if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
     if (!prepared.ok) {
       reportFailure(prepared.diagnostics)
@@ -7555,19 +7556,24 @@ export class AppState {
         return { ...result, diagnostics: [...result.diagnostics, ...diagnostics] }
       })
     }
-    return this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
+    return this.dispatchCorrectedEditTo(tab, invocation, reportFailure, prepared)
   }
 
-  private dispatchCorrectedEditTo(tab: Tab, invocation: CommandInvocation, reportFailure: (diagnostics: readonly Diagnostic[]) => void): CommandOutcome | Promise<CommandOutcome> {
-    if (isReadOnlyTab(tab) || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation, reportFailure)
+  private dispatchCorrectedEditTo(tab: Tab, invocation: CommandInvocation, reportFailure: (diagnostics: readonly Diagnostic[]) => void,
+    candidate?: PreparedDocumentDispatch): CommandOutcome | Promise<CommandOutcome> {
+    if (isReadOnlyTab(tab)) return this.dispatchTo(tab, invocation, reportFailure)
     const store = tab.store
-    const prepared = store.prepareDispatch?.(invocation)
+    const prepared = candidate ?? store.prepareDispatch?.(invocation)
     if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
     if (!prepared.ok) {
       reportFailure(prepared.diagnostics)
       return prepared
     }
-    if (prepared.forward.length === 0) return prepared.commit()
+    if (prepared.forward.length === 0 || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') {
+      const outcome = prepared.commit()
+      if (!outcome.ok) reportFailure(outcome.diagnostics)
+      return outcome
+    }
     const existing = this.scanTabNumberFixes(tab)
     const fixes = this.scanTabNumberFixes(tab, prepared.document).filter((fix) => !existing.some((before) =>
       before.stamp === fix.stamp && before.before === fix.before && before.after === fix.after &&

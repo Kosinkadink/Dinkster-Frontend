@@ -18,6 +18,8 @@ export type ProblemWorkerReply = { readonly id: number } & (
 export class WorkflowProblemWorker {
   private worker: Worker | undefined
   private nextId = 0
+  private readonly frames = new Map<number, number>()
+  private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
   private readonly pending = new Map<number, {
     readonly reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>
     readonly resolve: (result: WorkflowProblems) => void
@@ -26,33 +28,46 @@ export class WorkflowProblemWorker {
 
   scan(input: WorkflowProblemInput, reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>): Promise<WorkflowProblems> {
     if (typeof Worker === 'undefined') return import('./workflow-problem-scan.js').then(({ scanWorkflowProblems }) => scanWorkflowProblems(input, reads))
-    if (this.worker === undefined) {
-      this.worker = new Worker(new URL('./workflow-problem-worker-entry.ts', import.meta.url), { type: 'module' })
-      this.worker.onmessage = ({ data }: MessageEvent<ProblemWorkerReply>) => {
-        const pending = this.pending.get(data.id)
-        if (pending === undefined) return
-        if ('reads' in data) {
-          const answers = new Map(data.reads.map((read) => [read.key, read.kind === 'file'
-            ? pending.reads.fileFacts?.(read.digest) : pending.reads.lookupAnswers?.(read.lookup, read.args)]))
-          this.worker!.postMessage({ id: data.id, answers } satisfies ProblemWorkerRequest)
-        } else {
-          this.pending.delete(data.id)
-          if ('error' in data) pending.reject(new Error(data.error))
-          else pending.resolve(data.result)
-        }
-      }
-      this.worker.onerror = () => this.dispose()
-    }
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
       this.pending.set(id, { reads, resolve, reject })
-      this.worker!.postMessage({ id, input } satisfies ProblemWorkerRequest)
+      const send = (): void => {
+        this.timers.delete(id)
+        if (!this.pending.has(id)) return
+        if (this.worker === undefined) {
+          this.worker = new Worker(new URL('./workflow-problem-worker-entry.ts', import.meta.url), { type: 'module' })
+          this.worker.onmessage = ({ data }: MessageEvent<ProblemWorkerReply>) => {
+            const pending = this.pending.get(data.id)
+            if (pending === undefined) return
+            if ('reads' in data) {
+              const answers = new Map(data.reads.map((read) => [read.key, read.kind === 'file'
+                ? pending.reads.fileFacts?.(read.digest) : pending.reads.lookupAnswers?.(read.lookup, read.args)]))
+              this.worker!.postMessage({ id: data.id, answers } satisfies ProblemWorkerRequest)
+            } else {
+              this.pending.delete(data.id)
+              if ('error' in data) pending.reject(new Error(data.error))
+              else pending.resolve(data.result)
+            }
+          }
+          this.worker.onerror = () => this.dispose()
+        }
+        this.worker.postMessage({ id, input } satisfies ProblemWorkerRequest)
+      }
+      if (typeof requestAnimationFrame === 'undefined') send()
+      else this.frames.set(id, requestAnimationFrame(() => {
+        this.frames.delete(id)
+        this.timers.set(id, setTimeout(send, 0))
+      }))
     })
   }
 
   dispose(): void {
     this.worker?.terminate()
     this.worker = undefined
+    for (const frame of this.frames.values()) cancelAnimationFrame(frame)
+    for (const timer of this.timers.values()) clearTimeout(timer)
+    this.frames.clear()
+    this.timers.clear()
     for (const pending of this.pending.values()) pending.reject(new Error('Workflow problem worker stopped'))
     this.pending.clear()
   }

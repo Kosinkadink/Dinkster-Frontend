@@ -54,39 +54,39 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   }
 
   private start(slot: Slot<Input, Result>): void {
-    if (this.worker === undefined) {
-      this.worker = this.spawn()
-      this.worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[] }>) => {
-        const slot = this.pending.get(data.id)
-        if (slot === undefined) return
-        if (data.reads !== undefined) {
-          this.worker!.postMessage({ id: data.id, answers: new Map(data.reads.map((query) => [query.key, slot.running!.read?.(query)])) })
-          return
-        }
-        this.pending.delete(data.id)
-        const finished = slot.running!
-        slot.running = undefined
-        if (!same(finished, slot.desired)) {
-          this.start(slot)
-          return
-        }
-        const settle = slot.settle
-        slot.settle = undefined
-        if (data.result !== undefined) {
-          slot.result = data.result
-          slot.completed = finished
-          this.changed()
-        } else console.error('Workflow view evaluation failed', data.error)
-        settle?.()
-      }
-      this.worker.onerror = () => this.dispose()
-    }
     const id = ++this.nextId
     slot.running = slot.desired
     this.pending.set(id, slot)
     const send = (): void => {
       this.timers.delete(id)
       if (!this.pending.has(id)) return
+      if (this.worker === undefined) {
+        this.worker = this.spawn()
+        this.worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[] }>) => {
+          const slot = this.pending.get(data.id)
+          if (slot === undefined) return
+          if (data.reads !== undefined) {
+            this.worker!.postMessage({ id: data.id, answers: new Map(data.reads.map((query) => [query.key, slot.running!.read?.(query)])) })
+            return
+          }
+          this.pending.delete(data.id)
+          const finished = slot.running!
+          slot.running = undefined
+          if (!same(finished, slot.desired)) {
+            this.start(slot)
+            return
+          }
+          const settle = slot.settle
+          slot.settle = undefined
+          if (data.result !== undefined) {
+            slot.result = data.result
+            slot.completed = finished
+            this.changed()
+          } else console.error('Workflow view evaluation failed', data.error)
+          settle?.()
+        }
+        this.worker.onerror = () => this.dispose()
+      }
       slot.running = slot.desired
       this.worker!.postMessage({ id, input: slot.running.input })
     }

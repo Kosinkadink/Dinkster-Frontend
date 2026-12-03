@@ -10,7 +10,9 @@ import type { NodeProblemGroup } from './problem-display.js'
 export interface ProblemFieldsInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
-  readonly groups: readonly NodeProblemGroup[]
+  readonly groups: readonly (Omit<NodeProblemGroup, 'lines'> & {
+    readonly lines: readonly { readonly row?: string }[]
+  })[]
 }
 
 export interface ProblemFields {

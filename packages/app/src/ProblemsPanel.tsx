@@ -240,7 +240,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     fieldTick()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) { fieldWorker.dispose(); return undefined }
-    const input = { document: tab.store.doc, schemas: props.app.registryForTab(tab)?.schemas ?? emptySchemas, groups: groups() }
+    const input = { document: tab.store.doc, schemas: props.app.registryForTab(tab)?.schemas ?? emptySchemas,
+      groups: groups().map((group) => ({ ...group, lines: group.lines.map(({ row }) => row === undefined ? {} : { row }) })) }
     const snapshot = fieldWorker.snapshot(tab.id, input, JSON.stringify(input.groups))
     // Names may remain visible while checking, but pending fields offer no new actions.
     return snapshot
