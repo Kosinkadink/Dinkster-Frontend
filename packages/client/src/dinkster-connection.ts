@@ -1104,28 +1104,37 @@ export interface ModelSettings {
 }
 
 /** Names only: a truncated list cannot establish absence, and links are not traversed. */
+export type ModelFolderChildren =
+  | { readonly status: 'available' | 'truncated'; readonly entries: readonly {
+    readonly name: string
+    readonly kinds: readonly string[]
+    readonly state: 'available' | 'unavailable' | 'symlink'
+  }[] }
+  | { readonly status: 'unavailable'; readonly reason: 'changed' | 'missing' | 'permission-denied' | 'read-failed' | 'unsupported' }
+
 export interface ModelLocationChildren {
   readonly location: string
   readonly revision: string
   readonly knownKinds: readonly string[]
-  readonly children:
-    | { readonly status: 'available' | 'truncated'; readonly entries: readonly {
-      readonly name: string
-      readonly kinds: readonly string[]
-      readonly state: 'available' | 'unavailable' | 'symlink'
-    }[] }
-    | { readonly status: 'unavailable'; readonly reason: 'changed' | 'missing' | 'permission-denied' | 'read-failed' | 'unsupported' }
+  readonly children: ModelFolderChildren
 }
 
-function decodeModelLocationChildren(value: unknown, location: string, revision: string): ModelLocationChildren {
+/** One level of a folder the operator is about to add, read before it is saved. */
+export interface ModelFolderInspection {
+  readonly path: string
+  readonly knownKinds: readonly string[]
+  readonly children: ModelFolderChildren
+}
+
+function decodeFolderChildren(value: Record<string, unknown>): { knownKinds: string[]; children: ModelFolderChildren } {
   const invalid = (): never => { throw new Error('Malformed model folder children') }
-  if (!record(value) || value['location'] !== location || value['revision'] !== revision || !record(value['children']) ||
-    !Array.isArray(value['knownKinds']) || !value['knownKinds'].every((kind: unknown) => nonemptyString(kind) && kind.startsWith('model/'))) return invalid()
+  if (!record(value['children']) || !Array.isArray(value['knownKinds']) ||
+    !value['knownKinds'].every((kind: unknown) => nonemptyString(kind) && kind.startsWith('model/'))) return invalid()
   const knownKinds = [...new Set(value['knownKinds'] as string[])]
   const children = value['children']
   if (children['status'] === 'unavailable') {
     if (!oneOf(children['reason'], ['changed', 'missing', 'permission-denied', 'read-failed', 'unsupported'])) return invalid()
-    return { location, revision, knownKinds, children: { status: 'unavailable', reason: children['reason'] } }
+    return { knownKinds, children: { status: 'unavailable', reason: children['reason'] } }
   }
   if (!oneOf(children['status'], ['available', 'truncated']) || !Array.isArray(children['entries'])) return invalid()
   const entries = children['entries'].map((raw: unknown) => {
@@ -1135,7 +1144,17 @@ function decodeModelLocationChildren(value: unknown, location: string, revision:
     return { name: raw['name'], kinds: raw['kinds'] as string[], state: raw['state'] }
   })
   if (new Set(entries.map((row) => row.name)).size !== entries.length) return invalid()
-  return { location, revision, knownKinds, children: { status: children['status'], entries } }
+  return { knownKinds, children: { status: children['status'], entries } }
+}
+
+function decodeModelLocationChildren(value: unknown, location: string, revision: string): ModelLocationChildren {
+  if (!record(value) || value['location'] !== location || value['revision'] !== revision) throw new Error('Malformed model folder children')
+  return { location, revision, ...decodeFolderChildren(value) }
+}
+
+function decodeModelFolderInspection(value: unknown): ModelFolderInspection {
+  if (!record(value) || !nonemptyString(value['path'])) throw new Error('Malformed model folder children')
+  return { path: value['path'], ...decodeFolderChildren(value) }
 }
 
 export interface ModelSettingsState {
@@ -1144,6 +1163,8 @@ export interface ModelSettingsState {
   readonly revision: string
   readonly project: string
   readonly changesAllowed: boolean
+  /** True when saved folder changes wait for an engine restart (pack sandboxing is on). */
+  readonly changesNeedRestart?: boolean
   readonly restartRequired: boolean
   readonly pendingRemovals: readonly string[]
   readonly hiddenModels?: readonly { readonly name: string; readonly kind: string; readonly identities: readonly string[] }[]
@@ -1164,6 +1185,7 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
     (settings['readFoldersWhileRunning'] !== undefined && typeof settings['readFoldersWhileRunning'] !== 'boolean') ||
     !Array.isArray(settings['locations']) || !Array.isArray(value['locations']) || !nonemptyString(value['revision']) ||
     !nonemptyString(value['project']) || typeof value['changesAllowed'] !== 'boolean' || typeof value['restartRequired'] !== 'boolean' ||
+    (value['changesNeedRestart'] !== undefined && typeof value['changesNeedRestart'] !== 'boolean') ||
     !Array.isArray(value['pendingRemovals']) || !value['pendingRemovals'].every((id) => typeof id === 'string')) return invalid()
   const locations = settings['locations'].map(location)
   if (new Set(locations.map((row) => row.id)).size !== locations.length ||
@@ -1200,7 +1222,7 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
   return { settings: { version: 1, downloadLocation: settings['downloadLocation'], locations,
     ...(typeof settings['readFoldersWhileRunning'] === 'boolean' ? { readFoldersWhileRunning: settings['readFoldersWhileRunning'] } : {}) }, locations: facts,
     revision: value['revision'], project: value['project'], changesAllowed: value['changesAllowed'],
-    restartRequired: value['restartRequired'], pendingRemovals: value['pendingRemovals'], hiddenModels: hidden }
+    changesNeedRestart: value['changesNeedRestart'] === true, restartRequired: value['restartRequired'], pendingRemovals: value['pendingRemovals'], hiddenModels: hidden }
 }
 
 export interface MountScanProgress {
@@ -4129,6 +4151,17 @@ export class DinksterConnection {
       if (!res.ok) throw await requestFailure(res)
       return decodeModelLocationChildren(await res.json(), location, revision)
     }, 'Model folder discovery timed out. Refresh before trying again.', signal)
+  }
+
+  async inspectModelFolder(path: string, signal?: AbortSignal): Promise<ModelFolderInspection> {
+    return requestWithDeadline(async (deadline) => {
+      const res = await this.fetchFn(`${this.baseUrl}/api/models/inspect`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }),
+        signal: deadline, cache: 'no-store', redirect: 'error',
+      })
+      if (!res.ok) throw await requestFailure(res)
+      return decodeModelFolderInspection(await res.json())
+    }, 'Reading the folder timed out.', signal)
   }
 
   async updateModelSettings(settings: ModelSettings, revision: string): Promise<ModelSettingsState> {
