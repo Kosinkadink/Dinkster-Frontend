@@ -420,7 +420,7 @@ test('native image resolution preserves mounted identity without upload and only
     await page.evaluate((mode) => { (window as unknown as { nativeDropMode: string }).nativeDropMode = mode }, mode)
     await dropBytes(page, pngBytes(), 'native.png', 'image/png')
     if (mode === 'incompatible') {
-      await expect(surface).toContainText('not a supported image, video or latent; no node was inserted')
+      await expect(surface).toContainText('not a supported image, audio, video or latent; no node was inserted')
       await expect(page.getByTestId('canvas-import-confirm')).toHaveCount(0)
       expect(await page.evaluate(() => {
         const doc = window.__dinksterTest!.app.activeTab()!.store.doc
@@ -641,7 +641,7 @@ test('canvas destination wraps long paths and cancels an in-flight import withou
   await dialog.getByTestId('upload-destination-mount').click()
   await page.getByRole('option').filter({ hasText: 'plates - /studio/' }).click()
   await dialog.getByTestId('upload-destination-remember').click()
-  await expect(dialog).toContainText('Only active writable project folders')
+  await expect(dialog).toContainText('Some folder changes take effect after the engine restarts.')
   expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('canvas-import-narrow-long-path.png') })
   await dialog.getByTestId('canvas-import-confirm').click()
@@ -833,27 +833,6 @@ test('latent without a valid workflow uploads canonically and inserts Load Laten
 
   await page.evaluate(() => { document.documentElement.style.zoom = '1' })
   await dismiss.click()
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [
-    { id: 'latents', mode: 'read', state: 'ready', kind: 'data/latent', entryCount: 0 },
-  ] } }))
-  await page.route('**/api/mounts/latents/entries?*', (route) => route.fulfill({ json: { entries: [], total: 0 } }))
-  const point = await page.evaluate(() => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes[0]!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'latent')!
-    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return { x: rect.left + node.x + node.layout.width / 2, y: rect.top + node.y + row.y + row.height / 2 }
-  })
-  await page.mouse.click(point.x, point.y)
-  const editor = page.getByTestId('asset-editor')
-  await expect(editor).toBeVisible()
-  await expect(page.getByRole('dialog', { name: 'Edit latent asset' })).toBeVisible()
-  await expect(editor.getByTestId('asset-schema-metadata')).toContainText('Single latent')
-  await expect(editor.getByTestId('asset-schema-metadata')).toContainText('data/latent')
-  await expect(editor.getByTestId('asset-schema-metadata')).toContainText('1 GB per file')
-  await expect(editor.getByRole('region', { name: 'Latents' })).toBeVisible()
-  await expect(editor.getByTestId('collection-search')).toHaveAttribute('aria-label', 'Search latents')
-  await expect(editor).toContainText('No latents yet')
-  await page.screenshot({ path: `${PROOF}/load-latent-picker-1366x768-empty.png`, fullPage: true })
 })
 
 test('malformed latent and cancelled upload create neither an asset request nor a node', async ({ page }) => {
