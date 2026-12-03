@@ -1,4 +1,4 @@
-import { asNodeId, asPortId, companionSourceOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, isAssetRefValue, optionRows, outputsOf, parseTypedLiteralWire, scopeRowsOf, type AssetRef, type EditorSpec, type GraphDef, type Json, type NodeSchema, type OptionRow, valueKeyOf } from '@dinkster/core'
+import { asNodeId, asPortId, companionSourceOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, isAssetRefValue, outputsOf, parseTypedLiteralWire, type AssetRef, type ElaboratedEditor, type GraphDef, type Json, type NodeSchema, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -86,21 +86,6 @@ registerMediaPassThrough('CROP', {
   },
 })
 
-/** The node's editor with a registered pass-through, in its top scope or in the options its choices are set to. */
-function passThroughEditor(schema: NodeSchema, selected: (path: string) => string | undefined): EditorSpec | undefined {
-  const visit = (rows: readonly OptionRow[], prefix: string): EditorSpec | undefined => {
-    for (const row of scopeRowsOf(rows)) {
-      if (row.kind === 'editor' && passThroughs.has(row.widget.widgetType)) return row
-      if (row.kind !== 'choice') continue
-      const key = selected(prefix + row.id) ?? row.default ?? (row.required ? row.options[0]?.key : undefined)
-      const found = key === undefined ? undefined : visit(optionRows(row, key), `${prefix}${row.id}.`)
-      if (found !== undefined) return found
-    }
-    return undefined
-  }
-  return visit(schema.body, '')
-}
-
 /**
  * The chosen file whose picture reaches `inputId` of `nodeId`, with the edits
  * on the way; undefined when only a run knows what arrives there.
@@ -131,9 +116,12 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     const schema = producer === undefined ? undefined : resolve(producer.type)
     if (producer === undefined || schema === undefined) return undefined
     const choice = (id: string): string | undefined => producer.dynamic?.[id]?.selected
-    const editor = passThroughEditor(schema, choice)
+    // The editor in the options the node's choices are set to; its parts are
+    // the flattened ids of the rows it names in its own scope.
+    const editor = elaborateInterface(schema, producer).items.find((item): item is ElaboratedEditor =>
+      item.kind === 'editor' && item.inactiveOption !== true && passThroughs.has(item.widget.widgetType))
     const through = editor === undefined ? undefined : passThroughs.get(editor.widget.widgetType)!
-    const row = (part: string): string | undefined => editor!.widget.writes?.[part] ?? editor!.widget.reads?.[part]
+    const row = (part: string): string | undefined => editor!.parts.writes[part] ?? editor!.parts.reads[part]
     const edit = through?.edit({
       field: (part) => { const id = row(part); return id === undefined ? undefined : literal(producer.id, id) },
       choice,
@@ -148,7 +136,7 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
       const value = literal(producer.id, represents.input)
       return isAssetRefValue(value) ? { asset: value as unknown as AssetRef, rendition: represents.rendition, edits: edits.reverse() } : undefined
     }
-    const input = through === undefined ? undefined : editor!.widget.reads?.[through.source]
+    const input = through === undefined ? undefined : editor!.parts.reads[through.source]
     if (input === undefined) return undefined
     current = { nodeId: producer.id, inputId: input }
   }

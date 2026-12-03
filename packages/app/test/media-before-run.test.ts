@@ -45,7 +45,7 @@ describe('media before a run', () => {
           { key: 'off', rows: [] },
           { key: 'on', rows: [
             { kind: 'input', id: 'start', type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {}, default: 2 } },
-            { kind: 'editor', id: 'window', widget: { widgetType: 'TEST_WINDOW', options: {}, reads: { video: 'file' }, writes: { start: 'frames.start' } } },
+            { kind: 'editor', id: 'window', widget: { widgetType: 'TEST_WINDOW', options: {}, reads: { video: 'file' }, writes: { start: 'start' } } },
           ] },
         ] },
         { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, represents: { input: 'file', rendition: 'video' } },
