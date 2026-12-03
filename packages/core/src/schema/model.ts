@@ -727,7 +727,7 @@ export interface OutputKnownValue {
   readonly limits?: Readonly<Partial<Record<KnownValueLimit, string>>>
 }
 
-/** A preserved list count, or the sum of scalar/list contributions in a joining group. */
+/** A top-level output preserves a list input's count or sums a joining group's contributions. */
 export interface OutputListCount {
   readonly input: string
   readonly group?: string

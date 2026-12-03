@@ -2355,6 +2355,10 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     }
     for (const row of allRowsOf(baseSchema.body)) {
       if (row.kind === 'input' || row.kind === 'output') validateTupleDeclaration(row.type, row.kind === 'output')
+      if (row.kind === 'output' && typeof row.listCount === 'object' && !('formula' in row.listCount) &&
+          !decodedOutputs.includes(row)) {
+        throw new Error('count sources require top-level input/output rows')
+      }
     }
     if (additionalInputs !== undefined) validateTupleDeclaration(additionalInputs, false)
     for (const output of decodedOutputs) {

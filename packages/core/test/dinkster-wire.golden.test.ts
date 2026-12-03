@@ -42,6 +42,24 @@ describe('Dinkster schema wire', () => {
       expect(decode(invalid).schema).toBeUndefined()
     }
     expect(decode(3, concrete('INT')).schema).toBeUndefined()
+    const nested = (listCount: unknown, wrap: (output: object) => object) => parseDinksterSchema('Nested', {
+      body: [{ kind: 'input', id: 'items', type: list },
+        wrap({ kind: 'output', id: 'out', type: list, listCount })],
+    } as never)
+    for (const wrap of [
+      (output: object) => ({ kind: 'choice', id: 'mode', default: 'a', options: [{ key: 'a', rows: [output] }] }),
+      (output: object) => ({ kind: 'group', id: 'parts', keys: { named: ['one'] }, value: output }),
+      (output: object) => ({ kind: 'group', id: 'parts', keys: { named: ['one'] }, member: [output] }),
+      (output: object) => ({ kind: 'typeChoice', id: 'mode', required: true,
+        variants: [{ key: 'number', type: concrete('INT'), rows: [output] }] }),
+    ]) {
+      for (const count of [0, { formula: '3' }]) expect(nested(count, wrap).diagnostics).toEqual([])
+      for (const count of [{ input: 'missing' }, { input: 'items' }, { input: 'items', group: 'missing' }]) {
+        expect(nested(count, wrap).schema).toBeUndefined()
+      }
+    }
+    expect(nested({ input: 'items' }, output => ({ kind: 'section', id: 'layout',
+      rows: [output] })).diagnostics).toEqual([])
   })
 
   it('loads the utility Seed declaration and preserves its engine-owned seed and integer limits', () => {
