@@ -111,8 +111,8 @@ try {
           expect(await header.boundingBox()).toEqual(geometry)
           expect(await facts.boundingBox()).toEqual(factsGeometry)
           expect(await sandbox.boundingBox()).toEqual(sandboxGeometry)
-          await expect(header.getByRole('alert')).toContainText(state === 'refusal' ? 'You do not have access to project usage' : 'Could not read usage')
-          await expect(facts.getByRole('alert')).toContainText(state === 'refusal' ? 'You do not have access to installation size' : 'Could not measure')
+          await expect(header.getByRole('alert')).toContainText(state === 'refusal' ? 'No access to usage' : 'Could not read usage')
+          await expect(facts.getByRole('alert')).toContainText(state === 'refusal' ? 'No access' : 'Could not measure')
           problemGeometry = await page.getByRole('alert').evaluateAll(nodes => nodes.map(node => ({
             height: node.getBoundingClientRect().height,
             width: node.getBoundingClientRect().width,
