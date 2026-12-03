@@ -1,4 +1,4 @@
-import { asNodeId, companionSourcesOf, defaultValuesOf, occurrencesForView, type Json } from '@dinkster/core'
+import { asNodeId, companionSourcesOf, defaultValuesOf, occurrencesForView, type CompileResult, type Json } from '@dinkster/core'
 import type { DinksterValuesClient, ValueQuery } from '@dinkster/client'
 import { isCurveValue } from '@dinkster/widgets'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
@@ -11,7 +11,8 @@ export interface EditorInputAddress {
 }
 
 /** A wired input's literal, or one exact runtime occurrence that can be read. */
-export function editorInputSource(app: AppState, tab: Tab, at: EditorInputAddress, signal: AbortSignal):
+export function editorInputSource(app: AppState, tab: Tab, at: EditorInputAddress, signal?: AbortSignal,
+  compare: () => CompileResult | undefined = () => app.compileTabCached(tab)):
   | { readonly kind: 'literal'; readonly value: Json }
   | { readonly kind: 'producer'; readonly values: DinksterValuesClient; readonly query: ValueQuery; readonly current: () => boolean }
   | undefined {
@@ -27,7 +28,7 @@ export function editorInputSource(app: AppState, tab: Tab, at: EditorInputAddres
   if (source?.kind !== 'producer') return undefined
   const backend = app.backendForTab(tab)
   const execution = app.executionForTab(tab)
-  const compiled = app.compileTabCached(tab)
+  const compiled = compare()
   const path = viewInstancePath(tab)
   const depth = tab.graphStack.get().lastIndexOf(at.graphId)
   if (backend.protocol !== 'dinkster' || execution?.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || depth < 0
@@ -40,7 +41,7 @@ export function editorInputSource(app: AppState, tab: Tab, at: EditorInputAddres
   if (!runtimeId || liveExactnessFor(compiled.artifact, execution.artifact)?.(runtimeId) !== true) return undefined
   const values = backend.connection.values()
   const revision = tab.store.revision
-  const current = () => !signal.aborted && tab.store.revision === revision
+  const current = () => signal?.aborted !== true && tab.store.revision === revision
     && app.backendForTab(tab).connection === backend.connection && backend.connection.values() === values
     && app.executionForTab(tab)?.key === execution.key
     && viewInstancePath(tab)?.length === path.length && viewInstancePath(tab)?.every((id, index) => id === path[index]) === true

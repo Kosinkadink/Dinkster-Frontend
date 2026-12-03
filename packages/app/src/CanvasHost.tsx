@@ -5840,6 +5840,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       readonly seedControllerEnabled: boolean
       readonly plannerAvailable: boolean
       readonly recordedAutomatic: ExecutionState['automaticValues']
+      readonly inputFactsExecution: ExecutionState | undefined
       readonly lookups: LookupClient | undefined
       readonly lookupGeneration: number
       readonly keptNumberRows: ReadonlySet<string>
@@ -5932,6 +5933,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const plannerAvailable = occurrenceOwner !== undefined && occurrencePlanner() !== undefined
       const recordedAutomatic = frozenAutomatic()
+      executions()
+      const execution = isReadOnlyTab(tab) ? undefined : props.app.executionForTab(tab)
+      const inputFactsExecution = execution?.status === 'completed' ? execution : undefined
       // A read-only view calls no lookups.
       const lookupBackend = !isReadOnlyTab(tab) ? props.app.backendForTab(tab) : undefined
       const lookups = lookupBackend?.lookups
@@ -5955,6 +5959,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         previousBuild.seedControllerEnabled === seedControllerEnabled &&
         previousBuild.plannerAvailable === plannerAvailable &&
         previousBuild.recordedAutomatic === recordedAutomatic &&
+        previousBuild.inputFactsExecution === inputFactsExecution &&
         previousBuild.lookups === lookups &&
         previousBuild.lookupGeneration === lookupGeneration &&
         previousBuild.keptNumberRows === keptRows &&
@@ -6063,6 +6068,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         seedControllerEnabled,
         plannerAvailable,
         recordedAutomatic,
+        inputFactsExecution,
         lookups,
         lookupGeneration,
         keptNumberRows: keptRows,
