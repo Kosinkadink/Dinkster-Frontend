@@ -58,6 +58,7 @@ import {
   type StoredValueRow,
   type LayoutRow,
   layoutNode,
+  withPreviewRegion,
   type Scene,
   type SceneLinkEnd,
   type SceneNetStub,
@@ -1294,6 +1295,34 @@ function forwardOverlayWheel(event: WheelEvent, canvas: HTMLCanvasElement): void
   }))
 }
 
+/** An HTML space drawn over a node on the canvas: clipped to the canvas, with its contents in world units. */
+function EditorSpaceOverlay(props: {
+  readonly rect: EditorWorldRect
+  readonly canvas: HTMLCanvasElement
+  readonly covers?: readonly EditorWorldRect[]
+  /** The contents' box in world units, relative to the overlay. */
+  readonly world: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  readonly scale: number
+  readonly class?: string
+  readonly worldClass?: string
+  readonly testId: string
+  readonly phase?: string
+  /** Drawn under the contents, filling the overlay. */
+  readonly under?: JSX.Element
+  readonly children: JSX.Element
+}) {
+  return <div class={props.class === undefined ? 'node-editor-space-overlay' : `node-editor-space-overlay ${props.class}`}
+    data-testid={props.testId} data-phase={props.phase}
+    style={overlayClipStyle(props.rect, props.canvas, props.covers)}
+    onWheel={(event) => forwardOverlayWheel(event, props.canvas)}>
+    {props.under}
+    <div class={props.worldClass === undefined ? 'node-editor-space-world' : `node-editor-space-world ${props.worldClass}`} style={{
+      left: `${props.world.x * props.scale}px`, top: `${props.world.y * props.scale}px`,
+      width: `${props.world.width}px`, height: `${props.world.height}px`, transform: `scale(${props.scale})`,
+    }}>{props.children}</div>
+  </div>
+}
+
 export function NodeOutputPager(props: {
   readonly title: string
   readonly index: number
@@ -1635,7 +1664,7 @@ interface PendingDropNode {
   readonly width: number
   readonly height: number
   /** Where the node's picture will be, relative to the node. */
-  readonly status?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  readonly status: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   readonly progress: () => number | undefined
   readonly stop: () => void
   readonly paint: (canvas: HTMLCanvasElement, scale: number) => void
@@ -8017,6 +8046,23 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
     type CanvasFileDrop = ReturnType<typeof startCanvasFileDrop>
 
+    // A loader that shows the file's picture shows "Adding" where the picture
+    // will be; one that names a folder shows it under that field.
+    const pendingDropLayout = (loader: DropLoader, node: NodeData, typeDisplayNames?: ReadonlyMap<string, string>) => {
+      const tokens = { ...defaultTokens, typeDisplayNames }
+      if (loader.input.widget?.place === true) {
+        const layout = layoutNode(loader.schema, node, tokens, measure, widgetMeasure,
+          { fieldStatus: { [loader.input.id]: defaultTokens.rowHeight * 2 + canvasPaintTokens.node.editorSpace.pad * 2 } })
+        const row = layout.rows.find((item: LayoutRow) => item.kind === 'fieldStatus')!
+        const pad = canvasPaintTokens.node.editorSpace.pad
+        return { ...layout, status: { x: row.inset - pad, y: row.y, width: layout.width - row.inset * 2 + pad * 2, height: row.height } }
+      }
+      const layout = withPreviewRegion(layoutNode(loader.schema, node, tokens, measure, widgetMeasure), defaultTokens)
+      const picture = layout.preview!
+      return { ...layout, status: { x: picture.x, y: picture.y + defaultTokens.previewCaptionHeight,
+        width: picture.width, height: picture.height - defaultTokens.previewCaptionHeight } }
+    }
+
     // The Load node is drawn where it will go, with the file named in its
     // field and "Adding" in place of its picture. The workflow changes once,
     // when the file is added; a refused file leaves no node and no undo step.
@@ -8053,20 +8099,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         const node: NodeData = { id: asNodeId('__file_drop__'), type: p.loader.schema.type, title: p.loader.schema.displayName,
           values: { ...(defaultValuesOf(p.loader.schema) as Record<string, Json>), [valueKey]: shown } }
-        const statusHeight = defaultTokens.rowHeight * 2 + canvasPaintTokens.node.editorSpace.pad * 2
-        const layout = layoutNode(p.loader.schema, node, { ...defaultTokens, typeDisplayNames: props.app.registryForTab(tab)?.typeDisplayNames },
-          measure, widgetMeasure, { fieldStatus: { [valueKey]: statusHeight } })
-        const statusRow = layout.rows.find((row: LayoutRow) => row.kind === 'fieldStatus' && row.valueKey === valueKey)
-        const pad = canvasPaintTokens.node.editorSpace.pad
+        const layout = pendingDropLayout(p.loader, node, props.app.registryForTab(tab)?.typeDisplayNames)
         const total = p.files.reduce((sum, file) => sum + file.size, 0)
         const received = p.files.map(() => 0)
         const [progress, setProgress] = createSolidSignal<number | undefined>(0)
         const pending: PendingDropNode = {
           tab, graphId: drop.navigationGraphId, signal: drop.signal, name,
           x: p.position.x, y: p.position.y, width: layout.width, height: layout.height,
-          ...(statusRow?.kind === 'fieldStatus' ? { status: {
-            x: statusRow.inset - pad, y: statusRow.y, width: layout.width - statusRow.inset * 2 + pad * 2, height: statusRow.height,
-          } } : {}),
+          status: layout.status,
           progress, stop,
           paint: (canvas, scale) => {
             canvas.style.width = `${layout.width * scale}px`
@@ -8207,10 +8247,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         let y = position.y
         for (const group of groups) {
           void addLoadNode(drop, { ...group, position: { x: position.x, y }, ...(placement === undefined ? {} : { placement }) })
-          // The next node goes under this one and the picture it will show.
-          const layout = layoutNode(group.loader.schema, { id: asNodeId('__file_drop__'), type: group.loader.schema.type,
-            values: defaultValuesOf(group.loader.schema) as Record<string, Json> }, defaultTokens, measure, widgetMeasure)
-          y += layout.height + (group.mediaType.startsWith('audio/') ? defaultTokens.rowHeight * 3 : layout.width) + defaultTokens.rowHeight
+          // The next node goes under this one as it is drawn while adding.
+          y += pendingDropLayout(group.loader, { id: asNodeId('__file_drop__'), type: group.loader.schema.type,
+            values: defaultValuesOf(group.loader.schema) as Record<string, Json> }).height + defaultTokens.rowHeight
         }
       })().catch(() => { if (drop.live()) dropRefused(files[0]!.name, message('fileDrop.readFailed')) }).finally(drop.release)
     }
@@ -8966,20 +9005,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             onStop: item.stop,
           }
         }
-        return <Show when={rect()}>{(screen) => <div class="node-editor-space-overlay canvas-pending-drop" data-testid="canvas-pending-drop"
-          style={overlayClipStyle(screen(), canvasEl)} onWheel={(event) => forwardOverlayWheel(event, canvasEl)}>
-          <canvas class="canvas-pending-drop-node" role="img" aria-label={item.name} ref={(canvas) => {
+        return <Show when={rect()}>{(screen) => <EditorSpaceOverlay rect={screen()} canvas={canvasEl} world={item.status}
+          scale={editorViewport().scale} class="canvas-pending-drop" worldClass="canvas-pending-drop-picture" testId="canvas-pending-drop"
+          under={<canvas class="canvas-pending-drop-node" role="img" aria-label={item.name} ref={(canvas) => {
             createEffect(() => item.paint(canvas, editorViewport().scale))
-          }} />
-          <Show when={item.status}>{(status) => <div class="node-editor-space-world" style={{
-            left: `${status().x * editorViewport().scale}px`, top: `${status().y * editorViewport().scale}px`,
-            width: `${status().width}px`, height: `${status().height}px`, transform: `scale(${editorViewport().scale})`,
-          }}>
-            <CanvasEditorSpace ref={(element) => { element.style.inset = '0' }}>
-              <CanvasFileCopy state={copy()} />
-            </CanvasEditorSpace>
-          </div>}</Show>
-        </div>}</Show>
+          }} />}>
+          <CanvasFileCopy state={copy()} />
+        </EditorSpaceOverlay>}</Show>
       }}</For>
       <Show when={dropWorkflowChoice()} keyed>{(choice) => <ProductPointerChoice data-testid="drop-workflow-choice"
         ref={(element) => queueMicrotask(() => {
@@ -9139,21 +9171,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             ...stop,
           }
         }
-        return <Show when={projected()}>{(rect) => <div class="node-editor-space-overlay"
-          data-testid="asset-field-import-status" data-phase={item()!.state.phase}
-          style={overlayClipStyle(rect(), canvasEl, editorCovers(item()!))}
-          onWheel={(event) => forwardOverlayWheel(event, canvasEl)}>
-          <div class="node-editor-space-world" style={{ width: `${item()!.space.width}px`, height: `${item()!.space.height}px`, transform: `scale(${editorViewport().scale})` }}>
-            <CanvasEditorSpace ref={(element) => { element.style.inset = '0' }}>
-              <Show when={refusal()} fallback={<CanvasFileCopy state={copyState()} />}>
-                {(state) => <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message('assets.import.refused'),
-                  body: state().message }}>
-                  {message('assets.import.refused')}
-                </CanvasEditorNote>}
-              </Show>
-            </CanvasEditorSpace>
-          </div>
-        </div>}</Show>
+        return <Show when={projected()}>{(rect) => <EditorSpaceOverlay rect={rect()} canvas={canvasEl} covers={editorCovers(item()!)}
+          world={{ x: 0, y: 0, width: item()!.space.width, height: item()!.space.height }} scale={editorViewport().scale}
+          testId="asset-field-import-status" phase={item()!.state.phase}>
+          <CanvasEditorSpace ref={(element) => { element.style.inset = '0' }}>
+            <Show when={refusal()} fallback={<CanvasFileCopy state={copyState()} />}>
+              {(state) => <CanvasEditorNote tone="problem" details={{ label: message('runs.details'), title: message('assets.import.refused'),
+                body: state().message }}>
+                {message('assets.import.refused')}
+              </CanvasEditorNote>}
+            </Show>
+          </CanvasEditorSpace>
+        </EditorSpaceOverlay>}</Show>
       }}</For>
       <For each={visibleEditorSpaceKeys()}>{(key) => {
         const item = () => editorSpaceByKey().get(key)

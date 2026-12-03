@@ -249,6 +249,9 @@ const assetAccept = (item: InputSpec): readonly string[] | undefined => {
   return Array.isArray(accept) && accept.every((value) => typeof value === 'string') ? accept : undefined
 }
 
+const visibleAssetField = (item: InputSpec): item is InputSpec & { readonly widget: NonNullable<InputSpec['widget']> } =>
+  item.hidden !== true && item.widget?.widgetType === 'ASSET'
+
 /**
  * The loader whose one visible file field takes this media type. A loader
  * naming the type exactly wins over one taking its whole family, and a field
@@ -260,7 +263,7 @@ export function dropLoader(schemas: Iterable<NodeSchema>, mediaType: string, nam
   const kind = ['image', 'audio', 'video'].includes(family) ? `media/${family}` : undefined
   for (const schema of schemas) {
     const matching = inputsOf(schema).filter((item) => {
-      if (item.hidden === true || item.widget?.widgetType !== 'ASSET' || item.widget.place === true || item.widget.selection === true) return false
+      if (!visibleAssetField(item) || item.widget.place === true || item.widget.selection === true) return false
       if (kind !== undefined && item.widget.kind !== undefined && item.widget.kind !== kind) return false
       const accept = assetAccept(item)
       return accept !== undefined && mediaAcceptsFile(accept, mediaType, name)
@@ -276,7 +279,7 @@ export function dropLoader(schemas: Iterable<NodeSchema>, mediaType: string, nam
 /** The loader whose one visible folder field reads files of this type, as several dropped pictures become. */
 export function dropFolderLoader(schemas: Iterable<NodeSchema>, mediaType: string): DropLoader | undefined {
   for (const schema of schemas) {
-    const matching = inputsOf(schema).filter((item) => item.hidden !== true && item.widget?.widgetType === 'ASSET' &&
+    const matching = inputsOf(schema).filter((item) => visibleAssetField(item) &&
       item.widget.place === true && mediaAcceptsFile(assetAccept(item) ?? [], mediaType, ''))
     if (matching.length === 1) return { schema, input: matching[0]! }
   }
