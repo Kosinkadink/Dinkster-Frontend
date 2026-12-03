@@ -1048,7 +1048,7 @@ export const previousCanvasTypePaint: Pick<DesignTokens, 'typeColors' | 'typeFal
     LATENT: '#FF9CF9',
     MASK: '#81C784',
     REGION: '#9494F5',
-    json: '#D8D5CD',
+    json: '#F05FA6',
     MODEL: '#B39DDB',
     STYLE_MODEL: '#C2FFAE',
     VAE: '#FF6E6E',
@@ -1158,7 +1158,7 @@ export function canvasTypePaintForTheme(theme: 'dark' | 'light'): Pick<DesignTok
         INT: '#9D59BA', BOOLEAN: '#CC4077', COMBO: '#86716A',
       } : {
         CLIP: '#A18600', CLIP_VISION: '#6E8E90', CONDITIONING: '#BA7B24', CONTROL_NET: '#489778',
-        IMAGE: '#4F8EC1', LATENT: '#B770B2', MASK: '#609563', REGION: '#5B5BC0', json: '#81796A', MODEL: '#9280B3',
+        IMAGE: '#4F8EC1', LATENT: '#B770B2', MASK: '#609563', REGION: '#5B5BC0', json: '#B83275', MODEL: '#9280B3',
         STYLE_MODEL: '#6F9264', VAE: '#DE6060', NOISE: '#888888', GUIDER: '#3C9595',
         SAMPLER: '#A67F7F', SIGMAS: '#739073', TAESD: '#9A8751',
       }),
