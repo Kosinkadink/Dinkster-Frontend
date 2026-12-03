@@ -168,7 +168,7 @@ test('Projects Open restores only this person and project selection without losi
     }
     if (path === '/api/assets/chosen-asset') {
       const saved = document('chosen-document', 'Saved contents')
-      saved.graphs.g0.nodes = { note: { id: 'note', type: 'test.note', values: {} } }
+      saved.graphs.g0.nodes = { n0: { id: 'n0', type: 'test.note', values: {} } }
       return route.fulfill({ json: saved })
     }
     return route.fulfill({ status: 404, json: { error: 'not-found' } })
@@ -238,6 +238,7 @@ test('Projects Open restores only this person and project selection without losi
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
   await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store.doc as unknown as WorkflowDocument).meta?.description)).toBe('Saved contents')
   expect(await page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+  await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
   for (const [index, event] of ['focus', 'visibilitychange', 'popstate', 'pageshow'].entries()) {
     installationRoot = index % 2 === 0 ? '/installs/second' : '/installs/test'
     await page.evaluate(event => {
