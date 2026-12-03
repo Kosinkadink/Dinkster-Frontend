@@ -475,10 +475,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
         ),
       }]),
       ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), unbounded: true }] : []),
-      ...(labels().length === 0 ? [] : [{ key: message('choiceList.highlighted'), value: labels().includes(cut()?.label ?? '') ? cut()?.label : undefined, alternatives: labels(), hidden: !labels().includes(cut()?.label ?? ''), unbounded: true }]),
-      ...(details().length === 0 ? [] : [{ key: message('choiceList.detail'), value: details().includes(cut()?.detail ?? '') ? cut()?.detail : undefined, alternatives: details(), hidden: !details().includes(cut()?.detail ?? ''), unbounded: true }]),
-      ...(cut() === undefined || labels().includes(cut()!.label) ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, transient: true, unbounded: true }]),
-      ...(cut()?.detail === undefined || details().includes(cut()!.detail!) ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail, transient: true, unbounded: true }]),
+      // Shown only while the highlighted option is cut short, so the side part
+      // keeps no empty room; known names reserve the widest of them meanwhile.
+      ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, unbounded: true,
+        ...(labels().includes(cut()!.label) ? { alternatives: labels() } : { transient: true }) }]),
+      ...(cut()?.detail === undefined ? [] : [{ key: message('choiceList.detail'), value: cut()!.detail, unbounded: true,
+        ...(details().includes(cut()!.detail!) ? { alternatives: details() } : { transient: true }) }]),
     ]
     const state = lookupState()
     const problem = props.commitError()
