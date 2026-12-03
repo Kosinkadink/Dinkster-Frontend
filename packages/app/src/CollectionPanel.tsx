@@ -239,6 +239,7 @@ export function CollectionPanel(props: {
 
   const source = (): CollectionSource | undefined => props.sources.find((s) => s.id === sourceId())
   const readRevision = createMemo(() => {
+    props.refreshTick?.()
     const revision = source()?.readRevision
     return revision === undefined ? () => 0 : useSignal(revision)
   })

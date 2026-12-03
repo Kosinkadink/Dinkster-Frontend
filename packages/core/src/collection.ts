@@ -146,7 +146,7 @@ export interface CollectionSource {
   readonly id: string
   /** Session reads never cross a connection, project or principal boundary. */
   readonly readIdentity?: () => { readonly owner: object; readonly key: string }
-  readonly readRevision?: ReadonlySignal<number>
+  readonly readRevision?: ReadonlySignal<number> | undefined
   /** Tab label in collection UIs. */
   readonly label: string
   /**
