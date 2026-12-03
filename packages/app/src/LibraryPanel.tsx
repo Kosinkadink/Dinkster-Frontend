@@ -265,6 +265,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
   const transitionResultsId = `library-transition-results-${transitionId}`
   const transitionDescriptionId = `library-transition-description-${transitionId}`
   const sourceHasItems = new Map<string, boolean>()
+  // With no Boards, New Board shows in the empty state instead of the toolbar.
+  const [boardsListed, setBoardsListed] = createSignal(false)
   const settleTimers = new Set<ReturnType<typeof setTimeout>>()
   let panelRoot: HTMLDivElement | undefined
   let displayedSourceId: string | undefined
@@ -352,6 +354,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
       try {
         const page = await source.page(request)
         for (const item of page.items) listedUnder.set(item, source.id)
+        if (source.id === 'boards' && request.cursor === undefined && request.query === '' && request.signal?.aborted !== true)
+          setBoardsListed(page.items.length > 0)
         if (request.cursor === undefined) settleFirstPage(source.id, requestId, page.items.length > 0, request.signal?.aborted === true)
         return page
       } catch (error) {
@@ -437,7 +441,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
           return <LibrarySourceTabs sources={props.sources} selectedId={selectedId} select={(id) => selectSource(id, select)} message={message} />
         }}
         toolbarActions={(id) => {
-          if (id === 'boards') return props.onNewBoard && props.backend().protocol === 'dinkster'
+          if (id === 'boards') return props.onNewBoard && boardsListed()
             ? <NewBoardButton message={message} onNewBoard={props.onNewBoard} /> : undefined
           const onImport = id === 'blueprints' ? props.onImportBlueprints : id === 'workflows' ? props.onImportWorkflows : undefined
           return onImport ? <ProductMenu label={message('assets.options')} icon={SlidersHorizontal} iconOnly align="end"
