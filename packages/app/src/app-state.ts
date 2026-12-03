@@ -10371,7 +10371,8 @@ export class AppState {
     const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
     if (chosen) return chosen
     const execution = this.executionForTab(tab)
-    if (execution?.status !== 'completed') return undefined
+    if (execution?.status !== 'completed' || !execution.artifact) return undefined
+    const recorded = execution.artifact
     const source = editorInputSource(this, tab, { graphId, nodeId, inputId: path }, undefined, () => {
       const registry = this.registryForTab(tab)
       if (!registry) return undefined
@@ -10379,11 +10380,15 @@ export class AppState {
       const extensions = this.extensionRevision.get()
       const cached = this.videoFactCompiles.get(tab)
       if (cached?.document === tab.store.doc && cached.registry === registry && cached.connection === backend.id &&
-          cached.generation === generation && cached.extensions === extensions) return cached.result
-      const input = this.compileInputForTab(tab, { kind: 'full' })
+          cached.generation === generation && cached.extensions === extensions && cached.recorded === recorded) return cached.result
+      const input = this.compileInputForTab(tab, recorded.scope)
       // Compare upstream recipes without asking these same incoming facts recursively.
-      const result = input && compile({ ...input, inputFacts: () => undefined })
-      this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, result })
+      const compiled = input && compile({ ...input, inputFacts: () => undefined })
+      // Legacy prompt recipes omit native region bodies, so their held facts
+      // require an unchanged semantic document as well as equal prompt recipes.
+      const result = compiled?.ok && recorded.dinksterGraph && compiled.artifact.semanticHash !== recorded.semanticHash
+        ? undefined : compiled
+      this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, recorded, result })
       return result
     })
     if (source?.kind !== 'producer') return undefined
@@ -10398,6 +10403,7 @@ export class AppState {
 
   private readonly videoFactCompiles = new WeakMap<Tab, {
     document: WorkflowDocument; registry: SchemaRegistry; connection: ConnectionId; generation: number; extensions: number
+    recorded: CompileArtifact
     result: CompileResult | undefined
   }>()
 
