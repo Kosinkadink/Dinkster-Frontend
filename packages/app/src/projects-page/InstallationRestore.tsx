@@ -367,7 +367,7 @@ export function InstallationRestore(props: {
     <p class="dinkster-description">{projects() === null
       ? message('installations.restore.explanation', { root: props.root })
       : message('installations.restore.explanationUsed', { root: props.root, count: projects()! })}</p>
-    <Show when={!page.error() && !page.pending() && outcome()}>{(line) => <ProductPanelMessage tone="error" message={message(`installations.restore.outcome.${line()}`)} />}</Show>
+    <Show when={!page.error() && !page.pending() && restorable() && outcome()}>{(line) => <ProductPanelMessage tone="error" message={message(`installations.restore.outcome.${line()}`)} />}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>
       {() => <Show when={view()?.alternatives.length} fallback={<ProductPanelMessage tone="error" message={message('installations.restore.unavailable')} />}>
         <Show when={changes().length} fallback={<p class="dinkster-description">{message('installations.restore.same')}</p>}>

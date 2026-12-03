@@ -2243,6 +2243,12 @@ it('shows one message at a time: a failed or empty check, then what a restore do
     mode = 'available'; dialogButton('Try again')!.click(); await settle()
     expect(messages()).toEqual([])
     expect(dialogButton('Restore')!.disabled).toBe(false)
+    // A refused start whose new check offers nothing shows only that nothing can be restored.
+    approval = 'third'; mode = 'empty'
+    dialogButton('Restore')!.click(); await settle(); await settle()
+    expect(posts).toBe(4)
+    expect(messages()).toEqual(['Nothing can be restored. Some recorded software is no longer available and nothing can replace it.'])
+    expect(dialogButton('Restore')).toBeUndefined()
   } finally { finishCheck(); dispose() }
 })
 
