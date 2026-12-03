@@ -263,7 +263,7 @@ import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
 import { boundaryItems } from '@dinkster/core'
-import { fetchSavePlaces, placeLabel } from './storage-places.js'
+import { fetchSavePlaces, savePlacesRead, placeLabel } from './storage-places.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
@@ -9298,11 +9298,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const connection = saveTargetMounts()
           if (connection === undefined) return
           onCleanup(connection.onMountsChanged(() => setSaveTargetMountVersion((value) => value + 1)))
+          onCleanup(connection.principalGeneration.subscribe(() => setSaveTargetMountVersion((value) => value + 1)))
         })
         const fetchSaveTargetMounts = createMemo(() => {
           saveTargetMountVersion()
           const connection = saveTargetMounts()
-          return connection === undefined ? undefined : () => fetchSavePlaces(connection)
+          return connection === undefined ? undefined : savePlacesRead(connection)
         })
         const saveTarget = createMemo(() => {
           const at = valueTarget()

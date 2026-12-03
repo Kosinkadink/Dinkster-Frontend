@@ -1,9 +1,35 @@
-import { batch, createSignal, onCleanup } from 'solid-js'
+import { batch, createSignal, onCleanup, untrack } from 'solid-js'
 
 export const LOADING_DELAY_MS = 200
 
+export interface PageReadKey {
+  readonly owner: object
+  readonly key: string
+}
+
+export type PageRead<T> = (() => Promise<T>) & {
+  readonly retained?: PageReadKey
+}
+
+const retained = new WeakMap<
+  object,
+  Map<string, { answer?: { value: unknown }; request: object }>
+>()
+
+/** Identity includes the connection's principal and all arguments deciding the answer. */
+export function retainedPageRead<T>(
+  owner: object,
+  key: string,
+  read: () => Promise<T>,
+): PageRead<T> {
+  return Object.assign(read, { retained: { owner, key } })
+}
+
 export class PageLoadError extends Error {
-  constructor(message: string, readonly retryable = true) {
+  constructor(
+    message: string,
+    readonly retryable = true,
+  ) {
     super(message)
     this.name = 'PageLoadError'
   }
@@ -17,20 +43,44 @@ export function createPageLoad<T>() {
   const [loading, setLoading] = createSignal(false)
   let generation = 0
   let shownAt: number | undefined
+  let identity: PageReadKey | undefined
+  const [kept, setKept] = createSignal(false)
   let cancel = () => {}
   onCleanup(() => {
     generation++
     cancel()
   })
 
-  const load = async (read: () => Promise<T>, options: { retainValue?: boolean | 'until-loading' } = {}): Promise<void> => {
+  const load = async (
+    read: PageRead<T>,
+    options: {
+      retainValue?: boolean | 'until-loading'
+      cache?: PageReadKey
+      cacheable?: (value: T) => boolean
+    } = {},
+  ): Promise<void> => {
     const current = ++generation
     cancel()
+    const key = options.cache ?? read.retained
+    const changed = key?.owner !== identity?.owner || key?.key !== identity?.key
+    identity = key
+    const request = {}
+    let entry: { answer?: { value: unknown }; request: object } | undefined
+    if (key !== undefined) {
+      let values = retained.get(key.owner)
+      if (!values) retained.set(key.owner, (values = new Map()))
+      entry = values.get(key.key)
+      if (!entry) values.set(key.key, (entry = { request }))
+      entry.request = request
+    }
+    const cached = entry?.answer as { value: T } | undefined
+    if (changed) shownAt = undefined
     let revealTimer: ReturnType<typeof setTimeout> | undefined
     let finishWait = () => {}
     const loadingTimer = setTimeout(() => {
       batch(() => {
-        if (options.retainValue === 'until-loading') setResult(undefined)
+        if (options.retainValue === 'until-loading' && cached === undefined)
+          setResult(undefined)
         if (!result()) {
           shownAt ??= performance.now()
           setLoading(true)
@@ -41,9 +91,22 @@ export function createPageLoad<T>() {
       clearTimeout(loadingTimer)
       clearTimeout(revealTimer)
       finishWait()
+      if (
+        key !== undefined &&
+        entry?.request === request &&
+        entry.answer === undefined
+      )
+        retained.get(key.owner)?.delete(key.key)
     }
     batch(() => {
-      if (options.retainValue === false) setResult(undefined)
+      if (changed || options.retainValue === false) {
+        setResult(cached)
+        setLoading(false)
+        setKept(cached !== undefined)
+      } else if (!untrack(result) && cached) {
+        setResult(cached)
+        setKept(true)
+      }
       setPending(true)
       setError(undefined)
     })
@@ -66,13 +129,33 @@ export function createPageLoad<T>() {
     }
     if (current !== generation) return
     shownAt = undefined
+    // Another mounted reader may have completed a newer read of this same list.
+    if (
+      entry !== undefined &&
+      entry.request !== request &&
+      entry.answer !== cached &&
+      entry.answer !== undefined
+    ) {
+      next = entry.answer as { value: T }
+      failure = undefined
+    }
     batch(() => {
-      if (next) setResult(next)
-      else if (options.retainValue === 'until-loading') setResult(undefined)
+      if (next) {
+        if (
+          entry?.request === request &&
+          options.cacheable?.(next.value) !== false
+        ) {
+          entry.answer = next
+        }
+        setResult(next)
+      } else if (key !== undefined) {
+        if (entry?.request === request) retained.get(key.owner)?.delete(key.key)
+        setResult(undefined)
+      } else if (options.retainValue === 'until-loading') setResult(undefined)
       setError(failure)
       setLoading(false)
       setPending(false)
     })
   }
-  return { value: () => result()?.value, error, pending, loading, load }
+  return { value: () => result()?.value, error, pending, loading, kept, load }
 }
