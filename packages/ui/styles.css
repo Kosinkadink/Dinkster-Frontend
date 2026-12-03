@@ -2025,7 +2025,7 @@ button.dinkster-row-main { cursor: pointer; }
   margin-left: auto;
 }
 /* The panel color under the bar keeps the canvas from showing through the neutral fill. */
-.workflow-queue-buttons { position: relative; display: flex; align-items: stretch; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); }
+.workflow-queue-buttons { position: relative; display: flex; align-items: stretch; width: fit-content; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); }
 /* As tall as the engine's Start and Restart, which take Run's place. */
 .workflow-queue-buttons > .dinkster-button { min-height: calc(var(--dinkster-space-32) + var(--dinkster-space-4)); }
 .workflow-queue-buttons > .dinkster-button:not([aria-expanded]),
