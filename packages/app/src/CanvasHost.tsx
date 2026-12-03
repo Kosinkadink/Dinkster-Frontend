@@ -72,6 +72,7 @@ import {
   type WheelNavigationMode,
   type WidgetMeasure,
   type NodePreview,
+  type NodeValueContent,
   type OccurrenceLinkIntention,
   type OccurrenceMutationPlanner,
   type BoundaryExposureSource,
@@ -92,7 +93,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductDisclosure, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, type CanvasCropBox } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -180,7 +181,7 @@ import {
   type WorkflowDocument,
   widgetRepresentationChoices,
 } from '@dinkster/core'
-import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Film, Image as ImageIcon, Images, Maximize2, Plus, Rotate3d, Workflow } from 'lucide-solid'
+import { ArrowDownToLine, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, ExternalLink, Film, Image as ImageIcon, Images, Maximize2, Plus, Rotate3d, Workflow } from 'lucide-solid'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
@@ -198,6 +199,7 @@ import { drawnAnewInputs, RunStandingMemory, runStandingFor } from './run-proble
 import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 import { createMirrorImageEstimator } from './mirror-image-previews.js'
 import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type PreviewSource } from './node-previews.js'
+import { copyTextOf } from './value-preview.js'
 import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from './widget-editor-anchor.js'
 import { createAssetFieldImports } from './asset-field-imports.js'
 import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './editors/RowFocusOverlay.js'
@@ -1167,6 +1169,100 @@ export function NodeMediaOverlay(props: {
   )
 }
 
+/** One json member: a branch opens and closes, a leaf shows its value. */
+function JsonTreeNode(props: { readonly name: string; readonly value: unknown; readonly open?: boolean }) {
+  const branch = () => props.value !== null && typeof props.value === 'object'
+  const entries = (): readonly (readonly [string, unknown])[] => Array.isArray(props.value)
+    ? props.value.map((item, index) => [String(index + 1), item] as const)
+    : Object.entries(props.value as Record<string, unknown>)
+  const leaf = (): string => typeof props.value === 'string' ? JSON.stringify(props.value) : String(props.value)
+  return (
+    <Show when={branch()} fallback={
+      <div class="node-value-json-leaf"><span class="node-value-json-key">{props.name}</span><span class="node-value-json-value">{leaf()}</span></div>
+    }>
+      <ProductDisclosure open={props.open === true} title={<span class="node-value-json-key">{props.name}</span>}>
+        <For each={entries()}>{([name, value]) => <JsonTreeNode name={name} value={value} />}</For>
+      </ProductDisclosure>
+    </Show>
+  )
+}
+
+/**
+ * A value drawn by its kind in the preview area: selectable text, numbers, a
+ * json tree, the facts of a kind with no picture, or a short message. Its
+ * facts line sits on the "Preview" heading row, with "Copy as text" at its
+ * right end for text and json.
+ */
+export function NodeValueOverlay(props: {
+  readonly ownerId?: string
+  readonly content: NodeValueContent
+  readonly caption?: string | undefined
+  readonly state?: string | undefined
+  readonly rect: EditorWorldRect
+  readonly scale: number
+  readonly opacity?: number
+  readonly canvas: HTMLCanvasElement
+}) {
+  const message = useAppMessage()
+  const caption = defaultTokens.previewCaptionHeight
+  const area = (): EditorWorldRect => ({
+    x: props.rect.x, y: props.rect.y - caption * props.scale,
+    width: props.rect.width, height: props.rect.height + caption * props.scale,
+  })
+  const headingLeft = () => pictureCaptionControls(caption,
+    previewHeadingTextWidth('Preview', previewHeadingFonts().label), { download: false, open: false }).start
+  const copy = () => copyTextOf(props.content)
+  const content = () => props.content
+  return (
+    <div class="node-media-overlay node-value-overlay" data-node-id={props.ownerId} data-value-kind={props.content.kind}
+      style={{ ...overlayClipStyle(area(), props.canvas), opacity: props.opacity ?? 1, '--node-output-caption-height': `${caption}px` }}>
+      <NodeMediaWorld rect={area()} scale={props.scale}>
+        <div class="node-output-heading" role="group" aria-label={message('mediaPlayer.heading')}
+          style={{ left: `${headingLeft()}px`, height: `${caption}px`, font: previewHeadingFonts().detail }}>
+          <Show when={props.state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
+          <Show when={props.caption}>{(text) => <span class="node-output-heading-detail" data-testid="value-heading-facts">{text()}</span>}</Show>
+          <Show when={copy()}>{(text) =>
+            <ProductButton icon={Copy} size="compact" type="button" class="node-value-copy"
+              data-tooltip-label={message('preview.value.copy')} aria-label={message('preview.value.copy')}
+              onClick={() => { void copyText(text()) }} />
+          }</Show>
+        </div>
+        <div class="node-media-body node-value-body">
+          <Switch>
+            <Match when={content().kind === 'text' && content() as Extract<NodeValueContent, { kind: 'text' }>}>{(text) =>
+              <div class="node-value-text" data-testid="value-text">{text().text}</div>
+            }</Match>
+            <Match when={content().kind === 'lines' && content() as Extract<NodeValueContent, { kind: 'lines' }>}>{(lines) =>
+              <div class="node-value-lines" data-testid="value-lines"><For each={lines().lines}>{(line) => <div>{line}</div>}</For></div>
+            }</Match>
+            <Match when={content().kind === 'json' && content() as Extract<NodeValueContent, { kind: 'json' }>}>{(json) =>
+              <div class="node-value-json" data-testid="value-json">
+                <Show when={json().json !== null && typeof json().json === 'object'} fallback={<JsonTreeNode name="" value={json().json} />}>
+                  <For each={Array.isArray(json().json) ? (json().json as unknown[]).map((item, index) => [String(index + 1), item] as const)
+                    : Object.entries(json().json as Record<string, unknown>)}>
+                    {([name, value]) => <JsonTreeNode name={name} value={value} open />}
+                  </For>
+                </Show>
+              </div>
+            }</Match>
+            <Match when={content().kind === 'facts' && content() as Extract<NodeValueContent, { kind: 'facts' }>}>{(facts) =>
+              <div class="node-value-facts" data-testid="value-facts">
+                <For each={facts().rows}>{([label, value]) =>
+                  <div class="node-value-fact"><span class="node-value-fact-label">{label}</span><span>{value}</span></div>
+                }</For>
+                <div class="node-value-message">{facts().message}</div>
+              </div>
+            }</Match>
+            <Match when={content().kind === 'message' && content() as Extract<NodeValueContent, { kind: 'message' }>}>{(note) =>
+              <div class="node-value-message" data-testid="value-message">{note().message}</div>
+            }</Match>
+          </Switch>
+        </div>
+      </NodeMediaWorld>
+    </div>
+  )
+}
+
 const mediaClock = (seconds: number): string => {
   const whole = Math.max(0, Math.floor(seconds))
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
@@ -1879,6 +1975,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly preview: EditorWorldRect
     readonly media: NodePreview & { readonly kind: 'video' | 'audio' | 'model3d'; readonly src: string }
   }[]>([])
+  const [valuePreviews, setValuePreviews] = createSolidSignal<readonly {
+    readonly id: string
+    readonly node: EditorWorldRect
+    readonly preview: EditorWorldRect
+    readonly value: NodePreview & { readonly value: NodeValueContent }
+  }[]>([])
   const [activeCanvasMedia, setActiveCanvasMedia] = createSolidSignal<ReadonlySet<string>>(new Set())
   const [editorSpaces, setEditorSpaces] = createSolidSignal<readonly EditorSpaceItem[]>([])
   const [editorSummaries, setEditorSummaries] = createSolidSignal<EditorSummaryMap>({})
@@ -2042,6 +2144,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       (item) => item.id,
       (item) => mediaScreenRect(item.node, item.preview, viewport, canvas) !== undefined,
       (item) => active.has(`media:${item.id}`) || selected.has(item.id),
+    )
+  }
+  const valuePreviewById = createMemo(() => new Map(valuePreviews().map((item) => [item.id, livePreview(item)])))
+  const visibleValuePreviewIds = (): readonly string[] => {
+    const viewport = editorViewport()
+    if (viewport.scale < detailMinScale()) return []
+    const canvas = canvasClientRect()
+    const selected = selectedNodeIds()
+    return boundedVisibleOverlayKeys(
+      [...valuePreviewById().values()],
+      (item) => item.id,
+      (item) => mediaScreenRect(item.node, item.preview, viewport, canvas) !== undefined,
+      (item) => selected.has(item.id),
     )
   }
   const visibleOutputPreviewKeys = (): readonly string[] => {
@@ -3420,6 +3535,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return item?.heading === undefined ? [] : [[item.id, true as const]]
       }),
       ...visibleMediaPreviewIds().flatMap((id) => mediaPreviewById().get(id)?.media.kind === 'model3d' ? [] : [[id, true as const]]),
+      ...visibleValuePreviewIds().map((id) => [id, true as const]),
     ])))
     createEffect(() => {
       const summaries = { ...editorSummaries() }
@@ -6577,6 +6693,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setPreviewA11yTargets([])
         setSemanticSource(undefined)
         setMediaPreviews([])
+        setValuePreviews([])
         setEditorSpaces([])
         setNodeBoxes([])
         setOutputImagePreviews([])
@@ -6725,6 +6842,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         outputPreviewKeyPrefix: `${tab.id}\u0000${outputPreviewDocumentToken(tab.graphStack)}`,
         outputPreviewIndex: (key) => outputPages().get(key) ?? 0,
         values,
+        typeDisplayNames: reg?.typeDisplayNames,
       })
 
       nodeProblems = model.nodeProblems
@@ -6953,6 +7071,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setNodeBoxes(renderer.getScene().nodes.map((node) => ({ id: node.id, box: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height } })))
       setEditorSummaries(wiredEditorSummaries(renderer.getScene().nodes, editorWires, message('inNodeEditor.notKnown'),
         (value, width) => assetRowThumbnails(value, previewLoader, widgetRegistry(), width)))
+      setValuePreviews(renderer.getScene().nodes.flatMap((node) => {
+        const value = previews[node.id]
+        const preview = node.layout.preview
+        if (node.layout.minimized || value?.value === undefined || preview === undefined || preview.compact === true) return []
+        return [{
+          id: node.id,
+          node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
+          preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight).media,
+          value: value as NodePreview & { readonly value: NodeValueContent },
+        }]
+      }))
       setMediaPreviews(renderer.getScene().nodes.flatMap((node) => {
         if (node.layout.minimized) return []
         const media = previews[node.id]
@@ -8845,6 +8974,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setSemanticSource(undefined)
       setSemanticFocused(false)
       setMediaPreviews([])
+      setValuePreviews([])
       setEditorSpaces([])
       setNodeBoxes([])
       setActiveCanvasMedia(new Set<string>())
@@ -9166,6 +9296,27 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 onActiveChange={(active) => setCanvasMediaActive(`media:${id}`, active)}
               />
             </Show>
+          </Show>
+        )
+      }}</For>
+      <For each={visibleValuePreviewIds()}>{(id) => {
+        const item = () => valuePreviewById().get(id)
+        const projected = () => {
+          const current = item()
+          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+        }
+        return (
+          <Show when={item() !== undefined && projected() !== undefined}>
+            <NodeValueOverlay
+              ownerId={id}
+              content={item()!.value.value}
+              caption={item()!.value.caption}
+              state={item()!.value.state === 'cached' ? 'last resolved' : item()!.value.state === 'estimate' ? '\u2248 before running' : undefined}
+              rect={projected()!}
+              scale={editorViewport().scale * item()!.paintScale}
+              opacity={item()!.opacity}
+              canvas={canvasEl}
+            />
           </Show>
         )
       }}</For>

@@ -5198,7 +5198,7 @@ export class CanvasRenderer {
           detail: panel !== undefined && this.previewHeadingControls[node.id] === true
             ? ''
             : panel !== undefined || folded
-            ? [stateLabel, countLabel, dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')
+            ? [stateLabel, countLabel, preview.caption ?? dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')
             : statusLabel,
           detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : t.colors.valueMark,
           detailFont: smallFont,

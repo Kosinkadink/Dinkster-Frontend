@@ -15,6 +15,7 @@ import {
   type CompanionSourceMap,
   type Json,
   type NodeSchema,
+  type TypeDisplayNames,
   type WidgetRegistry,
   outputsOf,
 } from '@dinkster/core'
@@ -24,6 +25,7 @@ import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedErr
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { videoInspectionFor } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
+import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
 
@@ -356,8 +358,37 @@ export function deriveNodePreviewSurface(args: {
   readonly loader: PreviewLoader
   readonly outputKey: string
   readonly outputIndex?: (key: string) => number
+  readonly typeDisplayNames?: TypeDisplayNames | undefined
 }): NodePreviewSurface {
   const { exec } = args
+  const anyKind = anyKindPreviewOutput(args.schema)
+  if (anyKind !== undefined && exec !== undefined) {
+    const aliases = exec.artifact?.provenance.outputAliases
+    const recorded = (args.runtimeIdsOf?.(args.nodeId) ?? []).flatMap((runtimeId) => {
+      const outputId = aliases?.[runtimeId]?.[anyKind] ?? anyKind
+      const summary = exec.nodes[runtimeId]?.outputs?.[outputId]
+      return summary === undefined ? [] : [{ runtimeId, outputId, summary }]
+    }).at(-1)
+    if (recorded !== undefined && !drawnAsMedia(recorded.summary.typeId)) {
+      const { runtimeId, outputId, summary } = recorded
+      const values = args.values
+      const names = args.typeDisplayNames
+      const source: PreviewSource = {
+        key: `value:${JSON.stringify([exec.key, runtimeId, outputId])}`,
+        runtimeId,
+        outputId,
+        load: (signal) => values === undefined
+          ? Promise.reject(new Error('The value cannot be read here.'))
+          : loadValuePreview(values, { jobId: exec.ref.prompt, nodeId: runtimeId, outputId }, names, signal),
+      }
+      const inline = valueViewOf(summary, names)
+      const decoded = args.loader.resolve(source) ??
+        { kind: 'value' as const, value: inline.content, ...(inline.caption === undefined ? {} : { caption: inline.caption }) }
+      const retained = args.retainedRuntimeIds?.has(runtimeId) === true ||
+        (!args.frozen && !args.running && args.exactProducer?.(runtimeId) !== true)
+      return { preview: retained ? { ...decoded, state: 'cached' as const } : decoded, source }
+    }
+  }
   const textOutputs = args.schema === undefined ? [] : outputsOf(args.schema).filter((output) =>
     output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')
   if (textOutputs.length > 0) {

@@ -530,3 +530,37 @@
   height: 100%;
   object-fit: contain;
 }
+
+/* A value drawn by its kind in the preview area: text, numbers, json or facts. */
+.node-value-overlay .node-value-body {
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 6px 8px;
+  box-sizing: border-box;
+  overflow: auto;
+  pointer-events: auto;
+  color: var(--dinkster-text-primary);
+  font-size: var(--dinkster-type-metadata-size);
+  user-select: text;
+}
+.node-value-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.node-value-lines { display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
+.node-value-json { display: flex; flex-direction: column; gap: 2px; }
+.node-value-json .dinkster-disclosure > .dinkster-stack { padding-left: 12px; gap: 2px; }
+.node-value-json-leaf { display: flex; gap: 8px; justify-content: space-between; min-width: 0; }
+.node-value-json-key { color: var(--dinkster-text-secondary); }
+.node-value-json-value { min-width: 0; overflow-wrap: anywhere; text-align: right; }
+.node-value-facts { display: flex; flex-direction: column; gap: 4px; }
+.node-value-fact { display: flex; gap: 8px; justify-content: space-between; }
+.node-value-fact-label { color: var(--dinkster-text-secondary); }
+.node-value-message { margin: auto; color: var(--dinkster-text-muted); text-align: center; }
+.node-value-facts .node-value-message { margin: 4px 0 0; text-align: left; }
+.node-value-overlay .node-output-heading :is(button.product-button) {
+  flex: none;
+  width: calc(var(--node-output-caption-height) - 4px);
+  min-width: 0;
+  height: calc(var(--node-output-caption-height) - 4px);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}

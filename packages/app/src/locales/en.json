@@ -3459,5 +3459,22 @@
   "audioRecorder.busy": "The microphone could not be opened. Close other apps using it and try again.",
   "audioRecorder.cannotStart": "Recording could not start. Check your microphone and browser permission, then try again.",
   "audioRecorder.insecure": "Recording is not available over this connection. Open Dinkster on the computer it runs on to record.",
-  "audioRecorder.unsupported": "Recording is not available in this browser. Try a browser that supports microphone recording."
+  "audioRecorder.unsupported": "Recording is not available in this browser. Try a browser that supports microphone recording.",
+  "preview.value.connect": "Connect anything to see it here.",
+  "preview.value.run": "Run to see this.",
+  "preview.value.nothing": "Nothing to show.",
+  "preview.value.noPicture": "There is no picture for this kind.",
+  "preview.value.kind": "kind",
+  "preview.value.size": "size",
+  "preview.value.on": "on",
+  "preview.value.off": "off",
+  "preview.value.number": "number",
+  "preview.value.switch": "switch",
+  "preview.value.json": "json",
+  "preview.value.textFacts": "{count, plural, one {text, {amount} character} other {text, {amount} characters}}",
+  "preview.value.listOf": "list of {amount} {kind}",
+  "preview.value.listOf.text": "{count, plural, one {list of {amount} text} other {list of {amount} texts}}",
+  "preview.value.listOf.number": "{count, plural, one {list of {amount} number} other {list of {amount} numbers}}",
+  "preview.value.listOf.switch": "{count, plural, one {list of {amount} switch} other {list of {amount} switches}}",
+  "preview.value.copy": "Copy as text"
 }

@@ -75,6 +75,7 @@ import {
   type NodeSchema,
   type NodeDecoration,
   type NodeDecorationContribution,
+  type TypeDisplayNames,
   type ValueDiagnostic,
   type WidgetRegistry,
   type WorkflowDocument,
@@ -97,6 +98,7 @@ import {
   type SelectedPreviewAsset,
 } from './node-previews.js'
 import type { NodeProblemLine, NodeProblemMap } from './problem-display.js'
+import { anyKindPreviewInput, anyKindPreviewOutput, estimatedValuePreview, waitingValuePreview } from './value-preview.js'
 import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'
 
@@ -743,6 +745,7 @@ export function deriveSceneOverlays(args: {
   readonly outputPreviewIndex?: (key: string) => number
   /** Native peek client for terminal runs; undefined = no peeking. */
   readonly values: DinksterValuesClient | undefined
+  readonly typeDisplayNames?: TypeDisplayNames | undefined
 }): SceneOverlayModel {
   const { scene, exec, graphId: gid, instancePath } = args
   const executionToSource = { ...exec?.artifact?.provenance.toSource }
@@ -1211,9 +1214,19 @@ export function deriveSceneOverlays(args: {
       values: args.values,
       selectedAsset: representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor),
       loader: args.loader,
+      ...(args.typeDisplayNames === undefined ? {} : { typeDisplayNames: args.typeDisplayNames }),
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,
       ...(args.outputPreviewIndex === undefined ? {} : { outputIndex: args.outputPreviewIndex }),
     })
+    const anyKindInput = schema === undefined || anyKindPreviewOutput(schema) === undefined ? undefined : anyKindPreviewInput(schema)
+    if (anyKindInput !== undefined && surface.preview === undefined) {
+      // Before a value arrives the node says what is missing, or shows what
+      // is already known from the workflow itself.
+      const known = estimatedValuePreview(estimates?.get(n.id)?.outputs[anyKindPreviewOutput(schema!)!])
+      const wired = scene.links.some((link) => link.to.kind === 'port' && link.to.node === n.id && link.to.port === anyKindInput)
+      previews[n.id] = known ?? waitingValuePreview(wired)
+      continue
+    }
     // A refused output's caption row says why the preview is unavailable.
     if (surface.preview !== undefined) {
       previews[n.id] = surface.refusal === undefined || surface.preview.statusMessage !== undefined

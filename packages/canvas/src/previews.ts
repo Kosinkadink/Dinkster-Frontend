@@ -36,9 +36,25 @@ export interface Model3dCameraState {
   frustum?: { left: number; right: number; top: number; bottom: number }
 }
 
+/**
+ * A value the host draws by its kind in DOM over the preview area: text
+ * that can be selected, numbers, a json tree, or the facts of a kind with no
+ * picture. The canvas paints only the area and the caption row.
+ */
+export type NodeValueContent =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'json'; readonly json: unknown }
+  | { readonly kind: 'lines'; readonly lines: readonly string[] }
+  | { readonly kind: 'facts'; readonly rows: readonly (readonly [string, string])[]; readonly message: string }
+  | { readonly kind: 'message'; readonly message: string }
+
 /** Decoded content or an explicit pending/unavailable placeholder. */
 export interface NodePreview {
-  readonly kind?: 'image' | 'video' | 'audio' | 'model3d'
+  readonly kind?: 'image' | 'video' | 'audio' | 'model3d' | 'value'
+  /** What a `value` preview holds; the host draws it. */
+  readonly value?: NodeValueContent
+  /** The facts line on the caption row, in place of the picture's size. */
+  readonly caption?: string
   readonly image?: CanvasImageSource
   /** Live sampling animation; `image` stays the newest frame fallback. */
   readonly animation?: NodePreviewAnimation
@@ -133,7 +149,7 @@ export function minimizedStripContent(
  * panel to stay.
  */
 export function previewHasPanel(preview: NodePreview): boolean {
-  return (preview.status === undefined && (preview.image !== undefined || preview.src !== undefined)) ||
+  return (preview.status === undefined && (preview.image !== undefined || preview.src !== undefined || preview.value !== undefined)) ||
     preview.index !== undefined || (preview.count ?? 0) > 1 || preview.download !== undefined
 }
 

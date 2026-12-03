@@ -3454,5 +3454,22 @@
   "audioRecorder.busy": "无法打开麦克风。请关闭正在使用它的其他应用后重试。",
   "audioRecorder.cannotStart": "无法开始录音。请检查麦克风和浏览器权限后重试。",
   "audioRecorder.insecure": "此连接无法录音。请在运行 Dinkster 的电脑上打开它来录音。",
-  "audioRecorder.unsupported": "此浏览器无法录音。请使用支持麦克风录音的浏览器。"
+  "audioRecorder.unsupported": "此浏览器无法录音。请使用支持麦克风录音的浏览器。",
+  "preview.value.connect": "连接任意内容即可在此查看。",
+  "preview.value.run": "运行后可查看。",
+  "preview.value.nothing": "没有可显示的内容。",
+  "preview.value.noPicture": "此类型没有图片。",
+  "preview.value.kind": "类型",
+  "preview.value.size": "尺寸",
+  "preview.value.on": "开",
+  "preview.value.off": "关",
+  "preview.value.number": "数字",
+  "preview.value.switch": "开关",
+  "preview.value.json": "json",
+  "preview.value.textFacts": "文本，{amount} 个字符",
+  "preview.value.listOf": "{amount} 个{kind}的列表",
+  "preview.value.listOf.text": "{amount} 段文本的列表",
+  "preview.value.listOf.number": "{amount} 个数字的列表",
+  "preview.value.listOf.switch": "{amount} 个开关的列表",
+  "preview.value.copy": "复制为文本"
 }
