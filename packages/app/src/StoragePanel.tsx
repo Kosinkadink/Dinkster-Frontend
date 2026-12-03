@@ -13,7 +13,7 @@ import Lock from 'lucide-solid/icons/lock'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import { createPageLoad, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
-import type { PanelPage } from './panels.js'
+import { PanelPage } from './PanelPage.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { EngineRestartConfirmation, engineHasRunningOrQueuedWork } from './EngineRestartConfirmation.js'
@@ -50,7 +50,6 @@ export function StoragePanel(props: {
   readonly activeBackend: () => Backend
   readonly onOpenAssets: (backend: Backend, mountId?: string) => void
   readonly onOpenModels?: (backend: Backend, modelLocationId: string) => void
-  readonly onPage?: (page: PanelPage | undefined) => void
 }) {
   const message = useAppMessage()
   const backends = useSignal(props.app.backends)
@@ -77,7 +76,7 @@ export function StoragePanel(props: {
         restartFailed={supervisor()?.state === 'failed'}
         onFailure={(detail) => props.app.recordHostLog('error', 'Storage', detail)}
         focus={props.focusBackend?.id === native.id ? props.focusBackend : undefined} onOpenAssets={(id) => props.onOpenAssets(native, id)}
-        onOpenModels={props.onOpenModels ? (id) => props.onOpenModels?.(native, id) : undefined} onPage={props.onPage} />
+        onOpenModels={props.onOpenModels ? (id) => props.onOpenModels?.(native, id) : undefined} />
         </Show>
       }}
     </Show>
@@ -96,8 +95,6 @@ export function StorageFolders(props: {
   readonly onFailure?: ((detail: string) => void) | undefined
   readonly focus?: { readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean } | undefined
   readonly onOpenModels?: ((modelLocationId: string) => void) | undefined
-  /** Reports the page shown in place of the place list, for the panel header. */
-  readonly onPage?: ((page: PanelPage | undefined) => void) | undefined
 }) {
   const message = useAppMessage()
   const page = createPageLoad<{
@@ -179,17 +176,6 @@ export function StorageFolders(props: {
     onCleanup(() => { generation++; read++ })
     untrack(() => { void page.load(readFolders, { retainValue: false }) })
   })
-  createEffect(() => {
-    const editor = editing()
-    props.onPage?.(editor === undefined ? undefined : {
-      title: message(pageTitles[editor]),
-      back: () => {
-        setEditing(undefined)
-        if (editor !== 'order') void load()
-      },
-    })
-  })
-  onCleanup(() => props.onPage?.(undefined))
   createEffect(() => {
     const request = props.focus
     if (request !== undefined) setEditing(request.hiddenModels ? 'models' : request.addModelFolder ? 'add-model' : undefined)
@@ -730,13 +716,14 @@ export function StorageFolders(props: {
           <ProductList label={message('storagePanel.unused', { count: unusedCount() })} variant="plain"><For each={unusedPlaces()}>{(place) => placeRow(place, undefined, false)}</For></ProductList>
         </ProductDisclosure></Show>
       </>}>
-        {(editor) => <>
+        {(editor) => <PanelPage title={message(pageTitles[editor()])} from={message('storagePanel.title')}
+          onBack={() => { const leaving = editor(); setEditing(undefined); if (leaving !== 'order') void load() }}>
           <Show when={editor() === 'order'}>{orderPage()}</Show>
           <Show when={editor() === 'model'}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></Show>
           <Show when={editor() === 'add-model'}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></Show>
           <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendLabel="" backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { void load() }} /></Show>
           <Show when={editor() === 'folders'}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); void load() }} /></Show>
-        </>}
+        </PanelPage>}
       </Show>
     </ProductPageLoad>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />

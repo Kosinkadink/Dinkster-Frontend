@@ -423,8 +423,6 @@
   padding-left: var(--dinkster-space-12);
 }
 .dock-zone-title-only .dock-title { touch-action: none; user-select: none; cursor: grab; }
-/* A tab row keeps room for its tabs; a page's name there takes at most half the row. */
-.dock-zone-tabs:not(.dock-zone-title-only) .dock-zone-actions:has(> .panel-heading) { flex: 0 1 50%; min-width: 0; }
 .dock-zone-actions {
   display: flex;
   flex: none;

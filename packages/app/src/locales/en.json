@@ -2514,7 +2514,6 @@
   "shell.account.signInAgain": "Sign in again",
   "shell.panel.assets.description": "Browse assets across mounted sources",
   "shell.panel.assets.title": "Assets",
-  "shell.panel.back": "Back",
   "shell.panel.backTo": "Back to {panel}",
   "shell.panel.backends.description": "Manage backend connections",
   "shell.panel.backends.title": "Backends",

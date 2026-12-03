@@ -1527,52 +1527,6 @@ describe('DockZoneHost', () => {
     dispose()
   })
 
-  it('a page inside a left dock panel shows its path in the header and goes back by name, arrow or Escape', () => {
-    const [page, setPage] = createSignal<string>()
-    const panels = [zonePanel('one', {
-      title: 'Storage',
-      allowedPlacements: ['dock'],
-      component: (surface) => {
-        const open = (name: string | undefined, nested = false): void => {
-          setPage(name)
-          surface.showPage(name === undefined ? undefined : { title: name, nested, back: () => open(nested ? 'Add a mount' : undefined) })
-        }
-        return <div>
-          <button onClick={() => open('Add a mount')}>Open</button>
-          <button onClick={() => open('Choose a folder', true)}>Deeper</button>
-          <input aria-label="Name" />
-          <span data-testid="page">{page() ?? 'first'}</span>
-        </div>
-      },
-    })]
-    const { root, dispose } = renderZone({ zone: 'left', titleOnly: true, panels })
-    const header = () => root.querySelector<HTMLElement>('.panel-heading')!
-    const button = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('.panel-heading button, [role="tabpanel"] button')]
-      .find((row) => row.textContent === label || row.getAttribute('aria-label') === label)
-    expect(header().textContent).toBe('Storage')
-    expect(button('Storage')).toBeUndefined()
-
-    click(button('Open')!)
-    expect(header().textContent).toBe('StorageAdd a mount')
-    expect(root.querySelector('[data-panel-title]')?.textContent).toBe('Add a mount')
-    click(button('Storage')!)
-    expect(root.querySelector('[data-testid="page"]')?.textContent).toBe('first')
-    expect(header().textContent).toBe('Storage')
-
-    click(button('Open')!)
-    root.querySelector<HTMLInputElement>('[aria-label="Name"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-    expect(root.querySelector('[data-testid="page"]')?.textContent).toBe('first')
-
-    // A page deeper than one level shows the arrow and its own name; the arrow goes up one level.
-    click(button('Deeper')!)
-    expect(button('Storage')).toBeUndefined()
-    expect(root.querySelector('[data-panel-title]')?.textContent).toBe('Choose a folder')
-    click(button('Back')!)
-    expect(root.querySelector('[data-testid="page"]')?.textContent).toBe('Add a mount')
-    expect(header().textContent).toBe('StorageAdd a mount')
-    dispose()
-  })
-
   it('activating a tab reports the id; the host stays controlled', () => {
     const { root, activeId, dispose } = renderZone()
     click([...root.querySelectorAll('[role="tab"]')][1]!)

@@ -49,22 +49,6 @@ function storedFloatingPanels(storage: Storage | undefined): Set<string> {
 export interface SurfaceContext {
   readonly placement: PanelPlacement
   requestClose(): void
-  /**
-   * Tell the host which page the body shows inside the panel; undefined is
-   * the panel's first page. The host draws the page's path in its header and
-   * goes back one level on Escape, so the body draws no back control or page
-   * title of its own.
-   */
-  showPage(page: PanelPage | undefined): void
-}
-
-/** A page a panel body opened in place of its first page. */
-export interface PanelPage {
-  readonly title: string
-  /** Opened from another page rather than from the panel's first page. */
-  readonly nested?: boolean
-  /** Go up one level. */
-  back(): void
 }
 
 /** An action rendered in the panel's host chrome (e.g. the log Clear button). */
