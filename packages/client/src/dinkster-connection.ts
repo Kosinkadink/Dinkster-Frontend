@@ -1535,8 +1535,8 @@ export interface LibraryProject {
   ) | null
 }
 
-/** One row of an asset list (`assets.list`): an identity with its aliases and every observation in `project`. */
-function decodeAssetCatalogEntry(raw: unknown, project: string, endpoint: string): LocalAssetCatalogEntry {
+/** One row of an asset list: an identity with its aliases and observations from permitted projects. */
+function decodeAssetCatalogEntry(raw: unknown, projects: readonly string[], endpoint: string): LocalAssetCatalogEntry {
   const asset = uploadedAssetRef(raw, undefined, endpoint)
   const row = raw as Record<string, unknown>
   if (!Array.isArray(row['aliases']) || !row['aliases'].every((alias) => typeof alias === 'string') ||
@@ -1547,7 +1547,7 @@ function decodeAssetCatalogEntry(raw: unknown, project: string, endpoint: string
     const origin = observation['origin']
     if (ref.digest !== asset.digest || typeof observation['id'] !== 'string' ||
         typeof observation['originalName'] !== 'string' || typeof observation['kind'] !== 'string' ||
-        observation['project'] !== project || typeof observation['created'] !== 'number' ||
+        typeof observation['project'] !== 'string' || !projects.includes(observation['project']) || typeof observation['created'] !== 'number' ||
         !Number.isFinite(observation['created']) || observation['created'] < 0 ||
         typeof origin !== 'object' || origin === null || Array.isArray(origin) ||
         !Object.values(origin).every((field) => typeof field === 'string')) {
@@ -1555,7 +1555,7 @@ function decodeAssetCatalogEntry(raw: unknown, project: string, endpoint: string
     }
     return {
       id: observation['id'], asset: ref, originalName: observation['originalName'], kind: observation['kind'],
-      origin: { ...origin } as Record<string, string>, project, created: observation['created'],
+      origin: { ...origin } as Record<string, string>, project: observation['project'], created: observation['created'],
     }
   })
   return { asset, aliases: [...row['aliases']] as string[], observations }
@@ -3525,7 +3525,7 @@ export class DinksterConnection {
         (payload.cursor !== undefined && (typeof payload.cursor !== 'string' || payload.cursor === ''))) {
       throw new Error(`${endpoint}: malformed response`)
     }
-    const assets = payload.assets.map((raw) => decodeAssetCatalogEntry(raw, project, endpoint))
+    const assets = payload.assets.map((raw) => decodeAssetCatalogEntry(raw, [project, ''], endpoint))
     return { assets, ...(typeof payload.cursor === 'string' ? { cursor: payload.cursor } : {}) }
   }
 
@@ -3550,7 +3550,7 @@ export class DinksterConnection {
         (payload.cursor !== null && (typeof payload.cursor !== 'string' || payload.cursor === ''))) {
       throw new Error(`${endpoint}: malformed response`)
     }
-    const assets = payload.assets.map((raw) => decodeAssetCatalogEntry(raw, project, endpoint))
+    const assets = payload.assets.map((raw) => decodeAssetCatalogEntry(raw, [project], endpoint))
     return { assets, ...(typeof payload.cursor === 'string' ? { cursor: payload.cursor } : {}) }
   }
 

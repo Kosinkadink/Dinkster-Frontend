@@ -1437,7 +1437,7 @@ describe('local asset catalog and availability', () => {
     return { conn, requests, reply: (value: unknown, code = 200) => { payload = value; status = code } }
   }
 
-  it('rejects malformed and cross-project catalog responses instead of treating them as empty', async () => {
+  it('keeps unassigned file metadata and rejects malformed or foreign-project catalog responses', async () => {
     const { conn, reply } = harness()
     for (const payload of [null, {}, { assets: [null] }, { assets: [entry], cursor: 3 },
       { assets: [{ ...entry, aliases: [42] }] },
@@ -1448,6 +1448,10 @@ describe('local asset catalog and availability', () => {
       reply(payload)
       await expect(conn.listLocalAssets({ scope: 'local' })).rejects.toThrow('malformed')
     }
+    const unassigned = { ...observation, id: 'retained-upload', project: '' }
+    const retained = { ...entry, observations: [observation, unassigned] }
+    reply({ assets: [retained] })
+    expect(await conn.listLocalAssets({ scope: 'local' })).toEqual({ assets: [retained] })
     reply({}, 403)
     await expect(conn.listLocalAssets({ scope: 'local' })).rejects.toThrow('403')
   })
@@ -1464,7 +1468,7 @@ describe('local asset catalog and availability', () => {
     expect(await conn.listProjectOutputs('music', { cursor: 'page/2' })).toEqual({ assets: [] })
     expect(requests.at(-1)?.url).toBe('http://native/api/projects/music/outputs?cursor=page%2F2')
     // A row observed in another project, or a missing cursor, is not this project's answer.
-    for (const payload of [{ assets: [row] }, { assets: [{ ...row, observations: [{ ...produced, project: 'film' }] }], cursor: null }]) {
+    for (const payload of [{ assets: [row] }, ...['film', ''].map((project) => ({ assets: [{ ...row, observations: [{ ...produced, project }] }], cursor: null }))]) {
       reply(payload)
       await expect(conn.listProjectOutputs('music')).rejects.toThrow('malformed')
     }
