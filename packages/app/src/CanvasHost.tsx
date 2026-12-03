@@ -251,6 +251,8 @@ import {
 import { AudioRecordSpace, CAMERA_ANGLE_PARTS, CameraAngleSpace, createAudioRecorders, CurveSpace, editorSpaceItems, latestCurveHistogram, NodeEditorSpaceOverlay, SaveTargetSpace, WebcamSpace, wiredEditorSummaries, type EditorSpaceItem, type EditorWires } from './InNodeEditorSpaces.js'
 import { Load3dSpace } from './InNodeLoad3dSpace.js'
 import { ImageCompareSpace } from './InNodeImageCompareSpace.js'
+import { videoFramesEdit } from './video-frames.js'
+import { openVideoFramesPicture, VideoFramesSpace } from './InNodeVideoFrames.js'
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
 import { readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
@@ -5880,6 +5882,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       readonly seedControllerEnabled: boolean
       readonly plannerAvailable: boolean
       readonly recordedAutomatic: ExecutionState['automaticValues']
+      readonly inputFactsExecution: ExecutionState | undefined
       readonly lookups: LookupClient | undefined
       readonly lookupGeneration: number
       readonly keptNumberRows: ReadonlySet<string>
@@ -5972,6 +5975,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const plannerAvailable = occurrenceOwner !== undefined && occurrencePlanner() !== undefined
       const recordedAutomatic = frozenAutomatic()
+      executions()
+      const execution = isReadOnlyTab(tab) ? undefined : props.app.executionForTab(tab)
+      const inputFactsExecution = execution?.status === 'completed' ? execution : undefined
       // A read-only view calls no lookups.
       const lookupBackend = !isReadOnlyTab(tab) ? props.app.backendForTab(tab) : undefined
       const lookups = lookupBackend?.lookups
@@ -5995,6 +6001,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         previousBuild.seedControllerEnabled === seedControllerEnabled &&
         previousBuild.plannerAvailable === plannerAvailable &&
         previousBuild.recordedAutomatic === recordedAutomatic &&
+        previousBuild.inputFactsExecution === inputFactsExecution &&
         previousBuild.lookups === lookups &&
         previousBuild.lookupGeneration === lookupGeneration &&
         previousBuild.keptNumberRows === keptRows &&
@@ -6025,6 +6032,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           fieldStatus,
           ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
           ...(fileFacts === undefined ? {} : { fileFacts }),
+          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, graphId, nodeId, inputId) }),
           graphId,
           resolve,
           schemasPending: reg === undefined,
@@ -6061,6 +6069,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           seedControllerEnabled,
           ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
           ...(fileFacts === undefined ? {} : { fileFacts }),
+          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, id, nodeId, inputId) }),
           storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey, id, into) &&
             storedValueProblems(widgetRegistry(), id, row, value).some((d) => d.severity !== 'info'),
           occurrenceView: occurrenceDynamicView(doc, resolve, into),
@@ -6101,6 +6110,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         seedControllerEnabled,
         plannerAvailable,
         recordedAutomatic,
+        inputFactsExecution,
         lookups,
         lookupGeneration,
         keptNumberRows: keptRows,
@@ -9375,6 +9385,37 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             },
           }
         }
+        const [framesPicture, setFramesPicture] = createSolidSignal<Awaited<ReturnType<typeof openVideoFramesPicture>>>()
+        createEffect(() => {
+          docTick(); executions()
+          const at = valueTarget()
+          setFramesPicture(undefined)
+          if (!at || at.current.row.viewId !== 'core.videoFrames' || !at.current.field.parts) return
+          const parts = at.current.field.parts
+          const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
+          const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
+          const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node, undefined, {
+            fileFacts: props.app.backendForTab(at.tab).fileFacts.read,
+            inputFacts: (path) => props.app.inputFactsForTab(at.tab, at.target.graphId, at.target.nodeId, path),
+          })) : []
+          const edit = videoFramesEdit({
+            field: (part) => {
+              const id = parts.reads[part]
+              if (!id) return undefined
+              if (at.current.wiredParts.has(part)) return at.current.carriedParts[part]
+              const input = inputs.find((entry) => valueKeyOf(entry) === id)
+              return (node?.values[id] ?? input?.automatic?.value ?? input?.derivedValue ??
+                (input?.spec.widget && effectiveWidgetDefault(input.spec.widget))) as Json | undefined
+            },
+            choice: (id) => node?.dynamic?.[id]?.selected,
+          })
+          if (!edit) return
+          const controller = new AbortController()
+          onCleanup(() => controller.abort())
+          void openVideoFramesPicture(props.app, at.tab, { graphId: at.target.graphId, nodeId: at.target.nodeId, parts, edit }, controller.signal)
+            .then((picture) => { if (!controller.signal.aborted) setFramesPicture(picture) })
+            .catch(() => { /* Unknown or expired sources leave the picture unavailable. */ })
+        })
         const compare = () => {
           const at = valueTarget()
           if (at === undefined || at.current.row.viewId !== 'core.imageCompare') return undefined
@@ -9482,6 +9523,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <Show when={compare()?.owner} keyed>
                 {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0}
                   measured={(height) => { const current = item(); if (current !== undefined) measureEditorControls(current, height) }} />}
+              </Show>
+              <Show when={item()?.row.viewId === 'core.videoFrames'}>
+                <VideoFramesSpace picture={framesPicture()} measured={(height) => {
+                  const current = item(); if (current !== undefined) measureEditorControls(current, height)
+                }} />
               </Show>
               </>}</Show>
             </NodeEditorSpaceOverlay>
