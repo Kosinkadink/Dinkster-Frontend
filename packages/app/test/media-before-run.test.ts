@@ -32,6 +32,16 @@ describe('media before a run', () => {
     // the earlier kept; a start past the end keeps the last frame. A video
     // cut at 1,1 of 5 x 3 moves to 0,0 and evens to 4 x 2.
     const clip = { width: 10, height: 8, frameCount: 12, fps: 6 }
+    const nth = { kind: 'frames', start: 1, count: 3, pick: { kind: 'every-nth', nth: 2 }, fps: 0, width: 0, height: 0 } as const
+    expect(applyMediaEdits(clip, [nth])).toMatchObject({ frames: [1, 3, 5], fps: 3 })
+    expect(applyMediaEdits(clip, [{ ...nth, fps: 3 }])).toMatchObject({ frames: [2, 6, 10], fps: 1.5 })
+    expect(applyMediaEdits(clip, [{ ...nth, start: 2, count: 6 }])).toMatchObject({ frames: [2, 4, 6, 8, 10] })
+    expect(applyMediaEdits(clip, [{ ...nth, width: 6, height: 8 }]))
+      .toMatchObject({ width: 6, height: 8, box: { x: 2, y: 0, width: 6, height: 8 } })
+    expect(applyMediaEdits(clip, [{ ...nth, width: 20 }]))
+      .toMatchObject({ width: 20, height: 16, box: { x: 0, y: 0, width: 10, height: 8 } })
+    expect(applyMediaEdits(clip, [{ ...nth, height: 16 }]))
+      .toMatchObject({ width: 20, height: 16, box: { x: 0, y: 0, width: 10, height: 8 } })
     const frames = (start: number, length: number) => ({ kind: 'trim', unit: 'frames', start, length }) as const
     expect(applyMediaEdits(clip, [frames(20, 1)])).toMatchObject({ frames: [11] })
     expect(applyMediaEdits(clip, [frames(2, 2), { kind: 'trim', unit: 'time', start: 0, length: 1 }])).toMatchObject({ frames: [2, 3] })
