@@ -6,7 +6,6 @@ import { CollectionPanel } from '../CollectionPanel.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductActionFooter } from '../ProductForm.js'
 import { PageLoadError, ProductPanelMessage, ProductButton as SharedButton } from '@dinkster/ui'
-import { SearchState } from '../SearchSurface.js'
 import { pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
@@ -73,9 +72,7 @@ export function AssetSelectionEditor(props: {
     <Show when={!error()}>
     <div class="asset-editor-body">
       <section class="asset-browser-section" aria-label="Source options" inert={reading()} aria-busy={reading()}>
-        <Show when={options() !== undefined} fallback={
-          <Show when={error() === undefined}><SearchState kind="loading" title="Loading source options" detail="Reading current granted roots." /></Show>
-        }>
+        <Show when={options() !== undefined} fallback={<p class="asset-source-description">Reading</p>}>
           <CollectionPanel sources={sources()} variant="select" defaultMode="list" searchPriority="primary"
             searchLabel="Search source options" searchPlaceholder="Search source options"
             pick={{ pickable: () => true, onPick: (entry) => setSelected(entry.id), selected: (entry) => entry.id === selected() }}

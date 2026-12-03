@@ -72,6 +72,7 @@ it('disables stale picks during refresh, reports errors, and aborts superseded a
   const unmount = render(() => <AssetSelectionEditor connection={connection} kind="model/vae"
     project={project()} initial="pixel_space" commit={commit} close={() => {}} />, root)
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === text)!
+  expect(root.querySelector('[aria-label="Source options"]')?.textContent).toBe('Reading')
   expect(root.querySelector('[aria-label="Selection"]')?.textContent).toContain('Reading')
   expect(root.textContent).not.toContain('not currently available')
   requests[0]!.resolve([{ name: 'pixel_space', shape: 'literal' }])
