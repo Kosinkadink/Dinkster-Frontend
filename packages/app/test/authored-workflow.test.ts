@@ -27,7 +27,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const nativePayload: DinksterNodesPayload = {
+const nativePayload = {
   schemaVersion: 1,
   epoch: 1,
   dinkster: { version: 'authored-workflow-test', schemaWire: 2 },
@@ -49,7 +49,7 @@ const nativePayload: DinksterNodesPayload = {
       body: [{ kind: 'input', id: 'images', type: { kind: 'concrete', types: ['IMAGE'] }, required: true }],
     },
   },
-}
+} satisfies DinksterNodesPayload
 
 const loadNativeSchemas = (): void => {
   const backend = app.backends.get()[0]!
@@ -78,6 +78,39 @@ const imageWorkflow = {
 }
 
 describe('authored workflows on a native backend', () => {
+  it('collects installed pass-through rules for import without running explicit removals or native migrations', async () => {
+    const backend = app.backends.get()[0]!
+    for (const apply of ['automatic', 'fix'] as const) {
+      const rule = { kind: 'join', from: 'DebugImage', apply,
+        joins: [{ input: 'image', output: 'image' }], sourceBody: [
+          { kind: 'input', id: 'image', required: true, type: { kind: 'concrete', types: ['IMAGE'] } },
+          { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+        ] }
+      backend.registry.set(buildDinksterRegistry(backend.id, { ...nativePayload, nodes: {
+        ...nativePayload.nodes, PreviewImage: { ...nativePayload.nodes.PreviewImage!, replacements: [rule] },
+      } }))
+      const diagnostics = await app.openDocument({ nodes: [
+        imageWorkflow.nodes[0],
+        { id: 2, type: 'DebugImage', inputs: [{ name: 'image', link: 1 }], outputs: [{ name: 'image', links: [2] }] },
+        { id: 3, type: 'PreviewImage', inputs: [{ name: 'images', link: 2 }] },
+      ], links: [[1, 1, 0, 2, 0, 'IMAGE'], [2, 2, 0, 3, 0, 'IMAGE']] }, `Debug ${apply}`)
+      expect(diagnostics).toEqual([])
+      const tab = app.activeTab()!
+      if (apply === 'automatic') {
+        expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'import.join.removed' }))
+        expect(tab.store.doc.graphs.g0!.nodes.n2).toBeUndefined()
+        const compiled = app.compileTab(tab)
+        expect(compiled?.ok, JSON.stringify(compiled)).toBe(true)
+        if (compiled?.ok) expect(compiled.artifact.prompt.n3!.inputs.images).toEqual(['n1', 0])
+      } else {
+        expect(tab.store.doc.graphs.g0!.nodes.n2).toMatchObject({ type: 'DebugImage', ext: { 'importer.joinRule': rule } })
+        const saved = structuredClone(tab.store.doc)
+        await app.openDocument(JSON.parse(JSON.stringify(saved)), 'Native debug')
+        expect(app.activeTab()!.store.doc).toEqual(saved)
+      }
+    }
+  })
+
   it.each([false, true])('imports installed replacement rules without a release pin or registry metadata: %s', async (staleMetadata) => {
     const backend = app.backends.get()[0]!
     const type = 'dinkster.text.string_length'

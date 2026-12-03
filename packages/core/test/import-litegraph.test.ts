@@ -27,11 +27,61 @@ import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.
 import { solveGraphTypes } from '../src/schema/solve.js'
 import { createReplacementRegistry } from '../src/replace/registry.js'
 import { scanReplacements } from '../src/replace/scan.js'
+import type { JoinReplacementRule } from '../src/replace/import-model.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, rel), 'utf8'))
 
 const resolve = (type: string) => schemas.get(type)
+
+it('removes only automatic pass-through imports, preserving their exact value and refusing a used unjoined output', () => {
+  const float = { kind: 'concrete', types: ['FLOAT'] }
+  const body = [
+    { kind: 'input', id: 'first', type: float, required: true, default: 91, widget: { type: 'NUMBER', step: 0.01 } },
+    { kind: 'input', id: 'second', type: float, required: true, default: 32, widget: { type: 'NUMBER', step: 0.01 } },
+    { kind: 'output', id: 'value', type: float },
+    { kind: 'output', id: 'time', type: float },
+  ]
+  const sink = parseDinksterSchema('Sink', { outputNode: true, body: [
+    { kind: 'input', id: 'amount', type: float, required: true, default: -1, widget: { type: 'NUMBER', step: 0.01 } },
+  ] }).schema!
+  const available = [...PRIMITIVE_SCHEMAS, sink]
+  const localResolve = (type: string) => available.find((schema) => schema.type === type)
+  const rule: JoinReplacementRule = { kind: 'join', from: 'OldPass', apply: 'automatic', sourceBody: body,
+    joins: [{ input: 'second', output: 'value' }] }
+  const workflow = (output = 0) => ({ nodes: [
+    { id: 1, type: 'OldPass', widgets_values: [63, 0], outputs: [
+      { name: 'value', type: 'FLOAT', links: output === 0 ? [1] : [] },
+      { name: 'time', type: 'FLOAT', links: output === 1 ? [1] : [] },
+    ] },
+    { id: 2, type: 'Sink', inputs: [{ name: 'amount', type: 'FLOAT', link: 1 }] },
+  ], links: [[1, 1, output, 2, 0, 'FLOAT']] })
+  const imported = importLitegraph(workflow(), localResolve, undefined, [{ schema: sink, rule }], available)
+  expect(imported.document!.graphs.g0!.nodes.n1).toBeUndefined()
+  const compiled = compile({ document: imported.document!, revision: 0, resolve: localResolve,
+    scope: { kind: 'full' }, connection: asConnectionId('join-import'), schemaHash: 'join' })
+  expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+  if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
+  expect(compiled.artifact.prompt.n2!.inputs.amount).toBe(0)
+  expect(imported.diagnostics).toContainEqual(expect.objectContaining({ code: 'import.join.removed',
+    message: expect.stringContaining('removed, not needed here') }))
+
+  const refused = importLitegraph(workflow(1), localResolve, undefined, [{ schema: sink, rule }], available)
+  expect(refused.document!.graphs.g0!.nodes.n1!.values).toEqual({ first: 63, second: 0 })
+  expect(Object.values(refused.document!.graphs.g0!.links)).toEqual([
+    expect.objectContaining({ from: { node: 'n1', port: 'time' }, to: { node: 'n2', port: 'amount' } }),
+  ])
+  expect(refused.diagnostics).toContainEqual(expect.objectContaining({ code: 'import.join.unmapped',
+    message: 'Its time output is still used by Sink. Unplug it first.' }))
+
+  const explicit = importLitegraph(workflow(), localResolve, undefined,
+    [{ schema: sink, rule: { ...rule, apply: 'fix' } }], available)
+  const reopened = loadDocument(JSON.parse(JSON.stringify(explicit.document)))
+  expect(reopened.document!.graphs.g0!.nodes.n1).toMatchObject({ type: 'OldPass', values: { first: 63, second: 0 },
+    ext: { 'importer.joinRule': { ...rule, apply: 'fix' } } })
+  expect(Object.keys(reopened.document!.graphs.g0!.links)).toHaveLength(1)
+  expect(scanReplacements(reopened.document!, createReplacementRegistry(), localResolve, available)).toEqual([])
+})
 const resizeImageMaskSchema = parseDinksterSchema(
   'comfy.ResizeImageMaskNode',
   { ...readJson('fixtures/dinkster-resize-image-mask-wire16.json') as DinksterWireSchema, schemaVersion: 2 },
@@ -408,7 +458,7 @@ describe('a rule that names the inputs of a node nothing describes', () => {
     { suffix: 'b1', inputs: { value: { kind: 'copy', input: 'on_false' } } },
     { suffix: 'b2', inputs: { value: { kind: 'copy', input: 'on_true' } } },
   ] } } as const
-  const translation: ComfyTranslation = { schema: switchSchema, rule: {
+  const translation = { schema: switchSchema, rule: {
     from: 'ComfySwitchNode',
     migration: { historicalInputs: ['switch', 'on_false', 'on_true'] },
     cases: [
@@ -416,7 +466,7 @@ describe('a rule that names the inputs of a node nothing describes', () => {
       { when: { kind: 'valueEquals', input: 'switch', value: true }, to: 'test.switch', inputs: { pick: { kind: 'constant', value: 'b2' } }, inputFamilies: branches, outputs: { result: 'output' } },
       { to: 'test.switch', inputs: { pick: { kind: 'constant', value: 'b1' } }, inputFamilies: branches, outputs: { result: 'output' } },
     ],
-  } }
+  } } satisfies ComfyTranslation
   const installed = new Map([
     sdSchema('Src', 'Src', [sdOutput('value', 'INT')]),
     sdSchema('BoolSrc', 'BoolSrc', [sdOutput('value', 'BOOLEAN')]),

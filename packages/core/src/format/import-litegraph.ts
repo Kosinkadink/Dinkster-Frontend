@@ -62,9 +62,13 @@ import { primitiveForField, primitiveOf } from '../primitive.js'
 import { importLitegraphSubgraphs } from './import-litegraph-subgraphs.js'
 import { convertLitegraphListConsumers } from './import-litegraph-loops.js'
 import { createTransactionBuilder } from '../commands/contract.js'
+import { coreCommandRegistry } from '../commands/core-commands.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import { planReplacement } from '../replace/plan.js'
+import { isImportRule, isRepeatReplacementRule, type ImportRule } from '../replace/import-model.js'
+import { joinedNodeRemovalInvocation, planReplacementJoins } from '../replace/join-plan.js'
 import type { ReplacementPredicate, ReplacementRule } from '../replace/model.js'
+import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { parseDinksterSchema } from '../schema/dinkster-wire.js'
 
 // -- litegraph wire shapes (loose: this is foreign, hostile JSON) ------------
@@ -175,7 +179,7 @@ export interface ComfyTranslation {
   readonly source?: string
   readonly pack?: string
   readonly version?: string
-  readonly rule: ReplacementRule
+  readonly rule: ReplacementRule | ImportRule
   readonly schema: NodeSchema
   readonly interfaces?: readonly NodeSchema[]
 }
@@ -745,7 +749,7 @@ function freshImportHelpers(rule: ReplacementRule, graph: GraphDef, nodeId: stri
  */
 export function importLitegraph(
   input: JsonObject,
-  resolve: (type: string) => NodeSchema | undefined,
+  resolve: SchemaResolver,
   upgrades: ComfyNodeUpgradeTable = COMFY_NODE_UPGRADES,
   translations: readonly ComfyTranslation[] = [],
   /** Installed schemas; a frontend PrimitiveNode becomes one of their primitives. */
@@ -763,12 +767,19 @@ export function importLitegraph(
     if (bySource.has(source)) ambiguous.add(source)
     if (record.rule.sourceBody === undefined) bySource.set(source, record)
     else {
-      const decoded = parseDinksterSchema(record.rule.from, { body: record.rule.sourceBody })
+      const decoded = parseDinksterSchema(source, { body: record.rule.sourceBody })
       if (decoded.schema === undefined) {
         sourceDiagnostics.push(imp('warning', 'import.translation.sourceBody', `${source}: invalid historical source body; node kept for review`))
         continue
       }
-      bySource.set(source, { ...record, interfaces: [...(record.interfaces ?? [record.schema]), decoded.schema] })
+      const open = isRepeatReplacementRule(record.rule)
+        ? parseDinksterSchema(record.rule.open, { body: record.rule.openBody }).schema : undefined
+      if (isRepeatReplacementRule(record.rule) && open === undefined) {
+        sourceDiagnostics.push(imp('warning', 'import.translation.sourceBody', `${source}: invalid loop opening definition; nodes kept for review`))
+        continue
+      }
+      bySource.set(source, { ...record, interfaces: [...(record.interfaces ?? [record.schema]), decoded.schema,
+        ...(open === undefined ? [] : [open])] })
     }
   }
   for (const source of ambiguous) bySource.delete(source)
@@ -777,10 +788,10 @@ export function importLitegraph(
     [source, historical.interfaces.get(source) ?? { ...record.schema, type: source }] as const,
     ...(record.interfaces ?? [record.schema]).map((schema) => [schema.type, schema] as const),
   ]))
-  const resolveForImport = (type: string): NodeSchema | undefined => {
+  const resolveForImport = Object.assign((type: string): NodeSchema | undefined => {
     const installed = resolve(type)
     return installed?.type === type ? installed : importSchemas.get(type)
-  }
+  }, resolve)
   const result = importLitegraphSubgraphs(ingress.value as JsonObject, (type) => {
     const schema = resolveForImport(type)
     return schema?.type === type ? schema : undefined
@@ -800,6 +811,41 @@ export function importLitegraph(
       if (node === undefined) continue
       const record = bySource.get(node.type)
       if (record === undefined) continue
+      if (isImportRule(record.rule)) {
+        const rule = record.rule
+        if (rule.kind === 'repeat') continue
+        if (rule.fromVersion !== undefined && (node.ext?.['importer.comfyNodeType'] !== node.type ||
+            node.ext?.['importer.comfyNodeVersion'] !== rule.fromVersion)) continue
+        if (rule.fromSignature !== undefined && document.environment?.nodes[node.type]?.signature !== rule.fromSignature) continue
+        if (rule.apply === 'fix') {
+          const tx = createTransactionBuilder(document)
+          tx.set(['graphs', graphId, 'nodes', nodeId, 'ext'], {
+            ...node.ext, 'importer.joinRule': { ...rule, from: node.type } as unknown as Json,
+          })
+          document = tx.current
+          continue
+        }
+        const source = parseDinksterSchema(node.type, { body: rule.sourceBody }).schema
+        if (source === undefined) continue
+        const planned = planReplacementJoins(document, graphId, nodeId, source, rule.joins,
+          [...available, ...importSchemas.values()], resolveForImport)
+        diagnostics.push(...planned.diagnostics)
+        if (planned.plan === undefined) continue
+        const invocation = joinedNodeRemovalInvocation(document, planned.plan)
+        if (invocation === undefined) {
+          diagnostics.push(imp('error', 'import.join.unmapped', 'This node still has a field or wire that cannot be kept. Unplug it before removing the node.'))
+          continue
+        }
+        const commands = coreCommandRegistry()
+        const tx = createTransactionBuilder(document)
+        const applied = commands.get(invocation.command)!.run(document, invocation.params as Json, tx,
+          { kind: 'initial', schemaResolverFor: () => resolveForImport })
+        const errors = [...applied, ...checkDocument(tx.current)].filter((entry) => entry.severity === 'error')
+        if (errors.length > 0) { diagnostics.push(...errors); continue }
+        document = tx.current
+        diagnostics.push(imp('info', 'import.join.removed', `${node.title ?? source.displayName}: removed, not needed here`))
+        continue
+      }
       const unmarked = historical.unmarked.get(`${graphId}:${nodeId}`)
       if (unmarked !== undefined) {
         // Keep the raw stream, not values decoded through an incomplete order.
@@ -878,6 +924,7 @@ function historicalSourcesOf(
   const copiedGroups = new Map<string, GroupSpec[]>()
   for (const [source, record] of bySource) {
     const { rule } = record
+    if (isImportRule(rule)) continue
     if (resolve(source)?.type === source ||
       (record.interfaces ?? []).some((schema) => schema.type === source)) continue
     const fields = new Map<string, InputSpec>()
