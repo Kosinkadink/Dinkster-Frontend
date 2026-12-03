@@ -527,6 +527,27 @@ test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and
   await expect.poll(async () => (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!.x + stripThumb.width).toBeCloseTo(stripBox.x + stripBox.width - 1, 0)
 })
 
+test('every element that scrolls on any gallery page draws the shared scrollbar', async ({ page }) => {
+  test.setTimeout(240_000)
+  const source = await readFile(new URL('../gallery/main.tsx', import.meta.url), 'utf8')
+  const routes = [...new Set(Array.from(source.matchAll(/route\(\) === '(#[a-z0-9-]+)'/g), (match) => match[1]!))]
+  expect(routes.length).toBeGreaterThan(40)
+  const missing: string[] = []
+  for (const route of routes) {
+    await page.goto(`/${route}`)
+    await page.waitForTimeout(150)
+    missing.push(...await page.evaluate((route) => Array.from(document.querySelectorAll('body *'))
+      .filter((element) => {
+        const style = getComputedStyle(element)
+        const scrolls = (style.overflowY === 'auto' || style.overflowY === 'scroll') && element.scrollHeight > element.clientHeight + 1
+          || (style.overflowX === 'auto' || style.overflowX === 'scroll') && element.scrollWidth > element.clientWidth + 1
+        return scrolls && !element.hasAttribute('data-dinkster-scroll')
+      })
+      .map((element) => `${route} ${element.tagName.toLowerCase()}.${element.className}`), route))
+  }
+  expect(missing).toEqual([])
+})
+
 test('run activity distinguishes concurrent running jobs from queued jobs and respects reduced motion', async ({ page }) => {
   await page.goto('/#controls')
   const one = page.getByRole('img', { name: '1 running', exact: true })
