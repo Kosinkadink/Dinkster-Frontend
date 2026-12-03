@@ -398,6 +398,11 @@ function Gallery() {
                     { label: 'Video', onSelect: () => setActivity('Video selected') },
                   ]}
                 />
+                <ProductMenu label="Folder actions" items={[
+                  { label: 'Open in Assets', onSelect: () => setActivity('Assets opened') },
+                  { label: 'Delete folder and files', intent: 'remove', icon: Trash2,
+                    disabledReason: 'Used by "Harbour at dawn". Stop using it there first.', onSelect: () => {} },
+                ]} />
               </Section>
             </Match>
             <Match when={route() === '#menu-alignment'}>
