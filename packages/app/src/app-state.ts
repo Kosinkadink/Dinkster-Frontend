@@ -6001,13 +6001,13 @@ export class AppState {
   scanTabReplacements(tab: Tab): readonly ReplacementScanItem[] {
     const registry = this.registryForTab(tab)
     return isReadOnlyTab(tab) || registry === undefined ? []
-      : scanReplacements(tab.store.doc, this.replacementRegistryFor(registry), registry.resolve)
+      : scanReplacements(tab.store.doc, this.replacementRegistryFor(registry), registry.resolve, registry.schemas.values())
   }
 
   async applyReplacements(tab: Tab, items: readonly ReplacementScanItem[]): Promise<boolean> {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return false
-    const invocation = replacementInvocation(items, tab.store.doc, registry.resolve)
+    const invocation = replacementInvocation(items, tab.store.doc, registry.resolve, registry.schemas.values())
     return invocation !== undefined && (await this.dispatchTo(tab, invocation)).ok
   }
 
@@ -6560,7 +6560,7 @@ export class AppState {
     if (this.settings.get<boolean>('execution.reviewUpgrades')) return
     const registry = this.registryForTab(tab)
     const items = this.scanTabReplacements(tab).filter((item) => item.hops.length > 0)
-    const invocation = registry === undefined || items.length === 0 ? undefined : replacementInvocation(items, tab.store.doc, registry.resolve)
+    const invocation = registry === undefined || items.length === 0 ? undefined : replacementInvocation(items, tab.store.doc, registry.resolve, registry.schemas.values())
     if (registry === undefined || invocation === undefined) return
     const store = tab.store
     const document = store.doc

@@ -182,6 +182,92 @@ const basicRule: ReplacementRule = {
 }
 
 describe('removing a pass-through node', () => {
+  it('keeps a replacement node while its extra outputs repeat the exact source input', () => {
+    const source = schemaOf('PreviewOld', [input('image'), input('mask'), output('image')])
+    const target = { ...schemaOf('Preview', [input('value')]), isOutputNode: true }
+    const producer = schemaOf('Producer', [output('out')])
+    const consumer = { ...schemaOf('Consumer', [input('in')]), isOutputNode: true }
+    const available = [source, target, producer, consumer]
+    const resolver = (type: string) => available.find((schema) => schema.type === type)
+    const before = doc({ g0: graph({ id: 'g0', nodes: {
+      image: node('image', 'Producer'), mask: node('mask', 'Producer'),
+      old: node('old', 'PreviewOld'), dst: node('dst', 'Consumer'),
+    }, links: {
+      lImage: link('lImage', port('image', 'out'), port('old', 'image')),
+      lMask: link('lMask', port('mask', 'out'), port('old', 'mask')),
+      out: link('out', port('old', 'image'), port('dst', 'in')),
+    } }) })
+    const rule: ReplacementRule = { from: 'PreviewOld', cases: [{ to: 'Preview',
+      inputs: { value: { kind: 'copy', input: 'image' } }, joins: [{ input: 'image', output: 'image' }],
+    }] }
+    const registry = createReplacementRegistry()
+    expect(registry.register('pack', rule)).toEqual([])
+    const items = scanReplacements(before, registry, resolver, available)
+    expect(items[0]!.plan).toBeDefined()
+    const invocation = replacementInvocation(items, before, resolver, available)!
+    expect(invocation).toBeDefined()
+    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolver }))
+    const applied = store.dispatch(invocation)
+    expect(applied.ok, JSON.stringify(applied.diagnostics)).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.old!.type).toBe('Preview')
+    const result = compile({ document: store.doc, revision: 1, resolve: resolver, scope: { kind: 'full' },
+      connection: 'join' as never, schemaHash: 'join' })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    expect(result.artifact.prompt.old!.inputs.value).toEqual(['image', 0])
+    expect(result.artifact.prompt.dst!.inputs.in).toEqual(['image', 0])
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+    expect(store.redo()).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.old!.type).toBe('Preview')
+
+    const FLOAT: TypeExpr = { kind: 'concrete', name: 'FLOAT' }
+    const primitive = schemaOf('Float', [widgetInput('value', 73, {
+      widget: { widgetType: 'FLOAT', options: {}, default: 73 },
+    }), { kind: 'output', id: 'out', type: FLOAT, knownValue: { input: 'value' } }])
+    const numericSource = schemaOf('PreviewOld', [widgetInput('image', 19, {
+      widget: { widgetType: 'FLOAT', options: {}, default: 19 },
+    }), widgetInput('mask', 31),
+      { kind: 'output', id: 'image', type: FLOAT }])
+    const numericTarget = { ...schemaOf('Preview', [widgetInput('value', -1)]), isOutputNode: true }
+    const numericConsumer = { ...schemaOf('Consumer', [widgetInput('in', -2)]), isOutputNode: true }
+    const numericSchemas = [primitive, numericSource, numericTarget, numericConsumer]
+    const numericResolve = (type: string) => numericSchemas.find((schema) => schema.type === type)
+    for (const controller of [undefined, 'increment'] as const) {
+      const literal = doc({ g0: graph({ id: 'g0', nodes: {
+        old: { ...node('old', 'PreviewOld', { image: 0, mask: 47 }),
+          ...(controller === undefined ? {} : { controllers: { image: controller } }) },
+        dst: node('dst', 'Consumer'),
+      }, links: { out: link('out', port('old', 'image'), port('dst', 'in')) } }) })
+      const scanned = scanReplacements(literal, registry, numericResolve, numericSchemas)
+      expect(scanned[0]?.plan, JSON.stringify(scanned[0]?.diagnostics)).toBeDefined()
+      const invoke = replacementInvocation(scanned, literal, numericResolve, numericSchemas)!
+      expect(invoke).toBeDefined()
+      const initial = new DocumentStore(literal, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => numericResolve }))
+      const replay = new DocumentStore(literal, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'shared-replay' }))
+      const applied = initial.dispatch({ ...invoke, actor: 'alice' })
+      expect(applied.ok, JSON.stringify(applied.diagnostics)).toBe(true)
+      const repeated = replay.dispatch({ ...invoke, actor: 'bob' })
+      expect(repeated.ok, JSON.stringify(repeated.diagnostics)).toBe(true)
+      expect(replay.doc).toEqual(initial.doc)
+      const result = compile({ document: initial.doc, revision: 1, resolve: numericResolve, scope: { kind: 'full' },
+        connection: 'join' as never, schemaHash: 'join' })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+      expect(result.artifact.prompt.old!.inputs.value).toBe(0)
+      expect(result.artifact.prompt.dst!.inputs.in).toBe(0)
+      expect(Object.values(initial.doc.graphs.g0!.nodes).filter((node) => node.controllers?.value === controller &&
+        controller !== undefined)).toHaveLength(controller === undefined ? 0 : 1)
+      expect(initial.undo()).toBe(true)
+      expect(initial.doc).toEqual(literal)
+      expect(initial.redo()).toBe(true)
+      expect(initial.doc).toEqual(replay.doc)
+    }
+  })
+
   it('keeps the named value at every consumer, refuses changed plans, and undoes the whole removal', () => {
     const FLOAT: TypeExpr = { kind: 'concrete', name: 'FLOAT' }
     const number = (id: string, value: number) => widgetInput(id, value, {

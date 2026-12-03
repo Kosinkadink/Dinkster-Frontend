@@ -751,7 +751,8 @@ export function importLitegraph(
   /** Installed schemas; a frontend PrimitiveNode becomes one of their primitives. */
   schemas: Iterable<NodeSchema> = [],
 ): ImportLitegraphResult {
-  const primitives = [...schemas].filter((schema) => primitiveOf(schema) !== undefined)
+  const available = [...schemas]
+  const primitives = available.filter((schema) => primitiveOf(schema) !== undefined)
   const ingress = ownJson(input)
   if (!ingress.ok) return { diagnostics: [imp('error', 'import.notJson', `workflow rejected: ${ingress.reason}`)] }
   const ambiguous = new Set<string>()
@@ -820,7 +821,7 @@ export function importLitegraph(
         continue
       }
       const rule = freshImportHelpers({ ...record.rule, from: node.type }, document.graphs[graphId]!, node.id)
-      const planned = planReplacement(document, graphId, node.id, rule, resolveForImport)
+      const planned = planReplacement(document, graphId, node.id, rule, resolveForImport, available)
       // A failed translation is advisory: retain the editable imported node.
       diagnostics.push(...planned.diagnostics.map((entry) => ({ ...entry,
         ...(entry.code === 'replace.case.warning' ? { origin: 'import' as const } : {}),

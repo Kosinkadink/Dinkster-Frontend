@@ -3,7 +3,6 @@ import { boundaryItems, withBoundaryItems, type Json, type WorkflowDocument } fr
 import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, type LinkEndpoint } from '../ids.js'
 import { rerouteBoundaryInput } from '../reroute.js'
 import type { ResolvedReplacementJoin } from '../replace/join.js'
-import { graphAllocator } from './alloc.js'
 import { commandError as err, ensureCommandViewGraph, isCommandObject as object } from './command-support.js'
 import type { CommandDefinition } from './contract.js'
 
@@ -129,7 +128,18 @@ export const JOIN_COMMANDS: readonly CommandDefinition[] = [
           return [err('params.invalid', 'An input value cannot be kept by this wire-joining plan.')]
       }
 
-      const alloc = graphAllocator(tx, graphId, graph)
+      // Like ordinary replacement helpers, these identities belong to the
+      // source node. Planning and shared replay must name the same helpers.
+      const allocated = new Set<string>()
+      for (const input of Object.keys(plan.relays)) {
+        const node = `${plan.nodeId}:join:${input}`
+        for (const id of [node, `${node}:link`]) {
+          if (allocated.has(id) || graph.nodes[id] !== undefined || graph.links[id] !== undefined ||
+              graph.nets[id] !== undefined || graph.reroutes[id] !== undefined)
+            return [err('join.collision', 'A value node already uses this name. Try the action after removing it.')]
+          allocated.add(id)
+        }
+      }
       const sources = new Map<string, LinkEndpoint>()
       let inputItems = [...boundaryItems(graph.boundary, 'inputs')]
       const position = doc.view.graphs[graphId]?.nodes[plan.nodeId]?.position ?? { x: 0, y: 0 }
@@ -142,7 +152,7 @@ export const JOIN_COMMANDS: readonly CommandDefinition[] = [
           sources.set(join.input, join.source.endpoint)
           continue
         }
-        const id = alloc.mint('n')
+        const id = `${plan.nodeId}:join:${join.input}`
         const input = { node: asNodeId(id), port: asPortId(spec.input) }
         const output = { node: asNodeId(id), port: asPortId(spec.output) }
         tx.set(['graphs', graphId, 'nodes', id], {
@@ -156,7 +166,7 @@ export const JOIN_COMMANDS: readonly CommandDefinition[] = [
           position: { x: position.x + 320, y: position.y + sources.size * 180 },
         })
         const connect = (from: LinkEndpoint, to: LinkEndpoint): void => {
-          const link = alloc.mint('l')
+          const link = `${id}:link`
           tx.set(['graphs', graphId, 'links', link], { id: link, from, to } as unknown as Json)
         }
         const entering =
@@ -233,7 +243,6 @@ export const JOIN_COMMANDS: readonly CommandDefinition[] = [
         )
         tx.set(['graphs', graphId, 'boundary'], boundary as unknown as Json)
       }
-      alloc.commit()
       return []
     },
   },
