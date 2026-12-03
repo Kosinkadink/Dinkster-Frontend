@@ -103,7 +103,7 @@ test('completed text previews preserve exact strings after running and reloading
           storage: Object.fromEntries(Object.entries(localStorage).filter(([key]) => key.includes('executionResults'))),
           runs: [...app.store.executions.get().values()],
           tabs: app.tabs.get().map((tab) => ({ id: tab.id, lineage: tab.store.doc.lineage })),
-          backends: app.backends.get().map((backend) => ({ id: backend.id, status: backend.schemaState.get(), hash: backend.registry.get()?.hash })),
+          backends: app.backends.get().map((backend) => ({ id: backend.id, status: backend.schemaState.get(), hash: Reflect.get(backend.registry.get() ?? {}, 'hash') })),
         }
       })
       await testInfo.attach('reload-restoration', {
