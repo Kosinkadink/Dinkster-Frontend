@@ -9,6 +9,7 @@ const utf8 = new TextDecoder('utf-8', { fatal: true })
 export const EMBEDDED_DINKSTER_WORKFLOW_KEY = 'dinkster_workflow'
 
 type Metadata = { workflow?: unknown; prompt?: JsonObject; dinkster?: unknown }
+const METADATA_KEYS: readonly string[] = ['workflow', 'prompt', EMBEDDED_DINKSTER_WORKFLOW_KEY]
 type Box = { type: number; start: number; end: number }
 
 const text = (bytes: Uint8Array): string => utf8.decode(bytes).replace(/\0+$/, '')
@@ -55,7 +56,7 @@ function readExif(bytes: Uint8Array, result: Metadata): void {
       if (start + length > bytes.length) throw new Error('Truncated EXIF value')
       if (tag !== 0x9286 && kind !== 2) continue
       let value = bytes.subarray(start, start + length)
-      if (tag !== 0x9286 && !prefix(value, 'workflow:') && !prefix(value, 'prompt:')) continue
+      if (tag !== 0x9286 && !METADATA_KEYS.some((key) => prefix(value, `${key}:`))) continue
       let decoded: string
       if (tag === 0x9286 && prefix(value, 'ASCII\0\0\0')) value = value.subarray(8)
       if (tag === 0x9286 && prefix(value, 'UNICODE\0')) {
@@ -64,7 +65,7 @@ function readExif(bytes: Uint8Array, result: Metadata): void {
       if (tag === 0x9286) {
         const metadata: unknown = JSON.parse(decoded)
         if (object(metadata)) {
-          for (const key of ['workflow', 'prompt']) {
+          for (const key of METADATA_KEYS) {
             const json = metadata[key]
             if (typeof json === 'string') addJson(result, key, json)
           }
@@ -113,7 +114,7 @@ function readMp4Meta(bytes: Uint8Array, result: Metadata): void {
     const key = keys[item.type - 1]
     if (key === undefined || key.type !== 0x6d647461) continue
     const name = text(bytes.subarray(key.start, key.end))
-    if (!['workflow', 'prompt', EMBEDDED_DINKSTER_WORKFLOW_KEY].includes(name.toLowerCase())) continue
+    if (!METADATA_KEYS.includes(name.toLowerCase())) continue
     for (const data of boxes(bytes, item.start, item.end)) {
       if (data.type !== 0x64617461) continue
       if (data.start + 8 > data.end || view.getUint32(data.start) !== 1) throw new Error('Invalid MP4 text data')
