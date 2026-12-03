@@ -1956,7 +1956,7 @@ button.dinkster-row-main { cursor: pointer; }
 .menu-label { white-space: nowrap; }
 .menu-icon { display: inline-flex; width: 14px; height: 14px; flex: none; color: var(--dinkster-text-secondary); }
 .menu-shortcut { margin-left: auto; }
-.menu-item.disabled .menu-icon, .menu-item.disabled .menu-shortcut { color: var(--dinkster-text-disabled); }
+.menu-item.disabled .menu-icon, .menu-item.disabled .menu-shortcut, .menu-item.disabled .dinkster-shortcut { color: var(--dinkster-text-disabled); }
 .menu-hint { margin-left: auto; padding-left: var(--dinkster-space-16); color: var(--dinkster-text-muted); white-space: nowrap; }
 .menu-item.disabled .menu-hint { color: var(--dinkster-text-disabled); }
 .menu-submenu-caret { width: 0; height: 0; margin-left: auto; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid currentColor; }
