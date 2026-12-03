@@ -11,7 +11,8 @@
 .modal-surface[data-modal='settings'] .dinkster-settings-sidebar > h1 { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
 .modal-surface[data-modal='settings'] .dinkster-settings-main { overflow: hidden; }
 .modal-surface[data-modal='settings'] .dinkster-settings-main > * { max-width: none; }
-.modal-surface[data-modal='settings'] .dinkster-settings-content { flex: 1; min-height: 0; overflow: auto; }
+/* The bar sits beside the groups, as in the side panels, not on them. */
+.modal-surface[data-modal='settings'] .dinkster-settings-content { flex: 1; min-height: 0; padding-right: calc(var(--dinkster-scrollbar-size) + var(--dinkster-space-4)); overflow: auto; }
 .modal-surface[data-modal='settings'] .dinkster-settings-content > .dinkster-page-load { height: auto; min-height: min-content; }
 .modal-surface[data-modal='settings'] .dinkster-settings[data-searching='true'] .dinkster-search { flex: 1; min-height: 0; }
 .modal-surface[data-modal='settings'] .dinkster-search-panel { overflow: hidden; }

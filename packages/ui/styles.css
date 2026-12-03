@@ -1470,6 +1470,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-list[data-scroll='whole'] { overflow-y: auto; }
 .dinkster-canvas-list-entries { position: relative; flex: 0 1 auto; overflow-y: auto; padding: var(--dinkster-space-4) 0; }
 .dinkster-canvas-list[data-scroll='whole'] .dinkster-canvas-list-entries { flex: none; overflow: visible; }
+/* A scrolling list keeps its bar clear of the open field's outline, and its rows clear of the bar. */
+.dinkster-canvas-list-entries:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])) { padding-right: calc(var(--dinkster-scrollbar-size) + 2 * var(--dinkster-border-width)); }
+.dinkster-canvas-list-entries + .dinkster-scrollbar[data-axis='y'] { translate: calc(-2 * var(--dinkster-border-width)) 0; }
 .dinkster-canvas-list-option { display: flex; align-items: center; gap: var(--dinkster-space-4); box-sizing: border-box; height: calc(var(--dinkster-input-canvas-height) + 2 * var(--dinkster-border-width)); padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2 + var(--dinkster-border-width)); color: var(--dinkster-text-primary); cursor: pointer; user-select: none; }
 .dinkster-canvas-list-option[data-detail='true'] { height: calc(var(--dinkster-space-32) + var(--dinkster-space-8)); }
 .dinkster-canvas-list-option[data-active='true'] { background: var(--dinkster-surface-selected); }
