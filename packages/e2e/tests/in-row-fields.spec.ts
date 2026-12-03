@@ -899,6 +899,64 @@ test('a click on each other row stores the open field and opens that row', async
   await expect(field(page)).toHaveCount(0)
 })
 
+test('number names commit and close their editor, and values reopen for typing', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
+  await openSampler(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const number = (id: string, widgetType: string) => ({
+      kind: 'input', id, type: { kind: 'concrete', name: widgetType }, optional: false,
+      widget: { widgetType, options: {}, default: 1 },
+    })
+    app.registerSchemas([{
+      type: 'Numbers', displayName: 'Numbers', category: 'test', source: 'v3', isOutputNode: false,
+      body: [number('count', 'INT'), number('amount', 'FLOAT'),
+        { kind: 'row', rows: [number('x', 'INT'), number('y', 'FLOAT')] }],
+    }] as never)
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'number-dismissal', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        n1: { id: 'n1', type: 'Numbers', values: { count: 5, amount: 1.5, x: 7, y: 2.5 } },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { n1: { position: { x: 300, y: 150 }, width: 420 } } } } },
+    } as never, 'Numbers')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 80, scale: 1 })
+  })
+  for (const [key, edited, retyped] of [['count', 37, 41], ['amount', 4.25, 6.75], ['x', 11, 19], ['y', 3.75, 8.25]] as const) {
+    const point = await page.evaluate((key) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+      const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === key)! as
+        { inset: number; width?: number; y: number; height: number }
+      const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      const viewport = renderer.getViewport()
+      return {
+        x: canvas.left + (node.x + row.inset + (row.width ?? node.layout.width - row.inset * 2) / 2) * viewport.scale + viewport.x,
+        y: canvas.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
+      }
+    }, key)
+    await page.mouse.click(point.x, point.y)
+    await expect(field(page)).toBeFocused()
+    await page.keyboard.press('Control+a')
+    await page.keyboard.type(String(edited))
+    await page.screenshot({ path: testInfo.outputPath(`${key}-editing.png`) })
+    const name = await page.locator('.widget-in-row-field .dinkster-canvas-field-label').boundingBox()
+    expect(name).not.toBeNull()
+    await page.mouse.click(name!.x + name!.width / 2, name!.y + name!.height / 2)
+    await page.screenshot({ path: testInfo.outputPath(`${key}-name-click.png`) })
+    await expect(field(page)).toHaveCount(0)
+    await expect.poll(() => value(page, key)).toBe(edited)
+    await page.mouse.click(point.x, point.y)
+    await expect(field(page)).toBeFocused()
+    await expect(field(page)).toHaveValue(String(edited))
+    await page.keyboard.press('Control+a')
+    await page.keyboard.type(String(retyped))
+    await page.keyboard.press('Enter')
+    await expect(field(page)).toHaveCount(0)
+    await expect.poll(() => value(page, key)).toBe(retyped)
+  }
+})
+
 test('opening cells on a shared line never joins a side part across another cell', async ({ page }, testInfo) => {
   await openSampler(page)
   await page.setViewportSize({ width: 1800, height: 900 })
