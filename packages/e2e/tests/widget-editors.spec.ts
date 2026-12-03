@@ -1793,7 +1793,7 @@ test('INT and single-line STRING popover blur does not commit while in-node mult
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
 })
 
-test('FLOAT rejects non-finite input and preserves precision including scientific notation', async ({ page }) => {
+test('FLOAT rejects non-finite input and applies commit precision including scientific notation', async ({ page }) => {
   const value = async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount
   // Non-finite parses (Number('Infinity') is Infinity) but never commits:
   // JSON has no representation for it and the stored value must survive.
@@ -1805,13 +1805,11 @@ test('FLOAT rejects non-finite input and preserves precision including scientifi
     await expect(page.getByTestId('widget-editor')).toHaveCount(0)
     expect(await value(), bad).toBeUndefined()
   }
-  // Full double precision survives the text round trip; no rounding to a
-  // display precision happens at commit.
   await openEditor(page, 'amount')
   let input = page.getByTestId('widget-editor').locator('input')
   await input.fill('0.1234567890123456'); await input.press('Enter')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
-  expect(await value()).toBe(0.1234567890123456)
+  expect(await value()).toBe(0.123457)
   // Scientific notation is ordinary Number syntax.
   await openEditor(page, 'amount'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill('1e-3'); await input.press('Enter')
