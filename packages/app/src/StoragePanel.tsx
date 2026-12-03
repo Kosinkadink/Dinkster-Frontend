@@ -3,8 +3,6 @@ import { RequestFailure, type DinksterConnection, type ModelLocationChildren, ty
 import { canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
 import { formatByteProgress, formatByteSize, semanticTokensForTheme } from '@dinkster/core'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
-import ChevronLeft from 'lucide-solid/icons/chevron-left'
-import ChevronRight from 'lucide-solid/icons/chevron-right'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
 import ListOrdered from 'lucide-solid/icons/list-ordered'
 import Download from 'lucide-solid/icons/download'
@@ -13,8 +11,9 @@ import Plus from 'lucide-solid/icons/plus'
 import Upload from 'lucide-solid/icons/upload'
 import Lock from 'lucide-solid/icons/lock'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { createPageLoad, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
+import { createPageLoad, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
+import { PanelPage } from './PanelPage.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { EngineRestartConfirmation, engineHasRunningOrQueuedWork } from './EngineRestartConfirmation.js'
@@ -32,6 +31,15 @@ type NativeBackend = Extract<Backend, { protocol: 'dinkster' }>
 type MenuEntry = ProductMenuItem | 'separator'
 type ModelLocation = ModelSettingsState['locations'][number]
 type Place = { readonly location?: ModelLocation; readonly mount?: MountDescriptor }
+
+/** The name of each page Storage shows in place of its place list. */
+const pageTitles = {
+  order: 'storagePanel.order',
+  folders: 'storagePanel.addMount',
+  'add-model': 'storagePanel.addModelFolder',
+  model: 'modelSettings.edit',
+  models: 'modelSettings.title',
+} as const
 
 /** Each place's square and its part of the size bar, biggest place first. */
 const placePalette = ['CONTROL_NET', 'IMAGE', 'CONDITIONING', 'MODEL', 'LATENT', 'MASK', 'CLIP', 'VAE'] as const
@@ -665,12 +673,6 @@ export function StorageFolders(props: {
     id: place.mount!.id, name: placeName(place), detail: placeFacts(place), size: placeBytes(place),
   })))
   const orderPage = () => <>
-    <nav class="storage-order-path">
-      <ProductIconButton icon={ChevronLeft} label={message('storagePanel.backToStorage')} onClick={() => setEditing(undefined)} />
-      <ProductButton fill="quiet" onClick={() => setEditing(undefined)}>{message('storagePanel.title')}</ProductButton>
-      <ProductIcon icon={ChevronRight} />
-      <strong aria-current="page">{message('storagePanel.order')}</strong>
-    </nav>
     <p class="dinkster-description">{message('storagePanel.orderNote')}</p>
     <Show when={modelOrder().length > 0}>
       <OrderList label={message('storagePanel.orderModelFolders')} rows={modelOrder()} disabled={busy() || models()?.changesAllowed !== true}
@@ -714,14 +716,14 @@ export function StorageFolders(props: {
           <ProductList label={message('storagePanel.unused', { count: unusedCount() })} variant="plain"><For each={unusedPlaces()}>{(place) => placeRow(place, undefined, false)}</For></ProductList>
         </ProductDisclosure></Show>
       </>}>
-        {(editor) => <>
+        {(editor) => <PanelPage title={message(pageTitles[editor()])} from={message('storagePanel.title')}
+          onBack={() => { const leaving = editor(); setEditing(undefined); if (leaving !== 'order') void load() }}>
           <Show when={editor() === 'order'}>{orderPage()}</Show>
-          <Show when={editor() !== 'order'}><ProductButton density="panel" icon={ChevronLeft} onClick={() => { setEditing(undefined); void load() }}>{message('storagePanel.title')}</ProductButton></Show>
-          <Show when={editor() === 'model'}><ProductSection title={message('modelSettings.edit')}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
-          <Show when={editor() === 'add-model'}><ProductSection title={message('storagePanel.addModelFolder')}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
+          <Show when={editor() === 'model'}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></Show>
+          <Show when={editor() === 'add-model'}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></Show>
           <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendLabel="" backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { void load() }} /></Show>
-          <Show when={editor() === 'folders'}><ProductSection title={message('storagePanel.addMount')}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
-        </>}
+          <Show when={editor() === 'folders'}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); void load() }} /></Show>
+        </PanelPage>}
       </Show>
     </ProductPageLoad>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
