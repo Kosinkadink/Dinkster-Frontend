@@ -1,7 +1,7 @@
 import { createEffect, createUniqueId, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import type { DinksterConnection, MountLocations, MountSettings } from '@dinkster/client'
-import { createPageLoad, ProductPageLoad, ProductCheckbox as SharedCheckbox, ProductField as SharedField, ProductPanel, ProductButton, ProductTextInput as SharedTextInput } from '@dinkster/ui'
-import { ProductCheckbox, ProductTextInput } from './ProductControls.js'
+import { createPageLoad, ProductPageLoad, ProductCheckbox as SharedCheckbox, ProductField as SharedField, ProductPanel, ProductButton, ProductSwitch, ProductTextInput as SharedTextInput } from '@dinkster/ui'
+import { ProductTextInput } from './ProductControls.js'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
@@ -73,8 +73,8 @@ export function UploadDestination(props: {
         disabled={props.disabled} onInput={(event) => props.onChange({ ...props.value, folder: event.currentTarget.value })} />
     </ProductField>
     <ProductField controlId={`${id}-remember`} label={message('uploadDestination.remember')} layout="row">
-      <ProductCheckbox id={`${id}-remember`} testId="upload-destination-remember" checked={props.value.remember}
-        disabled={props.disabled === true} ariaLabel={message('uploadDestination.remember')}
+      <ProductSwitch id={`${id}-remember`} testId="upload-destination-remember" checked={props.value.remember}
+        disabled={props.disabled === true} label={message('uploadDestination.remember')}
         onChange={(remember) => props.onChange({ ...props.value, remember })} />
     </ProductField>
     <Show when={locations() && !props.value.mount && !selected()}><ProductNotice tone="warning">{message('uploadDestination.defaultUnavailable')}</ProductNotice></Show>

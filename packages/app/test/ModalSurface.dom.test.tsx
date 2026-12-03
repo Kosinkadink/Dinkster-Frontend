@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, DinksterConnection, RequestFailure } from '@dinkster/client'
 import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
-import { ModalSurface } from '../src/ModalSurface.js'
+import { focusOnArrival, ModalSurface } from '../src/ModalSurface.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { createAssetFieldImports } from '../src/asset-field-imports.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
@@ -312,6 +312,25 @@ describe('ModalSurface', () => {
     expect(backdrop.isTrusted).toBeFalsy()
     expect(handoff).not.toHaveBeenCalled()
     mounted.unmount()
+  })
+
+  it.each([false, true])('focuses an action that arrives after opening unless focus moved first, moved=%s', async (moved) => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const [ready, setReady] = createSignal(false)
+    const unmount = render(() => (
+      <ModalSurface title="Import image" modalId="canvas-import" focusArrives onRequestClose={() => {}}>
+        <Show when={ready()}><button type="button" data-testid="arrived" ref={focusOnArrival}>Import image</button></Show>
+      </ModalSurface>
+    ), root)
+    const close = root.querySelector<HTMLButtonElement>('[data-testid="modal-close"]')!
+    try {
+      expect(document.activeElement).toBe(root.querySelector('dialog'))
+      if (moved) close.focus()
+      setReady(true)
+      await Promise.resolve()
+      expect(document.activeElement).toBe(moved ? close : root.querySelector('[data-testid="arrived"]'))
+    } finally { unmount(); root.remove() }
   })
 
 })
