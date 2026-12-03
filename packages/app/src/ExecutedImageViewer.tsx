@@ -29,7 +29,7 @@ import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { assetPlaceLabel } from './asset-browser/control-bar.js'
-import { ProductButton as SharedProductButton, ProductIcon, ProductIconButton, ProductImageUnavailable, ProductMenu } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductIcon, ProductIconButton, ProductImageUnavailable, ProductMenu, ProductScrollbar } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { activeProjectId, scopedStorageKey } from './projects.js'
 import { failureMessage } from './request-failure.js'
@@ -572,7 +572,7 @@ function ResultStrip(props: {
     const last = Math.min(props.count, Math.ceil((left + width) / TILE) + 4)
     return Array.from({ length: Math.max(0, last - first) }, (_, offset) => first + offset)
   })
-  return (
+  return (<>
     <div class="viewer-strip" ref={scroller} onScroll={measure}>
       <div class="viewer-strip-track" role="list" aria-label={message('viewer.results')}
         style={{ width: `${props.count * TILE - (TILE - 64)}px`, 'padding-left': `${(indexes()[0] ?? 0) * TILE}px` }}>
@@ -598,7 +598,8 @@ function ResultStrip(props: {
         }}</For>
       </div>
     </div>
-  )
+    <ProductScrollbar />
+  </>)
 }
 
 /**
@@ -912,7 +913,7 @@ export function ViewerBody(props: ViewerResults & {
             </Show>
           </div>
         )}</Show>
-        <Show when={details() ? current() : undefined}>{(image) => (
+        <Show when={details() ? current() : undefined}>{(image) => (<>
           <aside class="viewer-details" aria-label={message('viewer.details')}>
             <dl class="output-facts">
               <div><dt>{message('viewer.fact.name')}</dt><dd>{title(image())}</dd></div>
@@ -929,7 +930,8 @@ export function ViewerBody(props: ViewerResults & {
             </Show>
             <Show when={revealFailed()}><ProductNotice tone="error">{message('outputFile.revealFailed')}</ProductNotice></Show>
           </aside>
-        )}</Show>
+          <ProductScrollbar />
+        </>)}</Show>
       </div>
       <Show when={count() > 1}>
         <ResultStrip count={count()} imageAt={imageAt} shown={index()} title={title}

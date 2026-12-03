@@ -71,6 +71,7 @@ import {
   type BoundaryTreeEntry,
   type BoundaryTreeRow,
   type BoundaryTreeTemplateRow,
+  ProductScrollbar,
 } from '@dinkster/ui'
 import { ProductButton, ProductCheckbox } from './ProductControls.js'
 import {
@@ -1614,6 +1615,7 @@ export function BoundaryPanel(props: { app: AppState }) {
                 }}
               />
             </div>
+            <ProductScrollbar />
             <Show when={notice()?.key === 'layout'}>
               <p class="boundary-message" data-tone="notice" data-testid="boundary-notice" role="status">{notice()!.text}</p>
             </Show>

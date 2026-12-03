@@ -21,7 +21,7 @@ import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from './editors.js'
 import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton, ProductTextInput } from './ProductControls.js'
-import { CanvasClosedRow, ProductMenu, ProductShortcut } from '@dinkster/ui'
+import { CanvasClosedRow, ProductMenu, ProductShortcut, ProductScrollbar } from '@dinkster/ui'
 import { ProductNotice } from './ProductForm.js'
 import { RequestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
@@ -454,6 +454,7 @@ export function CanvasCornerControls(props: {
               aria-label={message('canvas.corner.minimap.bookmarks.label')}
               onClick={() => props.onToggleSetting('bookmarks')}
             ><Icon icon={Bookmark} /><span>{message('canvas.corner.minimap.bookmarks')}</span><span class="minimap-switch" aria-hidden="true"><span /></span></ProductButton>
+            <ProductScrollbar inside />
           </div>
         </Show>
         <Show when={props.menu === 'zoom'}>
@@ -499,6 +500,7 @@ export function CanvasCornerControls(props: {
             <ProductButton icon={ZoomIn} variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-in" onClick={() => props.onZoomBy(1.2)}><span>{message('canvas.corner.zoomIn')}</span><Show when={props.shortcuts?.zoomIn}>{(keys) => <span class="menu-shortcut"><ProductShortcut keys={keys()} /></span>}</Show></ProductButton>
             <ProductButton icon={ZoomOut} variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-out" onClick={() => props.onZoomBy(1 / 1.2)}><span>{message('canvas.corner.zoomOut')}</span><Show when={props.shortcuts?.zoomOut}>{(keys) => <span class="menu-shortcut"><ProductShortcut keys={keys()} /></span>}</Show></ProductButton>
             <ProductButton icon={RotateCcw} variant="ghost" type="button" role="menuitem" data-testid="canvas-zoom-reset" onClick={() => { props.onZoomTo(1); props.onCloseMenu() }}><span>{message('canvas.corner.zoomReset')}</span></ProductButton>
+            <ProductScrollbar inside />
           </div>
         </Show>
       </div>

@@ -18,7 +18,7 @@ import { ProductTabs, type ProductTab } from './ProductTabs.js'
 import type { ShellRegion } from './shell-layout.js'
 import type { PanelDragModel, PanelDragTabFit } from './panel-drag.js'
 import { useAppMessage } from './locale.js'
-import { createProductMenuPresence, ProductResizeHandle, ProductTooltip, scrollTabRow, type VisibleTooltip } from '@dinkster/ui'
+import { createProductMenuPresence, ProductResizeHandle, ProductTooltip, scrollTabRow, type VisibleTooltip, ProductScrollbar } from '@dinkster/ui'
 
 export function ShellTooltip(props: { readonly tip: VisibleTooltip }) {
   const message = useAppMessage()
@@ -390,60 +390,8 @@ function DockZoneSection(props: {
   // Rendered tabs, skipping the dragged one, which takes no space.
   const renderedTabs = (tablist: HTMLElement): HTMLElement[] =>
     Array.from(tablist.querySelectorAll<HTMLElement>('[role="tab"]')).filter((tab) => tab.dataset['dragged'] !== 'true')
-  // The strip's scroll bar is drawn over its own bottom edge rather than
-  // taking height, so the panel body stays put whether tabs are cut or not.
-  let scrollBar: HTMLDivElement | undefined
-  let scrollThumb: HTMLDivElement | undefined
-  const [rowScrolls, setRowScrolls] = createSignal(false)
-  const thumbGeometry = (tablist: HTMLElement): { readonly width: number; readonly travel: number } => {
-    const minimum = scrollThumb === undefined ? 0 : Number.parseFloat(getComputedStyle(scrollThumb).minWidth) || 0
-    const width = Math.max(minimum, tablist.clientWidth * tablist.clientWidth / tablist.scrollWidth)
-    return { width, travel: Math.max(0, tablist.clientWidth - width) }
-  }
-  const placeScrollBar = (tablist: HTMLElement | null): void => {
-    const scrolls = tablist !== null && !props.titleOnly && tablist.scrollWidth > tablist.clientWidth + 0.5
-    setRowScrolls(scrolls)
-    if (!scrolls || scrollBar === undefined || scrollThumb === undefined) return
-    // Two pixels under the selected tab's underline; the thumb's own clear
-    // border keeps three pixels between them.
-    const underline = tablist.offsetTop + tablist.clientTop + tablist.clientHeight
-      - (Number.parseFloat(getComputedStyle(tablist).paddingBottom) || 0)
-    scrollBar.style.left = `${tablist.offsetLeft + tablist.clientLeft}px`
-    scrollBar.style.top = `${underline + 2}px`
-    scrollBar.style.width = `${tablist.clientWidth}px`
-    const { width, travel } = thumbGeometry(tablist)
-    const maxScroll = tablist.scrollWidth - tablist.clientWidth
-    scrollThumb.style.width = `${width}px`
-    scrollThumb.style.left = `${maxScroll > 0 ? tablist.scrollLeft / maxScroll * travel : 0}px`
-  }
-  const dragThumb = (down: PointerEvent): void => {
-    const tablist = tablistOf()
-    if (down.button !== 0 || tablist === null || scrollThumb === undefined) return
-    down.preventDefault()
-    down.stopPropagation()
-    const thumb = scrollThumb
-    const startX = down.clientX
-    const startScroll = tablist.scrollLeft
-    const { travel } = thumbGeometry(tablist)
-    const perPixel = travel > 0 ? (tablist.scrollWidth - tablist.clientWidth) / travel : 0
-    thumb.setPointerCapture(down.pointerId)
-    thumb.dataset['dragging'] = 'true'
-    const move = (event: PointerEvent): void => {
-      tablist.scrollLeft = startScroll + (event.clientX - startX) * perPixel
-    }
-    const end = (): void => {
-      delete thumb.dataset['dragging']
-      thumb.removeEventListener('pointermove', move)
-      thumb.removeEventListener('pointerup', end)
-      thumb.removeEventListener('pointercancel', end)
-    }
-    thumb.addEventListener('pointermove', move)
-    thumb.addEventListener('pointerup', end)
-    thumb.addEventListener('pointercancel', end)
-  }
   const measureTabs = (): void => {
     const tablist = tablistOf()
-    placeScrollBar(tablist)
     // A drag keeps the strip's chrome still so its snapshot geometry holds.
     if (props.drag?.started && !props.drag.rolledBack) return
     const next = new Set<string>()
@@ -586,9 +534,6 @@ function DockZoneSection(props: {
         tabs={tabs()}
         trailing={
           <div class="dock-zone-actions">
-            <div ref={scrollBar} class="dock-zone-tab-scrollbar" data-testid="dock-zone-tab-scrollbar" aria-hidden="true" hidden={!rowScrolls()}>
-              <div ref={scrollThumb} class="dock-zone-tab-scrollbar-thumb" onPointerDown={dragThumb} />
-            </div>
             <Show when={props.titleOnly}>
               <h2 class="dock-title" tabindex="0" data-panel-title data-tab-id={props.activeId}>
                 {active()?.title}
@@ -899,6 +844,7 @@ export function FloatingPanelHost(props: {
       <div class="floating-panel-content">
         {props.panel.component({ placement: 'floating', requestClose: props.onDock })}
       </div>
+      <ProductScrollbar />
       <ProductResizeHandle target={() => panelElement} label={message('common.resize', { label: props.panel.title })} />
       <Show when={menuPresence.value()} keyed>{(menu) => (
         <ContextMenu

@@ -5,7 +5,7 @@ import AudioLines from 'lucide-solid/icons/audio-lines'
 import { RunActivityControl, RunRow, RunSection } from '../../app/src/RunControls.js'
 import { RunSquare } from '../../app/src/RunThumbnail.js'
 import { WorkflowQueueControl } from '../../app/src/WorkflowQueueControl.js'
-import { ProductSegmented } from '../src/index.js'
+import { ProductSegmented, ProductScrollbar } from '../src/index.js'
 
 type ExecutionState = Parameters<typeof RunRow>[0]['entry']
 
@@ -63,10 +63,10 @@ const thumbnail = (entry: ExecutionState): JSX.Element => {
 
 function Example(props: { readonly id: string; readonly caption: string; readonly shape?: string | undefined; readonly children: JSX.Element }) {
   return (
-    <figure class="dinkster-canvas-example" data-testid={`run-controls-${props.id}`}>
+    <><figure class="dinkster-canvas-example" data-testid={`run-controls-${props.id}`}>
       <div class="dinkster-canvas-example-stage dinkster-run-controls-stage" data-shape={props.shape ?? 'bar'}>{props.children}</div>
       <figcaption class="dinkster-metadata">{props.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -143,6 +143,7 @@ export function RunControlsGallery() {
             <For each={finished}>{(entry, index) => row(entry, workflowOf(entry), true, 'run-controls-panel-row', index() === 0)}</For>
           </RunSection>
         </div>
+        <ProductScrollbar />
       </Example>
     </div>
   )

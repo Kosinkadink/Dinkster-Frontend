@@ -921,6 +921,7 @@ test('A reopened workflow shows no missing node until the node definitions arriv
   }, document)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
+  await expect(page.getByTestId('tab-bar')).toContainText('Definitions pending')
   // The test bridge appears after startup begins, so read it optionally and let the poll retry.
   const drawn = () => page.evaluate(() => ({
     schemas: window.__dinksterTest?.app.backends.get()[0]?.schemaState.get().status,
@@ -930,12 +931,9 @@ test('A reopened workflow shows no missing node until the node definitions arriv
     problems: window.__dinksterTest?.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
   }))
   await expect.poll(drawn, { timeout: 30_000 }).toEqual({
-    schemas: 'loading', nodes: { source: 'pending', sink: 'pending', absent: 'pending' }, problems: 0,
+    schemas: 'loading', nodes: {}, problems: 0,
   })
-  await expect(page.getByTestId('graph-canvas')).toHaveScreenshot('node-definitions-pending-1440.png', {
-    animations: 'disabled',
-    maxDiffPixelRatio: 0.002,
-  })
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   release()
   await expect.poll(drawn).toEqual({
     schemas: 'ready', nodes: { source: 'resolved', sink: 'resolved', absent: 'missing' }, problems: 1,
@@ -1047,6 +1045,8 @@ test('A reopened workflow draws from the kept node definitions until the real on
     schemas: 'loading', registry: false, run: true, problems: 0, rows: first.rows,
     nodes: { source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' },
   })
+  // Compare kept definitions at a fixed camera, independent of initial auto-fit.
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 40, y: 40, scale: 1 }))
   await expect(page.getByTestId('graph-canvas')).toHaveScreenshot('node-definitions-kept-1440.png', {
     animations: 'disabled',
     maxDiffPixelRatio: 0.002,

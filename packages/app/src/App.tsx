@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { canvasPaintTokens, widgetValueText } from '@dinkster/canvas'
-import { copyText, ProductCanvasHint, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
+import { copyText, ProductCanvasHint, animateProductNumber, createProductMenuPresence, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -405,6 +405,7 @@ export function dispatchAppCommandKey(
 export function App(props: {
   app: AppState
   projectOpening?: boolean
+  awaitNodeTables?: boolean
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
@@ -2347,6 +2348,14 @@ export function App(props: {
       const root = tab.store.doc.graphs[tab.store.doc.root]
       return root !== undefined && Object.keys(root.nodes).length === 0
     }
+    // Keep raw kinds and stored values off the first frame, without remounting
+    // an established canvas when its engine later reconnects.
+    const nodeTablesReady = createMemo((ready: boolean) => {
+      backendsTick()
+      const tab = activeEditorTab()
+      return ready || !props.awaitNodeTables || (tab !== undefined &&
+        (app.registryForTab(tab) ?? app.keptRegistryForTab(tab)) !== undefined)
+    }, false)
     const templatesEnabled = (): boolean => {
       backendsTick()
       const tab = activeEditorTab()
@@ -2362,9 +2371,11 @@ export function App(props: {
               {message('shell.workflow.recovery.action')}
             </ProductButton>} />
         }>
-          <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
-            {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
-            />
+          <Show when={empty() || nodeTablesReady()}>
+            <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
+              {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
+              />
+          </Show>
         </Show>
       </div>
       <Show when={empty() && !catalogSetupRequested()}>
@@ -3543,10 +3554,10 @@ export function App(props: {
             when={paneDescriptor()}
             keyed
             fallback={
-              <div class="editor-unavailable">
+              <><div class="editor-unavailable">
                 <ProductEmptyState tone="error" testId="editor-missing"
                   title={message('shell.editor.missing', { kind: paneEditorKind() })} />
-              </div>
+              </div><ProductScrollbar /></>
             }
           >
             {(editor) => editor.component(host)}
@@ -3617,6 +3628,7 @@ export function App(props: {
               requestClose: redockCurrentWindow,
             })}
           </div>
+          <ProductScrollbar />
         </section>
       )}</Show>
       <Show when={managedContext().kind !== 'panel'}>
