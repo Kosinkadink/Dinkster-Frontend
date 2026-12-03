@@ -19,6 +19,29 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import ListX from 'lucide-solid/icons/list-x'
 
+/** A document-free editor surface; document controls belong to the mounted editor, not this view. */
+export function ProductNoDocument(props: {
+  title: string
+  actions: JSX.Element
+  hint: string
+  recentTitle: string
+  recent?: JSX.Element
+}) {
+  return <div class="dinkster-no-document" data-testid="no-document">
+    <div class="dinkster-no-document-content">
+      <h2>{props.title}</h2>
+      <div class="dinkster-no-document-actions">{props.actions}</div>
+      <p class="dinkster-description">{props.hint}</p>
+      <Show when={props.recent}>
+        <section class="dinkster-no-document-recent" aria-label={props.recentTitle}>
+          <h3>{props.recentTitle}</h3>
+          {props.recent}
+        </section>
+      </Show>
+    </div>
+  </div>
+}
+
 /** The quiet centered hint on an empty canvas: one line, then "or" and one small action. */
 export function ProductCanvasHint(props: {
   hint: string
