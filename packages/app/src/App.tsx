@@ -1909,6 +1909,7 @@ export function App(props: {
   }
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
+      <Show when={!props.projectOpening} fallback={<ProductEmptyState tone="loading" title={message('collection.state.loading')} />}>
       <Show when={activeTab()}>
         <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
           <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
@@ -1967,6 +1968,7 @@ export function App(props: {
           </RunSection>
         </Show>
         <RunIterations />
+      </Show>
       </Show>
       </Show>
     </div>
