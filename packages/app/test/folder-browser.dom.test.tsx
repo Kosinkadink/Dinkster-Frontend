@@ -112,6 +112,62 @@ it('waits for the initial folder answer, keeps its slow sign visible, and retain
   expect(path.value).toBe('/empty')
   expect(document.body.textContent).toContain('No folders here.')
   expect(document.querySelector('[role="alert"]')).toBeNull()
+
+  for (const stage of ['opening', 'navigation']) {
+    for (const action of ['Cancel', 'Close']) {
+      dispose?.()
+      const [open, setOpen] = createSignal(true)
+      let signal: AbortSignal | undefined
+      dispose = render(
+        () => (
+          <Show when={open()}>
+            <ProductFolderDialog
+              places={[{ path: '/home', label: 'Home' }]}
+              source={{
+                ...source,
+                open: (path, nearest, nextSignal) => {
+                  signal = nextSignal
+                  return source.open(path, nearest, nextSignal)
+                },
+              }}
+              onChoose={() => {
+                throw new Error('Unexpected choice')
+              }}
+              onDismiss={() => setOpen(false)}
+            />
+          </Show>
+        ),
+        document.body,
+      )
+      if (stage === 'navigation') {
+        answer({
+          path: '/home',
+          parent: '/',
+          folders: [{ name: 'models', path: '/home/models' }],
+        })
+        await vi.advanceTimersByTimeAsync(0)
+        button('models').click()
+      }
+      await vi.advanceTimersByTimeAsync(200)
+      expect(button('Cancel').disabled).toBe(false)
+      const close = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Close"]',
+      )!
+      expect(close).not.toBeNull()
+      expect(close.disabled).toBe(false)
+      if (action === 'Cancel') button('Cancel').click()
+      else close.click()
+      await settle()
+      expect(document.querySelector('dialog')).toBeNull()
+      expect(signal?.aborted).toBe(true)
+      if (action === 'Cancel')
+        answer({ path: '/late', parent: '/', folders: [] })
+      else failure(new Error('Late read failure'))
+      await vi.advanceTimersByTimeAsync(500)
+      expect(document.querySelector('dialog')).toBeNull()
+      expect(document.querySelector('[role="alert"]')).toBeNull()
+    }
+  }
 })
 
 it('navigates folders and typed paths, retains the shown folder on failure, and chooses the created folder', async () => {

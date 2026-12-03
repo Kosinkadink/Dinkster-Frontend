@@ -33,7 +33,11 @@ export interface ProductFolderListing {
 
 export interface ProductFolderSource {
   /** Initial opening resolves to the nearest existing, accessible folder. */
-  open(path: string, nearest: boolean): Promise<ProductFolderListing>
+  open(
+    path: string,
+    nearest: boolean,
+    signal?: AbortSignal,
+  ): Promise<ProductFolderListing>
   create(parent: string, name: string): Promise<ProductFolderListing>
 }
 
@@ -55,17 +59,28 @@ export function ProductFolderDialog(props: {
   const [listing, setListing] = createSignal<ProductFolderListing>()
   const [draft, setDraft] = createSignal('')
   const [busy, setBusy] = createSignal(false)
+  const [creating, setCreating] = createSignal(false)
   const [error, setError] = createSignal<string>()
   const [newName, setNewName] = createSignal<string>()
   let list!: HTMLDivElement
   let nameField: HTMLInputElement | undefined
   let generation = 0
+  let read: AbortController | undefined
   onCleanup(() => {
     generation++
+    read?.abort()
   })
+  const dismiss = () => {
+    generation++
+    read?.abort()
+    props.onDismiss()
+  }
 
   const show = async (path: string, nearest = false) => {
     const request = ++generation
+    read?.abort()
+    const controller = new AbortController()
+    read = controller
     const focusList = list?.contains(document.activeElement)
     setBusy(true)
     setError(undefined)
@@ -73,12 +88,14 @@ export function ProductFolderDialog(props: {
     try {
       let next: ProductFolderListing
       if (nearest) {
-        await opening.load(() => props.source.open(path, true))
+        await opening.load(() =>
+          props.source.open(path, true, controller.signal),
+        )
         if (request !== generation) return
         if (opening.error()) throw opening.error()
         next = opening.value()!
       } else {
-        next = await props.source.open(path, false)
+        next = await props.source.open(path, false, controller.signal)
       }
       if (request !== generation) return
       setListing(next)
@@ -96,6 +113,7 @@ export function ProductFolderDialog(props: {
           : strings.folderCannotOpen,
       )
     } finally {
+      if (read === controller) read = undefined
       if (request === generation) setBusy(false)
     }
   }
@@ -109,6 +127,7 @@ export function ProductFolderDialog(props: {
     if (busy() || !current || !name) return
     const request = ++generation
     setBusy(true)
+    setCreating(true)
     setError(undefined)
     try {
       const next = await props.source.create(current.path, name)
@@ -123,7 +142,10 @@ export function ProductFolderDialog(props: {
         queueMicrotask(() => nameField?.focus())
       }
     } finally {
-      if (request === generation) setBusy(false)
+      if (request === generation) {
+        setBusy(false)
+        setCreating(false)
+      }
     }
   }
   const up = () => {
@@ -173,8 +195,8 @@ export function ProductFolderDialog(props: {
   return (
     <ProductDialog
       title={strings.chooseFolder}
-      onDismiss={props.onDismiss}
-      pending={busy()}
+      onDismiss={dismiss}
+      pending={creating()}
     >
       <div class="dinkster-folder-browser" onKeyDown={keyboard}>
         <div class="dinkster-folder-surface" aria-busy={busy()}>
@@ -317,7 +339,7 @@ export function ProductFolderDialog(props: {
             {strings.folderNew}
           </ProductButton>
           <div class="dinkster-dialog-actions">
-            <ProductButton icon={X} disabled={busy()} onClick={props.onDismiss}>
+            <ProductButton icon={X} disabled={creating()} onClick={dismiss}>
               {strings.cancel}
             </ProductButton>
             <ProductButton

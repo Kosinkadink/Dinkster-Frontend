@@ -9,10 +9,11 @@ import { execFileSync } from 'node:child_process'
 
 const [build, output, selection, platform] = process.argv.slice(2)
 const before = process.env.DINKSTER_CAPTURE_BEFORE === '1'
-const listingOnly = selection === 'listing'
+const dismissOnly = selection === 'listing-dismiss'
+const listingOnly = selection === 'listing' || dismissOnly
 if (!build || !output)
   throw new Error(
-    'Usage: node scripts/capture-folder-capability.mjs <built-app-directory> <new-output-directory> [home|setup|project|move|development|listing] [windows]',
+    'Usage: node scripts/capture-folder-capability.mjs <built-app-directory> <new-output-directory> [home|setup|project|move|development|listing|listing-dismiss] [windows]',
   )
 for (const key of [
   'HOME',
@@ -60,7 +61,7 @@ try {
   for (const target of selection === 'home'
     ? ['setup', 'project', 'move', 'development']
     : [listingOnly ? 'storage' : (selection ?? 'storage')]) {
-    for (const [width, delay] of before
+    for (const [width, delay] of before || dismissOnly
       ? [[1440, 1000]]
       : [
           [1440, 0],
@@ -69,9 +70,16 @@ try {
         ]) {
       for (const state of before
         ? ['available']
-        : listingOnly
-          ? ['available', 'empty', 'failure']
-          : ['available', 'unavailable', 'failure', 'refusal']) {
+        : dismissOnly
+          ? [
+              'opening-cancel',
+              'opening-close',
+              'navigation-cancel',
+              'navigation-close',
+            ]
+          : listingOnly
+            ? ['available', 'empty', 'failure']
+            : ['available', 'unavailable', 'failure', 'refusal']) {
         const name = `${target !== 'storage' ? `${target}-` : ''}${width}-${delay}-${state}`
         const context = await browser.newContext({
           viewport: { width, height: 1000 },
@@ -346,6 +354,53 @@ try {
           })
           await expect(dialog).toBeVisible()
           await page.evaluate(() => document.fonts.ready)
+          if (dismissOnly) {
+            await expect.poll(() => Boolean(releaseListing)).toBe(true)
+            if (state.startsWith('navigation')) {
+              releaseListing()
+              await expect(
+                dialog.getByRole('button', { name: 'models', exact: true }),
+              ).toBeVisible()
+              navigation = true
+              releaseListing = undefined
+              await dialog
+                .getByRole('button', { name: 'models', exact: true })
+                .click()
+              await expect.poll(() => Boolean(releaseListing)).toBe(true)
+            } else
+              await expect(dialog.getByRole('status')).toContainText('Loading')
+            await expect(
+              dialog.getByRole('button', { name: 'Cancel', exact: true }),
+            ).toBeEnabled()
+            await expect(
+              dialog.getByRole('button', { name: 'Close', exact: true }),
+            ).toBeVisible()
+            await expect(
+              dialog.getByRole('button', { name: 'Close', exact: true }),
+            ).toBeEnabled()
+            await page.screenshot({
+              path: `${out}/${name}-dismissible.png`,
+              fullPage: true,
+            })
+            await dialog
+              .getByRole('button', {
+                name: state.endsWith('cancel') ? 'Cancel' : 'Close',
+                exact: true,
+              })
+              .click()
+            await expect(dialog).toHaveCount(0)
+            releaseListing()
+            await page.waitForTimeout(1100)
+            await expect(page.getByRole('dialog')).toHaveCount(0)
+            await expect(
+              panel.getByRole('textbox', { name: 'Folder', exact: true }),
+            ).toHaveValue('')
+            expect(errors).toEqual([])
+            await context.close()
+            await page.video().saveAs(`${out}/${name}.webm`)
+            results.push({ name, errors, dismissed: true })
+            continue
+          }
           if (delay) {
             await expect.poll(() => Boolean(releaseListing)).toBe(true)
             if (before) {
