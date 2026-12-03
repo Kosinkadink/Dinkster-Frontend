@@ -100,7 +100,7 @@ export function Shell(props: {
   readonly home: HomeStatus
   readonly page: ProjectsPageComponent
   readonly mountEditor: MountEditor
-  readonly initialProject?: { readonly projectId: string; readonly installation: ProjectInstallation }
+  readonly initialProject?: { readonly projectId: string; readonly installation: ProjectInstallation | undefined }
   readonly initialFrontends?: ReadonlyMap<string, InstallationFrontend>
   readonly onContentReady?: () => void
   /** Leaves this page for another address; a stand-in in tests. */
@@ -361,6 +361,7 @@ export function Shell(props: {
 
   const open = async (projectId: string, installation?: ShellInstallation, projectName?: string): Promise<void> => {
     const run = ++attempt
+    if (run !== 1) home = undefined
     if (projectId === editorProject() && openInstallation !== undefined &&
         sameInstallation(editorInstallation, openInstallation) &&
         (installation === undefined || sameInstallation(editorInstallation, installation))) {
@@ -374,11 +375,11 @@ export function Shell(props: {
     }
     setOpening({ projectId, line: message('shell.opening.here') })
     const installationFacts = readFacts()
-    if (installation === undefined && initialProject?.projectId === projectId) installation = initialProject.installation
+    const initial = initialProject
     initialProject = undefined
     if (installation === undefined) {
       try {
-        installation = await recovery.read(() => readProjectInstallation(projectId))
+        installation = initial?.projectId === projectId ? initial.installation : await recovery.read(() => readProjectInstallation(projectId))
       } catch (error) {
         if (run !== attempt) return
         push({ kind: 'projects', newProject: false })

@@ -79,7 +79,7 @@ async function bootstrap(): Promise<void> {
   const homeRead = projectsPage === undefined ? undefined : readHomeStatus()
   // These reads choose the route, not the project scope or the person on its engine.
   const installationRead = projectsPage !== undefined && validProjectId(project)
-    ? readProjectInstallation(project).catch(() => undefined) : undefined
+    ? readProjectInstallation(project).then((installation) => ({ projectId: project, installation })).catch(() => undefined) : undefined
   const frontendsRead = installationRead === undefined ? undefined : readInstallationFrontends().catch(() => undefined)
   // Canvas measurement must use the same loaded faces as DOM text.
   await Promise.all([
@@ -95,11 +95,11 @@ async function bootstrap(): Promise<void> {
     : undefined
   const home = await homeRead
   if (home !== undefined && projectsPage !== undefined) {
-    const [installation, frontends] = await Promise.all([installationRead, frontendsRead])
+    const [initialProject, frontends] = await Promise.all([installationRead, frontendsRead])
     // The projects page shares the editor's language.
     bindPersistedLocale(globalThis.localStorage, document.documentElement, navigator.language, desktopLocale)
     render(() => <Shell home={home} page={projectsPage!}
-      {...(installation !== undefined && validProjectId(project) ? { initialProject: { projectId: project, installation } } : {})}
+      {...(initialProject !== undefined ? { initialProject } : {})}
       {...(frontends !== undefined ? { initialFrontends: frontends } : {})}
       onContentReady={hideBoot} mountEditor={async (projectId, host, shell, projectName, onFrame, currentHome) => {
       const dispose = await startProjectEditor(host, projectId, desktopLocale, desktopWindow, currentHome ?? await readHomeStatus(), shell, projectName, onFrame)
