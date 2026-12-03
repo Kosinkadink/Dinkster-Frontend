@@ -1895,7 +1895,7 @@ export function App(props: {
     return executionActivity(app.executionList())
   }
   // Without a workflow, show all runs and retain the person's choice for its return.
-  const shownRunScope = () => activeTab() ? runScope() : 'all'
+  const shownRunScope = () => props.projectOpening || activeTab() ? runScope() : 'all'
   /** The runs the panel's scope covers: this workflow's, or every workflow's. */
   const scopedRuns = (): readonly ExecutionState[] => {
     executions()
@@ -1909,17 +1909,18 @@ export function App(props: {
   }
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
-      <Show when={!props.projectOpening} fallback={<ProductEmptyState tone="loading" title={message('collection.state.loading')} />}>
-      <Show when={activeTab()}>
+      <Show when={props.projectOpening || activeTab()}>
         <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
           <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
             options={(['workflow', 'all'] as const).map((scope) => ({
               value: scope,
               label: message(`runs.scope.${scope}`),
+              disabled: props.projectOpening ? message('collection.state.loading') : undefined,
             }))}
             onChange={(scope) => setRunScope(scope)} />
         </div>
       </Show>
+      <Show when={!props.projectOpening} fallback={<ProductEmptyState tone="loading" title={message('collection.state.loading')} />}>
       <Show when={runningRuns().length > 0}>
         <RunSection title={message('runs.section.running', { count: runningRuns().length })} testId="runs-running">
           <RunList runs={runningRuns()} all={app.executionList()} />
