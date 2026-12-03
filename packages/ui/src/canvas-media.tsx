@@ -51,9 +51,19 @@ export function CanvasCropOverlay(props: {
     drag = undefined
     props.onEnd(event.type !== 'pointerup')
   }
-  const x = () => props.box.x * 1000, y = () => props.box.y * 1000
-  const width = () => props.box.width * 1000, height = () => props.box.height * 1000
-  return <svg ref={svg} viewBox="0 0 1000 1000" preserveAspectRatio="none" class="dinkster-crop-overlay"
+  // Drawn in the overlay's own layout pixels, so the handles stay square and
+  // one size on any picture shape; the canvas zoom scales them with the node.
+  const [size, setSize] = createSignal({ width: 1000, height: 1000 })
+  onMount(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0 && entry.contentRect.height > 0) setSize({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(svg)
+    onCleanup(() => observer.disconnect())
+  })
+  const x = () => props.box.x * size().width, y = () => props.box.y * size().height
+  const width = () => props.box.width * size().width, height = () => props.box.height * size().height
+  return <svg ref={svg} viewBox={`0 0 ${size().width} ${size().height}`} preserveAspectRatio="none" class="dinkster-crop-overlay"
     role="img" aria-label={props.label} data-disabled={props.disabled ? 'true' : undefined}
     onPointerDown={(event) => {
       if (props.disabled || event.button !== 0) return
@@ -64,12 +74,12 @@ export function CanvasCropOverlay(props: {
       drag = { id: event.pointerId, edge, ...at, box: { ...props.box } }
       svg.setPointerCapture(event.pointerId)
     }} onPointerMove={move} onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}>
-    <path class="dinkster-crop-shade" fill-rule="evenodd" d={`M0 0H1000V1000H0Z M${x()} ${y()}h${width()}v${height()}h${-width()}Z`} />
+    <path class="dinkster-crop-shade" fill-rule="evenodd" d={`M0 0H${size().width}V${size().height}H0Z M${x()} ${y()}h${width()}v${height()}h${-width()}Z`} />
     <rect class="dinkster-crop-box" data-edge="move" x={x()} y={y()} width={width()} height={height()} />
     <For each={['n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se']}>{(edge) => {
       const cx = () => x() + (edge.includes('w') ? 0 : edge.includes('e') ? width() : width() / 2)
       const cy = () => y() + (edge.includes('n') ? 0 : edge.includes('s') ? height() : height() / 2)
-      return <rect class="dinkster-crop-handle" data-edge={edge} x={cx() - 13} y={cy() - 13} width="26" height="26" />
+      return <rect class="dinkster-crop-handle" data-edge={edge} x={cx() - 3.5} y={cy() - 3.5} width="7" height="7" />
     }}</For>
   </svg>
 }
@@ -100,7 +110,9 @@ export function CanvasTrimStrip(props: {
     if (element) element.style.left = `${props.total > 0 ? props.playhead! / props.total * 100 : 0}%`
   })
   onMount(() => {
-    const observer = new ResizeObserver(() => setWidth(svg.getBoundingClientRect().width || 1000))
+    // The layout width, not the on-screen one: the canvas zoom must not
+    // change how many units a grip spans.
+    const observer = new ResizeObserver(([entry]) => setWidth(entry?.contentRect.width || 1000))
     observer.observe(svg)
     onCleanup(() => observer.disconnect())
   })
