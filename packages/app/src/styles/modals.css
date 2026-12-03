@@ -124,11 +124,7 @@
   cursor: pointer;
 }
 
-.queue-button:disabled {
-  background: var(--dinkster-surface-raised);
-  color: var(--dinkster-text-secondary);
-  cursor: default;
-}
+.queue-button:disabled { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 
 .queue-button:hover:not(:disabled) { background: var(--dinkster-action-primary-bg); }
 
@@ -152,7 +148,7 @@
 
 .lens-button:disabled,
 .view-toggle-button:disabled {
-  color: var(--dinkster-text-disabled);
+  opacity: var(--dinkster-interaction-disabled-opacity);
   cursor: default;
 }
 

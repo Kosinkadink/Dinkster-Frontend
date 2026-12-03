@@ -324,15 +324,13 @@
 .dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-action-primary-bg); filter: brightness(0.9); }
 .dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):active { background: var(--dinkster-action-primary-bg); filter: brightness(0.8); }
 .dinkster-button[data-role='remove'][data-fill='solid']:not(:disabled, [aria-disabled='true']):is(:hover, :active) { background: var(--dinkster-danger-foreground); }
-/* Unavailable actions use the plain dim body. Pending actions keep their working colour. */
-.dinkster-button:not([data-fill='quiet']):is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { background: var(--dinkster-action-neutral-bg); border-color: transparent; }
-.dinkster-button[data-fill='solid']:is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { color: var(--dinkster-text-secondary); background: var(--dinkster-action-neutral-bg); border-color: transparent; opacity: 1; filter: none; }
 .dinkster-button[data-icon-only][data-fill='quiet'][aria-pressed='true'] { color: var(--dinkster-accent-foreground); background: transparent; border-color: transparent; }
 /* The slim X that cancels a run: 22 px, muted at rest, coral under the pointer. */
 .dinkster-button[data-cancel] { width: 22px; min-height: 22px; height: 22px; color: var(--dinkster-text-muted); border-radius: var(--dinkster-radius-small); }
 .dinkster-button[data-cancel] .dinkster-icon { width: 14px; height: 14px; }
 .dinkster-button[data-cancel] .dinkster-spinner { width: 12px; height: 12px; }
 .dinkster-button[data-cancel]:not(:disabled, [aria-disabled='true']):hover { color: var(--dinkster-danger-foreground); background: var(--dinkster-danger-background); }
+/* A dimmed button keeps its own body and fades as a whole at the one shared strength. */
 .dinkster-button:is(:disabled, [aria-disabled='true']), :is(.dinkster-root, .dinkster-dialog) :is(button, input, select, textarea):disabled, :is(.dinkster-root, .dinkster-dialog) [aria-disabled='true'] { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .dinkster-field { display: grid; gap: var(--dinkster-space-4); min-width: 0; }
 .dinkster-field[data-layout] { grid-template-columns: 96px minmax(0, 1fr); grid-template-rows: minmax(var(--dinkster-control-compact-height), auto); column-gap: var(--dinkster-space-12); align-items: center; }
@@ -673,7 +671,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-dialog[data-growth='down'] { margin-block: calc(var(--dinkster-space-32) * 3) auto; max-height: calc(100dvh - var(--dinkster-space-32) * 3 - var(--dinkster-space-16)); }
 .dinkster-dialog[data-growth='down'] .dinkster-panel-message { width: 100%; }
 .dinkster-dialog .dinkster-stack { gap: var(--dinkster-space-12); }
-.dinkster-dialog .dinkster-button[aria-busy='true'] { opacity: 1; }
 .dinkster-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--dinkster-space-8); }
 .dinkster-dialog-secondary-action { flex-shrink: 0; margin-inline-end: auto; }
 .dinkster-dialog-primary-actions { display: flex; flex-shrink: 0; align-items: center; gap: var(--dinkster-space-8); }
@@ -701,7 +698,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-folder-list { grid-row: 3; min-height: 0; overflow: auto; margin-top: var(--dinkster-space-8); }
 .dinkster-folder-list:focus-visible { outline: none; }
 .dinkster-folder-list > .dinkster-button { display: flex; justify-content: flex-start; width: 100%; gap: var(--dinkster-space-8); padding-inline: var(--dinkster-space-8); border-color: transparent; border-radius: var(--dinkster-radius-small); background: transparent; text-align: left; }
-.dinkster-folder-list > .dinkster-button:hover { background: var(--dinkster-interaction-hover); }
+.dinkster-folder-list > .dinkster-button:hover:where(:not(:disabled, [aria-disabled='true'])) { background: var(--dinkster-interaction-hover); }
 .dinkster-folder-list > .dinkster-button:focus-visible { background: var(--dinkster-interaction-hover); outline: var(--dinkster-border-width) solid var(--dinkster-border-keyboard-focus); outline-offset: calc(-1 * var(--dinkster-border-width)); }
 .dinkster-folder-list > .dinkster-button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-folder-list .dinkster-icon { flex: none; color: var(--dinkster-text-secondary); }
@@ -753,8 +750,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-window-toolbar-search > .dinkster-window-action { position: relative; width: 100%; max-width: var(--dinkster-toolbar-search-max-width); }
 .dinkster-window-toolbar-navigation { position: relative; display: flex; flex: none; align-items: center; gap: var(--dinkster-space-4); margin-right: var(--dinkster-space-8); }
 .dinkster-window-toolbar-search > .dinkster-window-action > .dinkster-button { width: 100%; border-color: var(--dinkster-border-subtle); background: transparent; }
-.dinkster-window-toolbar-search > .dinkster-window-action > .dinkster-button:hover { border-color: var(--dinkster-border-hover); }
-.dinkster-window-toolbar-search > .dinkster-window-action > .dinkster-button:is(:active, [aria-expanded='true']) { border-color: var(--dinkster-border-strong); }
+.dinkster-window-toolbar-search > .dinkster-window-action > .dinkster-button:hover:where(:not(:disabled, [aria-disabled='true'])) { border-color: var(--dinkster-border-hover); }
+.dinkster-window-toolbar-search > .dinkster-window-action > .dinkster-button:is(:active, [aria-expanded='true']):where(:not(:disabled, [aria-disabled='true'])) { border-color: var(--dinkster-border-strong); }
 .dinkster-window-toolbar-actions { grid-column: 3; grid-row: 1; display: flex; align-items: center; gap: var(--dinkster-space-4); }
 .dinkster-window-toolbar-actions .dinkster-menu-trigger { width: var(--dinkster-control-compact-height); padding-inline: 0; }
 .dinkster-window-toolbar-actions .dinkster-menu-trigger > .dinkster-menu-label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
@@ -1490,7 +1487,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-side-row-switch[data-on='true']::after { left: calc(var(--dinkster-space-8) + var(--dinkster-space-4) * 3 / 4); }
 .dinkster-canvas-side-actions { display: flex; gap: var(--dinkster-space-4); margin-top: var(--dinkster-space-8); }
 .dinkster-canvas-side-actions > .dinkster-button { flex: 1 1 0; min-width: 0; box-sizing: border-box; height: var(--dinkster-input-canvas-height); min-height: 0; padding: 0 var(--dinkster-space-8); border-radius: var(--dinkster-radius-small); }
-.dinkster-canvas-side-actions > .dinkster-button:is(:disabled, [aria-disabled='true']) { opacity: 0.5; cursor: default; }
+.dinkster-canvas-side-actions > .dinkster-button:is(:disabled, [aria-disabled='true']) { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .dinkster-canvas-side-actions > .dinkster-button:focus-visible { outline-offset: var(--dinkster-border-width); }
 .dinkster-canvas-side-representation { margin-top: var(--dinkster-space-4); padding-top: var(--dinkster-space-4); border-top: var(--dinkster-border-width) solid var(--dinkster-border-divider); pointer-events: auto; }
 .dinkster-canvas-side-representation:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
@@ -1933,7 +1930,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-curve[data-disabled='true'] .dinkster-canvas-curve-line { stroke: var(--dinkster-text-muted); }
 .dinkster-canvas-curve[data-disabled='true'] .dinkster-canvas-curve-grid { opacity: var(--dinkster-interaction-disabled-opacity); }
 .dinkster-canvas-curve[data-disabled='true'] .dinkster-canvas-curve-point { fill: var(--dinkster-surface-raised); stroke: var(--dinkster-text-muted); }
-.dinkster-canvas-editor:has(.dinkster-canvas-curve[data-disabled='true']) > .dinkster-canvas-editor-buttons > .dinkster-button:disabled { color: var(--dinkster-text-secondary); }
 /* The node's problem box hangs below the node, as wide as its longest line up to a limit set by the screen, where lines wrap, at one type size, and is drawn as a part of the node: the node's small radius, its resting 1 px edge, the panel fill and the canvas row type. A problem's color is only on its icon and message. A line is one row high, with its action at the right end drawn as a quiet neutral button; under a narrow node the action wraps to its own line, still at the right end, so the message keeps at least half the line. */
 .problem-box { position: absolute; z-index: 11; box-sizing: border-box; width: max-content; max-height: var(--dinkster-problem-box-max-height); overflow-y: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-panel); color: var(--dinkster-text-primary); font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-canvas-size); line-height: var(--dinkster-type-canvas-line); font-weight: var(--dinkster-type-canvas-weight); }
 .problem-box-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--dinkster-space-4); box-sizing: border-box; min-height: calc(var(--dinkster-input-canvas-height) + 2 * var(--dinkster-border-width)); padding: calc(var(--dinkster-space-4) / 2) calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2 + var(--dinkster-border-width)); }
@@ -2030,8 +2026,8 @@ button.dinkster-row-main { cursor: pointer; }
 .canvas-view-control { position: relative; display: flex; }
 :is(.canvas-view-controls, .canvas-corner-bar, .frozen-banner) .canvas-chrome-button, .canvas-view-controls .dinkster-menu-trigger, .dinkster-fixes-actions > .dinkster-button, .dinkster-toast-message > .dinkster-button[data-icon-only] { display: inline-flex; align-items: center; justify-content: center; gap: 3px; box-sizing: border-box; min-width: 28px; min-height: 28px; height: 28px; padding: 0; border: 1px solid transparent; border-radius: var(--dinkster-radius-control); color: var(--dinkster-text-primary); background: transparent; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; user-select: none; }
 .canvas-view-controls .dinkster-menu-trigger[data-icon-only] { width: 28px; }
-:is(.canvas-view-controls, .canvas-corner-bar, .frozen-banner) .canvas-chrome-button:hover:not(:disabled), .dinkster-fixes-actions > .dinkster-button:hover:not(:disabled) { border-color: transparent; background: var(--dinkster-interaction-hover); }
-:is(.canvas-view-controls, .canvas-corner-bar, .frozen-banner) .canvas-chrome-button:active:not(:disabled), :is(.canvas-view-controls, .canvas-corner-bar, .frozen-banner) .canvas-chrome-button[aria-expanded='true'], .dinkster-fixes-actions > .dinkster-button:is(:active:not(:disabled), [aria-expanded='true']) { border-color: transparent; background: var(--dinkster-interaction-pressed); }
+:is(.canvas-view-controls, .canvas-corner-bar, .frozen-banner) .canvas-chrome-button:hover:not(:disabled, [aria-disabled='true']), .dinkster-fixes-actions > .dinkster-button:hover:not(:disabled, [aria-disabled='true']) { border-color: transparent; background: var(--dinkster-interaction-hover); }
+:is(.canvas-view-controls, .canvas-corner-bar, .frozen-banner) .canvas-chrome-button:active:not(:disabled, [aria-disabled='true']), :is(.canvas-view-controls, .canvas-corner-bar, .frozen-banner) .canvas-chrome-button[aria-expanded='true'], .dinkster-fixes-actions > .dinkster-button:is(:active:not(:disabled, [aria-disabled='true']), [aria-expanded='true']) { border-color: transparent; background: var(--dinkster-interaction-pressed); }
 :is(.canvas-view-controls, .canvas-corner-bar, .frozen-banner) .canvas-chrome-button:disabled, .dinkster-fixes-actions > .dinkster-button:is(:disabled, [aria-disabled='true']) { color: var(--dinkster-text-disabled); opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .dinkster-fixes-actions > .dinkster-button:not([data-icon-only]) { flex: none; padding: 0 var(--dinkster-space-8); }
 :is(.canvas-view-controls, .canvas-corner-bar, .frozen-banner) .canvas-chrome-button.product-button:focus-visible { outline-offset: calc(-1 * var(--dinkster-focus-ring-width)); }
@@ -2111,7 +2107,7 @@ button.dinkster-row-main { cursor: pointer; }
 /* The panel color under the bar keeps the canvas from showing through the neutral fill; the outline is the other floating canvas controls' outline. */
 .workflow-queue-buttons { position: relative; display: flex; align-items: stretch; width: fit-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); }
 /* Run, or Start engine in its place, is the add look on the opaque accent fill, so the canvas does not show through; hover and press take the shared solid step. */
-.workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-accent-fill); }
+.workflow-queue-buttons .dinkster-button[data-role='add'] { background: var(--dinkster-accent-fill); }
 .workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-accent-fill); filter: brightness(0.9); }
 .workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']):active { background: var(--dinkster-accent-fill); filter: brightness(0.8); }
 /* As tall as the engine's Start and Restart, which take Run's place. */
@@ -2216,7 +2212,7 @@ button.dinkster-row-main { cursor: pointer; }
 .run-row-note > .execution-status { color: inherit; font-size: inherit; font-weight: inherit; }
 .run-row-detail { flex: none; color: var(--dinkster-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .run-row-line .execution-open.product-button { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-secondary); background: transparent; font: inherit; cursor: pointer; }
-.run-row-line .execution-open.product-button:hover:not(:disabled) { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
+.run-row-line .execution-open.product-button:hover:not(:disabled, [aria-disabled='true']) { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
 .run-row-line .execution-open.product-button:disabled { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .run-row-bar { margin-bottom: var(--dinkster-space-4); }
 /* The Templates page: groups on the left, tiles in the middle, the selected template on the right. */
@@ -2323,21 +2319,19 @@ button.dinkster-row-main { cursor: pointer; }
 .product-button[data-variant='accent'] { color: var(--dinkster-accent-foreground); background: var(--dinkster-accent-button-fill); }
 .product-button[data-variant='danger'] { color: var(--dinkster-action-remove-button-text); background: var(--dinkster-danger-button-fill); }
 .product-button[data-variant='ghost'] { border-color: transparent; background: transparent; }
-.product-button:hover:not(:disabled) { background: var(--dinkster-action-neutral-hover); }
-.product-button:active:not(:disabled) { background: var(--dinkster-action-neutral-pressed); }
-.product-button[data-variant='ghost']:hover:not(:disabled) { background: var(--dinkster-interaction-hover); }
-.product-button[data-variant='ghost']:active:not(:disabled) { background: var(--dinkster-interaction-pressed); }
-.product-button[data-variant='accent']:hover:not(:disabled) { background: var(--dinkster-accent-wash); }
-.product-button[data-variant='accent']:active:not(:disabled) { background: var(--dinkster-accent-wash-pressed); }
-.product-button[data-variant='danger']:hover:not(:disabled) { background: var(--dinkster-danger-wash); }
-.product-button[data-variant='danger']:active:not(:disabled) { background: var(--dinkster-danger-wash-pressed); }
-.product-button[data-variant='secondary'][aria-expanded='true']:not(:where(.problems-models-toggle), :disabled) { background: var(--dinkster-action-neutral-pressed); }
-.product-button[data-variant='secondary'][aria-pressed='true']:not(:disabled) { color: var(--dinkster-text-primary); background: var(--dinkster-surface-selected); border-color: transparent; }
-.product-button[data-variant='ghost']:where([aria-haspopup]:not([aria-haspopup='false']))[aria-expanded='true']:not(:disabled) { background: var(--dinkster-interaction-pressed); }
-.product-button[data-variant='primary']:is(:hover, :active):not(:disabled) { color: var(--dinkster-action-primary-text); background: var(--dinkster-action-primary-bg); }
-.product-button:disabled { color: var(--dinkster-text-disabled); opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
-.product-button[data-variant='primary']:disabled { border-color: var(--dinkster-border-subtle); color: var(--dinkster-text-secondary); background: var(--dinkster-surface-raised); opacity: 1; }
-.product-button:not([data-variant='ghost']):is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { background: var(--dinkster-action-neutral-bg); border-color: transparent; }
+.product-button:hover:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-action-neutral-hover); }
+.product-button:active:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-action-neutral-pressed); }
+.product-button[data-variant='ghost']:hover:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-interaction-hover); }
+.product-button[data-variant='ghost']:active:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-interaction-pressed); }
+.product-button[data-variant='accent']:hover:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-accent-wash); }
+.product-button[data-variant='accent']:active:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-accent-wash-pressed); }
+.product-button[data-variant='danger']:hover:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-danger-wash); }
+.product-button[data-variant='danger']:active:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-danger-wash-pressed); }
+.product-button[data-variant='secondary'][aria-expanded='true']:not(:where(.problems-models-toggle), :disabled, [aria-disabled='true']) { background: var(--dinkster-action-neutral-pressed); }
+.product-button[data-variant='secondary'][aria-pressed='true']:not(:disabled, [aria-disabled='true']) { color: var(--dinkster-text-primary); background: var(--dinkster-surface-selected); border-color: transparent; }
+.product-button[data-variant='ghost']:where([aria-haspopup]:not([aria-haspopup='false']))[aria-expanded='true']:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-interaction-pressed); }
+.product-button[data-variant='primary']:is(:hover, :active):not(:disabled, [aria-disabled='true']) { color: var(--dinkster-action-primary-text); background: var(--dinkster-action-primary-bg); }
+.product-button:is(:disabled, [aria-disabled='true']) { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 
 @container templates (max-width: 840px) {
   .dinkster-templates { grid-template-columns: minmax(172px, min-content) minmax(0, 1fr); }
@@ -2553,8 +2547,8 @@ button.dinkster-row-main { cursor: pointer; }
 .engine-run-control { position: relative; display: inline-flex; align-items: stretch; }
 .engine-run-control > .dinkster-button, .engine-run-starting { min-height: calc(var(--dinkster-space-32) + var(--dinkster-space-4)); }
 .engine-run-control > .dinkster-button[data-role='remove'] { background: var(--dinkster-danger-button-fill); }
-.engine-run-control > .dinkster-button[data-role='remove']:hover:not(:disabled) { background: var(--dinkster-danger-wash); }
-.engine-run-control > .dinkster-button[data-role='remove']:active:not(:disabled) { background: var(--dinkster-danger-wash-pressed); }
+.engine-run-control > .dinkster-button[data-role='remove']:hover:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-danger-wash); }
+.engine-run-control > .dinkster-button[data-role='remove']:active:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-danger-wash-pressed); }
 .engine-run-starting { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); box-sizing: border-box; padding: var(--dinkster-space-4) var(--dinkster-space-12); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); color: var(--dinkster-text-secondary); background: transparent; white-space: nowrap; }
 .engine-run-control[data-state='stopped'] > .dinkster-button, .engine-run-starting { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .engine-run-control[data-state='failed'] > .dinkster-button:first-of-type { border-top-right-radius: 0; border-bottom-right-radius: 0; }
