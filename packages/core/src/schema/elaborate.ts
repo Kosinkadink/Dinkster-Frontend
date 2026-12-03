@@ -69,10 +69,11 @@ import type {
   SectionSpec,
   TypeChoiceSpec,
   TypeExpr,
+  UpstreamSetting,
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
+import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isUpstreamSpec, scopeRowsOf } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
 import { recordTypeLabel } from './type-presentation.js'
@@ -798,8 +799,11 @@ export interface ElaborateOptions {
    * rates and durations stay decimals, including integral rates and durations.
    */
   readonly fileFacts?: (digest: string) => Readonly<Partial<Record<FileFactName, number>>> | undefined
-  /** Held facts of the media reaching a row, including edits made upstream. */
-  readonly inputFacts?: (path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+  /** Held media facts. Sizes are width x height text for each ordered list item. */
+  readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
+    readonly sizes?: readonly string[]
+    readonly kind?: string
+  }) | undefined
   /**
    * Flattened ids of rows that have a problem (an error or a warning) found
    * outside elaboration. Such a row, and every box that holds it, shows even
@@ -819,6 +823,12 @@ export interface ElaborateOptions {
   readonly incomingType?: (path: string) => string | undefined
   /** Read-only branch selection for structural boundary type checks, not stored state. */
   readonly hypotheticalChoices?: Readonly<Record<string, string>>
+  /**
+   * The generation setting found in the workflow feeding one of the node's
+   * inputs, or undefined when none is found. Absent where the node's
+   * workflow is not known: such a field then shows nothing.
+   */
+  readonly upstream?: (input: string, setting: UpstreamSetting) => Json | undefined
 }
 
 /** What a formula sees in one scope of a node, and where each name it reads is stored. */
@@ -962,6 +972,14 @@ function formulaValueOf(raw: unknown, kind: FormulaNameKind): FormulaValue | Unk
 type AutomaticKind = 'int' | 'float' | 'number' | 'text' | 'choice' | 'bool'
 
 const PLAIN_NAME = /^\s*[A-Za-z_][A-Za-z0-9_]*\s*$/
+
+/**
+ * A setting looked for upstream and not found: its row is an optional field
+ * with nothing stored, empty and not marked as worked out.
+ */
+function notFoundUpstream(spec: InputSpec, outcome: AutomaticState): boolean {
+  return isUpstreamSpec(spec.automatic) && outcome.state !== 'worked-out'
+}
 
 /** A lookup-backed field whose value is still to come: what reads it reads unknown, not its default. */
 function waiting(outcome: AutomaticState): boolean {
@@ -1290,6 +1308,11 @@ function elaboratePass(
 
   const workOutAutomatic = ({ row, scope }: { readonly row: InputSpec; readonly scope: Scope }): AutomaticState => {
     const automatic = row.automatic!
+    if (isUpstreamSpec(automatic)) {
+      // Nothing found leaves the row with no automatic state and no warning; the run is sent nothing for it.
+      const found = options.upstream?.(automatic.input, automatic.upstream)
+      return found === undefined ? { value: null, state: 'not-known' } : { value: found, state: 'worked-out' }
+    }
     const fallback = (readWhenUnset(row) ?? null) as Json
     const kind = automaticKindOf(row.type)
     const standIn = (reason: AutomaticReason, call?: LookupCallSpec): AutomaticState =>
@@ -1560,7 +1583,7 @@ function elaboratePass(
       const constant = readFixedValue(reference)
       return constant === undefined ? undefined : { value: constant.value, ...(constant.linked === true ? { linked: true as const } : {}) }
     })
-    for (const name of names.assets) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration'] as const) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of new Set([...names.assets, ...names.inputs])) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
       if (unknown.has(name)) return undefined
       const reference = fixed.get(name)
       const constant = reference === undefined ? undefined : readFixedValue(reference)
@@ -1568,8 +1591,10 @@ function elaboratePass(
       const value = constant !== undefined ? (constant.linked === true ? undefined : constant.value)
         : path === undefined ? undefined : linked(path) ? options.incomingValue?.(path)
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
+      const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
+      if (fact === 'sizes') return held?.sizes
+      if (fact === 'kind' && held?.kind !== undefined) return held.kind
       if (fact !== 'filename' && fact !== 'kind') {
-        const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
         const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
         if (numeric === undefined || !Number.isFinite(numeric)) return undefined
         return fact === 'width' || fact === 'height' || fact === 'frames'
@@ -2923,7 +2948,8 @@ function elaboratePass(
       if (outcome.kind !== 'value' || outcome.value !== false) continue
       const fields = fieldsRead(rule.check.formula)
       if (fields.length === 1) problems.add(fields[0]!)
-      diagnostics.push(diag(rule.fix.length > 0 ? 'warning' : 'error', 'schema', 'node.rule.failed', rule.message, {
+      const message = answer(rule.message, topScope, 'string') || 'The input does not satisfy this rule.'
+      diagnostics.push(diag(rule.fix.length > 0 ? 'warning' : 'error', 'schema', 'node.rule.failed', message, {
         data: { rule: index, hasFix: rule.fix.length > 0, fields },
         ...(fields.length === 1 && options.nodeId !== undefined
           ? { anchor: { port: { node: options.nodeId, port: asPortId(fields[0]!) } } }
@@ -3168,14 +3194,16 @@ function elaboratePass(
       readingLookups = new Set()
       const automaticIfEmptied = labelled(workOutAutomatic(fixed))
       const dependencies = [...readingLookups].filter((site) => site.call !== automaticIfEmptied.call)
-      items[index] = { ...item, automaticIfEmptied,
-        ...(dependencies.length ? { automaticIfEmptiedLookups: dependencies } : {}),
+      if (!notFoundUpstream(item.spec, automaticIfEmptied)) {
+        items[index] = { ...item, automaticIfEmptied,
+          ...(dependencies.length ? { automaticIfEmptiedLookups: dependencies } : {}),
+        }
       }
       readingLookups = undefined
       continue
     }
     const found = item.kind === 'input' ? outcomes.get(item.address.port) : undefined
-    if (found === undefined || item.kind !== 'input') continue
+    if (found === undefined || item.kind !== 'input' || notFoundUpstream(item.spec, found)) continue
     const outcome = labelled(found)
     const dependencies = [...(formulaLookups.get(item.address.port) ?? [])].filter((site) => site.call !== outcome.call)
     items[index] = { ...item, automatic: outcome, automaticContext: contextOf(sites.get(item.address.port)!.scope),

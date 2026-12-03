@@ -138,7 +138,8 @@ import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
 import { occurrenceTypeSolver } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
-import { fileRowLiteralType } from '../schema/model.js'
+import { fileRowLiteralType, isUpstreamSpec } from '../schema/model.js'
+import { findUpstreamSetting } from '../upstream-settings.js'
 import { fileTapOutput } from '../schema/type-relations.js'
 
 // ---------------------------------------------------------------------------
@@ -401,7 +402,7 @@ export interface CompileInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   /** The same authorized held file facts used when drawing automatic fields. */
   readonly fileFacts?: ElaborateOptions['fileFacts']
-  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   /** Submission-only worker hints, keyed by root runtime node id. */
   readonly placement?: Readonly<Record<string, string>>
 }
@@ -1011,6 +1012,7 @@ function compileImpl(
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
       ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!(owner.graphId, owner.nodeId, path) } : {}),
+      upstream: (port, setting) => findUpstreamSetting(doc, resolve, owner.graphId, owner.nodeId, port, setting),
     })
     // Elaboration diagnostics surface once per cache entry: once per
     // definition node normally, once per occurrence for overlaid nodes
@@ -2039,21 +2041,26 @@ function compileImpl(
   /**
    * The runtime type of a widget-held literal when it DIFFERS from the
    * input's declared type. Asset-source references stored by an ASSET widget
-   * on a concrete
+   * or an IMAGE/AUDIO capture editor on a concrete
    * NON-asset-reference input have runtime type asset<T> (one ref: decode
    * arm, incl. asset<list<T>> onto a list<T> input) or list<asset<T>> (N
    * refs: merge arm onto scalar T, lift arm onto list<T>), never the
    * declared type. Undefined everywhere else: asset-REFERENCE destinations
    * (bare ASSET, asset<...>, lists of either) receive refs AS-IS per
    * the joint pins - stamping there would route a valid plain delivery into
-   * the coercion planner, which has no asset-to-asset vocabulary; non-ASSET
+   * the coercion planner, which has no asset-to-asset vocabulary; other
    * widgets and non-ref-shaped values pass through untouched. No scalar-T
    * ASSET binding is schema-expressible today (backend AssetWidget binding
    * policy, 72c0719) - this keeps lowering correct for fixtures and for
    * the ledgered relaxation, with the server planner enforcing anyway.
    */
   const assetSourceTypeOf = (input: ElaboratedInput, value: Json): string | undefined => {
-    if (!isAssetWidgetInput(input.spec)) return undefined
+    const type = input.spec.type
+    const mediaSource = type.kind === 'concrete' && isAssetRefValue(value) && (
+      type.name === 'IMAGE' && value.mediaType.startsWith('image/') ||
+      type.name === 'AUDIO' && value.mediaType.startsWith('audio/')
+    )
+    if (!isAssetWidgetInput(input.spec) && !mediaSource) return undefined
     if (input.spec.widget?.selection === true && input.spec.type.kind === 'union') {
       if (typeof value === 'string') return 'COMBO'
       if (isAssetRefValue(value)) return 'ASSET'
@@ -2972,6 +2979,13 @@ function compileImpl(
       // An automatic field with nothing stored stays out of the prompt, shown
       // or not: the engine works it out when the run is queued.
       if (value === undefined && spec.automatic !== undefined) {
+        // A setting found upstream is sent as if stored; one not found is left out.
+        if (isUpstreamSpec(spec.automatic)) {
+          if (input.automatic?.state !== 'worked-out') continue
+          const lowered = lowerWidgetLiteral(fn, input, input.automatic.value)
+          if (lowered !== undefined) fn.inputs[spec.id] = lowered
+          continue
+        }
         const call = input.automatic?.call
         if (call !== undefined) automaticCalls.push({ runtimeNodeId: fn.runtimeId, inputId: spec.id, lookup: call.lookup, args: call.args })
         continue

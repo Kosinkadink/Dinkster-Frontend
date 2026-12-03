@@ -159,6 +159,8 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
   watchChildren()
   source.addEventListener('scroll', onScroll, { passive: true })
   target.addEventListener('input', schedule)
+  // Content that arrives with a movement overflows only while it moves, and its end changes no size.
+  target.addEventListener('animationend', schedule)
   window.addEventListener('resize', schedule)
 
   const stopRepeat = (): void => {
@@ -249,6 +251,7 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
     added.disconnect()
     source.removeEventListener('scroll', onScroll)
     target.removeEventListener('input', schedule)
+    target.removeEventListener('animationend', schedule)
     window.removeEventListener('resize', schedule)
     for (const unbind of unbindPointer) unbind()
     delete target.dataset['dinksterScroll']

@@ -4,6 +4,7 @@ import { openProjectEditor } from '../src/project-editor.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
 import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
+import { RecentDocuments } from '../src/recent-documents.js'
 import { DEFAULT_PROJECT_ID, initializeProjectScope, migrateBrowserProjects, projectIdFromSearch, PROJECTS_KEY, scopedSharedName, scopedStorageKey } from '../src/projects.js'
 
 function storage(seed?: string): Storage {
@@ -83,6 +84,28 @@ describe('browser project registration', () => {
 })
 
 describe('project scope', () => {
+  it('remembers at most five recent saved documents across reloads without mixing projects or backends', () => {
+    vi.stubGlobal('localStorage', storage())
+    try {
+      initializeProjectScope('p-film')
+      const recent = new RecentDocuments()
+      for (let index = 0; index < 6; index++) recent.remember({
+        kind: index === 5 ? 'board' : 'workflow', recordId: `r${index}`, baseUrl: '', title: `Document ${index}`,
+      })
+      expect(new RecentDocuments().entries.get().map((entry) => entry.title)).toEqual([
+        'Document 5', 'Document 4', 'Document 3', 'Document 2', 'Document 1',
+      ])
+      recent.remember({ kind: 'workflow', recordId: 'r3', baseUrl: '', title: 'Renamed workflow' })
+      recent.remember({ kind: 'workflow', recordId: 'r3', baseUrl: 'http://another-engine', title: 'Other engine' })
+      expect(new RecentDocuments().entries.get().map((entry) => entry.title)).toEqual([
+        'Other engine', 'Renamed workflow', 'Document 5', 'Document 4', 'Document 2',
+      ])
+      initializeProjectScope('p-photo')
+      expect(new RecentDocuments().entries.get()).toEqual([])
+      initializeProjectScope('p-film')
+      expect(new RecentDocuments().entries.get()[2]?.kind).toBe('board')
+    } finally { vi.unstubAllGlobals() }
+  })
 
   it('reads and validates the project id from a window URL', () => {
     expect(projectIdFromSearch('?dinksterProject=p-alpha')).toBe('p-alpha')

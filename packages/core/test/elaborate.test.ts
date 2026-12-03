@@ -558,6 +558,29 @@ describe('groups of records', () => {
 // ---------------------------------------------------------------------------
 
 describe('choices', () => {
+  it('keeps one output address while a choice switches between list and batch', () => {
+    const batch = output('result')
+    const list = output('result', 'IMAGE', { type: { kind: 'list', element: batch.type } })
+    const schema = schemaOf([choiceOf('mode', [
+      { key: 'list', rows: [list] },
+      { key: 'batch', rows: [batch] },
+    ])])
+    checkBody(schema.body)
+    for (const [selected, expected] of [['list', list.type], ['batch', batch.type]] as const) {
+      const effective = elaborateInterface(schema, { values: {}, dynamic: { mode: { selected } } })
+      expect(effective.diagnostics).toEqual([])
+      expect(elabOutputsOf(effective).map((item) => [item.address.port, item.spec.type])).toEqual([
+        ['mode.result', expected],
+      ])
+    }
+    expect(() => checkBody([choiceOf('mode', [
+      { key: 'list', rows: [list, batch] },
+    ])])).toThrow('declared twice')
+    expect(() => checkBody([choiceOf('mode', [
+      { key: 'list', rows: [list] },
+    ], { shared: [batch] })])).toThrow('declared twice')
+  })
+
   const modes = choiceOf('mode', [
     { key: 'simple', rows: [{ kind: 'use', id: 'strength' }] },
     { key: 'advanced', rows: [{ kind: 'use', id: 'strength' }, socketInput('mask', 'MASK')] },
@@ -1748,6 +1771,27 @@ describe('formula properties', () => {
       .toEqual([['error', 'node.rule.failed', 'Too big', { rule: 0, hasFix: false, fields: ['g.item0.s', 'g.item1.s'] }, undefined]])
     expect(rules('pick.under > 5')({}, { pick: { selected: 'b' } })).toEqual([])
     expect(rules('1 // 0 > 5')({ w: 3 })).toEqual([])
+  })
+
+  it('names the actual failed values in rule messages, falling back without hiding the problem', () => {
+    const messages = (width: number, height: number, linked = false) => {
+      const { schema, diagnostics } = parseDinksterSchema('Sizes', {
+        body: [field('w'), field('h')],
+        validate: [
+          { check: { formula: 'w == h' }, message: { formula: 'str(w) + " x " + str(h)' } },
+          { check: { formula: 'w > 0' }, message: 'Width must be positive.' },
+          { check: { formula: 'h > 0' }, message: { formula: 'str(1 // 0)', fallback: 'Height is invalid.' } },
+        ],
+      } as never)
+      expect(diagnostics).toEqual([])
+      return elaborateInterface(schema!, { values: { w: width, h: height } } as never,
+        linked ? wired(['w', 'h']) : EMPTY_CONNECTIVITY)
+        .diagnostics.filter((item) => item.code === 'node.rule.failed').map((item) => item.message)
+    }
+    expect(messages(512, 312)).toEqual(['512 x 312'])
+    expect(messages(312, 312)).toEqual([])
+    expect(messages(-2, -3)).toEqual(['-2 x -3', 'Width must be positive.', 'Height is invalid.'])
+    expect(messages(512, 312, true)).toEqual([])
   })
 
   it('works out the title suffix: at most 64 characters, a line break read as a space, and none while unknown, failed or empty', () => {

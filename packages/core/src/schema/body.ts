@@ -222,6 +222,7 @@ export function applyUse(row: BodyRow, use: UseSpec): BodyRow {
     let placed: InputSpec = { ...row }
     if (use.displayName !== undefined) placed = { ...placed, displayName: use.displayName }
     if (use.tooltip !== undefined) placed = { ...placed, tooltip: use.tooltip }
+    if (use.onEdit !== undefined) placed = { ...placed, onEdit: use.onEdit }
     if (use.widget !== undefined) {
       const { widget: _widget, ...rest } = placed
       placed = use.widget === null ? rest : { ...rest, widget: use.widget }
@@ -280,6 +281,7 @@ function mergeUse(place: UseSpec, override: UseSpec): UseSpec {
     ...pick('widget'),
     ...pick('default'),
     ...pick('required'),
+    ...pick('onEdit'),
     ...pick('only'),
     ...(place.inside !== undefined || override.inside !== undefined
       ? { inside: [...(place.inside ?? []), ...(override.inside ?? [])] }
@@ -451,6 +453,7 @@ const OPTIONAL_CHOICE_DEFAULT =
   'A choice that should start on an option and still offer none is a required choice with an option of its own for none'
 
 function checkUse(use: UseSpec, row: BodyRow, where: string): void {
+  if (use.onEdit !== undefined && row.kind !== 'input') throw new Error(`Use ${where}: onEdit applies to a shared input`)
   if (row.kind !== 'choice') {
     if (use.only !== undefined) throw new Error(`Use ${where}: only applies to a shared choice`)
     if (use.inside !== undefined && use.inside.length > 0) throw new Error(`Use ${where}: inside applies to a shared choice`)
@@ -580,6 +583,12 @@ export function checkBody(
       switch (row.kind) {
         case 'output':
           claim(ids.output, row.id, where, 'output')
+          if (isFormulaSpec(row.listCount)) {
+            Formula.parse(row.listCount.formula, {
+              ...formulas, names: names.names, inputs: names.inputs, assets: names.assets,
+              inMember: memberFrames.has(frames),
+            })
+          }
           break
         case 'input':
         case 'state':
@@ -748,8 +757,8 @@ function checkFormulaProperties(
           else if (key === 'values') child = 'values'
           else if (['value', 'low', 'high', 'options', 'url'].includes(key)) child = 'value'
         } else if (context === 'values') child = 'value'
-        walk(entry, false, locals, child, context === 'declaration' &&
-          ['displayName', 'labelFormula', 'label', 'tooltip', 'text', 'placeholder', 'memberLabel', 'disabledReason', 'titleSuffix'].includes(key))
+        walk(entry, false, locals, child, (context === 'rule' && key === 'message') || (context === 'declaration' &&
+          ['displayName', 'labelFormula', 'label', 'tooltip', 'text', 'placeholder', 'memberLabel', 'disabledReason', 'titleSuffix'].includes(key)))
       }
     }
   }

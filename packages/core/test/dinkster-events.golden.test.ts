@@ -359,6 +359,25 @@ describe('dinkster stream replay: fail-policy failure (no node_failed event)', (
 
 describe('routing guards', () => {
 
+  it('keeps regions readouts on finished and cached nodes without letting bad metadata hide completion', () => {
+    for (const type of ['node_finished', 'node_cached']) {
+      const events = replay([{ type, runId: 'r', jobId: 'j', nodeId: 'n', detail: { outputs: {
+        regions: { typeId: 'REGION', meta: { region_count: 3, region_frames: 2, region_fields: ['score', 'custom', 'score'] } },
+        invalid: { typeId: 'REGION', meta: { region_count: -1, region_frames: 2, region_fields: [] } },
+        legacy: { typeId: 'REGION' },
+      } } }])
+      expect(nodeEntries(events)[0]?.[1]).toMatchObject({
+        state: type === 'node_cached' ? 'cached' : 'done',
+        outputs: {
+          regions: { typeId: 'REGION', meta: { region_count: 3, region_frames: 2, region_fields: ['custom', 'score'] } },
+          invalid: { typeId: 'REGION' },
+          legacy: { typeId: 'REGION' },
+        },
+      })
+      expect(nodeEntries(events)[0]?.[1].outputs?.invalid?.meta).toBeUndefined()
+    }
+  })
+
   it('FR-4 a terminal job never emits a SECOND terminal event, in any order', () => {
     // failed -> straggling run_finished: must not read as a success reversal
     const n1 = new DinksterNormalizer(CONN, () => 0)

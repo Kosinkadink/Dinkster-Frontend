@@ -219,6 +219,13 @@ test('Projects Open restores only this person and project selection without losi
   await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   await expect(page.getByTestId('dinkster-menu-button')).toBeDisabled()
   await expect(page.getByTestId('topbar-search')).toBeDisabled()
+  const pendingRuns = page.getByTestId('runs-panel')
+  await expect(pendingRuns).toContainText('Loading...')
+  await expect(pendingRuns.getByTestId('runs-scope')).toHaveAttribute('data-selected-id', 'workflow')
+  await expect(pendingRuns.getByRole('radio', { name: 'This workflow', exact: true })).toBeDisabled()
+  await expect(pendingRuns.getByRole('radio', { name: 'All workflows', exact: true })).toBeDisabled()
+  await expect(pendingRuns.getByTestId('collection-panel')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('pending-recovery-runs.png') })
   await home(page)
   recordGate = undefined
   releaseRecord()
@@ -236,6 +243,9 @@ test('Projects Open restores only this person and project selection without losi
   tablesGate = undefined
   releaseTables()
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.getByTestId('runs-scope')).toHaveAttribute('data-selected-id', 'workflow')
+  await expect(page.getByTestId('runs-panel').getByRole('radio', { name: 'This workflow', exact: true })).toBeEnabled()
+  await page.screenshot({ path: testInfo.outputPath('recovered-workflow-runs.png') })
   await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.app.activeTab()!.store.doc as unknown as WorkflowDocument).meta?.description)).toBe('Saved contents')
   expect(await page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
   await expect(page.getByTestId('app-shell-page')).toHaveCount(0)

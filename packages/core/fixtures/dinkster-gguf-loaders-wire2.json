@@ -1,0 +1,1636 @@
+{
+  "schemaVersion": 2,
+  "_provenance": "Serialized from dinkster-nodes ee979737eefd9f06b1749afa52355f3d18453053; native GGUF replacements, 2026-12-03.",
+  "nodes": {
+    "dinkster.models.unet_loader": {
+      "schemaVersion": 2,
+      "nodeType": "dinkster.models.unet_loader",
+      "version": 1,
+      "displayName": "Load Diffusion Model",
+      "category": "model/loaders",
+      "description": "",
+      "idempotent": true,
+      "interface": [],
+      "body": [
+        {
+          "kind": "input",
+          "id": "unet_name",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [
+              "application/octet-stream"
+            ],
+            "kind": "model/diffusion"
+          }
+        },
+        {
+          "kind": "section",
+          "id": "advanced",
+          "label": "Advanced",
+          "rows": [
+            {
+              "kind": "input",
+              "id": "weight_dtype",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "COMBO"
+                ]
+              },
+              "required": true,
+              "default": "default",
+              "widget": {
+                "type": "COMBO",
+                "options": [
+                  {
+                    "value": "default"
+                  },
+                  {
+                    "value": "fp8_e4m3fn"
+                  },
+                  {
+                    "value": "fp8_e4m3fn_fast"
+                  },
+                  {
+                    "value": "fp8_e5m2"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "input",
+              "id": "dequant_dtype",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "COMBO"
+                ]
+              },
+              "required": true,
+              "default": "automatic",
+              "widget": {
+                "type": "COMBO",
+                "options": [
+                  {
+                    "value": "automatic"
+                  },
+                  {
+                    "value": "default"
+                  },
+                  {
+                    "value": "target"
+                  },
+                  {
+                    "value": "float32"
+                  },
+                  {
+                    "value": "float16"
+                  },
+                  {
+                    "value": "bfloat16"
+                  }
+                ]
+              },
+              "label": "GGUF decode precision",
+              "visible": {
+                "formula": "known(filename(unet_name)) and endswith(lower(filename(unet_name)), \".gguf\")"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "patch_dtype",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "COMBO"
+                ]
+              },
+              "required": true,
+              "default": "automatic",
+              "widget": {
+                "type": "COMBO",
+                "options": [
+                  {
+                    "value": "automatic"
+                  },
+                  {
+                    "value": "default"
+                  },
+                  {
+                    "value": "target"
+                  },
+                  {
+                    "value": "float32"
+                  },
+                  {
+                    "value": "float16"
+                  },
+                  {
+                    "value": "bfloat16"
+                  }
+                ]
+              },
+              "label": "GGUF patch precision",
+              "visible": {
+                "formula": "known(filename(unet_name)) and endswith(lower(filename(unet_name)), \".gguf\")"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "patch_on_device",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "BOOLEAN"
+                ]
+              },
+              "required": true,
+              "default": false,
+              "label": "Keep GGUF patches on device",
+              "visible": {
+                "formula": "known(filename(unet_name)) and endswith(lower(filename(unet_name)), \".gguf\")"
+              }
+            }
+          ],
+          "collapsed": true
+        },
+        {
+          "kind": "output",
+          "id": "MODEL",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "MODEL"
+            ]
+          }
+        }
+      ],
+      "searchTerms": [
+        "UNETLoader"
+      ],
+      "replacements": [
+        {
+          "from": "UNETLoader",
+          "cases": [
+            {
+              "to": "dinkster.models.unet_loader",
+              "inputs": {
+                "unet_name": {
+                  "kind": "copy",
+                  "input": "unet_name"
+                },
+                "weight_dtype": {
+                  "kind": "copy",
+                  "input": "weight_dtype"
+                },
+                "dequant_dtype": {
+                  "kind": "copy",
+                  "input": "dequant_dtype"
+                },
+                "patch_dtype": {
+                  "kind": "copy",
+                  "input": "patch_dtype"
+                },
+                "patch_on_device": {
+                  "kind": "copy",
+                  "input": "patch_on_device"
+                }
+              },
+              "outputs": {
+                "MODEL": "MODEL"
+              }
+            }
+          ]
+        },
+        {
+          "from": "UnetLoaderGGUF",
+          "migration": {
+            "historicalInputs": [
+              "unet_name"
+            ]
+          },
+          "sourceBody": [
+            {
+              "kind": "input",
+              "id": "unet_name",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [
+                  "application/octet-stream"
+                ],
+                "kind": "model/diffusion"
+              }
+            },
+            {
+              "kind": "output",
+              "id": "MODEL",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "MODEL"
+                ]
+              }
+            }
+          ],
+          "cases": [
+            {
+              "to": "dinkster.models.unet_loader",
+              "inputs": {
+                "unet_name": {
+                  "kind": "copy",
+                  "input": "unet_name"
+                }
+              },
+              "outputs": {
+                "MODEL": "MODEL"
+              }
+            }
+          ]
+        },
+        {
+          "from": "UnetLoaderGGUFAdvanced",
+          "migration": {
+            "historicalInputs": [
+              "unet_name",
+              "dequant_dtype",
+              "patch_dtype",
+              "patch_on_device"
+            ]
+          },
+          "sourceBody": [
+            {
+              "kind": "input",
+              "id": "unet_name",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [
+                  "application/octet-stream"
+                ],
+                "kind": "model/diffusion"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "dequant_dtype",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "COMBO"
+                ]
+              },
+              "required": true,
+              "default": "default",
+              "widget": {
+                "type": "COMBO",
+                "options": [
+                  {
+                    "value": "automatic"
+                  },
+                  {
+                    "value": "default"
+                  },
+                  {
+                    "value": "target"
+                  },
+                  {
+                    "value": "float32"
+                  },
+                  {
+                    "value": "float16"
+                  },
+                  {
+                    "value": "bfloat16"
+                  }
+                ]
+              },
+              "label": "GGUF decode precision",
+              "visible": {
+                "formula": "known(filename(unet_name)) and endswith(lower(filename(unet_name)), \".gguf\")"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "patch_dtype",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "COMBO"
+                ]
+              },
+              "required": true,
+              "default": "default",
+              "widget": {
+                "type": "COMBO",
+                "options": [
+                  {
+                    "value": "automatic"
+                  },
+                  {
+                    "value": "default"
+                  },
+                  {
+                    "value": "target"
+                  },
+                  {
+                    "value": "float32"
+                  },
+                  {
+                    "value": "float16"
+                  },
+                  {
+                    "value": "bfloat16"
+                  }
+                ]
+              },
+              "label": "GGUF patch precision",
+              "visible": {
+                "formula": "known(filename(unet_name)) and endswith(lower(filename(unet_name)), \".gguf\")"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "patch_on_device",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "BOOLEAN"
+                ]
+              },
+              "required": true,
+              "default": false,
+              "label": "Keep GGUF patches on device",
+              "visible": {
+                "formula": "known(filename(unet_name)) and endswith(lower(filename(unet_name)), \".gguf\")"
+              }
+            },
+            {
+              "kind": "output",
+              "id": "MODEL",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "MODEL"
+                ]
+              }
+            }
+          ],
+          "cases": [
+            {
+              "to": "dinkster.models.unet_loader",
+              "inputs": {
+                "unet_name": {
+                  "kind": "copy",
+                  "input": "unet_name"
+                },
+                "dequant_dtype": {
+                  "kind": "copy",
+                  "input": "dequant_dtype"
+                },
+                "patch_dtype": {
+                  "kind": "copy",
+                  "input": "patch_dtype"
+                },
+                "patch_on_device": {
+                  "kind": "copy",
+                  "input": "patch_on_device"
+                }
+              },
+              "outputs": {
+                "MODEL": "MODEL"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dinkster.models.clip_loader": {
+      "schemaVersion": 2,
+      "nodeType": "dinkster.models.clip_loader",
+      "version": 1,
+      "displayName": "Load CLIP",
+      "category": "model/loaders",
+      "description": "Recipes:\nsd: clip-l\nstable cascade: clip-g\nsd3: t5 xxl / clip-g / clip-l\nstable audio: t5 base\nmochi: t5 xxl\ncogvideox: t5 xxl (226-token padding)\ncosmos: old t5 xxl\nlumina2: gemma 2 2B\nwan: umt5 xxl\nhidream: llama-3.1 (Recommend) or t5\nomnigen2: qwen vl 2.5 3B\njoyimage: qwen3-vl 8B\nlens: gpt-oss-20b\npixeldit: gemma 2 2B elm\nminimax: MiniMax H3 Qwen3-VL or Music3 Qwen/RVQ\nflux3: qwen3-vl 4B\nfibo2: qwen3-vl 4B",
+      "idempotent": true,
+      "interface": [],
+      "body": [
+        {
+          "kind": "input",
+          "id": "clip_name",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [
+              "application/octet-stream"
+            ],
+            "kind": "model/text-encoder"
+          }
+        },
+        {
+          "kind": "input",
+          "id": "type",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "COMBO"
+            ]
+          },
+          "required": true,
+          "default": "stable_diffusion",
+          "widget": {
+            "type": "COMBO",
+            "options": [
+              {
+                "value": "stable_diffusion"
+              },
+              {
+                "value": "stable_cascade"
+              },
+              {
+                "value": "sd3"
+              },
+              {
+                "value": "stable_audio"
+              },
+              {
+                "value": "mochi"
+              },
+              {
+                "value": "ltxv"
+              },
+              {
+                "value": "pixart"
+              },
+              {
+                "value": "cosmos"
+              },
+              {
+                "value": "lumina2"
+              },
+              {
+                "value": "wan"
+              },
+              {
+                "value": "hidream"
+              },
+              {
+                "value": "chroma"
+              },
+              {
+                "value": "ace"
+              },
+              {
+                "value": "omnigen2"
+              },
+              {
+                "value": "qwen_image"
+              },
+              {
+                "value": "hunyuan_image"
+              },
+              {
+                "value": "flux2"
+              },
+              {
+                "value": "ovis"
+              },
+              {
+                "value": "longcat_image"
+              },
+              {
+                "value": "cogvideox"
+              },
+              {
+                "value": "lens"
+              },
+              {
+                "value": "pixeldit"
+              },
+              {
+                "value": "ideogram4"
+              },
+              {
+                "value": "boogu"
+              },
+              {
+                "value": "krea2"
+              },
+              {
+                "value": "joyimage"
+              },
+              {
+                "value": "mage"
+              },
+              {
+                "value": "minimax"
+              },
+              {
+                "value": "yue2"
+              },
+              {
+                "value": "flux3"
+              },
+              {
+                "value": "moss_image"
+              },
+              {
+                "value": "fibo2"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "section",
+          "id": "advanced",
+          "label": "Advanced",
+          "rows": [
+            {
+              "kind": "input",
+              "id": "device",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "COMBO"
+                ]
+              },
+              "required": false,
+              "default": "default",
+              "widget": {
+                "type": "COMBO",
+                "options": [
+                  {
+                    "value": "default"
+                  },
+                  {
+                    "value": "cpu"
+                  }
+                ]
+              }
+            }
+          ],
+          "collapsed": true
+        },
+        {
+          "kind": "output",
+          "id": "CLIP",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "CLIP"
+            ]
+          }
+        }
+      ],
+      "searchTerms": [
+        "CLIPLoader"
+      ],
+      "replacements": [
+        {
+          "from": "CLIPLoader",
+          "cases": [
+            {
+              "to": "dinkster.models.clip_loader",
+              "inputs": {
+                "clip_name": {
+                  "kind": "copy",
+                  "input": "clip_name"
+                },
+                "type": {
+                  "kind": "copy",
+                  "input": "type"
+                },
+                "device": {
+                  "kind": "copy",
+                  "input": "device"
+                }
+              },
+              "outputs": {
+                "CLIP": "CLIP"
+              }
+            }
+          ]
+        },
+        {
+          "from": "CLIPLoaderGGUF",
+          "migration": {
+            "historicalInputs": [
+              "clip_name",
+              "type"
+            ]
+          },
+          "sourceBody": [
+            {
+              "kind": "input",
+              "id": "clip_name",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [
+                  "application/octet-stream"
+                ],
+                "kind": "model/text-encoder"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "type",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "COMBO"
+                ]
+              },
+              "required": true,
+              "default": "stable_diffusion",
+              "widget": {
+                "type": "COMBO",
+                "options": [
+                  {
+                    "value": "stable_diffusion"
+                  },
+                  {
+                    "value": "stable_cascade"
+                  },
+                  {
+                    "value": "sd3"
+                  },
+                  {
+                    "value": "stable_audio"
+                  },
+                  {
+                    "value": "mochi"
+                  },
+                  {
+                    "value": "ltxv"
+                  },
+                  {
+                    "value": "pixart"
+                  },
+                  {
+                    "value": "cosmos"
+                  },
+                  {
+                    "value": "lumina2"
+                  },
+                  {
+                    "value": "wan"
+                  },
+                  {
+                    "value": "hidream"
+                  },
+                  {
+                    "value": "chroma"
+                  },
+                  {
+                    "value": "ace"
+                  },
+                  {
+                    "value": "omnigen2"
+                  },
+                  {
+                    "value": "qwen_image"
+                  },
+                  {
+                    "value": "hunyuan_image"
+                  },
+                  {
+                    "value": "flux2"
+                  },
+                  {
+                    "value": "ovis"
+                  },
+                  {
+                    "value": "longcat_image"
+                  },
+                  {
+                    "value": "cogvideox"
+                  },
+                  {
+                    "value": "lens"
+                  },
+                  {
+                    "value": "pixeldit"
+                  },
+                  {
+                    "value": "ideogram4"
+                  },
+                  {
+                    "value": "boogu"
+                  },
+                  {
+                    "value": "krea2"
+                  },
+                  {
+                    "value": "joyimage"
+                  },
+                  {
+                    "value": "mage"
+                  },
+                  {
+                    "value": "minimax"
+                  },
+                  {
+                    "value": "yue2"
+                  },
+                  {
+                    "value": "flux3"
+                  },
+                  {
+                    "value": "moss_image"
+                  },
+                  {
+                    "value": "fibo2"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "output",
+              "id": "CLIP",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "CLIP"
+                ]
+              }
+            }
+          ],
+          "cases": [
+            {
+              "to": "dinkster.models.clip_loader",
+              "inputs": {
+                "clip_name": {
+                  "kind": "copy",
+                  "input": "clip_name"
+                },
+                "type": {
+                  "kind": "copy",
+                  "input": "type"
+                }
+              },
+              "outputs": {
+                "CLIP": "CLIP"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dinkster.models.dual_clip_loader": {
+      "schemaVersion": 2,
+      "nodeType": "dinkster.models.dual_clip_loader",
+      "version": 1,
+      "displayName": "Load CLIP (Dual)",
+      "category": "model/loaders",
+      "description": "Recipes:\nsdxl: clip-l, clip-g\nsd3: clip-l, clip-g / clip-l, t5 / clip-g, t5\nflux: clip-l, t5\nhidream: at least one of t5 or llama, recommended t5 and llama\nhunyuan_image: qwen2.5vl 7b and byt5 small\nnewbie: gemma-3-4b-it, jina clip v2",
+      "idempotent": true,
+      "interface": [],
+      "body": [
+        {
+          "kind": "input",
+          "id": "clip_name1",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [
+              "application/octet-stream"
+            ],
+            "kind": "model/text-encoder"
+          }
+        },
+        {
+          "kind": "input",
+          "id": "clip_name2",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [
+              "application/octet-stream"
+            ],
+            "kind": "model/text-encoder"
+          }
+        },
+        {
+          "kind": "input",
+          "id": "type",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "COMBO"
+            ]
+          },
+          "required": true,
+          "default": "sdxl",
+          "widget": {
+            "type": "COMBO",
+            "options": [
+              {
+                "value": "sdxl"
+              },
+              {
+                "value": "sd3"
+              },
+              {
+                "value": "flux"
+              },
+              {
+                "value": "hunyuan_video"
+              },
+              {
+                "value": "hidream"
+              },
+              {
+                "value": "hunyuan_image"
+              },
+              {
+                "value": "hunyuan_video_15"
+              },
+              {
+                "value": "kandinsky5"
+              },
+              {
+                "value": "kandinsky5_image"
+              },
+              {
+                "value": "ltxv"
+              },
+              {
+                "value": "newbie"
+              },
+              {
+                "value": "ace"
+              }
+            ]
+          }
+        },
+        {
+          "kind": "section",
+          "id": "advanced",
+          "label": "Advanced",
+          "rows": [
+            {
+              "kind": "input",
+              "id": "device",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "COMBO"
+                ]
+              },
+              "required": false,
+              "default": "default",
+              "widget": {
+                "type": "COMBO",
+                "options": [
+                  {
+                    "value": "default"
+                  },
+                  {
+                    "value": "cpu"
+                  }
+                ]
+              }
+            }
+          ],
+          "collapsed": true
+        },
+        {
+          "kind": "output",
+          "id": "CLIP",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "CLIP"
+            ]
+          }
+        }
+      ],
+      "searchTerms": [
+        "DualCLIPLoader"
+      ],
+      "replacements": [
+        {
+          "from": "DualCLIPLoader",
+          "cases": [
+            {
+              "to": "dinkster.models.dual_clip_loader",
+              "inputs": {
+                "clip_name1": {
+                  "kind": "copy",
+                  "input": "clip_name1"
+                },
+                "clip_name2": {
+                  "kind": "copy",
+                  "input": "clip_name2"
+                },
+                "type": {
+                  "kind": "copy",
+                  "input": "type"
+                },
+                "device": {
+                  "kind": "copy",
+                  "input": "device"
+                }
+              },
+              "outputs": {
+                "CLIP": "CLIP"
+              }
+            }
+          ]
+        },
+        {
+          "from": "DualCLIPLoaderGGUF",
+          "migration": {
+            "historicalInputs": [
+              "clip_name1",
+              "clip_name2",
+              "type"
+            ]
+          },
+          "sourceBody": [
+            {
+              "kind": "input",
+              "id": "clip_name1",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [
+                  "application/octet-stream"
+                ],
+                "kind": "model/text-encoder"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "clip_name2",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [
+                  "application/octet-stream"
+                ],
+                "kind": "model/text-encoder"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "type",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "COMBO"
+                ]
+              },
+              "required": true,
+              "default": "sdxl",
+              "widget": {
+                "type": "COMBO",
+                "options": [
+                  {
+                    "value": "sdxl"
+                  },
+                  {
+                    "value": "sd3"
+                  },
+                  {
+                    "value": "flux"
+                  },
+                  {
+                    "value": "hunyuan_video"
+                  },
+                  {
+                    "value": "hidream"
+                  },
+                  {
+                    "value": "hunyuan_image"
+                  },
+                  {
+                    "value": "hunyuan_video_15"
+                  },
+                  {
+                    "value": "kandinsky5"
+                  },
+                  {
+                    "value": "kandinsky5_image"
+                  },
+                  {
+                    "value": "ltxv"
+                  },
+                  {
+                    "value": "newbie"
+                  },
+                  {
+                    "value": "ace"
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "output",
+              "id": "CLIP",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "CLIP"
+                ]
+              }
+            }
+          ],
+          "cases": [
+            {
+              "to": "dinkster.models.dual_clip_loader",
+              "inputs": {
+                "clip_name1": {
+                  "kind": "copy",
+                  "input": "clip_name1"
+                },
+                "clip_name2": {
+                  "kind": "copy",
+                  "input": "clip_name2"
+                },
+                "type": {
+                  "kind": "copy",
+                  "input": "type"
+                }
+              },
+              "outputs": {
+                "CLIP": "CLIP"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dinkster.models.triple_clip_loader": {
+      "schemaVersion": 2,
+      "nodeType": "dinkster.models.triple_clip_loader",
+      "version": 1,
+      "displayName": "Load CLIP (Triple)",
+      "category": "model/loaders",
+      "description": "Recipes:\nsd3: clip-l, clip-g, t5",
+      "idempotent": true,
+      "interface": [],
+      "body": [
+        {
+          "kind": "input",
+          "id": "clip_name1",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [],
+            "kind": "model/text-encoder"
+          }
+        },
+        {
+          "kind": "input",
+          "id": "clip_name2",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [],
+            "kind": "model/text-encoder"
+          }
+        },
+        {
+          "kind": "input",
+          "id": "clip_name3",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [],
+            "kind": "model/text-encoder"
+          }
+        },
+        {
+          "kind": "output",
+          "id": "CLIP",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "CLIP"
+            ]
+          }
+        }
+      ],
+      "searchTerms": [
+        "TripleCLIPLoader"
+      ],
+      "replacements": [
+        {
+          "from": "TripleCLIPLoader",
+          "cases": [
+            {
+              "to": "dinkster.models.triple_clip_loader",
+              "inputs": {
+                "clip_name1": {
+                  "kind": "copy",
+                  "input": "clip_name1"
+                },
+                "clip_name2": {
+                  "kind": "copy",
+                  "input": "clip_name2"
+                },
+                "clip_name3": {
+                  "kind": "copy",
+                  "input": "clip_name3"
+                }
+              },
+              "outputs": {
+                "CLIP": "CLIP"
+              }
+            }
+          ]
+        },
+        {
+          "from": "TripleCLIPLoaderGGUF",
+          "migration": {
+            "historicalInputs": [
+              "clip_name1",
+              "clip_name2",
+              "clip_name3"
+            ]
+          },
+          "sourceBody": [
+            {
+              "kind": "input",
+              "id": "clip_name1",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [],
+                "kind": "model/text-encoder"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "clip_name2",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [],
+                "kind": "model/text-encoder"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "clip_name3",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [],
+                "kind": "model/text-encoder"
+              }
+            },
+            {
+              "kind": "output",
+              "id": "CLIP",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "CLIP"
+                ]
+              }
+            }
+          ],
+          "cases": [
+            {
+              "to": "dinkster.models.triple_clip_loader",
+              "inputs": {
+                "clip_name1": {
+                  "kind": "copy",
+                  "input": "clip_name1"
+                },
+                "clip_name2": {
+                  "kind": "copy",
+                  "input": "clip_name2"
+                },
+                "clip_name3": {
+                  "kind": "copy",
+                  "input": "clip_name3"
+                }
+              },
+              "outputs": {
+                "CLIP": "CLIP"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dinkster.models.quadruple_clip_loader": {
+      "schemaVersion": 2,
+      "nodeType": "dinkster.models.quadruple_clip_loader",
+      "version": 1,
+      "displayName": "Load CLIP (Quadruple)",
+      "category": "model/loaders",
+      "description": "Recipes:\nhidream: long clip-l, long clip-g, t5xxl, llama_8b_3.1_instruct",
+      "idempotent": true,
+      "interface": [],
+      "body": [
+        {
+          "kind": "input",
+          "id": "clip_name1",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [],
+            "kind": "model/text-encoder"
+          }
+        },
+        {
+          "kind": "input",
+          "id": "clip_name2",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [],
+            "kind": "model/text-encoder"
+          }
+        },
+        {
+          "kind": "input",
+          "id": "clip_name3",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [],
+            "kind": "model/text-encoder"
+          }
+        },
+        {
+          "kind": "input",
+          "id": "clip_name4",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "ASSET"
+            ]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [],
+            "kind": "model/text-encoder"
+          }
+        },
+        {
+          "kind": "output",
+          "id": "CLIP",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "CLIP"
+            ]
+          }
+        }
+      ],
+      "searchTerms": [
+        "QuadrupleCLIPLoader"
+      ],
+      "replacements": [
+        {
+          "from": "QuadrupleCLIPLoader",
+          "cases": [
+            {
+              "to": "dinkster.models.quadruple_clip_loader",
+              "inputs": {
+                "clip_name1": {
+                  "kind": "copy",
+                  "input": "clip_name1"
+                },
+                "clip_name2": {
+                  "kind": "copy",
+                  "input": "clip_name2"
+                },
+                "clip_name3": {
+                  "kind": "copy",
+                  "input": "clip_name3"
+                },
+                "clip_name4": {
+                  "kind": "copy",
+                  "input": "clip_name4"
+                }
+              },
+              "outputs": {
+                "CLIP": "CLIP"
+              }
+            }
+          ]
+        },
+        {
+          "from": "QuadrupleCLIPLoaderGGUF",
+          "migration": {
+            "historicalInputs": [
+              "clip_name1",
+              "clip_name2",
+              "clip_name3",
+              "clip_name4"
+            ]
+          },
+          "sourceBody": [
+            {
+              "kind": "input",
+              "id": "clip_name1",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [],
+                "kind": "model/text-encoder"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "clip_name2",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [],
+                "kind": "model/text-encoder"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "clip_name3",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [],
+                "kind": "model/text-encoder"
+              }
+            },
+            {
+              "kind": "input",
+              "id": "clip_name4",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "ASSET"
+                ]
+              },
+              "required": true,
+              "widget": {
+                "type": "ASSET",
+                "accept": [],
+                "kind": "model/text-encoder"
+              }
+            },
+            {
+              "kind": "output",
+              "id": "CLIP",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "CLIP"
+                ]
+              }
+            }
+          ],
+          "cases": [
+            {
+              "to": "dinkster.models.quadruple_clip_loader",
+              "inputs": {
+                "clip_name1": {
+                  "kind": "copy",
+                  "input": "clip_name1"
+                },
+                "clip_name2": {
+                  "kind": "copy",
+                  "input": "clip_name2"
+                },
+                "clip_name3": {
+                  "kind": "copy",
+                  "input": "clip_name3"
+                },
+                "clip_name4": {
+                  "kind": "copy",
+                  "input": "clip_name4"
+                }
+              },
+              "outputs": {
+                "CLIP": "CLIP"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dinkster.utilities.preview_any": {
+      "schemaVersion": 2,
+      "nodeType": "dinkster.utilities.preview_any",
+      "version": 1,
+      "displayName": "Preview as Text",
+      "category": "utilities",
+      "description": "Preview any input value as text.",
+      "idempotent": true,
+      "interface": [],
+      "body": [
+        {
+          "kind": "output",
+          "id": "STRING",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "STRING"
+            ]
+          },
+          "preview": true,
+          "mirror": {
+            "formula": "'None' if held == None else str(held)"
+          }
+        },
+        {
+          "kind": "input",
+          "id": "source",
+          "type": {
+            "kind": "variable",
+            "templateId": "source_type"
+          },
+          "required": true
+        },
+        {
+          "kind": "output",
+          "id": "source",
+          "type": {
+            "kind": "variable",
+            "templateId": "source_type"
+          },
+          "mirror": {
+            "formula": "held if known(held) else held_list"
+          }
+        }
+      ],
+      "searchTerms": [
+        "preview",
+        "preview text",
+        "show output",
+        "inspect",
+        "debug",
+        "print value",
+        "show text",
+        "PreviewAny"
+      ],
+      "replacements": [
+        {
+          "from": "PreviewAny",
+          "cases": [
+            {
+              "to": "dinkster.utilities.preview_any",
+              "inputs": {
+                "source": {
+                  "kind": "copy",
+                  "input": "source"
+                }
+              },
+              "outputs": {
+                "STRING": "STRING",
+                "source": "source"
+              }
+            }
+          ]
+        }
+      ],
+      "outputNode": true,
+      "inputValues": true,
+      "mirrorBindings": {
+        "held": {
+          "input": "source",
+          "shape": "scalar",
+          "members": false
+        },
+        "held_list": {
+          "input": "source",
+          "shape": "list",
+          "members": false
+        }
+      }
+    }
+  }
+}
