@@ -202,6 +202,16 @@ export type TemplateCollectionRef = (
   readonly models: readonly { readonly name: string; readonly here: boolean; readonly size?: number }[]
 }
 
+/** A template's model family group: its declared family, else "No models" or "Other" by whether it needs models. */
+export const templateFamily = (ref: TemplateCollectionRef, message: (key: string) => string): string =>
+  ref.template.family ?? message(ref.models.length === 0 ? 'templatesPage.noModels' : 'templateGallery.family.other')
+
+/** Family groups in display order: alphabetical, with "No models" last. */
+export const sortTemplateFamilies = (families: Iterable<string>, message: (key: string) => string): string[] => {
+  const none = message('templatesPage.noModels')
+  return [...new Set(families)].sort((a, b) => a === none ? 1 : b === none ? -1 : a.localeCompare(b))
+}
+
 export type TemplateCollectionBackend = Pick<Extract<Backend, { protocol: 'dinkster' }>, 'id' | 'label' | 'connection'> & {
   readonly registry: Pick<Backend['registry'], 'get'>
 }
