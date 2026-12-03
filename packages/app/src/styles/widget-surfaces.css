@@ -9,6 +9,8 @@
   gap: 0;
   overflow: visible;
   pointer-events: auto;
+  /* The shared bar takes the gutter the canvas keeps for its bar, at the canvas's scale. */
+  --dinkster-scrollbar-size: calc(var(--box-scrollbar-width) + var(--box-scrollbar-inset));
 }
 
 /* A field open in its row takes the pointer, so a click inside it moves the
@@ -71,8 +73,6 @@
   resize: none;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  /* auto keeps the field's own width in Firefox and lets its 6px WebKit scrollbar own the layout width in Chromium. */
-  scrollbar-width: auto;
 }
 
 /* The box's own outline marks it open; the shared field focus ring would
@@ -83,22 +83,8 @@
   box-shadow: none;
 }
 
-.widget-editor.widget-editor-in-node textarea::-webkit-scrollbar {
-  width: var(--multiline-scrollbar-width, 6px);
-  height: var(--multiline-scrollbar-width, 6px);
-}
-.widget-editor.widget-editor-in-node textarea::-webkit-scrollbar-thumb {
-  min-height: calc(var(--multiline-scrollbar-width, 6px) + var(--multiline-scrollbar-width, 6px));
-}
-/* The box draws its own scrollbar as the canvas draws it; the native one
-   stays over it, unseen, so it still drags. */
-.widget-editor.widget-editor-in-node textarea::-webkit-scrollbar-track,
-.widget-editor.widget-editor-in-node textarea::-webkit-scrollbar-thumb {
-  background: transparent;
-}
-
 /* The open box keeps what the canvas paints around its text: the padding
-   that clips scrolled text, the scrollbar, and the bar near the bottom edge.
+   that clips scrolled text and the bar near the bottom edge.
    The editor sets their geometry in screen pixels. */
 .widget-editor-in-node-mask {
   position: absolute;
@@ -113,24 +99,6 @@
 }
 .widget-editor-in-node-mask-bottom {
   bottom: 0;
-}
-.widget-editor-in-node-track,
-.widget-editor-in-node-thumb {
-  position: absolute;
-  right: var(--box-scrollbar-inset);
-  width: var(--box-scrollbar-width);
-  border-radius: calc(var(--box-scrollbar-width) / 2);
-  pointer-events: none;
-}
-.widget-editor-in-node-track {
-  top: var(--box-label);
-  height: var(--box-track-height);
-  background: var(--dinkster-surface-canvas);
-}
-.widget-editor-in-node-thumb {
-  top: calc(var(--box-label) + var(--box-thumb-top));
-  height: var(--box-thumb-height);
-  background: var(--dinkster-text-disabled);
 }
 .widget-editor-in-node-edge {
   position: absolute;
@@ -169,7 +137,7 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: var(--dinkster-space-4);
-  scrollbar-gutter: stable;
+  padding-inline-end: calc(var(--dinkster-space-4) + var(--dinkster-scrollbar-size));
 }
 
 .suggestion-surface-option {
@@ -546,7 +514,7 @@
 .asset-decision-summary dt { color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .asset-decision-summary dd { margin: 0; color: var(--dinkster-text-primary); font-size: var(--dinkster-type-section-size); font-weight: var(--dinkster-weight-bold); line-height: var(--dinkster-type-section-line); }
 .asset-decision .product-action-buttons > .product-button { white-space: nowrap; }
-.asset-decision-list { display: grid; flex: 1; min-height: 0; margin: 0; padding: var(--dinkster-space-4); overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; list-style: none; }
+.asset-decision-list { display: grid; flex: 1; min-height: 0; margin: 0; padding: var(--dinkster-space-4); overflow: auto; overscroll-behavior: contain; padding-inline-end: calc(var(--dinkster-space-4) + var(--dinkster-scrollbar-size)); list-style: none; }
 .asset-decision-list:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; border-radius: var(--dinkster-radius-control); }
 .asset-decision-row { display: flex; min-width: 0; align-items: flex-start; gap: var(--dinkster-space-8); }
 .asset-decision-row .asset-decision-checkbox { min-width: var(--dinkster-input-primary-height); min-height: var(--dinkster-input-primary-height); margin: calc(var(--dinkster-space-4) * -1); }

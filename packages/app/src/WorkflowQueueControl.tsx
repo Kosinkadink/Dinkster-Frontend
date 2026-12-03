@@ -3,7 +3,7 @@ import type { ExecutionState } from '@dinkster/client'
 import { executionKey, type ExecutionRef, type LineageId } from '@dinkster/core'
 import Play from 'lucide-solid/icons/play'
 import List from 'lucide-solid/icons/list'
-import { ProductButton, ProductCancelButton, ProductRunActivity } from '@dinkster/ui'
+import { ProductButton, ProductCancelButton, ProductRunActivity, ProductScrollbar } from '@dinkster/ui'
 import { executionActivity } from './execution-activity.js'
 import { useAppMessage } from './locale.js'
 import { executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
@@ -224,6 +224,7 @@ export function WorkflowQueueControl(props: {
                 </RunSection>
               </Show>
             </div>
+            <ProductScrollbar />
           </Show>
         </section>
       </Show>

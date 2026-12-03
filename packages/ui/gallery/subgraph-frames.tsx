@@ -15,7 +15,7 @@ import {
   type WidgetMeasure,
 } from '@dinkster/canvas'
 import { sceneOf, type Graph } from '../../canvas/gallery/switch-primitive.js'
-import { ProductButton } from '../src/index.js'
+import { ProductButton, ProductScrollbar } from '../src/index.js'
 
 const image = { kind: 'concrete' as const, name: 'IMAGE' }
 const input: InputSpec = { kind: 'input', id: 'image', displayName: 'image', type: image, optional: false }
@@ -229,7 +229,7 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
     onCleanup(() => { renderer.dispose(); delete canvas.dataset.ready })
   })
 
-  return <figure class="dinkster-canvas-example">
+  return <><figure class="dinkster-canvas-example">
     <div class="dinkster-actions">
       <ProductButton onClick={() => setOpened(!opened())}>{opened() ? 'Close' : 'Open in place'}</ProductButton>
       {props.id === 'selection' && <>
@@ -242,7 +242,7 @@ function FrameExample(props: { id: Example; registry: WidgetRegistry; theme: 'da
       <canvas ref={canvas} role="img" aria-label={examples.find((example) => example.id === props.id)!.title} data-example={props.id} />
     </div>
     <figcaption class="dinkster-metadata">{opened() ? props.id === 'view' ? 'Closed node beside its opened frame' : 'Opened frame' : 'Closed node'}</figcaption>
-  </figure>
+  </figure><ProductScrollbar /></>
 }
 
 export function SubgraphFramesGallery(props: { registry: WidgetRegistry; theme: 'dark' | 'light' }) {

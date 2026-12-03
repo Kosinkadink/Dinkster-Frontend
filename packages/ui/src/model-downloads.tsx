@@ -23,6 +23,7 @@ import {
 } from './controls.js'
 import { ProductProgress } from './messages.js'
 import { ProductMenu } from './menu.js'
+import { ProductScrollbar } from './scroll.js'
 
 interface RowAction {
   readonly label: string
@@ -434,6 +435,7 @@ export function ProductModelDownloads(props: {
       >
         <Index each={props.rows}>{(row) => <ModelRow row={row()} />}</Index>
       </ul>
+      <ProductScrollbar target={() => list} />
       <footer class="dinkster-model-download-footer">
         <p
           class="dinkster-description"

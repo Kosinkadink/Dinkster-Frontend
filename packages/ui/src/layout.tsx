@@ -22,6 +22,7 @@ import { ProductIcon } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { useFieldFocus } from './field-focus.js'
 import { ProductTooltip } from './tooltip.js'
+import { ProductScrollbar } from './scroll.js'
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from './tooltip-controller.js'
 
 export function ProductBrandMark() {
@@ -438,6 +439,7 @@ export function ProductShell(props: {
   const navigationId = createUniqueId()
   let navigationToggle!: HTMLButtonElement
   let sidebar!: HTMLElement
+  let nav!: HTMLElement
   let main!: HTMLElement
   const select = (event: MouseEvent, href: string) => {
     if (
@@ -519,6 +521,7 @@ export function ProductShell(props: {
         <Show when={props.navigation.length > 0}>
           <aside class="dinkster-sidebar" data-open={open()} ref={sidebar}>
             <nav
+              ref={nav}
               id={navigationId}
               class="dinkster-nav"
               aria-label={strings.mainNavigation}
@@ -565,7 +568,9 @@ export function ProductShell(props: {
                 }}
               </For>
             </nav>
+            <ProductScrollbar target={() => nav} />
           </aside>
+          <ProductScrollbar target={() => sidebar} />
         </Show>
         <main
           class="dinkster-page"
@@ -577,6 +582,7 @@ export function ProductShell(props: {
         </main>
       </div>
       <Show when={tooltip()}>{(tip) => <ProductTooltip tip={tip()} label={strings.contextHelp} />}</Show>
+      <ProductScrollbar page />
     </div>
   )
 }
@@ -703,8 +709,11 @@ export function ProductTable<T>(props: {
   columns: readonly { label: string; cell: (row: T) => JSX.Element }[]
   rows: readonly T[]
 }) {
+  let scroll!: HTMLDivElement
   return (
+    <>
     <div
+      ref={scroll}
       class="dinkster-table-scroll"
       data-variant={props.variant}
       role="region"
@@ -733,6 +742,8 @@ export function ProductTable<T>(props: {
         </tbody>
       </table>
     </div>
+    <ProductScrollbar target={() => scroll} />
+    </>
   )
 }
 

@@ -21,6 +21,7 @@ import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import { ProductButton, ProductIcon, ProductTextInput } from './controls.js'
 import { ProductDisclosure } from './account.js'
 import { ProductProgress } from './messages.js'
+import { ProductScrollbar } from './scroll.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
 /** One project in the projects page's list. */
@@ -48,6 +49,8 @@ export function ProductProjectsView(props: {
 }) {
   let backButton: HTMLDivElement | undefined
   let viewport!: HTMLDivElement
+  let listPanel!: HTMLDivElement
+  let detailPanel!: HTMLDivElement
   const keepVisibleFocus = (target: EventTarget | null) => {
     const panel = (target as Element | null)?.closest('.dinkster-projects-panel')
     if (!panel) return
@@ -116,13 +119,15 @@ export function ProductProjectsView(props: {
           data-narrow-panel={props.narrowPanel ?? 'detail'}
         >
           <Show when={props.list}>
-            <div class="dinkster-projects-panel dinkster-projects-list">
+            <div ref={listPanel} class="dinkster-projects-panel dinkster-projects-list">
               {props.list}
             </div>
+            <ProductScrollbar target={() => listPanel} />
           </Show>
-          <div class="dinkster-projects-panel dinkster-projects-detail">
+          <div ref={detailPanel} class="dinkster-projects-panel dinkster-projects-detail">
             {props.children}
           </div>
+          <ProductScrollbar target={() => detailPanel} />
         </div>
       </div>
     </ProjectBack.Provider>

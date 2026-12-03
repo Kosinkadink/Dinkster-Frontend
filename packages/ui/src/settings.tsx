@@ -4,6 +4,7 @@ import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton } from
 import { ProductContextMenu, type ProductMenu } from './menu.js'
 import { ProductSearch, ProductSearchText } from './search.js'
 import { ProductShortcut } from './shortcut.js'
+import { ProductScrollbar } from './scroll.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
 /** The caller owns recording, cancellation and stored bindings. */
@@ -92,6 +93,9 @@ export function ProductSettingsPage(props: {
 }) {
   const heading = createUniqueId()
   let navigation!: HTMLElement
+  let sidebar!: HTMLElement
+  let main!: HTMLDivElement
+  let content!: HTMLDivElement
   const [cutStart, setCutStart] = createSignal(false)
   const [cutEnd, setCutEnd] = createSignal(false)
   const measure = () => {
@@ -105,7 +109,7 @@ export function ProductSettingsPage(props: {
     onCleanup(() => observer.disconnect())
   })
   return <div class="dinkster-settings" role="region" aria-labelledby={heading} data-searching={props.search.query.trim() !== ''}>
-    <aside class="dinkster-settings-sidebar">
+    <aside ref={sidebar} class="dinkster-settings-sidebar">
       <h1 id={heading} class="dinkster-title">{props.title}</h1>
       <nav ref={navigation} aria-label={props.groupsLabel} onScroll={measure} data-cut-start={cutStart()} data-cut-end={cutEnd()}>
         <For each={props.groups}>{(group) => <a
@@ -115,13 +119,17 @@ export function ProductSettingsPage(props: {
           onClick={(event) => { event.preventDefault(); props.onGroup(group.id) }}
         >{group.label}</a>}</For>
       </nav>
+      <ProductScrollbar target={() => navigation} />
     </aside>
-    <div class="dinkster-settings-main">
+    <ProductScrollbar target={() => sidebar} />
+    <div ref={main} class="dinkster-settings-main">
       <ProductSearch {...props.search} resultsVisible={props.search.query.trim() !== ''} />
       <Show when={props.search.query.trim() === ''}>
-        <div class="dinkster-settings-content">{props.children}</div>
+        <div ref={content} class="dinkster-settings-content">{props.children}</div>
+        <ProductScrollbar target={() => content} />
       </Show>
     </div>
+    <ProductScrollbar target={() => main} />
   </div>
 }
 

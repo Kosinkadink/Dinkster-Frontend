@@ -617,14 +617,15 @@ A popover or dialog counts on its own, and so does a confirmation step that
 replaces the button that opened it.
 
 Every scrolling surface in the app, the gallery and the site uses one scrollbar
-from the shared stylesheet: `scrollbar-size` (8 px) with no track or arrows, so
-the surface behind shows, and a fully rounded thumb 1 px clear of each side.
-The thumb is `border-subtle` at rest, `border-hover` under the pointer and
-`border-strong` while dragged. Firefox, which has no `::-webkit-scrollbar`,
-gets `scrollbar-width: thin` with the resting color on a transparent track.
-Chrome ignores the WebKit rules on an element that sets `scrollbar-width` or
-`scrollbar-color`, so a surface does not set either; it may reserve the space
-with `scrollbar-gutter: stable`.
+that Dinkster draws itself, `ProductScrollbar`, and no surface shows the
+browser's, so every browser shows the same bar: `scrollbar-size` (8 px) with
+no track or arrows, so the surface behind shows, and a fully rounded thumb 1 px
+clear of each side. The thumb is `border-subtle` at rest, `border-hover` under
+the pointer and `border-strong` while dragged. Render it right after the
+scrolling element, or inside a popover or floating surface with `inside`. The
+bar overlays the element's inline end; a surface that keeps that space clear
+pads for `--dinkster-scrollbar-size`. The canvas paints a text box's bar the
+same way.
 
 `pnpm check:raw-controls` also rejects undefined `--dinkster-*` references in
 app TypeScript and every app stylesheet. Use a name from the shared projection
