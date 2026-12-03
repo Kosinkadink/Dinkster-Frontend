@@ -26,11 +26,13 @@ const folderLabel = (parent: string | undefined, root: string | undefined) =>
 function ModelSourceChoices(props: { readonly sources: readonly string[]; readonly name: string; readonly check: (source: string) => void }) {
   const message = useAppMessage()
   const [source, setSource] = createSignal('')
+  const [sourceMissing, setSourceMissing] = createSignal(false)
+  const choose = (value: string) => { setSource(value); setSourceMissing(false) }
   return <div class="dinkster-model-download-source">
-    <For each={props.sources}>{(url) => <ProductRadio name={props.name} label={url} checked={source() === url} onChange={() => setSource(url)} />}</For>
+    <For each={props.sources}>{(url) => <ProductRadio name={props.name} label={url} checked={source() === url} onChange={() => choose(url)} />}</For>
     <div class="dinkster-model-download-source-check">
-      <ProductField label={message('modelDownloads.pasteSource')}>{(attributes) => <ProductTextInput id={attributes.id} type="url" value={source()} onInput={(event) => setSource(event.currentTarget.value)} />}</ProductField>
-      <ProductButton icon={RotateCw} disabled={!source()} onClick={() => props.check(source())}>{message('modelDownloads.check')}</ProductButton>
+      <ProductField label={message('modelDownloads.pasteSource')} error={sourceMissing() ? message('modelDownloads.sourceMissing') : ''}>{(attributes) => <ProductTextInput id={attributes.id} aria-describedby={attributes['aria-describedby']} aria-invalid={attributes['aria-invalid']} type="url" value={source()} onInput={(event) => choose(event.currentTarget.value)} />}</ProductField>
+      <ProductButton icon={RotateCw} onClick={() => { if (source()) props.check(source()); else setSourceMissing(true) }}>{message('modelDownloads.check')}</ProductButton>
     </div>
   </div>
 }

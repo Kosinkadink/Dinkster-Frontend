@@ -502,6 +502,7 @@ it.each([true, false])('adds a model folder with download destination enabled: %
 it.each([true, false])('keeps a refused mount form and adds with saving allowed: %s', async (writable) => {
   const mounts: MountDescriptor[] = []
   let refused = true
+  let attempts = 0
   const connection = {
     principalGeneration: createCoreSignal(0),
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
@@ -509,6 +510,7 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
     fetchModelSettings: async () => ({ locations: [], settings: { locations: [] }, changesAllowed: true }),
     onMountsChanged: () => () => {},
     addMount: async (id: string, path: string, mode: 'read' | 'readwrite') => {
+      attempts++
       if (refused) throw new RequestFailure('POST', '/api/mounts', 400, 'Folder cannot be written to')
       const mount: MountDescriptor = { id, path, mode, state: 'ready' }
       mounts.push(mount)
@@ -523,6 +525,11 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
   ;[...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === 'Add a mount')!.click()
   expect(root.querySelector('h2')?.textContent).toBe('Add a mount')
   const field = (label: string) => root.querySelector<HTMLInputElement>(`#${[...root.querySelectorAll('label')].find((row) => row.textContent === label)!.htmlFor}`)!
+  const add = [...root.querySelectorAll<HTMLButtonElement>('button[type="submit"]')].find((button) => button.textContent === 'Add mount')!
+  expect(add.disabled).toBe(false)
+  add.click()
+  await vi.waitFor(() => expect([...root.querySelectorAll('.dinkster-field-error')].map((error) => error.textContent)).toEqual(['Choose a folder.', 'Enter a name.']))
+  expect(attempts).toBe(0)
   const folder = field('Folder'); folder.value = '/archive/plates'; folder.dispatchEvent(new Event('input', { bubbles: true }))
   const name = field('Name'); name.value = 'footage'; name.dispatchEvent(new Event('input', { bubbles: true }))
   const saving = root.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Allow saving to this folder"]')!

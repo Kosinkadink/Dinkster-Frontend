@@ -70,9 +70,13 @@ describe('ProjectsDialog', () => {
     await flush()
     const draft = root.querySelector<HTMLInputElement>('input[aria-label="New project name"]')!
     const create = root.querySelector<HTMLButtonElement>('[data-testid="projects-create"]')!
-    expect(create.disabled).toBe(true)
+    create.click()
+    await flush()
+    expect(root.querySelector('[data-testid="projects-create-name-missing"]')?.textContent).toBe('Enter a name.')
+    expect(rows(root)).toHaveLength(1)
     draft.value = 'Video experiments'
     draft.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(root.querySelector('[data-testid="projects-create-name-missing"]')).toBeNull()
     create.click()
     await flush()
     const created = rows(root)[1]!

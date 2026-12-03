@@ -9,7 +9,7 @@ import {
 import { canonicalBackendUrl } from './app-state.js'
 import { desktopBridge, type DesktopConnectionCredentials } from './desktop-bridge.js'
 import { useAppMessage } from './locale.js'
-import { ProductButton } from '@dinkster/ui'
+import { ProductButton, ProductFieldError } from '@dinkster/ui'
 import { ProductTextInput } from './ProductControls.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { scopedStorageKey } from './projects.js'
@@ -121,11 +121,14 @@ export function ConnectionCredentialControls(props: {
 }) {
   const message = useAppMessage()
   const [token, setToken] = createSignal('')
+  const [tokenMissing, setTokenMissing] = createSignal(false)
   const profiles = () => props.connections.matching(props.url)
   // Keep the profile identity captured when editing began: a removal in
   // another window must not turn a replacement into a new credential.
   const profileId = profiles()[0]?.id
   const save = async () => {
+    if (props.connections.busy()) return
+    if (!token().trim()) { setTokenMissing(true); return }
     if (await props.connections.saveToken(props.url, props.name, token().trim(), profileId)) {
       setToken('')
       props.onClose()
@@ -141,11 +144,12 @@ export function ConnectionCredentialControls(props: {
     </div>}</For>
     <form class="connection-profile-token-editor" onSubmit={(event) => { event.preventDefault(); void save() }}>
       <label>{message('connectionProfiles.label.accessTokenFor', { name: props.name })}
-        <ProductTextInput data-testid="profile-token-editor-input" type="password" autocomplete="off" value={token()} onInput={(event) => setToken(event.currentTarget.value)} />
+        <ProductTextInput data-testid="profile-token-editor-input" type="password" autocomplete="off" value={token()} aria-invalid={tokenMissing() ? 'true' : undefined} onInput={(event) => { setToken(event.currentTarget.value); setTokenMissing(false) }} />
       </label>
+      <Show when={tokenMissing()}><ProductFieldError testId="profile-token-missing">{message('connectionProfiles.error.tokenMissing')}</ProductFieldError></Show>
       <div class="dinkster-actions" data-layout="when-dirty">
         <ProductButton icon={X} disabled={props.connections.busy()} onClick={props.onClose}>{message('common.cancel')}</ProductButton>
-        <ProductButton icon={Save} data-testid="profile-token-save" type="submit" fill="solid" disabled={!token().trim() || props.connections.busy()}>{message('connectionProfiles.action.saveToken')}</ProductButton>
+        <ProductButton icon={Save} data-testid="profile-token-save" type="submit" fill="solid" disabled={props.connections.busy()}>{message('connectionProfiles.action.saveToken')}</ProductButton>
       </div>
     </form>
   </>

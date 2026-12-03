@@ -218,6 +218,7 @@ function AppViewColorPicker(props: {
   const displayed = (): string => /^#[0-9a-f]{6}$/i.test(props.value) ? props.value : '#ffffff'
   const [open, setOpen] = createSolidSignal(false)
   const [draft, setDraft] = createSolidSignal(props.value)
+  const [hexInvalid, setHexInvalid] = createSolidSignal(false)
   const [position, setPosition] = createSolidSignal({ left: 0, top: 0 })
   const [pending, setPending] = createSolidSignal(false)
   const [refusal, setRefusal] = createSolidSignal<string>()
@@ -254,15 +255,18 @@ function AppViewColorPicker(props: {
     if (!trigger) return
     const rect = trigger.getBoundingClientRect()
     setDraft(props.value)
+    setHexInvalid(false)
     setRefusal(undefined)
     setPosition({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 230)), top: rect.bottom + 4 })
     setOpen(true)
     queueMicrotask(() => field?.focus())
   }
   const commit = async (value: string): Promise<void> => {
-    if (!live || pending() || !/^#[0-9a-f]{6}$/i.test(value)) return
+    if (!live || pending()) return
+    if (!/^#[0-9a-f]{6}$/i.test(value)) { setHexInvalid(true); return }
     const current = ++generation
     setDraft(value)
+    setHexInvalid(false)
     setPending(true)
     setRefusal(undefined)
     try {
@@ -313,11 +317,12 @@ function AppViewColorPicker(props: {
             onPointerDown={(event) => event.stopPropagation()}
             onKeyDown={escape}
           >
-            <label>{message('appView.color.hex')}<ProductTextInput ref={field} aria-label={message('appView.color.hex')} value={draft()} readOnly={pending()} onInput={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === 'Enter') void commit(draft()) }} /></label>
+            <label>{message('appView.color.hex')}<ProductTextInput ref={field} aria-label={message('appView.color.hex')} aria-invalid={hexInvalid() ? 'true' : undefined} value={draft()} readOnly={pending()} onInput={(event) => { setDraft(event.currentTarget.value); setHexInvalid(false) }} onKeyDown={(event) => { if (event.key === 'Enter') void commit(draft()) }} /></label>
+            <Show when={hexInvalid()}><ProductFieldError testId="app-view-color-invalid">{message('appView.color.hexInvalid')}</ProductFieldError></Show>
             <div class="product-color-grid" aria-label={message('appView.color.presets')}>
               <For each={presets}>{(color) => <ProductButton type="button" disabled={pending()} aria-label={message('appView.color.select', { color })} style={{ background: color }} onClick={() => void commit(color)} />}</For>
             </div>
-            <ProductButton icon={Check} type="button" variant="primary" disabled={pending() || !/^#[0-9a-f]{6}$/i.test(draft())} onClick={() => void commit(draft())}>{message('appView.color.apply')}</ProductButton>
+            <ProductButton icon={Check} type="button" variant="primary" disabled={pending()} onClick={() => void commit(draft())}>{message('appView.color.apply')}</ProductButton>
             <Show when={refusal()}>{(text) => <ProductNotice tone="error">{text()}</ProductNotice>}</Show>
           </div>
         </Portal>

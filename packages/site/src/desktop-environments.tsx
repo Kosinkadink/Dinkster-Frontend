@@ -91,6 +91,7 @@ function Environments() {
   const environments = () => page.value() ?? []
   const [values, setValues] = createSignal({ ...defaults })
   const [assignedGpus, setAssignedGpus] = createSignal<readonly string[]>([])
+  const [remoteAttempted, setRemoteAttempted] = createSignal(false)
   const [remote, setRemote] = createSignal({
     name: '',
     url: '',
@@ -1095,11 +1096,7 @@ function Environments() {
             <ProductButton
               pending={activeOperation() === 'Save existing binding'}
               {...held()}
-              disabled={
-                !field('name') ||
-                !field('root') ||
-                bindingState() === bindingBaseline()
-              }
+              disabled={bindingState() === bindingBaseline()}
               onClick={() =>
                 void perform(async (host) => {
                   invalidate()
@@ -1198,7 +1195,12 @@ function Environments() {
             Uses the frontend served by the remote engine. No local snapshot,
             wheel store or update journal is created.
           </ProductNotice>
-          <ProductField label="Remote environment name">
+          <ProductField
+            label="Remote environment name"
+            {...(remoteAttempted() && !remote().name.trim()
+              ? { error: 'Enter a remote environment name.' }
+              : {})}
+          >
             {(attrs) => (
               <ProductTextInput
                 {...attrs}
@@ -1211,7 +1213,12 @@ function Environments() {
               />
             )}
           </ProductField>
-          <ProductField label="Server URL">
+          <ProductField
+            label="Server URL"
+            {...(remoteAttempted() && !remote().url.trim()
+              ? { error: 'Enter a server URL.' }
+              : {})}
+          >
             {(attrs) => (
               <ProductTextInput
                 {...attrs}
@@ -1240,9 +1247,12 @@ function Environments() {
           <ProductButton
             intent="add"
             {...held()}
-            disabled={!remote().name.trim() || !remote().url.trim()}
             pending={activeOperation() === 'Save remote binding'}
-            onClick={() =>
+            onClick={() => {
+              if (!remote().name.trim() || !remote().url.trim()) {
+                setRemoteAttempted(true)
+                return
+              }
               void perform(async (host) => {
                 await host.save({
                   id: `project-${uuidv4()}`,
@@ -1259,12 +1269,13 @@ function Environments() {
                 })
                 await refresh(host)
                 setRemote({ name: '', url: '', channel: 'stable' })
+                setRemoteAttempted(false)
                 setNotification({
                   message:
                     'Remote binding saved. Open the engine to start working.',
                 })
               }, 'Save remote binding')
-            }
+            }}
           >
             Save remote binding
           </ProductButton>

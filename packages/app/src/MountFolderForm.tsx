@@ -39,6 +39,7 @@ export function MountFolderForm(props: {
   const [kind, setKind] = createSignal('')
   const [shared, setShared] = createSignal(false)
   const [submitting, setSubmitting] = createSignal(false)
+  const [attempted, setAttempted] = createSignal(false)
   const [choosing, setChoosing] = createSignal(false)
   const busy = (): boolean => submitting() || choosing()
   const [status, setStatus] = createSignal<StatusMessage>()
@@ -52,6 +53,7 @@ export function MountFolderForm(props: {
     setShared(false)
     setStatus(undefined)
     setSubmitting(false)
+    setAttempted(false)
     setChoosing(false)
     generation++
     onCleanup(() => { generation++ })
@@ -80,7 +82,8 @@ export function MountFolderForm(props: {
 
   const addMount = async (): Promise<void> => {
     const path = mountPath().trim()
-    if (busy() || !mountId().trim() || !path) return
+    if (busy()) return
+    if (!mountId().trim() || !path) { setAttempted(true); return }
     const request = generation
     setSubmitting(true)
     setStatus(undefined)
@@ -89,6 +92,7 @@ export function MountFolderForm(props: {
       if (request !== generation) return
       setMountPath('')
       setMountId('')
+      setAttempted(false)
       setStatus({ key: 'desktopManagement.folders.granted' })
       props.onGranted?.()
     } catch (error) {
@@ -145,21 +149,21 @@ export function MountFolderForm(props: {
         <p class="desktop-management-message" role="status">{statusText()}</p>
       </Show>
     </>}>
-      <form class="dinkster-stack" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
-        <SharedField label={message('storagePanel.mountFolder')} error={status() && 'raw' in status()! ? statusText() : ''}>
+      <form class="dinkster-stack" noValidate onSubmit={(event) => { event.preventDefault(); void addMount() }}>
+        <SharedField label={message('storagePanel.mountFolder')} error={attempted() && !mountPath().trim() ? message('common.chooseFolder') : status() && 'raw' in status()! ? statusText() : ''}>
           {(attributes) => <div class="dinkster-actions">
             <ProductPathInput {...attributes} value={mountPath()} disabled={busy()} required onInput={(event) => enterPath(event.currentTarget.value)} />
             <Show when={folderChooser.available()}><SharedButton density="panel" icon={Folder} disabled={busy()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</SharedButton></Show>
           </div>}
         </SharedField>
-        <SharedField label={message('storagePanel.mountName')}>
+        <SharedField label={message('storagePanel.mountName')} error={attempted() && !mountId().trim() ? message('common.enterName') : ''}>
           {(attributes) => <SharedInput {...attributes} value={mountId()} disabled={busy()} required onInput={(event) => setMountId(event.currentTarget.value)} />}
         </SharedField>
         <div class="dinkster-actions"><ProductSwitch label={message('storagePanel.allowSaving')} checked={mode() === 'readwrite'} disabled={busy()}
           onChange={(checked) => setMode(checked ? 'readwrite' : 'read')} /><span>{message('storagePanel.allowSaving')}</span></div>
         <div class="dinkster-dialog-actions">
           <Show when={props.onCancel}><SharedButton icon={X} disabled={busy()} onClick={() => props.onCancel?.()}>{message('projectFolders.cancel')}</SharedButton></Show>
-          <SharedButton icon={Folder} type="submit" intent="add" fill="solid" pending={submitting()} disabled={busy() || !mountId().trim() || !mountPath().trim()}>{message('storagePanel.addMountAction')}</SharedButton>
+          <SharedButton icon={Folder} type="submit" intent="add" fill="solid" pending={submitting()} disabled={busy()}>{message('storagePanel.addMountAction')}</SharedButton>
         </div>
       </form>
     </Show>

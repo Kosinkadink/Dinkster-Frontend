@@ -15,7 +15,7 @@ import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
-import { copyText, createPageLoad, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { copyText, createPageLoad, ProductFieldError, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 
 export function ModelSettings(props: {
@@ -45,8 +45,9 @@ export function ModelSettings(props: {
   const [visibility, setVisibility] = createSignal<ModelLocation['visibility']>('always-on')
   const [removing, setRemoving] = createSignal<string>()
   const [editing, setEditing] = createSignal<string>()
+  const [attempted, setAttempted] = createSignal(false)
   let editRevision = ''
-  const resetForm = () => { setEditing(undefined); setId(''); setPath(''); setKind(''); setWritable(false); setVisibility('always-on') }
+  const resetForm = () => { setEditing(undefined); setAttempted(false); setId(''); setPath(''); setKind(''); setWritable(false); setVisibility('always-on') }
   const startEdit = (location: ModelLocation, revision: string) => {
     setEditing(location.id)
     editRevision = revision
@@ -143,6 +144,7 @@ export function ModelSettings(props: {
     const current = state()
     if (!current) return
     if (!current.changesAllowed) { setError(message('projectFolders.disabled')); return }
+    if (props.variant !== 'storage' && (!id().trim() || !path().trim())) { setAttempted(true); return }
     if (!path().trim()) { setError(message('storagePanel.folderRequired')); return }
     if (!id().trim()) return
     if (editing() && !changed()) { props.onCancel?.(); return }
@@ -268,15 +270,17 @@ export function ModelSettings(props: {
             <ProductButton icon={Trash2} variant="danger" disabled={disabled()} onClick={remove}>{message('modelSettings.remove')}</ProductButton>
           </div>
         </div></Show>
-        <Show when={current().changesAllowed}><form class="model-location-form" onSubmit={(event) => { event.preventDefault(); void add() }}>
+        <Show when={current().changesAllowed}><form class="model-location-form" noValidate onSubmit={(event) => { event.preventDefault(); void add() }}>
           <h4>{message(editing() ? 'modelSettings.edit' : 'modelSettings.add')}</h4>
           <Show when={editing()}><ProductNotice tone="warning">{message('modelSettings.editNotice')}</ProductNotice></Show>
           <Show when={nativeChoice()}><ProductButton icon={Folder} type="button" disabled={disabled()} onClick={() => void choose()}>{message('desktopManagement.folders.choose')}</ProductButton></Show>
-          <ProductField controlId="model-location-id" label={message('desktopManagement.folders.mountName')} layout="stack"><ProductTextInput id="model-location-id" value={id()} readOnly={editing() !== undefined} disabled={disabled()} required onInput={(event) => setId(event.currentTarget.value)} /></ProductField>
-          <ProductField controlId="model-location-path" label={message('modelSettings.path')} layout="stack"><ProductTextInput id="model-location-path" value={path()} disabled={disabled()} required onInput={(event) => setPath(event.currentTarget.value)} /></ProductField>
+          <ProductField controlId="model-location-id" label={message('desktopManagement.folders.mountName')} layout="stack"><ProductTextInput id="model-location-id" value={id()} readOnly={editing() !== undefined} disabled={disabled()} required onInput={(event) => setId(event.currentTarget.value)} />
+            <Show when={attempted() && !id().trim()}><ProductFieldError>{message('modelSettings.mountNameMissing')}</ProductFieldError></Show></ProductField>
+          <ProductField controlId="model-location-path" label={message('modelSettings.path')} layout="stack"><ProductTextInput id="model-location-path" value={path()} disabled={disabled()} required onInput={(event) => setPath(event.currentTarget.value)} />
+            <Show when={attempted() && !path().trim()}><ProductFieldError>{message('common.chooseFolder')}</ProductFieldError></Show></ProductField>
           <ProductField controlId="model-location-kind" label={message('projectFolders.purpose')} description={message('modelSettings.kindHint')} layout="stack"><ProductTextInput id="model-location-kind" aria-describedby="model-location-kind-description" value={kind()} disabled={disabled()} onInput={(event) => setKind(event.currentTarget.value)} /></ProductField>
           <label class="project-folder-shared"><ProductCheckbox checked={writable()} disabled={disabled()} ariaLabel={message('modelSettings.writable')} onChange={setWritable} />{message('modelSettings.writable')}</label>
-          <ProductButton icon={editing() ? Save : Folder} type="submit" variant="primary" disabled={disabled() || !id().trim() || !path().trim() || !changed()}>{message(editing() ? 'modelSettings.save' : 'modelSettings.add')}</ProductButton>
+          <ProductButton icon={editing() ? Save : Folder} type="submit" variant="primary" disabled={disabled() || !changed()}>{message(editing() ? 'modelSettings.save' : 'modelSettings.add')}</ProductButton>
           <Show when={editing()}><ProductButton icon={X} type="button" disabled={busy()} onClick={resetForm}>{message('projectFolders.cancel')}</ProductButton></Show>
         </form></Show>
       </>}</Show>

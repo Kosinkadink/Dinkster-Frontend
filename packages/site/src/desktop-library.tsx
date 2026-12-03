@@ -462,6 +462,7 @@ function RestoreSoftware(props: {
   onSuccess: () => void
 }) {
   const [scope, setScope] = createSignal<RestoreScope | ''>('')
+  const [scopeMissing, setScopeMissing] = createSignal(false)
   const [review, setReview] = createSignal<RestoreReview>()
   const [alternative, setAlternative] = createSignal(0)
   const [reviewing, setReviewing] = createSignal(false)
@@ -475,7 +476,11 @@ function RestoreSoftware(props: {
   })
   const requestReview = async () => {
     const selectedScope = scope()
-    if (!selectedScope || reviewing() || applying()) return
+    if (reviewing() || applying()) return
+    if (!selectedScope) {
+      setScopeMissing(true)
+      return
+    }
     window.clearTimeout(expires)
     setReview(undefined)
     setError(undefined)
@@ -551,7 +556,10 @@ function RestoreSoftware(props: {
         the affected projects and software before applying. Only this project
         creates a separate environment; other projects keep their software.
       </ProductNotice>
-      <ProductField label="Who should use this software?">
+      <ProductField
+        label="Who should use this software?"
+        {...(scopeMissing() ? { error: 'Choose who should use this software.' } : {})}
+      >
         {(attributes) => (
           <ProductSelect
             {...attributes}
@@ -559,6 +567,7 @@ function RestoreSoftware(props: {
             disabled={reviewing() || applying()}
             onChange={(value) => {
               setScope(value as RestoreScope | '')
+              setScopeMissing(false)
               window.clearTimeout(expires)
               setReview(undefined)
               setError(undefined)
@@ -568,7 +577,7 @@ function RestoreSoftware(props: {
         )}
       </ProductField>
       <ProductButton
-        disabled={!scope() || applying()}
+        disabled={applying()}
         pending={reviewing()}
         onClick={() => void requestReview()}
       >

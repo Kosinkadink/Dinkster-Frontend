@@ -23,6 +23,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   const busy = () => working() || page.pending()
   const [fallback, setFallback] = createSignal(false)
   const [token, setToken] = createSignal('')
+  const [tokenMissing, setTokenMissing] = createSignal(false)
   const [forgetting, setForgetting] = createSignal(false)
   const [error, setError] = createSignal(false)
   let generation = 0
@@ -126,6 +127,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
   }
   const save = () => {
     const value = token()
+    if (!value.trim()) { setTokenMissing(true); return }
     setToken('')
     void perform(() => connection.saveModelProviderToken(value))
   }
@@ -143,12 +145,12 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     <Show when={!flow()}><div class="dinkster-actions">
       <ProductButton icon={LogIn} disabled={busy()} onClick={() => void signIn()}>{message('modelProvider.signIn')}</ProductButton>
       <ProductButton icon={RotateCw} disabled={busy()} onClick={refresh}>{message('modelProvider.refresh')}</ProductButton>
-      <ProductButton icon={KeyRound} disabled={busy()} onClick={() => { setFallback(!fallback()); setToken(''); setForgetting(false) }}>{message('modelProvider.fallback')}</ProductButton>
+      <ProductButton icon={KeyRound} disabled={busy()} onClick={() => { setFallback(!fallback()); setToken(''); setTokenMissing(false); setForgetting(false) }}>{message('modelProvider.fallback')}</ProductButton>
       <Show when={status()?.configured || status()?.expired}><ProductButton icon={LogOut} disabled={busy()} onClick={() => { setForgetting(true); setFallback(false); setToken('') }}>{message('modelProvider.forget')}</ProductButton></Show>
     </div></Show>
     <Show when={fallback() && !flow()}><div class="dinkster-stack">
-      <ProductField label={message('modelProvider.token')}>{(attributes) => <ProductTextInput id={attributes.id} type="password" autocomplete="off" value={token()} disabled={busy()} onInput={(event) => setToken(event.currentTarget.value)} />}</ProductField>
-      <ProductButton icon={Save} fill="solid" disabled={busy() || !token().trim()} onClick={save}>{message('modelProvider.save')}</ProductButton>
+      <ProductField label={message('modelProvider.token')} error={tokenMissing() ? message('modelProvider.tokenMissing') : ''}>{(attributes) => <ProductTextInput id={attributes.id} aria-describedby={attributes['aria-describedby']} aria-invalid={attributes['aria-invalid']} type="password" autocomplete="off" value={token()} disabled={busy()} onInput={(event) => { setToken(event.currentTarget.value); setTokenMissing(false) }} />}</ProductField>
+      <ProductButton icon={Save} fill="solid" disabled={busy()} onClick={save}>{message('modelProvider.save')}</ProductButton>
     </div></Show>
     <Show when={forgetting()}><ProductConfirmation surface="inherit" consequence={message('modelProvider.forgetNotice')}
       actionIcon={LogOut} actionLabel={message('modelProvider.forget')} intent="remove" pending={busy()}

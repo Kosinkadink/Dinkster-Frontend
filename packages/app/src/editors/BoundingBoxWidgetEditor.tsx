@@ -1,4 +1,5 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
+import { ProductFieldError } from '@dinkster/ui'
 import { Check, X } from 'lucide-solid'
 import { boundingBoxKind, type BoundingBox } from '@dinkster/widgets'
 import { defaultRenditionOf } from '@dinkster/client'
@@ -22,9 +23,9 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
     x: String(initial.x), y: String(initial.y), width: String(initial.width), height: String(initial.height),
   })
   const box = (): BoundingBox => ({ x: Number(draft().x), y: Number(draft().y), width: Number(draft().width), height: Number(draft().height) })
-  const valid = (): boolean => {
-    return fields.every((field) => draft()[field].trim() !== '') && boundingBoxKind.validate(box(), ed.spec!).length === 0
-  }
+  const filled = (): boolean => fields.every((field) => draft()[field].trim() !== '')
+  const valid = (): boolean => filled() && boundingBoxKind.validate(box(), ed.spec!).length === 0
+  const [attempted, setAttempted] = createSignal(false)
   const [preview, setPreview] = createSignal<ImageBitmap>()
   const [loading, setLoading] = createSignal(false)
   const abort = new AbortController()
@@ -108,7 +109,11 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
     context.lineWidth = Math.max(canvasPaintTokens.editor.boundingBox.strokeMinWidth, image.width / canvasPaintTokens.editor.boundingBox.strokeImageScale)
     context.strokeRect(x, y, width, height)
   })
-  const commit = (): void => { if (valid()) void props.commitValue(box()) }
+  const commit = (): void => {
+    if (props.commitPending()) return
+    if (!valid()) { setAttempted(true); return }
+    void props.commitValue(box())
+  }
   props.editor.bindClickAway?.(props.close)
   onCleanup(() => { props.editor.bindClickAway?.(undefined) })
 
@@ -122,12 +127,13 @@ const BoundingBoxImplementation: Component<WidgetEditorImplementationProps> = (p
         <ProductTextInput id={id} aria-labelledby={productFieldIds(id).label} value={draft()[field]} inputmode="numeric" disabled={props.commitPending()}
           ref={(element) => { if (field === 'x') queueMicrotask(() => { if (element.isConnected) { element.focus(); element.select() } }) }}
           onInput={(event) => { const value = event.currentTarget.value; setDraft((previous) => ({ ...previous, [field]: value })) }} />
+        <Show when={attempted() && draft()[field].trim() === ''}><ProductFieldError>{message(`boundingBoxWidget.${field}Missing`)}</ProductFieldError></Show>
       </ProductField>
     }}</For>
-    <Show when={!valid()}><ProductNotice tone="error">{message('boundingBoxWidget.invalid')}</ProductNotice></Show>
+    <Show when={filled() && !valid()}><ProductNotice tone="error">{message('boundingBoxWidget.invalid')}</ProductNotice></Show>
     <ProductActionFooter>
       <ProductButton icon={X} type="button" onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <ProductButton icon={Check} type="button" variant="primary" disabled={!valid() || props.commitPending()} onClick={commit}>{message('boundingBoxWidget.apply')}</ProductButton>
+      <ProductButton icon={Check} type="button" variant="primary" disabled={props.commitPending()} onClick={commit}>{message('boundingBoxWidget.apply')}</ProductButton>
     </ProductActionFooter>
   </div>
 }

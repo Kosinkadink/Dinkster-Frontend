@@ -650,7 +650,10 @@ for (const scope of ['every-project', 'only-project']) {
       name: 'Apply restore',
       exact: true,
     })
-    await expect(review).toBeDisabled()
+    await review.click()
+    await expect(
+      dialog.getByText('Choose who should use this software.', { exact: true }),
+    ).toBeVisible()
     await expect(apply).toHaveCount(0)
     await chooseOption(
       scopeChoice,

@@ -5,7 +5,7 @@ import ArrowLeftRight from 'lucide-solid/icons/arrow-left-right'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import type { DinksterConnection, LibraryProject } from '@dinkster/client'
 import { uuidv4 } from '@dinkster/core'
-import { PageLoadError, ProductButton as SharedProductButton, ProductErrorBanner, ProductPanelMessage, ProductToast } from '@dinkster/ui'
+import { PageLoadError, ProductButton as SharedProductButton, ProductErrorBanner, ProductFieldError, ProductPanelMessage, ProductToast } from '@dinkster/ui'
 import { ProjectAccountLink } from './ProjectAccountLink.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductButton, ProductTextInput } from './ProductControls.js'
@@ -33,6 +33,7 @@ export function ProjectsDialog(props: {
   const [reload, setReload] = createSignal(0)
   const [notification, setNotification] = createSignal<{ message: string }>()
   const [draft, setDraft] = createSignal('')
+  const [nameMissing, setNameMissing] = createSignal(false)
   const [renamingId, setRenamingId] = createSignal<string>()
   const [renameDraft, setRenameDraft] = createSignal('')
   const [accountAvailable, setAccountAvailable] = createSignal(false)
@@ -68,6 +69,7 @@ export function ProjectsDialog(props: {
     setLoadError(undefined)
     setNotification(undefined)
     setDraft('')
+    setNameMissing(false)
     setRenameDraft('')
     setRenamingId(undefined)
     setAccountAvailable(false)
@@ -112,7 +114,7 @@ export function ProjectsDialog(props: {
   }
   const create = (): void => {
     const name = draft().trim()
-    if (name.length === 0) return
+    if (name.length === 0) { setNameMissing(true); return }
     void mutate(async (connection, signal) => {
       await connection.registerProject(`p-${uuidv4()}`, name, {}, signal)
       if (signal.aborted || props.connection !== connection) return
@@ -180,9 +182,10 @@ export function ProjectsDialog(props: {
         )}</For>
       </ul>
       <ProductActionFooter>
-        <ProductTextInput ref={newProjectName} type="text" placeholder="New project name" aria-label="New project name" value={draft()} disabled={loading() || busy()} onInput={(event) => setDraft(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === 'Enter') create() }} />
-        <ProductButton icon={FolderOpen} type="button" variant="primary" data-testid="projects-create" loading={busy()} disabled={loading() || error() !== undefined || draft().trim().length === 0} onClick={create}>Create project</ProductButton>
+        <ProductTextInput ref={newProjectName} type="text" placeholder="New project name" aria-label="New project name" aria-invalid={nameMissing() ? 'true' : undefined} value={draft()} disabled={loading() || busy()} onInput={(event) => { setDraft(event.currentTarget.value); setNameMissing(false) }} onKeyDown={(event) => { if (event.key === 'Enter') create() }} />
+        <ProductButton icon={FolderOpen} type="button" variant="primary" data-testid="projects-create" loading={busy()} disabled={loading() || error() !== undefined} onClick={create}>Create project</ProductButton>
       </ProductActionFooter>
+      <Show when={nameMissing()}><ProductFieldError testId="projects-create-name-missing">{message('common.enterName')}</ProductFieldError></Show>
     </div>
   )
 }

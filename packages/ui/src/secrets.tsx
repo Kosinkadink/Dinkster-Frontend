@@ -25,6 +25,7 @@ export function ProductSecretDialog(props: {
   const formId = createUniqueId()
   const [name, setName] = createSignal(props.name)
   const [nameEdited, setNameEdited] = createSignal(false)
+  const [attempted, setAttempted] = createSignal(false)
   const [value, setValue] = createSignal('')
   const [scope, setScope] = createSignal<'account' | 'deployment'>('account')
   const [pending, setPending] = createSignal(false)
@@ -34,9 +35,12 @@ export function ProductSecretDialog(props: {
   let generation = 0
   let input: HTMLInputElement | undefined
   const validName = () => name().length <= 128 && /^[A-Za-z_]/.test(name()) && !/[^A-Za-z0-9_.-]/.test(name())
-  const nameError = () => !validName() && (nameEdited() || name() !== '') ? strings.secretNameInvalid : undefined
+  const nameError = () => validName() ? undefined
+    : name() === '' ? attempted() || nameEdited() ? strings.secretNameMissing : undefined
+    : strings.secretNameInvalid
   const useSaved = () => value().length === 0 && presence()?.set === true && name() !== props.name
   const canSave = () => validName() && (value().length > 0 || useSaved())
+  const valueError = () => attempted() && value().length === 0 && !useSaved() ? strings.secretValueMissing : undefined
   const clear = () => {
     setValue('')
     if (input) input.value = ''
@@ -49,6 +53,7 @@ export function ProductSecretDialog(props: {
     clear()
     setName(props.name)
     setNameEdited(false)
+    setAttempted(false)
     setScope('account')
     setPending(false)
     setRemoving(false)
@@ -74,7 +79,8 @@ export function ProductSecretDialog(props: {
   }
   const save = async (event: SubmitEvent) => {
     event.preventDefault()
-    if (!canSave() || pending()) return
+    if (pending()) return
+    if (!canSave()) { setAttempted(true); return }
     const attempt = generation
     setPending(true)
     setFailure(undefined)
@@ -115,7 +121,7 @@ export function ProductSecretDialog(props: {
           setFailure(undefined)
           setRemoving(true)
         }}>{strings.secretRemove}</ProductButton>}
-      action={removing() ? undefined : <ProductButton icon={!pending() && failure() !== undefined ? RotateCw : Save} labels={[strings.secretSaving, strings.tryAgain, strings.secretUse, strings.secretSave]} type="submit" form={formId} fill="solid" disabled={!canSave()} pending={pending()}>
+      action={removing() ? undefined : <ProductButton icon={!pending() && failure() !== undefined ? RotateCw : Save} labels={[strings.secretSaving, strings.tryAgain, strings.secretUse, strings.secretSave]} type="submit" form={formId} fill="solid" pending={pending()}>
         {pending() ? strings.secretSaving : failure() !== undefined ? strings.tryAgain : useSaved() ? strings.secretUse : strings.secretSave}
       </ProductButton>}>
       <Show when={removing()} fallback={<form id={formId} class="dinkster-stack" autocomplete="off" noValidate onSubmit={save} aria-busy={pending()}>
@@ -138,7 +144,7 @@ export function ProductSecretDialog(props: {
               onChange={(value) => setScope(value === 'deployment' ? 'deployment' : 'account')} />}
           </ProductField>
         </Show>
-        <ProductField label={strings.secretValue}>
+        <ProductField label={strings.secretValue} {...(valueError() === undefined ? {} : { error: valueError()! })}>
           {(attributes) => <ProductTextInput {...attributes} ref={input} type="password" autofocus={props.name !== ''} autocomplete="off" spellcheck={false}
             placeholder={presence()?.set ? strings.secretKeepValue : undefined}
             value={value()} disabled={pending()} onInput={(event) => setValue(event.currentTarget.value)} />}

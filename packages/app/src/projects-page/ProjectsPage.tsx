@@ -42,6 +42,7 @@ import {
   ProductConfirmationDialog,
   ProductErrorBanner,
   ProductField,
+  ProductFieldError,
   ProductIcon,
   ProductMenu,
   createPageLoad,
@@ -1081,6 +1082,7 @@ export function ProjectsView(props: {
   const [templateCatalog, setTemplateCatalog] = createSignal<ProjectTemplateCatalog>()
   const [templateChoice, setTemplateChoice] = createSignal<ProjectTemplateChoice>()
   const [pickingTemplate, setPickingTemplate] = createSignal(false)
+  const [attempted, setAttempted] = createSignal(false)
   let templateRead = 0
   let templatesLive = true
   onCleanup(() => { templatesLive = false; templateRead++ })
@@ -1158,7 +1160,10 @@ export function ProjectsView(props: {
       if (startChoice() === 'template' && !await refreshTemplates()) return
       const trimmed = name().trim()
       const startWith = startingContents()
-      if (trimmed === '' || !filesFolder().trim() || !startWith) return
+      if (trimmed === '' || !filesFolder().trim() || !startWith) {
+        setAttempted(true)
+        return
+      }
       const installationRoot = newInstallation() ?? chosenInstallation()?.root
       setNewInstallation(installationRoot)
       const attempt = creationAttempt() ?? { id: `p-${uuidv4()}`, creation: { filesFolder: filesFolder(), startWith } }
@@ -1170,6 +1175,7 @@ export function ProjectsView(props: {
       await setProjects((list) => byProjectTime([...(list ?? []).filter((entry) => entry.id !== project.id), project]))
       setChosen(project.id)
       setName('')
+      setAttempted(false)
       setNarrowDetail(true)
       setCreateError(undefined)
       setCreationAttempt(undefined)
@@ -1191,6 +1197,7 @@ export function ProjectsView(props: {
     props.shell.showProjects()
   }
   const cancelCreation = () => {
+    setAttempted(false)
     setCreationAttempt(undefined)
     setCreateError(undefined)
     backToList()
@@ -1212,8 +1219,10 @@ export function ProjectsView(props: {
           value={name()}
           autofocus
           disabled={creating()}
+          aria-invalid={attempted() && name().trim() === '' ? 'true' : undefined}
           onInput={(event) => setName(event.currentTarget.value)}
         />
+        <Show when={attempted() && name().trim() === ''}><ProductFieldError testId="new-project-name-missing">{message('common.enterName')}</ProductFieldError></Show>
         <div class="dinkster-project-form-folder">
           <span>{message('projects.facts.filesFolder')}</span>
           <span class="dinkster-project-form-path">
@@ -1223,6 +1232,7 @@ export function ProjectsView(props: {
             <Show when={folderChooser.available()}><ProductButton density="panel" icon={Pencil} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }}>{message('projects.facts.change')}</ProductButton></Show>
           </span>
         </div>
+        <Show when={attempted() && !filesFolder().trim()}><ProductFieldError testId="new-project-files-missing">{message('common.chooseFolder')}</ProductFieldError></Show>
         <label for="new-project-runs-on">{message('projects.facts.runsOn')}</label>
         <ProductSelect id="new-project-runs-on" value={chosenInstallation()?.root ?? ''}
           disabled={creating() || installations() === null || creationInstallations().length === 0}
@@ -1240,7 +1250,7 @@ export function ProjectsView(props: {
               { value: 'project', label: message('projects.new.copyProject') },
             ].map((option) => ({ ...option, ...(creationLocked() ? { disabled: message('projects.new.choicesLocked') } : {}) }))} />
           <Show when={startChoice() === 'workflow'}>
-            <ProductField label={message('projects.new.workflowFile')} error={workflowError() ?? ''}>{(attributes) => <div class="dinkster-project-form-path">
+            <ProductField label={message('projects.new.workflowFile')} error={workflowError() ?? (attempted() && !workflowFile() ? message('projects.new.workflowMissing') : '')}>{(attributes) => <div class="dinkster-project-form-path">
               <span>{workflowFile()?.name ?? message('projects.new.noWorkflow')}</span>
               <ProductButton icon={File} {...attributes} disabled={creationLocked()} onClick={() => workflowInput.click()}>{message('projects.new.chooseWorkflow')}</ProductButton>
               <ProductFileInput ref={workflowInput} accept=".json,application/json" disabled={creationLocked()} onChange={(event) => {
@@ -1251,7 +1261,7 @@ export function ProjectsView(props: {
             </div>}</ProductField>
           </Show>
           <Show when={startChoice() === 'project'}>
-            <ProductField label={message('projects.new.copyProject')}>{(attributes) => <ProductSelect {...attributes} value={startingProject() ?? ''} disabled={creationLocked() || projects() === null || !creationProjects().length} onChange={setCopySource}
+            <ProductField label={message('projects.new.copyProject')} error={attempted() && !startingContents() ? message('projects.new.copyProjectMissing') : ''}>{(attributes) => <ProductSelect {...attributes} value={startingProject() ?? ''} disabled={creationLocked() || projects() === null || !creationProjects().length} onChange={setCopySource}
               options={creationProjects().map((row) => ({ value: row.id, label: row.name }))} />}</ProductField>
           </Show>
         </div>
@@ -1265,7 +1275,7 @@ export function ProjectsView(props: {
         </Show>
         <div class="dinkster-actions">
           <ProductButton icon={X} disabled={creating()} onClick={cancelCreation}>{message('projects.action.cancel')}</ProductButton>
-          <ProductButton icon={FolderOpen} type="submit" intent="add" fill="solid" disabled={name().trim() === '' || !filesFolder().trim() || !startingContents() || (startChoice() === 'template' && !templateCatalog()) || creating() || readingWorkflow() || choosingFolder()}>
+          <ProductButton icon={FolderOpen} type="submit" intent="add" fill="solid" disabled={(startChoice() === 'template' && !templateCatalog()) || creating() || readingWorkflow() || choosingFolder()}>
             {message('projects.new.create')}
           </ProductButton>
         </div>

@@ -1393,13 +1393,14 @@ it('refuses an invalid workflow file and preserves a valid file as the starting 
   }
   await choose('{')
   expect(document.body.textContent).toContain('Choose a valid Dinkster workflow JSON file.')
-  expect(button('Create')!.disabled).toBe(true)
+  button('Create')!.click()
+  await settle()
+  expect(created).toBeUndefined()
   const content = JSON.stringify({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'source', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'Root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 0 } },
     view: { graphs: { g0: { nodes: {} } } } }, null, 2) + '\n'
   await choose(content)
   expect(document.body.textContent).not.toContain('Choose a valid Dinkster workflow JSON file.')
-  expect(button('Create')!.disabled).toBe(false)
   button('Create')!.click()
   await settle()
   expect(created).toEqual({ filesFolder: '/configured/projects/workflow-project', startWith: { kind: 'workflow', name: 'Scene', content } })
@@ -1849,7 +1850,7 @@ it('keeps the project name and exact template choice through picker cancellation
   name.dispatchEvent(new Event('input', { bubbles: true }))
   document.querySelector<HTMLInputElement>('input[type="radio"][value="template"]')!.click()
   expect(document.body.textContent).toContain('No template selected')
-  expect(button('Create')!.disabled).toBe(true)
+  expect(button('Create')!.disabled).toBe(false)
   button('Choose')!.click()
   await settle()
   const tile = (title: string) => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((row) => row.textContent?.includes(title))!

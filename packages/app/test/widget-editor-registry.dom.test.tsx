@@ -488,9 +488,13 @@ it('edits a crop region atomically, rejects invalid drafts and supports undo', a
   }
   const apply = Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Apply crop')!
   input('width', '')
-  expect(apply.disabled).toBe(true)
+  apply.click()
+  expect(root.textContent).toContain('Enter a width.')
   input('width', '12.5')
-  expect(apply.disabled).toBe(true)
+  apply.click()
+  expect(root.textContent).not.toContain('Enter a width.')
+  await Promise.resolve()
+  expect(store.doc.graphs.g0!.nodes.n1!.values.crop_region).toEqual(initial)
   input('width', '12')
   input('height', '5')
   input('x', '17')
