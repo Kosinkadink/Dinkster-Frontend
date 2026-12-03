@@ -210,7 +210,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     // Two options with one label and nothing else to tell them apart show their values.
     if (parts.length === 0 && (duplicates().get(option.label) ?? 0) > 1) parts.push(JSON.stringify(option.value))
     return {
-      key: `option:${mount ? String(option.value) : index}`,
+      key: `option:${mount || remote !== undefined ? JSON.stringify(option.value) : index}`,
       label: option.label,
       ...(mount && option.info !== undefined ? { suffix: option.info } : {}),
       ...(parts.length > 0 ? { detail: parts.join(' / ') } : {}),
@@ -287,7 +287,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     const tryAgain = { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, disabled: refreshing(), onClick: () => lookup.refresh() }
     switch (state.kind) {
       case 'waiting': return { tone: 'notice', text: message(state.check === true ? 'choiceList.checking' : 'choiceList.waiting', { input: state.input }) }
-      case 'loading': return { tone: 'busy', text: message('choiceList.loading') }
+      case 'loading': return remote !== undefined && !remote.loading() ? undefined : { tone: 'busy', text: message('choiceList.loading') }
       case 'off': return { tone: 'notice', text: message('choiceList.preview') }
       case 'paused': return { tone: 'notice', text: message('choiceList.paused') }
       case 'unavailable': return state.refreshing ? { tone: 'busy', text: message('choiceList.loading') } : { tone: 'error', text: message(FAILURE_TEXT[state.reason]), action: tryAgain }
