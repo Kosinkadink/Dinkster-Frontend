@@ -2920,6 +2920,7 @@
   "projects.new.template": "Template",
   "projects.new.chooseTemplate": "Choose a template",
   "projects.new.noTemplate": "No template selected",
+  "projects.new.templateMissing": "Choose a template first.",
   "projects.new.choose": "Choose",
   "projects.new.workflowFile": "Workflow file",
   "projects.new.copyProject": "Copy of a project",

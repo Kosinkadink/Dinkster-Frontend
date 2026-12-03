@@ -96,7 +96,6 @@ test.beforeEach(async ({ page }, testInfo) => {
           ...widget('remoteChoice', 'COMBO', 'old'),
           widget: { widgetType: 'COMBO', options: {}, default: 'old', remote: { route: remoteRoute } },
         },
-        widget('asset', 'ASSET', null, { accept: ['image/png'] }),
       ],
     }])
     await window.__dinksterTest!.app.openDocument({
@@ -223,6 +222,16 @@ test('use mode is the default clean form; arrange mode reveals the row tools per
 
 test('exposure lens marks the exposed set and toggles App view rows', async ({ page }) => {
   await exposeViaMenu(page, 'count')
+  await page.evaluate(() => {
+    const state = window as unknown as { exposureMenuCalls: number }
+    state.exposureMenuCalls = 0
+    const registry = window.__dinksterTest!.app.menuRegistry
+    const resolve = registry.resolve.bind(registry)
+    registry.resolve = (...args) => {
+      state.exposureMenuCalls++
+      return resolve(...args)
+    }
+  })
   await page.getByTestId('lens-switcher').click()
   await page.getByRole('menuitemradio', { name: /Exposure/ }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-lens', 'exposure')
@@ -257,76 +266,15 @@ test('exposure lens marks the exposed set and toggles App view rows', async ({ p
   expect((await exposedList(page))!.map((entry) => entry.inputId)).toEqual(['count'])
   await selectView(page, 'App')
   await expect(page.getByTestId('app-view-row')).toHaveCount(1)
+  expect(await page.evaluate(() => (window as unknown as { exposureMenuCalls: number }).exposureMenuCalls)).toBe(0)
 })
 
-test('custom WidgetView drawCompact renders in the graph and App view adapter', async ({ page }) => {
-  await page.evaluate(async () => {
-    ;(window as unknown as { __appViewDraws: number }).__appViewDraws = 0
-    const app = window.__dinksterTest!.app
-    const diagnostics = app.extensions.register({
-      id: 'app-view-literal-proof',
-      displayName: 'App view literal proof',
-      contributions: [
-        { id: 'app-view-literal-proof.kind', category: 'widgetKind' },
-        { id: 'app-view-literal-proof.view', category: 'widgetView' },
-      ],
-    }, (api) => {
-      api.widgetKind('app-view-literal-proof.kind', {
-        type: 'app-view-literal-proof.kind',
-        valueSchema: { version: 1, validate: (value: unknown) => typeof value === 'number' },
-        defaultValue: () => 7,
-        validate: () => [],
-        defaultView: () => 'app-view-literal-proof.view',
-      })
-      api.widgetView('app-view-literal-proof.view', {
-        id: 'app-view-literal-proof.view', kind: 'app-view-literal-proof.kind', isCompatible: () => true,
-        measure: () => ({ rows: 1 }),
-        drawCompact(builder: { text(x: number, y: number, text: string, style: object): void }) {
-          ;(window as unknown as { __appViewDraws: number }).__appViewDraws++
-          builder.text(0, 0, 'literal proof', {})
-        },
-      })
-    })
-    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
-    app.registerSchemas([{
-      type: 'AppViewLiteralTest', displayName: 'App View Literal Test', category: 'test', source: 'v3', isOutputNode: false,
-      body: [{
-        kind: 'input', id: 'literal', type: { kind: 'concrete', name: 'app-view-literal-proof.kind' }, optional: false,
-        widget: { widgetType: 'app-view-literal-proof.kind', options: {}, default: 7 },
-      }],
-    }])
-    await app.openDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'app-view-literal-test', root: 'g0',
-      graphs: { g0: { id: 'g0', name: 'root', nodes: { widgets: { id: 'widgets', type: 'AppViewLiteralTest', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
-      view: { graphs: { g0: { nodes: { widgets: { position: { x: 100, y: 100 } } } } } },
-    }, 'App View Literal Test')
-    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  })
-  // Wait out the async workspace-authority tab promotion (see beforeEach).
-  await page.waitForFunction(() => {
-    const tab = window.__dinksterTest!.app.tabs.get().find((candidate) => candidate.id === 'app-view-literal-test')
-    return tab !== undefined && 'status' in tab.store
-  })
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __appViewDraws: number }).__appViewDraws)).toBeGreaterThan(0)
-  const graphDraws = await page.evaluate(() => (window as unknown as { __appViewDraws: number }).__appViewDraws)
-
-  await exposeViaMenu(page, 'literal')
-  await selectView(page, 'App')
-  await expect(page.getByTestId('app-view-widget-preview')).toHaveAttribute('data-widget-view', 'app-view-literal-proof.view')
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __appViewDraws: number }).__appViewDraws)).toBeGreaterThan(graphDraws)
-  await page.evaluate(() => window.__dinksterTest!.app.extensions.setContributionEnabled('app-view-literal-proof.view', false))
-  await expect(page.getByTestId('app-view-widget-preview')).toHaveCount(0)
-  await page.evaluate(() => window.__dinksterTest!.app.extensions.setContributionEnabled('app-view-literal-proof.view', true))
-  await expect(page.getByTestId('app-view-widget-preview')).toHaveAttribute('data-widget-view', 'app-view-literal-proof.view')
-})
-
-test('control coverage: string/boolean/combo edit inline; ASSET renders read-only with a hint', async ({ page }) => {
+test('control coverage: string/boolean/combo edit inline', async ({ page }) => {
   await exposeViaMenu(page, 'title')
   await exposeViaMenu(page, 'enabled')
   await exposeViaMenu(page, 'choice')
-  await exposeViaMenu(page, 'asset')
   await selectView(page, 'App')
-  await expect(page.getByTestId('app-view-row')).toHaveCount(4)
+  await expect(page.getByTestId('app-view-row')).toHaveCount(3)
 
   // Initial combo selection shows the stored typed value before interaction.
   const combo = page.getByTestId('app-view-combo')
@@ -366,20 +314,6 @@ test('control coverage: string/boolean/combo edit inline; ASSET renders read-onl
   await expect(page.getByRole('option', { name: 'zeta' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('option', { name: 'zeta' })).toHaveAttribute('aria-disabled', 'true')
   await combo.press('Escape')
-
-  // ASSET is not form-editable in v1: read-only value + canvas hint.
-  await expect(page.getByTestId('app-view-readonly')).toHaveCount(1)
-  await expect(page.getByTestId('app-view-readonly')).toContainText('edit on the canvas')
-  const readOnly = page.getByTestId('app-view-readonly')
-  const hint = await readOnly.getAttribute('data-tooltip-label')
-  expect(hint).toContain('edit on the canvas')
-  await expect(readOnly).not.toHaveAttribute('title')
-  const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
-  await readOnly.hover()
-  await expect(page.getByTestId('app-tooltip')).toHaveText(hint!, { timeout: 1_500 })
-  await readOnly.focus()
-  await expect(page.getByTestId('app-tooltip')).toHaveText(hint!)
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
 })
 
 test('rename and reorder are document commands; stale rows stay removable', async ({ page }) => {

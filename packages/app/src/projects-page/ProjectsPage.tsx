@@ -1083,6 +1083,8 @@ export function ProjectsView(props: {
   const [templateChoice, setTemplateChoice] = createSignal<ProjectTemplateChoice>()
   const [pickingTemplate, setPickingTemplate] = createSignal(false)
   const [attempted, setAttempted] = createSignal(false)
+  const [templateMissing, setTemplateMissing] = createSignal(false)
+  createEffect(() => { if (startChoice() !== 'template' || templateChoice()) setTemplateMissing(false) })
   let templateRead = 0
   let templatesLive = true
   onCleanup(() => { templatesLive = false; templateRead++ })
@@ -1158,6 +1160,7 @@ export function ProjectsView(props: {
     setCreating(true)
     try {
       if (startChoice() === 'template' && !await refreshTemplates()) return
+      if (startChoice() === 'template' && !templateChoice()) setTemplateMissing(true)
       const trimmed = name().trim()
       const startWith = startingContents()
       if (trimmed === '' || !filesFolder().trim() || !startWith) {
@@ -1272,6 +1275,7 @@ export function ProjectsView(props: {
             <ProductButton density="panel" icon={LayoutTemplate} disabled={creationLocked()}
               onClick={() => { void refreshTemplates().then((catalog) => { if (catalog && !creationLocked()) setPickingTemplate(true) }) }}>{message(templateChoice() ? 'projects.facts.change' : 'projects.new.choose')}</ProductButton>
           </div>
+          <Show when={templateMissing()}><ProductFieldError testId="new-project-template-missing">{message('projects.new.templateMissing')}</ProductFieldError></Show>
         </Show>
         <div class="dinkster-actions">
           <ProductButton icon={X} disabled={creating()} onClick={cancelCreation}>{message('projects.action.cancel')}</ProductButton>
