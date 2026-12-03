@@ -43,7 +43,7 @@ export function isInNodeTextEditor(ed: WidgetEditorState): boolean {
 
 const scalarStrategies = {
   INT: (raw: string) => parseNumericCommit(raw, 'INT'),
-  FLOAT: (raw: string, round?: unknown, precision?: unknown) => parseNumericCommit(raw, 'FLOAT', round, precision),
+  FLOAT: (raw: string, precision?: unknown, multiple?: unknown) => parseNumericCommit(raw, 'FLOAT', precision, multiple),
 } as const
 
 const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props) => {
@@ -103,7 +103,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
       if (!parsed.ok) { setError(parsed.error); return undefined }
       value = parsed.value
     } else if (ed.spec.widgetType === floatKind.type) {
-      const parsed = scalarStrategies.FLOAT(raw, ed.spec.options['round'], ed.spec.options['precision'])
+      const parsed = scalarStrategies.FLOAT(raw, ed.spec.options['precision'], ed.spec.options['multiple'])
       if (!parsed.ok) { setError(parsed.error); return undefined }
       const min = ed.spec.options['min']
       const max = ed.spec.options['max']

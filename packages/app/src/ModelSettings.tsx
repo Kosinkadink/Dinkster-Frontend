@@ -211,7 +211,7 @@ export function ModelSettings(props: {
   return <Show when={props.variant === 'storage'} fallback={<section class="runtime-settings project-folder-settings" data-testid="model-settings">
     <div class="runtime-settings-body">
       <div class="runtime-settings-toolbar">
-        <div><h3>{message('modelSettings.title')}</h3><p>{message('modelSettings.description', { machine: props.backendLabel })}</p></div>
+        <div><p>{message('modelSettings.description', { machine: props.backendLabel })}</p></div>
         <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>

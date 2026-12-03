@@ -983,7 +983,7 @@ it('orders places in the Order view: the downloads folder stays first, and only 
   const press = (id: string, key: string) => root.querySelector<HTMLButtonElement>(`[data-order-id="${id}"] button`)!
     .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
   await vi.waitFor(() => expect(group('Model folders')).toEqual(['downloads', 'old', 'studio']))
-  expect(root.querySelector('[aria-current="page"]')?.textContent).toBe('Order')
+  expect(root.querySelector('h2')?.textContent).toBe('Order')
   expect(root.querySelector('[data-order-id="downloads"]')?.textContent).toContain('Model downloads land here')
   expect(root.querySelector('[data-order-id="downloads"] button')).toBeNull()
   press('studio', 'ArrowUp')
@@ -997,7 +997,8 @@ it('orders places in the Order view: the downloads folder stays first, and only 
   press('alpha', 'ArrowDown')
   await vi.waitFor(() => expect(group('Other places')).toEqual(['beta', 'alpha']))
   expect(mounts.map((mount) => mount.id)).toEqual(['model-a', 'beta', 'model-b', 'alpha'])
-  ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-label') === 'Back to Storage')!.click()
+  // Escape from inside the page goes back to the place list.
+  root.querySelector('h2')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(root.querySelector('ul[aria-label="Places"]')).not.toBeNull())
 })
 

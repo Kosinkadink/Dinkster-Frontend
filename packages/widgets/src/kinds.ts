@@ -123,10 +123,8 @@ export const intKind: WidgetKind<IntegerWidgetValue> = {
 }
 
 /**
- * NumberWidget edits quantize by positive round, then toFixed(precision), then
- * clamp to bounds; absent precision uses max(0, -floor(log10(round))). False or
- * absent round preserves parsed precision. Step and display formatting do not
- * round stored values. The app commit gate owns this editing-only conversion.
+ * NumberWidget commits use precision and multiple independently of step.
+ * Formatting shows the stored value without hiding digits.
  */
 export const floatKind: WidgetKind<number> = {
   type: 'FLOAT',
@@ -656,7 +654,7 @@ const positioned = (count: string, items: readonly string[]): string[] =>
 const fmt = (v: unknown): string =>
   typeof v === 'number' ? (Number.isInteger(v) ? String(v) : v.toFixed(3).replace(/0+$/, '').replace(/\.$/, '.0')) : String(v ?? '')
 
-/** FLOAT compact text keeps schema precision as its minimum, never hiding a nonzero value. */
+/** FLOAT compact text shows the stored value, with one decimal for whole values. */
 export function formatCompactFloat(value: number, spec: WidgetSpec): string {
   return formatWidgetValue(value, spec)
 }

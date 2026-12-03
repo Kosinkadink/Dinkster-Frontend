@@ -22,11 +22,11 @@ test.beforeEach(async ({ page }) => {
 
 test('phone side sheets keep their content and controls inside both edges', async ({ page }) => {
   const mount = 'photography-studio-numbered-render-library'
-  await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: { outputMount: 'output', mounts: [
     { id: 'output', mode: 'readwrite', state: 'ready', entryCount: 0 },
     { id: mount, mode: 'read', state: 'ready', entryCount: 0 },
   ] } }))
-  await page.route('**/api/mounts/*/entries?*', (route) => route.fulfill({ json: { entries: [] } }))
+  await page.route(/\/api\/mounts\/(?:[^/]+\/)?entries\?/, (route) => route.fulfill({ json: { entries: [] } }))
   await page.reload()
   await expect(page.getByTestId('queue-button')).toBeEnabled()
   await setShellRegion(page, 'right', false)
@@ -43,8 +43,9 @@ test('phone side sheets keep their content and controls inside both edges', asyn
       const panel = page.getByTestId(body)
       await expect(panel).toBeVisible()
       if (body === 'assets-overlay') {
-        await panel.getByTestId('asset-source-select').click()
-        await page.getByRole('option', { name: `${mount} 0`, exact: true }).click()
+        await panel.getByRole('button', { name: 'Place', exact: true }).click()
+        await page.getByRole('menuitem', { name: mount, exact: true }).click()
+        await expect(panel.locator('.asset-place [data-open]')).toHaveText(mount)
       }
       const dock = page.getByTestId('dock-panel')
       await expect.poll(async () => {
@@ -60,11 +61,13 @@ test('phone side sheets keep their content and controls inside both edges', asyn
         expect(search.x + search.width).toBeLessThan(sheet.x + sheet.width)
         const collection = panel.locator('.collection-panel')
         if (body === 'assets-overlay') {
-          const source = panel.getByTestId('asset-source-select')
+          const source = panel.locator('.asset-place')
+          const views = panel.getByRole('radiogroup', { name: 'File view', exact: true })
           for (const view of ['Grid', 'List']) {
-            await panel.getByRole('radio', { name: view, exact: true }).check()
+            await views.getByText(view, { exact: true }).click()
+            await expect(views.getByRole('radio', { name: view, exact: true })).toBeChecked()
             const choice = (await source.boundingBox())!
-            const slot = (await panel.locator('.asset-path-source').boundingBox())!
+            const slot = (await panel.locator('.asset-control-row').boundingBox())!
             expect(choice.x).toBeGreaterThan(sheet.x)
             expect(choice.x + choice.width).toBeLessThan(sheet.x + sheet.width)
             expect(choice.x + choice.width).toBeLessThanOrEqual(slot.x + slot.width)

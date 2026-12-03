@@ -222,8 +222,8 @@ describe('a closed row shows its stored value for each retained kind', () => {
     // Labels in stored order; a value no longer offered keeps its own text in place.
     ['MULTI_COMBO', specOf('MULTI_COMBO', { options: samplers }), ['dpmpp_2m', 'lms_old', 'euler'], 'DPM++ 2M, lms_old, Euler'],
     ['LIST empty', floatList, [], 'Empty'],
-    // Extra decimal places remain visible without binary floating-point noise.
-    ['LIST', floatList, [0.25, 0.30000000000000004], '0.25, 0.3'],
+    // The summary shows every stored digit, including an imported noisy value.
+    ['LIST', floatList, [0.25, 0.30000000000000004], '0.25, 0.30000000000000004'],
     ['LIST of one empty string', stringList, [''], '""'],
     ['MARKDOWN blank', specOf('MARKDOWN'), ' \n\t', 'Empty'],
     ['MARKDOWN one line', specOf('MARKDOWN'), '# Heading', '# Heading'],
