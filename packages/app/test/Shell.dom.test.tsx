@@ -16,12 +16,13 @@ const installations: Record<string, InstallationFrontend> = {
   '/none': { wire: here + 1, selected: null, available: false },
 }
 
-function mount(home: HomeStatus = { role: 'home', state: 'stopped' }) {
+function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void>> = new Map()) {
   let status: HomeStatus = { ...home }
   const opened: unknown[] = []
   const recorded: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const path = String(input)
+    await reads.get(path)?.()
     if (path === '/supervisor/installations') {
       return Response.json({ installations: Object.entries(installations).map(([root, frontend]) => ({ root, frontend })) })
     }
@@ -97,6 +98,33 @@ describe('the one app shell', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     document.body.replaceChildren()
+  })
+
+  it('reads frontend facts while the project binding is pending without showing an editor early', async () => {
+    history.replaceState(null, '', '/?dinksterProject=film')
+    let releaseBinding!: () => void
+    let releaseFacts!: () => void
+    let factsStarted = false
+    const binding = new Promise<void>((resolve) => { releaseBinding = resolve })
+    const facts = new Promise<void>((resolve) => { releaseFacts = resolve })
+    const view = mount({ role: 'home', state: 'ready', open: { root: '/same', engine: 'main' } }, new Map([
+      ['/supervisor/projects/film/installation', () => binding],
+      ['/supervisor/installations', () => { factsStarted = true; return facts }],
+    ]))
+    try {
+      await vi.waitFor(() => expect(factsStarted).toBe(true))
+      releaseFacts()
+      await facts
+      expect(view.text('app-shell-editor')).toBe('')
+      releaseBinding()
+      await vi.waitFor(() => expect(view.text('app-shell-editor')).toContain('editor film'))
+      expect(view.opened).toEqual([])
+      expect(view.navigated).toEqual([])
+    } finally {
+      releaseFacts()
+      releaseBinding()
+      view.dispose()
+    }
   })
 
   it.each(['showProjects', 'popstate'])('keeps the projects page visible through %s during the outgoing fade', async (action) => {
