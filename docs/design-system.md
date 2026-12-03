@@ -609,7 +609,8 @@ dialogs without an outline. Quiet buttons and keyboard focus rings are
 unchanged, and solid buttons keep their own fill. An unavailable button keeps
 its own fill, border, icon and words and fades as a whole at the shared
 `interaction-disabled-opacity`, with no hover or pressed look and the plain
-cursor; no button has its own dimmed look. Pending buttons keep their working fill.
+cursor; no button has its own dimmed look. Pending buttons keep their working fill
+and spinner and fade at the same strength, in dialogs too.
 
 Each screen and each dialog shows at most one solid coloured button, the one
 that does its main job. Its other actions have dim filled bodies of their role.
