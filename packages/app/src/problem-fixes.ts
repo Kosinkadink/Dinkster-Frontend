@@ -1,4 +1,4 @@
-import { asNodeId, createSignal, diag, isOutsideStep, messageName, ruleProblemRefs, t, type Diagnostic, type DocumentSession, type StoredProblemFix, type StoredSaveTargetFix } from '@dinkster/core'
+import { asNodeId, companionSourcesOf, createSignal, diag, documentResolver, isOutsideStep, messageName, ruleProblemRefs, t, type CompanionSourceMap, type Diagnostic, type DocumentSession, type StoredProblemFix, type StoredSaveTargetFix } from '@dinkster/core'
 import Check from 'lucide-solid/icons/check'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
@@ -118,7 +118,7 @@ export class ProblemFixes {
     if (previous?.document === store.doc && previous.registry === registry && previous.backend === backend &&
         previous.generation === generation && previous.fileGeneration === fileGeneration && previous.notices === notices) return previous.result
     const entry = { document: store.doc, registry, backend, generation, fileGeneration, notices,
-      result: previous?.backend === backend ? previous.result : { fixes: [], saveTargets: [] } }
+      result: previous?.backend === backend ? previous.result : { fixes: [], saveTargets: [], companions: new Map() } }
     this.scans.set(store, entry)
     void this.app.scanTabProblemsInBackground(tab).then((result) => {
       if (this.scans.get(store) !== entry || tab.store !== store || store.doc !== entry.document ||
@@ -129,6 +129,15 @@ export class ProblemFixes {
       this.changed.update((value) => value + 1)
     }).catch((error: unknown) => console.warn('Workflow problem check failed', error))
     return entry.result
+  }
+
+  companionInputs(tab: Tab, graphId: string, instancePath: readonly string[]): CompanionSourceMap {
+    if (typeof Worker === 'undefined') {
+      const registry = this.app.registryForTab(tab)
+      return companionSourcesOf(tab.store.doc.graphs[graphId]!, undefined, undefined,
+        documentResolver(tab.store.doc, (type) => registry?.resolve(type)), { document: tab.store.doc, instancePath })
+    }
+    return this.backgroundScan(tab).companions.get(JSON.stringify([graphId, instancePath])) ?? new Map()
   }
 
   private saveTargets(tab: Tab, candidates: readonly StoredSaveTargetFix[]): SaveTargetGroup | null | undefined {

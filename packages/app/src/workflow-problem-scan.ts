@@ -1,7 +1,7 @@
 import {
-  asNodeId, documentNodeResolver, documentResolver, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
+  asNodeId, companionSourcesOf, documentNodeResolver, documentResolver, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
   storedSaveTargetFixes, subgraphDefIdOf,
-  type ActionViewHost, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
+  type ActionViewHost, type CompanionSourceMap, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
   type StoredSaveTargetFix, type WorkflowDocument,
 } from '@dinkster/core'
 
@@ -15,6 +15,7 @@ export interface WorkflowProblemInput {
 export interface WorkflowProblems {
   readonly fixes: readonly StoredProblemFix[]
   readonly saveTargets: readonly StoredSaveTargetFix[]
+  readonly companions: ReadonlyMap<string, CompanionSourceMap>
 }
 
 export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>): WorkflowProblems {
@@ -45,8 +46,12 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
   }
   const fixes = new Map<string, StoredProblemFix>()
   const saveTargets = new Map<string, StoredSaveTargetFix>()
+  const companions = new Map<string, CompanionSourceMap>()
   const occurrenceCauses = new Set<string>()
   for (const place of places()) {
+    const occurrence = JSON.stringify([place.graphId, place.instancePath ?? []])
+    if (!companions.has(occurrence)) companions.set(occurrence, companionSourcesOf(document.graphs[place.graphId]!,
+      undefined, undefined, resolve, { document, instancePath: place.instancePath ?? [] }))
     for (const fix of [...storedNumberFixes(document, place, host), ...storedRuleFixes(document, place, host)]) {
       const cause = JSON.stringify([place.graphId, place.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey, fix.stamp])
       if (place.instancePath?.length) occurrenceCauses.add(cause)
@@ -59,5 +64,5 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
       if (!saveTargets.has(key)) saveTargets.set(key, fix)
     }
   }
-  return { fixes: [...fixes.values()], saveTargets: [...saveTargets.values()] }
+  return { fixes: [...fixes.values()], saveTargets: [...saveTargets.values()], companions }
 }

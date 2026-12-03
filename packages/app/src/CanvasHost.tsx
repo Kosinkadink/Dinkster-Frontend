@@ -101,7 +101,6 @@ import {
   initialGroupMembership,
   remapGroupMembership,
   buildRerouteIndex,
-  companionSourcesOf,
   portRefKey,
   initialDynamicStateOf,
   ruleProblemRefs,
@@ -6432,9 +6431,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     function diagnosticsForScene(tab: Tab, scene: Scene, instancePath: readonly string[], managed: readonly Diagnostic[]): readonly Diagnostic[] {
       const reg = props.app.registryForTab(tab)
-      const resolve = documentResolver(tab.store.doc, (type) => reg?.resolve(type))
-      const companionInputs = companionSourcesOf(tab.store.doc.graphs[scene.graphId]!, undefined, undefined, resolve,
-        { document: tab.store.doc, instancePath })
+      const companionInputs = props.app.problemFixes.companionInputs(tab, scene.graphId, instancePath)
       const widgetDiags = widgetValueDiagnostics(scene, instancePath, companionInputs, managed)
       // A node's declared rules are checked as the user edits, so a failed
       // one is listed before the run is queued, under the same workflow

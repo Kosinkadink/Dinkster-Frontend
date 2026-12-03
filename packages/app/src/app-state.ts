@@ -6005,7 +6005,7 @@ export class AppState {
   async scanTabProblemsInBackground(tab: Tab, document = tab.store.doc,
     options: NonNullable<Parameters<AppState['scanTabProblemFixes']>[2]> = {}): Promise<WorkflowProblems> {
     const registry = this.registryForTab(tab)
-    if (isReadOnlyTab(tab) || registry === undefined) return { fixes: [], saveTargets: [] }
+    if (registry === undefined) return { fixes: [], saveTargets: [], companions: new Map() }
     const backend = this.backendForTab(tab)
     const resolve = options.resolve ?? registry.resolve
     const types = new Set([...registry.schemas.keys(), ...Object.values(document.graphs).flatMap((graph) =>
@@ -6016,10 +6016,11 @@ export class AppState {
     }))
     const result = await this.workflowProblemWorker.scan({ document, schemas,
       typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.() }, {
-      lookupAnswers: options.lookupAnswers ?? lookupAnswersOf({ entry: backend.lookups.snapshot() }),
-      fileFacts: options.fileFacts ?? backend.fileFacts.snapshot(),
+      lookupAnswers: isReadOnlyTab(tab) ? undefined : options.lookupAnswers ?? lookupAnswersOf({ entry: backend.lookups.snapshot() }),
+      fileFacts: isReadOnlyTab(tab) ? undefined : options.fileFacts ?? backend.fileFacts.snapshot(),
     })
-    return { ...result, fixes: this.filterKeptNumberFixes(tab, result.fixes, document, options.keptOnly, false) }
+    return isReadOnlyTab(tab) ? { ...result, fixes: [], saveTargets: [] }
+      : { ...result, fixes: this.filterKeptNumberFixes(tab, result.fixes, document, options.keptOnly, false) }
   }
 
   private async applyNewExternalNumberFixes(tab: Tab,
