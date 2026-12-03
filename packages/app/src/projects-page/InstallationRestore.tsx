@@ -362,14 +362,14 @@ export function InstallationRestore(props: {
     .then((usage) => setProjects(usage.projects), () => undefined)
   const time = () => new Date(props.time).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })
   const button = () => <ProductButton icon={ArchiveRestore} fill="solid" disabled={disabled()} onClick={() => { void restore() }}>{message('installations.restore.apply')}</ProductButton>
-  return <ProductDialog title={message('installations.restore.dialogTitle', { time: time() })} pending={props.jobs.changing()} onDismiss={props.onDismiss}
+  return <ProductDialog title={message('installations.restore.dialogTitle', { time: time() })} pending={props.jobs.changing()} onDismiss={props.onDismiss} growth="down"
     action={!view() || restorable() ? button() : undefined}>
     <p class="dinkster-description">{projects() === null
       ? message('installations.restore.explanation', { root: props.root })
       : message('installations.restore.explanationUsed', { root: props.root, count: projects()! })}</p>
     <Show when={!page.error() && !page.pending() && outcome()}>{(line) => <ProductPanelMessage tone="error" message={message(`installations.restore.outcome.${line()}`)} />}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>
-      {() => <Show when={view()?.alternatives.length} fallback={<ProductPanelMessage message={message('installations.restore.unavailable')} />}>
+      {() => <Show when={view()?.alternatives.length} fallback={<ProductPanelMessage tone="error" message={message('installations.restore.unavailable')} />}>
         <Show when={changes().length} fallback={<p class="dinkster-description">{message('installations.restore.same')}</p>}>
           <ProductTable variant="quiet" label={message('installations.restore.changes')} rows={changes()} columns={[
             { label: message('installations.restore.software'), cell: (row) => <>
