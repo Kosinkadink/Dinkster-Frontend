@@ -8,6 +8,7 @@ import { resolve, extname } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
 const [build, output, selection, platform] = process.argv.slice(2)
+const before = process.env.DINKSTER_CAPTURE_BEFORE === '1'
 if (!build || !output)
   throw new Error(
     'Usage: node scripts/capture-folder-capability.mjs <built-app-directory> <new-output-directory> [home|setup|project|move|development] [windows]',
@@ -58,12 +59,16 @@ try {
   for (const target of selection === 'home'
     ? ['setup', 'project', 'move', 'development']
     : [selection ?? 'storage']) {
-    for (const [width, delay] of [
-      [1440, 0],
-      [1440, 1000],
-      [700, 1000],
-    ]) {
-      for (const state of ['available', 'unavailable', 'failure', 'refusal']) {
+    for (const [width, delay] of before
+      ? [[1440, 1000]]
+      : [
+          [1440, 0],
+          [1440, 1000],
+          [700, 1000],
+        ]) {
+      for (const state of before
+        ? ['available']
+        : ['available', 'unavailable', 'failure', 'refusal']) {
         const name = `${target !== 'storage' ? `${target}-` : ''}${width}-${delay}-${state}`
         const context = await browser.newContext({
           viewport: { width, height: 1000 },
@@ -73,6 +78,7 @@ try {
         const page = await context.newPage()
         const errors = []
         let retry = false
+        let releaseBefore
         page.on('pageerror', (error) => errors.push(error.message))
         if (platform === 'windows')
           await page.addInitScript(() => {
@@ -115,7 +121,11 @@ try {
               body: JSON.stringify(body),
             })
           if (path.endsWith('/folders/places')) {
-            if (delay) await new Promise((done) => setTimeout(done, delay))
+            if (before)
+              await new Promise((done) => {
+                releaseBefore = done
+              })
+            else if (delay) await new Promise((done) => setTimeout(done, delay))
             if (!retry && (state === 'failure' || state === 'refusal'))
               return json(
                 { message: '/private/folder/detail' },
@@ -306,6 +316,33 @@ try {
             : target === 'setup'
               ? 'Choose another folder'
               : 'Choose folder'
+        if (before) {
+          await expect(inputs.first()).toBeVisible()
+          await expect.poll(() => Boolean(releaseBefore)).toBe(true)
+          await page.evaluate(() => document.fonts.ready)
+          await page.waitForTimeout(500)
+          await expect(
+            panel.getByRole('button', { name: folderAction, exact: true }),
+          ).toHaveCount(0)
+          await page.screenshot({
+            path: `${out}/${name}-pending.png`,
+            fullPage: true,
+          })
+          releaseBefore()
+          await expect(
+            panel.getByRole('button', { name: folderAction, exact: true }),
+          ).toBeVisible()
+          await page.evaluate(() => document.fonts.ready)
+          await page.screenshot({
+            path: `${out}/${name}-answer.png`,
+            fullPage: true,
+          })
+          expect(errors).toEqual([])
+          await context.close()
+          await page.video().saveAs(`${out}/${name}.webm`)
+          results.push({ name, errors, prematureControls: true })
+          continue
+        }
         if (platform === 'windows') {
           await page.getByTestId('setup-form').waitFor()
           await page.evaluate(() => {
@@ -384,6 +421,9 @@ writeFileSync(
       head: execFileSync('git', ['rev-parse', 'HEAD'], {
         encoding: 'utf8',
       }).trim(),
+      ...(before
+        ? { originalCallers: '9892c6b133bc205532538ab4f7df94ea4d78ca15' }
+        : {}),
       substitution: `Built App ${selection ? 'home shell' : 'storage dock'}, controlled HTTP${platform === 'windows' ? ' and simulated Windows bridge/chrome capability marker' : ''}, no native host or engine`,
       cases: results,
     },
