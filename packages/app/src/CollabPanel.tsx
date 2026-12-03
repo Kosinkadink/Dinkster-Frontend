@@ -579,7 +579,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
           <ProductEmptyState testId="collab-no-backend" title="No collaboration backend" hint="Connect a Dinkster backend to discover and host shared sessions." />
         </Show>
         <Show when={listState() === 'error'}>
-          <ProductEmptyState tone="error" testId="collab-list-error" title="Sessions could not be loaded" hint={failureFor('refresh')} />
+          <ProductEmptyState tone="error" testId="collab-list-error" title={failureFor('refresh') ?? 'Sessions could not be loaded'} />
         </Show>
         <Show when={listState() === 'ready' && sessions().length === 0}>
           <ProductEmptyState testId="collab-empty" title="No shared sessions" hint="Refresh when someone else starts a session." />
