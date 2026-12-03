@@ -834,6 +834,14 @@ describe('sizing', () => {
     const selected = layoutNode(ratios, { ...nodeData, values: { ratio: '2:3 (Portrait Photo)' } }, defaultTokens, measure, widgetMeasure)
     expect(first.width).toBeGreaterThan(narrow.width)
     expect(selected.width).toBe(first.width)
+
+    // A text box's value is the box under its name, so only the name needs room on its line.
+    const named = (options: Record<string, unknown>) => layoutNode(schemaOf([widget('a_long_negative_prompt_name', {
+      type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'STRING', options },
+    })]), nodeData, defaultTokens, measure, widgetMeasure)
+    const line = named({})
+    const box = named({ multiline: true })
+    expect(line.width - box.width).toBe(canvasPaintTokens.node.widgetValueMinWidth)
   })
 
   it('keeps auto width independent of above-node execution-arm indicators', () => {

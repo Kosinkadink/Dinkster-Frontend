@@ -2392,7 +2392,13 @@ export function layoutNode(
     } else {
       // Label + a value area floor; widget content depth lives in the
       // expanded editor, so rows never force extreme widths.
-      content = measure(row.label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + extra
+      // A text box's value is the box under its name, so the name's line
+      // holds only the name and, when worked out, the "auto" ending it.
+      const widget = canvasPaintTokens.widget
+      const valueArea = !isTextBoxRow(row) ? canvasPaintTokens.node.widgetValueMinWidth
+        : row.automatic === undefined || node.values[row.valueKey] !== undefined ? 0
+        : measure(translate('automaticField.auto'), 'label') + widget.valueWordGap + widget.labelValueGap
+      content = measure(row.label, 'label') + canvasPaintTokens.node.widgetLabelPadding + valueArea + extra
       if (row.kind === 'widget' && row.viewId === 'core.mount') {
         content = Math.max(content, measure(row.label, 'label') + measure(translate('mountWidget.default'), 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
