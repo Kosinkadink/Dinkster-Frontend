@@ -62,8 +62,10 @@ test('phone side sheets keep their content and controls inside both edges', asyn
         const collection = panel.locator('.collection-panel')
         if (body === 'assets-overlay') {
           const source = panel.locator('.asset-place')
+          const views = panel.getByRole('radiogroup', { name: 'File view', exact: true })
           for (const view of ['Grid', 'List']) {
-            await panel.getByRole('radiogroup', { name: 'File view', exact: true }).getByRole('radio', { name: view, exact: true }).check()
+            await views.getByText(view, { exact: true }).click()
+            await expect(views.getByRole('radio', { name: view, exact: true })).toBeChecked()
             const choice = (await source.boundingBox())!
             const slot = (await panel.locator('.asset-control-row').boundingBox())!
             expect(choice.x).toBeGreaterThan(sheet.x)
