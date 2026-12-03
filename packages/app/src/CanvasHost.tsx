@@ -4382,6 +4382,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
       },
       resolveWidgetDefault: effectiveWidgetDefault,
+      sectionCollapsed: (hit) => {
+        const tab = activeTab()
+        if (tab === undefined) return undefined
+        const graph = tab.store.doc.view.graphs[hit.node.source?.graphId ?? scene.graphId]
+        const view = hit.bnode !== undefined ? graph?.inputsPanel : graph?.nodes[hit.node.source?.nodeId ?? hit.node.id]
+        return view?.sections?.[hit.row.sectionId]?.collapsed
+      },
       storedWidgetValue: (node, row) => {
         const tab = activeTab()
         if (tab === undefined || isReadOnlyTab(tab)) return undefined
@@ -6124,11 +6131,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const path = viewInstancePath(tab) ?? []
       const key = `${tab.id}:${graphId}`
       const pathKey = path.join('/')
+      const continuesFrozenView = tab.replacesFrozenTabId !== undefined && !transferredFrozenViews.has(tab.id) &&
+        sceneKey === `${tab.replacesFrozenTabId}:${graphId}`
       if (sceneViewportOwner?.tabId !== tab.id || sceneViewportOwner.graphId !== graphId) {
         flushViewport()
         sceneViewportOwner = { tabId: tab.id, graphId }
-        const continuesFrozenView = tab.replacesFrozenTabId !== undefined &&
-          !transferredFrozenViews.has(tab.id) && sceneKey === `${tab.replacesFrozenTabId}:${graphId}`
         const saved = props.app.graphViewport(tab.id, graphId)
         fitPendingScene = !continuesFrozenView && saved === undefined
         if (!continuesFrozenView && saved !== undefined) renderer.setViewport(saved)
@@ -6294,7 +6301,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             renderer.setScene(scene, true)
             setSceneVersion((version) => version + 1)
           }
-        } else if (scene.nodes.length > 0 || scene.boundaryNodes.length > 0) {
+        } else if (!continuesFrozenView && (scene.nodes.length > 0 || scene.boundaryNodes.length > 0)) {
           scene = { graphId, nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
           renderer.setScene(scene)
           controller.setSelectionOwner(key)
@@ -6374,8 +6381,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // in-flight link drag and hiding tooltips for no observable change -
       // so the identical scene stays installed. Everything downstream that
       // rebinds to the live Tab wrapper still runs.
-      const continuesFrozenView = tab.replacesFrozenTabId !== undefined && !transferredFrozenViews.has(tab.id) &&
-        sceneKey === `${tab.replacesFrozenTabId}:${graphId}`
       if (tab.replacesFrozenTabId !== undefined) transferredFrozenViews.add(tab.id)
       const keptSelection = continuesFrozenView ? [
         controller.getSelection(), controller.getLinkSelection(), controller.getRerouteSelection(),

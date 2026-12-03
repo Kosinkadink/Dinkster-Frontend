@@ -1138,6 +1138,8 @@ export interface InteractionHost {
   resolveWidgetDefault?(spec: WidgetSpec): Json | undefined
   /** Read an accepted value while the displayed occurrence is rebuilding. */
   storedWidgetValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): { readonly value: Json | undefined } | undefined
+  /** Accepted section overrides can be newer than the displayed geometry. */
+  sectionCollapsed?(hit: Extract<Hit, { kind: 'section' }>): boolean | undefined
   /** Report a producer used on a boundary side that cannot represent it. */
   onBoundaryExposureRefused?(
     code: 'boundary.structuralProducerUnsupported',
@@ -4675,7 +4677,7 @@ export class InteractionController {
               graphId: scene.graphId,
               ...(g.hit.bnode !== undefined ? { inputsPanel: true } : { nodeId: g.hit.node.id }),
               sectionId: g.hit.row.sectionId,
-              collapsed: !g.hit.row.collapsed,
+              collapsed: !(this.host.sectionCollapsed?.(g.hit) ?? g.hit.row.collapsed),
             },
           })
         }
