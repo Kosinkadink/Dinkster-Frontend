@@ -572,7 +572,7 @@ test('a dimmed button keeps its own body and fades as a whole', async ({ page })
       return [style.color, style.backgroundColor, style.borderTopColor, style.filter]
     })
   for (const role of ['Add', 'Remove', 'Neutral']) {
-    for (const [usableName, fill] of [[`${role} dim`, ''], [`${role} solid`, ' solid']]) {
+    for (const [usableName, fill] of [[`${role} dim`, ''], [`${role} solid`, ' solid']] as const) {
       const usable = await look(page.getByRole('button', { name: usableName, exact: true }))
       const button = page.getByRole('button', { name: `${role}${fill} disabled`, exact: true })
       await expect(button).toBeDisabled()
@@ -1995,12 +1995,12 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   expect(outlines.minimapGroupBackground).not.toBe(outlines.minimapBackground)
   expect(outlines.zoomBackground).toBe(outlines.minimapGroupBackground)
   expect(outlines.menu).toBe(outlines.bar)
-  // Run is the add look on the opaque accent fill; the list beside it is the neutral button whether Run is on or off.
+  // Run is the add look on the opaque accent fill, which it keeps when dimmed; the list beside it is the neutral button whether Run is on or off.
   expect(outlines.ready.runBackground).toBe('rgb(25, 60, 56)')
   expect(outlines.ready.runColor).toBe('rgb(50, 230, 197)')
   expect(outlines.ready.listBackground).not.toBe(outlines.ready.runBackground)
   expect(outlines.ready.listColor).not.toBe(outlines.ready.runColor)
-  expect(outlines.off.runBackground).not.toBe(outlines.ready.runBackground)
+  expect(outlines.off.runBackground).toBe(outlines.ready.runBackground)
   expect(outlines.off.listBackground).toBe(outlines.ready.listBackground)
   expect(Math.round((await page.getByTestId('canvas-chrome-run-off').locator('.workflow-queue-buttons').boundingBox())!.height)).toBe(36)
   await expect(
