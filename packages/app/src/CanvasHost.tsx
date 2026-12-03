@@ -9566,14 +9566,30 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
         }
         createEffect(() => {
-          const source = pictureSource(), editor = mediaPicture()
-          if (!source || !editor || source.owner !== pictureOwner()) return
-          const facts = item()?.row.viewId === 'core.crop'
+          // The size the picture knows is stored only with the person's own
+          // edit of this node, in the same undo step; opening never writes it.
+          const source = pictureSource(), editor = mediaPicture(), at = valueTarget()
+          if (!source || !editor || !at || source.owner !== pictureOwner()) return
+          const facts = at.current.row.viewId === 'core.crop'
             ? { last_width: source.media.width, last_height: source.media.height }
             : { last_fps: source.media.fps, last_duration: source.duration }
-          const changed = Object.fromEntries(Object.entries(facts).flatMap(([part, value]) =>
-            value !== undefined && value !== editor.field(part) && !editor.fixed(part) ? [[part, value]] : []))
-          if (Object.keys(changed).length) editor.commit(changed)
+          const { graphId, nodeId } = at.target
+          const edits = (invocation: CommandInvocation): boolean => {
+            const params = invocation.params as JsonObject
+            return invocation.command === 'batch' && Array.isArray(params['invocations'])
+              ? (params['invocations'] as unknown as readonly CommandInvocation[]).some(edits)
+              : ['node.setValue', 'node.setValues', 'dynamic.selectOption'].includes(invocation.command)
+                && params['graphId'] === graphId && params['nodeId'] === nodeId
+          }
+          const companion = (tab: Tab, invocation: CommandInvocation): CommandInvocation | undefined => {
+            if (tab !== at.tab || !edits(invocation)) return undefined
+            const writes = at.current.field.parts?.writes ?? {}
+            const values = Object.fromEntries(Object.entries(facts).flatMap(([part, value]) =>
+              value !== undefined && writes[part] !== undefined && value !== editor.field(part) && !editor.fixed(part) ? [[writes[part]!, value]] : []))
+            return Object.keys(values).length ? { command: 'node.setValues', params: { graphId, nodeId, values } } : undefined
+          }
+          props.app.editCompanions.add(companion)
+          onCleanup(() => props.app.editCompanions.delete(companion))
         })
         const cameraAngle = () => {
           const at = valueTarget()

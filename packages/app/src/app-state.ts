@@ -7343,9 +7343,22 @@ export class AppState {
     return outcome
   }
 
+  /**
+   * Writes that go with a person's own edit, in its undo step: an open Crop
+   * or Trim picture stores the size it last knew only this way, never when
+   * the picture merely opens or its source changes.
+   */
+  readonly editCompanions = new Set<(tab: Tab, invocation: CommandInvocation) => CommandInvocation | undefined>()
+
   /** A direct edit, its declared steps and numeric corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return this.dispatchTo(tab, invocation, reportFailure)
+    const companions = [...this.editCompanions].flatMap((companion) => companion(tab, invocation) ?? [])
+    if (companions.length > 0) invocation = { command: 'batch', params: { invocations: [
+      ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
+        : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
+      ...companions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
+    ] } }
     const store = tab.store
     const prepared = store.prepareDispatch?.(invocation)
     if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
@@ -7359,7 +7372,8 @@ export class AppState {
     if (parts.length > 0) {
       let stored: Extract<CommandOutcome, { ok: true }> | undefined
       return runSteps(store, parts, host, {
-        onEdit: true, noWait: true, lead: [invocation],
+        onEdit: true, noWait: true,
+        lead: invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [invocation],
         dispatch: (invocation) => this.dispatchCorrectedEditTo(tab, invocation, reportFailure),
         unchanged: (document) => tab.store === store && document === prepared.currentDocument,
         stillCurrent: () => this.tabs.get().includes(tab) && tab.store === store,
