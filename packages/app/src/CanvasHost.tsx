@@ -9825,6 +9825,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           images={[viewer().item]}
           initialIndex={0}
           provenance={mediaViewerProvenance(viewer().title)}
+          tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === outputViewerProvenance()?.backendId)?.baseUrl}
           onRequestClose={closeMediaViewer}
         />}
@@ -9836,6 +9837,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             batch={viewer().preview.output.batch}
             initialIndex={viewer().preview.output.index}
             provenance={viewer().provenance}
+            tabs={props.app.pages}
             backendUrl={props.app.backends.get().find((backend) => backend.id === viewer().provenance.backendId)?.baseUrl}
             onRequestClose={closeOutputViewer}
           />}
