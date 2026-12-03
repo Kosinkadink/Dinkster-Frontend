@@ -75,7 +75,7 @@ export type ProjectsPageComponent = (props: { readonly shell: ShellNavigation })
 export const projectsPage: ProjectsPageComponent | undefined = ProjectsPage
 
 /** Mounts one project's editor into ``host``; resolves once it has drawn, with its disposer. */
-export type MountEditor = (projectId: string, host: HTMLElement, shell: ShellNavigation, initialProjectName?: string, onFrame?: (dispose: () => void) => void) => Promise<() => void>
+export type MountEditor = (projectId: string, host: HTMLElement, shell: ShellNavigation, initialProjectName?: string, onFrame?: (dispose: () => void) => void, home?: HomeStatus) => Promise<() => void>
 
 const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
@@ -100,6 +100,8 @@ export function Shell(props: {
   readonly home: HomeStatus
   readonly page: ProjectsPageComponent
   readonly mountEditor: MountEditor
+  readonly initialProject?: { readonly projectId: string; readonly installation: ProjectInstallation }
+  readonly initialFrontends?: ReadonlyMap<string, InstallationFrontend>
   readonly onContentReady?: () => void
   /** Leaves this page for another address; a stand-in in tests. */
   readonly navigate?: (url: string) => void
@@ -118,17 +120,16 @@ export function Shell(props: {
   let coverElement!: HTMLDivElement
   let disposeEditor: (() => void) | undefined
   let openInstallation: ProjectInstallation | undefined = props.home.open
+  let home: HomeStatus | undefined = view().kind === 'editor' ? props.home : undefined
   let editorInstallation: ProjectInstallation | undefined
-  let facts: Promise<ReadonlyMap<string, InstallationFrontend>> | undefined
+  let initialProject = props.initialProject
+  let facts = props.initialFrontends === undefined ? undefined : Promise.resolve(props.initialFrontends)
   let attempt = 0
   let pageFade = 0
   let mounting: Promise<void> = Promise.resolve()
 
-  const factsFor = async (root: string | undefined): Promise<InstallationFrontend | undefined> => {
-    if (root === undefined) return undefined
+  const readFacts = (): Promise<ReadonlyMap<string, InstallationFrontend>> =>
     facts ??= recovery.read(readInstallationFrontends).catch(() => new Map())
-    return (await facts).get(root)
-  }
 
   const push = (next: ShellView): void => {
     setView(next)
@@ -222,10 +223,12 @@ export function Shell(props: {
       setEditorProject(undefined)
       setEditorProjectName(undefined)
       try {
+        const openingHome = home
+        home = undefined
         const dispose = await props.mountEditor(projectId, editorHost, navigation, initialProjectName, (dispose) => {
           if (run !== attempt) dispose()
           else disposeEditor = dispose
-        })
+        }, openingHome)
         if (run !== attempt) dispose()
         else {
           disposeEditor = dispose
@@ -254,6 +257,7 @@ export function Shell(props: {
     if (run !== attempt || answer === undefined) return
     if (answer.error !== undefined) throw new RequestFailure('POST', '/supervisor/engine', 200, answer.message ?? answer.error)
     openInstallation = installation
+    home = answer
   }
 
   /** The page-load path: wait for the engine and the address, then leave on the frame colour. */
@@ -369,6 +373,9 @@ export function Shell(props: {
       return
     }
     setOpening({ projectId, line: message('shell.opening.here') })
+    const installationFacts = readFacts()
+    if (installation === undefined && initialProject?.projectId === projectId) installation = initialProject.installation
+    initialProject = undefined
     if (installation === undefined) {
       try {
         installation = await recovery.read(() => readProjectInstallation(projectId))
@@ -380,7 +387,7 @@ export function Shell(props: {
         return
       }
     }
-    const path = installation === undefined ? { kind: 'unavailable' as const } : openPath(await factsFor(installation.root))
+    const path = installation === undefined ? { kind: 'unavailable' as const } : openPath((await installationFacts).get(installation.root))
     if (run !== attempt) return
     const target = installation
     if (path.kind === 'own' && target !== undefined) return openElsewhere(projectId, { ...target, ...installation }, path.reason, run)
