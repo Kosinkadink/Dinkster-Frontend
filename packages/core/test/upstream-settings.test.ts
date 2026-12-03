@@ -7,6 +7,7 @@ import { compile } from '../src/compile/compile.js'
 import type { Json, WorkflowDocument } from '../src/format/document.js'
 import { asConnectionId } from '../src/ids.js'
 import type { BodyRow, InputSpec, NodeSchema, OutputSpec, TypeExpr, UpstreamSetting } from '../src/schema/model.js'
+import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
 import { findUpstreamSetting } from '../src/upstream-settings.js'
 
 const T = (name: string): TypeExpr => ({ kind: 'concrete', name })
@@ -170,6 +171,21 @@ describe('settings found upstream', () => {
     ])
     expect(find(doc, 'prompt')).toBeUndefined()
     expect(find(doc, 'negative_prompt')).toBe('blurry')
+  })
+
+  it('leaves a row whose setting is not found empty and unmarked', () => {
+    const save = schemas['SaveImage']!
+    const rows = (upstream: (input: string, setting: UpstreamSetting) => Json | undefined) =>
+      Object.fromEntries(elabInputsOf(elaborateInterface(save, { values: { cfg: 3 } }, undefined, { upstream }))
+        .map((item) => [item.address.port, item]))
+    const none = rows(() => undefined)
+    for (const [setting] of SETTINGS) {
+      expect(none[setting]).not.toHaveProperty('automatic')
+      expect(none[setting]).not.toHaveProperty('automaticIfEmptied')
+    }
+    expect(rows((_, setting) => setting === 'steps' || setting === 'cfg' ? 9 : undefined)).toMatchObject({
+      steps: { automatic: { value: 9, state: 'worked-out' } }, cfg: { automaticIfEmptied: { value: 9, state: 'worked-out' } },
+    })
   })
 
   it('sends a found value, leaves out one not found, and keeps a typed value', () => {
