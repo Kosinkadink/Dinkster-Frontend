@@ -680,18 +680,26 @@ describe('workflow asset presence', () => {
     app.dispose()
   })
 
-  it('checks exact identities on reopen and retarget without mutating refs or unrelated problems', async () => {
+  it('waits for connection before checking exact identities on reopen and retarget', async () => {
     const { backend } = (await nativeSetup())
-    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
-    vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
-      { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'missing' },
-    ])
+    const status = vi.spyOn(backend.connection.status, 'get').mockReturnValue('connecting')
+    const presence = deferred<readonly { digest: string; status: 'available' | 'missing' }[]>()
+    vi.spyOn(backend.connection, 'checkAssetAvailability').mockReturnValue(presence.promise)
     expect((await app.openDocument(document, 'Assets'))).toEqual([])
     const tab = app.activeTab()!
     const before = JSON.stringify(tab.store.doc)
     const revision = tab.store.revision
     app.reportProblems(tab.id, [diag('info', 'command', 'unrelated.notice', 'Keep me')])
     app.setTabTarget(tab.id, backend.id)
+    expect(shownCodes(tab.id)).not.toContain('asset.availability.unchecked')
+    expect(shownCodes(tab.id)).not.toContain('asset.availability.missing')
+    status.mockReturnValue('connected')
+    app.setTabTarget(tab.id, backend.id)
+    expect(shownCodes(tab.id)).not.toContain('asset.availability.unchecked')
+    expect(shownCodes(tab.id)).not.toContain('asset.availability.missing')
+    presence.resolve([
+      { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'missing' },
+    ])
     await vi.waitFor(() => expect(shownCodes(tab.id)).toContain('asset.availability.missing'))
     const missing = app.problems.get().filter((problem) => problem.code === 'asset.availability.missing')
     expect(missing).toHaveLength(1)

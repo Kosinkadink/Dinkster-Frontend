@@ -4786,10 +4786,7 @@ export class AppState {
     if (backend.protocol !== 'dinkster' || occurrences.length === 0) return
     const unchecked = (): void => publish([diag('warning', 'validation', 'asset.availability.unchecked',
       `Could not check workflow asset presence on ${backend.label}. No files were acquired.`)])
-    if (status !== 'connected') {
-      unchecked()
-      return
-    }
+    if (status !== 'connected') return
     const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
     const observation = backend.connection.checkAssetAvailability(occurrences.map(({ asset }) => asset.digest), {
       scope: 'local', signal,
