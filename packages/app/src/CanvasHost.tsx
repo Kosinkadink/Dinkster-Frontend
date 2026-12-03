@@ -202,6 +202,7 @@ import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
 import { WorkflowViewWorker } from './workflow-view-worker.js'
+import { workflowScenes as buildWorkflowScenes } from './workflow-scenes.js'
 import { displayCompanionSources } from './display-companion-sources.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
@@ -5968,6 +5969,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       keptNumberRows().has(JSON.stringify([graphId, path, nodeId, valueKey]))
 
     let workflowScenes: readonly { scene: Scene; path: readonly string[] }[] = []
+    let workflowSceneOwner: string | undefined
+    let workflowSceneGeneration = 0
+    let publishWorkflowScenes: (() => void) | undefined
+    const workflowSceneWorker = new WorkflowViewWorker(
+      () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
+      buildWorkflowScenes, () => untrack(() => publishWorkflowScenes?.()))
+    onCleanup(() => workflowSceneWorker.dispose())
 
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.
     createEffect(() => {
@@ -6085,32 +6093,41 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return recordedAutomatic === undefined ? fresh
           : withRecordedAutomaticValues(fresh, untrack(() => props.app.executionForTab(tab)), path)
       })()
-      const resolve = documentResolver(doc, Object.assign((type: string) => props.app.virtualNodeSchema(type) ?? shown?.resolve(type), {
-        typeDisplayNames: shown?.typeDisplayNames,
-        typeAcceptance: () => shown?.resolve.typeAcceptance?.(),
-      }))
-      const checked: { scene: Scene; path: readonly string[] }[] = []
-      const visit = (id: string, into: readonly string[], parents: ReadonlySet<string>): void => {
-        if (parents.has(id)) return
-        const current = id === graphId && JSON.stringify(into) === JSON.stringify(path) ? built : buildScene({
-          document: doc, graphId: id, resolve, schemasPending: reg === undefined,
-          tokens: { ...defaultTokens, typeDisplayNames: shown?.typeDisplayNames }, measure, widgetMeasure,
-          seedControllerEnabled,
-          ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
-          ...(fileFacts === undefined ? {} : { fileFacts }),
-          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, id, nodeId, inputId) }),
-          storedValueProblem: (row, value) => !numberIsKept(row.nodeId, row.valueKey, id, into) &&
-            storedValueProblems(widgetRegistry(), id, row, value).some((d) => d.severity !== 'info'),
-          occurrenceView: occurrenceDynamicView(doc, resolve, into),
-        })
-        checked.push({ scene: current, path: into })
-        for (const node of Object.values(doc.graphs[id]?.nodes ?? {})) {
-          const child = subgraphDefIdOf(node.type)
-          if (child !== undefined) visit(child, [...into, node.id], new Set([...parents, id]))
+      workflowScenes = [{ scene: built, path }, ...(workflowSceneOwner === tab.id ? workflowScenes.filter((old) =>
+        old.scene.graphId !== graphId || JSON.stringify(old.path) !== JSON.stringify(path)) : [])]
+      workflowSceneOwner = tab.id
+      const schemas = new Map(shown?.schemas)
+      for (const graph of Object.values(doc.graphs)) for (const node of Object.values(graph.nodes)) {
+        const virtual = props.app.virtualNodeSchema(node.type)
+        if (virtual !== undefined) schemas.set(node.type, virtual)
+      }
+      const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
+        typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
+        schemasPending: reg === undefined, current: { scene: built, path }, live: lookupBackend !== undefined }
+      const signature = String(++workflowSceneGeneration)
+      const values = widgetRegistry()
+      const read = ({ method, args }: import('./workflow-view-worker.js').ViewRead): unknown => {
+        if (method === 'measure') return measure(...args as Parameters<typeof measure>)
+        if (method === 'widgetMeasure') return widgetMeasure(...args as Parameters<typeof widgetMeasure>)
+        if (method === 'representations') return widgetMeasure.representations?.(...args as Parameters<NonNullable<WidgetMeasure['representations']>>)
+        if (method === 'unavailable') return widgetMeasure.unavailable?.(...args as Parameters<NonNullable<WidgetMeasure['unavailable']>>)
+        if (method === 'lookup') return lookupAnswers?.(...args as Parameters<NonNullable<typeof lookupAnswers>>)
+        if (method === 'file') return fileFacts?.(args[0] as string)
+        if (method === 'input') return props.app.inputFactsForTab(tab, ...args as [string, string, string])
+        if (method === 'problem') {
+          const [id, into, row, value] = args as [string, readonly string[], StoredValueRow, Json | undefined]
+          return !keptRows.has(JSON.stringify([id, into, row.nodeId, row.valueKey])) &&
+            storedValueProblems(values, id, row, value).some((d) => d.severity !== 'info')
         }
       }
-      visit(doc.root, [], new Set())
-      workflowScenes = checked
+      workflowSceneWorker.snapshot('workflow', input, signature, read)
+      publishWorkflowScenes = () => {
+        const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
+        if (snapshot.pending || snapshot.result === undefined || activeTab() !== tab || tab.store.doc !== doc) return
+        workflowScenes = snapshot.result
+        refreshSceneDiagnostics(tab)
+        refreshSceneOverlays(tab)
+      }
       const graphView = doc.view.graphs[graphId]
       sceneBuildContext = {
         sourceDocument: doc,

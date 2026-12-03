@@ -7,6 +7,12 @@ interface ViewInput {
 interface Request<Input> {
   readonly input: Input
   readonly signature: string
+  readonly read: ((query: ViewRead) => unknown) | undefined
+}
+export interface ViewRead {
+  readonly key: string
+  readonly method: string
+  readonly args: readonly unknown[]
 }
 interface Slot<Input, Result> {
   desired: Request<Input>
@@ -24,12 +30,12 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private readonly slots = new Map<string, Slot<Input, Result>>()
   private readonly pending = new Map<number, Slot<Input, Result>>()
 
-  constructor(private readonly spawn: () => Worker, private readonly evaluate: (input: Input) => Result,
+  constructor(private readonly spawn: () => Worker, private readonly evaluate: (input: Input, read?: (query: ViewRead) => unknown) => Result,
     private readonly changed: () => void) {}
 
-  snapshot(key: string, input: Input, signature: string): { readonly result: Result | undefined; readonly pending: boolean } {
-    if (typeof Worker === 'undefined') return { result: this.evaluate(input), pending: false }
-    const desired = { input, signature }
+  snapshot(key: string, input: Input, signature: string, read?: (query: ViewRead) => unknown): { readonly result: Result | undefined; readonly pending: boolean } {
+    if (typeof Worker === 'undefined') return { result: this.evaluate(input, read), pending: false }
+    const desired = { input, signature, read }
     let slot = this.slots.get(key)
     if (slot === undefined) {
       slot = { desired, running: undefined, completed: undefined, result: undefined }
@@ -43,9 +49,13 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private start(slot: Slot<Input, Result>): void {
     if (this.worker === undefined) {
       this.worker = this.spawn()
-      this.worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string }>) => {
+      this.worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[] }>) => {
         const slot = this.pending.get(data.id)
         if (slot === undefined) return
+        if (data.reads !== undefined) {
+          this.worker!.postMessage({ id: data.id, answers: new Map(data.reads.map((query) => [query.key, slot.running!.read?.(query)])) })
+          return
+        }
         this.pending.delete(data.id)
         const finished = slot.running!
         slot.running = undefined
