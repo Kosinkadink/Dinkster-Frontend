@@ -798,6 +798,7 @@ describe('app page tabs', () => {
     vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.removeAttribute('open') })
     vi.spyOn(boardMedia, 'inspectBoardMedia').mockImplementation(async (file) => ({ file, width: 300, height: 600 }))
     vi.spyOn(app.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+    vi.spyOn(app.connection, 'fetchMountLocations').mockResolvedValue({ mounts: [], activeMounts: [] })
     let release!: () => void
     const gate = new Promise<void>((resolve) => { release = resolve })
     let uploadSignal: AbortSignal | undefined
@@ -827,6 +828,7 @@ describe('app page tabs', () => {
       cancel()
       expect(entry.session.doc.order).toEqual([])
       drop()
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="board-import-confirm"]')).not.toBeNull())
       root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')!.click()
       await vi.waitFor(() => expect(uploadSignal).toBeDefined())
       cancel()
@@ -835,6 +837,7 @@ describe('app page tabs', () => {
       await vi.waitFor(() => expect(root.querySelector('[data-testid="board-import-dialog"]')).toBeNull())
       expect(entry.session.doc.order).toEqual([])
       drop()
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="board-import-confirm"]')).not.toBeNull())
       root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')!.click()
       await vi.waitFor(() => expect(entry.session.doc.order).toHaveLength(1))
       expect(entry.session.doc.items[entry.session.doc.order[0]!]!).toMatchObject({

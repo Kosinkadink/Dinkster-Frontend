@@ -2498,6 +2498,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly valid: () => boolean
   }>()
   const [canvasDestination, setCanvasDestination] = createSolidSignal<UploadDestinationChoice>({ remember: false })
+  const [canvasDestinationAvailable, setCanvasDestinationAvailable] = createSolidSignal(false)
   const [ancestorPromotion, setAncestorPromotion] = createSolidSignal<{
     readonly definitions: readonly { readonly name: string; readonly uses: number; readonly changed: boolean }[]
     readonly description?: string
@@ -9695,10 +9696,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <p>{message('canvasImport.description', { name: choice.name })}</p>
           <Show when={choice.maxBytes !== undefined}><p data-testid="canvas-import-limit">{message('canvasImport.limit', { size: formatByteSize(choice.maxBytes!) })}</p></Show>
           <UploadDestination connection={choice.backend.connection} machine={choice.backend.label} multipleMachines={backends().length > 1}
-            value={canvasDestination()} onChange={setCanvasDestination} />
+            value={canvasDestination()} onChange={setCanvasDestination} onAvailabilityChange={setCanvasDestinationAvailable} />
           <ProductActionFooter>
             <ProductButton icon={X} type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
-            <ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
+            <Show when={canvasDestinationAvailable()}><ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton></Show>
           </ProductActionFooter>
         </div>
       </ModalSurface>}</Show>
