@@ -23,7 +23,7 @@ import {
   nodeLookExamples,
   type NodeLookExample,
 } from '../../canvas/gallery/fixtures.js'
-import { ProductSection } from '../src/index.js'
+import { ProductSection, ProductScrollbar } from '../src/index.js'
 import {
   MARGIN,
   NODE_WIDTH,
@@ -129,7 +129,7 @@ function NodeLookCard(props: {
     })
   })
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <canvas
         ref={canvas}
         role="img"
@@ -137,7 +137,7 @@ function NodeLookCard(props: {
         data-testid={`node-look-${id()}`}
       />
       <figcaption class="dinkster-metadata">{props.card.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 

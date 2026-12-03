@@ -2,7 +2,7 @@ import { canvasPaintTokens } from '@dinkster/canvas'
 import { Check, CircleX, Eraser, Images, X } from 'lucide-solid'
 import { defaultRenditionOf, RequestFailure } from '@dinkster/client'
 import { asNodeId, asPortId, buildRerouteIndex, companionSourcesOf, isAssetRefValue, occurrencesForView, portRefKey } from '@dinkster/core'
-import { ProductColorInput } from '@dinkster/ui'
+import { ProductColorInput, ProductScrollbar } from '@dinkster/ui'
 import { createSignal, onCleanup, onMount, Show, type Component } from 'solid-js'
 import { viewInstancePath } from '../app-state.js'
 import { liveExactnessFor } from '../companion-display.js'
@@ -266,10 +266,12 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
     <UploadDestination connection={backend.connection} machine={backend.label} multipleMachines={backends().length > 1} value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
     <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
     </div>
+    <ProductScrollbar />
     <ProductActionFooter>
       <ProductButton icon={X} onClick={props.close}>{message('common.cancel')}</ProductButton>
       <Show when={destinationAvailable()}><ProductButton icon={Check} variant="primary" disabled={busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton></Show>
     </ProductActionFooter>
+    <ProductScrollbar inside />
   </div>
 }
 

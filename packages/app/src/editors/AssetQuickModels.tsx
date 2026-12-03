@@ -1,7 +1,7 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import type { DinksterConnection } from '@dinkster/client'
 import type { AssetRef } from '@dinkster/core'
-import { ProductLoading, ProductModelList, ProductPanelMessage, type ProductModel } from '@dinkster/ui'
+import { ProductLoading, ProductModelList, ProductPanelMessage, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { useAppMessage } from '../locale.js'
 import { ASSET_FAMILY_ICONS } from '../asset-browser/asset-tiles.js'
@@ -67,5 +67,6 @@ export function AssetQuickModels(props: {
         </Show>
       </Show>
     </div>
+    <ProductScrollbar />
   </div>
 }

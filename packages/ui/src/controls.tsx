@@ -23,6 +23,7 @@ import { useProductStrings } from './strings.js'
 import { useFieldFocus } from './field-focus.js'
 import { ProductShortcut, productShortcutKeys } from './shortcut.js'
 import { ProductSelect } from './select.js'
+import { ProductScrollbar } from './scroll.js'
 import githubMark from '../../../branding/providers/github-mark.svg?url'
 import googleMark from '../../../branding/providers/google-mark.svg?url'
 
@@ -541,10 +542,16 @@ export function ProductTextArea(
 ) {
   useFieldFocus()
   const spellcheck = useProductSpellcheck()
-  const [local, input] = splitProps(props, ['density'])
-  return (
-    <textarea {...input} spellcheck={spellcheck() && (input.spellcheck ?? true)} data-density={local.density} class="dinkster-input dinkster-textarea" />
-  )
+  const [local, input] = splitProps(props, ['density', 'ref'])
+  let area!: HTMLTextAreaElement
+  return <>
+    <textarea {...input} ref={(element) => {
+      area = element
+      ;(local.ref as ((element: HTMLTextAreaElement) => void) | undefined)?.(element)
+    }} spellcheck={spellcheck() && (input.spellcheck ?? true)} data-density={local.density} class="dinkster-input dinkster-textarea" />
+    {/* A canvas row's one-line field never shows a bar. */}
+    <Show when={local.density !== 'canvas'}><ProductScrollbar target={() => area} /></Show>
+  </>
 }
 
 export function ProductCheckbox(

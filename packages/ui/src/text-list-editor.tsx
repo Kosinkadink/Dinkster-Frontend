@@ -1,6 +1,7 @@
 import { For, createSignal } from 'solid-js'
 import { GripVertical, Plus, X } from 'lucide-solid'
 import { ProductButton, ProductIcon, ProductIconButton, ProductTextInput } from './controls.js'
+import { ProductScrollbar } from './scroll.js'
 
 /** A draft ordered list. The caller decides when to save or discard it. */
 export function ProductTextListEditor(props: {
@@ -21,6 +22,7 @@ export function ProductTextListEditor(props: {
   const [rows, setRows] = createSignal(props.initialValues.map(row))
   const [dragged, setDragged] = createSignal<Row>()
   let list!: HTMLDivElement
+  let editor!: HTMLDivElement
   const changed = () => props.onChange(rows().map((item) => item.value()))
   const move = (item: Row, index: number) => {
     const next = rows().filter((candidate) => candidate !== item)
@@ -34,7 +36,7 @@ export function ProductTextListEditor(props: {
     changed()
     queueMicrotask(() => next.input?.focus())
   }
-  return <div class="dinkster-text-list-editor" role="group" aria-label={props.label}>
+  return <><div ref={editor} class="dinkster-text-list-editor" role="group" aria-label={props.label}>
     <div class="dinkster-text-list-rows" ref={list}
       onPointerMove={(event) => {
         const item = dragged()
@@ -88,6 +90,9 @@ export function ProductTextListEditor(props: {
         }} />
       </div>}</For>
     </div>
+    <ProductScrollbar target={() => list} />
     <div class="dinkster-text-list-add"><ProductButton intent="add" fill="quiet" disabled={props.disabled} onClick={add}><ProductIcon icon={Plus} />{props.addLabel}</ProductButton></div>
   </div>
+  <ProductScrollbar target={() => editor} />
+  </>
 }

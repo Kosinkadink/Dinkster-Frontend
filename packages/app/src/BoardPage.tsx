@@ -1,5 +1,5 @@
 import { BOARD_MAX_NAME, boardMediaKindOf, isAssetRefValue, jsonSameValue, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef, type Json } from '@dinkster/core'
-import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner, type ProductBoardProps } from '@dinkster/ui'
+import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner, type ProductBoardProps, ProductScrollbar } from '@dinkster/ui'
 import Images from 'lucide-solid/icons/images'
 import X from 'lucide-solid/icons/x'
 import Workflow from 'lucide-solid/icons/workflow'
@@ -514,7 +514,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
         backendAvailable: !!boardBackend(), showBackend: false, workflowName: props.entry.title,
         nodeTitle: () => 'Board',
       }}
-      backendUrl={props.entry.baseUrl} onRequestClose={() => setCompare(undefined)}
+      backendUrl={props.entry.baseUrl} tabs={props.app.pages} onRequestClose={() => setCompare(undefined)}
     />}</Show>
     <Show when={mediaPicker()} keyed>{(request) => {
       const authority = request.backend.scopedClient.remoteChoiceAuthority()
@@ -551,7 +551,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       <CollectionPanel sources={[request.source]} variant="select" defaultMode="list" searchPriority="primary"
         renderState={(state) => state.kind === 'empty' ? <ProductEmptyState
           title={t(request.kind === 'workflow' ? 'board.noWorkflows' : 'board.noBlueprints')} /> : undefined}
-        detailRail={(entry) => <Show when={entry}>{(selected) => <aside class="library-detail-rail" data-selected="true">
+        detailRail={(entry) => <Show when={entry}>{(selected) => <><aside class="library-detail-rail" data-selected="true">
           <strong>{selected().title}</strong>
           <Show when={selected().description}>{(description) => <p>{description()}</p>}</Show>
           <ProductActionFooter>
@@ -559,7 +559,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
               {t(request.kind === 'workflow' ? 'board.addWorkflow' : 'board.addBlueprint')}
             </ProductButton>
           </ProductActionFooter>
-        </aside>}</Show>}
+        </aside><ProductScrollbar /></>}</Show>}
         pick={{ confirm: true, pickable: (entry) => entry.owner === request.backend.id,
           onPick: (entry) => void pickCard(entry) }} onEscape={cancelPicker} />
       </div>
@@ -577,6 +577,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
             onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton></Show>
         </ProductActionFooter>
       </div>
+      <ProductScrollbar />
     </ModalSurface>}</Show>
   </div>
 }

@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '@dinkster/ui'
 import { colorKind, hexToHsv, hsvToHex, intKind, integerColorHex } from '@dinkster/widgets'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
@@ -84,6 +85,7 @@ const ColorImplementation: Component<WidgetEditorImplementationProps> = (props) 
       <ProductButton size="compact" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> Cancel</ProductButton>
       <ProductButton size="compact" variant="accent" onPointerDown={(event) => event.preventDefault()} onClick={commit}><Icon icon={Check} /> Commit</ProductButton>
     </ProductActionFooter>
+    <ProductScrollbar inside />
   </div>
 }
 

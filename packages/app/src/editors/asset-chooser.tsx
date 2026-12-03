@@ -7,7 +7,7 @@
 import { createSignal, For, Show, type JSX } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
-import { ProductDisclosure } from '@dinkster/ui'
+import { ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import GripVertical from 'lucide-solid/icons/grip-vertical'
 import X from 'lucide-solid/icons/x'
@@ -63,7 +63,7 @@ export function ChooserPlaces(props: {
     </ProductButton>
     <div class="asset-chooser-nest"><Trail index={level.index + 1} /></div>
   </Show>
-  return <nav class="asset-chooser-places" aria-label={props.label} data-testid="asset-chooser-places">
+  return <><nav class="asset-chooser-places" aria-label={props.label} data-testid="asset-chooser-places">
     <For each={props.places}>{(place) => {
       const open = () => place.id === props.selectedId
       return <>
@@ -76,7 +76,7 @@ export function ChooserPlaces(props: {
         <Show when={open()}><div class="asset-chooser-nest"><Trail index={0} /></div></Show>
       </>
     }}</For>
-  </nav>
+  </nav><ProductScrollbar /></>
 }
 
 const join = (facts: readonly (string | undefined)[]): string => facts.filter((fact) => fact !== undefined && fact !== '').join(', ')
