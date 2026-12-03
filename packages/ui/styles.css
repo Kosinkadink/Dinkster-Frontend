@@ -100,14 +100,16 @@
 /* The Order view reads as a page inside Storage, like the canvas path. Its rows leave paths
    the same width as the Storage list's rows, so a path is shortened the same way in both. */
 .panel-page { display: grid; gap: var(--dinkster-space-12); min-width: 0; }
-.panel-page-line { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; background: var(--dinkster-surface-panel); }
+/* The line keeps its place under the panel's top padding; its background spreads over that padding and the gap around it, so scrolled content passes cleanly under it. */
+.panel-page-line { position: sticky; top: var(--dinkster-space-12); z-index: 1; box-shadow: 0 0 0 var(--dinkster-space-12) var(--dinkster-surface-panel); display: flex; align-items: center; gap: var(--dinkster-space-8); min-width: 0; background: var(--dinkster-surface-panel); }
+.panel-page-line::before { content: ''; position: absolute; z-index: -1; bottom: 100%; left: 0; right: 0; height: var(--dinkster-space-12); background: var(--dinkster-surface-panel); box-shadow: 0 0 0 var(--dinkster-space-12) var(--dinkster-surface-panel); }
 /* Content scrolled into view lands below the page line, which stays at the top of the panel. */
 /* A panel page scrolls with its panel, so the page line can stay at the top of the panel's own scroller. */
 .dinkster-page-load:has(.panel-page) { overflow: visible; }
-.panel-page-line ~ * :is(section, [id]) { scroll-margin-top: calc(var(--dinkster-space-32) + var(--dinkster-space-16)); }
+.panel-page-line ~ * :is(section, [id]) { scroll-margin-top: calc(var(--dinkster-space-32) + var(--dinkster-space-12) * 3); }
 .panel-page-line > .dinkster-button { flex: none; }
 /* The page name takes focus when the page opens only so Escape and Tab start there; it is not a control. */
-.panel-page-title:focus { outline: none; }
+.dinkster-heading.panel-page-title:is(:focus, :focus-visible) { outline: none; }
 .panel-page-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .storage-order-group { display: grid; gap: var(--dinkster-space-4); min-width: 0; }
 .storage-order-heading { margin: var(--dinkster-space-8) 0 0; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); font-weight: var(--dinkster-weight-bold); letter-spacing: 0.04em; text-transform: uppercase; }
