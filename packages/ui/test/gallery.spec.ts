@@ -527,6 +527,55 @@ test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and
   await expect.poll(async () => (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!.x + stripThumb.width).toBeCloseTo(stripBox.x + stripBox.width - 1, 0)
 })
 
+test('wheel input over drawn bars scrolls their own surface', async ({ page }) => {
+  await page.goto('/#scrollbars')
+  const list = page.locator('[data-example="vertical"]')
+  const bar = page.locator('[data-example="vertical"] + .dinkster-scrollbar[data-axis="y"]')
+  await expect(bar).toBeVisible()
+  const track = (await bar.boundingBox())!
+  await page.mouse.move(track.x + 4, track.y + track.height - 2)
+  await page.mouse.wheel(0, 123)
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(123)
+  const thumb = (await bar.locator('.dinkster-scrollbar-thumb').boundingBox())!
+  await page.mouse.move(thumb.x + 4, thumb.y + thumb.height / 2)
+  await page.mouse.wheel(0, -43)
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBe(80)
+
+  const strip = page.locator('[data-example="horizontal"]')
+  const horizontal = page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"]')
+  await expect(horizontal).toBeVisible()
+  const horizontalBox = (await horizontal.boundingBox())!
+  await page.mouse.move(horizontalBox.x + horizontalBox.width / 2, horizontalBox.y + 4)
+  await page.mouse.wheel(97, 0)
+  await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBe(97)
+  await page.keyboard.down('Shift')
+  await page.mouse.wheel(0, 41)
+  await page.keyboard.up('Shift')
+  await expect.poll(() => strip.evaluate((element) => element.scrollLeft)).toBe(138)
+
+  const outer = page.locator('[data-example="nested"]')
+  const inner = page.locator('[data-example="nested-list"]')
+  const innerBar = page.locator('[data-example="nested-list"] + .dinkster-scrollbar[data-axis="y"]')
+  await innerBar.scrollIntoViewIfNeeded()
+  const outerBefore = await outer.evaluate((element) => element.scrollTop)
+  const innerBox = (await innerBar.boundingBox())!
+  await page.mouse.move(innerBox.x + 4, innerBox.y + innerBox.height / 2)
+  await page.mouse.wheel(0, 113)
+  await expect.poll(() => inner.evaluate((element) => element.scrollTop)).toBe(113)
+  expect(await outer.evaluate((element) => element.scrollTop)).toBe(outerBefore)
+
+  const beforeLine = await list.evaluate((element) => element.scrollTop)
+  const lineHeight = await list.evaluate((element) => Number.parseFloat(getComputedStyle(element).lineHeight))
+  await bar.dispatchEvent('wheel', { deltaY: 2, deltaMode: 1 })
+  expect(await list.evaluate((element) => element.scrollTop)).toBeCloseTo(beforeLine + 2 * lineHeight, 0)
+  const beforePage = await list.evaluate((element) => element.scrollTop)
+  const pageHeight = await list.evaluate((element) => element.clientHeight)
+  await bar.dispatchEvent('wheel', { deltaY: 1, deltaMode: 2 })
+  expect(await list.evaluate((element) => element.scrollTop)).toBe(beforePage + pageHeight)
+  await bar.dispatchEvent('wheel', { deltaY: 37, ctrlKey: true })
+  expect(await list.evaluate((element) => element.scrollTop)).toBe(beforePage + pageHeight)
+})
+
 test('every element that scrolls on any gallery page draws the shared scrollbar', async ({ page }) => {
   test.setTimeout(240_000)
   const source = await readFile(new URL('../gallery/main.tsx', import.meta.url), 'utf8')
