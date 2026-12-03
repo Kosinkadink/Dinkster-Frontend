@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type PageLoadError, type ProductModel } from '@dinkster/ui'
+import { ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type PageLoadError, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob, MountDescriptor } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
@@ -757,7 +757,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }
   }
 
-  const PickedColumn = () => <aside class="asset-chooser-picked" data-testid="asset-selection-summary" aria-label={message('assets.selection.title')}
+  const PickedColumn = () => <><aside class="asset-chooser-picked" data-testid="asset-selection-summary" aria-label={message('assets.selection.title')}
     data-has-selection={assetSelection().length > 0}>
     <Show when={!recording()} fallback={<AudioRecorder disabled={assetUploading()} onSave={saveRecording} onDone={() => setRecording(false)} />}>
       <Show when={!usesLogicalModelSource()} fallback={
@@ -793,7 +793,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         </Show>
       </Show>
     </Show>
-  </aside>
+  </aside><ProductScrollbar /></>
 
   const PickedPicture = () => <>
     <Show when={assetPreviewFailed() && !assetPreview()}>
@@ -914,6 +914,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         </Show>
       </Show>
     </div>
+    <ProductScrollbar />
     </Show>
   </section>
 

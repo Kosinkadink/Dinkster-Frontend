@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { noEngineOpen, type MemoryStatus } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { ProductFixesCount, ProductRunActivity, ProductRunIcon } from '@dinkster/ui'
+import { ProductFixesCount, ProductRunActivity, ProductRunIcon, ProductScrollbar } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import Download from 'lucide-solid/icons/download'
@@ -257,5 +257,6 @@ export function StatusBar(props: {
         <Show when={props.backend()} keyed>{(backend) => <MemoryItem backend={backend} connected={() => connection() === 'connected'} open={() => props.openPanel('memory')} />}</Show>
       </div>
     </footer>
+    <ProductScrollbar />
   </>
 }

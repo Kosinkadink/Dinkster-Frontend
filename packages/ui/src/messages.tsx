@@ -15,6 +15,7 @@ import {
 } from './controls.js'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { useProductStrings } from './strings.js'
+import { ProductScrollbar } from './scroll.js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import ListX from 'lucide-solid/icons/list-x'
@@ -75,7 +76,46 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
   }} class="dinkster-refusal" role={attributes.role ?? 'alert'}
     data-compact={local.compact ? '' : undefined} data-balanced={local.balanced ? '' : undefined}>
     <span ref={copy}><Show when={!local.compact}><ProductIcon icon={TriangleAlert} /></Show>{local.children}</span>
+    <ProductScrollbar target={() => copy} />
     <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label="Dismiss refusal message" onClick={dismiss()} />}</Show>
+  </div>
+}
+
+/**
+ * A one-line question at the pointer with its answers. Escape or a press
+ * outside it dismisses it, choosing nothing; the caller owns placement.
+ */
+export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title' | 'children'> & {
+  message: JSX.Element
+  actions: readonly { readonly label: string; readonly icon: LucideIcon; readonly onSelect: () => void }[]
+  onDismiss: () => void
+}) {
+  const [local, attributes] = splitProps(props, ['message', 'actions', 'onDismiss', 'ref'])
+  const id = createUniqueId()
+  let element!: HTMLDivElement
+  onMount(() => {
+    const press = (event: PointerEvent) => { if (!element.contains(event.target as Node)) local.onDismiss() }
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      local.onDismiss()
+    }
+    document.addEventListener('pointerdown', press, true)
+    document.addEventListener('keydown', key, true)
+    element.querySelector<HTMLButtonElement>('button')?.focus()
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', press, true)
+      document.removeEventListener('keydown', key, true)
+    })
+  })
+  return <div {...attributes} ref={(node) => {
+    element = node
+    ;(local.ref as ((element: HTMLDivElement) => void) | undefined)?.(node)
+  }} class="dinkster-pointer-choice" role={attributes.role ?? 'dialog'} aria-labelledby={id}>
+    <span class="dinkster-pointer-choice-message" id={id}>{local.message}</span>
+    <span class="dinkster-pointer-choice-actions">
+      <For each={local.actions}>{(action) => <ProductButton icon={action.icon} onClick={() => action.onSelect()}>{action.label}</ProductButton>}</For>
+    </span>
   </div>
 }
 
@@ -254,6 +294,7 @@ export function ProductToastStack(props: {
       setClearSnapshot(undefined)
     }, 200)
   }
+  let toastList!: HTMLDivElement
   return <div class="dinkster-toast-stack" aria-live="polite" data-placement={props.placement ?? 'page'} data-clearing={clearing() ? '' : undefined}>
     <Show when={folded() > 0}>
       <div class="dinkster-toast-fold" data-hidden={clearing() ? '' : undefined}>
@@ -262,7 +303,7 @@ export function ProductToastStack(props: {
         <ProductButton density="panel" icon={ListX} onClick={clear}>{strings.clearNotifications}</ProductButton>
       </div>
     </Show>
-    <div class="dinkster-toast-list" data-expanded={expanded() ? '' : undefined}>
+    <div ref={toastList} class="dinkster-toast-list" data-expanded={expanded() ? '' : undefined}>
       <For each={items().map((item) => item.id)}>{(id) => {
         const item = createMemo(() => items().find((notification) => notification.id === id)!)
         return <div class="dinkster-toast-row" data-folded={!shown(item()) ? '' : undefined} aria-hidden={!shown(item()) ? 'true' : undefined} inert={!shown(item())}>
@@ -270,6 +311,7 @@ export function ProductToastStack(props: {
         </div>
       }}</For>
     </div>
+    <ProductScrollbar target={() => toastList} />
     {props.adjusted}
   </div>
 }
@@ -452,6 +494,8 @@ export function ProductDialog(props: {
   /** Keep dismissal controls drawn while a caller's capture guard holds them. */
   holdDismissal?: boolean
   size?: 'default' | 'wide' | 'confirmation'
+  /** Content that arrives after the dialog opens extends it downward; its top edge stays put. */
+  growth?: 'down'
   testId?: string | undefined
   modalId?: string | undefined
 }) {
@@ -469,6 +513,7 @@ export function ProductDialog(props: {
       ref={dialog}
       class="dinkster-dialog"
       data-size={props.size ?? 'default'}
+      data-growth={props.growth}
       data-testid={props.testId}
       data-modal={props.modalId}
       aria-labelledby={id}
