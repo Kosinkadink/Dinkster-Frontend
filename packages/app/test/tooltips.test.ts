@@ -92,6 +92,17 @@ describe('TooltipController', () => {
 })
 
 describe('canvas tooltip provider', () => {
+  it('summarizes regions without implicit fields or redundant single-frame wording', () => {
+    const hover = (region_count: number, region_frames: number, region_fields: string[]) =>
+      resolveCanvasTooltip({ kind: 'link', hit: { link: {} }, regionMetadata: { region_count, region_frames, region_fields } }, { detailed: false })
+    expect(hover(3, 2, ['id', 'label', 'reviewed', 'score'])?.lines).toEqual([
+      '3 regions across 2 frames', 'Fields: id, label, reviewed, score',
+    ])
+    expect(hover(3, 1, ['label'])?.lines).toEqual(['3 regions', 'Fields: label'])
+    expect(hover(0, 2, [])?.lines).toEqual(['0 regions across 2 frames'])
+    expect(hover(2, 1, [])?.lines).toEqual(['2 regions'])
+  })
+
   const node = { node: { type: 'Sampler', values: { steps: 20 } }, layout: { title: 'Sampler' } }
   const schema = {
     type: 'Sampler', displayName: 'Sampler', category: 'test', source: 'v3', isOutputNode: false,

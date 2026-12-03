@@ -1882,7 +1882,7 @@ describe('canvas hover targets', () => {
     expect(harness.overlays.at(-1)).not.toMatchObject({ hoveredNode: 'n1' })
   })
 
-  it('emits mismatch and record wire hover without hovering ordinary healthy noodles', () => {
+  it('emits wire hover targets so the host can resolve mismatch, record and recorded-value help', () => {
     const hover = vi.fn()
     const scene = interactionScene() as any
     scene.links = [
@@ -1916,7 +1916,9 @@ describe('canvas hover targets', () => {
     }))
 
     harness.fire('pointermove', 155, 90)
-    expect(hover).toHaveBeenLastCalledWith(undefined)
+    expect(hover).toHaveBeenLastCalledWith(expect.objectContaining({
+      kind: 'link', hit: expect.objectContaining({ link: expect.objectContaining({ id: 'good' }) }),
+    }))
 
     for (const x of [125, 155]) {
       harness.fire('pointermove', x, 110)

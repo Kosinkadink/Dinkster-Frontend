@@ -3,7 +3,7 @@ import { compile } from '../src/compile/compile.js'
 import { importLitegraph, resolveImportedAssetLiterals } from '../src/format/import-litegraph.js'
 import { asConnectionId, asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
 import { DINKSTER_SCHEMA_WIRE_VERSION, parseDinksterNodes, parseDinksterSchema } from '../src/schema/dinkster-wire.js'
-import { inputsOf } from '../src/schema/model.js'
+import { inputsOf, outputsOf } from '../src/schema/model.js'
 import { PRIMITIVE_SCHEMAS, withPrimitives } from './fixtures/primitive-schemas.js'
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
 import utilitySeed from '../fixtures/utility-seed-declaration.json'
@@ -14,6 +14,54 @@ const SELECTION_DEFAULTS: Record<string, string> = {
 }
 
 describe('Dinkster schema wire', () => {
+  it('compiles list-count declarations without sending metadata as execution inputs', () => {
+    const list = { kind: 'list', element: concrete('INT') }
+    const decode = (listCount: unknown, type: object = list) => parseDinksterSchema('Counted', {
+      body: [
+        { kind: 'input', id: 'count', type: concrete('INT'), default: 3, widget: { type: 'INT' } },
+        { kind: 'input', id: 'items', type: list, required: false },
+        { kind: 'output', id: 'out', type, listCount },
+      ],
+    } as never)
+    for (const count of [0, 3, { input: 'items' }, { formula: 'count' }, { formula: 'list_count(items)' }]) {
+      const result = decode(count)
+      expect(result.diagnostics).toEqual([])
+      expect(outputsOf(result.schema!)[0]!.listCount).toEqual(count)
+      const resolve = (type: string) => type === 'Counted' ? result.schema : undefined
+      const imported = importLitegraph({ nodes: [{ id: 1, type: 'Counted', widgets_values: [3] }], links: [] }, resolve)
+      const compiled = compile({ document: imported.document!, revision: 0, resolve,
+        scope: { kind: 'partial', targets: [{ instancePath: [], node: asNodeId('n1') }] },
+        connection: asConnectionId('counted'), schemaHash: 'counted' })
+      expect(compiled.ok, compiled.ok ? undefined : JSON.stringify(compiled.diagnostics)).toBe(true)
+      if (!compiled.ok) throw new Error('counted node did not compile')
+      expect(compiled.artifact.prompt.n1!.inputs).toEqual({ count: 3 })
+    }
+    for (const invalid of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, null, {}, { input: 'missing' },
+      { input: 'count' }, { input: 'items', group: 'missing' }, { formula: 'missing' },
+      { formula: 'list_count(missing)' }, { input: 'items', unexpected: true }]) {
+      expect(decode(invalid).schema).toBeUndefined()
+    }
+    expect(decode(3, concrete('INT')).schema).toBeUndefined()
+    const nested = (listCount: unknown, wrap: (output: object) => object) => parseDinksterSchema('Nested', {
+      body: [{ kind: 'input', id: 'items', type: list },
+        wrap({ kind: 'output', id: 'out', type: list, listCount })],
+    } as never)
+    for (const wrap of [
+      (output: object) => ({ kind: 'choice', id: 'mode', default: 'a', options: [{ key: 'a', rows: [output] }] }),
+      (output: object) => ({ kind: 'group', id: 'parts', keys: { named: ['one'] }, value: output }),
+      (output: object) => ({ kind: 'group', id: 'parts', keys: { named: ['one'] }, member: [output] }),
+      (output: object) => ({ kind: 'typeChoice', id: 'mode', required: true,
+        variants: [{ key: 'number', type: concrete('INT'), rows: [output] }] }),
+    ]) {
+      for (const count of [0, { formula: '3' }]) expect(nested(count, wrap).diagnostics).toEqual([])
+      for (const count of [{ input: 'missing' }, { input: 'items' }, { input: 'items', group: 'missing' }]) {
+        expect(nested(count, wrap).schema).toBeUndefined()
+      }
+    }
+    expect(nested({ input: 'items' }, output => ({ kind: 'section', id: 'layout',
+      rows: [output] })).diagnostics).toEqual([])
+  })
+
   it('loads the utility Seed declaration and preserves its engine-owned seed and integer limits', () => {
     // Emitted by engine 972bfe9e02dfc808d9f0f6eb42c81eb825079576 from
     // dinkster-nodes e3a642db43254abfaec4ea34e1d27561f1a39889, utilities 0.0.18.

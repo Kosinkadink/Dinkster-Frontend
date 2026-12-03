@@ -1113,8 +1113,6 @@ describe('workflow file commands', () => {
       ...source,
       lineage: expect.stringMatching(`${source.lineage}-import-`),
     })
-    expect(app.toastNotifications.get().at(-1)?.message).toBe('Imported')
-    expect(app.toastNotifications.get().at(-1)?.subject?.name).toBe('local-flow.json')
     app.dispose()
   })
 

@@ -231,6 +231,7 @@ export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
   frames?: readonly number[] | undefined; sourceFps?: number | undefined; fps?: number | undefined
   playing?: boolean; start?: number; end?: number; seek?: number | undefined; children?: JSX.Element
+  checker?: boolean
   /** Layout px kept clear around the picture, so an overlay can draw past its edges. */
   inset?: number
   onThumbnails?: (frames: readonly string[]) => void
@@ -344,6 +345,6 @@ export function CanvasMediaPicture(props: {
     onCleanup(() => cancelAnimationFrame(animation))
   })
   return <div ref={frame} class="dinkster-media-picture">
-    <canvas ref={canvas} />{props.children}
+    <canvas ref={canvas} data-checker={props.checker ? 'true' : undefined} />{props.children}
   </div>
 }
