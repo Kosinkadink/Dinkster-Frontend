@@ -453,12 +453,12 @@ test('overview keeps painting on a frozen historical tab', async ({ page }) => {
 
 nativeTest('Board minimap shares visibility and size with workflows and navigates without editing', async ({ page }) => {
   await page.getByTestId('minimap-toggle').click()
-  const workflowId = await page.evaluate(() => {
+  const workflowId = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const id = app.activeTabId.get()
     app.settings.set('features.board.enabled', true)
     app.settings.set('canvas.minimap.size', 'medium')
-    app.commands.get('board.new')!.run()
+    await app.commands.get('board.new')!.run()
     const entry = app.boards.entries.get().at(-1)!
     const result = entry.session.dispatch({ command: 'board.item.add', params: { items: [
       { id: 'left', kind: 'note', text: 'Left', rect: { x: -200, y: 30, width: 260, height: 120 } },
