@@ -2,6 +2,7 @@ import {
   For,
   Index,
   Show,
+  children,
   createContext,
   createEffect,
   createMemo,
@@ -476,9 +477,7 @@ export function ProductProjectHeader(props: {
         <Show when={props.subtitle}>
           <p class="dinkster-description">{props.subtitle}</p>
         </Show>
-        <Show when={props.problem !== undefined}>
-          <div class="dinkster-project-problem">{props.problem}</div>
-        </Show>
+        {props.problem}
       </div>
       <div class="dinkster-actions">{props.actions}</div>
     </header>
@@ -627,31 +626,32 @@ export function ProductProjectFacts(props: {
           <Show when={column().length > 0}>
             <dl class="dinkster-project-facts-box">
               <For each={column()}>
-                {(item) => (
-                  <div class="dinkster-project-fact">
-                    <dt>{item.label}</dt>
-                    <dd>
-                      <div class="dinkster-project-fact-value">
-                        {item.value}
-                        <Show when={item.detail}>
-                          <span class="dinkster-project-fact-detail">
-                            {' - '}
-                            {item.detail}
-                          </span>
-                        </Show>
-                      </div>
-                      {item.action}
-                    </dd>
-                    <Show when={item.note}>
-                      <dd class="dinkster-project-fact-note" data-align={item.noteAlign}>{item.note}</dd>
-                    </Show>
-                    <Show when={item.problem !== undefined}>
-                      <dd class="dinkster-project-fact-note">
-                        <div class="dinkster-project-problem">{item.problem}</div>
+                {(item) => {
+                  const problem = children(() => item.problem)
+                  return (
+                    <div class="dinkster-project-fact">
+                      <dt>{item.label}</dt>
+                      <dd>
+                        <div class="dinkster-project-fact-value">
+                          {item.value}
+                          <Show when={item.detail}>
+                            <span class="dinkster-project-fact-detail">
+                              {' - '}
+                              {item.detail}
+                            </span>
+                          </Show>
+                        </div>
+                        {item.action}
                       </dd>
-                    </Show>
-                  </div>
-                )}
+                      <Show when={item.note}>
+                        <dd class="dinkster-project-fact-note" data-align={item.noteAlign}>{item.note}</dd>
+                      </Show>
+                      <Show when={problem.toArray().length > 0}>
+                        <dd class="dinkster-project-fact-note"><div>{problem()}</div></dd>
+                      </Show>
+                    </div>
+                  )
+                }}
               </For>
             </dl>
           </Show>
