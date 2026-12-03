@@ -639,7 +639,8 @@ export const canvasPaintTokens = {
       thumbRadius: canvasSemanticTokens.space[4],
     },
     chevron: { stroke: 1.5, topOffset: -2, bottomOffset: 1 },
-    scrollbarMinThumbRatio: 2,
+    // The shortest thumb of a text box's scrollbar, as the shared bar keeps it.
+    scrollbarMinThumb: 24,
     /**
      * The short bar on a text box's bottom edge, measured from the row's
      * bottom. The bar widens under the pointer and while dragged;
@@ -952,6 +953,8 @@ export interface DesignTokens {
     readonly widgetBackground: string
     /** Muted compact-control tracks and glyphs. */
     readonly widgetAffordance: string
+    /** The resting thumb of Dinkster's drawn scrollbar, as the shared DOM bar paints it. */
+    readonly scrollbarThumb: string
     /** Active compact-control state. */
     readonly widgetAffordanceActive: string
     /** Low-contrast bounded-numeric value-zone fill. */
@@ -1202,6 +1205,7 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
     value: tokens.text.primary,
     widgetBackground: tokens.surface.field,
     widgetAffordance: tokens.text.disabled,
+    scrollbarThumb: tokens.border.subtle,
     widgetAffordanceActive: tokens.border.focus,
     widgetRangeFill: tokens.interaction.selectedOverlay,
     widgetRangeFillAccent: accentTint(tokens.border.focus, canvasPaintTokens.widget.rangeFillAccentOpacity),

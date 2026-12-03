@@ -88,7 +88,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -238,7 +238,10 @@ import type { LatentMetadata } from './latent-metadata.js'
 import { focusOnArrival, ModalSurface } from './ModalSurface.js'
 import { UploadDestination } from './UploadDestination.js'
 import { AssetFileLocation } from './AssetFileLocation.js'
-import { assetUploadPolicy, assetUploadSizeProblem } from './asset-browser/helpers.js'
+import { assetUploadPolicy, assetUploadSizeProblem, mediaKindForAccept } from './asset-browser/helpers.js'
+import { firstAssetFile } from './asset-browser/mountAssetSource.js'
+import { firstModelFile } from './asset-browser/model-inventory.js'
+import { assetSort } from './asset-browser/control-bar.js'
 import { desktopFileBridge, importNativeAsset, nativeFileImportAvailable, resolveDroppedAsset } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { readUploadDestination, saveUploadDestination, type UploadDestinationChoice } from './upload-destination.js'
@@ -5599,6 +5602,39 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // silent no-op; only known schemas can contribute defaults or state.
       const values = { ...(virtualKind?.defaultValues ?? (schema ? (defaultValuesOf(schema) as Record<string, Json>) : {})), ...startValues }
       const dynamic = schema ? initialDynamicStateOf(schema) : {}
+      const fileFields = schema === undefined || virtualKind !== undefined ? []
+        : elabInputsOf(elaborateInterface(schema, { values, dynamic }))
+          .filter((field) => assetQuickListAllowed(field.spec.widget, field.spec.type) &&
+            !Object.hasOwn(startValues ?? {}, valueKeyOf(field)) &&
+            (values[valueKeyOf(field)] === undefined || values[valueKeyOf(field)] === null))
+      if (fileFields.length > 0) {
+        const target = captureLifecycleTarget(tab, visibleGraphId)
+        const backend = props.app.backendForTab(tab)
+        const principal = backend.connection.principalGeneration.get()
+        const project = activeProjectId()
+        const revision = tab.store.revision
+        try {
+          const refs = await Promise.all(fileFields.map((field) => {
+            const spec = field.spec.widget!
+            const accept = Array.isArray(spec.options['accept'])
+              ? spec.options['accept'].filter((item): item is string => typeof item === 'string') : []
+            const kind = spec.kind ?? mediaKindForAccept(accept)
+            // An unavailable catalog leaves this field empty, not the placement unfinished.
+            return (kind?.startsWith('model/') === true
+              ? firstModelFile(backend.connection, kind)
+              : firstAssetFile(backend.connection, accept, kind, assetSort())).catch(() => undefined)
+          }))
+          if (!target.isCurrent() || tab.store.revision !== revision || activeProjectId() !== project ||
+            props.app.backendForTab(tab) !== backend || backend.connection.principalGeneration.get() !== principal ||
+            tab.store.predictedNodeId(graphId) !== expectedId || isReadOnlyTab(tab)) return
+          for (const [index, field] of fileFields.entries()) {
+            const ref = refs[index]
+            if (ref !== undefined) values[valueKeyOf(field)] = ref
+          }
+        } finally {
+          target.dispose()
+        }
+      }
       const addInvocation = {
         command: 'node.add',
         params: {
@@ -9066,6 +9102,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   >Cancel</ProductButton>
                 </Show>
               </div>
+              <ProductScrollbar />
             </section>
           )
         }}
@@ -9937,6 +9974,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             <Show when={canvasDestinationAvailable()}><ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" ref={focusOnArrival} onClick={() => choice.confirm(canvasDestination())}>{message(choice.kind === 'media/video' ? 'canvasImport.videoTitle' : choice.kind === 'media/audio' ? 'canvasImport.audioTitle' : 'canvasImport.confirm')}</ProductButton></Show>
           </ProductActionFooter>
         </div>
+        <ProductScrollbar />
       </ModalSurface>}</Show>
       <Show when={embeddedDropChoice()} keyed>
         {(choice) => (

@@ -24,6 +24,7 @@ import Plus from 'lucide-solid/icons/plus'
 import { CanvasRowList, canvasListBox, canvasListLayout } from './canvas-list.js'
 import { ProductButton, ProductTextArea } from './controls.js'
 import { useProductStrings } from './strings.js'
+import { ProductScrollbar } from './scroll.js'
 
 /** A box in screen pixels. */
 export interface CanvasBox {
@@ -476,6 +477,7 @@ export function CanvasRowFrame(
         >
           {props.panel}
         </div>
+        <ProductScrollbar target={() => panel} />
       </Show>
       <Show when={props.side}>
         <div
@@ -501,6 +503,7 @@ export function CanvasRowFrame(
         >
           {props.side}
         </div>
+        <ProductScrollbar target={() => side} />
       </Show>
       <svg class="dinkster-canvas-field-outline" aria-hidden="true">
         <path

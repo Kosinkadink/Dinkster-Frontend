@@ -35,7 +35,7 @@
   padding: var(--dinkster-space-12);
   overflow: auto;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  padding-inline-end: calc(var(--dinkster-space-12) + var(--dinkster-scrollbar-size));
   color: var(--dinkster-text-primary);
   touch-action: pan-y;
 }

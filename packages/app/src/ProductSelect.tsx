@@ -3,7 +3,7 @@ import { Portal } from 'solid-js/web'
 import Check from 'lucide-solid/icons/check'
 import { semanticDesignTokens } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
-import { createListPointer, createProductMenuPresence } from '@dinkster/ui'
+import { createListPointer, createProductMenuPresence, ProductScrollbar } from '@dinkster/ui'
 import { ProductChoiceField } from './ProductControls.js'
 
 export interface ProductSelectOption<T> {
@@ -348,6 +348,7 @@ export function ProductSelect<T>(props: {
                 )
               }}
             </For>
+            <ProductScrollbar inside />
           </div>
         </Portal>
       </Show>

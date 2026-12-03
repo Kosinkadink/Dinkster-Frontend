@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show }
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import { Database, FolderOpen, Plug, Server, Settings, Trash2, X } from 'lucide-solid'
 import type { Diagnostic } from '@dinkster/core'
-import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductList, ProductListRow, ProductMenu, ProductPanelMessage } from '@dinkster/ui'
+import { ProductButton, ProductConfirmation, ProductErrorBanner, ProductFacts, ProductFieldError, ProductList, ProductListRow, ProductMenu, ProductPanelMessage, ProductScrollbar } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { backendConnectionStatus, canonicalBackendUrl } from './app-state.js'
 import { ConnectionCredentialControls, createConnectionProfiles } from './ConnectionProfiles.js'
@@ -276,7 +276,7 @@ export function BackendsPanel(props: {
     } catch { setAddError('backendsPanel.error.addFailed') }
     finally { setDiscovering(false) }
   }
-  return <section ref={panel} class="backends-panel" data-testid="backends-panel" aria-label={message('backendsPanel.title')}>
+  return <><section ref={panel} class="backends-panel" data-testid="backends-panel" aria-label={message('backendsPanel.title')}>
     <div class="backend-toolbar">
       <span class="dinkster-metadata">{message('backendsPanel.count', { count: addresses().length })}</span>
       <ProductButton icon={Server} intent="add" aria-expanded={adding()} disabled={discovering()} onClick={() => { if (adding()) cancelAdd(); else setAdding(true) }}>{message('backendsPanel.addBackend')}</ProductButton>
@@ -312,5 +312,5 @@ export function BackendsPanel(props: {
           onOpenStorage={props.onOpenStorage} onOpenResources={props.onOpenResources} onOpenSettings={props.onOpenSettings} />
       }}</For>
     </ProductList>
-  </section>
+  </section><ProductScrollbar /></>
 }

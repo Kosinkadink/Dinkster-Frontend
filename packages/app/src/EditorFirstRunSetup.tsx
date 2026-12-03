@@ -1,4 +1,5 @@
 import { createResource, createSignal, Show } from 'solid-js'
+import { ProductScrollbar } from '@dinkster/ui'
 import { SetupForm, type SetupStatus } from './SetupForm.js'
 import { setupInProgress } from './setup-job.js'
 import { readHomeStatus } from './shell-route.js'
@@ -33,5 +34,6 @@ export function EditorFirstRunSetup(props: {
   const visible = () => (props.requested === true || !firstRun.loading && firstRun() === true) && !completed()
   return <Show when={visible()}>
     <div class="editor-first-run-setup" data-canvas-centre><SetupForm surface="editor" onStatusChange={props.onStatusChange} onInstallation={() => { setCompleted(true); props.onComplete?.() }} /></div>
+    <ProductScrollbar />
   </Show>
 }

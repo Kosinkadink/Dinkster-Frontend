@@ -49,6 +49,7 @@ import {
   type CanvasListLayout,
   type CanvasListOption,
   type CanvasListStatus,
+  ProductScrollbar,
 } from '../src/index.js'
 import type { LucideIcon } from 'lucide-solid'
 import Pencil from 'lucide-solid/icons/pencil'
@@ -726,7 +727,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
   })
   const list = () => example().list
   return (
-    <figure class="dinkster-canvas-example" data-testid={`row-list-${example().id}`}>
+    <><figure class="dinkster-canvas-example" data-testid={`row-list-${example().id}`}>
       <div ref={stage} class="dinkster-canvas-example-stage">
         <canvas ref={canvas} role="img" aria-label={`${example().title} in ${props.theme} theme`} />
         <Show when={example().focus !== undefined && placement()}>
@@ -793,7 +794,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
       <figcaption class="dinkster-metadata">
         <strong>{example().title}.</strong> {example().caption}
       </figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -819,7 +820,7 @@ export function RowListsGallery(props: { theme: 'dark' | 'light' }) {
         <For each={[{ x: 16, scale: 1 }, { x: 180, scale: 1.25 }]}>{(example) => {
           const [query, setQuery] = createSignal('')
           const row = { x: example.x, y: 16, width: 140 * example.scale, height: 26 * example.scale }
-          return <figure class="dinkster-canvas-example">
+          return <><figure class="dinkster-canvas-example">
             <div class="dinkster-canvas-example-stage dinkster-canvas-popup-stage">
               <div class="dinkster-canvas-popup-example" ref={(element) => {
                 element.style.left = `${row.x}px`
@@ -836,7 +837,7 @@ export function RowListsGallery(props: { theme: 'dark' | 'light' }) {
               </div>
             </div>
             <figcaption class="dinkster-metadata">The field stays aligned; the separate file list shifts left at the canvas edge.</figcaption>
-          </figure>
+          </figure><ProductScrollbar /></>
         }}</For>
       </div>
     </ProductSection>

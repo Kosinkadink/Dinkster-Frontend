@@ -17,7 +17,7 @@ import {
 } from './glsl-shader-runner.js'
 import { useSignal } from './solid-adapter.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
-import { ProductSelect } from '@dinkster/ui'
+import { ProductSelect, ProductScrollbar } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
 
 interface RuntimeGlslState {
@@ -235,6 +235,7 @@ export function GlslEditor(props: {
                 setApplyError(undefined)
               }}
             />
+            <ProductScrollbar />
             <small>{new TextEncoder().encode(draft()).byteLength} / 65536 UTF-8 bytes</small>
           </label>
           <main class="glsl-preview-panel">
@@ -259,6 +260,7 @@ export function GlslEditor(props: {
               <ul class="glsl-diagnostics" role="alert">
                 <For each={diagnostics()}>{(diagnostic) => <li>{diagnostic}</li>}</For>
               </ul>
+              <ProductScrollbar />
             </Show>
           </main>
           <aside class="glsl-uniform-panel" aria-label="Shader inputs">
@@ -275,6 +277,7 @@ export function GlslEditor(props: {
               </>}
             </Show>
           </aside>
+          <ProductScrollbar />
         </div>
         <Show when={currentTarget() === undefined}>
           <div class="glsl-editor-error" role="alert">This input is linked or no longer available. Disconnect it to edit.</div>

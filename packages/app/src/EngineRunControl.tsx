@@ -1,6 +1,6 @@
 import { Match, Show, Switch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, type JSX } from 'solid-js'
 import { fetchSupervisorEngineLog, type SupervisorStatus } from '@dinkster/client'
-import { ProductButton, ProductCodeBlock, ProductDialog, ProductIcon, ProductLoading, ProductSpinner } from '@dinkster/ui'
+import { ProductButton, ProductCodeBlock, ProductDialog, ProductIcon, ProductLoading, ProductSpinner, ProductScrollbar } from '@dinkster/ui'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Power from 'lucide-solid/icons/power'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
@@ -183,6 +183,7 @@ export function EngineLogDialog(props: { readonly baseUrl: string; readonly onDi
                       >
                         <ProductCodeBlock value={tail.text || message('shell.engine.emptyLog')} />
                       </div>
+                      <ProductScrollbar />
                     </Show>
                   </>
                 )

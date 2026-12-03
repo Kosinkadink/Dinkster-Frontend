@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '@dinkster/ui'
 import { createEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { semanticDesignTokens } from '@dinkster/core'
@@ -249,6 +250,7 @@ export function SuggestionSurface<T extends SuggestionSurfaceItem>(props: {
             </div>
           )}</For>
         </div>
+        <ProductScrollbar />
         <div
           id={props.interaction.statusId}
           class="suggestion-surface-status"

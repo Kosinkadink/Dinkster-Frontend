@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { canvasPaintTokens, widgetValueText } from '@dinkster/canvas'
-import { copyText, ProductCanvasHint, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
+import { copyText, ProductCanvasHint, animateProductNumber, createProductMenuPresence, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -3543,10 +3543,10 @@ export function App(props: {
             when={paneDescriptor()}
             keyed
             fallback={
-              <div class="editor-unavailable">
+              <><div class="editor-unavailable">
                 <ProductEmptyState tone="error" testId="editor-missing"
                   title={message('shell.editor.missing', { kind: paneEditorKind() })} />
-              </div>
+              </div><ProductScrollbar /></>
             }
           >
             {(editor) => editor.component(host)}
@@ -3617,6 +3617,7 @@ export function App(props: {
               requestClose: redockCurrentWindow,
             })}
           </div>
+          <ProductScrollbar />
         </section>
       )}</Show>
       <Show when={managedContext().kind !== 'panel'}>
