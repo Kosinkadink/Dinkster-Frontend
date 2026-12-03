@@ -736,6 +736,7 @@ test('layout menu switches persist and Reset layout restores the bars and region
   await expect(page.getByTestId('dock-zone-right')).toBeVisible()
 
   await page.getByTestId('dinkster-menu-button').click()
+  await page.locator('[data-item-id="appMenu.view"]').hover()
   await page.locator('[data-item-id="layout.customize"]').click()
   await expect(item('Left bar')).toBeFocused()
   await page.keyboard.press('Escape')
