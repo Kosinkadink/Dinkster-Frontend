@@ -76,9 +76,9 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
     onCleanup(() => globalThis.removeEventListener('focus', refresh))
   })
   const summary = () => {
-    if (usage.pending()) return message('installations.usageLoading')
+    if (usage.value() === undefined && usage.pending()) return message('installations.usageLoading')
     const count = usage.value()?.projects
-    return usage.error() || count == null ? undefined : message('installations.usedBy', { count })
+    return count == null ? undefined : message('installations.usedBy', { count })
   }
   return <>
     <ProductProjectHeader title={props.name} subtitle={[props.status, summary()].filter(Boolean).join(' - ')}
@@ -204,38 +204,37 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
     onCleanup(() => globalThis.removeEventListener('focus', refresh))
   })
 
+  const facts = () => page.value()!
   return <>
     <Show when={folderError()}>{(error) => <ProductErrorBanner onDismiss={() => setFolderError(undefined)}>{error()}</ProductErrorBanner>}</Show>
     <Show when={space.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
       action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
         ? <ProductButton density="panel" icon={RotateCcw} disabled={space.pending()} onClick={() => { void space.load(readSpace) }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.factsLoading')}>
-    {(facts) => <ProductProjectFacts label={message('installations.facts')} columns={[
+    {() => <ProductProjectFacts label={message('installations.facts')} columns={[
       [
         { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder && !openingFolder()}>
           <ProductButton density="panel" icon={ExternalLink} onClick={() => { void openFolder() }}>{message('projects.facts.showInFolder')}</ProductButton>
         </Show> },
-        { label: message('installations.host'), value: facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer') },
-        { label: message('setup.build'), value: facts.build?.label ?? message('installations.noSelectedBuild') },
-        ...(facts.host.kind === 'wsl' && copyModels ? [{
+        { label: message('installations.host'), value: facts().host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer') },
+        { label: message('setup.build'), value: facts().build?.label ?? message('installations.noSelectedBuild') },
+        ...(facts().host.kind === 'wsl' && copyModels ? [{
           label: message('wsl.models'), value: message('wsl.modelsOnLinux'),
           note: copyModels, noteAlign: 'value' as const,
         }] : []),
       ],
       [
-        { label: message('installations.version'), value: facts.build?.version ?? message('installations.noSelectedBuild'),
-          action: <Show when={facts.build?.source === 'published' && !props.disabled && !page.pending() && !page.error()
+        { label: message('installations.version'), value: facts().build?.version ?? message('installations.noSelectedBuild'),
+          action: <Show when={facts().build?.source === 'published' && !props.disabled && !page.pending() && !page.error()
             && !update.pending() && !update.error() && !update.value()?.plan.refusal && !setupJobActive(update.value()?.activeJob)
-            && update.value() && (update.value()!.plan.engineRelease !== facts.build.release || update.value()!.plan.baseId !== facts.build.baseId)}>
+            && update.value() && (update.value()!.plan.engineRelease !== facts().build!.release || update.value()!.plan.baseId !== facts().build!.baseId)}>
             <ProductButton density="panel" icon={CircleArrowUp}
               onClick={() => props.onUpdate(update.value()!.plan.id)}>{message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
           </Show> },
-        { label: message('installations.size'), value: <Show when={!space.pending()} fallback={message('installations.sizeLoading')}>
-          <Show when={space.value()?.space.allocatedBytes !== null && space.value()} fallback={message('installations.sizeUnknown')}>
-            {(result) => formatByteSize(result().space.allocatedBytes!)}
-          </Show>
+        { label: message('installations.size'), value: <Show when={space.value()} fallback={message(space.pending() ? 'installations.sizeLoading' : 'installations.sizeUnknown')}>
+          {(result) => result().space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result().space.allocatedBytes!)}
         </Show>,
-          note: space.value() && space.value()!.space.allocatedBytes !== null && !space.error() && !space.pending()
+          note: space.value() && space.value()!.space.allocatedBytes !== null
             ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined },
       ],
     ]} />}

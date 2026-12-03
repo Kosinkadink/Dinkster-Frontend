@@ -316,17 +316,19 @@ it('keeps recorded facts with their selected installation through late replies, 
   let sizeUnavailable = false
   let nightlyUnavailable = false
   let noBuild = false
+  let heldReads: Promise<void> | undefined
   vi.stubGlobal('fetch', vi.fn(async (input) => {
     const url = new URL(String(input), 'http://localhost')
+    if (url.pathname.endsWith('/usage') || url.pathname.endsWith('/space')) await heldReads
     if (url.pathname === '/supervisor/installations/usage') {
       expect([...url.searchParams.keys()]).toEqual(['root'])
-      if (url.searchParams.get('root') === stable.root) return stableUsage
+      if (url.searchParams.get('root') === stable.root) return stableUsage.then((response) => response.clone())
       return usageUnavailable
         ? Response.json({ error: 'usage-unavailable', message: 'Project library cannot be read' }, { status: usageDenied ? 403 : 503 })
         : Response.json({ root: nightly.root, projects: count })
     }
     if (url.pathname.endsWith('/space')) {
-      if (url.searchParams.get('root') === stable.root) return stableSpace
+      if (url.searchParams.get('root') === stable.root) return stableSpace.then((response) => response.clone())
       return sizeUnavailable
         ? Response.json({ error: 'space-unavailable', message: 'Allocation cannot be measured' }, { status: 503 })
         : Response.json({ root: nightly.root, space: { allocatedBytes: size, observedAllocatedBytes: 17, complete: size !== null, store: '/shared/software' } })
@@ -362,6 +364,18 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('3 GB')
   expect(facts().textContent).toContain('Includes the shared software store')
   expect(facts().textContent).toContain('0.3.7')
+  const retainedFacts = facts()
+  let release!: () => void
+  heldReads = new Promise<void>((resolve) => { release = resolve })
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(summary().textContent).toContain('Used by 23 projects')
+  expect(facts().textContent).toContain('3 GB')
+  expect(facts().textContent).toContain('Includes the shared software store')
+  expect(facts()).toBe(retainedFacts)
+  release()
+  heldReads = undefined
+  await settle()
   finishStable(Response.json({ root: stable.root, host: { kind: 'local' }, current: 2, build: { version: '0.1.2', variant: 'linux-cpu', label: 'CPU only' }, engines: [] }))
   finishStableSpace(Response.json({ root: stable.root, space: { allocatedBytes: 9 * 1024 ** 3, store: null } }))
   finishStableUsage(Response.json({ root: stable.root, projects: 97 }))
@@ -384,6 +398,15 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('Installed software only')
   expect(facts().textContent).not.toContain('Includes the shared software store')
   expect(summary().textContent).toContain('Running - Used by 0 projects')
+  heldReads = new Promise<void>((resolve) => { release = resolve })
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(summary().textContent).toContain('Used by 0 projects')
+  expect(facts().textContent).toContain('0 B')
+  expect(facts().textContent).toContain('Installed software only')
+  release()
+  heldReads = undefined
+  await settle()
   nightlyUnavailable = true
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
@@ -455,7 +478,13 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('You do not have access')
   expect(document.querySelector('[role="alert"] button')).toBeNull()
+  expect(summary().textContent).toContain('Used by 1 project')
   expect(facts().textContent).toContain('2 GB')
+  sizeUnavailable = true
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  expect(facts().textContent).toContain('2 GB')
+  expect(facts().textContent).toContain('Includes the shared software store')
   dispose()
 })
 
