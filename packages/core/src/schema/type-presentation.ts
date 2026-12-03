@@ -6,7 +6,7 @@ export const typeDisplayAliases: Readonly<Record<string, string>> = Object.freez
   Object.assign(Object.create(null) as Record<string, string>, {
     'comfy.IMAGE': 'IMAGE',
     'comfy.MASK': 'MASK',
-    REGION: 'box',
+    BOX: 'box', 'list<BOX>': 'boxes',
   }),
 )
 
