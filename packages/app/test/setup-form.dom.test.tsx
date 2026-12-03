@@ -772,6 +772,35 @@ it('delays the first loading sign and keeps it for the minimum before revealing 
   expect(document.body.textContent).toContain('NVIDIA graphics card build')
 })
 
+it('keeps automatic setup undecided until its delayed eligibility answer settles', async () => {
+  vi.useFakeTimers()
+  for (const eligible of [true, false]) {
+    let release!: (response: Response) => void
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url === '/supervisor/status') return new Promise<Response>((resolve) => { release = resolve })
+      if (url === '/supervisor/installations') return answer({ installations: eligible ? [] : [{ root: '/existing' }] })
+      if (url.endsWith('/folders/places')) return answer({ places: [] })
+      return answer({ plan, activeJob: null })
+    })
+    dispose = render(() => <EditorFirstRunSetup backendUrl="" />, document.body)
+    await vi.advanceTimersByTimeAsync(199)
+    expect(document.body.textContent).toBe('')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Checking this computer')
+    expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
+    release(answer({ role: 'home', state: 'stopped' }))
+    await vi.advanceTimersByTimeAsync(299)
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Checking this computer')
+    expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(document.querySelector('[role="status"]')).toBeNull()
+    expect(Boolean(document.querySelector('[data-testid="setup-form"]'))).toBe(eligible)
+    dispose()
+    dispose = undefined
+    document.body.replaceChildren()
+  }
+})
+
 it.each(['unavailable', 'installed', 'remote', 'unknown', 'standalone'] as const)('does not offer local setup for an %s editor backend', async (state) => {
   vi.useFakeTimers()
   const fetch = vi.fn(async (url: string) => answer(url.startsWith('/supervisor/setup')
