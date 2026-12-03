@@ -178,6 +178,7 @@ export function InstallationDevelopment(props: {
   return <div class="dinkster-stack">
     <ProductProjectHeader title={message('installations.development.title')} subtitle={message('installations.development.explanation', { name: props.name })} />
     <Show when={error() ?? props.jobs.error()}>{(problem) => <ProductErrorBanner onDismiss={() => { setError(undefined); props.jobs.dismissError() }}>{problem()}</ProductErrorBanner>}</Show>
+    <folderChooser.Content>
     <form ref={form} class="dinkster-stack" noValidate onSubmit={(event) => { event.preventDefault(); void apply() }}>
       <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.development.engine')}>
         <SourceFields prefix="engine" value={engine()} busy={busy()} autofocus errors={errors()} liveLabel={message('installations.development.runFolder')}
@@ -202,6 +203,7 @@ export function InstallationDevelopment(props: {
       <div class="dinkster-actions setup-actions"><ProductButton icon={X} disabled={busy()} onClick={props.onDismiss}>{message('setup.cancel')}</ProductButton>
         <ProductButton icon={Hammer} type="submit" fill="solid">{message('installations.development.build')}</ProductButton></div>
     </form>
+    </folderChooser.Content>
     <folderChooser.Dialog />
   </div>
 }

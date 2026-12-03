@@ -106,6 +106,7 @@ export function MountFolderForm(props: {
 
   return (
     <>
+    <folderChooser.Content>
     <Show when={props.variant === 'storage'} fallback={<>
       <div class="project-folder-grant-options">
         <ProductField controlId="folder-purpose" label={message('projectFolders.purpose')} layout="stack">
@@ -163,6 +164,7 @@ export function MountFolderForm(props: {
         </div>
       </form>
     </Show>
+    </folderChooser.Content>
     <folderChooser.Dialog />
     </>
   )

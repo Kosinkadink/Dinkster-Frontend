@@ -79,7 +79,7 @@ export function InstallationMove(props: {
     }
   }
   const apply = async () => {
-    if (busy()) return
+    if (busy() || !folderChooser.ready()) return
     if (props.jobs.blocked()) { setError(message('installations.jobs.failed')); return }
     setInvalid(undefined)
     setError(undefined)
@@ -99,8 +99,9 @@ export function InstallationMove(props: {
     } else setError(message('installations.move.failed'))
   }
   return <><ProductDialog title={message('installations.move.title', { name: props.name })} pending={busy()} onDismiss={props.onDismiss}
-      action={<ProductButton icon={FolderInput} type="submit" form={form} fill="solid">{message('installations.move.apply')}</ProductButton>}>
+      action={<Show when={folderChooser.ready()}><ProductButton icon={FolderInput} type="submit" form={form} fill="solid">{message('installations.move.apply')}</ProductButton></Show>}>
       <Show when={error() ?? props.jobs.error()}>{(problem) => <ProductErrorBanner onDismiss={() => { setError(undefined); props.jobs.dismissError() }}>{problem()}</ProductErrorBanner>}</Show>
+      <folderChooser.Content>
       <form id={form} class="dinkster-stack" noValidate onSubmit={(event) => { event.preventDefault(); void apply() }}>
         <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.move.from')}
           aside={size() === null ? undefined : formatByteSize(size()!)}><ProductPath value={props.root} /></ProductProjectSection></ProductPanel>
@@ -111,5 +112,6 @@ export function InstallationMove(props: {
           <Show when={folderChooser.available()}><ProductButton density="panel" icon={Folder} disabled={busy()} onClick={() => { void choose() }}>{message('installations.move.chooseFolder')}</ProductButton></Show>
         </ProductProjectSection></ProductPanel>
       </form>
+      </folderChooser.Content>
     </ProductDialog><folderChooser.Dialog /></>
 }

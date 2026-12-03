@@ -1199,6 +1199,7 @@ export function ProjectsView(props: {
     <>
       <ProductProjectHeader title={message('projects.new.title')} />
       <Show when={createError()}>{(error) => <ProductErrorBanner onDismiss={() => setCreateError(undefined)}>{error()}</ProductErrorBanner>}</Show>
+      <folderChooser.Content>
       <form
         class="dinkster-project-form"
         onSubmit={(event) => {
@@ -1270,6 +1271,7 @@ export function ProjectsView(props: {
           </ProductButton>
         </div>
       </form>
+      </folderChooser.Content>
       <folderChooser.Dialog />
     </>
   )
