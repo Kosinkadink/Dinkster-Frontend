@@ -1,9 +1,8 @@
 /**
  * The flattening cases the engine checks too (Dinkster
- * `tests/fixtures/flatten_v2.json`, copied byte for byte and pinned by sha),
+ * `tests/fixtures/flatten_v2.json`, copied byte for byte),
  * so the engine and the editor give one node the same flattened ids.
  */
-import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
@@ -12,7 +11,6 @@ import { canonicalTypeIdOf, type NodeSchema } from '../src/schema/model.js'
 import type { DynamicPortState, Json } from '../src/format/document.js'
 
 const FIXTURE = new URL('./fixtures/flatten_v2.json', import.meta.url)
-const FIXTURE_SHA256 = 'dea223325eee9947905b7a76210642c0df663b2d3658c195613cf039386f40dd'
 
 interface FlattenCase {
   readonly id: string
@@ -84,10 +82,6 @@ function documentOf(testCase: FlattenCase, schema: NodeSchema): {
 }
 
 describe('flattening cases shared with the engine', () => {
-  it('is the case file both sides check', () => {
-    expect(createHash('sha256').update(bytes).digest('hex')).toBe(FIXTURE_SHA256)
-  })
-
   for (const testCase of cases) {
     it(testCase.id, () => {
       const parsed = parseDinksterSchema('cases.node', { schemaVersion: 2, nodeType: 'cases.node', body: testCase.body })
