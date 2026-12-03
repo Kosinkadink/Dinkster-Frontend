@@ -1,72 +1,76 @@
-import { batch, createSignal, onCleanup, untrack } from 'solid-js'
+import { batch, createSignal, onCleanup, untrack } from "solid-js";
 
-export const LOADING_DELAY_MS = 200
+export const LOADING_DELAY_MS = 200;
 
 export interface PageReadKey {
-  readonly owner: object
-  readonly key: string
+  readonly owner: object;
+  readonly key: string;
 }
 
 export type PageRead<T> = (() => Promise<T>) & {
-  readonly retained?: PageReadKey
-  readonly cacheable?: (value: T) => boolean
-}
+  readonly retained?: PageReadKey;
+  readonly cacheable?: (value: T) => boolean;
+};
 
 const retained = new WeakMap<
   object,
   Map<string, { answer?: { value: unknown }; request: object }>
->()
+>();
 
 /** Keep unchanged decoded rows and branches without mutating a retained answer. */
 function keepEqual(previous: unknown, next: unknown): unknown {
-  if (Object.is(previous, next)) return previous
+  if (Object.is(previous, next)) return previous;
   if (Array.isArray(previous) && Array.isArray(next)) {
     const key = previous.some(
-      (row) => row && typeof row === 'object' && 'id' in row,
+      (row) => row && typeof row === "object" && "id" in row,
     )
-      ? 'id'
-      : 'path'
+      ? "id"
+      : previous.some(
+            (row) => row && typeof row === "object" && "sessionId" in row,
+          )
+        ? "sessionId"
+        : "path";
     const byKey = new Map(
       previous.flatMap((row) =>
-        row && typeof row === 'object' && key in row
+        row && typeof row === "object" && key in row
           ? [[row[key], row] as const]
           : [],
       ),
-    )
+    );
     const rows = next.map((row, index) =>
       keepEqual(
-        row && typeof row === 'object' && key in row
+        row && typeof row === "object" && key in row
           ? byKey.get(row[key])
           : previous[index],
         row,
       ),
-    )
+    );
     return rows.length === previous.length &&
       rows.every((row, index) => row === previous[index])
       ? previous
-      : rows
+      : rows;
   }
   if (
     previous &&
     next &&
-    typeof previous === 'object' &&
-    typeof next === 'object' &&
+    typeof previous === "object" &&
+    typeof next === "object" &&
     Object.getPrototypeOf(previous) === Object.prototype &&
     Object.getPrototypeOf(next) === Object.prototype
   ) {
-    const before = previous as Record<string, unknown>
-    const after = next as Record<string, unknown>
+    const before = previous as Record<string, unknown>;
+    const after = next as Record<string, unknown>;
     const entries = Object.entries(after).map(
       ([key, value]) => [key, keepEqual(before[key], value)] as const,
-    )
+    );
     return Object.keys(before).length === entries.length &&
       entries.every(
         ([key, value]) => Object.hasOwn(before, key) && value === before[key],
       )
       ? previous
-      : Object.fromEntries(entries)
+      : Object.fromEntries(entries);
   }
-  return next
+  return next;
 }
 
 /** Identity includes the connection's principal and all arguments deciding the answer. */
@@ -74,13 +78,13 @@ export function retainedPageRead<T>(
   owner: object,
   key: string,
   read: () => Promise<T>,
-): (() => Promise<T>) & { readonly retained: PageReadKey }
+): (() => Promise<T>) & { readonly retained: PageReadKey };
 export function retainedPageRead<T>(
   owner: object,
   key: string,
   read: () => Promise<T>,
   cacheable: (value: T) => boolean,
-): PageRead<T> & { readonly retained: PageReadKey }
+): PageRead<T> & { readonly retained: PageReadKey };
 export function retainedPageRead<T>(
   owner: object,
   key: string,
@@ -90,13 +94,13 @@ export function retainedPageRead<T>(
   return Object.assign(read, {
     retained: { owner, key },
     ...(cacheable ? { cacheable } : {}),
-  })
+  });
 }
 
 /** Writes discard prior observations, including any reads still in flight. */
 export function invalidatePageReads(owner: object): void {
-  for (const entry of retained.get(owner)?.values() ?? []) entry.request = {}
-  retained.delete(owner)
+  for (const entry of retained.get(owner)?.values() ?? []) entry.request = {};
+  retained.delete(owner);
 }
 
 export class PageLoadError extends Error {
@@ -104,8 +108,8 @@ export class PageLoadError extends Error {
     message: string,
     readonly retryable = true,
   ) {
-    super(message)
-    this.name = 'PageLoadError'
+    super(message);
+    this.name = "PageLoadError";
   }
 }
 
@@ -113,100 +117,101 @@ export class PageLoadError extends Error {
 export function createPageLoad<T>(initial?: T) {
   const [result, setResult] = createSignal<{ value: T } | undefined>(
     initial === undefined ? undefined : { value: initial },
-  )
-  const [error, setError] = createSignal<Error>()
-  const [pending, setPending] = createSignal(false)
-  const [loading, setLoading] = createSignal(false)
-  let generation = 0
-  let shownAt: number | undefined
-  let identity: PageReadKey | undefined
-  const [kept, setKept] = createSignal(initial !== undefined)
-  let cancel = () => {}
+  );
+  const [error, setError] = createSignal<Error>();
+  const [pending, setPending] = createSignal(false);
+  const [loading, setLoading] = createSignal(false);
+  let generation = 0;
+  let shownAt: number | undefined;
+  let identity: PageReadKey | undefined;
+  const [kept, setKept] = createSignal(initial !== undefined);
+  let cancel = () => {};
   onCleanup(() => {
-    generation++
-    cancel()
-  })
+    generation++;
+    cancel();
+  });
 
   const load = async (
     read: PageRead<T>,
     options: {
-      retainValue?: boolean | 'until-loading'
-      cache?: PageReadKey
-      cacheable?: (value: T) => boolean
-      loading?: boolean
+      retainValue?: boolean | "until-loading";
+      cache?: PageReadKey;
+      cacheable?: (value: T) => boolean;
+      loading?: boolean;
     } = {},
   ): Promise<void> => {
-    const current = ++generation
-    cancel()
-    const key = options.cache ?? read.retained
-    const changed = key?.owner !== identity?.owner || key?.key !== identity?.key
-    identity = key
-    const request = {}
-    let entry: { answer?: { value: unknown }; request: object } | undefined
+    const current = ++generation;
+    cancel();
+    const key = options.cache ?? read.retained;
+    const changed =
+      key?.owner !== identity?.owner || key?.key !== identity?.key;
+    identity = key;
+    const request = {};
+    let entry: { answer?: { value: unknown }; request: object } | undefined;
     if (key !== undefined) {
-      let values = retained.get(key.owner)
-      if (!values) retained.set(key.owner, (values = new Map()))
-      entry = values.get(key.key)
-      if (!entry) values.set(key.key, (entry = { request }))
-      entry.request = request
+      let values = retained.get(key.owner);
+      if (!values) retained.set(key.owner, (values = new Map()));
+      entry = values.get(key.key);
+      if (!entry) values.set(key.key, (entry = { request }));
+      entry.request = request;
     }
-    const cached = entry?.answer as { value: T } | undefined
-    if (changed) shownAt = undefined
-    let revealTimer: ReturnType<typeof setTimeout> | undefined
-    let finishWait = () => {}
+    const cached = entry?.answer as { value: T } | undefined;
+    if (changed) shownAt = undefined;
+    let revealTimer: ReturnType<typeof setTimeout> | undefined;
+    let finishWait = () => {};
     const loadingTimer = setTimeout(() => {
-      if (options.loading === false) return
+      if (options.loading === false) return;
       batch(() => {
-        if (options.retainValue === 'until-loading' && cached === undefined)
-          setResult(undefined)
+        if (options.retainValue === "until-loading" && cached === undefined)
+          setResult(undefined);
         if (!result()) {
-          shownAt ??= performance.now()
-          setLoading(true)
+          shownAt ??= performance.now();
+          setLoading(true);
         }
-      })
-    }, LOADING_DELAY_MS)
+      });
+    }, LOADING_DELAY_MS);
     cancel = () => {
-      clearTimeout(loadingTimer)
-      clearTimeout(revealTimer)
-      finishWait()
+      clearTimeout(loadingTimer);
+      clearTimeout(revealTimer);
+      finishWait();
       if (
         key !== undefined &&
         entry?.request === request &&
         entry.answer === undefined
       )
-        retained.get(key.owner)?.delete(key.key)
-    }
+        retained.get(key.owner)?.delete(key.key);
+    };
     batch(() => {
       if (changed || options.retainValue === false) {
-        setResult(cached)
-        setLoading(false)
-        setKept(cached !== undefined)
+        setResult(cached);
+        setLoading(false);
+        setKept(cached !== undefined);
       } else if (!untrack(result) && cached) {
-        setResult(cached)
-        setKept(true)
+        setResult(cached);
+        setKept(true);
       }
-      setPending(true)
-      setError(undefined)
-    })
-    let next: { value: T } | undefined
-    let failure: Error | undefined
+      setPending(true);
+      setError(undefined);
+    });
+    let next: { value: T } | undefined;
+    let failure: Error | undefined;
     try {
-      next = { value: await read() }
+      next = { value: await read() };
     } catch (error) {
-      failure = error instanceof Error ? error : new Error(String(error))
+      failure = error instanceof Error ? error : new Error(String(error));
     }
-    if (current !== generation) return
-    clearTimeout(loadingTimer)
+    if (current !== generation) return;
+    clearTimeout(loadingTimer);
     if (shownAt !== undefined) {
-      const remaining = 300 - (performance.now() - shownAt)
+      const remaining = 300 - (performance.now() - shownAt);
       if (remaining > 0)
         await new Promise<void>((resolve) => {
-          finishWait = resolve
-          revealTimer = setTimeout(resolve, remaining)
-        })
+          finishWait = resolve;
+          revealTimer = setTimeout(resolve, remaining);
+        });
     }
-    if (current !== generation) return
-    shownAt = undefined
+    if (current !== generation) return;
+    shownAt = undefined;
     // Another mounted reader may have completed a newer read of this same list.
     if (
       entry !== undefined &&
@@ -214,8 +219,8 @@ export function createPageLoad<T>(initial?: T) {
       entry.answer !== cached &&
       entry.answer !== undefined
     ) {
-      next = entry.answer as { value: T }
-      failure = undefined
+      next = entry.answer as { value: T };
+      failure = undefined;
     }
     batch(() => {
       if (next) {
@@ -229,28 +234,29 @@ export function createPageLoad<T>(initial?: T) {
                   : untrack(result)?.value,
               next.value,
             ) as T,
-          }
+          };
         if (
           entry?.request === request &&
           (options.cacheable ?? read.cacheable)?.(next.value) !== false
         ) {
-          entry.answer = next
+          entry.answer = next;
         } else if (key !== undefined && entry?.request === request) {
-          retained.get(key.owner)?.delete(key.key)
+          retained.get(key.owner)?.delete(key.key);
         }
-        setResult(next)
+        setResult(next);
       } else if (key !== undefined) {
-        if (entry?.request === request) retained.get(key.owner)?.delete(key.key)
+        if (entry?.request === request)
+          retained.get(key.owner)?.delete(key.key);
         if (
           options.retainValue === false ||
-          options.retainValue === 'until-loading'
+          options.retainValue === "until-loading"
         )
-          setResult(undefined)
-      } else if (options.retainValue === 'until-loading') setResult(undefined)
-      setError(failure)
-      setLoading(false)
-      setPending(false)
-    })
-  }
-  return { value: () => result()?.value, error, pending, loading, kept, load }
+          setResult(undefined);
+      } else if (options.retainValue === "until-loading") setResult(undefined);
+      setError(failure);
+      setLoading(false);
+      setPending(false);
+    });
+  };
+  return { value: () => result()?.value, error, pending, loading, kept, load };
 }

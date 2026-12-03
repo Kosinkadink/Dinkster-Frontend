@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Users from 'lucide-solid/icons/users'
 import type { CollabSessionDescriptor, SharedSessionStatus } from '@dinkster/core'
@@ -6,12 +6,13 @@ import type { AppState, CollabTabState, Tab } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
 import { actorColor, actorLabel } from './collab-presence.js'
 import { ProductNotice } from './ProductForm.js'
-import { ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, ProductLoading, ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState, ProductListRow, ProductPanelHeader } from './ProductSurfaces.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
-import { failureMessage } from './request-failure.js'
+import { failureMessage, pageLoadFailure } from './request-failure.js'
+import { activeProjectId } from './projects.js'
 
 type CollabActionKey = 'refresh' | 'leave' | 'end' | `join:${string}`
 type SessionListState = 'loading' | 'ready' | 'unavailable' | 'error'
@@ -57,14 +58,31 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     const tab = activeTab()
     return tab === undefined ? undefined : collabTabs().get(tab.id)
   })
-  const backend = () => props.app.collabBackend()
-  const discoveryContext = createMemo(() => {
+  const backend = createMemo(() => {
     activeTabId()
     boards()
     backends()
     backendsTick()
+    return props.app.collabBackend()
+  })
+  const principal = createMemo(() => {
+    const owner = backend()
+    return owner === undefined ? () => undefined : useSignal(owner.connection.principalGeneration)
+  })
+  const boardsEnabled = createMemo(() => {
     settingsChanged()
-    return JSON.stringify([backend()?.baseUrl, props.app.settings.get<boolean>('features.board.enabled')])
+    return props.app.settings.get<boolean>('features.board.enabled')
+  })
+  const closedSessions = new Set<string>()
+  const page = createPageLoad<readonly CollabSessionDescriptor[]>()
+  const read = createMemo(() => {
+    const owner = backend()
+    const key = JSON.stringify(['collab-sessions', activeProjectId(), owner?.baseUrl, principal()(), boardsEnabled()])
+    return retainedPageRead(owner?.connection ?? props.app, key, async () => {
+      if (owner === undefined) return []
+      try { return (await props.app.listCollabSessions()).filter((session) => !closedSessions.has(session.sessionId)) }
+      catch (error) { throw pageLoadFailure(error, 'Shared sessions could not be loaded.') }
+    })
   })
 
   const [pending, setPending] = createSignal<ReadonlySet<CollabActionKey>>(new Set())
@@ -72,6 +90,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   const [announcement, setAnnouncement] = createSignal('')
   const [sessions, setSessions] = createSignal<readonly CollabSessionDescriptor[]>([])
   const [listState, setListState] = createSignal<SessionListState>('loading')
+  const [refreshing, setRefreshing] = createSignal(false)
   const [confirmingEnd, setConfirmingEnd] = createSignal<string>()
   let unsharedState: HTMLElement | undefined
   let currentSessionCard: HTMLElement | undefined
@@ -80,7 +99,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   let refreshRevision = 0
   let refreshQueued = false
   let live = true
-  const closedSessions = new Set<string>()
 
   const isPending = (key: CollabActionKey): boolean => pending().has(key)
   const setActionPending = (key: CollabActionKey, value: boolean): void => {
@@ -124,13 +142,20 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
       return
     }
     const revision = ++refreshRevision
+    const request = read()
     setActionPending('refresh', true)
+    setRefreshing(!initial && !preserveAnnouncement)
     setFailure('refresh', undefined)
-    if (sessions().length === 0) setListState('loading')
     if (!initial && !preserveAnnouncement) setAnnouncement('Refreshing shared sessions.')
     try {
-      const next = (await props.app.listCollabSessions()).filter((session) => !closedSessions.has(session.sessionId))
+      const loading = page.load(request)
+      const retained = page.value()
+      setSessions(retained?.filter((session) => !closedSessions.has(session.sessionId)) ?? [])
+      setListState(retained === undefined ? 'loading' : 'ready')
+      await loading
       if (!live || revision !== refreshRevision) return
+      if (page.error()) throw page.error()
+      const next = (page.value() ?? []).filter((session) => !closedSessions.has(session.sessionId))
       setSessions(next)
       setListState('ready')
       if (!preserveAnnouncement) {
@@ -139,9 +164,10 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     } catch (error) {
       if (!live || revision !== refreshRevision) return
       setListState('error')
-      setFailure('refresh', failureMessage(error, 'Shared sessions could not be loaded.'))
+      setFailure('refresh', page.error()?.message ?? failureMessage(error, 'Shared sessions could not be loaded.'))
       if (!preserveAnnouncement) setAnnouncement('Shared sessions could not be loaded.')
     } finally {
+      if (!live || request !== read() || revision !== refreshRevision && !refreshQueued) return
       setActionPending('refresh', false)
       if (refreshQueued) {
         refreshQueued = false
@@ -150,10 +176,17 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     }
   }
 
-  createEffect(on(discoveryContext, () => {
+  createEffect(on(read, () => {
+    refreshRevision++
+    refreshQueued = false
+    closedSessions.clear()
+    setPending(new Set<CollabActionKey>())
+    setFailures(new Map<CollabActionKey, string>())
+    setConfirmingEnd(undefined)
     setSessions([])
-    void refresh(false, false, true)
-  }, { defer: true }))
+    setListState('loading')
+    untrack(() => { void refresh(true) })
+  }))
 
   createEffect<ActiveMembership | undefined>((previous) => {
     const current = activeCollab()
@@ -169,6 +202,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
       setConfirmingEnd(undefined)
       if (!leaving) {
         setAnnouncement(`The collaboration session closed. The ${activeBoard() ? 'Board' : 'workflow'} is available locally.`)
+        invalidatePageReads(backend()?.connection ?? props.app)
         closedSessions.add(previous.descriptor.sessionId)
         setSessions((sessions) => sessions.filter((session) => session.sessionId !== previous.descriptor.sessionId))
       }
@@ -187,6 +221,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     failureAnnouncement?: () => string | undefined,
   ): Promise<void> => {
     if (isPending(key)) return
+    const request = read()
+    const current = () => live && request === read()
     setActionPending(key, true)
     setFailure(key, undefined)
     setAnnouncement(progress)
@@ -197,6 +233,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     }
     try {
       const error = await operation()
+      if (!current()) return
       if (error !== undefined) {
         setFailure(key, error)
         announceFailure()
@@ -205,10 +242,11 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
       setAnnouncement(success)
       onSuccess?.()
     } catch (error) {
+      if (!current()) return
       setFailure(key, failureMessage(error))
       announceFailure()
     } finally {
-      setActionPending(key, false)
+      if (current()) setActionPending(key, false)
     }
   }
 
@@ -286,7 +324,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
     window.addEventListener('resize', fitPanelToViewport)
     fitPanelToViewport()
-    void refresh(true)
     onCleanup(() => {
       live = false
       refreshRevision += 1
@@ -531,12 +568,12 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
             disabled={backend() === undefined}
             onClick={() => void refresh()}
           >
-            {isPending('refresh') ? 'Refreshing...' : 'Refresh'}
+            {refreshing() && isPending('refresh') ? 'Refreshing...' : 'Refresh'}
           </ProductButton>
         } />
 
-        <Show when={listState() === 'loading'}>
-          <ProductEmptyState tone="loading" testId="collab-loading" title="Loading shared sessions" />
+        <Show when={listState() === 'loading' && page.loading()}>
+          <div data-testid="collab-loading" aria-live="polite"><ProductLoading label="Loading shared sessions" /></div>
         </Show>
         <Show when={listState() === 'unavailable'}>
           <ProductEmptyState testId="collab-no-backend" title="No collaboration backend" hint="Connect a Dinkster backend to discover and host shared sessions." />
@@ -547,7 +584,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         <Show when={listState() === 'ready' && sessions().length === 0}>
           <ProductEmptyState testId="collab-empty" title="No shared sessions" hint="Refresh when someone else starts a session." />
         </Show>
-        <Show when={listState() === 'ready' && sessions().length > 0}>
+        <Show when={sessions().length > 0}>
           <ul class="collab-session-list" data-testid="collab-session-list">
             <For each={sessions()}>
               {(session) => {

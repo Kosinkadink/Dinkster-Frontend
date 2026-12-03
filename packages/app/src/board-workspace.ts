@@ -3,6 +3,7 @@ import {
   type AssetRef, type BoardAsset, type BoardCardItem, type BoardCardSource, type BoardDocument, type BoardItemInput, type BoardRect, type BoardSession, type BoardTake, type CollabSessionDescriptor, type ControllerMode, type Json, type NodeSchema, type SharedBoardSession, type WorkflowDocument,
 } from '@dinkster/core'
 import type { AssetUploadDestination, DinksterConnection, LibraryRecord } from '@dinkster/client'
+import { invalidatePageReads } from '@dinkster/ui'
 import type { CollabTransport } from './collab.js'
 import { PresenceChannel } from './collab-presence.js'
 import { assetUploadPolicy, isCompatible } from './asset-browser/helpers.js'
@@ -258,6 +259,8 @@ export class BoardWorkspace {
           const presence = entry.shared.presence
           stops.push(() => presence.dispose(), session.status.subscribe((status) => {
             if (status === 'closed' || status === 'error') presence.dispose()
+            const connection = this.options.mediaConnection(entry.baseUrl)
+            if (status === 'closed' && connection) invalidatePageReads(connection)
           }))
         }
         subscriptions.set(entry, () => { for (const stop of stops) stop() })
@@ -905,6 +908,8 @@ export class BoardWorkspace {
     if (entry.shared) return entry
     if (this.pending.has(id)) throw new Error('Board publication is already in progress')
     this.pending.add(id)
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (connection) invalidatePageReads(connection)
     const revision = entry.session.revision
     const snapshot = entry.session.doc
     const name = entry.name
@@ -918,9 +923,10 @@ export class BoardWorkspace {
           this.entries.get().includes(entry) && entry.session.revision === revision && entry.session.doc === snapshot && entry.name === name)
       } catch (error) {
         void this.options.transport.end(entry.baseUrl, descriptor.sessionId).catch(() => undefined)
+          .finally(() => { if (connection) invalidatePageReads(connection) })
         throw error
       }
-    } finally { this.pending.delete(id) }
+    } finally { if (connection) invalidatePageReads(connection); this.pending.delete(id) }
   }
 
   async join(sessionId: string, stillWanted: () => boolean = () => true): Promise<BoardEntry> {
@@ -1010,7 +1016,10 @@ export class BoardWorkspace {
   async end(id: string): Promise<void> {
     const entry = this.entries.get().find((entry) => entry.id === id)
     if (!entry?.shared) throw new Error('This Board is not shared')
-    await this.options.transport.end(entry.baseUrl, entry.shared.descriptor.sessionId)
+    const connection = this.options.mediaConnection(entry.baseUrl)
+    if (connection) invalidatePageReads(connection)
+    try { await this.options.transport.end(entry.baseUrl, entry.shared.descriptor.sessionId) }
+    finally { if (connection) invalidatePageReads(connection) }
     if (this.entries.get().includes(entry)) this.leave(id)
   }
 
