@@ -561,6 +561,7 @@ describe('asset-source stamping on concrete destinations', () => {
       camera: { type: 'Camera', values: { in: ref } },
       recorder: { type: 'Recorder', values: { in: clip } },
       existing: { type: 'EditorKindCamera', values: { in: ref } },
+      mismatched: { type: 'Camera', values: { in: clip } },
     }, {})
     expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
     if (result.ok) {
@@ -569,6 +570,7 @@ describe('asset-source stamping on concrete destinations', () => {
       expect(result.artifact.prompt['recorder']!.inputs['in'])
         .toEqual({ $typed: { type: 'asset<AUDIO>', value: clip } })
       expect(result.artifact.prompt['existing']!.inputs['in']).toEqual(ref)
+      expect(result.artifact.prompt['mismatched']!.inputs['in']).toEqual(clip)
     }
   })
 })

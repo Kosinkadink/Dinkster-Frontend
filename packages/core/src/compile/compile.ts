@@ -2038,13 +2038,12 @@ function compileImpl(
    * the ledgered relaxation, with the server planner enforcing anyway.
    */
   const assetSourceTypeOf = (input: ElaboratedInput, value: Json): string | undefined => {
-    const widgetType = input.spec.widget?.widgetType
     const type = input.spec.type
-    const capture = type.kind === 'concrete' && (
-      widgetType === 'WEBCAM' && type.name === 'IMAGE' ||
-      widgetType === 'AUDIO_RECORD' && type.name === 'AUDIO'
+    const mediaSource = type.kind === 'concrete' && isAssetRefValue(value) && (
+      type.name === 'IMAGE' && value.mediaType.startsWith('image/') ||
+      type.name === 'AUDIO' && value.mediaType.startsWith('audio/')
     )
-    if (!isAssetWidgetInput(input.spec) && !capture) return undefined
+    if (!isAssetWidgetInput(input.spec) && !mediaSource) return undefined
     if (input.spec.widget?.selection === true && input.spec.type.kind === 'union') {
       if (typeof value === 'string') return 'COMBO'
       if (isAssetRefValue(value)) return 'ASSET'
