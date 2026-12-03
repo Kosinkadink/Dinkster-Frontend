@@ -40,17 +40,18 @@ it('renders plan answers, selected filesystem capacity, and independent download
   const location = { id: 'opaque-folder', path: '/models/disabled', mode: 'read', visibility: 'opt-in' }
   const shared = { id: 'shared', path: '/models', mode: 'readwrite', visibility: 'opt-in' }
   const portable = { id: 'portable', path: '/portable', mode: 'readwrite', visibility: 'opt-in' }
+  let settingsGate: Promise<void> | undefined
   const connection = new DinksterConnection({ id: asConnectionId('downloads'), baseUrl: '/engine', clientId: 'test', project: 'studio',
     webSocketFactory: () => ({}) as WebSocketLike,
     fetchFn: async (url, init) => {
       const path = new URL(url, 'http://localhost').pathname
-      if (path.endsWith('/settings')) return Response.json({
+      if (path.endsWith('/settings')) { await settingsGate; return Response.json({
         settings: { version: 1, downloadLocation: 'shared', locations: [location, shared, portable] },
         locations: [{ ...location, mounts: [], enabled: false, active: false },
           { ...shared, mounts: ['root-1', 'root-2'], enabled: true, active: true, space: { status: 'available', filesystem: 'shared-volume', freeBytes: 1000 } },
           { ...portable, mounts: ['portable-vae'], enabled: true, active: true, space: { status: 'available', filesystem: 'portable', freeBytes: 100 } }], revision: 'one', project: 'studio',
         changesAllowed: true, restartRequired: false, pendingRemovals: [],
-      })
+      }) }
       if (path.endsWith('/plan')) {
         const requirement = JSON.parse(String(init?.body)) as { name: string; kind: string; location?: string }
         const index = requirements.findIndex((row) => row.name === requirement.name)
@@ -93,6 +94,16 @@ it('renders plan answers, selected filesystem capacity, and independent download
     await vi.waitFor(() => expect(root.textContent).toContain('Already in /models/disabled'))
     await vi.waitFor(() => expect(button('Download 2 models')).toBeDefined())
     expect(rows().map((row) => row.dataset['state'])).toEqual(['ready', 'available', 'available', ...Array(9).fill('needs')])
+    let releaseSettings!: () => void
+    settingsGate = new Promise((resolve) => { releaseSettings = resolve })
+    button('Close').click()
+    open()
+    expect(root.querySelector('.dinkster-model-download-destination')?.textContent).toContain('shared')
+    root.querySelector<HTMLButtonElement>('button[aria-label="Save to"]')!.click()
+    expect(root.querySelector('[role="menu"]')?.textContent).toContain('portable100 B free')
+    releaseSettings()
+    settingsGate = undefined
+    root.querySelector<HTMLButtonElement>('button[aria-label="Save to"]')!.click()
     expect(root.textContent).toContain('needs 11 models that are not ready on this computer.')
     expect(rows()[0]!.textContent).toContain('2 KB - Hugging Face')
     expect(rows()[0]!.textContent).toContain('an identical file was already here')

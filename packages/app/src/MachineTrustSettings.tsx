@@ -1,9 +1,10 @@
-import { createEffect, createSignal, Index, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, Index, onCleanup, Show, untrack } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type MachineInfo } from '@dinkster/client'
-import { createPageLoad, ProductConfirmation, ProductLink, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, ProductConfirmation, ProductLink, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import Square from 'lucide-solid/icons/square'
+import { useSignal } from './solid-adapter.js'
 
 /**
  * Settings / Machines: which machines this account trusts with its secrets.
@@ -11,7 +12,7 @@ import Square from 'lucide-solid/icons/square'
  * always trusted, and a machine without a verified identity never is.
  */
 export function MachineTrustSettings(props: {
-  readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust'>
+  readonly connection: Pick<DinksterConnection, 'fetchMachines' | 'setMachineTrust' | 'stopMachineTrust' | 'principalGeneration'>
   readonly accountMachinesUrl?: string | undefined
   /** The machine whose trust control takes the keyboard once the list arrives. */
   readonly focusMachine?: string | undefined
@@ -22,55 +23,82 @@ export function MachineTrustSettings(props: {
   const message = useAppMessage()
   let root!: HTMLElement
   const page = createPageLoad<readonly MachineInfo[]>()
-  const read = async (): Promise<readonly MachineInfo[]> => {
-    try {
-      return await props.connection.fetchMachines()
-    } catch (cause) {
-      throw pageLoadFailure(cause, message('machineSettings.loadFailed'))
-    }
-  }
+  const principal = createMemo(() => useSignal(props.connection.principalGeneration))
+  const read = createMemo(() => {
+    const connection = props.connection
+    return retainedPageRead(connection, JSON.stringify(['machine-trust', principal()()]), async () => {
+      try { return await connection.fetchMachines() }
+      catch (cause) { throw pageLoadFailure(cause, message('machineSettings.loadFailed')) }
+    })
+  })
   const [machines, setMachines] = createSignal<readonly MachineInfo[]>([])
   const [saving, setSaving] = createSignal<string>()
   const [error, setError] = createSignal<{ readonly name: string; readonly text: string }>()
   const [stopping, setStopping] = createSignal<string>()
-  createEffect(() => { const value = page.value(); if (value !== undefined) setMachines(value) })
-  void page.load(read)
+  let generation = 0
+  createEffect(() => {
+    const request = read()
+    generation++
+    setMachines([])
+    setSaving(undefined)
+    setStopping(undefined)
+    setError(undefined)
+    onCleanup(() => { generation++ })
+    untrack(() => { void page.load(request) })
+  })
+  createEffect(() => { const value = page.value(); if (value !== undefined && !saving()) setMachines(value) })
+  const acceptMachine = async (next: MachineInfo) => {
+    const list = machines().map((entry) => entry.name === next.name ? next : entry)
+    setMachines(list)
+    const identity = read().retained
+    await page.load(retainedPageRead(identity.owner, identity.key, async () => list))
+  }
 
   const change = async (machine: MachineInfo, trusted: boolean): Promise<void> => {
     if (machine.machineId === null || saving() !== undefined) return
+    const owner = generation
     setSaving(machine.name)
     setError(undefined)
+    invalidatePageReads(props.connection)
     try {
       const next = await props.connection.setMachineTrust(machine.name, machine.machineId, trusted)
-      setMachines((list) => list.map((entry) => entry.name === next.name ? next : entry))
+      if (owner !== generation) return
+      await acceptMachine(next)
+      if (owner !== generation) return
       if (next.trusted) props.onTrusted(next.name)
     } catch (cause) {
+      if (owner !== generation) return
       const changed = cause instanceof RequestFailure && cause.status === 409
       setError({ name: machine.name, text: changed ? message('machineSettings.changed', { name: machine.name }) : failureMessage(cause, message('machineSettings.saveFailed')) })
-      if (changed) await page.load(read)
+      if (changed) await page.load(read())
     } finally {
-      setSaving(undefined)
+      if (owner === generation) setSaving(undefined)
     }
   }
 
   const stop = async (machine: MachineInfo): Promise<void> => {
     if (machine.machineId === null || saving() !== undefined) return
+    const owner = generation
     setSaving(machine.name)
     setError(undefined)
+    invalidatePageReads(props.connection)
     try {
       const next = await props.connection.stopMachineTrust(machine.name, machine.machineId)
-      setMachines((list) => list.map((entry) => entry.name === next.name ? next : entry))
+      if (owner !== generation) return
+      await acceptMachine(next)
+      if (owner !== generation) return
       setStopping(undefined)
     } catch (cause) {
+      if (owner !== generation) return
       const changed = cause instanceof RequestFailure && cause.status === 409
       const unreachable = cause instanceof RequestFailure && cause.status === 503
       setError({ name: machine.name, text: message(unreachable ? 'machineSettings.stopUnreachable' : 'machineSettings.stopFailed', { name: machine.name }) })
       if (changed) {
         setStopping(undefined)
-        await page.load(read)
+        await page.load(read())
       }
     } finally {
-      setSaving(undefined)
+      if (owner === generation) setSaving(undefined)
     }
   }
 
@@ -100,7 +128,7 @@ export function MachineTrustSettings(props: {
     : machine.trustSource === 'service' ? message('machineSettings.service')
     : message(machine.trusted ? 'machineSettings.trusted' : 'machineSettings.notTrusted')
   return <section ref={root} class="dinkster-stack" data-testid="machine-trust-settings">
-    <ProductPageLoad page={page} read={read} loadingLabel={message('machineSettings.loading')}>
+    <ProductPageLoad page={page} read={read()} loadingLabel={message('machineSettings.loading')}>
       <ProductSettingsSection title={message('machineSettings.title')}>
         <p class="dinkster-settings-note">{message('machineSettings.description')}</p>
         <Index each={machines()}>{(machine, index) => {
