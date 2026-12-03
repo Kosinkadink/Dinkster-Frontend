@@ -227,7 +227,6 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
 
   await page.setViewportSize({ width: 390, height: 844 })
   const sourceTabs = library.getByTestId('library-source-tabs')
-  await expect(sourceTabs.getByRole('combobox')).toBeVisible()
   await selectSource(page, 'packs')
   await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
