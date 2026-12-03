@@ -201,7 +201,8 @@ import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './e
 import type { RowBox } from './editors/row-placement.js'
 import type { ExecutedImagePreview } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
-import { DisplayCompanionWorker } from './display-companion-worker.js'
+import { WorkflowViewWorker } from './workflow-view-worker.js'
+import { displayCompanionSources } from './display-companion-sources.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
@@ -6511,7 +6512,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // changes) and directly after a scene rebuild - the model anchors
     // states/badges/previews to scene nodes, so it must always see the scene
     // that is actually installed in the renderer.
-    const displayCompanionWorker = new DisplayCompanionWorker(() => untrack(() => refreshSceneOverlays(activeTab())))
+    const displayCompanionWorker = new WorkflowViewWorker(
+      () => new Worker(new URL('./display-companion-worker-entry.ts', import.meta.url), { type: 'module' }), displayCompanionSources,
+      () => untrack(() => refreshSceneOverlays(activeTab())))
     onCleanup(() => displayCompanionWorker.dispose())
     function refreshSceneOverlays(tab: Tab | undefined): void {
       if (!tab) {
@@ -6641,8 +6644,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const model = deriveSceneOverlays({
         scene,
-        companionSources: (def, path, defaults) => displayCompanionWorker.snapshot(
-          JSON.stringify([tab.id, gid, path, defaults]), {
+        companionSources: (def, path, defaults) => {
+          const input = {
             document: tab.store.doc,
             def,
             instancePath: path,
@@ -6651,7 +6654,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
                 ? [[row.valueKey, row.automatic.value] as const] : [])),
             ])) : undefined,
-          }),
+          }
+          const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
+            JSON.stringify([path, def, input.automaticValues === undefined ? null
+              : [...input.automaticValues].map(([id, values]) => [id, [...values]])]))
+          return { sources: snapshot.result ?? new Map(), pending: snapshot.pending }
+        },
         exec,
         graphId: gid,
         doc: tab.store.doc,

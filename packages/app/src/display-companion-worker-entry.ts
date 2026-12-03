@@ -2,7 +2,7 @@ import { displayCompanionSources, type DisplayCompanionInput } from './display-c
 
 self.onmessage = ({ data }: MessageEvent<{ id: number; input: DisplayCompanionInput }>) => {
   try {
-    self.postMessage({ id: data.id, sources: displayCompanionSources(data.input) })
+    self.postMessage({ id: data.id, result: displayCompanionSources(data.input) })
   } catch (error) {
     self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })
   }

@@ -5,9 +5,10 @@ import Download from 'lucide-solid/icons/download'
 import Check from 'lucide-solid/icons/check'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
-import { asNodeId, buildGraphConnectivity, canonicalJson, diag, documentNodeResolver, documentPrimitiveResolver, documentResolver, elaborateInterface, messageName, messageParts, occurrenceDynamicView, subgraphDefIdOf, tNames, type Diagnostic, type ImportedNodePackResolution, type MessageName } from '@dinkster/core'
-import { outputRowKey } from '@dinkster/canvas'
-import { pinType, problemBoxLineKey, problemBoxLines, type ProblemBoxRow } from './problem-box.js'
+import { asNodeId, canonicalJson, diag, documentResolver, messageName, messageParts, subgraphDefIdOf, tNames, type Diagnostic, type ImportedNodePackResolution, type MessageName, type NodeSchema } from '@dinkster/core'
+import { problemBoxLineKey, problemBoxLines } from './problem-box.js'
+import { problemFields } from './problem-fields.js'
+import { WorkflowViewWorker } from './workflow-view-worker.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
 import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPreparationProgress } from '@dinkster/client'
 import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
@@ -230,41 +231,35 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       props.app.problemReveal.set(undefined)
     })
   })
+  const [fieldTick, setFieldTick] = createSignal(0)
+  const fieldWorker = new WorkflowViewWorker(() => new Worker(new URL('./problem-fields-worker-entry.ts', import.meta.url), { type: 'module' }),
+    problemFields, () => setFieldTick((tick) => tick + 1))
+  onCleanup(() => fieldWorker.dispose())
+  const emptySchemas = new Map<string, NodeSchema>()
+  const fields = createMemo(() => {
+    fieldTick()
+    const tab = tabs().find((candidate) => candidate.id === activeTabId())
+    if (tab === undefined) { fieldWorker.dispose(); return undefined }
+    const input = { document: tab.store.doc, schemas: props.app.registryForTab(tab)?.schemas ?? emptySchemas, groups: groups() }
+    const snapshot = fieldWorker.snapshot(tab.id, input, JSON.stringify(input.groups))
+    // Names may remain visible while checking, but pending fields offer no new actions.
+    return snapshot
+  })
   const blocks = createMemo(() => {
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) return []
     const doc = tab.store.doc
     const registry = props.app.registryForTab(tab)
     const resolve = documentResolver(doc, (type) => registry?.resolve(type))
-    const resolveNode = documentNodeResolver(doc, resolve, documentPrimitiveResolver(doc, resolve))
+    const evaluated = fields()
     return groups().map((group): ProductProblemBlock => {
       const graph = doc.graphs[group.graphId]
       const node = group.nodeId === undefined ? undefined : graph?.nodes[group.nodeId]
-      const schema = node === undefined ? undefined : resolveNode(group.graphId, node, group.instancePath as readonly import('@dinkster/core').NodeId[] | undefined)
-      const rows: ProblemBoxRow[] = []
-      if (schema !== undefined && node !== undefined && graph !== undefined) {
-        const occurrence = occurrenceDynamicView(doc, resolve, group.instancePath ?? [], group.instancePath?.length ? doc.root : group.graphId)
-        const dynamic = occurrence.dynamic.get(node.id)
-        const values = occurrence.values.get(node.id)
-        const controllers = occurrence.controllers.get(node.id)
-        const elaborated = elaborateInterface(schema, { ...node, ...(dynamic === undefined ? {} : { dynamic }),
-          ...(values === undefined ? {} : { values }), ...(controllers === undefined ? {} : { controllers }) }, buildGraphConnectivity(graph)(node.id),
-          { nodeId: node.id, problemRows: new Set(group.lines.flatMap((line) => line.row === undefined ? [] : [line.row])) })
-        for (const item of elaborated.items) {
-          if (item.kind === 'input' && item.recordSelectionRows !== undefined) {
-            for (const [depth, choice] of item.recordSelectionRows.entries()) rows.push({
-              key: depth === 0 ? item.address.port : `$record/${item.spec.id}/${depth}`,
-              name: message('canvas.record.fieldOf', { record: choice.record }), field: true,
-            })
-          } else if (item.kind === 'input' || item.kind === 'output') rows.push({
-            key: item.kind === 'output' ? outputRowKey(item.address.port) : item.address.port,
-            name: item.spec.displayName ?? item.spec.id,
-            field: item.kind === 'input' && item.spec.widget !== undefined,
-            ...(item.kind === 'input' && item.spec.secret === true ? { secret: true } : {}),
-            ...pinType(item.spec.type),
-          })
-        }
-      }
+      const field = evaluated?.result?.get(group.key)
+      const rows = (field?.rows ?? []).map((row) => ({ ...row,
+        name: row.record === undefined ? row.name : message('canvas.record.fieldOf', { record: row.record }),
+        field: row.field && evaluated?.pending !== true,
+      }))
       const lines = problemBoxLines(group.lines, rows, () => '', (line) => {
         const compilerMessage = compilerProblemMessage(line.diagnostic, doc, registry)
         if (compilerMessage !== undefined) return compilerMessage
@@ -285,18 +280,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             ...(fix.labels === undefined ? {} : { labels: fix.labels }) }] }
       })
       const groupId = group.nodeId === undefined ? undefined : doc.view.graphs[group.graphId]?.groupMembership?.nodes[group.nodeId]
-      const parents: string[] = []
-      let parentGraph = doc.graphs[doc.root]
-      for (const id of group.instancePath ?? []) {
-        if (parentGraph === undefined) break
-        const parent = parentGraph.nodes[id]
-        if (parent === undefined) break
-        const parentSchema = resolveNode(parentGraph.id, parent)
-        const child = subgraphDefIdOf(parent.type)
-        const childGraph = child === undefined ? undefined : doc.graphs[child]
-        parents.push(parent.title || parentSchema?.displayName || childGraph?.name || message('executionLog.field.node'))
-        parentGraph = childGraph
-      }
+      const parents = (field?.parents ?? []).map((parent) => parent || message('executionLog.field.node'))
       const containingGroup = groupId === undefined ? undefined : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
       // Subgraphs and the workflow are named; a group is plain text.
       const graphName = graph?.name ? messageName(group.graphId === doc.root ? 'workflow' : 'subgraph', graph.name) : undefined
@@ -308,7 +292,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)
       // A node with no title and no readable definition is named only by its type id, which Problems never shows.
       const definition = node === undefined ? undefined : subgraphDefIdOf(node.type)
-      const name = node?.title || schema?.displayName || unreadable?.displayName ||
+      const name = node?.title || field?.name || unreadable?.displayName ||
         (definition === undefined ? undefined : doc.graphs[definition]?.name)
       return { key: group.key,
         title: name === undefined ? message(node === undefined ? 'problems.scope.workflow' : 'executionLog.field.node')
