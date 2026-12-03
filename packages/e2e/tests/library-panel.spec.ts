@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, nativeTest as test, type Page } from './fixtures.js'
+import { chooseLibrarySource, expect, nativeTest as test, type Locator, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_LIBRARY_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -129,7 +129,15 @@ async function capture(page: Page, name: string): Promise<void> {
 }
 
 async function selectSource(page: Page, id: string): Promise<void> {
-  await page.locator(`[data-testid="collection-source"][data-source="${id}"]`).click()
+  await chooseLibrarySource(page, id)
+}
+
+/** Scrolls to the end of the list until it holds `count` rows. */
+async function scrollToEnd(library: Locator, count: number): Promise<void> {
+  await expect.poll(async () => {
+    await library.getByTestId('collection-items').evaluate((element) => { element.scrollTop = element.scrollHeight })
+    return library.getByTestId('collection-entry').count()
+  }).toBe(count)
 }
 
 async function copyDetails(page: Page, expected: Record<string, unknown>): Promise<void> {
@@ -154,9 +162,9 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await page.getByTestId('dock-resize').focus()
   await page.keyboard.press('End')
   await expect(library.locator('.library-backend-context')).toContainText(/Dinkster - (connected|reconnecting)/)
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
-  await library.getByTestId('collection-more').click()
-  await expect(library.getByTestId('collection-entry')).toHaveCount(32)
+  await selectSource(page, 'packs')
+  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
+  await scrollToEnd(library, 32)
   const lastPack = library.getByRole('option', { name: 'Fixture Pack 32', exact: true })
   await lastPack.scrollIntoViewIfNeeded()
   await expect(lastPack).toBeInViewport()
@@ -200,12 +208,11 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await capture(page, 'after-library-source-transition-1366x768')
   fixture.setTemplateMode('ready')
   fixture.releaseTemplates()
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
+  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
   await expect(transitionSearch).not.toHaveAttribute('aria-describedby', transitionDescriptionId!)
   await expect(transitionSearch).not.toHaveAttribute('aria-controls', transitionResultsId!)
   await expect(library.getByTestId('collection-items')).not.toHaveAttribute('aria-hidden', 'true')
-  await library.getByTestId('collection-more').click()
-  await expect(library.getByTestId('collection-entry')).toHaveCount(32)
+  await scrollToEnd(library, 32)
   const template = library.getByRole('option', { name: /deliberately long title/ })
   await template.scrollIntoViewIfNeeded()
   await template.click()
@@ -243,7 +250,7 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await capture(page, 'after-library-workflow-provenance-1366x768')
 
   await selectSource(page, 'templates')
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
+  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
 
   const search = library.getByTestId('collection-search')
   await search.fill('definitely-no-template')
@@ -257,7 +264,7 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await capture(page, 'after-library-loading-1366x768')
   fixture.setTemplateMode('ready')
   fixture.releaseTemplates()
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
+  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
 
   fixture.setTemplateMode('error')
   await selectSource(page, 'packs')
@@ -274,16 +281,12 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
 
   await selectSource(page, 'packs')
   await selectSource(page, 'templates')
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
+  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
   await page.setViewportSize({ width: 390, height: 844 })
-  const compactSource = library.locator('.library-source-segmented')
-  await expect(compactSource).toBeVisible()
-  await expect(library.locator('.library-source-tabs')).toBeHidden()
-  await compactSource.locator('label').filter({ hasText: /^Models$/ }).click()
-  await expect(library).toHaveAttribute('data-source', 'models')
-  await compactSource.locator('label').filter({ hasText: /^Packs$/ }).click()
-  await expect(library).toHaveAttribute('data-source', 'packs')
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
+  const sourceTabs = library.getByTestId('library-source-tabs')
+  await expect(sourceTabs.getByRole('combobox')).toBeVisible()
+  await selectSource(page, 'packs')
+  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await capture(page, 'after-library-connected-narrow-390x844')
 
@@ -291,7 +294,7 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await page.getByTestId('dock-resize').focus()
   await page.keyboard.press('Home')
   await page.evaluate(() => { document.documentElement.style.zoom = '2' })
-  await expect(compactSource).toBeVisible()
+  await expect(sourceTabs).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await capture(page, 'after-library-zoom-200-1366x768')
 

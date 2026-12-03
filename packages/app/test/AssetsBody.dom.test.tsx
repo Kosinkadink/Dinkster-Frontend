@@ -632,7 +632,7 @@ describe('Shared asset selection', () => {
       else if (change === 'selection') setEntry(item('second.safetensors'))
       finish(); await Promise.resolve(); await Promise.resolve()
       if (change === 'unchanged') {
-        expect(root.textContent).toContain('Hidden from this project: first.safetensors')
+        expect(root.textContent).toContain('Hidden in this project: first.safetensors')
         expect(root.querySelector('.dinkster-confirmation')).toBeNull()
         expect(button()).toBeUndefined()
         ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === 'Show')!.click()
@@ -642,7 +642,7 @@ describe('Shared asset selection', () => {
         return
       }
       expect(changed).not.toHaveBeenCalled()
-      expect(root.textContent).not.toContain('Hidden from this project:')
+      expect(root.textContent).not.toContain('Hidden in this project:')
       expect(second.hideModel).not.toHaveBeenCalled()
     } finally { dispose() }
   })
@@ -728,6 +728,8 @@ describe('Options of the shared card, row and control bar', () => {
       const word = (segment: Element) => segment.querySelector(':scope > span')!
       expect(segments(icons!).every((segment) => word(segment).classList.contains('dinkster-visually-hidden'))).toBe(true)
       expect(segments(words!).some((segment) => word(segment).classList.contains('dinkster-visually-hidden'))).toBe(false)
+      expect(icons!.querySelector('.dinkster-segmented')?.hasAttribute('data-icon-only')).toBe(true)
+      expect(words!.querySelector('.dinkster-segmented')?.hasAttribute('data-icon-only')).toBe(false)
       const [bare, full] = [...root.querySelectorAll('.asset-place')]
       expect(bare!.firstElementChild?.classList.contains('asset-place-name')).toBe(true)
       expect(bare!.querySelector('.asset-place-name')?.textContent).toBe('All')

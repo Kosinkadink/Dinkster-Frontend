@@ -2072,7 +2072,7 @@ function compileImpl(
 
   /**
    * Lower ONE widget-held literal onto its own declared input: stamp $typed
-   * for a numeric or mount union widget, or an asset source differing from the
+   * for a numeric union widget, or an asset source differing from the
    * declared type, so the backend receives a concrete source type. Concrete numeric
    * inputs keep their plain literals.
    * Stamping needs the typedLiteral capability; without it, REFUSE loudly
@@ -2105,11 +2105,6 @@ function compileImpl(
           : typeof value === 'number' && Number.isSafeInteger(value) ? 'INT' : undefined
       if (pickType !== undefined && type.names.includes(pickType))
         return typedLiteralWire(pickType, value) as Json
-    }
-    if (type.kind === 'union' && type.names.includes('MOUNT') && input.spec.widget?.widgetType === 'MOUNT') {
-      if (emitTypedLiterals) return typedLiteralWire('MOUNT', value) as Json
-      sink.push(diag('error', 'compile', 'compile.value.mountUnionUnsupported', `${fn.node.type}.${input.spec.id}: backend cannot preserve the mount widget type`, { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port } as PortRef } }))
-      return undefined
     }
     if (emitRegions && type.kind === 'union' && type.names.length === 2 &&
       type.names.includes('FLOAT') && type.names.includes('INT') && input.spec.widget !== undefined) {

@@ -697,6 +697,38 @@ describe('registry painter label/value split', () => {
     expect(paintSummary({ text: 'No model', placeholder: true }).images).toEqual([])
   })
 
+  it('drops a save row\'s name before cutting its place, and cuts the place only when it alone does not fit', () => {
+    const saveKind: WidgetKind = { ...stubKind, type: 'SAVE_TARGET', defaultValue: () => null, defaultView: () => 'core.saveTarget' }
+    const saveView = (valueFirst: boolean): WidgetView => ({
+      ...stubView, id: 'core.saveTarget', kind: 'SAVE_TARGET',
+      drawCompact: (scene) => scene.text(1, 0, 'Outputs/ComfyUI', {
+        role: 'widgetValue', align: 'right', width: 1, ...(valueFirst ? { valueFirst: true } : {}),
+        parts: [{ text: 'Outputs', look: 'resolved' }, { text: '/ComfyUI' }],
+      }),
+    })
+    const paintAt = (width: number, valueFirst = true) => {
+      const painted = fakeCtx()
+      createRegistryPainter({
+        ...registry,
+        kind: (type) => type === 'SAVE_TARGET' ? saveKind : undefined,
+        viewsFor: (type) => type === 'SAVE_TARGET' ? [saveView(valueFirst)] : [],
+      })({
+        ctx: painted.ctx,
+        row: { ...rowWith(null), label: 'save to', viewId: 'core.saveTarget', spec: { widgetType: 'SAVE_TARGET', options: {}, default: null } },
+        value: { prefix: 'ComfyUI' }, x: 0, y: 0, width, rowHeight: 24, connected: false,
+        tokens: { ...defaultTokens, widgetRowLook: 'raised-editors' },
+      })
+      return [...painted.texts].reverse().join('|')
+    }
+    expect(paintAt(300)).toBe('save to|Outputs|/ComfyUI')
+    // Too narrow for both: the name goes and the place reads in full.
+    expect(paintAt(170)).toBe('Outputs|/ComfyUI')
+    // A row whose name matters keeps it and cuts both, as before.
+    expect(paintAt(170, false)).toMatch(/^sa.*\.\.\.\|/)
+    // Too narrow for the place alone: its end is cut.
+    expect(paintAt(135)).toMatch(/^Outputs\|\/\w+\.\.\.$/)
+  })
+
   it.each([200, 360])('keeps a Curve header fixed when folded and puts its picture before the count at width %s', (width) => {
     const curveKind: WidgetKind = { ...stubKind, type: 'CURVE', defaultValue: () => ({ points: [] }), defaultView: () => 'core.curve' }
     const curveView: WidgetView = {

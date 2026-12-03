@@ -5,6 +5,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Wrench from 'lucide-solid/icons/wrench'
 import type { MountSettings } from '@dinkster/client'
 import type { AppState, Backend, Tab } from './app-state.js'
+import { fetchSavePlaces } from './storage-places.js'
 
 interface SaveTargetGroup {
   readonly kind: 'save-targets'
@@ -82,7 +83,7 @@ export class ProblemFixes {
     let entry = this.mounts.get(backend)
     if (entry === undefined) { entry = {}; this.mounts.set(backend, entry) }
     try {
-      const settings = await backend.connection.fetchMountSettings()
+      const settings = await fetchSavePlaces(backend.connection)
       if (this.mounts.get(backend) !== entry) return undefined
       entry.settings = settings
       this.changed.update((value) => value + 1)

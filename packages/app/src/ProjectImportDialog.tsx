@@ -4,12 +4,13 @@ import Check from 'lucide-solid/icons/check'
 import Folder from 'lucide-solid/icons/folder'
 import Search from 'lucide-solid/icons/search'
 import type { DinksterConnection, LibraryProject, LibraryRecord } from '@dinkster/client'
-import { PageLoadError, ProductButton, ProductIcon, ProductList, ProductListRow, ProductPanelMessage, ProductTextButton, ProductSearchInput } from '@dinkster/ui'
+import { PageLoadError, ProductButton, ProductIcon, ProductList, ProductListRow, ProductPanelMessage, ProductSearchInput } from '@dinkster/ui'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { formatCollectionDate } from './collections.js'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 export interface ProjectImportKind {
   readonly title: string
@@ -140,7 +141,7 @@ export function ProjectImportDialog(props: {
     </Show>
     <div class="project-import-results" aria-busy={loading()}>
       <Show when={!error()} fallback={<ProductPanelMessage tone="error" message={error()?.message}
-        action={error()?.retryable ? <ProductTextButton label={message('common.tryAgain')} onClick={() => setRetry((value) => value + 1)} /> : undefined} />}>
+        action={error()?.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => setRetry((value) => value + 1)}>{message('common.tryAgain')}</ProductButton> : undefined} />}>
         <Show when={!loading()} fallback={<ProductEmptyState tone="loading" title={message('projectImport.loading')} />}>
           <Show when={records().length > 0} fallback={<ProductEmptyState title={props.kind.emptyLabel(projects().find((project) => project.id === selected())?.name ?? '')} />}>
             <ProductList label={props.kind.title} variant="grouped">

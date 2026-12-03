@@ -331,6 +331,7 @@ import {
   type WorkspaceTabSnapshot,
 } from './workspace-worker-authority.js'
 import { boundaryItems, boundaryOf } from '@dinkster/core'
+import Library from 'lucide-solid/icons/library'
 
 export type RegionKind = 'map' | 'fold' | 'while'
 
@@ -537,6 +538,8 @@ const decodeWorkspaceNodeProgress = (value: unknown): NodeProgress | undefined =
   const skipReason = value['skipReason']
   if (skipOrigin !== undefined && !workspaceString(skipOrigin)) return undefined
   if (skipReason !== undefined && typeof skipReason !== 'string') return undefined
+  const unmadeOutputs = value['unmadeOutputs'] === undefined ? undefined : workspaceStrings(value['unmadeOutputs'])
+  if (value['unmadeOutputs'] !== undefined && unmadeOutputs === undefined) return undefined
   const rawOutputs = value['outputs']
   let outputs: Readonly<Record<string, NodeOutputSummary>> | undefined
   if (rawOutputs !== undefined) {
@@ -561,6 +564,7 @@ const decodeWorkspaceNodeProgress = (value: unknown): NodeProgress | undefined =
     ...(skipOrigin === undefined ? {} : { skipOrigin }),
     ...(skipReason === undefined ? {} : { skipReason }),
     ...(outputs === undefined ? {} : { outputs }),
+    ...(unmadeOutputs === undefined ? {} : { unmadeOutputs }),
   }
 }
 
@@ -8664,7 +8668,7 @@ export class AppState {
       const schema = resolve(node.type)
       if (!schema) continue
       for (const item of inputsOf(schema)) {
-        if (item.widget?.widgetType !== 'ASSET' || item.widget.selection === true) continue
+        if (item.widget?.widgetType !== 'ASSET' || item.widget.selection === true || item.widget.place === true) continue
         if (!includeModels && item.widget.kind?.startsWith('model/')) continue
         const value = node.values[item.id]
         if (typeof value === 'string') refs.push({ graphId, nodeId: node.id, inputId: item.id, name: value })
@@ -9311,6 +9315,7 @@ export class AppState {
         subject: { icon: BlueprintIcon, name },
         action: {
           label: t('blueprint.showInLibrary'),
+          icon: Library,
           onSelect: () => {
             if (!this.tabs.get().includes(tab) || !this.backends.get().includes(backend) || this.backendForTab(tab) !== backend || activeProjectId() !== project) return
             this.activeTabId.set(tab.id)
@@ -9691,7 +9696,7 @@ export class AppState {
       ...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)),
       // A rule that renames inputs must name the source's inputs, so the saved
       // node is not read through the target's interface.
-      ...installed.filter(({ rule }) => rule.migration !== undefined || rule.cases.every((branch) =>
+      ...installed.filter(({ rule }) => rule.sourceBody !== undefined || rule.migration !== undefined || rule.cases.every((branch) =>
         Object.entries(branch.inputs ?? {}).every(([target, mapping]) =>
           mapping.kind === 'constant' || mapping.input === target))),
     ], registry.schemas.values())
@@ -9909,6 +9914,9 @@ export class AppState {
     for (const [nodeId, outputIds] of queries) {
       const progress = jobNodes[nodeId]
       if (progress?.state !== 'done' && progress?.state !== 'cached') continue
+      if (progress.unmadeOutputs?.length) nodes[nodeId] = {
+        state: progress.state, unmadeOutputs: progress.unmadeOutputs,
+      }
       for (const outputId of outputIds) {
         if (!stillCurrent() || !this.store.canRestoreCompleted(result.ref)) return null
         const peek = await backend.connection.values().peek({ jobId: result.ref.prompt, nodeId, outputId })
