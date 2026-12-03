@@ -1,5 +1,6 @@
 import { workflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import type { ViewRead } from './workflow-view-worker.js'
+import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
 import { registerCatalog } from '@dinkster/core'
 import english from './locales/en.json'
 import chinese from './locales/zh.json'
@@ -8,9 +9,14 @@ registerCatalog('en', english)
 registerCatalog('zh', chinese)
 
 const pending = new Map<number, { readonly input: WorkflowScenesInput; readonly answers: Map<string, unknown> }>()
-self.onmessage = ({ data }: MessageEvent<{ id: number; input?: WorkflowScenesInput; answers?: ReadonlyMap<string, unknown> }>) => {
+const snapshots = new WorkflowWorkerReceiver()
+self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<WorkflowScenesInput>>>) => {
   try {
-    if (data.input !== undefined) pending.set(data.id, { input: data.input, answers: new Map() })
+    if (data.cancel) {
+      pending.delete(data.id)
+      return
+    }
+    if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowScenesInput>), answers: new Map() })
     const task = pending.get(data.id)
     if (task === undefined) return
     for (const [key, answer] of data.answers ?? []) task.answers.set(key, answer)

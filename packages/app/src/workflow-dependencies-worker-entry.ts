@@ -1,14 +1,16 @@
 import { workflowDependencies, type WorkflowDependenciesInput } from './workflow-asset-locations.js'
 import type { ViewRead } from './workflow-view-worker.js'
+import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
 
 const pending = new Map<number, { readonly input: WorkflowDependenciesInput; readonly answers: Map<string, unknown> }>()
-self.onmessage = ({ data }: MessageEvent<{ id: number; input?: WorkflowDependenciesInput; answers?: ReadonlyMap<string, unknown>; cancel?: boolean }>) => {
+const snapshots = new WorkflowWorkerReceiver()
+self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<WorkflowDependenciesInput>>>) => {
   try {
     if (data.cancel) {
       pending.delete(data.id)
       return
     }
-    if (data.input !== undefined) pending.set(data.id, { input: data.input, answers: new Map() })
+    if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowDependenciesInput>), answers: new Map() })
     const task = pending.get(data.id)
     if (task === undefined) return
     for (const [key, answer] of data.answers ?? []) task.answers.set(key, answer)

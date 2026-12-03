@@ -2,16 +2,18 @@ import { lookupArgsJson } from '@dinkster/client'
 import type { ActionViewHost } from '@dinkster/core'
 import { scanWorkflowProblems, type WorkflowProblemInput } from './workflow-problem-scan.js'
 import type { ProblemRead, ProblemWorkerReply, ProblemWorkerRequest } from './workflow-problem-worker.js'
+import { WorkflowWorkerReceiver } from './workflow-worker-snapshot.js'
 
 const worker = self as unknown as {
   onmessage: ((event: MessageEvent<ProblemWorkerRequest>) => void) | null
   postMessage(value: ProblemWorkerReply): void
 }
 const pending = new Map<number, { readonly input: WorkflowProblemInput; readonly answers: Map<string, unknown> }>()
+const snapshots = new WorkflowWorkerReceiver()
 
 worker.onmessage = ({ data }) => {
   try {
-    if ('input' in data) pending.set(data.id, { input: data.input, answers: new Map() })
+    if ('input' in data) pending.set(data.id, { input: snapshots.receive(data), answers: new Map() })
     const task = pending.get(data.id)
     if (task === undefined) return
     if ('answers' in data) for (const [key, answer] of data.answers) task.answers.set(key, answer)

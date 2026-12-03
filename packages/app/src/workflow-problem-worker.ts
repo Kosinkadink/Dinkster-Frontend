@@ -1,12 +1,13 @@
 import type { ActionViewHost, Json } from '@dinkster/core'
 import type { WorkflowProblemInput, WorkflowProblems } from './workflow-problem-scan.js'
+import { WorkflowWorkerSender, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
 
 export type ProblemRead = { readonly key: string } & (
   | { readonly kind: 'lookup'; readonly lookup: string; readonly args: readonly Json[] }
   | { readonly kind: 'file'; readonly digest: string }
 )
 export type ProblemWorkerRequest =
-  | { readonly id: number; readonly input: WorkflowProblemInput }
+  | ({ readonly id: number } & WorkflowWorkerSnapshot<WorkflowProblemInput>)
   | { readonly id: number; readonly answers: ReadonlyMap<string, unknown> }
 export type ProblemWorkerReply = { readonly id: number } & (
   | { readonly reads: readonly ProblemRead[] }
@@ -17,6 +18,7 @@ export type ProblemWorkerReply = { readonly id: number } & (
 /** Evaluation runs off-thread; only reads of already-held answers return to the UI. */
 export class WorkflowProblemWorker {
   private worker: Worker | undefined
+  private sender = new WorkflowWorkerSender()
   private nextId = 0
   private readonly frames = new Map<number, number>()
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
@@ -51,7 +53,7 @@ export class WorkflowProblemWorker {
           }
           this.worker.onerror = () => this.dispose()
         }
-        this.worker.postMessage({ id, input } satisfies ProblemWorkerRequest)
+        this.sender.send(this.worker, id, input)
       }
       if (typeof requestAnimationFrame === 'undefined') send()
       else this.frames.set(id, requestAnimationFrame(() => {
@@ -64,6 +66,7 @@ export class WorkflowProblemWorker {
   dispose(): void {
     this.worker?.terminate()
     this.worker = undefined
+    this.sender = new WorkflowWorkerSender()
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.frames.clear()

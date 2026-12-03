@@ -1,4 +1,5 @@
 import type { NodeSchema, WorkflowDocument } from '@dinkster/core'
+import { WorkflowWorkerSender } from './workflow-worker-snapshot.js'
 
 interface ViewInput {
   readonly document: WorkflowDocument | undefined
@@ -28,6 +29,7 @@ const same = <Input extends ViewInput>(a: Request<Input> | undefined, b: Request
 /** One running evaluation per view; newer snapshots replace queued work. */
 export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private worker: Worker | undefined
+  private sender = new WorkflowWorkerSender()
   private nextId = 0
   private readonly slots = new Map<string, Slot<Input, Result>>()
   private readonly pending = new Map<number, Slot<Input, Result>>()
@@ -88,7 +90,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         this.worker.onerror = () => this.dispose()
       }
       slot.running = slot.desired
-      this.worker!.postMessage({ id, input: slot.running.input })
+      this.sender.send(this.worker!, id, slot.running.input)
     }
     if (typeof requestAnimationFrame === 'undefined') send()
     else this.frames.set(id, requestAnimationFrame(() => {
@@ -113,11 +115,13 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
     }
     slot.settle?.()
     this.slots.delete(key)
+    if (this.slots.size === 0) this.dispose()
   }
 
   dispose(): void {
     this.worker?.terminate()
     this.worker = undefined
+    this.sender = new WorkflowWorkerSender()
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.frames.clear()
