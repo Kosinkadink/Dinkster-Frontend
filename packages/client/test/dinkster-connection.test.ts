@@ -4418,30 +4418,18 @@ describe('workflow library wire', () => {
     expect(queries[1]!.has('project')).toBe(false)
   })
 
-  it('deleteProject sends the revision it read and refuses an answer that is not deleted', async () => {
-    const deleted = { id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', revision: 4, deleted: true }
-    const { conn, requests } = submitHarness(() => jsonResponse(200, { project: deleted }))
+  it('deleteProject retains files by default and sends only explicitly reviewed folder revisions', async () => {
+    const { conn, requests } = submitHarness(() => jsonResponse(200, { deleted: true }))
     expect((await conn.deleteProject('p-film', 3)).deleted).toBe(true)
     expect(requests[0]!.init?.method).toBe('DELETE')
     expect(requests[0]!.url).toBe('http://test/api/projects/p-film')
     expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ revision: 3 })
-    const { conn: kept } = submitHarness(() => jsonResponse(200, { project: { ...deleted, deleted: false } }))
+    await conn.deleteProject('p-film', 3, { folderRevision: 7, projectFoldersRevision: 2 })
+    expect(JSON.parse(String(requests[1]!.init?.body))).toEqual({ revision: 3, deleteFolders: true, folderRevision: 7, projectFoldersRevision: 2 })
+    const { conn: kept } = submitHarness(() => jsonResponse(200, { deleted: false }))
     await expect(kept.deleteProject('p-film', 3)).rejects.toThrow('did not delete')
     const { conn: stale } = submitHarness(() => jsonResponse(409, { error: 'stale' }))
     await expect(stale.deleteProject('p-film', 2)).rejects.toThrow('changed elsewhere')
-  })
-
-  it('restoreProject posts the revision it read and refuses an answer that is still deleted', async () => {
-    const restored = { id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', modified: '2026-11-25T13:00:00Z', revision: 5, deleted: false }
-    const { conn, requests } = submitHarness(() => jsonResponse(200, { project: restored }))
-    expect(await conn.restoreProject('p-film', 4)).toMatchObject({ deleted: false, revision: 5, modified: '2026-11-25T13:00:00Z' })
-    expect(requests[0]!.init?.method).toBe('POST')
-    expect(requests[0]!.url).toBe('http://test/api/projects/p-film/restore')
-    expect(JSON.parse(String(requests[0]!.init?.body))).toEqual({ revision: 4 })
-    const { conn: kept } = submitHarness(() => jsonResponse(200, { project: { ...restored, deleted: true } }))
-    await expect(kept.restoreProject('p-film', 4)).rejects.toThrow('did not restore')
-    const { conn: stale } = submitHarness(() => jsonResponse(409, { error: 'stale' }))
-    await expect(stale.restoreProject('p-film', 3)).rejects.toThrow('changed elsewhere')
   })
 
   it('listProjects asks for deleted projects only when told to', async () => {

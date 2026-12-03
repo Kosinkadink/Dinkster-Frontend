@@ -1535,6 +1535,50 @@ export interface LibraryProject {
   ) | null
 }
 
+export interface FolderRemovalPreview {
+  readonly id: string
+  readonly path: string
+  readonly name: string
+  readonly writable: boolean
+  readonly createdByProject: string | null
+  readonly usedBy: readonly { readonly id: string; readonly name: string }[]
+  readonly files: number | null
+  readonly bytes: number | null
+  readonly available: boolean
+  readonly canDelete?: boolean
+}
+
+export interface ProjectRemoval {
+  readonly project: LibraryProject
+  readonly workflows: number
+  readonly boards: number
+  readonly history: number
+  readonly runs: number
+  readonly sessions: number
+  readonly folders: readonly FolderRemovalPreview[]
+  readonly folderRevision: number
+  readonly projectFoldersRevision: number
+}
+
+export interface ProjectDeletion {
+  readonly deleted: true
+  readonly folders?: readonly { readonly id: string; readonly path: string; readonly removed: boolean; readonly remainingFiles: number; readonly error?: string }[]
+}
+
+function decodeRemovalFolder(value: unknown): FolderRemovalPreview {
+  const invalid = () => new Error('Malformed folder removal preview')
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalid()
+  const row = value as Record<string, unknown>
+  if (!['id', 'path', 'name'].every((key) => typeof row[key] === 'string' && row[key] !== '') ||
+    typeof row['writable'] !== 'boolean' || typeof row['available'] !== 'boolean' ||
+    !(row['createdByProject'] === null || typeof row['createdByProject'] === 'string') ||
+    !['files', 'bytes'].every((key) => row[key] === null || Number.isSafeInteger(row[key]) && Number(row[key]) >= 0) ||
+    !Array.isArray(row['usedBy']) || !row['usedBy'].every((owner: unknown) => typeof owner === 'object' && owner !== null &&
+      typeof (owner as Record<string, unknown>)['id'] === 'string' && typeof (owner as Record<string, unknown>)['name'] === 'string') ||
+    row['canDelete'] !== undefined && typeof row['canDelete'] !== 'boolean') throw invalid()
+  return row as unknown as FolderRemovalPreview
+}
+
 /** One row of an asset list: an identity with its aliases and observations from permitted projects. */
 function decodeAssetCatalogEntry(raw: unknown, projects: readonly string[], endpoint: string): LocalAssetCatalogEntry {
   const asset = uploadedAssetRef(raw, undefined, endpoint)
@@ -4916,32 +4960,37 @@ export class DinksterConnection {
     return this.patchProject(id, revision, { name }, signal)
   }
 
-  /** Marks the project deleted at `revision`; the library keeps its files, and refuses the default project. */
-  async deleteProject(id: string, revision: number, signal?: AbortSignal): Promise<LibraryProject> {
+  async projectRemoval(id: string, signal?: AbortSignal): Promise<ProjectRemoval> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}/removal`, {
+      cache: 'no-store', ...(signal === undefined ? {} : { signal }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    const raw: unknown = await res.json()
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Malformed project removal preview')
+    const row = raw as Record<string, unknown>
+    const project = decodeLibraryProject(row['project'])
+    if (project.id !== id || project.deleted ||
+      !['workflows', 'boards', 'history', 'runs', 'sessions', 'folderRevision', 'projectFoldersRevision'].every((key) =>
+        Number.isSafeInteger(row[key]) && Number(row[key]) >= 0) || !Array.isArray(row['folders'])) throw new Error('Malformed project removal preview')
+    const folders = row['folders'].map(decodeRemovalFolder)
+    if (folders.some((folder) => typeof folder.canDelete !== 'boolean')) throw new Error('Malformed project removal preview')
+    return { ...row, project, folders } as unknown as ProjectRemoval
+  }
+
+  /** Permanently removes the project. Files stay unless the reviewed folder revisions are supplied. */
+  async deleteProject(id: string, revision: number, folders?: Pick<ProjectRemoval, 'folderRevision' | 'projectFoldersRevision'>, signal?: AbortSignal): Promise<ProjectDeletion> {
     const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}`, {
       method: 'DELETE', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision }), ...(signal === undefined ? {} : { signal }),
+      body: JSON.stringify({ revision, ...(folders ? { deleteFolders: true,
+        folderRevision: folders.folderRevision, projectFoldersRevision: folders.projectFoldersRevision } : {}) }), ...(signal === undefined ? {} : { signal }),
     })
     if (res.status === 409) throw new Error('Project changed elsewhere. Refresh before deleting.')
     if (!res.ok) throw await requestFailure(res)
-    const payload = await res.json() as { project?: unknown } | null
-    const project = decodeLibraryProject(payload?.project)
-    if (project.id !== id || !project.deleted) throw new Error('Library did not delete the project')
-    return project
-  }
-
-  /** Clears the project's deleted mark at `revision`; its workflows and outputs come back with it. */
-  async restoreProject(id: string, revision: number, signal?: AbortSignal): Promise<LibraryProject> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}/restore`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ revision }), ...(signal === undefined ? {} : { signal }),
-    })
-    if (res.status === 409) throw new Error('Project changed elsewhere. Refresh before restoring.')
-    if (!res.ok) throw await requestFailure(res)
-    const payload = await res.json() as { project?: unknown } | null
-    const project = decodeLibraryProject(payload?.project)
-    if (project.id !== id || project.deleted) throw new Error('Library did not restore the project')
-    return project
+    const payload = await res.json() as ProjectDeletion | null
+    if (!payload || payload.deleted !== true || payload.folders !== undefined && (!Array.isArray(payload.folders) || payload.folders.some((folder) =>
+      !folder || typeof folder.id !== 'string' || typeof folder.path !== 'string' || typeof folder.removed !== 'boolean' ||
+      !Number.isSafeInteger(folder.remainingFiles) || folder.remainingFiles < 0))) throw new Error('Library did not delete the project')
+    return payload
   }
 
   setProjectExtraPacks(id: string, extra: readonly string[], revision: number, signal?: AbortSignal): Promise<LibraryProject> {
