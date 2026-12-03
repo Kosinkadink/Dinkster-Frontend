@@ -49,6 +49,54 @@ async function accountFixture(page: Page) {
   return { state, sibling, open }
 }
 
+test('keeps project dialog facts stationary and its draft through a failed-read retry', async ({ page }) => {
+  await accountFixture(page)
+  let hold = false
+  let fail = true
+  let release: (() => void) | undefined
+  await page.route('/api/projects?*', async (route) => {
+    if (!hold) return route.fallback()
+    await new Promise<void>((done) => { release = done })
+    if (fail) return route.fulfill({ status: 500, json: { error: 'internal-error' } })
+    return route.fallback()
+  })
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 })
+    hold = false
+    fail = true
+    release = undefined
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Film', exact: true }).click()
+    hold = true
+    await page.getByRole('menuitem', { name: 'All projects', exact: true }).click()
+    const dialog = page.getByTestId('projects-dialog')
+    const name = dialog.getByRole('textbox', { name: 'New project name', exact: true })
+    const geometry = async () => ({
+      description: await dialog.locator('.projects-dialog-intro').boundingBox(),
+      name: await name.boundingBox(),
+      create: await dialog.getByTestId('projects-create').boundingBox(),
+    })
+    await expect.poll(() => release !== undefined).toBe(true)
+    await expect(dialog).toContainText('Loading projects')
+    const known = await geometry()
+    release!()
+    await expect(dialog.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
+    await expect.poll(geometry).toEqual(known)
+    await name.fill('Keep this draft')
+    release = undefined
+    fail = false
+    await dialog.getByRole('button', { name: 'Try again', exact: true }).click()
+    await expect.poll(() => release !== undefined).toBe(true)
+    await expect(name).toHaveValue('Keep this draft')
+    await expect.poll(geometry).toEqual(known)
+    release!()
+    await expect(dialog).toContainText('Other project')
+    await expect(name).toHaveValue('Keep this draft')
+    await expect.poll(geometry).toEqual(known)
+    await expect(dialog.getByTestId('projects-create')).toBeEnabled()
+  }
+})
+
 test('links one library project, keeps unchanged Save disabled and confirms signed-out unlink', async ({ page }, info) => {
   const { state, sibling, open } = await accountFixture(page)
   await page.goto('/?dinksterProject=default')
