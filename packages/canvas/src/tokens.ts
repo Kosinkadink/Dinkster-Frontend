@@ -1235,13 +1235,11 @@ export function canvasColorsForTheme(theme: 'dark' | 'light'): DesignTokens['col
 }
 
 /**
- * Display label for a canonical type-id STRING: aliases name whole types,
- * then unnamed list/asset wrappers keep their structure. Presentation
+ * Display label for a canonical type-id STRING: the base element is aliased
+ * through typeDisplayAliases while list/asset wrappers are kept. Presentation
  * only - the input remains the canonical value for matching and persistence.
  */
 export const typeIdDisplayLabel = (typeId: string, names?: TypeDisplayNames): string => {
-  const alias = typeDisplayAliases[typeId]
-  if (alias !== undefined) return alias
   const listInner = parseListTypeId(typeId)
   if (listInner !== undefined) return `list<${typeIdDisplayLabel(listInner, names)}>`
   const assetInner = parseAssetTypeId(typeId)
@@ -1302,11 +1300,7 @@ const typeExprLabelWith = (type: TypeExpr, atom: (id: string) => string, record:
       return type.allowedTypes !== undefined && type.allowedTypes.length > 0
         ? join(type.allowedTypes.map(format))
         : type.templateId
-    case 'list': {
-      const canonical = canonicalTypeIdOf(type)
-      const shown = canonical === undefined ? undefined : atom(canonical)
-      return shown !== undefined && shown !== canonical ? shown : `list<${format(type.element)}>`
-    }
+    case 'list': return `list<${format(type.element)}>`
     case 'asset': return `asset<${format(type.element)}>`
     case 'stream': return `stream<${format(type.element)}>`
   }
