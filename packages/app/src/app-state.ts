@@ -3545,6 +3545,14 @@ export class AppState {
       const tab = activeTabNow()
       return tab !== undefined && !isReadOnlyTab(tab) && this.backendForTab(tab).protocol === 'dinkster'
     })
+    register('workflow.saveAs', 'command.workflow.saveAs', 'Ctrl+Shift+S', () => {
+      const tab = activeTabNow()
+      if (tab) this.saveAsRequest.set(tab.id)
+    }, () => {
+      const tab = activeTabNow()
+      return tab !== undefined && !isReadOnlyTab(tab) && [GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(tab.editorKind) &&
+        this.backendForTab(tab).protocol === 'dinkster'
+    })
     register('workflow.open', 'command.workflow.open', 'Ctrl+O', () => {
       setPanelOpen(this.panels, this.dock, 'library', 'left', true)
     })
@@ -6916,6 +6924,37 @@ export class AppState {
     return copy && this.tabs.get().find((tab) => tab.id === copy.id)
   }
 
+  /**
+   * Save a live tab's document, with its unsaved changes, as a new library
+   * workflow named `title`. The new workflow takes the tab's place; the
+   * library workflow the tab showed keeps its last saved state. Returns the
+   * problem to show in the name field, if any.
+   */
+  async saveWorkflowAs(tabId: string, title: string): Promise<string | undefined> {
+    const source = this.tabs.get().find((tab) => tab.id === tabId)
+    title = title.trim()
+    if (!source || !title || isReadOnlyTab(source) || ![GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(source.editorKind)) return
+    const unavailable = this.saveUnavailableReason(source)
+    if (unavailable !== undefined) return unavailable
+    const backend = this.backendForTab(source)
+    if (backend.protocol !== 'dinkster') return
+    // Unlike a rename, the name of the workflow being saved from is taken too.
+    const records = await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE)
+    if (records.some((record) => record.name === title) ||
+      this.tabs.get().some((tab) => !isReadOnlyTab(tab) && tab.title === title)) return DUPLICATE_WORKFLOW_NAME
+    if (!this.tabs.get().includes(source) || this.backendForTab(source) !== backend) return
+    let lineage: LineageId
+    do lineage = asLineageId(`${source.store.doc.lineage}-copy-${Date.now()}-${++newWorkflowOrdinal}`)
+    while (this.tabs.get().some((tab) => tab.id === lineage))
+    const stillWanted = this.beginDocumentOpen()
+    const prepared = this.prepareDocumentOpen({ ...source.store.doc, lineage }, title, backend)
+    if (!prepared.ok) return
+    const copy = await this.publishOpenedDocument(prepared, backend, stillWanted, backend, true, source)
+    if (!copy) return
+    if (source.editorKind === APP_EDITOR_KIND) this.setTabEditorKind(copy.id, APP_EDITOR_KIND)
+    await this.saveWorkflow(copy.id)
+  }
+
   openEditorForBinding(tabId: string, context: EditorBindingContext): boolean {
     const binding = this.editorBindings.resolve(context, (candidate) =>
       this.extensionEditorIds.has(candidate.editor) && this.editors.get(candidate.editor) !== undefined)
@@ -9157,6 +9196,8 @@ export class AppState {
   private readonly saveChains = new Map<string, Promise<boolean>>()
 
   readonly documentNameProblems = createSignal<ReadonlyMap<string, string>>(new Map())
+  /** The tab whose name field asks for the name of a Save As. */
+  readonly saveAsRequest = createSignal<string | undefined>(undefined)
 
   private async workflowNameProblem(tab: Tab, title: string): Promise<string | undefined> {
     const backend = this.backendForTab(tab)

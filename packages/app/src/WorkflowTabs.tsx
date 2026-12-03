@@ -61,6 +61,11 @@ export interface WorkflowTabsProps<T extends WorkflowTabItem> {
   readonly clearRenameProblem?: ((tab: T) => void) | undefined
   readonly canRename?: ((tab: T) => boolean) | undefined
   readonly renameName?: ((tab: T) => string | undefined) | undefined
+  /** Whether this tab's name field should open for a Save As name. */
+  readonly saveAsRequested?: ((tab: T) => boolean) | undefined
+  readonly clearSaveAsRequest?: (() => void) | undefined
+  /** Save the tab under a new name; returns the problem to show in the field. */
+  readonly onSaveAs?: ((tab: T, title: string) => Promise<string | undefined>) | undefined
   readonly onDuplicate?: ((tab: T) => void) | undefined
   readonly onCloseOthers?: ((tab: T) => void) | undefined
   readonly targets?: readonly { readonly id: string; readonly label: string }[] | undefined
@@ -101,15 +106,27 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
   const [renameValue, setRenameValue] = createSignal('')
   const [renameError, setRenameError] = createSignal<string>()
   const [renamePending, setRenamePending] = createSignal(false)
+  const [savingAs, setSavingAs] = createSignal(false)
   let renameInput: HTMLInputElement | undefined
   const documentTab = (tab: T): boolean => tab.editorKind === undefined || tab.editorKind === 'graph' || tab.editorKind === 'app'
   const canRename = (tab: T): boolean => (props.canRename?.(tab) ?? documentTab(tab)) && !props.isFrozen(tab) && props.onRename !== undefined
   const startRename = (tab: T): void => {
     if (!canRename(tab)) return
     setRenameError(undefined)
+    setSavingAs(false)
     setRenameValue(props.renameName ? props.renameName(tab) ?? '' : tab.title)
     setRenaming(tab.id)
   }
+  createEffect(() => {
+    const tab = props.tabs.find((candidate) => props.saveAsRequested?.(candidate) === true)
+    if (!tab) return
+    props.clearSaveAsRequest?.()
+    if (!canRename(tab) || props.onSaveAs === undefined) return
+    setRenameError(undefined)
+    setSavingAs(true)
+    setRenameValue(`${tab.title} copy`)
+    setRenaming(tab.id)
+  })
   createEffect(() => {
     const tab = props.tabs.find((candidate) => props.renameProblem?.(candidate) !== undefined)
     if (!tab) return
@@ -122,7 +139,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
     if (!title.trim() || !canRename(tab)) { setRenaming(undefined); return }
     setRenamePending(true)
     try {
-      const result = props.onRename?.(tab, title.trim())
+      const result = savingAs() ? props.onSaveAs?.(tab, title.trim()) : props.onRename?.(tab, title.trim())
       const error = result instanceof Promise ? await result : result
       if (renaming() !== tab.id) return
       if (error && keepEditing) { setRenameError(error); return }
@@ -337,7 +354,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
               />
               <ProductTextInput
                 class="tab-rename"
-                aria-label={message('shell.workflowTabs.rename')}
+                aria-label={savingAs() ? message('command.workflow.saveAs') : message('shell.workflowTabs.rename')}
                 value={renameValue()}
                 invalid={renameError() !== undefined}
                 aria-describedby={renameError() ? `rename-error-${tab.id}` : undefined}
@@ -351,7 +368,8 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
                   queueMicrotask(() => {
                     // Replacing a tab's shared snapshot can replace its input without leaving the edit.
                     if (!input.isConnected) return
-                    if (renameError() || renamePending()) setRenaming(undefined)
+                    // Leaving a Save As name cancels it rather than adding a workflow.
+                    if (renameError() || renamePending() || savingAs()) setRenaming(undefined)
                     else void finishRename(tab, input.value, false)
                   })
                 }}

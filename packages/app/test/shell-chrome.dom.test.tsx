@@ -48,6 +48,10 @@ const click = (element: Element): void => {
   element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
 }
 
+const openSubmenu = (root: Element, id: string): void => {
+  root.querySelector(`[data-item-id="${id}"]`)!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+}
+
 function menuFixture(saveDisabled = false) {
   const commands = new CommandRegistry()
   const settings = new SettingsRegistry(undefined)
@@ -401,17 +405,22 @@ describe('Dinkster app menu', () => {
     keybindings.set('view.fitSelection', null)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
 
+    openSubmenu(root, 'appMenu.file')
     expect([...root.querySelectorAll('[data-item-id="workflow.open"] kbd')].map((key) => key.textContent)).toEqual(['Ctrl+O'])
+    openSubmenu(root, 'appMenu.edit')
     expect([...root.querySelectorAll('[data-item-id="edit.undo"] kbd')].map((key) => key.textContent)).toEqual(['Cmd+U'])
+    openSubmenu(root, 'appMenu.view')
     expect(root.querySelector('[data-item-id="view.fitSelection"] kbd')).toBeNull()
     dispose()
   })
 
-  it('dispatches the moved Save action through Arrow and Enter keyboard navigation', async () => {
+  it('dispatches Save from the File submenu through Arrow and Enter keyboard navigation', async () => {
     const { root, save, dispose } = menuFixture()
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
     const menu = root.querySelector('[data-testid="context-menu"]')!
+    expect([...menu.querySelectorAll('.menu-label')].map((label) => label.textContent)).toEqual(['File', 'Edit', 'View', 'Open settings'])
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -554,10 +563,12 @@ describe('Dinkster app menu', () => {
     })).ok).toBe(true)
     expect(root.querySelector('[data-testid="context-menu"]')).toBeNull()
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
+    openSubmenu(root, 'appMenu.edit')
     expect(root.querySelector('[data-item-id="edit.undo"]')?.getAttribute('aria-disabled')).toBe('false')
     root.querySelector('[data-item-id="edit.undo"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
+    openSubmenu(root, 'appMenu.edit')
     expect(root.querySelector('[data-item-id="edit.redo"]')?.getAttribute('aria-disabled')).toBe('false')
     dispose()
   })
@@ -593,6 +604,7 @@ describe('Dinkster app menu', () => {
     expect(root.querySelector('[data-testid="context-menu"]')).toBeNull()
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
+    openSubmenu(root, 'appMenu.view')
     const fit = root.querySelector('[data-item-id="view.fitSelection"]')!
     expect(fit.getAttribute('aria-disabled')).toBe('false')
     fit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))

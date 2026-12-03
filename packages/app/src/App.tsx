@@ -213,11 +213,12 @@ const splitDropNextLayout = (layout: EditorLayout, target: SplitDropTarget, tabI
 }
 
 const APP_MENU_COMMAND_GROUPS = [
-  { group: '10-open', ids: ['workflow.open', 'workflow.importFile', 'board.new'] },
-  { group: '20-write', ids: ['workflow.save', 'workflow.export'] },
-  { group: '30-edit', ids: ['edit.undo', 'edit.redo', 'edit.selectAll', 'subgraph.manageDefinitions'] },
-  { group: '40-view', ids: ['view.zoomIn', 'view.zoomOut', 'view.fitSelection', 'layout.customize'] },
-  { group: '50-settings', ids: ['settings.open'] },
+  { group: '10-menus', items: [
+    { submenu: 'appMenu.file', ids: ['workflow.open', 'workflow.importFile', 'board.new', 'workflow.save', 'workflow.saveAs', 'workflow.export'] },
+    { submenu: 'appMenu.edit', ids: ['edit.undo', 'edit.redo', 'edit.selectAll', 'subgraph.manageDefinitions'] },
+    { submenu: 'appMenu.view', ids: ['view.zoomIn', 'view.zoomOut', 'view.fitSelection', 'layout.customize'] },
+  ] },
+  { group: '50-settings', items: ['settings.open'] },
 ] as const
 
 /** A Dinkster menu row that is not a command, such as the account's while the left bar is hidden. */
@@ -264,17 +265,22 @@ export function DinksterAppMenu(props: {
     setOpen(false)
     if (restoreFocus) queueMicrotask(() => button.focus())
   }
-  const groups = (): readonly ResolvedMenuGroup[] => [...accountGroup(), ...APP_MENU_COMMAND_GROUPS.flatMap(({ group, ids }): ResolvedMenuGroup[] => {
-    const items = ids.flatMap((id): MenuItem[] => {
-      const command = props.commands.get(id)
-      const shortcut = props.keybindings.combo(id)
-      return command ? [{
-        id,
-        label: command.label,
-        ...(shortcut ? { shortcut } : {}),
-        action: { kind: 'host', action: id },
-        ...(command.enabled?.() === false ? { disabled: true } : {}),
-      }] : []
+  const commandItem = (id: string): MenuItem[] => {
+    const command = props.commands.get(id)
+    const shortcut = props.keybindings.combo(id)
+    return command ? [{
+      id,
+      label: command.label,
+      ...(shortcut ? { shortcut } : {}),
+      action: { kind: 'host', action: id },
+      ...(command.enabled?.() === false ? { disabled: true } : {}),
+    }] : []
+  }
+  const groups = (): readonly ResolvedMenuGroup[] => [...accountGroup(), ...APP_MENU_COMMAND_GROUPS.flatMap(({ group, items: entries }): ResolvedMenuGroup[] => {
+    const items = entries.flatMap((entry): MenuItem[] => {
+      if (typeof entry === 'string') return commandItem(entry)
+      const children = entry.ids.flatMap(commandItem)
+      return children.length > 0 ? [{ id: entry.submenu, label: message(entry.submenu), children }] : []
     })
     return items.length > 0 ? [{ group, items }] : []
   })]
@@ -530,6 +536,7 @@ export function App(props: {
   const activeTabId = useSignal(app.activeTabId)
   const dirtyTabs = useSignal(app.dirtyTabs)
   const documentNameProblems = useSignal(app.documentNameProblems)
+  const saveAsRequest = useSignal(app.saveAsRequest)
   const tabResultClears = useSignal(app.clearedTabResults)
   const collabTabs = useSignal(app.collabTabs)
   const boards = useSignal(app.boards.entries)
@@ -3291,6 +3298,9 @@ export function App(props: {
               const board = boardForTab(tab.id)
               return board ? board.name : tab.title
             }}
+            saveAsRequested={(tab) => saveAsRequest() === tab.id}
+            clearSaveAsRequest={() => app.saveAsRequest.set(undefined)}
+            onSaveAs={(tab, title) => app.saveWorkflowAs(tab.id, title)}
             onDuplicate={(tab) => {
               if (isPageTab(tab)) return
               void app.duplicateTab(tab.id).then((copy) => {
