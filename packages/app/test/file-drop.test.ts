@@ -95,6 +95,30 @@ describe('safe file-drop classification', () => {
     })
   })
 
+  it('opens the Dinkster document a picture was saved from rather than its ComfyUI workflow', async () => {
+    const text = (key: string, value: string) => chunk('tEXt', new TextEncoder().encode(`${key}\0${value}`))
+    const dinkster = { graphs: { g0: { nodes: {} } } }
+    for (const chunks of [
+      [text('workflow', '{"nodes":[]}'), text('dinkster_workflow', JSON.stringify(dinkster))],
+      [text('dinkster_workflow', JSON.stringify(dinkster)), text('workflow', '{"nodes":[]}')],
+    ]) {
+      await expect(classifyDroppedFile(file(png(...chunks)))).resolves.toEqual({
+        kind: 'image', mediaType: 'image/png', embeddedWorkflow: dinkster,
+      })
+    }
+    // Save Image writes JPEG and WebP metadata as a JSON object of strings in EXIF UserComment.
+    const comment = new TextEncoder().encode('ASCII\0\0\0' + JSON.stringify({ workflow: '{"nodes":[]}', dinkster_workflow: JSON.stringify(dinkster) }))
+    const tiff = new Uint8Array(26 + comment.length)
+    const view = new DataView(tiff.buffer)
+    tiff.set([0x49, 0x49, 42, 0]); view.setUint32(4, 8, true); view.setUint16(8, 1, true)
+    view.setUint16(10, 0x9286, true); view.setUint16(12, 7, true); view.setUint32(14, comment.length, true); view.setUint32(18, 26, true)
+    tiff.set(comment, 26)
+    const app1 = new Uint8Array(4 + 6 + tiff.length)
+    app1.set([0xff, 0xe1]); new DataView(app1.buffer).setUint16(2, app1.length - 2); app1.set(new TextEncoder().encode('Exif\0\0'), 4); app1.set(tiff, 10)
+    const jpeg = new Uint8Array([0xff, 0xd8, ...app1, 0xff, 0xda, 0, 2, 0xff, 0xd9])
+    await expect(classifyDroppedFile(file(jpeg))).resolves.toMatchObject({ kind: 'image', mediaType: 'image/jpeg', embeddedWorkflow: dinkster })
+  })
+
   it('retains the actual PNG prompt independently of workflow metadata', async () => {
     for (const type of ['tEXt', 'iTXt']) {
       const text = (key: string, value: string) => chunk(type, new TextEncoder().encode(
