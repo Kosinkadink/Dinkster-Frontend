@@ -2,13 +2,12 @@ import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import Folder from 'lucide-solid/icons/folder'
 import type { Json } from '@dinkster/core'
 import type { DinksterConnection } from '@dinkster/client'
-import { ProductPanelMessage } from '@dinkster/ui'
+import { ProductLoading, ProductPanelMessage } from '@dinkster/ui'
 import { CollectionPanel } from '../CollectionPanel.js'
 import { AssetBrowserNavigation } from '../asset-browser/AssetBrowserNavigation.js'
 import { assetCollectionSource } from '../asset-browser/collection-adapter.js'
-import { mountAssetSources } from '../asset-browser/mountAssetSource.js'
+import { createAssetSourceDiscovery } from '../asset-browser/asset-source-discovery.js'
 import { AssetEntryContent } from '../asset-browser/presentation.js'
-import type { AssetSourceAdapter } from '../asset-browser/types.js'
 import { ProductButton } from '../ProductControls.js'
 import { ProductActionFooter } from '../ProductForm.js'
 import { failureMessage } from '../request-failure.js'
@@ -23,21 +22,16 @@ export function ImagePlacePicker(props: {
 }) {
   const message = useAppMessage()
   const initial = typeof props.initial === 'string' ? /^mounts\/([^/]+)(?:\/(.*))?$/.exec(props.initial) : null
-  const [sources, setSources] = createSignal<readonly AssetSourceAdapter[]>([])
-  const [ready, setReady] = createSignal(false)
+  const discovery = createAssetSourceDiscovery(() => props.connection, () => 'media/image')
+  const sources = () => discovery.sources() ?? []
+  const ready = () => discovery.sources() !== undefined
   const [place, setPlace] = createSignal<{ source: string; folder: string; count: number }>()
   const [error, setError] = createSignal<string>()
   let request: AbortController | undefined
   onCleanup(() => request?.abort())
   createEffect(() => {
-    let live = true
-    onCleanup(() => { live = false })
-    void mountAssetSources(props.connection, 'media/image').then((value) => {
-      if (live) {
-        setSources(value)
-        setReady(true)
-      }
-    }).catch((reason) => { if (live) setError(failureMessage(reason, message('assets.place.loadFailed'))) })
+    const failure = discovery.page.error()
+    if (failure) setError(failureMessage(failure, message('assets.place.loadFailed')))
   })
   const navigate = (source: string, folder: string) => {
     request?.abort()
@@ -61,6 +55,7 @@ export function ImagePlacePicker(props: {
     <Show when={error()}>{(message) => <ProductPanelMessage tone="error" message={message()} />}</Show>
     <div class="asset-editor-body" data-connected="false">
       <section class="asset-browser-section" aria-label={message('assets.place.label')}>
+        <Show when={discovery.page.loading()}><ProductLoading label={message('assets.state.loading.title')} /></Show>
         <Show when={ready()}><CollectionPanel sources={collectionSources()}
           {...(initial === null || !collectionSources().some((source) => source.id === `mount:${initial[1]}`)
             ? {} : { initialSourceId: `mount:${initial[1]}`, initialFolder: initial[2] ?? '' })}

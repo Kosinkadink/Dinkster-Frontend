@@ -20,9 +20,10 @@ export function ProductPageAnswer<T>(props: {
   children: JSX.Element | ((value: T) => JSX.Element)
 }) {
   const content = props.children
+  const value = createMemo(() => props.page.value())
   const answer = createMemo(() => {
-    const value = props.page.value()
-    return value === undefined ? undefined : { value }
+    const current = value()
+    return current === undefined ? undefined : { value: current }
   })
   // Solid JSX can be a zero-argument accessor rather than a value renderer.
   if (typeof content !== 'function' || content.length === 0) {
@@ -30,7 +31,7 @@ export function ProductPageAnswer<T>(props: {
       <Show when={answer() !== undefined}>
         <div
           class="dinkster-page-load-answer"
-          data-arrival={props.arrival ?? 'rise'}
+          data-arrival={props.page.kept() ? 'none' : (props.arrival ?? 'rise')}
         >
           {content as JSX.Element}
         </div>
@@ -42,7 +43,7 @@ export function ProductPageAnswer<T>(props: {
       {(result) => (
         <div
           class="dinkster-page-load-answer"
-          data-arrival={props.arrival ?? 'rise'}
+          data-arrival={props.page.kept() ? 'none' : (props.arrival ?? 'rise')}
         >
           {content(result.value)}
         </div>

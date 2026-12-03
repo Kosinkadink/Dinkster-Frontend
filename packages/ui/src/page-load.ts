@@ -16,6 +16,53 @@ const retained = new WeakMap<
   Map<string, { answer?: { value: unknown }; request: object }>
 >()
 
+/** Keep unchanged decoded rows and branches without mutating a retained answer. */
+function keepEqual(previous: unknown, next: unknown): unknown {
+  if (Object.is(previous, next)) return previous
+  if (Array.isArray(previous) && Array.isArray(next)) {
+    const byId = new Map(
+      previous.flatMap((row) =>
+        row && typeof row === 'object' && 'id' in row
+          ? [[row.id, row] as const]
+          : [],
+      ),
+    )
+    const rows = next.map((row, index) =>
+      keepEqual(
+        row && typeof row === 'object' && 'id' in row
+          ? byId.get(row.id)
+          : previous[index],
+        row,
+      ),
+    )
+    return rows.length === previous.length &&
+      rows.every((row, index) => row === previous[index])
+      ? previous
+      : rows
+  }
+  if (
+    previous &&
+    next &&
+    typeof previous === 'object' &&
+    typeof next === 'object' &&
+    Object.getPrototypeOf(previous) === Object.prototype &&
+    Object.getPrototypeOf(next) === Object.prototype
+  ) {
+    const before = previous as Record<string, unknown>
+    const after = next as Record<string, unknown>
+    const entries = Object.entries(after).map(
+      ([key, value]) => [key, keepEqual(before[key], value)] as const,
+    )
+    return Object.keys(before).length === entries.length &&
+      entries.every(
+        ([key, value]) => Object.hasOwn(before, key) && value === before[key],
+      )
+      ? previous
+      : Object.fromEntries(entries)
+  }
+  return next
+}
+
 /** Identity includes the connection's principal and all arguments deciding the answer. */
 export function retainedPageRead<T>(
   owner: object,
@@ -141,16 +188,24 @@ export function createPageLoad<T>() {
     }
     batch(() => {
       if (next) {
+        if (key !== undefined)
+          next = { value: keepEqual(entry?.answer?.value, next.value) as T }
         if (
           entry?.request === request &&
           options.cacheable?.(next.value) !== false
         ) {
           entry.answer = next
+        } else if (key !== undefined && entry?.request === request) {
+          retained.get(key.owner)?.delete(key.key)
         }
         setResult(next)
       } else if (key !== undefined) {
         if (entry?.request === request) retained.get(key.owner)?.delete(key.key)
-        setResult(undefined)
+        if (
+          options.retainValue === false ||
+          options.retainValue === 'until-loading'
+        )
+          setResult(undefined)
       } else if (options.retainValue === 'until-loading') setResult(undefined)
       setError(failure)
       setLoading(false)

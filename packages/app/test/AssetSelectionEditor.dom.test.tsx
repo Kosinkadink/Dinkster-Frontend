@@ -72,9 +72,11 @@ it('disables stale picks during refresh, reports errors, and aborts superseded a
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === text)!
   requests[0]!.resolve([{ name: 'pixel_space', shape: 'literal' }])
   await vi.waitFor(() => expect(button('Use selection').disabled).toBe(false))
+  const row = root.querySelector('[data-entry="pixel_space"]')
   button('Refresh').click()
   expect(requests[0]!.signal.aborted).toBe(true)
-  expect(button('Use selection')).toBeUndefined()
+  expect(button('Use selection').disabled).toBe(true)
+  expect(root.querySelector('[data-entry="pixel_space"]')).toBe(row)
   button('Refresh').click()
   expect(requests[1]!.signal.aborted).toBe(true)
   requests[1]!.resolve([{ name: 'pixel_space', shape: 'literal' }])
