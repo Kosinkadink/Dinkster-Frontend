@@ -40,6 +40,8 @@ test('select, context menu and drag release do not compile availability before t
       requestAnimationFrame(() => { counts.nextFrame = counts.calls })
     }, { capture: true })
   })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())).toEqual({ x: 0, y: 0, scale: 1 })
   const point = await page.evaluate(() => {
     const r = window.__dinksterTest!.renderer!, vp = r.getViewport()
     const n = r.getScene().nodes.find((node) => node.id === 'n0')!

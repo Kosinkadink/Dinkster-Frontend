@@ -6042,6 +6042,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return tab?.execution === undefined ? undefined : props.app.executionForTab(tab)?.automaticValues
     })
     let sceneViewportOwner: { readonly tabId: string; readonly graphId: string } | undefined
+    let fitPendingScene = false
     let pendingViewport: { readonly tabId: string; readonly graphId: string; readonly viewport: ReturnType<CanvasRenderer['getViewport']> } | undefined
     let viewportPause: ReturnType<typeof setTimeout> | undefined
     const flushViewport = (): void => {
@@ -6054,6 +6055,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const unregisterViewportFlusher = props.app.registerTabViewFlusher(flushViewport)
     const unsubscribeTabViewport = renderer.onViewportChange((viewport) => {
       if (!sceneViewportOwner) return
+      fitPendingScene = false
       pendingViewport = { ...sceneViewportOwner, viewport: { ...viewport } }
       if (viewportPause !== undefined) clearTimeout(viewportPause)
       viewportPause = setTimeout(() => {
@@ -6122,6 +6124,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const path = viewInstancePath(tab) ?? []
       const key = `${tab.id}:${graphId}`
       const pathKey = path.join('/')
+      if (sceneViewportOwner?.tabId !== tab.id || sceneViewportOwner.graphId !== graphId) {
+        flushViewport()
+        sceneViewportOwner = { tabId: tab.id, graphId }
+        const continuesFrozenView = tab.replacesFrozenTabId !== undefined &&
+          !transferredFrozenViews.has(tab.id) && sceneKey === `${tab.replacesFrozenTabId}:${graphId}`
+        const saved = props.app.graphViewport(tab.id, graphId)
+        fitPendingScene = !continuesFrozenView && saved === undefined
+        if (!continuesFrozenView && saved !== undefined) renderer.setViewport(saved)
+      }
       const measurements = editorMeasurements()
       const editorControls = measurements.scope === `${key}:${pathKey}` ? measurements.controls : undefined
       const extensionsGeneration = props.app.extensions.changed.get()
@@ -6503,13 +6514,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
 
       if (key !== sceneKey) {
-        flushViewport()
         sceneKey = key
-        sceneViewportOwner = { tabId: tab.id, graphId }
-        const saved = props.app.graphViewport(tab.id, graphId)
         if (continuesFrozenView) props.app.setGraphViewport(tab.id, graphId, renderer.getViewport())
-        else if (saved) renderer.setViewport(saved)
-        else renderer.fitToScene()
+        // A camera change made while the scene was building belongs to the person, not the worker.
+        else if (fitPendingScene) renderer.fitToScene()
+        fitPendingScene = false
       }
       if (focusPlan && graphId === focusPlan.graphStack[focusPlan.graphStack.length - 1]) {
         const node = scene.nodes.find((candidate) => candidate.id === focusPlan.nodeId)
