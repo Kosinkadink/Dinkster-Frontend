@@ -343,6 +343,7 @@
   "storagePanel.waitingForRun": "等待运行结束",
   "storagePanel.bytesRead": "已读取 {done} / {total}",
   "storagePanel.saves": "新文件保存在这里",
+  "storagePanel.importHere": "将添加的文件复制到这里",
   "storagePanel.imports": "添加的文件复制到这里",
   "storagePanel.operatorOnly": "部分文件夹详情不可用。管理模型文件夹和查看实际路径需要操作员权限。",
   "storagePanel.replacement": "新文件保存到",

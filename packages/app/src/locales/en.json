@@ -323,6 +323,7 @@
   "storagePanel.waitingForRun": "Waiting for the run",
   "storagePanel.bytesRead": "{done} of {total} read",
   "storagePanel.saves": "New saves go here",
+  "storagePanel.importHere": "Copy added files here",
   "storagePanel.imports": "Added files are copied here",
   "storagePanel.operatorOnly": "Some folder details are unavailable. Operator access is needed to manage model folders and view physical paths.",
   "storagePanel.replacement": "New saves go to",
