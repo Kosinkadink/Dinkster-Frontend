@@ -103,8 +103,9 @@
 .viewer-layer[data-clipped] { clip-path: inset(0 0 0 var(--viewer-split)); }
 .viewer-layer img { position: absolute; top: 50%; left: 50%; display: block; max-width: none; max-height: none; transform: translate(-50%, -50%); user-select: none; -webkit-user-drag: none; }
 .viewer-layer img.fit { max-width: calc(100% - var(--dinkster-space-32)); max-height: calc(100% - var(--dinkster-space-32)); }
-.viewer-layer > .viewer-mark { position: absolute; top: var(--dinkster-space-24); left: var(--dinkster-space-24); }
-.viewer-layer[data-clipped] > .viewer-mark { right: var(--dinkster-space-24); left: auto; }
+.viewer-layer > .viewer-mark { position: absolute; --mark-top: var(--viewer-mark-a-top, -50%); --mark-left: var(--viewer-mark-a-left, -50%); top: max(var(--dinkster-space-8), calc(50% + var(--mark-top) + var(--dinkster-space-8))); left: max(var(--dinkster-space-8), calc(50% + var(--mark-left) + var(--dinkster-space-8))); }
+.viewer-layer > .viewer-mark[data-side='B'] { --mark-top: var(--viewer-mark-b-top, -50%); --mark-left: var(--viewer-mark-b-left, -50%); }
+.viewer-layer[data-clipped] > .viewer-mark { left: auto; right: max(var(--dinkster-space-8), calc(50% - var(--viewer-mark-b-right, 50%) + var(--dinkster-space-8))); }
 .viewer { outline: none; }
 .viewer-mark { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); font-size: var(--dinkster-type-metadata-size); font-weight: var(--dinkster-weight-bold); }
 .viewer-split-line { position: absolute; top: 0; bottom: 0; left: var(--viewer-split); width: var(--dinkster-space-16); margin-left: calc(var(--dinkster-space-16) / -2); cursor: ew-resize; touch-action: none; }

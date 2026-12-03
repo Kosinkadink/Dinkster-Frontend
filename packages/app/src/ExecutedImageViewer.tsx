@@ -442,15 +442,35 @@ function PicturePane(props: {
     observer.observe(element)
     onCleanup(() => observer.disconnect())
   })
-  const placement = (image: ExecutedImage): JSX.CSSProperties | undefined => {
+  const drawnSize = (image: ExecutedImage): { width: number; height: number } | undefined => {
     const natural = props.naturalSize(image)
     if (natural === undefined || natural.width <= 0 || natural.height <= 0) return undefined
     const scale = props.zoom !== 'fit' ? props.zoom : fitScale(box(), natural)
-    return {
-      width: `${natural.width * scale}px`,
-      height: `${natural.height * scale}px`,
+    return { width: natural.width * scale, height: natural.height * scale }
+  }
+  const placement = (image: ExecutedImage): JSX.CSSProperties | undefined => {
+    const size = drawnSize(image)
+    return size && {
+      width: `${size.width}px`,
+      height: `${size.height}px`,
       transform: `translate(-50%, -50%) translate(${props.pan.x}px, ${props.pan.y}px)`,
     }
+  }
+  /**
+   * Each mark sits on its picture's top-left corner, except B in the split, which
+   * sits top-right where B shows; both stay inside the pane when zoomed.
+   */
+  const paneStyle = (): JSX.CSSProperties => {
+    const style: Record<string, string> = props.split === undefined ? {} : { '--viewer-split': `${props.split}%` }
+    for (const layer of props.layers) {
+      const size = layer.mark && drawnSize(layer.image)
+      if (!layer.mark || !size) continue
+      const side = layer.mark.toLowerCase()
+      style[`--viewer-mark-${side}-left`] = `${props.pan.x - size.width / 2}px`
+      style[`--viewer-mark-${side}-right`] = `${props.pan.x + size.width / 2}px`
+      style[`--viewer-mark-${side}-top`] = `${props.pan.y - size.height / 2}px`
+    }
+    return style
   }
   const dragSplit = (event: PointerEvent): void => {
     if (event.button !== 0) return
@@ -468,7 +488,7 @@ function PicturePane(props: {
     handle.addEventListener('pointercancel', end)
   }
   return (
-    <div class="viewer-pane" ref={element} style={props.split === undefined ? undefined : { '--viewer-split': `${props.split}%` }}>
+    <div class="viewer-pane" ref={element} style={paneStyle()}>
       <For each={props.layers}>{(layer) => (
         <div class="viewer-layer" data-clipped={layer.clipped ? '' : undefined}>
           <Show when={props.failure(layer.image)} fallback={
