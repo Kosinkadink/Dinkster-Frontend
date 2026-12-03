@@ -4563,7 +4563,9 @@ export class CanvasRenderer {
       ctx.stroke()
     }
     if (running && !this.reducedMotion) this.drawRunningAccent(ctx, node.x, node.y, l.width, l.height)
-    if (node.regionKind !== undefined && (node.frame === undefined || node.regionKind !== 'repeat')) {
+    // A Repeat node is drawn with the ordinary border, closed or open; its
+    // title bar's Repeat icon says it repeats.
+    if (node.regionKind !== undefined && node.regionKind !== 'repeat') {
       const paint = canvasPaintTokens.region
       ctx.beginPath()
       ctx.roundRect(node.x + paint.inset, node.y + paint.inset, l.width - paint.inset * 2, l.height - paint.inset * 2, Math.max(0, t.cornerRadius - paint.inset))
