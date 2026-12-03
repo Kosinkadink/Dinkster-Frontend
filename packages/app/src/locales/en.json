@@ -754,6 +754,7 @@
   "widgetEditor.commitRefused": "The edit was not accepted. Retry or cancel to keep the stored value.",
   "canvasImport.title": "Import image",
   "canvasImport.videoTitle": "Import video",
+  "canvasImport.audioTitle": "Import audio",
   "canvasImport.limit": "Up to {size} per file",
   "canvasImport.description": "Choose where to import {name}.",
   "canvasImport.confirm": "Import image",
