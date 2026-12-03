@@ -1,6 +1,7 @@
 import { defaultValuesOf, type AssetRef, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
 import { readLatentMetadata, type LatentMetadata } from './latent-metadata.js'
 import { mediaAcceptsFile } from './asset-browser/helpers.js'
+import { readEmbeddedWorkflow } from './embedded-workflow.js'
 
 const MAX_JSON_BYTES = 8 * 1024 * 1024
 const MAX_PNG_TEXT_BYTES = 16 * 1024 * 1024
@@ -10,7 +11,7 @@ const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10] as const
 export type FileDropClassification =
   | { readonly kind: 'workflow'; readonly document: unknown }
   | { readonly kind: 'image'; readonly mediaType: 'image/png' | 'image/jpeg' | 'image/webp'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
-  | { readonly kind: 'video'; readonly mediaType: 'video/mp4' | 'video/webm' }
+  | { readonly kind: 'video'; readonly mediaType: 'video/mp4' | 'video/webm'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
   | { readonly kind: 'audio'; readonly mediaType: 'audio/wav' | 'audio/flac' | 'audio/mpeg' | 'audio/ogg' | 'audio/mp4' }
   | { readonly kind: 'latent'; readonly metadata: LatentMetadata }
   | { readonly kind: 'rejected'; readonly code: string; readonly message: string }
@@ -224,7 +225,14 @@ export async function classifyDroppedFile(file: Pick<File, 'name' | 'size' | 'sl
   try {
     for (const classifier of CLASSIFIERS) {
       const result = await classifier.classify(bytes, file)
-      if (result !== undefined) return result
+      if (result === undefined) continue
+      if ((result.kind === 'image' || result.kind === 'video') && result.mediaType !== 'image/png') {
+        const embedded = await readEmbeddedWorkflow(file, result.mediaType)
+        if (embedded?.workflow !== undefined) {
+          return { ...result, embeddedWorkflow: embedded.workflow, ...(embedded.prompt !== undefined ? { embeddedPrompt: embedded.prompt } : {}) }
+        }
+      }
+      return result
     }
   } catch { return rejected('fileDrop.readFailed', 'Dropped file could not be read') }
   return rejected('fileDrop.unsupported', 'Unsupported dropped file type')
