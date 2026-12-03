@@ -324,6 +324,8 @@ export function StorageFolders(props: {
       : (right.weight ?? right.count) - (left.weight ?? left.count) || left.label.localeCompare(right.label))
   }
   const setOutput = (mount: MountDescriptor) => void perform(() => props.connection.selectOutputMount(mount.id))
+  const setImports = (mount: MountDescriptor) => void perform(() => props.connection.updateProjectFolders(
+    selected().map((row) => row.id), settings()?.outputMount ?? null, mount.id))
   const changeAccess = (id: string, mode: 'read' | 'readwrite') => void perform(async () => {
     const connection = props.connection
     const owner = generation
@@ -486,6 +488,8 @@ export function StorageFolders(props: {
   }>{folderWriteFailureMessage(reason())}</ProductNotice>}</Show></>
   const mountItems = (mount: MountDescriptor, location?: ModelLocation): MenuEntry[] => [
     ...(mount.mode === 'readwrite' && !mount.saveError && mount.state !== 'failed' && mount.id !== settings()?.outputMount ? [{ label: message('storagePanel.saveHere'), disabled: disabled(), onSelect: () => setOutput(mount) }] : []),
+    ...(mount.mode === 'readwrite' && !mount.saveError && mount.state !== 'failed' && mount.id !== locations()?.importMount &&
+      selected().some((row) => row.id === mount.id) ? [{ label: message('storagePanel.importHere'), disabled: disabled(), onSelect: () => setImports(mount) }] : []),
     { label: message('storagePanel.readOnly'), checked: mount.mode === 'read', disabled: disabled() || settings()?.revision === undefined, onSelect: () => {
       if (mount.mode === 'read') changeAccess(mount.id, 'readwrite')
       else if (mount.id === settings()?.outputMount) { setReplacement(''); setLeaving({ id: mount.id, model: false, saving: true }) }
