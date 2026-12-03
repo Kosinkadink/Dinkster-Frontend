@@ -118,7 +118,7 @@ test('moving the last tab out of a section collapses the zone to one section', a
   await page.mouse.move(from.x, from.y)
   await page.mouse.down()
   await page.mouse.move(to.x, to.y, { steps: 4 })
-  await expect(page.getByTestId('panel-drag-target')).toHaveAttribute('data-allowed', 'true')
+  await expect(firstStrip.locator('.panel-tab-drop-slot')).toBeVisible()
   await page.mouse.up()
 
   await expect(page.getByTestId('dock-zone-section-right-1')).toHaveCount(0)
