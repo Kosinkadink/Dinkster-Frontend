@@ -1560,9 +1560,14 @@ export interface ProjectRemoval {
   readonly projectFoldersRevision: number
 }
 
+export interface FolderDeletion {
+  readonly removed: boolean
+  readonly remainingFiles: number
+}
+
 export interface ProjectDeletion {
   readonly deleted: true
-  readonly folders?: readonly { readonly id: string; readonly path: string; readonly removed: boolean; readonly remainingFiles: number; readonly error?: string }[]
+  readonly folders?: readonly (FolderDeletion & { readonly id: string; readonly path: string; readonly error?: string })[]
 }
 
 function decodeRemovalFolder(value: unknown): FolderRemovalPreview {
@@ -4361,6 +4366,25 @@ export class DinksterConnection {
       }
       throw new Error('GET asset locations: malformed location')
     })
+  }
+
+  async folderRemovals(id?: string): Promise<{ readonly folders: readonly FolderRemovalPreview[]; readonly revision: number }> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${id === undefined ? '' : `${encodeURIComponent(id)}/`}removal`, { cache: 'no-store' })
+    if (!res.ok) throw await requestFailure(res)
+    const raw = await res.json() as { folders?: unknown; revision?: unknown } | null
+    if (!raw || !Array.isArray(raw.folders) || !Number.isSafeInteger(raw.revision) || Number(raw.revision) < 0) throw new Error('Malformed folder removal preview')
+    return { folders: raw.folders.map(decodeRemovalFolder), revision: raw.revision as number }
+  }
+
+  async deleteFolder(id: string, revision: number, confirmation?: string): Promise<FolderDeletion> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/removal`, {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, ...(confirmation === undefined ? {} : { confirmation }) }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    const raw = await res.json() as FolderDeletion | null
+    if (!raw || typeof raw.removed !== 'boolean' || !Number.isSafeInteger(raw.remainingFiles) || raw.remainingFiles < 0) throw new Error('Malformed folder deletion result')
+    return raw
   }
 
   async fetchMountLocations(): Promise<MountLocations> {
