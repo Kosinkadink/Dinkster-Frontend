@@ -7,6 +7,7 @@ import {
   PageLoadError,
   ProductButton,
   ProductErrorBanner,
+  ProductInlineProblem,
   ProductList,
   ProductListRow,
   ProductMenu,
@@ -75,15 +76,13 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
     globalThis.addEventListener('focus', refresh)
     onCleanup(() => globalThis.removeEventListener('focus', refresh))
   })
-  const summary = () => {
-    if (usage.value() === undefined && usage.pending()) return message('installations.usageLoading')
+  const detail = () => {
     const count = usage.value()?.projects
     return count == null ? undefined : message('installations.usedBy', { count })
   }
-  return <ProductProjectHeader title={props.name} subtitle={[props.status, summary()].filter(Boolean).join(' - ')}
-    actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
-      action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-        ? <ProductButton density="panel" icon={RotateCcw} disabled={usage.pending()} onClick={refresh}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>} />
+  return <ProductProjectHeader title={props.name} subtitle={props.status} detail={usage.error() ? undefined : detail()}
+    actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductInlineProblem message={error().message}
+      onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? refresh : undefined} retryDisabled={usage.pending()} />}</Show>} />
 }
 
 interface InstallationHistory {
@@ -225,14 +224,17 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
             <ProductButton density="panel" icon={CircleArrowUp}
               onClick={() => props.onUpdate(update.value()!.plan.id)}>{message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
           </Show> },
-        { label: message('installations.size'), value: <Show when={space.value()} fallback={message(space.pending() ? 'installations.sizeLoading' : 'installations.sizeUnknown')}>
-          {(result) => result().space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result().space.allocatedBytes!)}
+        { label: message('installations.size'), value: <Show when={space.error()} fallback={
+          <Show when={space.value()} fallback={space.pending()
+            ? <span class="dinkster-project-fact-detail">{message('installations.sizeLoading')}</span> : message('installations.sizeUnknown')}>
+            {(result) => result().space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result().space.allocatedBytes!)}
+          </Show>}>
+          {(error) => <ProductInlineProblem message={error().message}
+            onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace) } : undefined}
+            retryDisabled={space.pending()} />}
         </Show>,
           note: space.value() && space.value()!.space.allocatedBytes !== null
-            ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined,
-          problem: <Show when={space.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
-            action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-              ? <ProductButton density="panel" icon={RotateCcw} disabled={space.pending()} onClick={() => { void space.load(readSpace) }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show> },
+            ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined },
       ],
     ]} />}
   </ProductPageLoad>
