@@ -60,7 +60,8 @@ export function createAssetFieldImports(app: AppState, targetCurrent: (editor: W
       for (const operation of operations.values()) operation.cancel()
       setStates(new Map())
     },
-    async start(opened: WidgetEditorState, file: File, choice?: UploadDestinationChoice): Promise<void> {
+    /** With `refused`, a file that could not be added is reported there instead of under the field. */
+    async start(opened: WidgetEditorState, file: File, choice?: UploadDestinationChoice, refused?: (message: string) => void): Promise<void> {
       // Editor state can be rebound to a promoted store after its chooser closes.
       const editor = { ...opened }
       const target = editor.target
@@ -135,6 +136,11 @@ export function createAssetFieldImports(app: AppState, targetCurrent: (editor: W
         ...(kind !== 'data/latent' && destination.mount ? { mount: destination.mount } : {}),
       }
       update(key, { ...base, phase: 'copying', received: 0, total: file.size })
+      const refuse = (message: string): void => {
+        if (refused === undefined) { update(key, { ...base, phase: 'refused', message }); return }
+        cancel()
+        refused(message)
+      }
       const progress = (value: AssetFileImportProgress): void => {
         if (!current()) { cancel(); return }
         if (states().get(key)?.phase === 'checking') return
@@ -172,7 +178,7 @@ export function createAssetFieldImports(app: AppState, targetCurrent: (editor: W
         committing = false
         if (abort.signal.aborted) return
         if (!outcome.ok) {
-          update(key, { ...base, phase: 'refused', message: outcome.diagnostics.map((item) => item.message).join(' ') })
+          refuse(outcome.diagnostics.map((item) => item.message).join(' '))
           return
         }
         operations.delete(key)
@@ -182,7 +188,7 @@ export function createAssetFieldImports(app: AppState, targetCurrent: (editor: W
         }
       } catch (error) {
         committing = false
-        if (current()) update(key, { ...base, phase: 'refused', message: error instanceof FileImportError ? error.message : failureMessage(error) })
+        if (current()) refuse(error instanceof FileImportError ? error.message : failureMessage(error))
         else cancel()
       } finally {
         clearWaiting()

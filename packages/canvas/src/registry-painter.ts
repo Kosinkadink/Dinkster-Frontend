@@ -304,7 +304,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     }
     const rowAlpha = ctx.globalAlpha
     // An unset limit stays quiet even when there is no derived number to show.
-    if (unsetNumber && value === undefined && automatic === undefined) ctx.globalAlpha *= paint.connectedOpacity
+    // A setting looked for upstream and not found is an ordinary empty field.
+    if (unsetNumber && value === undefined && automatic === undefined && row.upstreamSetting !== true) ctx.globalAlpha *= paint.connectedOpacity
     // The same word as the open field's mark, in the current language.
     const valueWord = row.kept !== undefined ? KEPT_WORD : automatic !== undefined ? translate('automaticField.auto') : undefined
     const automaticDot = row.kept === undefined && automatic?.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
@@ -387,6 +388,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const valueRight = controller === undefined ? width - rightControl : controllerChipTextRight(width, rowHeight, geometry)
     const fieldWidth = Math.max(0, valueRight - leftControl)
     const multiline = row.viewId === 'core.text'
+    const multilineWordReserve = multiline && automatic !== undefined && row.kept === undefined ? wordReserve + paint.labelValueGap : 0
     const multilineLabelHeight = tokens.multilineText.labelHeight
     const multilineGutter = tokens.multilineText.scrollbarWidth + tokens.multilineText.scrollbarInset
     // The mode icon always shows; the label and value share the rest of the row.
@@ -420,12 +422,28 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
           nameY - paint.opener.iconSize / 2, paint.opener.iconSize, tokens.colors.label)
       }
       paintCenteredText(ctx,
-        fitWidgetLabel(args, multiline ? width - lead - paint.labelClipPadding : labelRight - labelLeft),
+        fitWidgetLabel(args, multiline ? width - lead - paint.labelClipPadding - multilineWordReserve : labelRight - labelLeft),
         x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
         multiline ? chrome.y + multilineLabelHeight / 2 : nameY,
         tokens.fontSize,
       )
       paintLabelMarks({ ...args, value: resolved }, false, numeric, stepperZone)
+      if (multilineWordReserve > 0) {
+        // A text box has no value beside its name, so its "auto" ends the name's line.
+        const wordRight = x + width - paint.labelInset
+        const wordY = chrome.y + multilineLabelHeight / 2
+        ctx.textAlign = 'right'
+        ctx.fillStyle = tokens.colors.label
+        paintCenteredText(ctx, valueWord!, wordRight, wordY, tokens.fontSize)
+        if (automaticDot > 0) {
+          const radius = paint.automaticDot.radius
+          ctx.fillStyle = tokens.colors.warningMark
+          ctx.beginPath()
+          ctx.arc(wordRight - measureWidth(ctx, valueWord!) - paint.automaticDot.gap - radius, wordY, radius, 0, Math.PI * 2)
+          ctx.fill()
+        }
+        ctx.textAlign = 'left'
+      }
     }
     const sliderMin = row.spec.options['min']
     const sliderMax = row.spec.options['max']

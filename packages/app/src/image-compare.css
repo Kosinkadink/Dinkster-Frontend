@@ -3,6 +3,6 @@
 .viewer-strip-tile .output-preview-color { display: none; }
 .app-image-controls button { min-height: 36px; color: var(--dinkster-text-primary); background: var(--dinkster-surface-inset); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
 .app-image-controls button:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
-.app-image-controls button:disabled { color: var(--dinkster-text-disabled); }
+.app-image-controls button:disabled { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .app-image-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 8px; }
 .image-preview-refusal { padding: 8px; white-space: normal; overflow-wrap: anywhere; color: var(--dinkster-warning-foreground); background: var(--dinkster-surface-inset); }

@@ -30,6 +30,7 @@ import {
   elaborateInterface,
   fileRowPinType,
   groupBoxKey,
+  isUpstreamSpec,
   lineKeyOf,
   materializeFramesOf,
   normalizedComboOptions,
@@ -306,6 +307,8 @@ export type LayoutRow = (
        */
       readonly subgraphMark?: { readonly item: string; readonly label: string }
       readonly optional?: boolean
+      /** A generation setting the editor looks for upstream: it stays an ordinary editable field while empty. */
+      readonly upstreamSetting?: true
       /**
        * Value not stored in node.values (DynamicCombo selector: the selected
        * option key). Renderers/editors read this instead of values.
@@ -1802,6 +1805,7 @@ export function layoutNode(
           ? { controllerMode: node.controllers?.[valueKey] ?? representation.spec.controllerInitial ?? 'randomize' as const }
           : {}),
         ...(spec.optional ? { optional: true } : {}),
+        ...(isUpstreamSpec(spec.automatic) ? { upstreamSetting: true as const } : {}),
         ...(item.derivedValue !== undefined ? { derivedValue: item.derivedValue } : {}),
         ...(item.automatic !== undefined ? { automatic: item.automatic } : {}),
         ...(item.automaticIfEmptied !== undefined ? { automaticIfEmptied: item.automaticIfEmptied } : {}),
