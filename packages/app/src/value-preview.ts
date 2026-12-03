@@ -1,6 +1,6 @@
 /**
- * A node that previews whatever is plugged into it declares a hidden preview
- * output of open type. Pictures, masks, sound and video use the ordinary
+ * A node that previews whatever is plugged into it declares a preview output
+ * of open type. Pictures, masks, sound and video use the ordinary
  * media path; every other kind is drawn here by what it is: text, numbers,
  * switches, json, a list of those, or the facts of a kind with no picture.
  */
@@ -9,11 +9,11 @@ import { typeIdDisplayLabel, type NodePreview, type NodeValueContent } from '@di
 import { inputsOf, outputsOf, parseListTypeId, t, type Json, type NodeSchema, type TypeDisplayNames } from '@dinkster/core'
 import type { DinksterValuesClient, ValueDescriptor, ValueQuery } from '@dinkster/client'
 
-/** The hidden open-typed preview output that marks a node drawing any kind. */
+/** The open-typed preview output that marks a node drawing any kind. */
 export function anyKindPreviewOutput(schema: NodeSchema | undefined): string | undefined {
   if (schema === undefined) return undefined
   return outputsOf(schema).find((output) =>
-    output.preview === true && output.type.kind === 'variable' && output.visible === false)?.id
+    output.preview === true && output.type.kind === 'variable')?.id
 }
 
 /** The input whose value the any-kind preview output shows: the one sharing its type variable. */
