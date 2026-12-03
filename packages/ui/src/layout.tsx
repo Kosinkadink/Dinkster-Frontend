@@ -736,6 +736,11 @@ export function ProductTable<T>(props: {
   )
 }
 
+/** A short line under a table cell's value, such as why that value changes. */
+export function ProductTableNote(props: { tone?: 'warning'; children: JSX.Element }) {
+  return <span class="dinkster-table-note" data-tone={props.tone}>{props.children}</span>
+}
+
 export function ProductDialogEmptyState(props: {
   message: string
   action?: JSX.Element

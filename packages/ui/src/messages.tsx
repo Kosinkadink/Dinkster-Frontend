@@ -429,6 +429,8 @@ export function ProductDialog(props: {
   /** Keep dismissal controls drawn while a caller's capture guard holds them. */
   holdDismissal?: boolean
   size?: 'default' | 'wide' | 'confirmation'
+  /** Content that arrives after the dialog opens extends it downward; its top edge stays put. */
+  growth?: 'down'
   testId?: string | undefined
   modalId?: string | undefined
 }) {
@@ -446,6 +448,7 @@ export function ProductDialog(props: {
       ref={dialog}
       class="dinkster-dialog"
       data-size={props.size ?? 'default'}
+      data-growth={props.growth}
       data-testid={props.testId}
       data-modal={props.modalId}
       aria-labelledby={id}
