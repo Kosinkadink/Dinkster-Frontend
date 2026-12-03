@@ -3207,7 +3207,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return
           }
         }
-        const insideEditor = isInside(event, EDITOR_SURFACES)
+        const onNumberName = isInside(event,
+          '.widget-in-row-field:is([data-editor-mode="INT"], [data-editor-mode="FLOAT"]) .dinkster-canvas-field-label')
+        const insideEditor = !onNumberName && isInside(event, EDITOR_SURFACES)
         // A dismiss-blocked editor is modal: an outside press must neither
         // dismiss it NOR activate anything underneath (a second widget
         // would replace the editor mid-upload; a lens switch would rebuild
