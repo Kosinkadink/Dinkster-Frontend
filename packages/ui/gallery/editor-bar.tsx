@@ -406,9 +406,9 @@ export function EditorBarGallery() {
         <WorkflowTabsGallery />
         <ProductNoDocument title="No workflow open" hint="or drop a workflow file here" recentTitle="Recent"
           actions={<>
-            <ProductButton icon={Square} intent="add" fill="solid" onClick={() => setActivity('New workflow')}>New workflow</ProductButton>
-            <ProductButton icon={Blocks} fill="solid" onClick={() => setActivity('Start from a template')}>Start from a template</ProductButton>
-            <ProductButton icon={Library} fill="solid" onClick={() => setActivity('Open from library')}>Open from library</ProductButton>
+            <ProductButton icon={Square} onClick={() => setActivity('New workflow')}>New workflow</ProductButton>
+            <ProductButton icon={Blocks} onClick={() => setActivity('Start from a template')}>Start from a template</ProductButton>
+            <ProductButton icon={Library} onClick={() => setActivity('Open from library')}>Open from library</ProductButton>
           </>}
           recent={<ProductList label="Recent"><ProductListRow title="Film grain tests" leading={<ProductIcon icon={Square} />}
             trailing="2 minutes ago" onActivate={() => setActivity('Opened Film grain tests')} />

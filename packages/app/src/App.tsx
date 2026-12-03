@@ -1894,12 +1894,8 @@ export function App(props: {
     executions()
     return executionActivity(app.executionList())
   }
-  /**
-   * A page in front is not a workflow, so the panel shows every workflow's
-   * runs then, and keeps the person's own choice for when a workflow is back.
-   */
-  const pageInFront = () => windowTabs().some((tab) => isPageTab(tab) && tab.id === activeTabId())
-  const shownRunScope = () => pageInFront() ? 'all' : runScope()
+  // Without a workflow, show all runs and retain the person's choice for its return.
+  const shownRunScope = () => activeTab() ? runScope() : 'all'
   /** The runs the panel's scope covers: this workflow's, or every workflow's. */
   const scopedRuns = (): readonly ExecutionState[] => {
     executions()
@@ -1913,7 +1909,7 @@ export function App(props: {
   }
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
-      <Show when={!pageInFront()}>
+      <Show when={activeTab()}>
         <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
           <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
             options={(['workflow', 'all'] as const).map((scope) => ({
@@ -3457,9 +3453,9 @@ export function App(props: {
           <Show when={managedContext().kind === 'primary' && !paneTab() && detachedWorkflowIds().size === 0}>
             <ProductNoDocument title={message('noDocument.title')} hint={message('noDocument.drop')} recentTitle={message('noDocument.recent')}
               actions={<>
-                <SharedProductButton icon={Workflow} intent="add" fill="solid" onClick={() => void app.createWorkflow()}>{message('shell.workflow.new')}</SharedProductButton>
-                <Show when={templatesAvailable()}><SharedProductButton icon={LayoutTemplate} fill="solid" onClick={() => openTemplates()}>{message('noDocument.template')}</SharedProductButton></Show>
-                <SharedProductButton icon={Library} fill="solid" onClick={() => setPanelOpen(app.panels, app.dock, 'library', 'left', true)}>{message('noDocument.library')}</SharedProductButton>
+                <SharedProductButton icon={Workflow} onClick={() => void app.createWorkflow()}>{message('shell.workflow.new')}</SharedProductButton>
+                <Show when={templatesAvailable()}><SharedProductButton icon={LayoutTemplate} onClick={() => openTemplates()}>{message('noDocument.template')}</SharedProductButton></Show>
+                <SharedProductButton icon={Library} onClick={() => setPanelOpen(app.panels, app.dock, 'library', 'left', true)}>{message('noDocument.library')}</SharedProductButton>
               </>}
               recent={recentDocuments().length > 0 ? <ProductList label={message('noDocument.recent')}><For each={recentDocuments()}>{(entry) =>
                   <ProductListRow title={entry.title} leading={<ProductIcon icon={entry.kind === 'board' ? Images : Workflow} />}
