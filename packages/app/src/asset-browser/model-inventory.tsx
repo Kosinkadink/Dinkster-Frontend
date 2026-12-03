@@ -5,7 +5,7 @@
  */
 
 import { createEffect, createMemo, createSignal, For, onCleanup, untrack } from 'solid-js'
-import type { DinksterConnection, ModelDownloadJob, ModelSettingsState, MountDescriptor } from '@dinkster/client'
+import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type ModelSettingsState, type MountDescriptor } from '@dinkster/client'
 import { formatByteProgress, formatByteSize, type ReadonlySignal } from '@dinkster/core'
 import { PageLoadError, type ProductModel } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
@@ -120,6 +120,9 @@ export function createModelInventory(options: ModelInventoryOptions) {
     setLoadFailed(undefined)
     untrack(() => options.onReset?.())
     onCleanup(connection.onMountsChanged(() => { void load(connection) }))
+    onCleanup(connection.onLibraryChanged((kinds) => {
+      if (classifyLibraryChange(kinds) === 'additions') void load(connection)
+    }))
     onCleanup(() => { generation++; controller?.abort() })
     untrack(() => { void load(connection) })
   })

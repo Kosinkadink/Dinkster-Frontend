@@ -6,6 +6,7 @@
  */
 
 import { BlueprintIcon } from '@dinkster/ui'
+import { classifyLibraryChange } from '@dinkster/client'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import type { HomeRecovery } from './home-recovery.js'
@@ -5565,19 +5566,11 @@ export class AppState {
       })
       const disposeMountHealth = connection.mountError.subscribe(() => this.backendsTick.update((v) => v + 1))
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
-      // A mount's scan commits as a mount ping; a local file a lookup waited on may be checked now.
-      const disposeLookupFiles = connection.onMountsChanged(() => {
-        fileFacts.reset()
-        this.problemFixes.invalidateMounts(nativeBackend)
+      const invalidateFiles = (additionsOnly = false): void => {
+        if (additionsOnly) fileFacts.retryUnknown()
+        else fileFacts.reset()
+        if (!additionsOnly) this.problemFixes.invalidateMounts(nativeBackend)
         lookups.filesChanged()
-        for (const tab of this.tabs.get()) {
-          if (isReadOnlyTab(tab) || this.backendForTab(tab) !== nativeBackend) continue
-          this.workflowModelChecks.get(tab.store)?.controller.abort()
-          this.workflowModelChecks.delete(tab.store)
-        }
-        this.backendsTick.update((value) => value + 1)
-      })
-      const disposeLibraryChanges = connection.onLibraryChanged(() => {
         for (const tab of this.tabs.get()) {
           if (isReadOnlyTab(tab) || this.backendForTab(tab) !== nativeBackend) continue
           this.workflowAssetChecks.get(tab.store)?.controller.abort()
@@ -5585,7 +5578,11 @@ export class AppState {
           this.workflowModelChecks.get(tab.store)?.controller.abort()
           this.workflowModelChecks.delete(tab.store)
         }
-        this.backendsTick.update((v) => v + 1)
+        this.backendsTick.update((value) => value + 1)
+      }
+      const disposeLookupFiles = connection.onMountsChanged(() => invalidateFiles())
+      const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
+        if (classifyLibraryChange(kinds) === 'additions') invalidateFiles(true)
       })
       let catalogPrefix = this.settings.get<string>('search.registryUrl')
       const disposeCatalogSetting = this.settings.changed.subscribe(() => {

@@ -9,7 +9,7 @@
  */
 
 import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, untrack, type JSX } from 'solid-js'
-import type { ExecutionLogEntry, ExecutionState, LookupClient, PreviewData } from '@dinkster/client'
+import { classifyLibraryChange, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
 import {
   buildScene,
   groupItemGeometry,
@@ -3488,8 +3488,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       read()
       const stop = backend.connection.onMountsChanged(read)
+      const stopLibrary = backend.connection.onLibraryChanged((kinds) => {
+        if (classifyLibraryChange(kinds) === 'additions') read()
+      })
       const stopPrincipal = backend.connection.principalGeneration.subscribe(read)
-      onCleanup(() => { abort.abort(); stop(); stopPrincipal() })
+      onCleanup(() => { abort.abort(); stop(); stopLibrary(); stopPrincipal() })
     })
     createEffect(() => {
       const backend = factsBackend()

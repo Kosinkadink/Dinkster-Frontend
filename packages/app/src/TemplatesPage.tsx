@@ -4,7 +4,7 @@ import Download from 'lucide-solid/icons/download'
 import LayoutTemplate from 'lucide-solid/icons/layout-template'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import type { CollectionEntry, WorkflowDocument } from '@dinkster/core'
-import type { ModelDownloadRequirement } from '@dinkster/client'
+import { classifyLibraryChange, type ModelDownloadRequirement } from '@dinkster/client'
 import {
   ProductButton,
   ProductErrorBanner,
@@ -148,6 +148,9 @@ export function TemplatesPage(props: {
     setError('')
     const current = owner()
     if (current) onCleanup(current.connection.onMountsChanged(() => setRefresh((value) => value + 1)))
+    if (current) onCleanup(current.connection.onLibraryChanged((kinds) => {
+      if (classifyLibraryChange(kinds) !== 'authority') setRefresh((value) => value + 1)
+    }))
     void load().page.load(load().read)
   })
 

@@ -40,6 +40,7 @@ const stubConnection = <T extends object>(members: T): DinksterConnection => ({
   id: 'native',
   onEvent: () => () => undefined,
   onMountsChanged: () => () => undefined,
+  onLibraryChanged: () => () => undefined,
   fetchAssetBytes: async () => new Uint8Array([1, 7, 3]).buffer,
   fetchAssetLocationDetails: async () => [],
   fetchMountSettings: async () => ({
@@ -103,6 +104,7 @@ describe('Assets dock body', () => {
     let release!: () => void
     let files = new Promise<void>((resolve) => { release = resolve })
     let refresh!: () => void
+    let libraryChanged!: (kinds: readonly string[]) => void
     let name = 'first.txt'
     const connection = stubConnection({
       listMounts: async () => { await discovery; return [{ id: 'input', mode: 'read', state: 'ready' }] },
@@ -111,6 +113,7 @@ describe('Assets dock body', () => {
         return { entries: [{ virtualPath: `mounts/input/${name}`, name, digest: 'blake3:a', size: 7, mediaType: 'text/plain' }] }
       },
       onEvent: (callback: (event: { kind: string }) => void) => { refresh = () => callback({ kind: 'completed' }); return () => undefined },
+      onLibraryChanged: (callback: (kinds: readonly string[]) => void) => { libraryChanged = callback; return () => undefined },
       assetUrl: () => '',
     })
     const root = document.createElement('div'); document.body.append(root)
@@ -139,6 +142,10 @@ describe('Assets dock body', () => {
       release()
       await vi.advanceTimersByTimeAsync(0)
       expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('second.txt')
+      name = 'third.txt'
+      libraryChanged(['observation'])
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector('[data-testid="collection-entry"]')?.textContent).toContain('third.txt')
     } finally { dispose() }
   })
 

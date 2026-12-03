@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
-import type { DinksterConnection, ModelDownloadJob, MountDescriptor } from '@dinkster/client'
+import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountDescriptor } from '@dinkster/client'
 import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
 import { PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
@@ -122,10 +122,13 @@ export function AssetsBody(props: {
       if (event.kind === 'nodeOutput' || event.kind === 'completed') setRefreshTick((tick) => tick + 1)
     })
     const unsubscribeMounts = connection.onMountsChanged(() => { void discover() })
+    const unsubscribeLibrary = connection.onLibraryChanged((kinds) => {
+      if (classifyLibraryChange(kinds) !== 'authority') setRefreshTick((tick) => tick + 1)
+    })
     void discover()
     onCleanup(() => {
       active = false
-      unsubscribe(); unsubscribeMounts()
+      unsubscribe(); unsubscribeMounts(); unsubscribeLibrary()
       if (timer !== undefined) clearTimeout(timer)
     })
   })
