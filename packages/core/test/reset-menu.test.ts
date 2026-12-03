@@ -3,7 +3,7 @@
  * schema-aware items over a resolver closure - hidden without a resolver or
  * resettable widgets, disabled when nothing is modified, and the action is
  * ONE node.setValues invocation writing the LIVE defaults of exactly the
- * modified widgets (explicit writes, never key deletion).
+ * modified pack widgets or clearing subgraph overrides for live inheritance.
  */
 import { describe, expect, it } from 'vitest'
 import type { Json, WorkflowDocument } from '../src/format/document.js'

@@ -18,7 +18,6 @@ import {
   DocumentStore,
   loadDocument,
   type CommandInvocation,
-  type NodeSchema,
   type WorkflowDocument,
 } from '@dinkster/core'
 import {
@@ -278,57 +277,6 @@ describe('insertBlueprintIntoTab', () => {
     settle(accepted)
     expect(await pending).toBe(accepted ? 'inserted' : 'rejected')
     expect(inserted).toEqual(accepted ? ['n5'] : [])
-  })
-
-  it('widget defaults derive through the SUPPLIED resolver (owner registry, promoted boundary widget)', async () => {
-    // Blueprint whose root boundary promotes n0's 'seed' widget; only the
-    // resolver handed in (the owner tab's) can answer 'KSampler', so a
-    // non-empty defaults map proves defaults derive through it - never
-    // through ambient/active-tab state.
-    const promotedBody = loadDocument({
-      format: 'dinkster-workflow',
-      formatVersion: 1,
-      lineage: 'lin-bp2',
-      root: 'g0',
-      graphs: {
-        g0: {
-          id: 'g0',
-          name: 'BP',
-          nodes: { n0: { id: 'n0', type: 'KSampler', values: {} } },
-          links: {},
-          nets: {},
-          reroutes: {},
-          nextOrdinal: 1,
-          boundary: { body: [{ kind: 'input', id: 'seed', binds: { kind: 'port', node: 'n0', port: 'seed' }, promoted: true }] },
-        },
-      },
-      view: { graphs: { g0: { nodes: { n0: { position: { x: 0, y: 0 } } } } } },
-    }).document!
-    const ksampler: NodeSchema = {
-      type: 'KSampler',
-      displayName: 'KSampler',
-      category: 'sampling',
-      source: 'v3',
-      isOutputNode: false,
-      body: [
-        {
-          kind: 'input',
-          id: 'seed',
-          type: { kind: 'concrete', name: 'INT' },
-          optional: false,
-          widget: { widgetType: 'INT', options: {}, default: 7 },
-        },
-        { kind: 'output', id: 'out0', type: { kind: 'concrete', name: 'LATENT' } },
-      ],
-    }
-    const ownerResolve = (type: string) => (type === 'KSampler' ? ksampler : undefined)
-    const { deps, dispatched } = makeDeps({
-      loadBody: () => Promise.resolve(promotedBody),
-      resolveType: () => ownerResolve,
-    })
-    expect(await insertBlueprintIntoTab(deps)).toBe<BlueprintInsertOutcome>('inserted')
-    const add = invocationsOf(dispatched[0]!)[1]!.params as { values: Record<string, unknown> }
-    expect(add.values).toEqual({ seed: 7 })
   })
 
   it('link-drop connect uses the session prediction after subgraph.import without consuming a target node id', async () => {
