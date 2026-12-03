@@ -124,6 +124,18 @@ try {
           })))
         }
         await page.screenshot({ path: `${out}/${name}-failed.png`, fullPage: true })
+        if (width === 390) {
+          await sandbox.scrollIntoViewIfNeeded()
+          const visibleSandbox = await sandbox.boundingBox()
+          expect(visibleSandbox.y).toBeGreaterThanOrEqual(0)
+          expect(visibleSandbox.y + visibleSandbox.height).toBeLessThanOrEqual(1000)
+          await page.screenshot({ path: `${out}/${name}-scrolled.png`, fullPage: true })
+          await page.evaluate(() => {
+            for (const node of document.querySelectorAll('*')) {
+              if (node.scrollTop) node.scrollTop = 0
+            }
+          })
+        }
         if (state === 'failure') {
           recovered = true
           for (const button of await page.getByRole('button', { name: 'Try again', exact: true }).elementHandles()) await button.click()
