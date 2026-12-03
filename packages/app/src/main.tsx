@@ -212,12 +212,20 @@ async function startEditor(
     app.dispose()
     return { app, dispose: () => {} }
   }
-  void app.loadKeptSchemas().catch((error: unknown) => console.warn('Kept node tables unavailable', error))
   const [projectOpening, setProjectOpening] = createSignal(options.restoreProject === true)
   let disposed = false
+  const emptyWorkspace = app.tabs.get().every((tab) =>
+    Object.values(tab.store.doc.graphs).every((graph) => Object.keys(graph.nodes).length === 0))
   const started = app.start()
   const opening = options.restoreProject ? restoreProjectEditor(app) : Promise.resolve(app)
   void opening.then(() => { if (!disposed) setProjectOpening(false) }, () => {})
+  // Empty canvases need document authority, not a synchronous node-table build.
+  const emptyFrame = options.restoreProject && emptyWorkspace
+    ? opening.then(() => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => setTimeout(resolve, 0))
+    }), () => undefined)
+    : undefined
+  void app.loadKeptSchemas(emptyFrame).catch((error: unknown) => console.warn('Kept node tables unavailable', error))
 
   const disposeRender = render(() => <App
     app={app}
