@@ -4763,14 +4763,16 @@ export class AppState {
 
   private refreshWorkflowAssets(tab: Tab): void {
     if (this.disposed || isReadOnlyTab(tab)) return
-    this.refreshWorkflowFileFacts(tab)
     this.refreshWorkflowModels(tab)
     const backend = this.backendForTab(tab)
-    const occurrences = workflowAssetOccurrences(tab.store.doc)
+    const occurrences = workflowAssetOccurrences(tab.store.doc, this.registryForTab(tab)?.resolve)
     const signature = JSON.stringify(occurrences)
     const status = backend.connection.status.get()
     const previous = this.workflowAssetChecks.get(tab.store)
-    if (previous?.backend === backend && previous.signature === signature && previous.status === status) return
+    if (previous?.backend === backend && previous.signature === signature && previous.status === status) {
+      this.refreshWorkflowFileFacts(tab)
+      return
+    }
     previous?.controller.abort()
     const check = { backend, signature, status, controller: new AbortController(), completion: Promise.resolve() }
     this.workflowAssetChecks.set(tab.store, check)
@@ -4779,9 +4781,7 @@ export class AppState {
       this.backendForTab(tab) === backend
     const publish = (diagnostics: readonly Diagnostic[]): void => {
       if (!isCurrent()) return
-      this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id ||
-        (problem.code !== 'asset.availability.missing' && problem.code !== 'asset.availability.unchecked')))
-      this.reportProblems(tab.id, diagnostics)
+      this.refreshWorkflowFileFacts(tab, diagnostics)
     }
     publish([])
     if (backend.protocol !== 'dinkster' || occurrences.length === 0) return
@@ -4829,25 +4829,32 @@ export class AppState {
     })
   }
 
-  private refreshWorkflowFileFacts(tab: Tab): void {
+  private refreshWorkflowFileFacts(tab: Tab, availability?: readonly Diagnostic[]): void {
     const backend = this.backendForTab(tab)
     const provider = backend.fileFacts
     const occurrences = workflowAssetOccurrences(tab.store.doc, this.registryForTab(tab)?.resolve)
+    const owned = this.problems.get().filter((problem) => problem.owner === tab.id)
+    const missing = new Set((availability ?? owned).filter((problem) => problem.code === 'asset.availability.missing')
+      .map((problem) => problem.data?.['digest']))
     if (backend.connection.status.get() === 'connected') {
       for (const digest of new Set(occurrences.map(({ asset }) => asset.digest))) void provider.ensure(digest)
     }
     const diagnostics = occurrences.flatMap(({ graph, node, input, asset, instancePath }) => {
       const reason = provider.reason(asset.digest)
-      return reason === undefined ? [] : [diag('warning', 'validation', 'asset.facts.failed', `${asset.name}: ${reason}`, {
+      return reason === undefined || missing.has(asset.digest) ? [] : [diag('warning', 'validation', 'asset.facts.failed', `${asset.name}: ${reason}`, {
         refs: [{ graphId: graph, nodeId: node, valueKey: input, direction: 'input' }],
         ...(instancePath === undefined ? {} : { anchor: {
           occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node) },
         } }),
       })]
     })
-    const previous = this.problems.get().filter((problem) => problem.owner === tab.id && problem.code === 'asset.facts.failed')
-    if (JSON.stringify(previous.map(({ owner: _owner, ...problem }) => problem)) !== JSON.stringify(diagnostics)) {
-      this.replaceProblems(tab.id, [...this.problems.get().filter((problem) => problem.owner === tab.id && problem.code !== 'asset.facts.failed'), ...diagnostics])
+    const previous = owned.filter((problem) => problem.code === 'asset.facts.failed')
+    if (availability !== undefined || JSON.stringify(previous.map(({ owner: _owner, ...problem }) => problem)) !== JSON.stringify(diagnostics)) {
+      // Publish presence and read failures together so a missing file never counts twice.
+      this.problems.update((problems) => [...problems.filter((problem) => problem.owner !== tab.id ||
+        (problem.code !== 'asset.facts.failed' && (availability === undefined ||
+          (problem.code !== 'asset.availability.missing' && problem.code !== 'asset.availability.unchecked')))),
+        ...[...(availability ?? []), ...diagnostics].map((problem) => ({ ...problem, owner: tab.id }))])
     }
   }
 

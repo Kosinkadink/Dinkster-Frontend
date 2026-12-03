@@ -538,6 +538,68 @@ describe('workflow asset presence', () => {
     }, links: {} } },
   }
 
+  it('reports missing files once while preserving present-file read failures in either response order', async () => {
+    const { backend } = await nativeSetup()
+    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+    backend.fileFacts.reset(true)
+    const check = vi.spyOn(backend.connection, 'checkAssetAvailability')
+    vi.spyOn(backend.connection, 'fetchAssetLocations').mockResolvedValue([])
+    const metadata = vi.spyOn(backend.connection, 'fetchAssetMetadata')
+    for (const factsFirst of [true, false]) {
+      const presence = deferred<readonly { digest: string; status: 'available' | 'missing' }[]>()
+      const facts = deferred<unknown>()
+      check.mockReturnValue(presence.promise)
+      metadata.mockImplementation((digest) => digest === first.digest ? facts.promise : Promise.resolve({
+        digest, metadata: { factsError: 'The file is corrupt.' },
+      }))
+      await app.openDocument({ ...document, lineage: `missing-and-unreadable-${factsFirst}` }, 'Files')
+      const tab = app.activeTab()!
+      app.setTabTarget(tab.id, backend.id)
+      const duplicates: unknown[] = []
+      const stop = app.problems.subscribe((problems) => {
+        const owned = problems.filter((problem) => problem.owner === tab.id)
+        if (owned.some((problem) => problem.code === 'asset.availability.missing') &&
+            owned.some((problem) => problem.code === 'asset.facts.failed' && problem.refs?.some((ref) => ref.valueKey === 'a')))
+          duplicates.push(owned)
+      })
+      const answerPresence = () => presence.resolve([
+        { digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'available' },
+      ])
+      if (factsFirst) {
+        facts.resolve(undefined)
+        await backend.fileFacts.ensure(first.digest)
+        await vi.waitFor(() => expect(shownCodes(tab.id)).toContain('asset.facts.failed'))
+        answerPresence()
+      } else {
+        answerPresence()
+        await vi.waitFor(() => expect(shownCodes(tab.id)).toContain('asset.availability.missing'))
+        facts.resolve(undefined)
+      }
+      await backend.fileFacts.ensure(first.digest)
+      await vi.waitFor(() => {
+        const problems = app.problems.get().filter((problem) => problem.owner === tab.id)
+        expect(problems.filter((problem) => problem.code === 'asset.availability.missing')).toHaveLength(2)
+        expect(problems.filter((problem) => problem.code === 'asset.facts.failed')).toEqual([
+          expect.objectContaining({ refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'b', direction: 'input' }],
+            message: 'portrait.png: The file is corrupt.' }),
+        ])
+      })
+      stop()
+      expect(duplicates).toEqual([])
+      check.mockResolvedValue([
+        { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
+      ])
+      backend.connection.ingest({ type: 'library_changed' })
+      await vi.waitFor(() => {
+        const problems = app.problems.get().filter((problem) => problem.owner === tab.id)
+        expect(problems.filter((problem) => problem.code === 'asset.availability.missing')).toEqual([])
+        expect(problems.filter((problem) => problem.code === 'asset.facts.failed')).toHaveLength(3)
+      })
+      app.closeTab(tab.id)
+      backend.fileFacts.reset(true)
+    }
+  })
+
   it('retires a known formula fact when the library changes and records the new refusal', async () => {
     const { backend } = await nativeSetup()
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
