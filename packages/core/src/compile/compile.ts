@@ -138,7 +138,8 @@ import { semanticHashOf } from './hash.js'
 import { effectiveOccurrenceTopology, regionUntilSource, type EffectiveLinkIdentity } from './effective-topology.js'
 import { occurrenceTypeSolver } from './occurrence-solve.js'
 import { boundaryItems } from '../format/document.js'
-import { fileRowLiteralType } from '../schema/model.js'
+import { fileRowLiteralType, isUpstreamSpec } from '../schema/model.js'
+import { findUpstreamSetting } from '../upstream-settings.js'
 import { fileTapOutput } from '../schema/type-relations.js'
 
 // ---------------------------------------------------------------------------
@@ -1011,6 +1012,7 @@ function compileImpl(
       ...(options?.lookupAnswers !== undefined ? { lookupAnswers: options.lookupAnswers } : {}),
       ...(options?.fileFacts !== undefined ? { fileFacts: options.fileFacts } : {}),
       ...(options?.inputFacts !== undefined ? { inputFacts: (path: string) => options.inputFacts!(owner.graphId, owner.nodeId, path) } : {}),
+      upstream: (port, setting) => findUpstreamSetting(doc, resolve, owner.graphId, owner.nodeId, port, setting),
     })
     // Elaboration diagnostics surface once per cache entry: once per
     // definition node normally, once per occurrence for overlaid nodes
@@ -2977,6 +2979,13 @@ function compileImpl(
       // An automatic field with nothing stored stays out of the prompt, shown
       // or not: the engine works it out when the run is queued.
       if (value === undefined && spec.automatic !== undefined) {
+        // A setting found upstream is sent as if stored; one not found is left out.
+        if (isUpstreamSpec(spec.automatic)) {
+          if (input.automatic?.state !== 'worked-out') continue
+          const lowered = lowerWidgetLiteral(fn, input, input.automatic.value)
+          if (lowered !== undefined) fn.inputs[spec.id] = lowered
+          continue
+        }
         const call = input.automatic?.call
         if (call !== undefined) automaticCalls.push({ runtimeNodeId: fn.runtimeId, inputId: spec.id, lookup: call.lookup, args: call.args })
         continue

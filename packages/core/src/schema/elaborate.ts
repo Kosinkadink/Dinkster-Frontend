@@ -69,10 +69,11 @@ import type {
   SectionSpec,
   TypeChoiceSpec,
   TypeExpr,
+  UpstreamSetting,
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
+import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isUpstreamSpec, scopeRowsOf } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
 import { recordTypeLabel } from './type-presentation.js'
@@ -819,6 +820,12 @@ export interface ElaborateOptions {
   readonly incomingType?: (path: string) => string | undefined
   /** Read-only branch selection for structural boundary type checks, not stored state. */
   readonly hypotheticalChoices?: Readonly<Record<string, string>>
+  /**
+   * The generation setting found in the workflow feeding one of the node's
+   * inputs, or undefined when none is found. Absent where the node's
+   * workflow is not known: such a field then shows nothing.
+   */
+  readonly upstream?: (input: string, setting: UpstreamSetting) => Json | undefined
 }
 
 /** What a formula sees in one scope of a node, and where each name it reads is stored. */
@@ -962,6 +969,14 @@ function formulaValueOf(raw: unknown, kind: FormulaNameKind): FormulaValue | Unk
 type AutomaticKind = 'int' | 'float' | 'number' | 'text' | 'choice' | 'bool'
 
 const PLAIN_NAME = /^\s*[A-Za-z_][A-Za-z0-9_]*\s*$/
+
+/**
+ * A setting looked for upstream and not found: its row is an optional field
+ * with nothing stored, empty and not marked as worked out.
+ */
+function notFoundUpstream(spec: InputSpec, outcome: AutomaticState): boolean {
+  return isUpstreamSpec(spec.automatic) && outcome.state !== 'worked-out'
+}
 
 /** A lookup-backed field whose value is still to come: what reads it reads unknown, not its default. */
 function waiting(outcome: AutomaticState): boolean {
@@ -1290,6 +1305,11 @@ function elaboratePass(
 
   const workOutAutomatic = ({ row, scope }: { readonly row: InputSpec; readonly scope: Scope }): AutomaticState => {
     const automatic = row.automatic!
+    if (isUpstreamSpec(automatic)) {
+      // Nothing found leaves the row with no automatic state and no warning; the run is sent nothing for it.
+      const found = options.upstream?.(automatic.input, automatic.upstream)
+      return found === undefined ? { value: null, state: 'not-known' } : { value: found, state: 'worked-out' }
+    }
     const fallback = (readWhenUnset(row) ?? null) as Json
     const kind = automaticKindOf(row.type)
     const standIn = (reason: AutomaticReason, call?: LookupCallSpec): AutomaticState =>
@@ -3168,14 +3188,16 @@ function elaboratePass(
       readingLookups = new Set()
       const automaticIfEmptied = labelled(workOutAutomatic(fixed))
       const dependencies = [...readingLookups].filter((site) => site.call !== automaticIfEmptied.call)
-      items[index] = { ...item, automaticIfEmptied,
-        ...(dependencies.length ? { automaticIfEmptiedLookups: dependencies } : {}),
+      if (!notFoundUpstream(item.spec, automaticIfEmptied)) {
+        items[index] = { ...item, automaticIfEmptied,
+          ...(dependencies.length ? { automaticIfEmptiedLookups: dependencies } : {}),
+        }
       }
       readingLookups = undefined
       continue
     }
     const found = item.kind === 'input' ? outcomes.get(item.address.port) : undefined
-    if (found === undefined || item.kind !== 'input') continue
+    if (found === undefined || item.kind !== 'input' || notFoundUpstream(item.spec, found)) continue
     const outcome = labelled(found)
     const dependencies = [...(formulaLookups.get(item.address.port) ?? [])].filter((site) => site.call !== outcome.call)
     items[index] = { ...item, automatic: outcome, automaticContext: contextOf(sites.get(item.address.port)!.scope),

@@ -26,6 +26,7 @@ import {
   documentResolver,
   documentNodeResolver,
   documentPrimitiveResolver,
+  findUpstreamSetting,
   primitiveOf,
   effectiveOccurrenceTopology,
   elabInputsOf,
@@ -87,6 +88,8 @@ import {
   type RegionContract,
   type RerouteTrace,
   type SchemaResolver,
+  type UpstreamSetting,
+  isUpstreamSpec,
   type TypeExpr,
   type VirtualNodeRenderModel,
   type WidgetSpec,
@@ -848,7 +851,9 @@ export function updateSceneNodeValues(
   for (const node of Object.values(after.nodes)) {
     const schema = resolve(node.type)
     if (node.virtual || node.type.startsWith('#') || node.region || !schema || schema.virtual ||
-        allRowsOf(schema.body).some((row) => row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described')) return undefined
+        allRowsOf(schema.body).some((row) => row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described' ||
+          // A setting found upstream follows edits to other nodes.
+          (row.kind === 'input' && isUpstreamSpec(row.automatic)))) return undefined
   }
   let changed = false
   const nodes: SceneNode[] = []
@@ -914,7 +919,8 @@ export function buildScene(input: BuildSceneInput): Scene {
     const problemRows = new Set(solverProblems)
     const lookups = { ...(input.lookupAnswers === undefined ? {} : { lookupAnswers: input.lookupAnswers }),
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
-      ...(input.inputFacts === undefined ? {} : { inputFacts: (path: string) => input.inputFacts!(nodeId, path) }) }
+      ...(input.inputFacts === undefined ? {} : { inputFacts: (path: string) => input.inputFacts!(nodeId, path) }),
+      upstream: (port: string, setting: UpstreamSetting) => findUpstreamSetting(input.document, input.resolve, input.graphId, nodeId, port, setting) }
     const elaborated = elaborateInterface(schema, node, connectivity, problemRows.size > 0 ? { problemRows, ...lookups } : lookups)
     const check = input.storedValueProblem
     for (const item of elabInputsOf(elaborated)) {
