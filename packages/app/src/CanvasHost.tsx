@@ -9017,6 +9017,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               data-testid="canvas-file-drop-surface"
               data-state={surface.state}
               data-has-location={surface.location === undefined ? undefined : 'true'}
+              data-canvas-centre={surface.location === undefined ? '' : undefined}
               role={surface.state === 'error' || surface.state === 'disabled' ? 'alert' : 'status'}
               aria-live={surface.state === 'error' || surface.state === 'disabled' ? 'assertive' : 'polite'}
               aria-busy={busy ? 'true' : undefined}

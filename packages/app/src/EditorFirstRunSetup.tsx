@@ -35,7 +35,7 @@ export function EditorFirstRunSetup(props: {
   })
   const visible = () => props.requested === true || firstRun.value() === true
   return <Show when={!completed() && (visible() || firstRun.loading())}>
-    <div class="editor-first-run-setup">
+    <div class="editor-first-run-setup" data-canvas-centre>
       <Show when={!props.requested && firstRun.loading()}>
         <div class="dinkster-page-load-loading"><ProductLoading label={message('setup.loading')} /></div>
       </Show>

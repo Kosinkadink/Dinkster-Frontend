@@ -295,6 +295,8 @@
 .dinkster-canvas-hint { position: absolute; z-index: 7; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-section-size); line-height: var(--dinkster-type-section-line); pointer-events: none; }
 .dinkster-canvas-hint .dinkster-button[data-density='panel'] { height: auto; padding-block: var(--dinkster-space-4); font-size: inherit; pointer-events: auto; }
 .dinkster-canvas-hint .dinkster-button[data-density='panel'] > .dinkster-icon { width: 16px; height: 16px; }
+/* One message owns a canvas centre at a time: the empty hint yields, in place, to a [data-canvas-centre] message in its canvas or over it. */
+:has(> .dinkster-canvas-hint):has([data-canvas-centre]) > .dinkster-canvas-hint, :has(> [data-canvas-centre]) .dinkster-canvas-hint { visibility: hidden; }
 .dinkster-button:not([data-icon-only]) > .dinkster-icon, .product-button > .dinkster-icon, .status-item.product-button > .dinkster-icon, .dinkster-action-label .dinkster-icon { width: 1em; height: 1em; }
 .dinkster-button:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-action-neutral-hover); }
 .dinkster-button:not(:disabled, [aria-disabled='true']):is(:active, [aria-expanded='true']) { background: var(--dinkster-action-neutral-pressed); }
