@@ -94,7 +94,7 @@
 .output-viewer-grid { min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); align-content: start; gap: var(--dinkster-space-12); padding: var(--dinkster-space-12); }
 .output-viewer-grid > [role='listitem'] { min-width: 0; }
 .output-viewer-grid .product-button { display: grid; width: 100%; min-width: 0; gap: var(--dinkster-space-4); overflow: hidden; border: 0; background: var(--dinkster-surface-quiet); text-align: left; }
-.output-viewer-grid-preview { display: grid; width: 100%; aspect-ratio: 16 / 10; overflow: hidden; place-items: center; background: var(--dinkster-surface-canvas); border-radius: var(--dinkster-radius-small); }
+.output-viewer-grid-preview { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); width: 100%; aspect-ratio: 16 / 10; overflow: hidden; place-items: center; background: var(--dinkster-surface-canvas); border-radius: var(--dinkster-radius-small); }
 /* The picture's own box is the picture, so its transparency checker starts at the picture's corner. */
 .output-viewer-grid img { max-width: 100%; max-height: 100%; width: auto; height: auto; }
 .output-viewer-grid .product-button:has(> .output-viewer-grid-preview[data-media]) { grid-template-columns: minmax(0, 1fr); }
