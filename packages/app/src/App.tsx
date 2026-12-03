@@ -221,6 +221,9 @@ const APP_MENU_COMMAND_GROUPS = [
   { group: '50-settings', items: ['settings.open'] },
 ] as const
 
+/** Rows that stay in place, dimmed, while there is nothing for them to do yet. */
+const APP_MENU_DIMMED_WHEN_UNAVAILABLE = new Set(['edit.undo', 'edit.redo'])
+
 /** A Dinkster menu row that is not a command, such as the account's while the left bar is hidden. */
 export interface AppMenuAction {
   readonly id: string
@@ -274,6 +277,7 @@ export function DinksterAppMenu(props: {
       ...(shortcut ? { shortcut } : {}),
       action: { kind: 'host', action: id },
       ...(command.enabled?.() === false ? { disabled: true } : {}),
+      ...(APP_MENU_DIMMED_WHEN_UNAVAILABLE.has(id) ? { keepWhenDisabled: true } : {}),
     }] : []
   }
   const groups = (): readonly ResolvedMenuGroup[] => [...accountGroup(), ...APP_MENU_COMMAND_GROUPS.flatMap(({ group, items: entries }): ResolvedMenuGroup[] => {
@@ -3300,7 +3304,12 @@ export function App(props: {
             }}
             saveAsRequested={(tab) => saveAsRequest() === tab.id}
             clearSaveAsRequest={() => app.saveAsRequest.set(undefined)}
-            onSaveAs={(tab, title) => app.saveWorkflowAs(tab.id, title)}
+            onSaveAs={async (tab, title) => {
+              const problem = await app.saveWorkflowAs(tab.id, title)
+              // A popped-out window shows only its own workflow, and Save as replaces it with a new one.
+              if (problem === undefined && managedContext().kind === 'workflow') redockCurrentWindow()
+              return problem
+            }}
             onDuplicate={(tab) => {
               if (isPageTab(tab)) return
               void app.duplicateTab(tab.id).then((copy) => {

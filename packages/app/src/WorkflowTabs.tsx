@@ -238,7 +238,8 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
     },
   ]
   const focusTab = (tab: T): void => {
-    document.getElementById(workflowTabDomId(tab.id))?.focus()
+    // Save as replaces the tab, so focus moves to the one that took its place.
+    (document.getElementById(workflowTabDomId(tab.id)) ?? document.getElementById(workflowTabDomId(props.activeId)))?.focus()
   }
   const invokeMenu = (tab: T, item: MenuActionItem): void => {
     setMenu(undefined)

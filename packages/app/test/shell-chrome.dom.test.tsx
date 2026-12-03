@@ -523,19 +523,18 @@ describe('Dinkster app menu', () => {
     const commands = new CommandRegistry()
     const settings = new SettingsRegistry(undefined)
     const keybindings = new KeybindingRegistry(settings)
-    const undo = vi.fn()
-    commands.register({ id: 'edit.undo', label: 'Undo', run: undo, enabled: () => false })
-    keybindings.register({ command: 'edit.undo', combo: 'Ctrl+Z' })
+    const save = vi.fn()
+    commands.register({ id: 'workflow.save', label: 'Save', run: save, enabled: () => false })
+    keybindings.register({ command: 'workflow.save', combo: 'Ctrl+S' })
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => (
       <DinksterAppMenu commands={commands} keybindings={keybindings} />
     ), root)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    expect(root.querySelector('[data-item-id="edit.undo"]')).toBeNull()
     expect(root.querySelector('[role="menu"]')).toBeNull()
     expect(root.querySelector('[data-testid="dinkster-menu-button"]')?.getAttribute('aria-expanded')).toBe('false')
-    expect(undo).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
     dispose()
   })
 
@@ -553,8 +552,11 @@ describe('Dinkster app menu', () => {
     ), root)
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    expect(root.querySelector('[data-item-id="edit.undo"]')).toBeNull()
-    expect(root.querySelector('[data-item-id="edit.redo"]')).toBeNull()
+    openSubmenu(root, 'appMenu.edit')
+    // Undo and Redo stay in place, dimmed, until there is something to undo.
+    expect(root.querySelector('[data-item-id="edit.undo"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="edit.undo"] kbd')?.textContent).toBe('Ctrl+Z')
+    expect(root.querySelector('[data-item-id="edit.redo"]')?.getAttribute('aria-disabled')).toBe('true')
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
 
     expect((await app.dispatchTo(tab, {

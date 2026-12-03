@@ -1426,6 +1426,7 @@ export interface CollabTabState {
   readonly presence: PresenceChannel
 }
 
+const SAVE_AS_UNAVAILABLE = 'This workflow could not be saved under a new name. Try again.'
 let newWorkflowOrdinal = 0
 
 /** Build a schema-independent document for New and native clean startup. */
@@ -6931,27 +6932,33 @@ export class AppState {
    * problem to show in the name field, if any.
    */
   async saveWorkflowAs(tabId: string, title: string): Promise<string | undefined> {
-    const source = this.tabs.get().find((tab) => tab.id === tabId)
+    const requested = this.tabs.get().find((tab) => tab.id === tabId)
     title = title.trim()
-    if (!source || !title || isReadOnlyTab(source) || ![GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(source.editorKind)) return
-    const unavailable = this.saveUnavailableReason(source)
+    if (!requested || !title || isReadOnlyTab(requested) || ![GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(requested.editorKind))
+      return SAVE_AS_UNAVAILABLE
+    const unavailable = this.saveUnavailableReason(requested)
     if (unavailable !== undefined) return unavailable
-    const backend = this.backendForTab(source)
-    if (backend.protocol !== 'dinkster') return
+    const backend = this.backendForTab(requested)
+    if (backend.protocol !== 'dinkster') return SAVE_AS_UNAVAILABLE
     // Unlike a rename, the name of the workflow being saved from is taken too.
     const records = await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE)
     if (records.some((record) => record.name === title) ||
       this.tabs.get().some((tab) => !isReadOnlyTab(tab) && tab.title === title)) return DUPLICATE_WORKFLOW_NAME
-    if (!this.tabs.get().includes(source) || this.backendForTab(source) !== backend) return
+    // The tab may have been promoted or renamed while names loaded; follow its document.
+    const source = this.liveTabContinuing(requested.store)
+    if (!source || this.backendForTab(source) !== backend) return SAVE_AS_UNAVAILABLE
     let lineage: LineageId
     do lineage = asLineageId(`${source.store.doc.lineage}-copy-${Date.now()}-${++newWorkflowOrdinal}`)
     while (this.tabs.get().some((tab) => tab.id === lineage))
     const stillWanted = this.beginDocumentOpen()
     const prepared = this.prepareDocumentOpen({ ...source.store.doc, lineage }, title, backend)
-    if (!prepared.ok) return
-    const copy = await this.publishOpenedDocument(prepared, backend, stillWanted, backend, true, source)
-    if (!copy) return
+    if (!prepared.ok) return SAVE_AS_UNAVAILABLE
+    // A later open can supersede the promotion wait after the copy already took the tab's place.
+    const copy = await this.publishOpenedDocument(prepared, backend, stillWanted, backend, true, source) ??
+      this.tabs.get().find((tab) => tab.id === lineage)
+    if (!copy) return SAVE_AS_UNAVAILABLE
     if (source.editorKind === APP_EDITOR_KIND) this.setTabEditorKind(copy.id, APP_EDITOR_KIND)
+    if (source.appArrange === true) this.setTabAppArrange(copy.id, true)
     await this.saveWorkflow(copy.id)
   }
 
