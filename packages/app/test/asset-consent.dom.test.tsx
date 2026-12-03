@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { asConnectionId, createSignal } from '@dinkster/core'
-import { DinksterConnection, RequestFailure, parseAssetsMissingRejection, type ModelDownloadJob, type ModelDownloadSpace, type WebSocketLike } from '@dinkster/client'
+import { DinksterConnection, RequestFailure, parseAssetsMissingRejection, type ModelDownloadJob, type ModelDownloadSpace, type ModelSettingsState, type WebSocketLike } from '@dinkster/client'
 import type { AppState } from '../src/app-state.js'
 import { AssetConsentDialog } from '../src/AssetConsentDialog.js'
 import { installAssetConsent, type AssetConsentRequest } from '../src/dialog-requests.js'
@@ -190,6 +190,16 @@ it('renders plan answers, selected filesystem capacity, and independent download
     controller.invalidate(requirements[0]!)
     await vi.waitFor(() => expect(rows()[0]!.dataset['state']).toBe('available'))
     expect(rows()[0]!.textContent).not.toContain('an identical file was already here')
+    let answerReplacement!: (value: ModelSettingsState) => void
+    const replacement = new Promise<ModelSettingsState>((resolve) => { answerReplacement = resolve })
+    slot.set({ ...slot.get()!, fetchModelSettings: () => replacement })
+    expect(destination().textContent).toContain('Reading')
+    expect(destination().textContent).not.toContain('/models')
+    expect(destination().querySelector('button')).toBeNull()
+    answerReplacement({ settings: { version: 1, downloadLocation: null, locations: [] }, locations: [], revision: 'empty', project: 'another',
+      changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+    await vi.waitFor(() => expect(destination().textContent).toContain('Choose a folder'))
+    expect(destination().textContent).not.toContain('Could not read destination')
   } finally {
     slot.set(undefined)
     controller.dispose()

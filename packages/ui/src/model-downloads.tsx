@@ -272,17 +272,10 @@ function DestinationLabel(props: {
 }) {
   let label!: HTMLSpanElement
   let name!: HTMLElement
-  let path!: HTMLSpanElement
   let disposed = false
   const [truncated, setTruncated] = createSignal(false)
-  const placeSpace = () => {
+  const measureName = () => {
     if (disposed || !label || !name) return
-    label.dataset.spaceBelow = 'false'
-    label.dataset.pathBelow = 'false'
-    label.dataset.spaceBelow = String(name.scrollWidth > name.clientWidth)
-    label.dataset.pathBelow = String(
-      path.getBoundingClientRect().height > name.getBoundingClientRect().height,
-    )
     setTruncated(name.scrollWidth > name.clientWidth)
   }
   createEffect(() => {
@@ -290,7 +283,7 @@ function DestinationLabel(props: {
     void props.name
     void props.path
     void props.freeSpace
-    queueMicrotask(placeSpace)
+    queueMicrotask(measureName)
   })
   onMount(() => {
     let width = -1
@@ -298,10 +291,10 @@ function DestinationLabel(props: {
       const next = label.getBoundingClientRect().width
       if (next === width) return
       width = next
-      placeSpace()
+      measureName()
     })
     observer.observe(label)
-    void document.fonts?.ready.then(placeSpace)
+    void document.fonts?.ready.then(measureName)
     onCleanup(() => observer.disconnect())
   })
   onCleanup(() => {
@@ -314,7 +307,7 @@ function DestinationLabel(props: {
       <strong ref={name} data-tooltip-label={truncated() ? props.name : undefined}>
         {props.name}
       </strong>
-      <span ref={path} class="dinkster-model-download-destination-path" data-tooltip-label={props.path}>{props.path}</span>
+      <span class="dinkster-model-download-destination-path" data-tooltip-label={props.path}>{props.path}</span>
       <Show when={props.freeSpace}>
         <span class="dinkster-model-download-space">{props.freeSpace}</span>
       </Show>

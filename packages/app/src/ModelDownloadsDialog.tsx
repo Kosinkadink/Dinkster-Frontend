@@ -38,9 +38,9 @@ function ModelSourceChoices(props: { readonly sources: readonly string[]; readon
 export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequest; readonly onClose: () => void }) {
   const message = useAppMessage()
   const [settingsRead, { refetch }] = createResource(() => props.request.fetchModelSettings, async (fetch) => {
-    try { return { value: await fetch(), failed: false } } catch { return { value: undefined, failed: true } }
+    try { return { source: fetch, value: await fetch(), failed: false } } catch { return { source: fetch, value: undefined, failed: true } }
   })
-  const settings = () => settingsRead()?.value
+  const settings = () => settingsRead()?.source === props.request.fetchModelSettings ? settingsRead()?.value : undefined
   const [unchecked, setUnchecked] = createSignal<ReadonlySet<string>>(new Set())
   const [sourceOpen, setSourceOpen] = createSignal<ReadonlySet<string>>(new Set())
   const [signInOpen, setSignInOpen] = createSignal<ReadonlySet<string>>(new Set())
