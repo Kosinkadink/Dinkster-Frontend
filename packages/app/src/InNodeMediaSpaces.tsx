@@ -1,6 +1,6 @@
 import type { Json } from '@dinkster/core'
 import { CANVAS_CROP_REACH, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaPlayback, CanvasMediaSummary, CanvasTrimStrip, type CanvasCropBox } from '@dinkster/ui'
-import { Show, createEffect, createMemo, createSignal } from 'solid-js'
+import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
 
@@ -21,6 +21,7 @@ export interface MediaSpaceProps {
   readonly fixed: (part: string) => boolean
   readonly wireColor?: (part: string) => string | undefined
   readonly commit: (values: Readonly<Record<string, number>>) => void
+  readonly preview?: ((values: Readonly<Record<string, number>> | undefined) => void) | undefined
   readonly measured?: ((height: number) => void) | undefined
 }
 
@@ -57,6 +58,19 @@ export function CropSpace(props: MediaSpaceProps) {
       width: box.width / dimensions.width, height: box.height / dimensions.height }
   }
   const fixed = () => !props.source || !known() || parts().some(props.fixed)
+  const draftValues = createMemo(() => {
+    const moved = draft()
+    if (!moved || fixed()) return undefined
+    const dimensions = size(), percent = props.field('unit') === 'percent'
+    const across = percent ? 100 : dimensions.width, down = percent ? 100 : dimensions.height
+    const values = props.choice('set_by') === 'rectangle'
+      ? [moved.x * across, moved.y * down, moved.width * across, moved.height * down]
+      : [moved.x * across, moved.y * down, (1 - moved.x - moved.width) * across, (1 - moved.y - moved.height) * down]
+    const step = percent ? 0.1 : 1
+    return Object.fromEntries(parts().map((part, index) => [part, Number((roundHalfUp(values[index]! / step) * step).toFixed(1))]))
+  })
+  createEffect(() => props.preview?.(draftValues()))
+  onCleanup(() => props.preview?.(undefined))
   const note = () => {
     const box = kept(), dimensions = size()
     if (typeof box === 'string') return box
@@ -72,16 +86,9 @@ export function CropSpace(props: MediaSpaceProps) {
         onError={() => setFailed(true)}>
         <Show when={draft() ?? normalized()}>{(box) => <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}
           onMove={setDraft} onEnd={(cancelled) => {
-            const moved = draft()
+            const values = draftValues()
             setDraft(undefined)
-            if (!moved || cancelled || fixed()) return
-            const dimensions = size(), percent = props.field('unit') === 'percent'
-            const across = percent ? 100 : dimensions.width, down = percent ? 100 : dimensions.height
-            const values = props.choice('set_by') === 'rectangle'
-              ? [moved.x * across, moved.y * down, moved.width * across, moved.height * down]
-              : [moved.x * across, moved.y * down, (1 - moved.x - moved.width) * across, (1 - moved.y - moved.height) * down]
-            const step = percent ? 0.1 : 1
-            props.commit(Object.fromEntries(parts().map((part, index) => [part, Number((roundHalfUp(values[index]! / step) * step).toFixed(1))])))
+            if (values && !cancelled && !fixed()) props.commit(values)
           }} />}</Show>
       </CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>

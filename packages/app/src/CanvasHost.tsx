@@ -1883,7 +1883,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [editorSpaces, setEditorSpaces] = createSolidSignal<readonly EditorSpaceItem[]>([])
   const [editorSummaries, setEditorSummaries] = createSolidSignal<EditorSummaryMap>({})
   const [editorDrafts, setEditorDrafts] = createSolidSignal<ReadonlyMap<string, {
-    readonly nodeId: string; readonly valueKey: string; readonly value: Json
+    readonly nodeId: string; readonly values: Readonly<Record<string, Json>>
   }>>(new Map())
   const [editorMeasurements, setEditorMeasurements] = createSolidSignal<{
     readonly scope: string
@@ -3445,7 +3445,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       for (const [key, draft] of editorDrafts()) {
         const item = editorSpaceByKey().get(key)
         if (item === undefined || item.wired || item.field.readOnly || item.field.disabled) continue
-        summaries[draft.nodeId] = { ...summaries[draft.nodeId], [draft.valueKey]: { value: draft.value } }
+        summaries[draft.nodeId] = { ...summaries[draft.nodeId],
+          ...Object.fromEntries(Object.entries(draft.values).map(([valueKey, value]) => [valueKey, { value }])) }
       }
       for (const [, state] of shownAssetImports()) {
         const target = state.editor.target
@@ -9583,6 +9584,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               const input = elabInputsOf(elaborateInterface(schema, node)).find((input) => input.spec.id === row(part))
               return input ? presentedType(defaultTokens, input.spec.type).color : undefined
             },
+            preview: (values: Readonly<Record<string, number>> | undefined) => {
+              const live = item()
+              const shown = values && live && !live.field.readOnly && !live.field.disabled
+                ? Object.fromEntries(Object.entries(values).flatMap(([part, value]) => {
+                  const inputId = live.field.parts?.writes[part]
+                  return inputId === undefined || fixed(part) ? [] : [[inputId, value]]
+                })) : undefined
+              setEditorDrafts((previous) => {
+                if (shown === undefined ? !previous.has(key) : jsonSameValue(previous.get(key)?.values, shown)) return previous
+                const next = new Map(previous)
+                if (shown === undefined) next.delete(key)
+                else next.set(key, { nodeId: at.target.nodeId, values: shown })
+                return next
+              })
+            },
             commit: (values: Readonly<Record<string, Json>>) => {
               const live = item()
               if (!live || live.field.readOnly || live.field.disabled) return
@@ -9702,10 +9718,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   preview={(value) => {
                     const current = item()
                     setEditorDrafts((previous) => {
-                      if (value === undefined ? !previous.has(key) : jsonSameValue(previous.get(key)?.value, value)) return previous
+                      if (value === undefined ? !previous.has(key) : current !== undefined && jsonSameValue(previous.get(key)?.values[current.row.valueKey], value)) return previous
                       const next = new Map(previous)
                       if (value === undefined) next.delete(key)
-                      else if (current !== undefined) next.set(key, { nodeId: current.nodeId, valueKey: current.row.valueKey, value })
+                      else if (current !== undefined) next.set(key, { nodeId: current.nodeId, values: { [current.row.valueKey]: value } })
                       return next
                     })
                   }}
@@ -9736,7 +9752,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 <Match when={true}><Show when={item()?.row.viewId === 'core.crop'} fallback={
                 <TrimSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
                   measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
-              }><CropSpace source={pictureSource()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
+              }><CropSpace source={pictureSource()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit} preview={at().preview}
                 measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} /></Show></Match>
               </Switch>}</Show>
               <Show when={compare()?.owner} keyed>
