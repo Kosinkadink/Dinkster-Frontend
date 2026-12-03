@@ -1697,8 +1697,6 @@
   "library.state.noSavedWorkflows.detail": "保存工作流到 {backend}，以便在此处找到它。",
   "library.state.noSavedWorkflows.title": "没有保存的工作流",
   "library.state.noSnapshots.detail": "将此工作流排队，在后端接受后创建本地快照。",
-  "library.state.noTemplates.detail": "没有从{backend}获取的工作流模板。",
-  "library.state.noTemplates.title": "没有模板可用",
   "library.state.none.title": "无 {source}",
   "library.state.savedBoardsUnavailable.detail": "保存的画板需要原生 Dinkster 后端。",
   "library.state.savedBoardsUnavailable.title": "保存的画板不可用",
