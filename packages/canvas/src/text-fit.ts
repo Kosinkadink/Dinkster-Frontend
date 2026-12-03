@@ -120,7 +120,11 @@ function computeFit(ctx: CanvasRenderingContext2D, text: string, width: number):
   return `${text.slice(0, lo).trimEnd()}${ELLIPSIS}`
 }
 
-/** Share the stem's room between its beginning and end, keeping the extension whole. */
+/**
+ * Share the stem's room between its beginning and end, keeping the extension
+ * whole. A name too long for that is cut at its end instead, and is left out
+ * only when not even its first letter fits before the ellipsis.
+ */
 export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
   const width = Math.floor(maxWidth)
   if (!Number.isFinite(width) || width <= 0) return ''
@@ -147,6 +151,9 @@ export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidt
         else high = middle - 1
       }
       fitted = candidate(low)
+    } else {
+      const cut = fitText(ctx, text, width)
+      fitted = cut === ELLIPSIS ? '' : cut
     }
   }
   evict(cache)

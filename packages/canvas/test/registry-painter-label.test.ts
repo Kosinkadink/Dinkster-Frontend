@@ -648,6 +648,37 @@ describe('registry painter label/value split', () => {
     }
   })
 
+  it('shows one chosen file\'s picture in place of its type icon, and its name while any of it fits', () => {
+    const name = 'ComfyUI_00042_.png'
+    const assetKind: WidgetKind = { ...stubKind, type: 'ASSET', defaultValue: () => null, defaultView: () => 'core.asset' }
+    const assetView: WidgetView = {
+      ...stubView, id: 'core.asset', kind: 'ASSET',
+      drawCompact: (scene) => scene.text(1, 0, name, { role: 'widgetValue', align: 'right', width: 1 }),
+    }
+    const paintWith = (picture: CanvasImageSource | null, width: number) => {
+      const painted = fakeCtx(7)
+      createRegistryPainter({
+        ...registry,
+        kind: (type) => type === 'ASSET' ? assetKind : undefined,
+        viewsFor: (type) => type === 'ASSET' ? [assetView] : [],
+      })({
+        ctx: painted.ctx,
+        row: { ...rowWith(null), label: 'image', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: { accept: ['image/*'] }, default: null } },
+        value: { name }, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
+        editorSummary: { thumbnails: [picture] },
+      })
+      return { images: painted.images, value: painted.textCalls.find((call) => call.align === 'right')?.text ?? '' }
+    }
+    const picture = {} as CanvasImageSource
+    const { iconInset, iconSize } = canvasPaintTokens.widget.opener
+    expect(paintWith(picture, 400)).toEqual({ images: [{ image: picture, x: iconInset, y: (24 - iconSize) / 2, width: iconSize, height: iconSize }], value: name })
+    // A picture still loading keeps the type icon and reserves nothing beside the name.
+    expect(paintWith(null, 400)).toEqual({ images: [], value: name })
+    // Too narrow for both ends of the name, its beginning stays.
+    const narrow = paintWith(picture, 130).value
+    expect(narrow).toMatch(/^C.*\.\.\.$/)
+  })
+
   it('paints the host summary of a folded editor row in place of the view text, an empty one whole', () => {
     const editorKind: WidgetKind = {
       ...stubKind, type: 'LOAD_3D', defaultValue: () => null, defaultView: () => 'core.load3d',
