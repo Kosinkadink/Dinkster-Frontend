@@ -13,9 +13,10 @@ beforeAll(() => registerCatalog('en', english))
 describe('valueViewOf', () => {
   it('states a tensor kind and its size, not the pack that made it', () => {
     const view = valueViewOf({ typeId: 'LATENT', meta: { 'producer.pack': 'dinkster-utilities', shape: [2, 64, 216] } }, undefined)
+    expect(view.caption).toBe('latent')
     expect(view.content).toEqual({
       kind: 'facts',
-      rows: [['kind', 'LATENT'], ['size', '2 x 64 x 216']],
+      rows: [['kind', 'latent'], ['size', '2 x 64 x 216']],
       message: 'There is no picture for this kind.',
     })
   })

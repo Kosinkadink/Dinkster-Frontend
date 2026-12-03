@@ -68,6 +68,17 @@ const MEDIA_NOUN: Readonly<Record<string, string>> = {
 }
 const JSON_TYPES = new Set(['DICT', 'ARRAY', 'json'])
 
+/**
+ * A kind's name as pins show it: its registered display name, or else its id
+ * read the way a pin reads an unlabelled id ("LATENT" -> "latent").
+ */
+const kindName = (typeId: string, names: TypeDisplayNames | undefined): string => {
+  const inner = parseListTypeId(typeId)
+  if (inner !== undefined) return `list<${kindName(inner, names)}>`
+  const label = typeIdDisplayLabel(typeId, names)
+  return label === typeId ? typeId.replaceAll('_', ' ').toLowerCase() : label
+}
+
 const characters = (text: string): number => [...text].length
 const scalarText = (value: unknown): string =>
   typeof value === 'boolean' ? t(value ? 'preview.value.on' : 'preview.value.off') : String(value ?? '')
@@ -103,13 +114,13 @@ export function valueViewOf(
     const count = descriptor.length ?? descriptor.elements?.length ?? 0
     const noun = SCALAR_NOUN[listInner] ?? MEDIA_NOUN[listInner]
     const caption = noun === undefined
-      ? t('preview.value.listOf', { count, amount: String(count), kind: typeIdDisplayLabel(listInner, names) })
+      ? t('preview.value.listOf', { count, amount: String(count), kind: kindName(listInner, names) })
       : counted(`preview.value.listOf.${noun}`, count)
     if (count === 0) return { content: { kind: 'message', message: t('preview.value.nothing') }, caption }
     if (SCALAR_NOUN[listInner] !== undefined && descriptor.elements !== undefined) {
       return { content: { kind: 'lines', lines: descriptor.elements.map((element) => scalarText(element.value)) }, caption }
     }
-    return { content: { kind: 'facts', rows: [[t('preview.value.kind'), typeIdDisplayLabel(typeId, names)]], message: t('preview.value.noPicture') }, caption }
+    return { content: { kind: 'facts', rows: [[t('preview.value.kind'), kindName(typeId, names)]], message: t('preview.value.noPicture') }, caption }
   }
   if (typeId === 'STRING' || typeId === 'COMBO') {
     const text = full.text ?? (typeof descriptor.value === 'string' ? descriptor.value : '')
@@ -123,7 +134,7 @@ export function valueViewOf(
     const empty = full.json === null || (typeof full.json === 'object' && Object.keys(full.json as object).length === 0)
     return { content: empty ? { kind: 'message', message: t('preview.value.nothing') } : { kind: 'json', json: full.json }, caption: t('preview.value.json') }
   }
-  const label = typeIdDisplayLabel(typeId, names)
+  const label = kindName(typeId, names)
   const rows: (readonly [string, string])[] = [[t('preview.value.kind'), label]]
   for (const [key, value] of Object.entries(descriptor.meta ?? {})) {
     // Which pack made the value is bookkeeping, not a fact about it.
