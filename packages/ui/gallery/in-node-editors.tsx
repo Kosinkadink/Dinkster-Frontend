@@ -473,7 +473,11 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
         const noBackend = view.id === 'core.audioRecord' &&
           Object.values(example.states ?? {}).some((state) => state['status'] === 'noBackend')
         const space = (example.width ?? GALLERY_NODE_WIDTH) - tokens.rowGeometry.fieldInsetX * 2 - canvasPaintTokens.node.editorSpace.pad * 2
-        return { viewId: view.id, rows: view.measure(spec).rows, ...(noBackend ? { editorControls: noBackendHeight(space) } : {}) }
+        // The shape picture shows the picked point's x and y for a polygon, the frame ruler over time, else no rows.
+        const shape = view.id === 'core.shape' ? example.states?.['picture'] : undefined
+        const shapeRows = shape === undefined ? undefined : shape['shape'] === 'polygon' ? 2 : num(shape, 'frames') !== undefined ? 1 : 0
+        return { viewId: view.id, rows: view.measure(spec).rows,
+          ...(noBackend ? { editorControls: noBackendHeight(space) } : shapeRows !== undefined ? { editorControls: shapeRows * tokens.rowHeight } : {}) }
       }
       const built = createInNodeEditorScene(tokens, measure, widgetMeasure, example, { x: MARGIN, y: MARGIN })
       const node = boxOf(built, example)!

@@ -979,7 +979,8 @@ test('Step curves draw exact horizontal holds and vertical jumps without a histo
 
 /** Every example card on the page has painted its canvas. */
 async function cardsReady(page: Page, id: string, theme: string) {
-  const cards = page.locator('figure.dinkster-canvas-example canvas')
+  // Editors may draw decorative canvases of their own (aria-hidden) inside a card.
+  const cards = page.locator('figure.dinkster-canvas-example canvas:not([aria-hidden="true"])')
   if (id === 'editor-choice-placement') {
     await expect(
       page.getByRole('button', { name: 'Interpolation Linear', exact: true }),
