@@ -74,7 +74,7 @@ describe('defaultTokens', () => {
       const regions = presentedType(tokens, { kind: 'concrete', name: 'REGION' })
       expect(regions.label).toBe('regions')
       expect(contrast(regions.color, tokens.colors.nodeBody)).toBeGreaterThanOrEqual(3)
-      for (const other of ['MASK', 'IMAGE', 'STRING', 'INT', 'FLOAT']) {
+      for (const other of ['MASK', 'IMAGE', 'STRING', 'INT', 'FLOAT', 'VAE', 'CONDITIONING']) {
         const difference = Math.abs(hue(regions.color) - hue(typeColor(tokens, other)))
         expect(Math.min(difference, 360 - difference), `${theme} regions vs ${other}`).toBeGreaterThan(30)
       }
