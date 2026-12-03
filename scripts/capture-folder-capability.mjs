@@ -9,9 +9,10 @@ import { execFileSync } from 'node:child_process'
 
 const [build, output, selection, platform] = process.argv.slice(2)
 const before = process.env.DINKSTER_CAPTURE_BEFORE === '1'
+const listingOnly = selection === 'listing'
 if (!build || !output)
   throw new Error(
-    'Usage: node scripts/capture-folder-capability.mjs <built-app-directory> <new-output-directory> [home|setup|project|move|development] [windows]',
+    'Usage: node scripts/capture-folder-capability.mjs <built-app-directory> <new-output-directory> [home|setup|project|move|development|listing] [windows]',
   )
 for (const key of [
   'HOME',
@@ -58,17 +59,19 @@ const results = []
 try {
   for (const target of selection === 'home'
     ? ['setup', 'project', 'move', 'development']
-    : [selection ?? 'storage']) {
+    : [listingOnly ? 'storage' : (selection ?? 'storage')]) {
     for (const [width, delay] of before
       ? [[1440, 1000]]
       : [
           [1440, 0],
           [1440, 1000],
-          [700, 1000],
+          [listingOnly ? 390 : 700, 1000],
         ]) {
       for (const state of before
         ? ['available']
-        : ['available', 'unavailable', 'failure', 'refusal']) {
+        : listingOnly
+          ? ['available', 'empty', 'failure']
+          : ['available', 'unavailable', 'failure', 'refusal']) {
         const name = `${target !== 'storage' ? `${target}-` : ''}${width}-${delay}-${state}`
         const context = await browser.newContext({
           viewport: { width, height: 1000 },
@@ -79,6 +82,8 @@ try {
         const errors = []
         let retry = false
         let releaseBefore
+        let releaseListing
+        let navigation = false
         page.on('pageerror', (error) => errors.push(error.message))
         if (platform === 'windows')
           await page.addInitScript(() => {
@@ -121,12 +126,17 @@ try {
               body: JSON.stringify(body),
             })
           if (path.endsWith('/folders/places')) {
-            if (before)
+            if (before && !listingOnly)
               await new Promise((done) => {
                 releaseBefore = done
               })
-            else if (delay) await new Promise((done) => setTimeout(done, delay))
-            if (!retry && (state === 'failure' || state === 'refusal'))
+            else if (delay && !listingOnly)
+              await new Promise((done) => setTimeout(done, delay))
+            if (
+              !listingOnly &&
+              !retry &&
+              (state === 'failure' || state === 'refusal')
+            )
               return json(
                 { message: '/private/folder/detail' },
                 state === 'refusal' ? 403 : 503,
@@ -143,6 +153,24 @@ try {
                         freeBytes: null,
                       },
                     ],
+            })
+          }
+          if (listingOnly && path === '/supervisor/folders') {
+            const requested = new URL(route.request().url()).searchParams.get(
+              'path',
+            )
+            if (delay || navigation)
+              await new Promise((done) => {
+                releaseListing = done
+              })
+            if (!retry && state === 'failure') return json({}, 503)
+            return json({
+              path: requested || '/studio',
+              parent: '/',
+              folders:
+                state === 'empty' || navigation
+                  ? []
+                  : [{ name: 'models', path: '/studio/models' }],
             })
           }
           if (target !== 'storage') {
@@ -305,6 +333,81 @@ try {
             target === 'move'
               ? page.getByRole('dialog')
               : panel.locator('.dinkster-projects-detail')
+        }
+        if (listingOnly) {
+          await panel
+            .getByRole('button', { name: 'Choose folder', exact: true })
+            .click()
+          const dialog = page.getByRole('dialog', {
+            name: 'Choose folder',
+            exact: true,
+          })
+          await expect(dialog).toBeVisible()
+          await page.evaluate(() => document.fonts.ready)
+          if (delay) {
+            await expect.poll(() => Boolean(releaseListing)).toBe(true)
+            if (before) {
+              await page.waitForTimeout(500)
+              await expect(dialog.getByRole('status')).toHaveCount(0)
+            } else
+              await expect(dialog.getByRole('status')).toContainText('Loading')
+            await expect(dialog).not.toContainText('No folders here.')
+            await page.screenshot({
+              path: `${out}/${name}-loading.png`,
+              fullPage: true,
+            })
+            releaseListing()
+          }
+          const path = dialog.getByRole('textbox', {
+            name: 'Folder path',
+            exact: true,
+          })
+          if (state === 'failure') {
+            await expect(dialog.getByRole('alert')).toContainText(
+              'Cannot open this folder.',
+            )
+          } else if (state === 'empty') {
+            await expect(dialog).toContainText('No folders here.')
+          } else
+            await expect(
+              dialog.getByRole('button', { name: 'models', exact: true }),
+            ).toBeVisible()
+          await expect(dialog.getByRole('status')).toHaveCount(0)
+          await page.waitForTimeout(250)
+          await page.screenshot({
+            path: `${out}/${name}-answer.png`,
+            fullPage: true,
+          })
+          if (state === 'failure' || state === 'available') {
+            retry = true
+            navigation = true
+            releaseListing = undefined
+            await path.fill('/studio/models')
+            await path.press('Enter')
+            await expect.poll(() => Boolean(releaseListing)).toBe(true)
+            if (state === 'available')
+              await expect(
+                dialog.getByRole('button', { name: 'models', exact: true }),
+              ).toBeVisible()
+            await expect(dialog.getByRole('status')).toHaveCount(0)
+            await page.screenshot({
+              path: `${out}/${name}-navigation.png`,
+              fullPage: true,
+            })
+            releaseListing()
+            await expect(dialog).toContainText('No folders here.')
+            await expect(dialog.getByRole('alert')).toHaveCount(0)
+            await expect(path).toHaveValue('/studio/models')
+            await page.screenshot({
+              path: `${out}/${name}-recovered.png`,
+              fullPage: true,
+            })
+          }
+          expect(errors).toEqual([])
+          await context.close()
+          await page.video().saveAs(`${out}/${name}.webm`)
+          results.push({ name, errors, listing: true })
+          continue
         }
         const inputs =
           target === 'setup'

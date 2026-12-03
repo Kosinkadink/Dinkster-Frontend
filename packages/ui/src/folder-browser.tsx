@@ -12,6 +12,8 @@ import {
   ProductTextInput,
 } from './controls.js'
 import { ProductDialog } from './messages.js'
+import { ProductLoading } from './layout.js'
+import { createPageLoad } from './page-load.js'
 import { ProductPathInput } from './projects.js'
 import { ProductSelect } from './select.js'
 import { useProductStrings } from './strings.js'
@@ -49,6 +51,7 @@ export function ProductFolderDialog(props: {
   readonly onDismiss: () => void
 }) {
   const strings = useProductStrings()
+  const opening = createPageLoad<ProductFolderListing>()
   const [listing, setListing] = createSignal<ProductFolderListing>()
   const [draft, setDraft] = createSignal('')
   const [busy, setBusy] = createSignal(false)
@@ -68,7 +71,15 @@ export function ProductFolderDialog(props: {
     setError(undefined)
     setNewName(undefined)
     try {
-      const next = await props.source.open(path, nearest)
+      let next: ProductFolderListing
+      if (nearest) {
+        await opening.load(() => props.source.open(path, true))
+        if (request !== generation) return
+        if (opening.error()) throw opening.error()
+        next = opening.value()!
+      } else {
+        next = await props.source.open(path, false)
+      }
       if (request !== generation) return
       setListing(next)
       setDraft(next.path)
@@ -214,15 +225,12 @@ export function ProductFolderDialog(props: {
             </div>
           </div>
           <Show when={error()}>
-            {(detail) => (
-              <ProductFieldError>
-                {detail()}
-              </ProductFieldError>
-            )}
+            {(detail) => <ProductFieldError>{detail()}</ProductFieldError>}
           </Show>
           <div
             ref={list}
-            class="dinkster-folder-list"
+            class="dinkster-folder-list dinkster-page-load-answer"
+            data-arrival={opening.value() || opening.error() ? 'fade' : 'none'}
             role="group"
             aria-label={strings.folderContents}
             tabIndex={0}
@@ -233,6 +241,11 @@ export function ProductFolderDialog(props: {
                   ?.focus()
             }}
           >
+            <Show when={opening.loading()}>
+              <div class="dinkster-page-load-loading">
+                <ProductLoading label={strings.loading} />
+              </div>
+            </Show>
             <Show when={newName() !== undefined}>
               <div class="dinkster-folder-new">
                 <ProductIcon icon={Folder} />
