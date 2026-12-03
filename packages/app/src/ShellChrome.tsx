@@ -94,6 +94,12 @@ export function PanelHeading(props: {
     }
   }
   createEffect(on(() => [props.page?.title, props.name], () => { setFitsFrom(undefined); queueMicrotask(measure) }))
+  // A page that opens moves focus to its name unless the page took focus
+  // itself, so Escape and Tab start from the page rather than from nowhere.
+  createEffect(on(() => props.page?.title, (title) => {
+    if (title === undefined) return
+    queueMicrotask(() => { if (!sectionRoot()?.contains(document.activeElement)) titleElement?.focus() })
+  }))
   onMount(() => {
     const observer = new ResizeObserver(measure)
     observer.observe(root)
@@ -698,7 +704,7 @@ function DockZoneSection(props: {
             </div>
             <Show when={props.titleOnly || pages.page(props.activeId) !== undefined}>
               <PanelHeading name={active()?.title ?? ''} page={pages.page(props.activeId)} compact={!props.titleOnly}
-                title={(text, ref) => <h2 ref={ref} class="dock-title" tabindex={props.titleOnly ? 0 : undefined} data-panel-title={props.titleOnly ? '' : undefined} data-tab-id={props.activeId}>
+                title={(text, ref) => <h2 ref={ref} class="dock-title" tabindex={props.titleOnly ? 0 : -1} data-panel-title={props.titleOnly ? '' : undefined} data-tab-id={props.activeId}>
                   {text}
                   <Show when={props.titleOnly && active() && activePanelIndicator(active()!)} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>
                 </h2>} />
