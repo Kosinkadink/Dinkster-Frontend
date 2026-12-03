@@ -795,7 +795,7 @@ export const IN_NODE_EDITORS: Readonly<Record<string, {
   'core.crop': { picture: 144, controlRows: 1 },
   'core.trim': { picture: 144, controlRows: 3 },
   // A picked point's x and y, or the frame ruler while the mask has more than one frame.
-  'core.shape': { picture: 200, controlRows: 1 },
+  'core.shape': { picture: 200, controlRows: 0 },
   'core.videoFrames': { picture: 180, controlRows: 1 },
   // The camera position under the orbit and elevation pictures.
   'core.cameraAngle': { picture: 150, controlRows: 1 },

@@ -1858,7 +1858,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-angle-dot { fill: var(--dinkster-accent-border); }
 .dinkster-canvas-angle-dot[data-fixed='true'] { fill: var(--dinkster-surface-canvas); stroke: var(--dinkster-accent-border); stroke-width: 2; }
 
-.dinkster-media-picture { position: relative; max-width: 100%; max-height: 100%; margin: auto; }
+.dinkster-media-picture { position: absolute; inset: 0; max-width: 100%; max-height: 100%; margin: auto; }
 .dinkster-media-picture canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
 .dinkster-crop-overlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
 .dinkster-crop-shade { fill: var(--dinkster-surface-canvas); fill-opacity: 0.65; pointer-events: none; }

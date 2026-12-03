@@ -270,8 +270,12 @@ export function CanvasShapePoints(props: {
 
 /** A line to scrub the frames of a clip, from the first frame to the last. */
 export function CanvasFrameRuler(props: { frame: number; count: number; label: string; disabled?: boolean; onSeek: (frame: number) => void }) {
-  let knob!: HTMLSpanElement
-  createEffect(() => { knob.style.left = `${props.count > 1 ? props.frame / (props.count - 1) * 100 : 0}%` })
+  let knob!: HTMLSpanElement, played!: HTMLSpanElement
+  createEffect(() => {
+    const at = `${props.count > 1 ? props.frame / (props.count - 1) * 100 : 0}%`
+    // The played part runs from the first frame to the dot, as Trim's kept part does.
+    knob.style.left = at; played.style.left = '0'; played.style.width = at
+  })
   let seeking: number | undefined
   const seekAt = (event: PointerEvent) => {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
@@ -289,6 +293,7 @@ export function CanvasFrameRuler(props: { frame: number; count: number; label: s
       event.preventDefault()
       props.onSeek(Math.max(0, Math.min(props.count - 1, props.frame + (event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 10 : 1))))
     }}>
+    <span class="dinkster-trim-ruler-in" ref={played} />
     <span class="dinkster-trim-knob" ref={knob} />
   </div>
 }
