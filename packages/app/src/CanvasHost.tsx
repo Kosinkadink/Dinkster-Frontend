@@ -234,7 +234,7 @@ import { GLSL_EDITOR_KIND, type EditorHostContext } from './editors.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatExtractInvocation, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
 import { classifyDroppedFile, insertDroppedMedia, insertDroppedLatent, singleUseFileDropChoice, startCanvasFileDrop, watchFileDropGraphOwner } from './file-drop.js'
 import type { LatentMetadata } from './latent-metadata.js'
-import { ModalSurface } from './ModalSurface.js'
+import { focusOnArrival, ModalSurface } from './ModalSurface.js'
 import { UploadDestination } from './UploadDestination.js'
 import { AssetFileLocation } from './AssetFileLocation.js'
 import { assetUploadPolicy, assetUploadSizeProblem } from './asset-browser/helpers.js'
@@ -9696,7 +9696,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         pending={promotionPending()} error={promotionError()}
         onConfirm={() => void confirmAncestorPromotion()} onCancel={promotion.cancel} />}</Show>
       <Show when={canvasImportChoice()} keyed>{(choice) => <ModalSurface
-        title={message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog"
+        title={message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog" focusArrives
         onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); choice.cancel() } }}
         closeLabel={message('canvasImport.cancel')} onRequestClose={choice.cancel}>
         <div class="canvas-import-choice">
@@ -9706,7 +9706,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             value={canvasDestination()} onChange={setCanvasDestination} onAvailabilityChange={setCanvasDestinationAvailable} />
           <ProductActionFooter>
             <ProductButton icon={X} type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
-            <Show when={canvasDestinationAvailable()}><ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton></Show>
+            <Show when={canvasDestinationAvailable()}><ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" ref={focusOnArrival} onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton></Show>
           </ProductActionFooter>
         </div>
       </ModalSurface>}</Show>

@@ -84,14 +84,14 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
     })
   })
   const source: ProductFolderSource = {
-    async open(path, nearest) {
+    async open(path, nearest, signal) {
       const query = new URLSearchParams({
         path,
         ...(nearest ? { nearest: 'true' } : {}),
       })
       const response = await fetchRequest(
         `${backendUrl().replace(/\/$/, '')}/supervisor/folders?${query}`,
-        { cache: 'no-store' },
+        { cache: 'no-store', signal: signal ?? null },
       )
       if (!response.ok)
         throw new ProductFolderError(

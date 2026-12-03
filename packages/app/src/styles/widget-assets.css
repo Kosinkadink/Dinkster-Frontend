@@ -347,7 +347,8 @@
   grid-template-columns: repeat(auto-fill, minmax(min(144px, 100%), 180px));
 }
 .asset-editor .collection-toolbar .product-select { width: auto; min-width: 120px; flex: 0 1 180px; }
-.asset-editor .collection-toolbar button { width: auto; flex: none; }
+.asset-editor .collection-toolbar button { flex: none; }
+.asset-editor .collection-toolbar button:not([data-icon-only]) { width: auto; }
 .asset-editor .collection-toolbar .search-input { width: auto; flex: 1 1 160px; min-width: 100px; }
 .asset-editor .collection-panel[data-search-priority='primary'] .collection-toolbar { flex-wrap: nowrap; align-items: center; }
 .asset-editor .collection-panel[data-search-priority='primary'] .collection-search-field { flex-basis: 0; }
