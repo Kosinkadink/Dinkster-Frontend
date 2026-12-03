@@ -213,7 +213,7 @@ const splitDropNextLayout = (layout: EditorLayout, target: SplitDropTarget, tabI
 }
 
 const APP_MENU_COMMAND_GROUPS = [
-  { group: '10-open', ids: ['workflow.open', 'workflow.importFile', 'board.new'] },
+  { group: '10-open', ids: ['workflow.open', 'workflow.importFile'] },
   { group: '20-write', ids: ['workflow.save', 'workflow.export'] },
   { group: '30-edit', ids: ['edit.undo', 'edit.redo', 'edit.selectAll', 'subgraph.manageDefinitions'] },
   { group: '40-view', ids: ['view.zoomIn', 'view.zoomOut', 'view.fitSelection', 'layout.customize'] },
@@ -1524,6 +1524,15 @@ export function App(props: {
       } />
     </Show>
   }
+  const newBoardAvailable = (): boolean => {
+    settingsTick()
+    backendsTick()
+    const command = app.commands.get('board.new')
+    return command !== undefined && command.enabled?.() !== false
+  }
+  const newBoardFromLibrary = (): void => {
+    void Promise.resolve(app.commands.get('board.new')?.run()).then(() => setPanelOpen(app.panels, app.dock, 'library', 'left', false))
+  }
   const LibraryBody = () => (
     <BackendMetadataState inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
@@ -1531,6 +1540,7 @@ export function App(props: {
       blueprintsFocus={blueprintLibraryRequest()}
       onImportBlueprints={hasImportProjects() ? openBlueprintImport : undefined}
       onImportWorkflows={hasImportProjects() ? openWorkflowImport : undefined}
+      onNewBoard={newBoardAvailable() ? newBoardFromLibrary : undefined}
       backend={() => {
         const backend = activeBackend()
         return { label: backend.label, protocol: backend.protocol, status: statusOf(backend) }
@@ -3317,6 +3327,11 @@ export function App(props: {
                 get visible() { backendsTick(); return activeBackend().templatesEnabled.get() },
                 get keys() { return documentKeys('workflow.openTemplateGallery') },
                 onSelect: () => { app.commands.get('workflow.openTemplateGallery')?.run() } },
+              { label: message('templatesEntry.board'), icon: Images,
+                get visible() { settingsTick(); return app.commands.get('board.new') !== undefined },
+                get disabled() { backendsTick(); return app.commands.get('board.new')?.enabled?.() === false },
+                get keys() { return documentKeys('board.new') },
+                onSelect: () => { void app.commands.get('board.new')?.run() } },
             ]}
             canShare={(tab) => {
               if (isPageTab(tab)) {
