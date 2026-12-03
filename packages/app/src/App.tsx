@@ -3525,7 +3525,7 @@ export function App(props: {
     <DinksterAppMenu
       commands={app.commands}
       keybindings={app.keybindings}
-      disabled={props.projectOpening}
+      disabled={props.projectOpening === true}
       invalidationSignals={() => [
         activeLocale,
         app.settings.changed,
@@ -3644,7 +3644,7 @@ export function App(props: {
           <ProductIconButton label={navigationLabel(-1)} icon={ArrowLeft} data-testid="navigation-back" onClick={(event) => navigate(-1, event.currentTarget)} />
           <ProductIconButton label={navigationLabel(1)} icon={ArrowRight} data-testid="navigation-forward" onClick={(event) => navigate(1, event.currentTarget)} />
         </>}
-        search={<UniversalSearchTrigger disabled={props.projectOpening} shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
+        search={<UniversalSearchTrigger disabled={props.projectOpening === true} shortcut={searchShortcut()} open={searchOpen()} onOpen={() => app.searchOpen.set(true)} />}
         actions={(narrow) => <>
           <RunActivityControl
             executions={(executions(), app.executionList())}
