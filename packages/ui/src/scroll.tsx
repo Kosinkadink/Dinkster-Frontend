@@ -1,4 +1,4 @@
-import { createEffect, onCleanup } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 
 type Axis = 'x' | 'y'
 
@@ -19,8 +19,10 @@ interface AxisParts {
 
 /**
  * Draws Dinkster's scrollbar for one scrolling element and hides the
- * browser's bar on it. Render it right after the element, or inside it when
- * the element is a popover so the bars share its top layer. The element keeps
+ * browser's bar on it. Render it right after the element, which it then
+ * finds itself, or give the element as `target`. A popover or floating
+ * surface hosts it as its last child with `inside`, so the bars share its
+ * layer and count as inside it. The element keeps
  * its own size, layout and overflow rules, and wheel, touch and keyboard
  * scrolling. The bars follow it by CSS anchor positioning and overlay its
  * inline end; a surface that must keep that space clear pads for
@@ -28,15 +30,31 @@ interface AxisParts {
  * edge of the window.
  */
 export function ProductScrollbar(props: {
-  readonly target: () => HTMLElement | undefined
+  readonly target?: () => HTMLElement | undefined
+  readonly inside?: boolean
   readonly page?: boolean
 }) {
   let y!: HTMLDivElement
   let yThumb!: HTMLDivElement
   let x!: HTMLDivElement
   let xThumb!: HTMLDivElement
+  // Without a target, the element is the one just before the bars, or their
+  // parent with `inside`; it is found again when the content around them changes.
+  const [found, setFound] = createSignal<HTMLElement>()
+  const find = (): void => {
+    setFound(((props.inside ? y.parentElement : y.previousElementSibling) as HTMLElement | null) ?? undefined)
+  }
+  onMount(() => {
+    if (props.page || props.target !== undefined) return
+    find()
+    const parent = y.parentElement
+    if (parent === null) return
+    const changes = new MutationObserver(find)
+    changes.observe(parent, { childList: true })
+    onCleanup(() => changes.disconnect())
+  })
   createEffect(() => {
-    const target = props.page ? document.documentElement : props.target()
+    const target = props.page ? document.documentElement : props.target !== undefined ? props.target() : found()
     if (target === undefined) return
     onCleanup(bindScrollbars(target, props.page === true, { bar: y, thumb: yThumb }, { bar: x, thumb: xThumb }))
   })
@@ -99,6 +117,9 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
     if (!page) {
       // Bars inside a popover, or beside a fixed element, are fixed to the window as it is.
       y.bar.dataset['placement'] = x.bar.dataset['placement'] = style.position === 'fixed' || target.contains(y.bar) ? 'fixed' : 'absolute'
+      // Beside a layered element the bars take its layer, later in the page, so they draw over it.
+      const layer = Number.parseInt(style.zIndex, 10)
+      y.bar.style.zIndex = x.bar.style.zIndex = Number.isNaN(layer) ? '' : String(layer)
       // The bars sit inside the element's border, and share the corner when both show.
       const top = Number.parseFloat(style.borderTopWidth) || 0
       const right = Number.parseFloat(style.borderRightWidth) || 0

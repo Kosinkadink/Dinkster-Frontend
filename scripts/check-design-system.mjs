@@ -44,6 +44,7 @@ const memberName = (node) =>
       ? node.argumentExpression.text
       : undefined
 const geometry = new Set([
+  'zIndex',
   'left',
   'top',
   'right',
