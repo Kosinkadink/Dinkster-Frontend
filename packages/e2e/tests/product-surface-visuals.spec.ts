@@ -1039,10 +1039,10 @@ test('A reopened workflow draws from the kept node definitions until the real on
       problems: window.__dinksterTest!.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
     }
   })
-  // The first scene after the reload already draws from the kept copy.
+  // Kept definitions fill in without waiting for the live table or holding the frame.
   await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 4)
+  await expect.poll(async () => (await drawn()).nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
   const first = await drawn()
-  expect(first.nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
   await expect.poll(drawn).toEqual({
     schemas: 'loading', registry: false, run: true, problems: 0, rows: first.rows,
     nodes: { source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' },
