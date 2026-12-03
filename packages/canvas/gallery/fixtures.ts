@@ -237,7 +237,6 @@ export const galleryWidgetInputs: readonly InputSpec[] = [
     height: 384,
   }),
   widget('video_edit', 'VIDEO_EDIT', {}),
-  widget('uninstalled', 'pack.unknownKind', 'Stored value'),
 ]
 
 /** Placement and stored state for one gallery node beyond its values. */
