@@ -2777,7 +2777,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-model-download-destination .dinkster-menu-trigger.dinkster-button { height: auto; padding: 0; text-align: left; align-items: start; }
 .dinkster-model-download-destination .dinkster-menu-label { flex: 1; min-width: 0; }
 .dinkster-model-download-destination-label { display: grid; grid-template-columns: auto auto minmax(0, max-content) minmax(0, 1fr) auto; align-items: start; gap: var(--dinkster-space-12); color: var(--dinkster-text-secondary); }
-.dinkster-model-download-destination-label > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dinkster-text-primary); white-space: nowrap; }
+.dinkster-model-download-destination-label > strong { min-width: 0; max-width: calc(var(--dinkster-space-32) * 6); overflow: hidden; text-overflow: ellipsis; color: var(--dinkster-text-primary); white-space: nowrap; }
 .dinkster-model-download-destination-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-model-download-space { white-space: nowrap; }
 .dinkster-model-download-location { display: flex; justify-content: space-between; align-items: center; gap: var(--dinkster-space-16); }
