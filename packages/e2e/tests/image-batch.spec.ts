@@ -1,6 +1,6 @@
 import { expect, nativeAppViewTest as test } from './fixtures.js'
 
-for (const nested of [false, true]) for (const batchSupported of [false, true]) test(`IMAGE batch in Canvas and App View (nested list: ${nested}, batch capability: ${batchSupported})`, async ({ page }, testInfo) => {
+for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === 'POINTS' ? [false] : [false, true]) for (const batchSupported of kind === 'POINTS' ? [true] : [false, true]) test(`${kind} batch in Canvas and App View (nested list: ${nested}, batch capability: ${batchSupported})`, async ({ page }, testInfo) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route(/\/api\//, (route) => route.fulfill({ status: 404, json: { error: 'Isolated fixture' } }))
@@ -20,7 +20,10 @@ for (const nested of [false, true]) for (const batchSupported of [false, true]) 
     context.fillText(`Batch image ${index + 1}`, 65, 160)
     return canvas.toDataURL('image/png').split(',')[1]!
   }), nested)
-  const imageDescriptor = { typeId: 'comfy.IMAGE', fingerprint: 'immutable-batch', meta: {
+  const typeId = kind === 'POINTS' ? 'POINTS' : 'comfy.IMAGE'
+  const imageDescriptor = { typeId, fingerprint: 'immutable-batch', meta: kind === 'POINTS' ? {
+    frameCount: 9, width: 480, height: 300,
+  } : {
     shape: nested ? [9, 6000, 9600, 2] : [9, 300, 480, 3],
     channels: nested ? { layout: 'gray_alpha', alpha: 'straight' } : { layout: 'rgb', alpha: 'none' },
     dtype: 'float32', storage_dtype: 'fp32', color: { primaries: 9, transfer: 16, range: 2 },
@@ -44,11 +47,11 @@ for (const nested of [false, true]) for (const batchSupported of [false, true]) 
       'X-Dinkster-Rendition': 'png', 'X-Dinkster-Color-Transform': colorTransform, 'X-Dinkster-Preview-Color-Space': 'sRGB',
     } })
   })
-  await page.evaluate(async (descriptor) => {
+  await page.evaluate(async ({ descriptor, typeId }) => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
       type: 'ImageBatchTest', displayName: 'Image batch', category: 'test', source: 'v3', isOutputNode: true, emitsPreviews: true,
-      body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'comfy.IMAGE' }, preview: true }],
+      body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: typeId }, preview: true }],
     }])
     await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'image-batch', root: 'g0',
@@ -66,7 +69,7 @@ for (const nested of [false, true]) for (const batchSupported of [false, true]) 
     store.apply({ kind: 'nodeOutput', execution: ref, runtimeNodeId: 'image', timestamp: Date.now(), output: { image: descriptor } })
     store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  }, descriptor)
+  }, { descriptor, typeId })
   const before = await page.evaluate(() => ({
     doc: window.__dinksterTest!.app.activeTab()!.store.doc,
     outputs: [...window.__dinksterTest!.app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'image-batch-run')!.outputs,

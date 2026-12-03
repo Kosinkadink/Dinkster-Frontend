@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 import type { Request } from '@playwright/test'
 import type { WorkflowDocument } from '@dinkster/core'
-import { expect, nativeTest as test, selectProductOption, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 interface AssetRef {
   digest: string
@@ -249,13 +249,11 @@ test('real canvas image drop preserves a greater-than-256-KiB PNG and its canoni
       bubbles: true, cancelable: true, clientX: 420, clientY: 320, dataTransfer: transfer,
     }))
   }, [...png])
-  await selectProductOption(page, page.getByTestId('canvas-import-dialog').getByTestId('upload-destination-mount'), 'output')
-  await page.getByTestId('canvas-import-confirm').click()
   const request = await upload
   const query = new URL(request.url()).searchParams
   expect(query.get('scope')).toBe('local')
   expect(query.get('kind')).toBe('media/image')
-  expect(query.get('mount')).toBe('output')
+  expect(query.get('mount')).toBe('imports')
   expect(query.get('name')).toBe('private-canvas-name.png')
   const digest = await assertUploadAndVault(page, request, png, pageRecord)
   const payload = await (await request.response())!.json() as { asset: AssetRef }

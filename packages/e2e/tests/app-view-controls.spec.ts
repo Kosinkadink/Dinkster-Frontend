@@ -17,7 +17,7 @@ async function controls(page: Page, width: number) {
       Colour: { widgetType: 'COLOR', options: {}, default: '#32e6c5' },
       Tags: { widgetType: 'LIST', options: {}, element: { widgetType: 'STRING', options: {} }, default: ['lake', 'morning'] },
       Integers: { widgetType: 'LIST', options: {}, element: { widgetType: 'INT', options: {} }, default: [7, 19] },
-      Floats: { widgetType: 'LIST', options: {}, element: { widgetType: 'FLOAT', options: { round: 0.25, precision: 2 } }, default: [1.25, -3.5] },
+      Floats: { widgetType: 'LIST', options: {}, element: { widgetType: 'FLOAT', options: { multiple: 0.25, precision: 2 } }, default: [1.25, -3.5] },
     }
     app.registerSchemas([
       { type: 'Controls', displayName: 'Controls', category: 'test', source: 'v3', isOutputNode: false,

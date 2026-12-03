@@ -555,6 +555,24 @@ describe('Dinkster schema wire', () => {
     }
   })
 
+  it('decodes a setting found upstream on an optional field with no default', () => {
+    const image = { kind: 'input', id: 'images', type: concrete('IMAGE') }
+    const setting = (row: Record<string, unknown>) => parseDinksterSchema('SettingsFixture', { outputNode: true, body: [image, {
+      kind: 'input', id: 'model', type: concrete('ASSET'), required: false, automatic: { upstream: 'model', input: 'images' }, ...row,
+    }] } as never)
+    const decoded = setting({})
+    expect(decoded.diagnostics).toEqual([])
+    expect(inputsOf(decoded.schema!).find((input) => input.id === 'model')?.automatic).toEqual({ upstream: 'model', input: 'images' })
+    const cfg = setting({ id: 'cfg', type: { kind: 'union', types: ['INT', 'FLOAT'] }, automatic: { upstream: 'cfg', input: 'images' } })
+    expect(inputsOf(cfg.schema!).find((input) => input.id === 'cfg')?.automatic).toEqual({ upstream: 'cfg', input: 'images' })
+    for (const invalid of [
+      { default: null, required: true }, { type: concrete('STRING'), default: 'x' }, { type: concrete('STRING') },
+      { automatic: { upstream: 'width', input: 'images' } }, { automatic: { upstream: 'model', input: 'images', extra: 1 } },
+    ]) {
+      expect(setting(invalid).schema).toBeUndefined()
+    }
+  })
+
   it('keeps socketless widget values positional and compilable in direct and nested inputs', () => {
     const fields = [
       { kind: 'input', id: 'color', type: concrete('STRING'), default: '#123456', pin: false, widget: { type: 'COLOR' } },
@@ -828,7 +846,7 @@ describe('Dinkster schema wire', () => {
   })
 
   it('renders numeric-only unions as FLOAT without changing imported numeric values or socket types', () => {
-    const widget = { type: 'NUMBER', min: 1, max: 1000, step: 0.01, round: false, display: 'number' }
+    const widget = { type: 'NUMBER', min: 1, max: 1000, step: 0.01, display: 'number' }
     for (const types of [['FLOAT', 'INT'], ['INT', 'FLOAT']]) {
       const decoded = parseDinksterSchema('NumericUnion', {
         schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
@@ -838,7 +856,7 @@ describe('Dinkster schema wire', () => {
       expect(decoded.diagnostics).toEqual([])
       expect(inputsOf(decoded.schema!)[0]).toMatchObject({
         type: { kind: 'union', names: types },
-        widget: { widgetType: 'FLOAT', default: 25, options: { min: 1, max: 1000, step: 0.01, round: false, display: 'number' } },
+        widget: { widgetType: 'FLOAT', default: 25, options: { min: 1, max: 1000, step: 0.01, display: 'number' } },
       })
       const resolve = (type: string) => type === 'NumericUnion' ? decoded.schema : undefined
       for (const value of [24, 23.976]) {
@@ -855,11 +873,11 @@ describe('Dinkster schema wire', () => {
         schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
         body: [{ kind: 'input', id: 'frame_rate', type: { kind: 'union', types }, required: true, widget: {
           type: 'REPRESENTATIONS', default: 'number', userSwitchable: false,
-          representations: [{ id: 'number', widget: { ...widget, round: 0.01 } }],
+          representations: [{ id: 'number', widget: { ...widget, precision: 2 } }],
         } }],
       })
       expect(represented.diagnostics).toEqual([])
-      expect(inputsOf(represented.schema!)[0]!.widget).toMatchObject({ widgetType: 'FLOAT', options: { round: 0.01 } })
+      expect(inputsOf(represented.schema!)[0]!.widget).toMatchObject({ widgetType: 'FLOAT', options: { precision: 2 } })
     }
   })
 

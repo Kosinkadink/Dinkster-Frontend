@@ -210,6 +210,7 @@ import {
   type ModelDownloadJob,
   type ModelDownloadRequirement,
   type ExecutionState,
+  type ExecutionSubmitter,
   type ExecutionStatus,
   type HistoryRunRecord,
   type LibraryRecord,
@@ -4791,10 +4792,7 @@ export class AppState {
     if (backend.protocol !== 'dinkster' || occurrences.length === 0) return
     const unchecked = (): void => publish([diag('warning', 'validation', 'asset.availability.unchecked',
       `Could not check workflow asset presence on ${backend.label}. No files were acquired.`)])
-    if (status !== 'connected') {
-      unchecked()
-      return
-    }
+    if (status !== 'connected') return
     const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
     const observation = backend.connection.checkAssetAvailability(occurrences.map(({ asset }) => asset.digest), {
       scope: 'local', signal,
@@ -11003,7 +11001,7 @@ export class AppState {
     artifact: CompileArtifact,
     plan: AdvancementPlan | BoardAdvancementPlan | undefined,
     timestamp?: number,
-    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string },
+    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string; readonly submittedBy?: ExecutionSubmitter },
   ): void {
     if (plan) this.advancementPlans.set(executionKey(ref), plan)
     // Belt-and-braces retention for artifacts that did not come through
@@ -11857,6 +11855,7 @@ export class AppState {
         installed = true
         this.installRun(ok.execution, artifact, advancement, undefined, { ...identity,
           ...(ok.jobRef === undefined ? {} : { jobRef: ok.jobRef }),
+          ...(ok.submittedBy === undefined ? {} : { submittedBy: ok.submittedBy }),
         })
         // Closing a Board does not cancel an accepted run; an explicit Stop does.
         if (controller.signal.aborted && controller.signal.reason === 'stop') void this.cancelExecution(ok.execution)
@@ -12075,6 +12074,7 @@ export class AppState {
       }
       this.installRun(submitted.execution, result.artifact, plan, undefined, {
         ...(submitted.jobRef === undefined ? {} : { jobRef: submitted.jobRef }),
+        ...(submitted.submittedBy === undefined ? {} : { submittedBy: submitted.submittedBy }),
         ...(sourceDocument?.sourceDocument === undefined ? {} : { sourceDocument: sourceDocument.sourceDocument }),
         workflowName,
       })
@@ -12169,6 +12169,7 @@ export class AppState {
         if (this.disposed) return
         this.installRun(ok.execution, artifact, plan, undefined, {
           ...(ok.jobRef === undefined ? {} : { jobRef: ok.jobRef }),
+          ...(ok.submittedBy === undefined ? {} : { submittedBy: ok.submittedBy }),
           ...(sourceDocument === undefined ? {} : { sourceDocument: sourceDocument.sourceDocument }),
           workflowName,
         })

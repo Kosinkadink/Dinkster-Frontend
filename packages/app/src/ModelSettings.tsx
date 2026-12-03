@@ -12,7 +12,8 @@ import type { DinksterConnection, ModelLocation, ModelProviderStatus, ModelSetti
 import { ProductButton, ProductCheckbox, ProductTextInput } from './ProductControls.js'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
-import { useAppMessage } from './locale.js'
+import { useAppMessage, useModelKindLabel } from './locale.js'
+import { placeLabel } from './storage-places.js'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
 import { copyText, createPageLoad, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput } from '@dinkster/ui'
@@ -22,7 +23,6 @@ export function ModelSettings(props: {
   readonly connection: Pick<DinksterConnection, 'fetchModelSettings' | 'updateModelSettings' | 'setModelLocationEnabled' | 'onMountsChanged'>
   readonly providerConnection?: ModelProviderConnection
   readonly visibilityConnection?: Pick<DinksterConnection, 'unhideModel'>
-  readonly backendLabel: string
   readonly backendUrl?: string
   readonly onChanged?: () => void
   readonly editLocation?: string | undefined
@@ -32,6 +32,8 @@ export function ModelSettings(props: {
   readonly onFailure?: ((detail: string) => void) | undefined
 }) {
   const message = useAppMessage()
+  const kindLabel = useModelKindLabel()
+  const folderName = (id: string) => placeLabel(message, id)
   const page = createPageLoad<{ state: ModelSettingsState; nativeChoice: boolean } | undefined>()
   const [providerStatus, setProviderStatus] = createSignal<Promise<ModelProviderStatus>>()
   const state = () => page.value()?.state
@@ -211,14 +213,14 @@ export function ModelSettings(props: {
   return <Show when={props.variant === 'storage'} fallback={<section class="runtime-settings project-folder-settings" data-testid="model-settings">
     <div class="runtime-settings-body">
       <div class="runtime-settings-toolbar">
-        <div><h3>{message('modelSettings.title')}</h3><p>{message('modelSettings.description', { machine: props.backendLabel })}</p></div>
+        <div><p>{message('modelSettings.description')}</p></div>
         <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); void load() }}>{message('projectFolders.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
       <ProductPageLoad page={page} read={readSettings} loadingLabel={message('projectFolders.loading')}>
       <Show when={state()}>{(current) => <>
         <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(providerStatus() === undefined ? {} : { initialStatus: providerStatus()! })} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => props.onChanged?.()} />}</Show>
-        <p>{message('modelSettings.project', { project: current().project })}</p>
+        <p>{message('modelSettings.project')}</p>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {
             if (props.focusHiddenModels) queueMicrotask(() => { if (element.isConnected) element.scrollIntoView({ block: 'start' }) })
@@ -236,7 +238,7 @@ export function ModelSettings(props: {
         <Show when={!current().changesAllowed}><ProductNotice tone="warning">{message('projectFolders.disabled')}</ProductNotice></Show>
         <Show when={current().restartRequired}><ProductNotice tone="warning">{message('modelSettings.restart')}</ProductNotice></Show>
         <ProductField controlId="model-download-location" label={message('modelSettings.download')} layout="stack">
-          <ProductSelect id="model-download-location" selectedId={current().settings.downloadLocation ?? ''} disabled={disabled() || !current().settings.locations.some((row) => row.mode === 'readwrite')} options={current().settings.locations.filter((row) => row.mode === 'readwrite').map((row) => ({ id: row.id, value: row.id, label: `${row.id} - ${row.path}` }))} onSelect={(option) => void save(current().settings.locations, option.value)} />
+          <ProductSelect id="model-download-location" selectedId={current().settings.downloadLocation ?? ''} disabled={disabled() || !current().settings.locations.some((row) => row.mode === 'readwrite')} options={current().settings.locations.filter((row) => row.mode === 'readwrite').map((row) => ({ id: row.id, value: row.id, label: `${folderName(row.id)} - ${row.path}` }))} onSelect={(option) => void save(current().settings.locations, option.value)} />
         </ProductField>
         <Show when={current().settings.downloadLocation === null}><ProductNotice tone="info">{message('modelSettings.noDownload')}</ProductNotice></Show>
         <ol class="project-folder-list">
@@ -244,16 +246,16 @@ export function ModelSettings(props: {
             const location = () => current().locations.find((row) => row.id === locationId)!
             return <li data-model-location={locationId}>
               <div class="project-folder-facts">
-                <strong>{locationId}</strong><code>{location().path}</code>
-                <span>{location().kind || message('modelSettings.layout')} - {message(location().mode === 'read' ? 'projectFolders.read' : 'projectFolders.readwrite')}</span>
+                <strong>{folderName(locationId)}</strong><code>{location().path}</code>
+                <span>{location().kind ? message('modelSettings.kindFolder', { kind: kindLabel(location().kind!) }) : message('modelSettings.layout')} - {message(location().mode === 'read' ? 'projectFolders.read' : 'projectFolders.readwrite')}</span>
                 <Show when={!location().active}><span>{message('modelSettings.inactive')}</span></Show>
                 <ProductField controlId={`model-visibility-${locationId}`} label={message('modelSettings.visibility')} layout="stack">
                   <ProductSelect id={`model-visibility-${locationId}`} selectedId={location().visibility} disabled={disabled()} options={visibilityOptions()} onSelect={(option) => update({ id: locationId, path: location().path, mode: location().mode, visibility: option.value, ...(location().kind === undefined ? {} : { kind: location().kind! }) })} />
                 </ProductField>
-                <label class="project-folder-shared"><ProductCheckbox checked={location().enabled} disabled={disabled() || location().visibility === 'always-on'} ariaLabel={message('modelSettings.enabled', { folder: locationId })} onChange={(enabled) => void perform(() => props.connection.setModelLocationEnabled(locationId, enabled))} />{message('modelSettings.enabled', { folder: locationId })}</label>
+                <label class="project-folder-shared"><ProductCheckbox checked={location().enabled} disabled={disabled() || location().visibility === 'always-on'} ariaLabel={message('modelSettings.enabled', { folder: folderName(locationId) })} onChange={(enabled) => void perform(() => props.connection.setModelLocationEnabled(locationId, enabled))} />{message('modelSettings.enabled', { folder: folderName(locationId) })}</label>
               </div>
               <div class="project-folder-actions">
-                <ProductButton icon={Copy} disabled={busy()} onClick={() => void copy(location().path)}>{message('assetLocation.copy')}</ProductButton>
+                <ProductButton icon={Copy} disabled={busy()} onClick={() => void copy(location().path)}>{message('modelSettings.copy')}</ProductButton>
                 <Show when={nativeChoice() && desktopFileBridge()?.revealModelLocation}><ProductButton icon={ExternalLink} disabled={busy()} onClick={() => void reveal(locationId)}>{message('modelSettings.reveal')}</ProductButton></Show>
                 <ProductButton icon={Pencil} disabled={disabled()} onClick={() => startEdit(location(), current().revision)}>{message('modelSettings.edit')}</ProductButton>
                 <ProductButton icon={Trash2} disabled={disabled()} onClick={() => setRemoving(locationId)}>{message('modelSettings.remove')}</ProductButton>
@@ -262,7 +264,7 @@ export function ModelSettings(props: {
           }}</For>
         </ol>
         <Show when={removing()}><div class="project-folder-removal">
-          <ProductNotice tone="warning">{message('modelSettings.removeNotice', { folder: removing()! })}</ProductNotice>
+          <ProductNotice tone="warning">{message('modelSettings.removeNotice', { folder: folderName(removing()!) })}</ProductNotice>
           <div class="project-folder-actions">
             <ProductButton icon={X} disabled={busy()} onClick={() => setRemoving(undefined)}>{message('projectFolders.cancel')}</ProductButton>
             <ProductButton icon={Trash2} variant="danger" disabled={disabled()} onClick={remove}>{message('modelSettings.remove')}</ProductButton>

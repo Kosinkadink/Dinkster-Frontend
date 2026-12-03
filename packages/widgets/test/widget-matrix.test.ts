@@ -232,14 +232,14 @@ describe('compact display through the real registered views', () => {
     expect(rec.actions).toEqual(viewId === 'core.compositor' ? [] : ['widget.edit'])
   })
 
-  it('shows list numbers with the element step as minimum precision without changing stored values', () => {
+  it('shows all stored list digits independently of the element step', () => {
     const view = registry.viewsFor('LIST').find((candidate) => candidate.id === 'core.list')!
     const rec = recordingBuilder()
     const values = [0.5019607843137255, 1, -0.0000102, 0.1 + 0.2]
     view.drawCompact(rec.builder, values, {
       widgetType: 'LIST', options: {}, element: { widgetType: 'FLOAT', options: { step: 0.1 } },
     }, editable)
-    expect(displayed(rec.texts)).toEqual(['0.502, 1.0, -0.0000102, 0.3'])
+    expect(displayed(rec.texts)).toEqual(['0.5019607843137255, 1.0, -0.0000102, 0.30000000000000004'])
     expect(values).toEqual([0.5019607843137255, 1, -0.0000102, 0.30000000000000004])
   })
 

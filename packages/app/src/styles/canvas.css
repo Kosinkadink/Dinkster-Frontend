@@ -479,6 +479,19 @@
   transform-origin: 0 0;
 }
 
+/* A Load node a file drop is adding: drawn, not yet part of the workflow; only its Stop link takes the pointer. */
+.canvas-pending-drop { pointer-events: none; }
+.canvas-pending-drop-node { display: block; }
+.canvas-pending-drop .node-editor-space-world { pointer-events: auto; }
+.canvas-pending-drop-picture {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 var(--dinkster-space-8);
+}
+/* The node being added replaces the empty-canvas hint as soon as it is drawn. */
+.graph-editor-with-gallery:has(.canvas-pending-drop) .dinkster-canvas-hint { display: none; }
+
 /* The picture is as tall as the node's layout gives it, or as its bottom edge is being dragged. */
 .node-editor-space-world .dinkster-canvas-editor-picture {
   height: var(--node-editor-picture-height);
