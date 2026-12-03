@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { formatReadOnlyWidgetValue, typeExprFromTypeId, typeProblemWords, type NodeProgress, type TypeDisplayNames, type TypeExpr } from '@dinkster/core'
-import { ProductShortcutText } from '@dinkster/ui'
+import { ProductShortcutText, ProductScrollbar } from '@dinkster/ui'
 import {
   boundarySceneId,
   nodesInGroup,
@@ -579,6 +579,7 @@ export function CanvasSemanticNavigator(props: {
           </div>
         )}</For>
       </div>
+      <ProductScrollbar />
       <span id={helpId()} class="canvas-semantic-help">
         <ProductShortcutText text={message('canvas.navigator.help')} />
       </span>

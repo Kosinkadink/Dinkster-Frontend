@@ -15,7 +15,7 @@ import {
 import { assetRowThumbnails, createPreviewLoader } from '../../app/src/node-previews.js'
 import pictureUrl from '../../e2e/fixtures/media-overlay/with_metadata.png?url'
 import videoUrl from '../../e2e/fixtures/media-overlay/visible-2s.webm?url'
-import { CanvasEditorSpace, CanvasFileCopy, ProductSection } from '../src/index.js'
+import { CanvasEditorSpace, CanvasFileCopy, ProductSection, ProductScrollbar } from '../src/index.js'
 
 const asset = (name: string, mediaType = 'image/png', fill = 'a'): Json => ({
   digest: `blake3:${fill.repeat(64)}`, name, mediaType, size: 100, virtualPath: `input/${name}`,
@@ -162,7 +162,7 @@ function FilePreviewCard(props: { example: FileExample; theme: 'dark' | 'light';
     draw()
     onCleanup(() => { loader.dispose?.(); renderer.dispose(); delete canvas.dataset.ready })
   })
-  return <figure class="dinkster-canvas-example"><figcaption>{props.example.title}</figcaption>
+  return <><figure class="dinkster-canvas-example"><figcaption>{props.example.title}</figcaption>
     <Show when={props.example.copy !== undefined} fallback={<canvas ref={canvas} />}>
     <div class="dinkster-canvas-example-stage">
       <canvas ref={canvas} />
@@ -181,7 +181,7 @@ function FilePreviewCard(props: { example: FileExample; theme: 'dark' | 'light';
       </CanvasEditorSpace>}</Show>
     </div>
     </Show>
-  </figure>
+  </figure><ProductScrollbar /></>
 }
 
 export function RowFilePreviewsGallery(props: { theme: 'dark' | 'light'; registry: WidgetRegistry }) {

@@ -210,6 +210,7 @@ import {
   type ModelDownloadJob,
   type ModelDownloadRequirement,
   type ExecutionState,
+  type ExecutionSubmitter,
   type ExecutionStatus,
   type HistoryRunRecord,
   type LibraryRecord,
@@ -3414,6 +3415,13 @@ export class AppState {
   private readonly workspaceExecutionEvents = new Set<string>()
   private readonly pendingExecutionEvents = new Map<string, Promise<void>>()
   private readonly receiveWorkspaceEvent = (event: MessageEvent<unknown>): void => this.receiveWorkspaceExecution(event.data)
+  private readonly handleBeforeUnload = (event: BeforeUnloadEvent): void => {
+    if (!this.pages.tabs().some((tab) => isPageTab(tab)
+      ? this.pages.descriptor(tab.pageId)?.dirty?.() === true
+      : this.isTabDirty(tab.id))) return
+    event.preventDefault()
+    event.returnValue = ''
+  }
   private readonly handlePageHide = (event: PageTransitionEvent): void => {
     if (event.persisted) {
       this.flushPersistTabs(true)
@@ -3863,7 +3871,7 @@ export class AppState {
     this.tabViewStates.set(tabViewStates)
     this.tabs.set(tabs)
     this.dirtyTabs.set(new Set(tabs.filter((tab) => !tab.execution && (persisted !== undefined || local.protocol !== 'dinkster') &&
-      persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.unsaved !== false).map((tab) => tab.id)))
+      persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.unsaved !== false && !this.isEmptyUnsavedTab(tab)).map((tab) => tab.id)))
     for (const tab of tabs) if (!this.isTabDirty(tab.id) && !this.savedWorkflows.has(tab.id) && !this.libraryLinks.has(tab.id)) {
       this.savedWorkflows.set(tab.id, {
         token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
@@ -3915,6 +3923,7 @@ export class AppState {
     // page going away would never reach storage. pagehide is the last
     // reliable moment to write (fires for close, navigation, AND bfcache
     // entry, unlike beforeunload). Guarded: absent outside the browser.
+    globalThis.window?.addEventListener('beforeunload', this.handleBeforeUnload)
     globalThis.window?.addEventListener('pagehide', this.handlePageHide)
     globalThis.window?.addEventListener('pageshow', this.handlePageShow)
     this.unsubscribePackLocale = activeLocale.subscribe(() => {
@@ -4000,6 +4009,7 @@ export class AppState {
     this.workspaceEvents?.removeEventListener?.('message', this.receiveWorkspaceEvent)
     this.workspaceEvents?.close?.()
     globalThis.removeEventListener?.('storage', this.receiveStorage)
+    globalThis.window?.removeEventListener('beforeunload', this.handleBeforeUnload)
     globalThis.window?.removeEventListener('pagehide', this.handlePageHide)
     globalThis.window?.removeEventListener('pageshow', this.handlePageShow)
     for (const entry of this.collabTabs.get().values()) {
@@ -4249,7 +4259,7 @@ export class AppState {
         if (!tab) {
           tab = this.makeTab(record.document, record.title, undefined, record.editorKind ?? GRAPH_EDITOR_KIND)
           this.workspaceRecoveryDocuments.delete(record.id)
-          this.markTabDirty(tab.id)
+          this.markTabDirty(tab)
         } else {
           const editorKind = isSessionOnlyEditorKind(tab.editorKind)
             ? tab.editorKind
@@ -4777,10 +4787,7 @@ export class AppState {
     if (backend.protocol !== 'dinkster' || occurrences.length === 0) return
     const unchecked = (): void => publish([diag('warning', 'validation', 'asset.availability.unchecked',
       `Could not check workflow asset presence on ${backend.label}. No files were acquired.`)])
-    if (status !== 'connected') {
-      unchecked()
-      return
-    }
+    if (status !== 'connected') return
     const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
     const observation = backend.connection.checkAssetAvailability(occurrences.map(({ asset }) => asset.digest), {
       scope: 'local', signal,
@@ -4891,7 +4898,7 @@ export class AppState {
         }
         this.documentPersistenceDirty.add(id)
         reconcileGraphNavigation(tab)
-        this.markTabDirty(id)
+        this.markTabDirty(tab)
         this.schedulePersistTabs()
         this.refreshWorkflowAssets(tab)
         if (this.problemWireChecks.has(tab.store)) this.refreshProblemWires(tab)
@@ -6898,7 +6905,7 @@ export class AppState {
       return DUPLICATE_WORKFLOW_NAME
     const latest = this.lastEndedExecutionForTab(tab)
     if (latest !== undefined) this.clearedTabResults.update((results) => new Map(results).set(tab.id, latest.key))
-    this.markTabDirty(tab.id)
+    this.markTabDirty(tab)
     this.tabs.update((list) => list.map((candidate) => candidate === tab ? { ...tab, title } : candidate))
     await this.workspaceOperationSubmission
     if (this.tabs.get().find((candidate) => candidate.id === tab.id)?.title !== title) return DUPLICATE_WORKFLOW_NAME
@@ -7183,9 +7190,21 @@ export class AppState {
     return this.dirtyTabs.get().has(tabId)
   }
 
-  private markTabDirty(tabId: string): void {
-    if (this.dirtyTabs.get().has(tabId)) return
-    this.dirtyTabs.update((ids) => new Set(ids).add(tabId))
+  private isEmptyUnsavedTab(tab: Tab): boolean {
+    return this.savedWorkflows.get(tab.id)?.recordId === undefined && !this.libraryLinks.has(tab.id) &&
+      Object.values(tab.store.doc.graphs).every((graph) => Object.keys(graph.nodes).length === 0)
+  }
+
+  private markTabDirty(tab: Tab): void {
+    const tabId = tab.id
+    const dirty = !this.isEmptyUnsavedTab(tab)
+    if (this.dirtyTabs.get().has(tabId) === dirty) return
+    this.dirtyTabs.update((ids) => {
+      const next = new Set(ids)
+      if (dirty) next.add(tabId)
+      else next.delete(tabId)
+      return next
+    })
   }
 
   private markTabClean(tabId: string): void {
@@ -8054,7 +8073,7 @@ export class AppState {
       tab.instancePath.set(prior.instancePath.get())
     }
     this.replaceProblems(tab.id, [])
-    this.markTabDirty(tab.id) // shared edits are library-unpersisted work
+    this.markTabDirty(tab) // shared edits are library-unpersisted work
     this.followLatestExecution(tab.id)
     this.releaseFrozenPin(tab.id) // a displaced frozen view drops its pin
     this.tabTargets.update((targets) => new Map(targets).set(tab.id, backend.id))
@@ -8393,11 +8412,11 @@ export class AppState {
       // Load/translation warnings belong to the tab they describe: a
       // same-lineage replacement swaps them out; other tabs keep theirs.
       this.replaceProblems(tab.id, loaded.diagnostics)
-      this.markTabDirty(tab.id)
       this.followLatestExecution(tab.id) // a replaced document starts unpinned
       this.dropTabTarget(tab.id) // ... and untargeted
       this.libraryLinks.delete(tab.id) // ... and unlinked (openFromLibrary relinks)
       this.setSavedWorkflow(tab.id, { token: uuidv4() })
+      this.markTabDirty(tab)
       this.dropCollabFor(tab.id) // a replaced shared tab leaves its session
       this.releaseFrozenPin(tab.id) // a displaced frozen view drops its pin
       // Session-keyed caches (sourceDocCache etc.) die with the replaced Tab.
@@ -9022,7 +9041,7 @@ export class AppState {
     }
     if (saved.sourceDigest !== undefined && tab.title === saved.title &&
       persistedWorkflowDigest(tab.store.doc) === saved.sourceDigest) this.markTabClean(tab.id)
-    else this.markTabDirty(tab.id)
+    else this.markTabDirty(tab)
     this.refreshBoardWorkflowPresence()
   }
 
@@ -10927,7 +10946,7 @@ export class AppState {
     artifact: CompileArtifact,
     plan: AdvancementPlan | BoardAdvancementPlan | undefined,
     timestamp?: number,
-    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string },
+    identity?: { readonly jobRef?: string; readonly sourceDocument?: string; readonly workflowName?: string; readonly submittedBy?: ExecutionSubmitter },
   ): void {
     if (plan) this.advancementPlans.set(executionKey(ref), plan)
     // Belt-and-braces retention for artifacts that did not come through
@@ -11781,6 +11800,7 @@ export class AppState {
         installed = true
         this.installRun(ok.execution, artifact, advancement, undefined, { ...identity,
           ...(ok.jobRef === undefined ? {} : { jobRef: ok.jobRef }),
+          ...(ok.submittedBy === undefined ? {} : { submittedBy: ok.submittedBy }),
         })
         // Closing a Board does not cancel an accepted run; an explicit Stop does.
         if (controller.signal.aborted && controller.signal.reason === 'stop') void this.cancelExecution(ok.execution)
@@ -11999,6 +12019,7 @@ export class AppState {
       }
       this.installRun(submitted.execution, result.artifact, plan, undefined, {
         ...(submitted.jobRef === undefined ? {} : { jobRef: submitted.jobRef }),
+        ...(submitted.submittedBy === undefined ? {} : { submittedBy: submitted.submittedBy }),
         ...(sourceDocument?.sourceDocument === undefined ? {} : { sourceDocument: sourceDocument.sourceDocument }),
         workflowName,
       })
@@ -12093,6 +12114,7 @@ export class AppState {
         if (this.disposed) return
         this.installRun(ok.execution, artifact, plan, undefined, {
           ...(ok.jobRef === undefined ? {} : { jobRef: ok.jobRef }),
+          ...(ok.submittedBy === undefined ? {} : { submittedBy: ok.submittedBy }),
           ...(sourceDocument === undefined ? {} : { sourceDocument: sourceDocument.sourceDocument }),
           workflowName,
         })

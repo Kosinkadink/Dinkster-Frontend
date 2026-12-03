@@ -10,6 +10,7 @@
  * the framework-free badge-info.ts helpers), resolved lazily at render.
  */
 
+import { ProductScrollbar } from '@dinkster/ui'
 import { For, Show } from 'solid-js'
 import type { NodeBadge } from '@dinkster/canvas'
 import Check from 'lucide-solid/icons/check'
@@ -135,6 +136,7 @@ export function BadgePopover(props: {
           )}
         </Show>
       </Show>
+      <ProductScrollbar inside />
     </div>
   )
 }

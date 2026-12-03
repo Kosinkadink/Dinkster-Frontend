@@ -597,7 +597,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'NUMBER':
-      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'round', 'offset', 'special', 'reason'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'], where, diags)
       for (const key of ['min', 'max', 'step', 'offset']) {
         const value = descriptor[key]
         const finiteNumber = typeof value === 'number' && Number.isFinite(value)
@@ -625,10 +625,16 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
         throw new Error(`${where}.step must be positive`)
       }
       if (
-        descriptor['round'] !== undefined && descriptor['round'] !== false &&
-        (typeof descriptor['round'] !== 'number' || !Number.isFinite(descriptor['round']) || descriptor['round'] <= 0)
+        descriptor['precision'] !== undefined &&
+        (typeof descriptor['precision'] !== 'number' || !Number.isInteger(descriptor['precision']) || descriptor['precision'] < 0 || descriptor['precision'] > 100)
       ) {
-        throw new Error(`${where}.round must be false or a finite positive number`)
+        throw new Error(`${where}.precision must be a whole number from 0 to 100`)
+      }
+      if (
+        descriptor['multiple'] !== undefined &&
+        (typeof descriptor['multiple'] !== 'number' || !Number.isFinite(descriptor['multiple']) || descriptor['multiple'] <= 0)
+      ) {
+        throw new Error(`${where}.multiple must be a finite positive number`)
       }
       if (descriptor['special'] !== undefined) {
         const special = descriptor['special']
@@ -647,7 +653,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       if (descriptor['reason'] !== undefined && (typeof descriptor['reason'] !== 'string' || descriptor['reason'] === '')) {
         throw new Error(`${where}.reason must be non-empty text`)
       }
-      if (['min', 'max', 'step', 'display', 'round', 'offset', 'special', 'reason'].every((key) => descriptor[key] === undefined)) {
+      if (['min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'].every((key) => descriptor[key] === undefined)) {
         throw new Error(`${where} requires a constraint`)
       }
       return
@@ -790,8 +796,8 @@ function validateStrictWidgetBinding(descriptor: Record<string, unknown>, type: 
       if (numericKind === undefined) {
         throw new Error(`${where} requires INT, FLOAT, or their numeric-only union`)
       }
-      if (descriptor['round'] !== undefined && numericKind !== 'FLOAT') {
-        throw new Error(`${where}.round requires FLOAT`)
+      if ((descriptor['precision'] !== undefined || descriptor['multiple'] !== undefined) && numericKind !== 'FLOAT') {
+        throw new Error(`${where}.precision and multiple require FLOAT`)
       }
       if (numericKind === 'INT') {
         for (const key of ['min', 'max', 'step']) {
@@ -880,7 +886,8 @@ function widgetFor(
       max?: unknown
       step?: unknown
       display?: unknown
-      round?: unknown
+      precision?: unknown
+      multiple?: unknown
       multiline?: unknown
       placeholder?: unknown
       dynamicPrompts?: unknown
@@ -1181,9 +1188,8 @@ function widgetFor(
             )
           }
         }
-        if (descriptor.round !== undefined) {
-          options['round'] = descriptor.round
-        }
+        if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
+        if (descriptor.multiple !== undefined) options['multiple'] = descriptor.multiple
         // Values allowed outside the limits and off the step, each with its label.
         const special = numberSpecialValues(descriptor.special, isInt)
         if (special.length > 0) options['special'] = special

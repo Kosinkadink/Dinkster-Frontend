@@ -89,11 +89,10 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* Scrolls without a bar when the window is too short for every toggle: a
+     bar would cover the icons that fill the rail's width. */
   overflow-y: auto;
-  scrollbar-width: none;
 }
-
-.sidebar-toggle-stack::-webkit-scrollbar { display: none; }
 .sidebar-toggle-group { display: flex; flex-direction: column; align-items: center; gap: var(--dinkster-space-4); width: 100%; }
 
 .sidebar-button {
@@ -396,15 +395,12 @@
   overflow-x: auto;
   overflow-y: hidden;
   border-bottom: 0;
-  scrollbar-width: none;
 }
-.dock-zone-tabs .product-tabs-header .product-tablist::-webkit-scrollbar { display: none; }
-/* The strip's own thin scroll bar, drawn over its bottom edge without taking height. */
-.dock-zone-tab-scrollbar { position: absolute; z-index: 1; height: var(--dinkster-space-8); pointer-events: none; }
-.dock-zone-tab-scrollbar[hidden] { display: none; }
-.dock-zone-tab-scrollbar-thumb { position: absolute; top: 0; bottom: 0; min-width: var(--dinkster-space-24); border: var(--dinkster-border-width) solid transparent; border-radius: var(--dinkster-radius-card); background-color: var(--dinkster-border-subtle); background-clip: padding-box; pointer-events: auto; touch-action: none; }
-.dock-zone-tab-scrollbar-thumb:hover { background-color: var(--dinkster-border-hover); }
-.dock-zone-tab-scrollbar-thumb[data-dragging='true'] { background-color: var(--dinkster-border-strong); }
+/* The strip's bar sits two pixels under the selected tab's underline, over the
+   strip's bottom edge without taking height; only its thumb takes the pointer,
+   so the panel body under it stays reachable. */
+.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x'] { translate: 0 calc(var(--dinkster-scrollbar-size) - var(--dinkster-space-4) + 2px); pointer-events: none; }
+.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x'] > .dinkster-scrollbar-thumb { pointer-events: auto; }
 .dock-zone-tabs .product-tab { position: relative; flex: none; min-width: 64px; border-radius: var(--dinkster-radius-control); background: transparent; border-color: transparent; }
 .dock-zone-tabs .product-tab[aria-selected='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); }
 .dock-zone-tabs .product-tab-mark { border: 0; }

@@ -384,7 +384,7 @@ describe('dropped image insertion', () => {
         digest, name: 'server-name-2.png', size: 73, mediaType: 'image/png', virtualPath: 'imports/scene/server-name-2.png',
       } } },
     }] } })
-    expect(p.onInserted).toHaveBeenCalledWith('n1')
+    expect(p.onInserted).toHaveBeenCalledWith('n1', 'Load Image')
   })
 
   it.each([false, true])('waits for image admission result %s before selecting or completing', async (accepted) => {
@@ -400,7 +400,7 @@ describe('dropped image insertion', () => {
     expect(p.onInserted).not.toHaveBeenCalled()
     settle(accepted)
     expect(await pending).toBe(accepted ? 'inserted' : 'rejected')
-    expect(p.onInserted.mock.calls).toEqual(accepted ? [['n1']] : [])
+    expect(p.onInserted.mock.calls).toEqual(accepted ? [['n1', 'Load Image']] : [])
   })
 
   it.each([
@@ -431,6 +431,24 @@ describe('dropped image insertion', () => {
     expect(p.dispatch.mock.calls[0]![0]).toMatchObject({ command: 'batch', params: { invocations: [{
       command: 'node.add', params: { type: 'pack.synthetic_media_loader', values: { source: { mediaType } } },
     }] } })
+  })
+
+  it('inserts Load Video for a dropped MP4 even when Load Audio also accepts video', async () => {
+    const audio = {
+      ...schema, type: 'dinkster.audio.load_audio', displayName: 'Load Audio',
+      body: [{ ...schema.body[0]!, id: 'audio', widget: { widgetType: 'ASSET', kind: 'media/audio', options: { accept: ['audio/*', 'video/*'] } } }],
+    } as NodeSchema
+    const video = {
+      ...schema, type: 'dinkster.video.load_video', displayName: 'Load Video',
+      body: [{ ...schema.body[0]!, id: 'file', widget: { widgetType: 'ASSET', kind: 'media/video', options: { accept: ['video/*'] } } }],
+    } as NodeSchema
+    const uploaded = { ...asset, name: 'clip.mp4', mediaType: 'video/mp4' }
+    const p = { ...base(), mediaType: 'video/mp4', upload: async () => uploaded, schemas: () => [audio, video] }
+    await expect(insertDroppedImage(p)).resolves.toBe('inserted')
+    expect(p.dispatch.mock.calls[0]![0]).toMatchObject({ command: 'batch', params: { invocations: [{
+      command: 'node.add', params: { type: 'dinkster.video.load_video', values: { file: uploaded } },
+    }] } })
+    expect(p.onInserted).toHaveBeenCalledWith('n1', 'Load Video')
   })
 
   it('refuses stale owners and upload failures without graph mutation', async () => {

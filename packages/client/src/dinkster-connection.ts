@@ -3070,10 +3070,12 @@ export class DinksterConnection {
         | Record<string, unknown>
         | undefined
       const jobRef = typeof accepted?.['jobRef'] === 'string' ? accepted['jobRef'] : undefined
+      const submittedBy = decodeExecutionSubmitter(accepted?.['submittedBy'])
       return {
         ok: true,
         execution: this.executionFor(jobId),
         ...(jobRef !== undefined ? { jobRef } : {}),
+        ...(submittedBy !== undefined ? { submittedBy } : {}),
       }
     }
     return post()

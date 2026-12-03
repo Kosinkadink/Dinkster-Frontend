@@ -45,6 +45,7 @@ import {
   ProductSection,
   canvasEditorIcons,
   type CanvasCurveStrip,
+  ProductScrollbar,
 } from '../src/index.js'
 import { MARGIN } from './row-editing.js'
 import trimThumbnail from '../../e2e/fixtures/media-overlay/with_metadata.png?url'
@@ -478,7 +479,7 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
       })
   }
   return (
-    <figure class="dinkster-canvas-example">
+    <><figure class="dinkster-canvas-example">
       <div class="dinkster-canvas-example-stage">
         <canvas ref={canvas} role="img" aria-label={`${props.example.caption} in ${props.theme} theme`}
           data-testid={`in-node-editor-${props.example.id}`} />
@@ -496,7 +497,7 @@ export function InNodeEditorExampleCard(props: { example: InNodeEditorExample; t
         </For>
       </div>
       <figcaption class="dinkster-metadata">{`Card ${props.example.card}: ${props.example.caption}`}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
