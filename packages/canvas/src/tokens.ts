@@ -1045,6 +1045,7 @@ export const previousCanvasTypePaint: Pick<DesignTokens, 'typeColors' | 'typeFal
     IMAGE: '#64B5F6',
     LATENT: '#FF9CF9',
     MASK: '#81C784',
+    REGION: '#EF9873',
     MODEL: '#B39DDB',
     STYLE_MODEL: '#C2FFAE',
     VAE: '#FF6E6E',
@@ -1154,7 +1155,7 @@ export function canvasTypePaintForTheme(theme: 'dark' | 'light'): Pick<DesignTok
         INT: '#9D59BA', BOOLEAN: '#CC4077', COMBO: '#86716A',
       } : {
         CLIP: '#A18600', CLIP_VISION: '#6E8E90', CONDITIONING: '#BA7B24', CONTROL_NET: '#489778',
-        IMAGE: '#4F8EC1', LATENT: '#B770B2', MASK: '#609563', MODEL: '#9280B3',
+        IMAGE: '#4F8EC1', LATENT: '#B770B2', MASK: '#609563', REGION: '#B45D34', MODEL: '#9280B3',
         STYLE_MODEL: '#6F9264', VAE: '#DE6060', NOISE: '#888888', GUIDER: '#3C9595',
         SAMPLER: '#A67F7F', SIGMAS: '#739073', TAESD: '#9A8751',
       }),
@@ -1261,6 +1262,7 @@ export function typeColor(tokens: DesignTokens, typeName: string): string {
   // base element (single canonical parser, core-owned).
   let base = typeName
   for (let inner = parseListTypeId(base) ?? parseAssetTypeId(base); inner !== undefined; inner = parseListTypeId(base) ?? parseAssetTypeId(base)) base = inner
+  const canonical = base
   base = typeDisplayAliases[base] ?? base
   const namespaced = base.startsWith('comfy.') || base.startsWith('core.')
     ? base.slice(base.indexOf('.') + 1)
@@ -1269,7 +1271,7 @@ export function typeColor(tokens: DesignTokens, typeName: string): string {
   // like an inherited member (e.g. 'constructor') must miss, not resolve.
   const colorOf = (key: string): string | undefined =>
     Object.hasOwn(tokens.typeColors, key) ? tokens.typeColors[key] : undefined
-  const known = colorOf(base) ?? colorOf(namespaced.toUpperCase())
+  const known = colorOf(canonical) ?? colorOf(base) ?? colorOf(namespaced.toUpperCase())
   if (known) return known
   let h = 0
   for (let i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) >>> 0
