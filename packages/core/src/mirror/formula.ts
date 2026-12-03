@@ -42,7 +42,7 @@ export const MAX_FORMULA_TEXT_VALUE = 65536
 const MAX_ROUND_DIGITS = 32n
 const MAX_FIXED_DIGITS = 12n
 
-export const FORMULA_ASSET_FACTS = ['width', 'height', 'frames', 'fps', 'duration', 'kind', 'filename'] as const
+export const FORMULA_ASSET_FACTS = ['width', 'height', 'frames', 'fps', 'duration', 'kind', 'filename', 'sizes'] as const
 
 const VALUE_KINDS = ['int', 'float', 'bool', 'text', 'choice'] as const
 type ValueKind = (typeof VALUE_KINDS)[number]
@@ -626,13 +626,14 @@ const ARITY: Readonly<Record<string, readonly [number, number | null]>> = {
   get: [3, 3],
   linked: [1, 1],
   linked_type: [1, 1],
+  list_count: [1, 1],
   index: [0, 0],
   key: [0, 0],
   known: [1, 1],
   previous: [1, 1],
   ...Object.fromEntries(FORMULA_ASSET_FACTS.map((fact) => [fact, [1, 1] as const])),
 }
-const NAME_FACTS = new Set<string>(['linked', 'linked_type', ...FORMULA_ASSET_FACTS])
+const NAME_FACTS = new Set<string>(['linked', 'linked_type', 'list_count', ...FORMULA_ASSET_FACTS])
 
 // ---------------------------------------------------------------------------
 // Reading the text: a Python expression subset with Python's tree shape
@@ -1251,7 +1252,7 @@ class Checker {
     if (NAME_FACTS.has(name)) {
       const target = dotted(node.args[0]!)
       const allowed =
-        name === 'linked' || name === 'linked_type'
+        name === 'linked' || name === 'linked_type' || name === 'list_count'
           ? (this.scope.inputs ?? new Set<string>())
           : new Set([...(this.scope.assets ?? []), ...(this.scope.inputs ?? [])])
       if (target === undefined || !allowed.has(target)) refuse(`${name}() takes the name of an input`)
@@ -1283,7 +1284,7 @@ class Checker {
         !(
           argument.type === 'call' &&
           argument.func.type === 'name' &&
-          (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name)
+          (argument.func.name === 'list_count' || (FORMULA_ASSET_FACTS as readonly string[]).includes(argument.func.name))
         )
       ) {
         refuse('known() takes a name or a fact')

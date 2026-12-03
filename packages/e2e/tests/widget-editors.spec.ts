@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, nativeTest as base, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { waitForProductFonts } from '../visual.js'
 
 const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, { option: true }] })
 
@@ -465,7 +466,12 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
     profile: null, signIn: { state: 'idle' },
     machinesUrl: 'https://account.example.test/account/security#signed-in-computers',
   } }))
-  await page.route('/api/machines', (route) => route.fulfill({ json: { machines } }))
+  let answerMachines!: (fail: boolean) => void
+  let machineReads = 0
+  await page.route('/api/machines', async (route) => {
+    const fail = ++machineReads <= 2 && await new Promise<boolean>((resolve) => { answerMachines = resolve })
+    await route.fulfill(fail ? { status: 500, json: { error: 'unavailable' } } : { json: { machines } })
+  })
   await page.route('/api/machines/*/trust', (route) => {
     expect(route.request().method()).toBe('PUT')
     expect(new URL(route.request().url()).pathname).toBe('/api/machines/OfficePC/trust')
@@ -495,6 +501,34 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   const rowStop = laptop.locator('.dinkster-setting-row').getByRole('button', { name: 'Stop trusting', exact: true })
   const confirmation = laptop.locator('.dinkster-confirmation')
   const accountLink = settings.getByRole('link', { name: 'Computers signed in to your account', exact: true })
+  const heading = settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })
+  const description = settings.getByText('A node that uses a secret runs only on a trusted machine.', { exact: true })
+  const known = async () => {
+    const positions = []
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 1000 })
+      await expect(heading).toBeVisible()
+      await expect(description).toBeVisible()
+      await expect(accountLink).toBeVisible()
+      await waitForProductFonts(page)
+      positions.push(await Promise.all([heading.boundingBox(), description.boundingBox(), accountLink.boundingBox()]))
+    }
+    return positions
+  }
+  await expect(settings.getByRole('status')).toHaveText('Loading machines...')
+  const pendingPositions = await known()
+  await expect(settings.getByRole('switch')).toHaveCount(0)
+  answerMachines(true)
+  await expect(settings).toContainText('Could not load machines')
+  const retryBox = await settings.getByRole('button', { name: 'Try again', exact: true }).boundingBox()
+  expect(retryBox!.width).toBe(retryBox!.height)
+  expect(await known()).toEqual(pendingPositions)
+  await settings.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(settings.getByRole('status')).toHaveText('Loading machines...')
+  expect(await known()).toEqual(pendingPositions)
+  answerMachines(false)
+  await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')
+  expect(await known()).toEqual(pendingPositions)
   await expect(accountLink).toHaveAttribute('href', 'https://account.example.test/account/security#signed-in-computers')
   await expect(accountLink).toHaveAttribute('target', '_blank')
   await expect(accountLink).toHaveAttribute('rel', 'noopener noreferrer')
