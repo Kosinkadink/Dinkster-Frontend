@@ -1391,7 +1391,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-side-fact[data-hidden='true'] { visibility: hidden; }
 .dinkster-canvas-side-fact dt { color: var(--dinkster-text-secondary); }
 .dinkster-canvas-side-fact dd { margin: 0; overflow-wrap: anywhere; }
-.dinkster-canvas-field-side:is([data-place='above-field'], [data-place='above-node']) .dinkster-canvas-side-fact[data-unbounded='true'] > :is(dt, dd) { grid-column: 1 / -1; }
+/* Above the field, a name that can arrive or grow starts under its label; the default link keeps its one line, as beside or under the field. */
+.dinkster-canvas-field-side:is([data-place='above-field'], [data-place='above-node']) .dinkster-canvas-side-fact[data-unbounded='true']:not(:has(.dinkster-canvas-side-link)) > :is(dt, dd) { grid-column: 1 / -1; }
 .dinkster-canvas-field-side:is([data-place='above-field'], [data-place='above-node']) .dinkster-canvas-side-fact[data-unbounded='true'] .dinkster-canvas-side-link { overflow: visible; white-space: normal; }
 .dinkster-canvas-side-spinner { display: inline-block; width: var(--dinkster-space-12); height: var(--dinkster-space-12); margin-right: var(--dinkster-space-4); vertical-align: middle; }
 .dinkster-canvas-side-note { display: block; color: var(--dinkster-text-secondary); }
