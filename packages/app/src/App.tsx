@@ -40,7 +40,7 @@ import { tabPicture } from './tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
 import { ContextMenu } from './ContextMenu.js'
 import { menuFlat } from './menu-target.js'
-import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, templatesSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
+import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
 import { runAttributionLabel } from './run-attribution.js'
 import { executionActivity } from './execution-activity.js'
@@ -669,22 +669,15 @@ export function App(props: {
   const logsDropped = useSignal(app.logsDropped)
   // Built-in browsable collections; sources are live (corpus re-read per
   // page), so one instance each for the app's lifetime is correct.
-  const builtinLibrarySources = [workflowsSource(app), boardsSource(app), blueprintsSource(app), packsSource(app), templatesSource(app)]
+  const builtinLibrarySources = [workflowsSource(app), boardsSource(app), blueprintsSource(app), packsSource(app)]
   const storedRuns = runsSource(app)
   const browserHistory = historySource(app)
-  const libraryTemplatesEnabled = createMemo(() => {
-    tabs()
-    activeTabId()
-    backendsTick()
-    return app.libraryBackend()?.templatesEnabled.get() === true
-  })
   const libraryBoardsEnabled = createMemo(() => {
     settingsTick()
     return app.settings.get<boolean>('features.board.enabled')
   })
   const librarySources = createMemo(() => builtinLibrarySources.filter((source) =>
-    (source.id !== 'templates' || libraryTemplatesEnabled()) &&
-    (source.id !== 'boards' || libraryBoardsEnabled())))
+    source.id !== 'boards' || libraryBoardsEnabled()))
   // The backend the library browses (the active tab's target). A memo so
   // the panel re-pages exactly when the resolved backend IDENTITY changes
   // (tab switch onto another backend, retarget, backend removal) - not on
@@ -813,19 +806,6 @@ export function App(props: {
         workflowId: entry.id,
         ...(backend && backend.baseUrl !== '' ? { backendUrl: backend.baseUrl } : {}),
       }))
-      return
-    }
-    if (sourceId === 'templates' && actionId === 'open') {
-      if (entry.owner === undefined) return
-      const ref = entry.ref as TemplateCollectionRef | undefined
-      const opening = ref?.kind === 'remote'
-        ? app.openRemoteTemplate(ref.template, entry.title, entry.owner)
-        : ref?.kind === 'local'
-          ? app.openTemplate(ref.pack, ref.id, entry.title, entry.owner)
-          : Promise.resolve(false)
-      void opening.then((ok) => {
-        if (ok) setPanelOpen(app.panels, app.dock, 'library', 'left', false)
-      })
       return
     }
     if (sourceId !== 'runs' || entry.owner === undefined) return

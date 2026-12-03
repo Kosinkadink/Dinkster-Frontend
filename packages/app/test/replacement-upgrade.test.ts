@@ -236,6 +236,37 @@ describe('native open-time replacement', () => {
     expect(tab.store.canUndo).toBe(false)
   })
 
+  it('converts sibling fields with a direct unit edit and replays both values without running steps again', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
+      { kind: 'input', id: 'unit', type: { kind: 'concrete', types: ['COMBO'] }, default: 'pixels',
+        widget: { type: 'COMBO', options: ['pixels', 'percent'] }, onEdit: [
+          { step: 'set', field: 'amount', value: { formula: 'amount / 2 if unit == "percent" and previous(unit) == "pixels" else amount * 2' } },
+          { step: 'set', field: 'offset', value: { formula: 'amount + offset' } },
+        ] },
+      { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
+        widget: { type: 'NUMBER', min: 0 }, onEdit: [{ step: 'set', field: 'offset', value: { value: 999 } }] },
+      { kind: 'input', id: 'offset', type: { kind: 'concrete', types: ['FLOAT'] }, default: 0,
+        widget: { type: 'NUMBER', min: 0 } },
+    ] } } }))
+    const source = document()
+    await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, links: {}, nodes: {
+      first: { id: 'first', type: 'Current', values: { unit: 'pixels', amount: 120, offset: 7 } },
+    } } } }, 'Unit conversion')
+    const tab = app.activeTab()!
+    const values = () => tab.store.doc.graphs.g0!.nodes.first!.values
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
+    expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent',
+    } })).ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 7 })
+    expect(tab.store.canUndo).toBe(false)
+    expect(tab.store.redo()).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+  })
+
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [

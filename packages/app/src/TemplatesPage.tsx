@@ -15,7 +15,7 @@ import {
   type ProductTemplateEntry,
 } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
-import { formatByteSize, normalizeTemplateSearch, templatesSource, type TemplateCollectionRef } from './collections.js'
+import { formatByteSize, normalizeTemplateSearch, sortTemplateFamilies, templateFamily, templatesSource, type TemplateCollectionRef } from './collections.js'
 import { lookupAnswersOf } from './lookup-demand.js'
 import { useAppMessage } from './locale.js'
 import type { ModelDownloadState } from './model-downloads.js'
@@ -175,8 +175,7 @@ export function TemplatesPage(props: {
       ? formatByteSize(left.reduce((total, model) => total + model.size!, 0))
       : undefined
   }
-  const family = (entry: CollectionEntry) => ref(entry).template.family
-    ?? message(ref(entry).models.length === 0 ? 'templatesPage.noModels' : 'templateGallery.family.other')
+  const family = (entry: CollectionEntry) => templateFamily(ref(entry), message)
   const inGroup = (entry: CollectionEntry, id: string): boolean => id === 'all'
     || (id.startsWith('makes:') && (ref(entry).template.tags ?? []).includes(id.slice(6)))
     || id === `family:${family(entry)}`
@@ -185,10 +184,7 @@ export function TemplatesPage(props: {
     const count = (id: string) => all.filter((entry) => inGroup(entry, id)).length
     const makeRows = makes.map((id) => ({ id: `makes:${id}`, label: message(`templatesPage.makes.${id}`), count: count(`makes:${id}`) }))
       .filter((row) => row.count > 0)
-    const families = [...new Set(all.map(family))].sort((a, b) => {
-      const none = message('templatesPage.noModels')
-      return a === none ? 1 : b === none ? -1 : a.localeCompare(b)
-    })
+    const families = sortTemplateFamilies(all.map(family), message)
     return [
       { label: message('templatesPage.makes'), rows: [{ id: 'all', label: message('templatesPage.all'), count: all.length }, ...makeRows] },
       ...(all.length === 0 ? [] : [{ label: message('templatesPage.modelFamily'), rows: families.map((label) => ({ id: `family:${label}`, label, count: count(`family:${label}`) })) }]),

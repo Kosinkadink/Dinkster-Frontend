@@ -21,7 +21,7 @@ import { activeProjectId } from './projects.js'
 import { LIBRARY_CARD_DRAG_TYPE, type LibraryCardDrag } from './library-card-drag.js'
 import { isDinksterPack } from './pack-display.js'
 
-const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints', 'boards'])
+const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'workflows', 'blueprints', 'boards'])
 const ACTIVITY_SOURCES = new Set(['history', 'runs'])
 type LibraryMessage = (key: string, params?: MessageParams) => string
 
@@ -68,15 +68,15 @@ function LibrarySourceTabs(props: {
   )
 }
 
-/** The picture on an item's row: its icon, or a pack's or template's own picture. */
+/** The picture on an item's row: its icon, or a pack's own picture. */
 function LibraryRowPicture(props: { readonly sourceId: string; readonly entry: CollectionEntry }) {
   return <Switch fallback={<ProductIcon icon={Workflow} />}>
     <Match when={props.sourceId === 'blueprints'}><ProductIcon icon={BlueprintIcon} /></Match>
     <Match when={props.sourceId === 'boards'}><ProductIcon icon={Images} /></Match>
     <Match when={props.sourceId === 'packs' && isDinksterPack(props.entry.id)}><ProductIcon icon={Package} /></Match>
-    <Match when={props.sourceId === 'packs' || props.sourceId === 'templates'}>
+    <Match when={props.sourceId === 'packs'}>
       <CollectionImage entry={props.entry} class="collection-thumb" alt=""
-        fallback={<span class="collection-initials" aria-hidden="true">{props.sourceId === 'packs' ? props.entry.title.charAt(0).toUpperCase() : initialsOf(props.entry.title)}</span>} />
+        fallback={<span class="collection-initials" aria-hidden="true">{props.entry.title.charAt(0).toUpperCase()}</span>} />
     </Match>
   </Switch>
 }
@@ -205,9 +205,6 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
   }
   if (props.state.sourceLabel === 'Packs') {
     return <ProductEmptyState title={props.message('library.state.noPacks.title')} />
-  }
-  if (props.state.sourceLabel === 'Templates') {
-    return <ProductEmptyState title={props.message('library.state.noTemplates.title')} />
   }
   if (props.state.sourceLabel === 'Blueprints') {
     return <ProductEmptyState title={props.message('library.state.noBlueprints.title')} action={props.onImportBlueprints

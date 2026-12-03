@@ -143,6 +143,10 @@ import {
   samePortRef,
   serializeSelection,
   serializeSurfaceSelections,
+  exposedParameters,
+  exposedKey,
+  exposedPreviews,
+  exposedPreviewKey,
   type AskRequest,
   type AssetRef,
   type CommandInvocation,
@@ -3891,44 +3895,40 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       tab: Tab,
       node: SceneNode,
       row: Extract<LayoutRow, { kind: 'widget' }>,
+      exposed = new Set(exposedParameters(tab.store.doc).map(exposedKey)),
     ): MenuActionItem | undefined => {
       const target = widgetMenuTarget(node.id, row)
-      const ctx = canvasMenuContext({
-        doc: tab.store.doc,
-        namedNets: props.app.settings.get<boolean>('features.namedNets.enabled'),
-        graphId: currentGraphId(tab),
-        target,
-        selection: {
-          nodes: [...controller.getSelection()],
-          links: [...controller.getLinkSelection()],
-          reroutes: [...controller.getRerouteSelection()],
-        },
-        worldX: node.x + row.inset,
-        worldY: node.y + row.y,
-      })
-      const item = props.app.menuRegistry.resolve(ctx)
-        .flatMap((group) => group.items)
-        .find((candidate) => candidate.id === 'core.widget.expose.toggle')
-      return item?.action !== undefined ? item as MenuActionItem : undefined
+      if (!props.app.exposureEnabled || target.kind !== 'widget' || target.synthetic === true) return undefined
+      const home = target.owner ?? { graphId: currentGraphId(tab), nodeId: target.nodeId, inputId: target.inputId }
+      if (!tab.store.doc.graphs[home.graphId]?.nodes[home.nodeId]) return undefined
+      const active = exposed.has(exposedKey(home))
+      return {
+        id: 'core.widget.expose.toggle',
+        label: active ? 'Remove from app view' : 'Expose in app view',
+        checked: active,
+        action: { kind: 'command', invocation: {
+          command: active ? 'params.unexpose' : 'params.expose',
+          params: home,
+        } },
+      }
     }
-    const previewExposureItem = (tab: Tab, node: SceneNode): MenuActionItem | undefined => {
-      const ctx = canvasMenuContext({
-        doc: tab.store.doc,
-        namedNets: props.app.settings.get<boolean>('features.namedNets.enabled'),
-        graphId: currentGraphId(tab),
-        target: { kind: 'node', nodeId: node.id, previewSurface: true },
-        selection: {
-          nodes: [...controller.getSelection()],
-          links: [...controller.getLinkSelection()],
-          reroutes: [...controller.getRerouteSelection()],
-        },
-        worldX: node.x + node.layout.width / 2,
-        worldY: node.y + node.layout.height / 2,
-      })
-      const item = props.app.menuRegistry.resolve(ctx)
-        .flatMap((group) => group.items)
-        .find((candidate) => candidate.id === 'core.node.preview.expose.toggle')
-      return item?.action !== undefined ? item as MenuActionItem : undefined
+    const previewExposureItem = (
+      tab: Tab,
+      node: SceneNode,
+      exposed = new Set(exposedPreviews(tab.store.doc).map(exposedPreviewKey)),
+    ): MenuActionItem | undefined => {
+      const home = { graphId: currentGraphId(tab), nodeId: node.id }
+      if (!props.app.exposureEnabled || !tab.store.doc.graphs[home.graphId]?.nodes[home.nodeId]) return undefined
+      const active = exposed.has(exposedPreviewKey(home))
+      return {
+        id: 'core.node.preview.expose.toggle',
+        label: active ? 'Remove from app view' : 'Promote to app view',
+        checked: active,
+        action: { kind: 'command', invocation: {
+          command: active ? 'previews.unexpose' : 'previews.expose',
+          params: home,
+        } },
+      }
     }
     lifecycleSelectNodes = (ids) => controller.setSelection(ids)
     /** A node's own menu buttons share the body button availability rules. */
@@ -6690,11 +6690,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         frozen,
         exactProducer,
       }
+      const exposed = lens.widgetRowAffordance
+        ? new Set(exposedParameters(tab.store.doc).map(exposedKey))
+        : undefined
+      const previewExposed = lens.previewSurfaceAffordance
+        ? new Set(exposedPreviews(tab.store.doc).map(exposedPreviewKey))
+        : undefined
       const exposureAffordances = lens.widgetRowAffordance
         ? new Map(scene.nodes.flatMap((node) => {
             const rows = new Map(node.layout.rows.flatMap((row) => {
               if (row.kind !== 'widget') return []
-              const item = widgetExposureItem(tab, node, row)
+              const item = widgetExposureItem(tab, node, row, exposed)
               return item === undefined
                 ? []
                 : [[row.inputId, { active: item.checked === true, label: item.label, disabled: item.disabled === true }] as const]
@@ -6705,7 +6711,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const exposureA11yTargets = lens.widgetRowAffordance
         ? scene.nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
             if (row.kind !== 'widget') return []
-            const item = widgetExposureItem(tab, node, row)
+            const item = widgetExposureItem(tab, node, row, exposed)
             return item === undefined
               ? []
               : [{
@@ -6725,7 +6731,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const previewExposureAffordances = lens.previewSurfaceAffordance
         ? new Map(scene.nodes.flatMap((node) => {
             if (node.previewCapable !== true && model.previews[node.id] === undefined && model.outputTexts[node.id] === undefined) return []
-            const item = previewExposureItem(tab, node)
+            const item = previewExposureItem(tab, node, previewExposed)
             return item === undefined
               ? []
               : [[node.id, { active: item.checked === true, label: item.label, disabled: item.disabled === true }] as const]
@@ -6734,7 +6740,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const previewExposureA11yTargets = lens.previewSurfaceAffordance
         ? scene.nodes.flatMap((node) => {
             if (node.previewCapable !== true && model.previews[node.id] === undefined && model.outputTexts[node.id] === undefined) return []
-            const item = previewExposureItem(tab, node)
+            const item = previewExposureItem(tab, node, previewExposed)
             return item === undefined
               ? []
               : [{
@@ -7161,7 +7167,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               const current = props.app.liveTabContinuing(tab.store)
               if (!isCurrent() || current === undefined) throw new Error('Secret context changed')
               if (chosen === initialName) return
-              const outcome = await props.app.dispatchTo(current,
+              const outcome = await props.app.dispatchEditTo(current,
                 withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
                   command: 'node.setValue',
                   params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: chosen },
