@@ -1761,10 +1761,10 @@ test('Workflow queue empty popover preserves disclosure and Escape focus', async
   const toggle = control.getByTestId('workflow-queue-toggle')
   await toggle.click()
   const popover = control.getByRole('region', { name: 'Queue for Empty workflow' })
-  await expect(popover.getByText('No jobs for this workflow.', { exact: true })).toBeVisible()
+  await expect(popover.getByText('No runs for this workflow', { exact: true })).toBeVisible()
   await toggle.evaluate((element) => element.blur())
   await page.mouse.move(0, 0)
-  await expect(toggle).toHaveCSS('background-color', 'rgb(50, 65, 67)')
+  await expect(toggle).toHaveCSS('background-color', 'rgba(240, 245, 245, 0.16)')
   await expect(page.getByTestId('app-tooltip')).toBeHidden()
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })

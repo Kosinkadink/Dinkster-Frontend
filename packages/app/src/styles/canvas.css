@@ -378,8 +378,8 @@
 
 @media (max-width: 520px) {
   .workflow-queue-control { max-width: calc(100% - var(--dinkster-space-16)); }
-  .workflow-queue-submit { padding-inline: var(--dinkster-space-8); }
-  .workflow-queue-toggle { min-width: 0; padding-inline: var(--dinkster-space-8); }
+  .workflow-queue-buttons > .dinkster-button:not([aria-expanded]) { padding-inline: var(--dinkster-space-8); }
+  .workflow-queue-buttons > .dinkster-button[aria-expanded] { min-width: 0; }
   .workflow-queue-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 

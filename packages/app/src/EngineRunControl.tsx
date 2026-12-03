@@ -92,7 +92,7 @@ export function EngineRunControl(props: {
           </span>
         </Match>
         <Match when={props.status.state === 'stopped'}>
-          <ProductButton icon={Power} data-testid="engine-start" pending={restarting()} onClick={() => void restart()}>
+          <ProductButton intent="add" icon={Power} data-testid="engine-start" pending={restarting()} onClick={() => void restart()}>
             {message('shell.engine.start')}
           </ProductButton>
         </Match>
