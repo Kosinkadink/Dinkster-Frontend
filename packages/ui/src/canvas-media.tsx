@@ -84,6 +84,9 @@ export function CanvasCropOverlay(props: {
   </svg>
 }
 
+/** How far the crop box's handles reach past the picture, in layout px. */
+export const CANVAS_CROP_REACH = 3
+
 /** The full incoming timeline; the ruler seeks and the kept interval moves as a unit. */
 export function CanvasTrimStrip(props: {
   start: number; end: number; total: number; disabled?: boolean; label: string
@@ -211,6 +214,8 @@ export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
   frames?: readonly number[] | undefined; sourceFps?: number | undefined; fps?: number | undefined
   playing?: boolean; start?: number; end?: number; seek?: number | undefined; children?: JSX.Element
+  /** Layout px kept clear around the picture, so an overlay can draw past its edges. */
+  inset?: number
   onThumbnails?: (frames: readonly string[]) => void
   onError?: () => void; onFrame?: (index: number) => void
 }) {
@@ -221,10 +226,11 @@ export function CanvasMediaPicture(props: {
   const resize = () => {
     const parent = frame.parentElement
     if (!parent) return
-    const ratio = props.sourceBox.width / props.sourceBox.height
-    const width = Math.min(parent.clientWidth, parent.clientHeight * ratio)
+    const ratio = props.sourceBox.width / props.sourceBox.height, inset = props.inset ?? 0
+    const width = Math.max(0, Math.min(parent.clientWidth - 2 * inset, (parent.clientHeight - 2 * inset) * ratio))
     frame.style.width = `${width}px`
     frame.style.height = `${width / ratio}px`
+    if (inset) frame.style.top = `${inset}px`
   }
   onMount(() => {
     const observer = new ResizeObserver(resize)
