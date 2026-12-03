@@ -52,7 +52,7 @@ export function UploadDestination(props: {
   }
   const available = () => !page.pending() && !page.error() && page.value() !== undefined
   return <div class="upload-destination-load" data-picker={props.picker ? '' : undefined}>
-  <ProductPageLoad page={page} read={read} loadingLabel={message('uploadDestination.loading')} arrival="fade">
+  <ProductPageLoad page={page} read={read} loadingLabel={message('uploadDestination.loading')} arrival="fade" inert={props.disabled === true}>
   <Show when={props.picker} keyed fallback={<section class="runtime-settings-body upload-destination" data-testid="upload-destination">
     <ProductField controlId={`${id}-mount`} label={message('uploadDestination.folder')} layout="stack"
       description={props.multipleMachines ? message('uploadDestination.machine', { machine: props.machine }) : undefined}>
