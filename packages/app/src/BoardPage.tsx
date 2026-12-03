@@ -333,6 +333,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     }
   }
   const [destination, setDestination] = createSignal<UploadDestinationChoice>({ remember: false })
+  const [destinationAvailable, setDestinationAvailable] = createSignal(false)
   const [importing, setImporting] = createSignal<{
     files: readonly File[]; point: { x: number; y: number }; entry: BoardEntry; backend: Backend; project: string
   }>()
@@ -569,11 +570,11 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       <div class="canvas-import-choice">
         <p>{t('canvasImport.description', { name: request.files.map((file) => file.name).join(', ') })}</p>
         <UploadDestination connection={request.backend.connection} machine={request.backend.label} multipleMachines={backends().length > 1}
-          value={destination()} disabled={busy()} onChange={setDestination} />
+          value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
         <ProductActionFooter>
           <ProductButton icon={X} type="button" onClick={cancelImport}>{t('canvasImport.cancel')}</ProductButton>
-          <ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" loading={busy()}
-            onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton>
+          <Show when={destinationAvailable()}><ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" loading={busy()}
+            onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton></Show>
         </ProductActionFooter>
       </div>
     </ModalSurface>}</Show>

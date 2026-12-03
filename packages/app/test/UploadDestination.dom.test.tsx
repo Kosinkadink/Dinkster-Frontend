@@ -35,15 +35,19 @@ describe('import destination', () => {
       fetchMountLocations: async () => { await locationsGate; return { mounts: [], activeMounts: [mount], importMount: 'plates' } },
     }
     const [value, setValue] = createSignal<UploadDestinationChoice>({ mount: 'plates', folder: 'scene-a', remember: true })
+    let available = false
     const dispose = render(() => <UploadDestination connection={connection} machine="Local" value={value()} onChange={setValue}
+      onAvailabilityChange={(next) => { available = next }}
       {...(picker ? { picker: { expanded: true, onToggle: () => {}, footer: (summary: () => import('solid-js').JSX.Element) => summary() } } : {})} />, document.body)
     const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
     try {
       await flush()
       expect(document.body.textContent).toBe('')
+      expect(available).toBe(false)
       settingsReady(); await flush()
       expect(document.body.textContent).toBe('')
       locationsReady(); await flush()
+      expect(available).toBe(true)
       const field = document.querySelector<HTMLInputElement>('[data-testid="upload-destination-folder"]')!
       expect(field.value).toBe('scene-a')
       field.value = 'unsaved-draft'
@@ -53,12 +57,14 @@ describe('import destination', () => {
       settingsGate = new Promise<void>((resolve) => { settingsReady = resolve })
       locationsGate = new Promise<void>((resolve) => { locationsReady = resolve })
       changed(); await flush()
+      expect(available).toBe(false)
       expect(document.body.textContent).toBe(known)
       expect(document.querySelector('[data-testid="upload-destination-folder"]')).toBe(field)
       expect(document.activeElement).toBe(field)
       locationsReady(); await flush()
       expect(document.body.textContent).toBe(known)
       settingsReady(); await flush()
+      expect(available).toBe(true)
       expect(document.querySelector('[data-testid="upload-destination-folder"]')).toBe(field)
       expect(document.activeElement).toBe(field)
       expect(field.value).toBe('unsaved-draft')

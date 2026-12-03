@@ -87,6 +87,7 @@ try {
       if (comparison !== 'before') {
         await expect(dialog.getByRole('status')).toContainText('Loading import destination')
         await expect(dialog.getByTestId('upload-destination')).toHaveCount(0)
+        await expect(dialog.getByTestId('canvas-import-confirm')).toHaveCount(0)
       } else await expect(dialog.getByTestId('upload-destination-folder')).toBeVisible()
       loadingGeometry = await shellGeometry()
       await page.screenshot({ path: `${out}/${name}-loading.png` })
@@ -95,11 +96,13 @@ try {
     }
     if (mode === 'known' || mode === 'unavailable') {
       await expect(dialog.getByTestId('upload-destination-folder')).toBeVisible()
+      await expect(dialog.getByTestId('canvas-import-confirm')).toBeVisible()
       await expect(dialog).toContainText('Remember for this project')
       await expect(dialog).toContainText(mode === 'known' ? 'Imports folder' : 'The imports folder cannot be used')
     } else {
       await expect(dialog).toContainText(mode === 'failure' ? 'Could not load storage settings' : 'You do not have access')
       await expect(dialog.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(mode === 'failure' ? 1 : 0)
+      await expect(dialog.getByTestId('canvas-import-confirm')).toHaveCount(0)
     }
     await expect(dialog).not.toContainText('Private probe detail')
     await page.waitForTimeout(700)

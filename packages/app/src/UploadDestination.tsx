@@ -16,6 +16,7 @@ export function UploadDestination(props: {
   readonly value: UploadDestinationChoice
   readonly disabled?: boolean
   readonly onChange: (value: UploadDestinationChoice) => void
+  readonly onAvailabilityChange?: (available: boolean) => void
   readonly picker?: {
     readonly expanded: boolean
     readonly onToggle: () => void
@@ -51,6 +52,8 @@ export function UploadDestination(props: {
       ? message('uploadDestination.folderError') : undefined
   }
   const available = () => !page.pending() && !page.error() && page.value() !== undefined
+  createEffect(() => props.onAvailabilityChange?.(available()))
+  onCleanup(() => props.onAvailabilityChange?.(false))
   return <div class="upload-destination-load" data-picker={props.picker ? '' : undefined}>
   <ProductPageLoad page={page} read={read} loadingLabel={message('uploadDestination.loading')} arrival="fade" inert={props.disabled === true}>
   <Show when={props.picker} keyed fallback={<section class="runtime-settings-body upload-destination" data-testid="upload-destination">
