@@ -32,7 +32,7 @@
 import { asPromptId, type ConnectionId, type ExecutionRef } from '../ids.js'
 import { diag, type RuntimeErrorDetail, type RuntimeErrorHint } from '../diagnostics.js'
 import type { Json } from '../format/document.js'
-import { isValueDiagnostic, type EventNormalizer, type NodeActivity, type NodeExpansion, type NodeOutputSummary, type NodeProgress, type NormalizedEvent, type OnMalformedEvent, type ValueDiagnostic } from './contract.js'
+import { isValueDiagnostic, type EventNormalizer, type NodeActivity, type NodeExpansion, type NodeOutputSummary, type NodeProgress, type NormalizedEvent, type OnMalformedEvent, type RegionOutputMetadata, type ValueDiagnostic } from './contract.js'
 import { COMPOSITOR_STATE_PREVIEW_CHANNEL, COMPOSITOR_STATE_PREVIEW_STREAM, compositorStateOf } from '../compositor.js'
 import { GLSL_STATE_PREVIEW_CHANNEL, GLSL_STATE_PREVIEW_STREAM, glslShaderStateOf } from '../glsl-shader.js'
 import { isPackJsonObject, type EffectiveExtensionSnapshot } from '../extensions/manifest.js'
@@ -108,13 +108,18 @@ const scalar = (v: unknown): string | number | boolean | undefined =>
     ? v
     : undefined
 
-/**
- * Parse a Dinkster per-output summary map ({outputId: {typeId, length?,
- * value?}} - node_finished/node_cached detail.outputs, and the same fields
- * inside job result output descriptors). Returns a spreadable {outputs}
- * fragment, or {} when absent/malformed - a bad summary never blocks the
- * state transition.
- */
+export function regionOutputMetadataOf(value: unknown): RegionOutputMetadata | undefined {
+  const meta = rec(value)
+  const count = num(meta?.['region_count'])
+  const frames = num(meta?.['region_frames'])
+  const fields = meta?.['region_fields']
+  if (count === undefined || frames === undefined || !Number.isSafeInteger(count) || count < 0 ||
+      !Number.isSafeInteger(frames) || frames < 0 || !Array.isArray(fields) ||
+      !fields.every((field): field is string => typeof field === 'string')) return undefined
+  return { region_count: count, region_frames: frames, region_fields: [...new Set(fields)].sort() }
+}
+
+/** Parse recorded output summaries without letting malformed metadata block progress. */
 function outputSummariesOf(v: unknown, unmade?: unknown): Pick<NodeProgress, 'outputs' | 'unmadeOutputs'> {
   const raw = rec(v) ?? {}
   const out: Record<string, NodeOutputSummary> = {}
@@ -124,10 +129,12 @@ function outputSummariesOf(v: unknown, unmade?: unknown): Pick<NodeProgress, 'ou
     if (typeId === undefined) continue
     const length = num(e?.['length'])
     const value = scalar(e?.['value'])
+    const meta = typeId === 'REGION' ? regionOutputMetadataOf(e?.['meta']) : undefined
     out[outputId] = {
       typeId,
       ...(length !== undefined ? { length } : {}),
       ...(value !== undefined ? { value } : {}),
+      ...(meta === undefined ? {} : { meta }),
     }
   }
   const unmadeOutputs = Array.isArray(unmade) && unmade.every((id) => typeof id === 'string' && id !== '')

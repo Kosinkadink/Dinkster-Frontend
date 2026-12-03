@@ -1,7 +1,7 @@
 import { defaultTokens, presentedType, type PinLayout } from '@dinkster/canvas'
 import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
-import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
+import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, RegionOutputMetadata, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
 import type { TooltipContent, TooltipResolveOptions } from '@dinkster/ui'
 export { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController, type DomTooltipTarget, type TooltipContent, type TooltipResolveOptions, type TooltipProvider, type TooltipAnchor, type VisibleTooltip } from '@dinkster/ui'
 
@@ -158,6 +158,18 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     return {
       title: translate('canvas.hover.typeMismatch'),
       lines: diagnostics.map((diagnostic) => diagnostic.message),
+    }
+  }
+  if (t.kind === 'link' && t.regionMetadata !== undefined) {
+    const meta = t.regionMetadata as RegionOutputMetadata
+    return {
+      title: translate('canvas.hover.regions.title'),
+      lines: [
+        translate(meta.region_frames === 1 ? 'canvas.hover.regions.singleFrameCount' : 'canvas.hover.regions.count', { count: meta.region_count, frames: meta.region_frames }),
+        ...(meta.region_count > 0 && meta.region_fields.length > 0
+          ? [translate('canvas.hover.regions.fields', { fields: meta.region_fields.join(', ') })]
+          : []),
+      ],
     }
   }
   if (t.kind === 'link' && t.hit.link.fromType?.kind === 'record') {
