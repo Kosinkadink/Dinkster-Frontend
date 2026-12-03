@@ -38,7 +38,7 @@
 .library-panel .collection-toolbar { align-items: center; gap: var(--dinkster-space-8); margin-bottom: var(--dinkster-space-8); }
 /* The tabs fill one row and fold into a dropdown when they do not fit. */
 .library-source-tabs { margin-bottom: var(--dinkster-space-8); }
-.library-source-tabs .dinkster-segmented-fit > .dinkster-segmented { box-sizing: border-box; min-width: 100%; padding: 2px; }
+.library-source-tabs .dinkster-segmented-measure > .dinkster-segmented { box-sizing: border-box; min-width: 100%; padding: 2px; }
 .library-source-tabs .dinkster-segment { flex: 1; justify-content: center; }
 
 .library-panel .collection-mode {
