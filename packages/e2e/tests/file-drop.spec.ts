@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { chooseRunScope, expect, nativeTest as test, openRailPanel, waitForWorkspaceReady, type Page } from './fixtures.js'
 import type { AssetLocation } from '@dinkster/client'
 
 const emptyWorkflow = (lineage: string) => ({
@@ -146,6 +146,33 @@ test.beforeEach(async ({ page }) => {
   })).toBe(true)
 })
 
+test('closing the last workflow releases its editor and a workflow drop restores its Runs scope', async ({ page }) => {
+  await openRailPanel(page, 'Runs')
+  await chooseRunScope(page, 'workflow')
+  await expect(page.getByTestId('runs-panel')).toContainText('No runs for this workflow')
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    for (const tab of app.tabs.get()) app.closeTab(tab.id)
+  })
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
+  await expect(page.getByTestId('no-document')).toBeVisible()
+  await expect(page.locator('.canvas-stage-toolbar')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Recent', exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('runs-scope')).toHaveCount(0)
+  await expect(page.getByTestId('runs-panel')).toContainText('No runs yet')
+  await expect(page.getByTestId('runs-panel')).not.toContainText('No runs for this workflow')
+  await page.locator('.canvas-stage').evaluate((stage, workflow) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([JSON.stringify(workflow)], 'Open from no tab.json', { type: 'application/json' }))
+    stage.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  }, emptyWorkflow('no-tab-drop'))
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()?.id)).toBe('no-tab-drop')
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.getByTestId('no-document')).toHaveCount(0)
+  await expect(page.getByTestId('runs-scope')).toHaveAttribute('data-selected-id', 'workflow')
+  await expect(page.getByTestId('runs-panel')).toContainText('No runs for this workflow')
+})
+
 test('a file that cannot be added, dropped onto a node, leaves its field and history unchanged', async ({ page }) => {
   await installImageDropBackend(page, `blake3:${'a'.repeat(64)}`)
   await dropBytes(page, pngBytes(), 'held.png', 'image/png')
@@ -186,6 +213,18 @@ test('latent workflow metadata uses normal workflow recovery without upload or e
   await dropBytes(page, latentBytes({ workflow: JSON.stringify(workflow) }), 'recovery.latent', 'application/octet-stream')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()?.id)).toBe('latent-recovered-workflow')
   expect(await page.evaluate(() => (window as unknown as { __latentUploads: number }).__latentUploads)).toBe(0)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    for (const tab of app.tabs.get()) app.closeTab(tab.id)
+  })
+  await expect(page.getByTestId('no-document')).toBeVisible()
+  await page.locator('.canvas-stage').evaluate((stage, bytes) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([Uint8Array.from(bytes)], 'recovery.latent', { type: 'application/octet-stream' }))
+    stage.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  }, latentBytes({ workflow: JSON.stringify({ ...workflow, lineage: 'latent-no-tab' }) }))
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()?.id)).toBe('latent-no-tab')
   expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
 })
 

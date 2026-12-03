@@ -388,9 +388,12 @@ export function ProductSelect(
             onClick={() => (open() ? close() : show())}
             onKeyDown={keydown}
           >
-            <span class="dinkster-canvas-list-label">
+            <span
+              class="dinkster-canvas-list-label"
+              data-placeholder={value() === '' && local.placeholder ? '' : undefined}
+            >
               {local.options.find((option) => option.value === value())
-                ?.label ?? value()}
+                ?.label ?? (value() || local.placeholder)}
             </span>
             <ChevronDown class="dinkster-icon" aria-hidden="true" />
           </button>

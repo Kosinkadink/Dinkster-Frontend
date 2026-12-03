@@ -898,6 +898,10 @@ export class BoardWorkspace {
       .filter((descriptor) => descriptor.scope === this.scope && descriptor.documentKind === 'board')
   }
 
+  savedRecordId(id: string): string | undefined {
+    return this.saved.get(id)?.record.id
+  }
+
   async share(id: string): Promise<BoardEntry> {
     if (this.disposed) throw new Error('Board workspace is closed')
     const entry = this.entries.get().find((entry) => entry.id === id)
