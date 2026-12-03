@@ -7951,7 +7951,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     const dropRefused = (name: string, reason: string): void => {
-      props.app.showTransientStatus(message('fileDrop.notAdded', { name }), { tone: 'error', detail: reason })
+      props.app.showTransientStatus(message('fileDrop.notAdded', { name }), { tone: 'error', detail: reason, detailBelow: true })
     }
 
     const tooLarge = (file: File, kind: string, tab: Tab): string | undefined => {

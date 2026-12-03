@@ -634,6 +634,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-toast-message[data-kind='error'] > .dinkster-icon { color: var(--dinkster-danger-foreground); }
 .dinkster-toast-message[data-kind='info'] > .dinkster-icon { color: var(--dinkster-info-foreground); }
 .dinkster-toast-detail { color: var(--dinkster-text-secondary); white-space: nowrap; }
+.dinkster-message-copy[data-detail-below] { flex-direction: column; align-items: flex-start; gap: 0; }
+.dinkster-message-copy[data-detail-below] > .dinkster-toast-detail { white-space: normal; }
 .dinkster-toast-message > .dinkster-button:not([data-icon-only]) { flex: none; margin-inline-start: var(--dinkster-space-8); }
 .dinkster-toast-subject { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); color: var(--dinkster-text-primary); }
 .dinkster-toast-lifetime { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--dinkster-text-muted); transform-origin: left; animation: dinkster-toast-drain DINKSTER_TOAST_TIMEOUT linear forwards; }
