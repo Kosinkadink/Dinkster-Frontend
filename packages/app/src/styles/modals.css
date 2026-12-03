@@ -150,7 +150,7 @@
 
 .lens-button:disabled,
 .view-toggle-button:disabled {
-  color: var(--dinkster-text-disabled);
+  opacity: var(--dinkster-interaction-disabled-opacity);
   cursor: default;
 }
 

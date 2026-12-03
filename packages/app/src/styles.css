@@ -32,7 +32,7 @@
 }
 
 .banner-button:disabled {
-  opacity: 0.45;
+  opacity: var(--dinkster-interaction-disabled-opacity);
   cursor: default;
 }
 
