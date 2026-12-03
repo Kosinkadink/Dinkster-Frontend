@@ -94,6 +94,7 @@ import {
   ProductStringsProvider,
   ProductSwitch,
   ProductTable,
+  ProductTableNote,
   ProductTextArea,
   ProductTextListEditor,
   ProductTextInput,
@@ -223,6 +224,7 @@ function SegmentedStates() {
 
 function Gallery() {
   const [route, setRoute] = createSignal(window.location.hash || '#controls')
+  const [replacement, setReplacement] = createSignal('1.9')
   const [brushColor, setBrushColor] = createSignal(canvasPaintTokens.editor.painter.initialColor)
   const [toast, setToast] = createSignal<{ readonly message: string }>()
   const [error, setError] = createSignal(true)
@@ -440,6 +442,20 @@ function Gallery() {
                     { name: 'local-tools', graphics: 'Not used', count: '0 addresses' },
                   ]} />
                 </ProductPanel>
+              </Section>
+              <Section title="Changes with a note" components="ProductTable, ProductTableNote, ProductSelect">
+                <ProductTable variant="quiet" label="What changes" columns={[
+                  { label: 'Software', cell: (row: { name: string; now: string; after: string; gone?: string; choices?: readonly string[] }) => <>
+                    {row.name}<Show when={row.gone}>{(gone) => <ProductTableNote tone="warning">{gone()} is no longer available</ProductTableNote>}</Show>
+                  </> },
+                  { label: 'Now', cell: (row) => row.now },
+                  { label: 'After restore', cell: (row) => <Show when={row.choices} fallback={row.after}>{(choices) =>
+                    <ProductSelect aria-label={`${row.name} after restore`} value={replacement()} onChange={setReplacement}
+                      options={choices().map((value) => ({ value, label: value }))} />}</Show> },
+                ]} rows={[
+                  { name: 'Dinkster', now: '2.0', after: '1.9', gone: '1.8', choices: ['1.9', '1.10'] },
+                  { name: 'Flux pack', now: '0.4.2', after: '0.3.1' },
+                ]} />
               </Section>
               <Section title="Plain address rows" components="ProductList, ProductListRow, ProductField, ProductTextInput, ProductButton">
                 <ProductList variant="plain" label="Allowed internet addresses">
