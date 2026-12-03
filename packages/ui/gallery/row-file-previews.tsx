@@ -38,6 +38,9 @@ interface FileExample {
 const examples: readonly FileExample[] = [
   { title: 'One picture', value: picture, accept: ['image/*'] },
   { title: 'One video', value: video, accept: ['video/*'] },
+  { title: 'Picture still loading', value: picture, accept: ['image/*'], mode: 'pending' },
+  { title: 'Picture in a narrow node', value: asset('ComfyUI_00042_.png'), accept: ['image/*'], width: 160 },
+  { title: 'Video in a narrow node', value: asset('diner_take3.mp4', 'video/mp4', 'b'), accept: ['video/*'], width: 140 },
   { title: 'Several names fit', value: [picture, video], accept: mixed },
   { title: 'More files than room', value: files, accept: mixed, width: 300 },
   { title: 'Picture, sound and video', value: [picture, sound, video], accept: mixed },
@@ -149,7 +152,7 @@ function FilePreviewCard(props: { example: FileExample; theme: 'dark' | 'light';
       onDecoded: () => draw(),
     })
     const draw = () => {
-      const thumbnails = example.mode === 'pending' ? [null, null] : example.mode === 'unknown' ? undefined
+      const thumbnails = example.mode === 'pending' ? (Array.isArray(shown) ? shown : [shown]).map(() => null) : example.mode === 'unknown' ? undefined
         : assetRowThumbnails(shown, loader, registry, width)
       renderer.setEditorSummaries(example.mode === 'unknown' ? {} : { files: { files:
         { ...(thumbnails === undefined ? {} : { thumbnails }), ...(wired ? { value: example.value } : {}) } } })
@@ -182,7 +185,7 @@ function FilePreviewCard(props: { example: FileExample; theme: 'dark' | 'light';
 }
 
 export function RowFilePreviewsGallery(props: { theme: 'dark' | 'light'; registry: WidgetRegistry }) {
-  return <ProductSection title="Thumbnails beside file names" description="Each visible picture or video name has its own preview. Files hidden in the count have no picture. A pending preview reserves its square; sound has no square. The icon at the row's start follows the field's accepted kinds, even before a file is chosen.">
+  return <ProductSection title="Thumbnails with file names" description="One chosen picture or video shows its preview in place of the icon at the row's start, which otherwise follows the field's accepted kinds, so an empty field, a loading preview and sound keep the icon. With several files, each visible picture or video name has its own preview; files hidden in the count have none, and a pending preview reserves its square. A name that does not fit is cut, and stays while any of it fits.">
     <div class="dinkster-canvas-examples"><For each={examples}>{(example) => <FilePreviewCard example={example} theme={props.theme} registry={props.registry} />}</For></div>
   </ProductSection>
 }

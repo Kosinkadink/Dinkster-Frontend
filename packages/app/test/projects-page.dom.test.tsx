@@ -2251,6 +2251,7 @@ it('checks Move destinations before starting and follows the original row throug
       return Response.json(job)
     }
     if (url.searchParams.has('destination')) return Response.json({ destination: url.searchParams.get('destination'), freeBytes: null })
+    if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({
@@ -2260,6 +2261,7 @@ it('checks Move destinations before starting and follows the original row throug
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Move to another folder')!.click()
+    await vi.advanceTimersByTimeAsync(0)
     const input = document.querySelector<HTMLInputElement>('dialog input')!
     const submit = () => document.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     expect(input.value).toBe('')
@@ -2419,6 +2421,7 @@ it('builds development sources from structured inputs and keeps plan and start r
       return pendingStart
     }
     if (url.pathname.endsWith('/jobs/dev-build')) return Response.json(job)
+    if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
@@ -2426,6 +2429,7 @@ it('builds development sources from structured inputs and keeps plan and start r
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Use development sources')!.click()
+    await vi.advanceTimersByTimeAsync(0)
     const form = () => document.querySelector<HTMLFormElement>('form')!
     const submit = () => form().dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
     const inputs = () => [...form().querySelectorAll<HTMLInputElement>('input:not([type="hidden"])')]
@@ -2497,6 +2501,7 @@ it('ignores stale Git refs without losing typed commits or changing the released
       plan = JSON.parse(String(init?.body))
       return Response.json({ plan: { id: 'refused', refusals: { 'editor.version': { code: 'other' } } }, activeJob: null })
     }
+    if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable], engine: 'stopped' }) }} />, document.body)
@@ -2504,6 +2509,7 @@ it('ignores stale Git refs without losing typed commits or changing the released
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
     ;[...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((node) => node.textContent === 'Use development sources')!.click()
+    await vi.advanceTimersByTimeAsync(0)
     const form = document.querySelector<HTMLFormElement>('form')!
     const source = form.querySelector<HTMLInputElement>('input')!
     const edit = (input: HTMLInputElement, value: string) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })) }

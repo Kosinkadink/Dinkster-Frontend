@@ -251,7 +251,7 @@ export function GlslEditor(props: {
               <Show when={result()?.ok} fallback={
                 <ProductEmptyState title={state() ? 'Browser preview unavailable.' : 'Run the node to load authoritative input previews.'} />
               }>
-                <canvas ref={canvas} aria-label="GLSL browser preview" />
+                <canvas ref={canvas} class="dinkster-transparency-checker" aria-label="GLSL browser preview" />
               </Show>
             </div>
             <p>Browser preview uses bounded run inputs. Native execution is authoritative.</p>

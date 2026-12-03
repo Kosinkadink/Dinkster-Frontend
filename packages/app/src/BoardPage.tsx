@@ -12,7 +12,7 @@ import { boardMinimapGraph, setupMinimapSurface } from './minimap.js'
 import { useSignal } from './solid-adapter.js'
 import { ASSET_DRAG_TYPE, readAssetDrag } from './asset-browser/drag.js'
 import { inspectBoardMedia } from './board-media.js'
-import { ModalSurface } from './ModalSurface.js'
+import { focusOnArrival, ModalSurface } from './ModalSurface.js'
 import { ProductButton } from './ProductControls.js'
 import { failureMessage, failureReason } from './request-failure.js'
 import { DUPLICATE_BOARD_NAME } from './document-names.js'
@@ -565,7 +565,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       </div>
     </ModalSurface>}</Show>
     <Show when={importing()} keyed>{(request) => <ModalSurface
-      title={t('board.import.title')} modalId="canvas-import" testId="board-import-dialog"
+      title={t('board.import.title')} modalId="canvas-import" testId="board-import-dialog" focusArrives
       onRequestClose={cancelImport} closeLabel={t('canvasImport.cancel')}>
       <div class="canvas-import-choice">
         <p>{t('canvasImport.description', { name: request.files.map((file) => file.name).join(', ') })}</p>
@@ -573,7 +573,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
           value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
         <ProductActionFooter>
           <ProductButton icon={X} type="button" onClick={cancelImport}>{t('canvasImport.cancel')}</ProductButton>
-          <Show when={destinationAvailable()}><ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" loading={busy()}
+          <Show when={destinationAvailable()}><ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" ref={focusOnArrival} loading={busy()}
             onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton></Show>
         </ProductActionFooter>
       </div>

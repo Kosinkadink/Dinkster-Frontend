@@ -1947,35 +1947,55 @@ export class CanvasRenderer {
 
   /**
    * Live toolbox placement, or undefined when hidden: no buttons, no node
-   * selection, or a gesture in flight (drags/marquee/link ghosts) - chrome
-   * must never sit under an active gesture. One shared answer for drawing
-   * AND hit-testing, so a click can never land on an invisible button.
+   * selection, or a marquee, wire or resize in flight - chrome must never
+   * sit under an active gesture. It stays through node drags and follows
+   * the selection where this frame paints it: drag offsets, open-in-place
+   * and fold morphs, and the grow-in of placed nodes. One shared answer for
+   * drawing AND hit-testing, so a click can never land on an invisible button.
    */
   getToolboxLayout(): ToolboxLayout | undefined {
     if (this.toolbox.length === 0) return undefined
     if (this.getDetailLevel() === 'overview') return undefined
     const o = this.overlay
-    if (o.dragOffsets || o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview) return undefined
+    if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview) return undefined
     if (!o.selection || o.selection.size === 0) return undefined
     const union = this.selectionUnionOutlineRect()
     const unionOuterTop = union
       ? union.y - MULTI_SELECTION_OUTLINE_STROKE_WIDTH / this.viewport.scale / 2
       : undefined
+    const off = (id: string) => o.dragOffsets?.get(id) ?? ZERO_OFFSET
     let attachedBadgeTop: number | undefined
-    for (const node of this.scene.nodes) {
-      if (!o.selection.has(node.id)) continue
-      for (const entry of this.getNodeBadgeLayout(node)) {
+    const nodes: SceneNode[] = []
+    for (const sceneNode of this.scene.nodes) {
+      if (!o.selection.has(sceneNode.id)) continue
+      const live = this.nodeForPaint(sceneNode)
+      const { dx, dy } = off(live.id)
+      const moved = { ...live, x: live.x + dx, y: live.y + dy }
+      // A placed node grows in about its center, tabs included.
+      const { scale } = this.nodePresentationForPaint(live.id)
+      const { width, height } = moved.layout
+      const centerY = moved.y + height / 2
+      const scaleY = (y: number) => centerY + (y - centerY) * scale
+      for (const entry of this.getNodeBadgeLayout(moved)) {
         if ((entry.badge.placement ?? 'above') !== 'above') continue
-        attachedBadgeTop = attachedBadgeTop === undefined ? entry.y : Math.min(attachedBadgeTop, entry.y)
+        attachedBadgeTop = Math.min(attachedBadgeTop ?? Infinity, scaleY(entry.y))
       }
+      nodes.push(scale === 1 ? moved : { ...moved, x: moved.x + width * (1 - scale) / 2, y: scaleY(moved.y),
+        layout: { ...moved.layout, width: width * scale, height: height * scale } })
     }
+    const boundaryNodes = this.scene.boundaryNodes
+      .filter((node) => o.selection!.has(boundarySceneId(node.side)))
+      .map((node) => {
+        const { dx, dy } = off(boundarySceneId(node.side))
+        return { ...node, x: node.x + dx, y: node.y + dy }
+      })
     const badgeDefinesOccupiedTop = attachedBadgeTop !== undefined &&
       (unionOuterTop === undefined || attachedBadgeTop <= unionOuterTop)
     const occupiedTop = attachedBadgeTop === undefined
       ? unionOuterTop
       : unionOuterTop === undefined ? attachedBadgeTop : Math.min(unionOuterTop, attachedBadgeTop)
     return toolboxLayout(
-      this.scene,
+      { ...this.scene, nodes, boundaryNodes },
       o.selection,
       this.toolbox,
       this.viewport.scale,
@@ -2067,6 +2087,9 @@ export class CanvasRenderer {
       tileContext.fillRect(half, half, half, half)
       this.previewChecker = ctx.createPattern(tile, 'repeat')
     }
+    // Squares start at the picture's top-left corner, so they move with the
+    // node and scale with it instead of sliding under it on a graph-fixed grid.
+    this.previewChecker?.setTransform({ e: fit.x, f: fit.y })
     // The checker stops one device pixel inside the picture: an edge that
     // falls part way across a pixel would otherwise show the checker through
     // the picture's partly covered edge pixels as a dashed line.
@@ -4065,7 +4088,9 @@ export class CanvasRenderer {
 
   /** Live geometry shared by canvas paint and host overlays; scene and hit geometry stay committed. */
   nodeForPaint(node: SceneNode): SceneNode {
-    const frameBounds = this.frameDragBounds.get(node.id)
+    const preview = this.overlay.resizePreview
+    const frameBounds = node.frame !== undefined && preview?.nodeId === node.id
+      ? preview : this.frameDragBounds.get(node.id)
     if (frameBounds !== undefined) {
       const dx = node.x - frameBounds.x
       const dy = node.y - frameBounds.y
@@ -4118,18 +4143,14 @@ export class CanvasRenderer {
     }
     const picture = this.overlay.pictureHeight
     if (picture?.nodeId === node.id) return { ...node, layout: projectPictureHeight(node.layout, picture.valueKey, picture.height) }
-    const preview = this.overlay.resizePreview
-    if (preview?.nodeId !== node.id) return node
+    if (preview?.nodeId !== node.id || node.frame !== undefined) return node
     const layout = projectNodeLayoutHeight(node.layout, preview.height, this.tokens)
     const resized = projectNodeLayoutWidth(layout, preview.width)
     return {
       ...node,
       x: preview.x,
       y: preview.y,
-      layout: node.frame === undefined || node.regionKind !== 'repeat' ? resized : { ...resized,
-        pins: resized.pins.map((pin) => pin.direction === 'out' && pin.repeatControl === undefined
-          ? { ...pin, x: preview.width - canvasPaintTokens.region.inset / 2 } : pin),
-      },
+      layout: resized,
     }
   }
 
@@ -4545,7 +4566,9 @@ export class CanvasRenderer {
       ctx.stroke()
     }
     if (running && !this.reducedMotion) this.drawRunningAccent(ctx, node.x, node.y, l.width, l.height)
-    if (node.regionKind !== undefined && (node.frame === undefined || node.regionKind !== 'repeat')) {
+    // A Repeat node is drawn with the ordinary border, closed or open; its
+    // title bar's Repeat icon says it repeats.
+    if (node.regionKind !== undefined && node.regionKind !== 'repeat') {
       const paint = canvasPaintTokens.region
       ctx.beginPath()
       ctx.roundRect(node.x + paint.inset, node.y + paint.inset, l.width - paint.inset * 2, l.height - paint.inset * 2, Math.max(0, t.cornerRadius - paint.inset))

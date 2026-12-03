@@ -197,6 +197,56 @@ it('clears the whole canvas on the next frame while an open frame fades in', () 
   }
 })
 
+it('keeps the selection toolbox on the painted node while a frame opens in place and while it is dragged', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const sceneWith = (open: boolean) => {
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-toolbox', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        box: { id: 'box', type: '#body', values: {} },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+        nodes: { inner: { id: 'inner', type: 'Pass', values: {} } },
+        boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } }] } },
+    }, view: { graphs: { root: { nodes: { box: { position: { x: 100, y: 100 }, frame: { open } } } },
+      body: { nodes: { inner: { position: { x: 300, y: 200 } } } } } } }).document!
+    return buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  }
+  const closed = sceneWith(false)
+  const opened = sceneWith(true)
+  const { ctx } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const centerX = () => { const box = renderer.getToolboxLayout()!; return box.x + box.width / 2 }
+  try {
+    renderer.setScene(closed)
+    renderer.setToolbox([[{ kind: 'button', button: { id: 'core.delete', icon: 'trash-2', label: 'Delete' } }]])
+    renderer.setOverlay({ selection: new Set(['box']) })
+    const restingY = renderer.getToolboxLayout()!.y
+    renderer.setScene(opened, true)
+    now += 40
+    renderer.renderNow()
+    const painted = renderer.nodeForPaint(renderer.getScene().nodes.find((node) => node.id === 'box')!)
+    const committed = renderer.getScene().nodes.find((node) => node.id === 'box')!
+    // Mid-opening the frame is wider than closed but not yet at its final width.
+    expect(painted.layout.width).toBeGreaterThan(closed.nodes[0]!.layout.width)
+    expect(painted.layout.width).toBeLessThan(committed.layout.width)
+    expect(centerX()).toBeCloseTo(painted.x + painted.layout.width / 2)
+    expect(renderer.getToolboxLayout()!.y).toBeCloseTo(restingY)
+    now += 1000
+    renderer.renderNow()
+    const settledX = centerX()
+    expect(settledX).toBeCloseTo(committed.x + committed.layout.width / 2)
+    renderer.setOverlay({ selection: new Set(['box']), dragOffsets: new Map([['box', { dx: 37, dy: -23 }]]) })
+    expect(centerX()).toBeCloseTo(settledX + 37)
+    expect(renderer.getToolboxLayout()!.y).toBeCloseTo(restingY - 23)
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it.each([false, true])('keeps an unrelated node above frame names and fields and gives it covered hits (Repeat: %s)', (repeat) => {
   const type = { kind: 'concrete' as const, name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
@@ -289,7 +339,7 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
   }
 })
 
-it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and whole wires at their release positions (%s)', (mode) => {
+it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and whole wires at their release positions during moves and resizes (%s)', (mode) => {
   const repeat = mode !== 'plain'
   const ports = mode === 'carried' ? ['', '2', '3'] : ['']
   const type = { kind: 'concrete' as const, name: 'INT' }
@@ -310,24 +360,39 @@ it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and 
           ...(mode === 'fan-out' ? { alsoBinds: [{ kind: 'port', node: 'other', port: `in${suffix}` }] } : {}) },
         { kind: 'output', id: `output${suffix}`, binds: { kind: 'port', node: 'inner', port: `out${suffix}` } },
       ]) } },
-  }, view: { graphs: { root: { nodes: { frame: { position: { x: 400, y: 200 }, frame: { open: true } } } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 400, y: 200 },
+    frame: { open: true, width: 1200, height: 1000, origin: { x: 300, y: 200 } } } } },
     body: { nodes: { inner: { position: { x: 80, y: 70 } },
       ...(mode === 'fan-out' ? { other: { position: { x: 360, y: 250 } } } : {}) } } } } }).document!
   const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
   const frame = scene.nodes.find((node) => node.id === 'frame')!
   const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
-  for (const [dx, dy] of [[-260, -120], [400, 200], [-10, 15]] as const) {
+  const gestures = [
+    ...([[-260, -120], [400, 200], [-10, 15]] as const).map(([dx, dy]) => ({ dx, dy, handle: '', change: 0 })),
+    ...[1, -1].flatMap((change) => ['nw', 'ne', 'se', 'sw', 'n', 'e', 's', 'w'].map((handle) => ({
+      dx: handle.includes('w') ? -140 * change : 0, dy: handle.includes('n') ? -80 * change : 0, handle, change,
+    }))),
+  ]
+  for (const { dx, dy, handle, change } of gestures) {
     const { ctx, calls } = recordingCtx()
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     try {
       renderer.setViewport({ x: 0, y: 0, scale: 1 })
       renderer.setScene(scene)
-      renderer.setOverlay({ dragOffsets: new Map([[inner.id, { dx, dy }]]) })
+      const resize = handle === '' ? undefined : {
+        nodeId: frame.id, x: frame.x + dx, y: frame.y + dy,
+        width: frame.layout.width + (handle === 'n' || handle === 's' ? 0 : 140 * change),
+        height: frame.layout.height + (handle === 'e' || handle === 'w' ? 0 : 80 * change),
+      }
+      renderer.setOverlay(resize === undefined
+        ? { dragOffsets: new Map([[inner.id, { dx, dy }]]) } : { resizePreview: resize })
       renderer.renderNow()
       const held = renderer.nodeForPaint(frame)
       const store = new DocumentStore(document, coreCommandRegistry())
-      store.dispatch(commandForScene(scene, { command: 'node.move', params: { graphId: 'root',
-        positions: { [inner.id]: { x: inner.x + dx, y: inner.y + dy } } } }, document))
+      store.dispatch(commandForScene(scene, resize === undefined
+        ? { command: 'node.move', params: { graphId: 'root', positions: { [inner.id]: { x: inner.x + dx, y: inner.y + dy } } } }
+        : { command: 'view.setNodeSize', params: { graphId: 'root', nodeId: frame.id,
+          size: { width: resize.width, height: resize.height }, position: { x: resize.x, y: resize.y } } }, document))
       const released = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
         tokens: defaultTokens, measure, widgetMeasure }).nodes.find((node) => node.id === frame.id)!
       expect(held.layout.pins).toEqual(released.layout.pins)
@@ -343,7 +408,7 @@ it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and 
         const ringX = released.x + (pin.innerX ?? pin.x ?? (entering ? 0 : released.layout.width))
         const ringY = released.y + pin.y
         const endpoint = entering ? link.to : link.from
-        const moving = endpoint.kind === 'port' && endpoint.node === inner.id
+        const moving = resize === undefined && endpoint.kind === 'port' && endpoint.node === inner.id
         const nodeX = (entering ? link.x2 : link.x1) + (moving ? dx : 0)
         const nodeY = (entering ? link.y2 : link.y1) + (moving ? dy : 0)
         const curves = calls.flatMap((call, index) => call.method === 'bezierCurveTo' ? [{ start: calls[index - 1], end: call }] : [])
@@ -3109,6 +3174,14 @@ describe('node chrome paint on the live renderer', () => {
     expect(ordinaryCalls.some((call) =>
       call.method === 'roundRect' && call.args[0] === ordinary.x + 3 && call.args[1] === ordinary.y + 3 &&
       call.args[2] === ordinary.layout.width - 6 && call.args[3] === ordinary.layout.height - 6
+    )).toBe(false)
+
+    const repeat: SceneNode = { ...region, node: { ...ordinary.node, region: { kind: 'repeat' } }, regionKind: 'repeat' }
+    const repeatCalls = paint({ ...scene, nodes: scene.nodes.map((node) => node.id === repeat.id ? repeat : node) })
+    expect(nodeBorder(repeatCalls, repeat)).toBeDefined()
+    expect(repeatCalls.some((call) =>
+      call.method === 'roundRect' && call.args[0] === repeat.x + 3 && call.args[1] === repeat.y + 3 &&
+      call.args[2] === repeat.layout.width - 6 && call.args[3] === repeat.layout.height - 6
     )).toBe(false)
   })
 
