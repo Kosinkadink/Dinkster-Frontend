@@ -331,7 +331,7 @@ export type LayoutRow = (
       readonly selector?: {
         readonly construct: string
       }
-      /** A choice's dropdown, or its switch while option rows hang under it: it reaches the outline of the box those rows hang in, and has its own outline. */
+      /** A choice's dropdown: it reaches the outline of the box its option rows hang in, and has its own outline. */
       readonly lead?: true
       /** Node/input owning the value of this projected row or promoted boundary field. */
       readonly familyOwner?: {
@@ -1773,9 +1773,6 @@ export function layoutNode(
         : Number.isFinite(measured.rows) ? Math.max(1, Math.floor(measured.rows)) : 1,
     }
     const selector = item.origin.kind === 'selector' ? { construct: item.origin.construct } : undefined
-    // A choice's switch is outlined only while its option's rows hang under it.
-    const lead = selector !== undefined && (typeof item.derivedValue !== 'boolean' ||
-      items.some((other) => other.boxes?.includes(`option:${selector.construct}`) === true))
     pending.push({
       kind: 'widget',
       boxes: chain,
@@ -1810,8 +1807,7 @@ export function layoutNode(
         ...(item.disabledReason !== undefined ? { disabledReason: item.disabledReason } : {}),
         // A menu's state lives under its flattened id, members included.
         ...(representation.spec.editableOptions === true ? { optionsTarget: { construct: item.address.port } } : {}),
-        ...(selector !== undefined ? { selector } : {}),
-        ...(lead ? { lead: true as const } : {}),
+        ...(selector !== undefined ? { selector, lead: true as const } : {}),
         ...(item.parts !== undefined ? { parts: item.parts } : {}),
         ...(histogramOfCurve.has(spec.id) ? { histogram: curveHistogramPin(histogramOfCurve.get(spec.id)!) } : {}),
         ...annotate(item),
