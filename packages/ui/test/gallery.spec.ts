@@ -1893,7 +1893,7 @@ test('context menus keep 12 px sides, one label column and a check column only w
   ).toHaveScreenshot('context-menus.png')
 })
 
-test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and Run and its runs list share one fill', async ({
+test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and Run sits on its teal fill beside a neutral runs list', async ({
   page,
 }) => {
   await page.goto('/#canvas-chrome')
@@ -1947,12 +1947,13 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   expect(outlines.minimapGroupBackground).not.toBe(outlines.minimapBackground)
   expect(outlines.zoomBackground).toBe(outlines.minimapGroupBackground)
   expect(outlines.menu).toBe(outlines.bar)
-  // Run and its list are one solid teal bar with a light label; with Run off both take the same neutral fill.
-  expect(outlines.ready.runBackground).toBe('rgb(7, 113, 105)')
-  expect(outlines.ready.listBackground).toBe(outlines.ready.runBackground)
-  expect(outlines.ready.listColor).toBe(outlines.ready.runColor)
+  // Run is the add look on the opaque accent fill; the list beside it is the neutral button whether Run is on or off.
+  expect(outlines.ready.runBackground).toBe('rgb(25, 60, 56)')
+  expect(outlines.ready.runColor).toBe('rgb(50, 230, 197)')
+  expect(outlines.ready.listBackground).not.toBe(outlines.ready.runBackground)
+  expect(outlines.ready.listColor).not.toBe(outlines.ready.runColor)
   expect(outlines.off.runBackground).not.toBe(outlines.ready.runBackground)
-  expect(outlines.off.listBackground).toBe(outlines.off.runBackground)
+  expect(outlines.off.listBackground).toBe(outlines.ready.listBackground)
   expect(Math.round((await page.getByTestId('canvas-chrome-run-off').locator('.workflow-queue-buttons').boundingBox())!.height)).toBe(36)
   await expect(
     page.getByRole('heading', { name: 'Canvas corner, view bar and Run' }).locator('xpath=ancestor::section[1]'),

@@ -33,6 +33,9 @@ export interface MeaningToken {
  */
 export const DIM_FILL_SHARE = 0.16
 
+/** The share of a meaning's color in its resting outline, such as the outline of a field being edited on a node. */
+const REST_BORDER_SHARE = 0.55
+
 /** Screen-pixel width shared by menus and refusal messages attached to nodes. */
 export const CANVAS_ATTACHED_MAX_WIDTH = 340
 
@@ -208,7 +211,7 @@ export const semanticTokensForTheme = (
     border: foreground,
     fill: mixHex(foreground, colors.bg.surface, DIM_FILL_SHARE),
     buttonFill: withAlpha(foreground, DIM_FILL_SHARE),
-    restBorder: withAlpha(foreground, 0.55),
+    restBorder: withAlpha(foreground, REST_BORDER_SHARE),
     quietBorder: withAlpha(foreground, 0.38),
     quietBackground: withAlpha(foreground, 0.07),
     wash: withAlpha(foreground, 0.24),
@@ -239,8 +242,7 @@ export const semanticTokensForTheme = (
       secondary: colors.text.secondary,
       muted: colors.text.muted,
       disabled: colors.text.muted,
-      // Dark ink on bright fills such as the coral remove button.
-      inverse: theme === 'dark' ? colors.bg.canvas : colors.action.primaryText,
+      inverse: colors.action.primaryText,
       onSelected: colors.text.primary,
     },
     border: {
@@ -274,8 +276,14 @@ export const semanticTokensForTheme = (
     },
     action: {
       ...colors.action,
+      // In the dark theme a solid primary action is filled with the outline of a field being edited on a node
+      // (`meaning.accent.restBorder`), as it looks over the canvas, and carries light text.
+      ...(theme === 'dark' && {
+        primaryBg: mixHex(colors.status.info, colors.bg.canvas, REST_BORDER_SHARE),
+        primaryText: colors.text.primary,
+      }),
       removeText:
-        theme === 'dark' ? colors.bg.canvas : colors.bg.surface,
+        theme === 'dark' ? colors.action.primaryText : colors.bg.surface,
       // The lightest 8-bit coral step meeting 4.5:1 on the pressed raised fill.
       removeButtonText:
         theme === 'dark'
