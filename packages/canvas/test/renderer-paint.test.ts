@@ -289,7 +289,7 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
   }
 })
 
-it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and whole wires at their release positions (%s)', (mode) => {
+it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and whole wires at their release positions during moves and resizes (%s)', (mode) => {
   const repeat = mode !== 'plain'
   const ports = mode === 'carried' ? ['', '2', '3'] : ['']
   const type = { kind: 'concrete' as const, name: 'INT' }
@@ -310,24 +310,39 @@ it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and 
           ...(mode === 'fan-out' ? { alsoBinds: [{ kind: 'port', node: 'other', port: `in${suffix}` }] } : {}) },
         { kind: 'output', id: `output${suffix}`, binds: { kind: 'port', node: 'inner', port: `out${suffix}` } },
       ]) } },
-  }, view: { graphs: { root: { nodes: { frame: { position: { x: 400, y: 200 }, frame: { open: true } } } },
+  }, view: { graphs: { root: { nodes: { frame: { position: { x: 400, y: 200 },
+    frame: { open: true, width: 1200, height: 1000, origin: { x: 300, y: 200 } } } } },
     body: { nodes: { inner: { position: { x: 80, y: 70 } },
       ...(mode === 'fan-out' ? { other: { position: { x: 360, y: 250 } } } : {}) } } } } }).document!
   const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
   const frame = scene.nodes.find((node) => node.id === 'frame')!
   const inner = scene.nodes.find((node) => node.source?.nodeId === 'inner')!
-  for (const [dx, dy] of [[-260, -120], [400, 200], [-10, 15]] as const) {
+  const gestures = [
+    ...([[-260, -120], [400, 200], [-10, 15]] as const).map(([dx, dy]) => ({ dx, dy, handle: '', change: 0 })),
+    ...[1, -1].flatMap((change) => ['nw', 'ne', 'se', 'sw', 'n', 'e', 's', 'w'].map((handle) => ({
+      dx: handle.includes('w') ? -140 * change : 0, dy: handle.includes('n') ? -80 * change : 0, handle, change,
+    }))),
+  ]
+  for (const { dx, dy, handle, change } of gestures) {
     const { ctx, calls } = recordingCtx()
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     try {
       renderer.setViewport({ x: 0, y: 0, scale: 1 })
       renderer.setScene(scene)
-      renderer.setOverlay({ dragOffsets: new Map([[inner.id, { dx, dy }]]) })
+      const resize = handle === '' ? undefined : {
+        nodeId: frame.id, x: frame.x + dx, y: frame.y + dy,
+        width: frame.layout.width + (handle === 'n' || handle === 's' ? 0 : 140 * change),
+        height: frame.layout.height + (handle === 'e' || handle === 'w' ? 0 : 80 * change),
+      }
+      renderer.setOverlay(resize === undefined
+        ? { dragOffsets: new Map([[inner.id, { dx, dy }]]) } : { resizePreview: resize })
       renderer.renderNow()
       const held = renderer.nodeForPaint(frame)
       const store = new DocumentStore(document, coreCommandRegistry())
-      store.dispatch(commandForScene(scene, { command: 'node.move', params: { graphId: 'root',
-        positions: { [inner.id]: { x: inner.x + dx, y: inner.y + dy } } } }, document))
+      store.dispatch(commandForScene(scene, resize === undefined
+        ? { command: 'node.move', params: { graphId: 'root', positions: { [inner.id]: { x: inner.x + dx, y: inner.y + dy } } } }
+        : { command: 'view.setNodeSize', params: { graphId: 'root', nodeId: frame.id,
+          size: { width: resize.width, height: resize.height }, position: { x: resize.x, y: resize.y } } }, document))
       const released = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
         tokens: defaultTokens, measure, widgetMeasure }).nodes.find((node) => node.id === frame.id)!
       expect(held.layout.pins).toEqual(released.layout.pins)
@@ -343,7 +358,7 @@ it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps held pins, fields and 
         const ringX = released.x + (pin.innerX ?? pin.x ?? (entering ? 0 : released.layout.width))
         const ringY = released.y + pin.y
         const endpoint = entering ? link.to : link.from
-        const moving = endpoint.kind === 'port' && endpoint.node === inner.id
+        const moving = resize === undefined && endpoint.kind === 'port' && endpoint.node === inner.id
         const nodeX = (entering ? link.x2 : link.x1) + (moving ? dx : 0)
         const nodeY = (entering ? link.y2 : link.y1) + (moving ? dy : 0)
         const curves = calls.flatMap((call, index) => call.method === 'bezierCurveTo' ? [{ start: calls[index - 1], end: call }] : [])
