@@ -356,6 +356,17 @@ describe('planReplacement values', () => {
     expect(failed.diagnostics.some((d) => d.code === 'replace.transform.scale')).toBe(true)
   })
 
+  it('field picks one member of a stored object, and a missing member leaves the default', () => {
+    const rule: ReplacementRule = {
+      from: 'OldNode',
+      cases: [{ to: 'NewNode', inputs: { strength: { kind: 'value', input: 'amount', transform: { kind: 'field', path: ['box', 'width'] } } } }],
+    }
+    const d = doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'OldNode', { amount: { box: { x: 3, width: 7 } } }) } }) })
+    expect(planReplacement(d, 'g0', 'old', rule, resolve).plan!.values.strength).toBe(7)
+    const missing = doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'OldNode', { amount: { box: { x: 3 } } }) } }) })
+    expect(planReplacement(missing, 'g0', 'old', rule, resolve).plan!.values.strength).toBe(1)
+  })
+
   it('carries controller modes to the mapped target input', () => {
     const rule: ReplacementRule = {
       from: 'OldSeeded',
