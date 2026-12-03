@@ -327,15 +327,13 @@
 .dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-action-primary-bg); filter: brightness(0.9); }
 .dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):active { background: var(--dinkster-action-primary-bg); filter: brightness(0.8); }
 .dinkster-button[data-role='remove'][data-fill='solid']:not(:disabled, [aria-disabled='true']):is(:hover, :active) { background: var(--dinkster-danger-foreground); }
-/* Unavailable actions use the plain dim body. Pending actions keep their working colour. */
-.dinkster-button:not([data-fill='quiet']):is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { background: var(--dinkster-action-neutral-bg); border-color: transparent; }
-.dinkster-button[data-fill='solid']:is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { color: var(--dinkster-text-secondary); background: var(--dinkster-action-neutral-bg); border-color: transparent; opacity: 1; filter: none; }
 .dinkster-button[data-icon-only][data-fill='quiet'][aria-pressed='true'] { color: var(--dinkster-accent-foreground); background: transparent; border-color: transparent; }
 /* The slim X that cancels a run: 22 px, muted at rest, coral under the pointer. */
 .dinkster-button[data-cancel] { width: 22px; min-height: 22px; height: 22px; color: var(--dinkster-text-muted); border-radius: var(--dinkster-radius-small); }
 .dinkster-button[data-cancel] .dinkster-icon { width: 14px; height: 14px; }
 .dinkster-button[data-cancel] .dinkster-spinner { width: 12px; height: 12px; }
 .dinkster-button[data-cancel]:not(:disabled, [aria-disabled='true']):hover { color: var(--dinkster-danger-foreground); background: var(--dinkster-danger-background); }
+/* A dimmed button keeps its own body and fades as a whole at the one shared strength. */
 .dinkster-button:is(:disabled, [aria-disabled='true']), :is(.dinkster-root, .dinkster-dialog) :is(button, input, select, textarea):disabled, :is(.dinkster-root, .dinkster-dialog) [aria-disabled='true'] { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .dinkster-field { display: grid; gap: var(--dinkster-space-4); min-width: 0; }
 .dinkster-field[data-layout] { grid-template-columns: 96px minmax(0, 1fr); grid-template-rows: minmax(var(--dinkster-control-compact-height), auto); column-gap: var(--dinkster-space-12); align-items: center; }
@@ -1457,7 +1455,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-side-row-switch[data-on='true']::after { left: calc(var(--dinkster-space-8) + var(--dinkster-space-4) * 3 / 4); }
 .dinkster-canvas-side-actions { display: flex; gap: var(--dinkster-space-4); margin-top: var(--dinkster-space-8); }
 .dinkster-canvas-side-actions > .dinkster-button { flex: 1 1 0; min-width: 0; box-sizing: border-box; height: var(--dinkster-input-canvas-height); min-height: 0; padding: 0 var(--dinkster-space-8); border-radius: var(--dinkster-radius-small); }
-.dinkster-canvas-side-actions > .dinkster-button:is(:disabled, [aria-disabled='true']) { opacity: 0.5; cursor: default; }
+.dinkster-canvas-side-actions > .dinkster-button:is(:disabled, [aria-disabled='true']) { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .dinkster-canvas-side-actions > .dinkster-button:focus-visible { outline-offset: var(--dinkster-border-width); }
 .dinkster-canvas-side-representation { margin-top: var(--dinkster-space-4); padding-top: var(--dinkster-space-4); border-top: var(--dinkster-border-width) solid var(--dinkster-border-divider); pointer-events: auto; }
 .dinkster-canvas-side-representation:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
@@ -1896,7 +1894,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-curve[data-disabled='true'] .dinkster-canvas-curve-line { stroke: var(--dinkster-text-muted); }
 .dinkster-canvas-curve[data-disabled='true'] .dinkster-canvas-curve-grid { opacity: var(--dinkster-interaction-disabled-opacity); }
 .dinkster-canvas-curve[data-disabled='true'] .dinkster-canvas-curve-point { fill: var(--dinkster-surface-raised); stroke: var(--dinkster-text-muted); }
-.dinkster-canvas-editor:has(.dinkster-canvas-curve[data-disabled='true']) > .dinkster-canvas-editor-buttons > .dinkster-button:disabled { color: var(--dinkster-text-secondary); }
 /* The node's problem box hangs below the node, as wide as its longest line up to a limit set by the screen, where lines wrap, at one type size, and is drawn as a part of the node: the node's small radius, its resting 1 px edge, the panel fill and the canvas row type. A problem's color is only on its icon and message. A line is one row high, with its action at the right end drawn as a quiet neutral button; under a narrow node the action wraps to its own line, still at the right end, so the message keeps at least half the line. */
 .problem-box { position: absolute; z-index: 11; box-sizing: border-box; width: max-content; max-height: var(--dinkster-problem-box-max-height); overflow-y: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-panel); color: var(--dinkster-text-primary); font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-canvas-size); line-height: var(--dinkster-type-canvas-line); font-weight: var(--dinkster-type-canvas-weight); }
 .problem-box-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--dinkster-space-4); box-sizing: border-box; min-height: calc(var(--dinkster-input-canvas-height) + 2 * var(--dinkster-border-width)); padding: calc(var(--dinkster-space-4) / 2) calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2 + var(--dinkster-border-width)); }
@@ -2074,7 +2071,7 @@ button.dinkster-row-main { cursor: pointer; }
 /* The panel color under the bar keeps the canvas from showing through the neutral fill; the outline is the other floating canvas controls' outline. */
 .workflow-queue-buttons { position: relative; display: flex; align-items: stretch; width: fit-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); }
 /* Run, or Start engine in its place, is the add look on the opaque accent fill, so the canvas does not show through; hover and press take the shared solid step. */
-.workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-accent-fill); }
+.workflow-queue-buttons .dinkster-button[data-role='add'] { background: var(--dinkster-accent-fill); }
 .workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-accent-fill); filter: brightness(0.9); }
 .workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']):active { background: var(--dinkster-accent-fill); filter: brightness(0.8); }
 /* As tall as the engine's Start and Restart, which take Run's place. */
@@ -2298,9 +2295,7 @@ button.dinkster-row-main { cursor: pointer; }
 .product-button[data-variant='secondary'][aria-pressed='true']:not(:disabled) { color: var(--dinkster-text-primary); background: var(--dinkster-surface-selected); border-color: transparent; }
 .product-button[data-variant='ghost']:where([aria-haspopup]:not([aria-haspopup='false']))[aria-expanded='true']:not(:disabled) { background: var(--dinkster-interaction-pressed); }
 .product-button[data-variant='primary']:is(:hover, :active):not(:disabled) { color: var(--dinkster-action-primary-text); background: var(--dinkster-action-primary-bg); }
-.product-button:disabled { color: var(--dinkster-text-disabled); opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
-.product-button[data-variant='primary']:disabled { border-color: var(--dinkster-border-subtle); color: var(--dinkster-text-secondary); background: var(--dinkster-surface-raised); opacity: 1; }
-.product-button:not([data-variant='ghost']):is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { background: var(--dinkster-action-neutral-bg); border-color: transparent; }
+.product-button:is(:disabled, [aria-disabled='true']) { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 
 @container templates (max-width: 840px) {
   .dinkster-templates { grid-template-columns: minmax(172px, min-content) minmax(0, 1fr); }

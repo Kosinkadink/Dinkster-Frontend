@@ -561,34 +561,38 @@ const token = (page: Page, name: string) =>
     return color
   }, name)
 
-test('unavailable ordinary buttons use the plain body without changing their words', async ({ page }) => {
+test('a dimmed button keeps its own body and fades as a whole', async ({ page }) => {
   await page.goto('/#controls')
-  const plain = page.getByRole('button', { name: 'Neutral dim', exact: true })
-  const plainBody = await background(plain)
-  for (const [role, roleWords] of [
-    ['Add', 'rgb(50, 230, 197)'],
-    ['Remove', 'rgb(255, 150, 140)'],
-    ['Neutral', 'rgb(240, 245, 245)'],
-  ]) {
-    for (const fill of ['', ' solid']) {
+  const opacity = String(Number(await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--dinkster-interaction-disabled-opacity'),
+  )))
+  const look = (locator: Locator) =>
+    locator.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return [style.color, style.backgroundColor, style.borderTopColor, style.filter]
+    })
+  for (const role of ['Add', 'Remove', 'Neutral']) {
+    for (const [usableName, fill] of [[`${role} dim`, ''], [`${role} solid`, ' solid']]) {
+      const usable = await look(page.getByRole('button', { name: usableName, exact: true }))
       const button = page.getByRole('button', { name: `${role}${fill} disabled`, exact: true })
-      const words = fill ? 'rgb(164, 181, 183)' : roleWords!
       await expect(button).toBeDisabled()
-      await expect(button).toHaveCSS('color', words)
-      await expect(button).toHaveCSS('background-color', plainBody)
-      await expect(button).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
-      await button.evaluate((element: HTMLButtonElement) => {
-        element.disabled = false
-        element.setAttribute('aria-disabled', 'true')
-      })
-      await expect(button).toHaveCSS('background-color', plainBody)
-      await expect(button).toHaveCSS('border-top-color', 'rgba(0, 0, 0, 0)')
-      await expect(button).toHaveCSS('color', words)
+      for (const unavailable of ['disabled', 'aria-disabled']) {
+        if (unavailable === 'aria-disabled')
+          await button.evaluate((element: HTMLButtonElement) => {
+            element.disabled = false
+            element.setAttribute('aria-disabled', 'true')
+          })
+        await button.hover()
+        expect(await look(button)).toEqual(usable)
+        await expect(button).toHaveCSS('opacity', opacity)
+        await expect(button).toHaveCSS('cursor', 'default')
+      }
     }
   }
+  const usableSolid = await look(page.getByRole('button', { name: 'Add solid', exact: true }))
   const pending = page.getByRole('button', { name: 'Add solid pending', exact: true })
   await expect(pending).toHaveAttribute('aria-busy', 'true')
-  expect(await background(pending)).not.toBe(plainBody)
+  expect(await look(pending)).toEqual(usableSolid)
 })
 
 test('solid buttons keep readable text from the first enabled frame', async ({ page }) => {
