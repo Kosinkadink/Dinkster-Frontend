@@ -223,8 +223,8 @@ function ViewExampleCard(props: { readonly example: ViewExample }) {
 }
 
 const runs = [
-  { id: 'ready', canQueue: true, caption: 'Run has a dim green fill; the runs list beside it takes the subtle outline of the canvas bars.' },
-  { id: 'off', canQueue: false, caption: 'With nothing to run, only Run goes quiet: muted text, no fill. The runs list still works and keeps its look.' },
+  { id: 'ready', canQueue: true, caption: 'Run is the solid filled button with a dark label; the runs list beside it shares the fill, so the two read as one control.' },
+  { id: 'off', canQueue: false, caption: 'With nothing to run, Run takes the unavailable button look and the runs list the neutral fill beside it. The runs list still works.' },
 ] as const
 
 function RunExampleCard(props: { readonly example: (typeof runs)[number] }) {

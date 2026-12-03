@@ -3,7 +3,7 @@ import type { ExecutionState } from '@dinkster/client'
 import { executionKey, type ExecutionRef, type LineageId } from '@dinkster/core'
 import Play from 'lucide-solid/icons/play'
 import List from 'lucide-solid/icons/list'
-import { ProductCancelButton, ProductRunActivity } from '@dinkster/ui'
+import { ProductButton, ProductCancelButton, ProductRunActivity } from '@dinkster/ui'
 import { executionActivity } from './execution-activity.js'
 import { useAppMessage } from './locale.js'
 import { executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
@@ -46,19 +46,26 @@ export function WorkflowQueueControl(props: {
   readonly thumbnail?: ((entry: ExecutionState) => JSX.Element) | undefined
 }) {
   const message = useAppMessage()
-  const runButton = () => <Show when={props.onQueue}>{(onQueue) => <button
-    type="button"
-    class="workflow-queue-submit"
-    data-testid="queue-button"
-    aria-label={`Run ${props.owner.title}`}
-    data-tooltip-label={props.blockedReason ?? message('command.workflow.queue')}
-    data-tooltip-shortcut={props.blockedReason === undefined ? 'Ctrl+Enter' : undefined}
-    disabled={!props.canQueue}
-    onClick={() => onQueue()()}
-  >
-    <Icon icon={Play} /> {message('appView.queue')}
-  </button>}</Show>
+  // How many Run buttons are on screen: the list and cancel buttons take Run's solid fill only beside an available Run.
+  const [runShown, setRunShown] = createSolidSignal(0)
+  const runButton = () => <Show when={props.onQueue}>{(onQueue) => {
+    setRunShown((count) => count + 1)
+    onCleanup(() => setRunShown((count) => count - 1))
+    return <ProductButton
+      fill="solid"
+      icon={Play}
+      data-testid="queue-button"
+      aria-label={`Run ${props.owner.title}`}
+      data-tooltip-label={props.blockedReason ?? message('command.workflow.queue')}
+      data-tooltip-shortcut={props.blockedReason === undefined ? 'Ctrl+Enter' : undefined}
+      disabled={!props.canQueue}
+      onClick={() => onQueue()()}
+    >
+      {message('appView.queue')}
+    </ProductButton>
+  }}</Show>
   const runControl = children(() => props.runControl?.(runButton) ?? runButton())
+  const barFill = () => runShown() > 0 && props.canQueue ? 'solid' : 'outline'
   const [open, setOpen] = createSolidSignal(false)
   createEffect(() => { if (props.hideRunList) setOpen(false) })
   const popoverId = `workflow-queue-popover-${createUniqueId()}`
@@ -131,13 +138,12 @@ export function WorkflowQueueControl(props: {
       data-testid="workflow-queue-control"
       data-owner={props.owner.id}
     >
-      <div class="workflow-queue-buttons">
+      <div class="workflow-queue-buttons" data-fill={barFill()}>
         {runControl()}
         <Show when={!props.hideRunList}>
-        <button
+        <ProductButton
           ref={toggle}
-          type="button"
-          class="workflow-queue-toggle"
+          fill={barFill()}
           data-testid="workflow-queue-toggle"
           aria-label={`${summary()}: ${open() ? 'Hide' : 'Show'} runs for ${props.owner.title}`}
           // The summary tooltip would cover the open list's first row, which says the same.
@@ -160,7 +166,7 @@ export function WorkflowQueueControl(props: {
           <Show when={activity().running > 0 || activity().waiting > 0} fallback={<Icon icon={List} />}>
             <ProductRunActivity running={activity().running} waiting={activity().waiting} label={summary()} />
           </Show>
-        </button>
+        </ProductButton>
         <Show when={props.onCancel ? runningEntry() : undefined}>
           {(entry) => (
             <span class="workflow-queue-cancel">

@@ -1893,7 +1893,7 @@ test('context menus keep 12 px sides, one label column and a check column only w
   ).toHaveScreenshot('context-menus.png')
 })
 
-test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and the runs list beside Run takes the outline of the bars', async ({
+test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and Run and its runs list share one fill', async ({
   page,
 }) => {
   await page.goto('/#canvas-chrome')
@@ -1928,10 +1928,10 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   const outlines = await page.evaluate(() => {
     const style = (selector: string) => getComputedStyle(document.querySelector(selector)!)
     const run = (id: string) => ({
-      run: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-submit`).borderTopColor,
-      list: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-toggle`).borderTopColor,
-      runBackground: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-submit`).backgroundColor,
-      listBackground: style(`[data-testid="canvas-chrome-run-${id}"] .workflow-queue-toggle`).backgroundColor,
+      runBackground: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="queue-button"]`).backgroundColor,
+      listBackground: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="workflow-queue-toggle"]`).backgroundColor,
+      runColor: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="queue-button"]`).color,
+      listColor: style(`[data-testid="canvas-chrome-run-${id}"] [data-testid="workflow-queue-toggle"]`).color,
     })
     return {
       bar: style('[data-testid="canvas-chrome-corner-small"] .canvas-corner-bar').borderTopColor,
@@ -1939,8 +1939,6 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
       minimapBackground: style('[data-testid="canvas-chrome-corner-settings"] [data-testid="minimap-settings"]').backgroundColor,
       minimapGroupBackground: style('[data-testid="canvas-chrome-corner-settings"] .canvas-corner-split').backgroundColor,
       zoomBackground: style('[data-testid="canvas-chrome-corner-zoom"] [data-testid="canvas-zoom-level"]').backgroundColor,
-      fitColor: style('[data-testid="canvas-chrome-corner-small"] [data-testid="canvas-fit-view"]').color,
-      listColor: style('[data-testid="canvas-chrome-run-ready"] .workflow-queue-toggle').color,
       ready: run('ready'),
       off: run('off'),
     }
@@ -1948,14 +1946,13 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   expect(outlines.minimapBackground).toBe('rgba(0, 0, 0, 0)')
   expect(outlines.minimapGroupBackground).not.toBe(outlines.minimapBackground)
   expect(outlines.zoomBackground).toBe(outlines.minimapGroupBackground)
-  expect(outlines.ready.list).toBe(outlines.bar)
   expect(outlines.menu).toBe(outlines.bar)
-  expect(outlines.listColor).toBe(outlines.fitColor)
-  expect(outlines.ready.run).not.toBe(outlines.bar)
-  expect(outlines.off.list).toBe(outlines.ready.list)
-  expect(outlines.off.listBackground).toBe(outlines.ready.listBackground)
-  expect(outlines.off.run).toBe(outlines.bar)
-  expect(outlines.off.runBackground).toBe('rgba(0, 0, 0, 0)')
+  // Run and its list are one solid bar with a dark label; with Run off both take the same neutral fill.
+  expect(outlines.ready.runBackground).toBe('rgb(50, 230, 197)')
+  expect(outlines.ready.listBackground).toBe(outlines.ready.runBackground)
+  expect(outlines.ready.listColor).toBe(outlines.ready.runColor)
+  expect(outlines.off.runBackground).not.toBe(outlines.ready.runBackground)
+  expect(outlines.off.listBackground).toBe(outlines.off.runBackground)
   expect(Math.round((await page.getByTestId('canvas-chrome-run-off').locator('.workflow-queue-buttons').boundingBox())!.height)).toBe(36)
   await expect(
     page.getByRole('heading', { name: 'Canvas corner, view bar and Run' }).locator('xpath=ancestor::section[1]'),

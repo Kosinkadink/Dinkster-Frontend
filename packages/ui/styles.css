@@ -303,7 +303,7 @@
 .dinkster-button[data-role='remove']:not([data-fill='quiet'], :disabled, [aria-disabled='true']):hover { background: var(--dinkster-danger-wash); }
 .dinkster-button[data-role='remove']:not([data-fill='quiet'], :disabled, [aria-disabled='true']):active { background: var(--dinkster-danger-wash-pressed); }
 .dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-action-primary-bg); filter: brightness(0.9); }
-.dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):active { background: var(--dinkster-action-primary-bg); filter: brightness(0.8); }
+.dinkster-button[data-fill='solid']:not(:disabled, [aria-disabled='true']):is(:active, [aria-expanded='true']) { background: var(--dinkster-action-primary-bg); filter: brightness(0.8); }
 .dinkster-button[data-role='remove'][data-fill='solid']:not(:disabled, [aria-disabled='true']):is(:hover, :active) { background: var(--dinkster-danger-foreground); }
 /* Unavailable actions use the plain dim body. Pending actions keep their working colour. */
 .dinkster-button:not([data-fill='quiet']):is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { background: var(--dinkster-action-neutral-bg); border-color: transparent; }
@@ -2011,7 +2011,7 @@ button.dinkster-row-main { cursor: pointer; }
 .lens-menu-heading { margin-top: 5px; padding: 7px; color: var(--dinkster-text-disabled); border-top: 1px solid var(--dinkster-border-subtle); font-size: var(--dinkster-type-metadata-size); text-transform: uppercase; }
 .lens-menu > .lens-menu-heading:first-child { margin-top: 0; border-top: 0; }
 /* A gallery frame holding the canvas chrome over a piece of canvas. */
-/* Run keeps its green role with a dim fill. When Run is off only Run quiets; the list still works and keeps its look. */
+/* Run, its runs list and the cancel X are one bar of the shared button: solid while Run is available, the neutral fill while Run is off or absent. */
 .workflow-queue-control {
   position: relative;
   font-size: var(--dinkster-type-body-size);
@@ -2021,60 +2021,27 @@ button.dinkster-row-main { cursor: pointer; }
   align-items: stretch;
   margin-left: auto;
 }
-.workflow-queue-buttons { display: flex; align-items: stretch; }
-.workflow-queue-submit,
-.workflow-queue-toggle {
-  min-height: var(--dinkster-control-compact-height);
-  color: var(--dinkster-text-primary);
-  border: 1px solid var(--dinkster-border-subtle);
-  background: var(--dinkster-surface-raised);
-  font: inherit;
-  cursor: pointer;
-}
-.workflow-queue-submit {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--dinkster-space-8);
-  padding: var(--dinkster-space-8) var(--dinkster-space-12);
-  color: var(--dinkster-success-foreground);
-  border-color: transparent;
-  border-radius: var(--dinkster-radius-control) 0 0 var(--dinkster-radius-control);
-  background: var(--dinkster-success-button-fill);
-}
-.workflow-queue-submit svg { width: 15px; height: 15px; }
-.workflow-queue-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--dinkster-space-4);
-  min-width: var(--dinkster-control-compact-height);
-  padding: var(--dinkster-space-4) var(--dinkster-space-8);
-  border-color: var(--dinkster-border-subtle);
-  border-left: 0;
-  border-radius: 0 var(--dinkster-radius-control) var(--dinkster-radius-control) 0;
-  color: var(--dinkster-text-primary);
-  background: var(--dinkster-surface-panel);
-  font-size: var(--dinkster-type-metadata-size);
-}
-/* Run's fill strengthens without adding an outline. The list beside it takes the neutral hover. */
-.workflow-queue-submit:hover:not(:disabled) { background: var(--dinkster-success-wash); }
-.workflow-queue-submit:active:not(:disabled) { background: var(--dinkster-success-wash-pressed); }
-.workflow-queue-toggle:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
-.workflow-queue-toggle:is(:active, [aria-expanded='true']) { background: var(--dinkster-interaction-pressed); }
-.workflow-queue-buttons :is(.workflow-queue-submit, .workflow-queue-toggle):focus-visible,
+.workflow-queue-buttons { position: relative; display: flex; align-items: stretch; }
+/* As tall as the engine's Start and Restart, which take Run's place. */
+.workflow-queue-buttons > .dinkster-button { min-height: calc(var(--dinkster-space-32) + var(--dinkster-space-4)); }
+.workflow-queue-buttons > .dinkster-button:not([aria-expanded]),
+.workflow-queue-buttons > .engine-run-control > .dinkster-button:only-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.workflow-queue-buttons > .dinkster-button[aria-expanded] { min-width: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-8); border-top-left-radius: 0; border-bottom-left-radius: 0; font-size: var(--dinkster-type-metadata-size); }
+/* A hairline in the label colour parts Run from its list without breaking the bar. */
+.workflow-queue-buttons[data-fill='solid'] > .dinkster-button[aria-expanded] { box-shadow: inset var(--dinkster-border-width) 0 0 var(--dinkster-action-primary-text); }
+.workflow-queue-buttons[data-fill='solid'] :is(.dinkster-run-activity-running, .dinkster-run-activity-waiting) { color: inherit; }
+.workflow-queue-buttons > .dinkster-button:focus-visible,
+.workflow-queue-buttons > .engine-run-control > .dinkster-button:focus-visible,
 .workflow-queue-cancel:has(:focus-visible) { z-index: 1; outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: calc(-1 * var(--dinkster-focus-ring-width)); }
 /* The cancel segment owns the joined corners; its smaller icon button does not. */
 .workflow-queue-buttons .workflow-queue-cancel > :focus-visible { outline: none; }
-.workflow-queue-buttons .workflow-queue-submit:disabled { color: var(--dinkster-text-muted); border-color: var(--dinkster-border-subtle); background: transparent; opacity: 1; cursor: default; }
-.workflow-queue-toggle svg { width: 15px; height: 15px; }
-.workflow-queue-buttons .workflow-queue-toggle { font-size: var(--dinkster-type-metadata-size); }
-.workflow-queue-toggle[data-running='true'] { color: var(--dinkster-accent-foreground); }
-/* A frozen tab has no Run button, so its list button stands alone with all four edges. */
-.workflow-queue-toggle:first-child { border-left: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
-/* The slim X after the count joins the list button's segment, which then gives up its right edge. */
-.workflow-queue-buttons { position: relative; }
-.workflow-queue-buttons:has(.workflow-queue-cancel) .workflow-queue-toggle { padding-right: var(--dinkster-space-4); border-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.workflow-queue-cancel { display: inline-flex; align-items: center; padding-right: var(--dinkster-space-8); border: 1px solid var(--dinkster-border-subtle); border-left: 0; border-radius: 0 var(--dinkster-radius-control) var(--dinkster-radius-control) 0; background: var(--dinkster-surface-panel); }
+/* A frozen tab has no Run button, so its list button stands alone with all four corners. */
+.workflow-queue-buttons > .dinkster-button[aria-expanded]:first-child { border-radius: var(--dinkster-radius-control); }
+/* The slim X after the count joins the list button's segment, which then gives up its right corners. */
+.workflow-queue-buttons:has(.workflow-queue-cancel) > .dinkster-button[aria-expanded] { padding-right: var(--dinkster-space-4); border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.workflow-queue-cancel { display: inline-flex; align-items: center; padding-right: var(--dinkster-space-8); border-radius: 0 var(--dinkster-radius-control) var(--dinkster-radius-control) 0; background: var(--dinkster-action-neutral-bg); }
+.workflow-queue-buttons[data-fill='solid'] > .workflow-queue-cancel { background: var(--dinkster-action-primary-bg); }
+.workflow-queue-buttons[data-fill='solid'] > .workflow-queue-cancel > .dinkster-button { color: var(--dinkster-action-primary-text); }
 /* A run's progress: one 4 px bar of two 2 px lines, the whole workflow above and the running node below in the same cyan, fainter. */
 .run-progress { display: grid; grid-template-rows: 2px 2px; height: 4px; overflow: hidden; border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-border-subtle); }
 .run-progress > .dinkster-product-progress { width: 100%; height: 2px; border-radius: 0; background: transparent; }
