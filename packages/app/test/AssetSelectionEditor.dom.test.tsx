@@ -72,15 +72,22 @@ it('disables stale picks during refresh, reports errors, and aborts superseded a
   const unmount = render(() => <AssetSelectionEditor connection={connection} kind="model/vae"
     project={project()} initial="pixel_space" commit={commit} close={() => {}} />, root)
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === text)!
-  expect(root.querySelector('[aria-label="Source options"]')?.textContent).toBe('Reading')
+  expect(button('Use selection').disabled).toBe(true)
+  expect(root.querySelector('input[type="search"]')?.closest('[inert]')).toBe(root.querySelector('[aria-label="Source options"]'))
+  expect(root.querySelector('[data-testid="collection-mode"]')?.closest('[inert]')).toBe(root.querySelector('[aria-label="Source options"]'))
+  await vi.waitFor(() => expect(root.querySelector('[aria-label="Source options"]')?.textContent).toContain('Reading'))
   expect(root.querySelector('[aria-label="Selection"]')?.textContent).toContain('Reading')
   expect(root.textContent).not.toContain('not currently available')
   requests[0]!.resolve([{ name: 'pixel_space', shape: 'literal' }])
   await vi.waitFor(() => expect(button('Use selection').disabled).toBe(false))
+  const search = root.querySelector<HTMLInputElement>('input[type="search"]')!
+  search.value = 'pixel'
+  search.dispatchEvent(new Event('input', { bubbles: true }))
   button('Refresh').click()
   expect(requests[0]!.signal.aborted).toBe(true)
   expect(root.textContent).toContain('This option opens no file.')
   expect(root.querySelector('[data-entry="pixel_space"]')).not.toBeNull()
+  expect(root.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('pixel')
   expect(button('Use selection').disabled).toBe(true)
   button('Use selection').click()
   expect(commit).not.toHaveBeenCalled()
@@ -97,6 +104,7 @@ it('disables stale picks during refresh, reports errors, and aborts superseded a
   expect(root.textContent).not.toContain('Both files are resolved together')
   expect(root.textContent).not.toContain('not currently available')
   expect(root.querySelector('[data-entry="pixel_space"]')).toBeNull()
+  expect(root.querySelector<HTMLInputElement>('input[type="search"]')?.value).toBe('')
   expect(button('Use selection').disabled).toBe(true)
   requests[4]!.reject(new RequestFailure('GET', '/api/assets/selections', 503, 'selection service unavailable'))
   await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe('Could not load assets Try again'))

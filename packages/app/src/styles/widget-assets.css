@@ -294,8 +294,7 @@
   color: var(--dinkster-text-muted);
   line-height: var(--dinkster-type-body-line);
 }
-.asset-source-commit { display: inline-flex; }
-.asset-source-commit-pending { visibility: hidden; }
+.asset-browser-section[aria-busy='true'] .collection-toolbar { opacity: var(--dinkster-interaction-disabled-opacity); }
 .asset-preview {
   width: 100%;
   min-height: 64px;

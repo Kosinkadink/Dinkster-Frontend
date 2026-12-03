@@ -26,6 +26,7 @@ export function AssetSelectionEditor(props: {
   const [reading, setReading] = createSignal(true)
   const [selected, setSelected] = createSignal(typeof props.initial === 'string' ? props.initial : undefined)
   const [loadedAuthority, setLoadedAuthority] = createSignal<unknown>()
+  const [scopeGeneration, setScopeGeneration] = createSignal(0)
   let scope: { connection: typeof props.connection; kind: string; project: string | undefined; authority: unknown } | undefined
   let request: AbortController | undefined
   onCleanup(() => request?.abort())
@@ -37,8 +38,10 @@ export function AssetSelectionEditor(props: {
     const authority = props.authority?.()
     const kind = props.kind
     const project = props.project
-    if (scope?.connection !== connection || scope.kind !== kind || scope.project !== project || scope.authority !== authority)
+    if (scope?.connection !== connection || scope.kind !== kind || scope.project !== project || scope.authority !== authority) {
       setOptions(undefined)
+      setScopeGeneration((generation) => generation + 1)
+    }
     scope = { connection, kind, project, authority }
     setReading(true)
     setError(undefined)
@@ -55,13 +58,16 @@ export function AssetSelectionEditor(props: {
     }
   }
   createEffect(() => { void refresh() })
-  const sources = createMemo(() => [localCollectionSource({
-    id: 'source-selections', label: 'Source options',
-    corpus: () => (options() ?? []).map((option) => ({
-      id: option.name, title: option.name,
-      badges: [option.shape === 'literal' ? 'No file' : option.shape === 'pair' ? 'File pair' : option.shape === 'directory' ? 'Directory' : 'File'],
-    })),
-  })])
+  const sources = createMemo(() => {
+    const current = options() ?? []
+    return [localCollectionSource({
+      id: 'source-selections', label: 'Source options',
+      corpus: () => current.map((option) => ({
+        id: option.name, title: option.name,
+        badges: [option.shape === 'literal' ? 'No file' : option.shape === 'pair' ? 'File pair' : option.shape === 'directory' ? 'Directory' : 'File'],
+      })),
+    })]
+  })
   const displayed = () => options()?.find((option) => option.name === selected())
   const current = () => !reading() && !error() && loadedAuthority() === props.authority?.()
     ? displayed() : undefined
@@ -72,13 +78,14 @@ export function AssetSelectionEditor(props: {
     <Show when={!error()}>
     <div class="asset-editor-body">
       <section class="asset-browser-section" aria-label="Source options" inert={reading()} aria-busy={reading()}>
-        <Show when={options() !== undefined} fallback={<p class="asset-source-description">{message('assets.sourceReading')}</p>}>
+        <Show when={scopeGeneration()} keyed>{(_scope) =>
           <CollectionPanel sources={sources()} variant="select" defaultMode="list" searchPriority="primary"
             searchLabel="Search source options" searchPlaceholder="Search source options"
+            renderState={() => options() === undefined ? <p class="asset-source-description">{message('assets.sourceReading')}</p> : undefined}
             pick={{ pickable: () => true, onPick: (entry) => setSelected(entry.id), selected: (entry) => entry.id === selected() }}
             initialSelection={(entry) => entry.id === selected()}
           />
-        </Show>
+        }</Show>
       </section>
       <section class="asset-selection-summary" aria-label="Selection">
         <header class="asset-section-heading"><div><span class="asset-section-eyebrow">Selection</span>
@@ -99,13 +106,10 @@ export function AssetSelectionEditor(props: {
       <Show when={!error() && props.browseFiles}><ProductButton icon={File} onClick={() => props.browseFiles?.()}>Browse files</ProductButton></Show>
       <ProductButton icon={X} onClick={props.close}>Cancel</ProductButton>
       <Show when={!error()}>
-      <span class="asset-source-commit" classList={{ 'asset-source-commit-pending': reading() || options() === undefined }}
-        aria-hidden={reading() || options() === undefined} inert={reading() || options() === undefined}>
       <ProductButton icon={Check} variant="primary" disabled={current() === undefined} onClick={() => {
         const option = current()
         if (option !== undefined) props.commit(option.name)
       }}>Use selection</ProductButton>
-      </span>
       </Show>
     </ProductActionFooter>
   </div>
