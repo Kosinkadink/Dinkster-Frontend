@@ -193,7 +193,7 @@ export function EditorBarGallery() {
               <ProductIconButton
                 label="Nothing to go forward to"
                 icon={ArrowRight}
-                onClick={() => setActivity('Nothing to go forward to')}
+                disabled
               />
             </>
           }

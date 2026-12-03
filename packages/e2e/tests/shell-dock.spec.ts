@@ -900,14 +900,18 @@ test('right-zone tab strip keeps every tab in a row that scrolls sideways, with 
 })
 
 test('Back returns the left panel to Backends after Storage opens from a backend card', async ({ page }) => {
+  await expect(page.getByTestId('navigation-back')).toBeDisabled()
+  await expect(page.getByTestId('navigation-forward')).toBeDisabled()
   await page.getByTestId('backends-sidebar-toggle').click()
   await page.getByTestId('backends-panel').getByRole('button', { name: 'Storage' }).first().click()
   await expect(page.getByTestId('storage-panel')).toBeVisible()
   await expect(page.getByTestId('navigation-back')).toHaveAccessibleName('Back to Backends')
+  await expect(page.getByTestId('navigation-forward')).toBeDisabled()
 
   await page.getByTestId('navigation-back').click()
   await expect(page.getByTestId('backends-panel')).toBeVisible()
   await expect(page.getByTestId('storage-panel')).not.toBeVisible()
+  await expect(page.getByTestId('navigation-forward')).toHaveAccessibleName('Forward to Storage')
 
   await page.getByTestId('navigation-forward').click()
   await expect(page.getByTestId('storage-panel')).toBeVisible()
