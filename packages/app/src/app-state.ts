@@ -7437,7 +7437,7 @@ export class AppState {
     const alone = this.editCompanions.size > 0 ? tab.store.prepareDispatch?.(invocation) : undefined
     const after = alone === undefined ? tab.store.doc : alone.ok ? alone.document : undefined
     const companions = after === undefined ? [] : [...this.editCompanions].flatMap((companion) => companion(tab, invocation, after) ?? [])
-    if (companions.length > 0) invocation = { command: 'batch', params: { invocations: [
+    if (companions.length > 0) invocation = { ...invocation, command: 'batch', params: { invocations: [
       ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
         : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
       ...companions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
@@ -7457,7 +7457,7 @@ export class AppState {
       return runSteps(store, parts, host, {
         onEdit: true, noWait: true,
         lead: invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [invocation],
-        dispatch: (invocation) => this.dispatchCorrectedEditTo(tab, invocation, reportFailure),
+        dispatch: (batch) => this.dispatchCorrectedEditTo(tab, { ...batch, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }, reportFailure),
         unchanged: (document) => tab.store === store && document === prepared.currentDocument,
         stillCurrent: () => this.tabs.get().includes(tab) && tab.store === store,
         onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
@@ -7505,6 +7505,7 @@ export class AppState {
     return this.applyProblemFixes(tab, fixes, true, {
       lead: invocation.command === 'batch'
         ? (invocation.params as JsonObject).invocations as unknown as readonly CommandInvocation[] : [invocation],
+      dispatch: (batch) => this.dispatchTo(tab, { ...batch, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }, reportFailure),
       unchanged: (document) => tab.store === store && document === prepared.currentDocument,
       onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
     }).then((outcome): CommandOutcome => {

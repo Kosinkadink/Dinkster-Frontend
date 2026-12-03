@@ -5130,9 +5130,10 @@ export class CanvasRenderer {
       }
       const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
-      const statusLabel = preview.statusMessage ?? (preview.status === 'failed'
-        ? 'failed'
-        : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
+      const statusLabel = preview.statusMessage ?? (preview.reservePanel === true && preview.status === undefined
+        ? node.audioPreview === true ? 'no sound yet' : 'no picture yet'
+        : preview.status === 'failed' ? 'failed'
+          : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
       if (panel !== undefined) {
         const mediaRect = panel.media
         ctx.fillStyle = t.colors.widgetBackground
