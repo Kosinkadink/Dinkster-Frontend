@@ -1718,7 +1718,7 @@ function wireRule(value: unknown, where: string): RuleSpec {
   if (fixLabel !== undefined && fixLabel.trim() === '') throw new Error(`${where}.fixLabel must label the fix`)
   return {
     check: wireFormula(data['check'], `${where}.check`),
-    message: wireString(data['message'], `${where}.message`),
+    message: wireFormulated<string>(data['message'], `${where}.message`, 'string'),
     fix,
     ...(fixLabel === undefined ? {} : { fixLabel }),
   }

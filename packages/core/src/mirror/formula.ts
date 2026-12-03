@@ -42,7 +42,7 @@ export const MAX_FORMULA_TEXT_VALUE = 65536
 const MAX_ROUND_DIGITS = 32n
 const MAX_FIXED_DIGITS = 12n
 
-export const FORMULA_ASSET_FACTS = ['width', 'height', 'frames', 'fps', 'duration', 'kind', 'filename'] as const
+export const FORMULA_ASSET_FACTS = ['width', 'height', 'frames', 'fps', 'duration', 'kind', 'filename', 'sizes'] as const
 
 const VALUE_KINDS = ['int', 'float', 'bool', 'text', 'choice'] as const
 type ValueKind = (typeof VALUE_KINDS)[number]

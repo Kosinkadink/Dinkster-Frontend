@@ -560,7 +560,7 @@ export interface StepSpec {
 /** A validation rule: a formula that must be true, its message, and an optional fix. */
 export interface RuleSpec {
   readonly check: FormulaSpec
-  readonly message: string
+  readonly message: Formulated<string>
   readonly fix: readonly StepSpec[]
   readonly fixLabel?: string
 }

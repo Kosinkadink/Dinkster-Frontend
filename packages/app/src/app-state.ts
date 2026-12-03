@@ -187,7 +187,7 @@ import {
 } from '@dinkster/core'
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
 import { FileFacts } from './file-facts.js'
-import { videoInputFacts } from './video-frames.js'
+import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
 import { videoTiming } from './video-preview.js'
 import { editorInputSource } from './in-node-editor-source.js'
 import {
@@ -10363,7 +10363,7 @@ export class AppState {
   }
 
   /** Held media facts; reading never starts a request or decodes a picture. */
-  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['fileFacts']>> {
+  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
     const graph = tab.store.doc.graphs[graphId]
     const resolve = this.registryForTab(tab)?.resolve
     if (!graph || !resolve) return undefined
@@ -10388,6 +10388,8 @@ export class AppState {
     })
     if (source?.kind !== 'producer') return undefined
     const descriptor = execution.outputs[source.query.nodeId]?.[source.query.outputId]
+    const picture = pictureDescriptorFacts(descriptor)
+    if (picture) return picture
     if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return undefined
     const facts = videoTiming(descriptor['meta'])
     const { frameCount, frameCountKind: _kind, ...numeric } = facts

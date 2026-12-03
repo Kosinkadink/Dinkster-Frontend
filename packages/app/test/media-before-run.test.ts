@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import { asNodeId, asPortId, type GraphDef, type NodeSchema } from '@dinkster/core'
 import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
+import { pictureDescriptorFacts } from '../src/video-frames.js'
 
 describe('media before a run', () => {
+  it('reads picture and mask sizes in list order without claiming a truncated list is complete', () => {
+    const first = { typeId: 'IMAGE', meta: { shape: [3, 404, 312, 3] } }
+    const second = { typeId: 'IMAGE', meta: { shape: [1, 512, 512, 4] } }
+    expect(pictureDescriptorFacts(first)).toEqual({ kind: 'image', frames: 3, width: 312, height: 404, sizes: ['312 x 404'] })
+    expect(pictureDescriptorFacts({ typeId: 'MASK', meta: { shape: [7, 29, 13] } }))
+      .toEqual({ kind: 'mask', frames: 7, width: 13, height: 29, sizes: ['13 x 29'] })
+    const list = { typeId: 'list<IMAGE>', length: 2, elements: [first, second] }
+    expect(pictureDescriptorFacts(list)).toEqual({ kind: 'image', sizes: ['312 x 404', '512 x 512'] })
+    expect(pictureDescriptorFacts({ ...list, elementsTruncated: true })).toBeUndefined()
+    expect(pictureDescriptorFacts({ ...list, length: 3 })).toBeUndefined()
+    expect(pictureDescriptorFacts({ ...list, typeId: 'list<MASK>' })).toBeUndefined()
+  })
+
   it('keeps the frames and the part of each frame that a run keeps', () => {
     // 12 frames at 4 fps. Trim 0.5 s for 2 s, then 0.25 s for 1 s: a run adds
     // the starts and replaces the length, keeping times 0.75 to 1.75, frames

@@ -1758,6 +1758,27 @@ describe('formula properties', () => {
     expect(rules('1 // 0 > 5')({ w: 3 })).toEqual([])
   })
 
+  it('names the actual failed values in rule messages, falling back without hiding the problem', () => {
+    const messages = (width: number, height: number, linked = false) => {
+      const { schema, diagnostics } = parseDinksterSchema('Sizes', {
+        body: [field('w'), field('h')],
+        validate: [
+          { check: { formula: 'w == h' }, message: { formula: 'str(w) + " x " + str(h)' } },
+          { check: { formula: 'w > 0' }, message: 'Width must be positive.' },
+          { check: { formula: 'h > 0' }, message: { formula: 'str(1 // 0)', fallback: 'Height is invalid.' } },
+        ],
+      } as never)
+      expect(diagnostics).toEqual([])
+      return elaborateInterface(schema!, { values: { w: width, h: height } } as never,
+        linked ? wired(['w', 'h']) : EMPTY_CONNECTIVITY)
+        .diagnostics.filter((item) => item.code === 'node.rule.failed').map((item) => item.message)
+    }
+    expect(messages(512, 312)).toEqual(['512 x 312'])
+    expect(messages(312, 312)).toEqual([])
+    expect(messages(-2, -3)).toEqual(['-2 x -3', 'Width must be positive.', 'Height is invalid.'])
+    expect(messages(512, 312, true)).toEqual([])
+  })
+
   it('works out the title suffix: at most 64 characters, a line break read as a space, and none while unknown, failed or empty', () => {
     const suffix = (titleSuffix: unknown, values: Record<string, unknown> = { w: 4 }, dynamic: Record<string, unknown> = { pick: { selected: 'a' } }) => {
       const { schema, diagnostics } = parseDinksterSchema('Formulas', { body: [field('w'), pick], titleSuffix } as never)
