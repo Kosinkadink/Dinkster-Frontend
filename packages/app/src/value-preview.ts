@@ -39,8 +39,18 @@ const baseTypeOf = (typeId: string): string => {
   for (let inner = parseListTypeId(base); inner !== undefined; inner = parseListTypeId(base)) base = inner
   return base
 }
-/** True when the media path draws this kind. */
-export const drawnAsMedia = (typeId: string): boolean => MEDIA.test(baseTypeOf(typeId))
+/** Sound that lasts no time at all. */
+const silentAudio = (typeId: string, meta: Readonly<Record<string, unknown>> | undefined): boolean =>
+  typeId === 'AUDIO' && meta?.['duration'] === 0
+
+/**
+ * True when the media path draws this value. An empty list and sound that
+ * lasts no time have nothing to draw, so they read as "Nothing to show."
+ */
+export const drawnAsMedia = (
+  typeId: string,
+  value: { readonly length?: number | undefined; readonly meta?: Readonly<Record<string, unknown>> | undefined } = {},
+): boolean => MEDIA.test(baseTypeOf(typeId)) && value.length !== 0 && !silentAudio(typeId, value.meta)
 
 const SCALAR_NOUN: Readonly<Record<string, string>> = {
   STRING: 'text',
@@ -48,6 +58,13 @@ const SCALAR_NOUN: Readonly<Record<string, string>> = {
   FLOAT: 'number',
   BOOLEAN: 'switch',
   COMBO: 'text',
+}
+/** Kinds with a picture or sound, named in the facts of an empty list of them. */
+const MEDIA_NOUN: Readonly<Record<string, string>> = {
+  IMAGE: 'image',
+  MASK: 'mask',
+  AUDIO: 'audio',
+  VIDEO: 'video',
 }
 const JSON_TYPES = new Set(['DICT', 'ARRAY', 'json'])
 
@@ -84,12 +101,12 @@ export function valueViewOf(
   const listInner = parseListTypeId(typeId)
   if (listInner !== undefined) {
     const count = descriptor.length ?? descriptor.elements?.length ?? 0
-    const noun = SCALAR_NOUN[listInner]
+    const noun = SCALAR_NOUN[listInner] ?? MEDIA_NOUN[listInner]
     const caption = noun === undefined
       ? t('preview.value.listOf', { count, amount: String(count), kind: typeIdDisplayLabel(listInner, names) })
       : counted(`preview.value.listOf.${noun}`, count)
     if (count === 0) return { content: { kind: 'message', message: t('preview.value.nothing') }, caption }
-    if (noun !== undefined && descriptor.elements !== undefined) {
+    if (SCALAR_NOUN[listInner] !== undefined && descriptor.elements !== undefined) {
       return { content: { kind: 'lines', lines: descriptor.elements.map((element) => scalarText(element.value)) }, caption }
     }
     return { content: { kind: 'facts', rows: [[t('preview.value.kind'), typeIdDisplayLabel(typeId, names)]], message: t('preview.value.noPicture') }, caption }
@@ -99,6 +116,7 @@ export function valueViewOf(
     const caption = counted('preview.value.textFacts', characters(text))
     return text.length === 0 ? { content: { kind: 'message', message: t('preview.value.nothing') }, caption } : { content: { kind: 'text', text }, caption }
   }
+  if (silentAudio(typeId, descriptor.meta)) return { content: { kind: 'message', message: t('preview.value.nothing') }, caption: t('preview.value.silentAudio') }
   if (typeId === 'INT' || typeId === 'FLOAT') return { content: { kind: 'lines', lines: [scalarText(descriptor.value)] }, caption: t('preview.value.number') }
   if (typeId === 'BOOLEAN') return { content: { kind: 'lines', lines: [scalarText(descriptor.value)] }, caption: t('preview.value.switch') }
   if (JSON_TYPES.has(typeId) && full.json !== undefined) {

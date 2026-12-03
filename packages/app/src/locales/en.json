@@ -3477,5 +3477,10 @@
   "preview.value.listOf.number": "{count, plural, one {list of {amount} number} other {list of {amount} numbers}}",
   "preview.value.listOf.switch": "{count, plural, one {list of {amount} switch} other {list of {amount} switches}}",
   "preview.value.items": "{count, plural, one {{amount} item} other {{amount} items}}",
+  "preview.value.silentAudio": "audio, 0:00",
+  "preview.value.listOf.image": "{count, plural, one {list of {amount} image} other {list of {amount} images}}",
+  "preview.value.listOf.mask": "{count, plural, one {list of {amount} mask} other {list of {amount} masks}}",
+  "preview.value.listOf.audio": "{count, plural, one {list of {amount} sound} other {list of {amount} sounds}}",
+  "preview.value.listOf.video": "{count, plural, one {list of {amount} video} other {list of {amount} videos}}",
   "preview.value.copy": "Copy as text"
 }

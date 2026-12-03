@@ -369,8 +369,11 @@ export function deriveNodePreviewSurface(args: {
       const summary = exec.nodes[runtimeId]?.outputs?.[outputId]
       return summary === undefined ? [] : [{ runtimeId, outputId, summary }]
     }).at(-1)
-    if (recorded !== undefined && !drawnAsMedia(recorded.summary.typeId)) {
-      const { runtimeId, outputId, summary } = recorded
+    const recordedMeta = recorded === undefined ? undefined
+      : (exec.outputs[recorded.runtimeId]?.[recorded.outputId] as { readonly meta?: Readonly<Record<string, unknown>> } | undefined)?.meta
+    if (recorded !== undefined && !drawnAsMedia(recorded.summary.typeId, { length: recorded.summary.length, meta: recordedMeta })) {
+      const { runtimeId, outputId } = recorded
+      const summary = { ...recorded.summary, ...(recordedMeta === undefined ? {} : { meta: recordedMeta }) }
       const values = args.values
       const names = args.typeDisplayNames
       const source: PreviewSource = {
