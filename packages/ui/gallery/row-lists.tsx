@@ -456,7 +456,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'narrow',
         title: 'No side room',
-        caption: 'No room on either side of the node: the side part goes under the node with its own grey border, below the list.',
+        caption: 'No room on either side of the node: the side part goes under the list, inside the same outline.',
         node: 'preset',
         open: 'preset',
         place: 'narrow',
@@ -708,7 +708,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
     const nodeAbove = (screen.y - node.y * s) / zoom + MARGIN / 2
     const layout: CanvasListLayout = example().list === undefined
       ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
-      : canvasListLayout(screen, bounds, listSize(), sideSize(), s, nodeBelow, nodeAbove)
+      : canvasListLayout(screen, bounds, listSize(), sideSize(), s)
     return { row, rowWidth: screen.width / zoom, screen, ...layout }
   }
   createEffect(() => {

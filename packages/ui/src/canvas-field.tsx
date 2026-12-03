@@ -81,7 +81,8 @@ export interface CanvasSideSize {
  * `row` and `bounds` are screen boxes; `side` is at normal size.
  * `nodeBelow` and `nodeAbove` are the distances, at normal size, from the
  * field's top down to where the side part starts under the node and up to
- * where it ends over the node.
+ * where it ends over the node; without them it never goes under or over
+ * the node.
  * `edges` marks the ends of the horizontal line: a cell may join a side part only
  * at an exposed edge, never through another cell on its line.
  */
@@ -90,8 +91,8 @@ export function canvasSideLayout(
   bounds: CanvasBox,
   side: CanvasSideSize,
   scale: number,
-  nodeBelow: number,
-  nodeAbove: number,
+  nodeBelow: number | undefined,
+  nodeAbove: number | undefined,
   edges?: { readonly left: boolean; readonly right: boolean },
 ): CanvasSideLayout {
   // Zoomed in, the field and its side part scale with the canvas.
@@ -115,7 +116,7 @@ export function canvasSideLayout(
     const sideTop = Math.min(Math.max(onCanvas, 1 - side.height), fieldHeight - 1)
     return { place: beside, sideTop, sideMaxHeight: Math.max(0, bottom - sideTop) }
   }
-  if (scale >= 1) {
+  if (scale >= 1 && nodeBelow !== undefined && nodeAbove !== undefined) {
     const sideMaxWidth = bounds.width / zoom
     const sideLeft = Math.max(
       (bounds.x - row.x) / zoom,
@@ -1050,7 +1051,7 @@ export function CanvasSideRepresentation(props: CanvasSideRepresentationProps) {
     const bounds = { x: left, y: top, width: right - left, height: bottom - top }
     const menu = canvasListBox(box, bounds, headingSize(), scale)
     const layout = canvasListLayout(menu,
-      bounds, listHeight() * scale, { width: 0, height: 0 }, 1, 0, 0)
+      bounds, listHeight() * scale, { width: 0, height: 0 }, 1)
     setPosition({ x: (menu.x - origin.left) / scale, y: (menu.y - origin.top) / scale,
       width: menu.width / scale, scale, listPlace: layout.listPlace, listMaxHeight: (layout.listMaxHeight ?? listHeight() * scale) / scale })
   }

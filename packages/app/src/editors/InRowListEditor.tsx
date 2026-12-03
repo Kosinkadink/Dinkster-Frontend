@@ -474,7 +474,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           </CanvasListSideLink>
         ),
       }]),
-      ...(!mount && stored !== undefined && stored !== null ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), hidden: !missing(), unbounded: true }] : []),
+      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), unbounded: true }] : []),
       ...(labels().length === 0 ? [] : [{ key: message('choiceList.highlighted'), value: labels().includes(cut()?.label ?? '') ? cut()?.label : undefined, alternatives: labels(), hidden: !labels().includes(cut()?.label ?? ''), unbounded: true }]),
       ...(details().length === 0 ? [] : [{ key: message('choiceList.detail'), value: details().includes(cut()?.detail ?? '') ? cut()?.detail : undefined, alternatives: details(), hidden: !details().includes(cut()?.detail ?? ''), unbounded: true }]),
       ...(cut() === undefined || labels().includes(cut()!.label) ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, transient: true, unbounded: true }]),
@@ -513,15 +513,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       bounds(),
       sideSize(),
     )
-    const viewport = host.viewport()
     const screen = canvasListBox(row.screen, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
     return {
       ...row,
       screen,
       rowWidth: screen.width / Math.max(1, row.scale),
-      ...canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale,
-        inRow.nodeBottom * viewport.scale + viewport.y - screen.y,
-        screen.y - (inRow.nodeTop * viewport.scale + viewport.y), row.sideEdges, opening()?.layout),
+      ...canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.sideEdges, opening()?.layout),
     }
   })
   createEffect(on(() => [host.viewport(), bounds()], () => {

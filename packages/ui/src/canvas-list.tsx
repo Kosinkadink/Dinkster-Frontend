@@ -136,15 +136,12 @@ export interface CanvasListLayout extends CanvasSideLayout {
  * it when the room under it is too short and the room over it is larger,
  * and takes the room there is. The side part stays beside the row, touching
  * it, as `canvasSideLayout` places it; under or over the field it goes past
- * the list, never over it. Under or over the node, it slides horizontally
- * to fit the canvas, wrapping when the canvas is narrower than its width.
+ * the list, never over it, joining the end of the row and list inside their
+ * outline; it is never detached under or over the node.
  * The side part's top is measured from the top of
  * the row and list together, as the row field's frame places it.
  *
  * `row` and `bounds` are screen boxes; `list` and `side` are at normal size.
- * `nodeBelow` and `nodeAbove` are the distances, at normal size, from the
- * row's top down to where a side part starts under the node and up to
- * where it ends over the node.
  */
 export function canvasListLayout(
   row: CanvasBox,
@@ -152,8 +149,6 @@ export function canvasListLayout(
   list: number,
   side: CanvasSideSize,
   scale: number,
-  nodeBelow: number,
-  nodeAbove: number,
   edges?: { readonly left: boolean; readonly right: boolean },
   opening?: CanvasListLayout,
 ): CanvasListLayout {
@@ -184,7 +179,7 @@ export function canvasListLayout(
   const fits = list <= room ? {} : { listMaxHeight: room }
   // The side part's top is measured from the column of row and list.
   const offset = listPlace === 'above' ? listHeight : 0
-  const beside = canvasSideLayout(row, bounds, side, scale, nodeBelow, nodeAbove, edges)
+  const beside = canvasSideLayout(row, bounds, side, scale, undefined, undefined, edges)
   if (beside.place === 'right' || beside.place === 'left')
     return { ...beside, sideTop: beside.sideTop + offset, sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
   // Under or over: the side part goes past the list.
@@ -199,8 +194,8 @@ export function canvasListLayout(
     bounds,
     side,
     scale,
-    Math.max(nodeBelow + offset, fieldHeight + listHeight),
-    Math.max(nodeAbove - offset, 0),
+    undefined,
+    undefined,
     edges,
   )
   return {
