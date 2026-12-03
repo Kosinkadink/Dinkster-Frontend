@@ -176,6 +176,28 @@ describe('a primitive works out its value widget', () => {
     expect(effectiveOf(doc, 'choice')?.spec?.widgetType).toBe('STRING')
   })
 
+  it('draws a known-kind editor through a fieldless list input without guessing an unknown kind', () => {
+    const variable: TypeExpr = { kind: 'variable', templateId: 'T' }
+    for (const [name, value, editor] of [
+      ['COLOR', '#ab12cd', 'COLOR'], ['FLOAT', -7.125, 'FLOAT'], ['INT', 19, 'INT'],
+      ['STRING', 'A colour is not just text', 'STRING'], ['BOOLEAN', true, 'BOOLEAN'],
+      ['COMBO', 'euler', 'STRING'], ['IMAGE', null, undefined],
+    ] as const) {
+      const list = schemaOf('List', [input('item', variable),
+        { kind: 'output', id: 'list', type: { kind: 'list', element: variable } },
+      ] as NodeSchema['body'], { isOutputNode: false })
+      const sink = schemaOf('Sink', [input('items', { kind: 'list', element: { kind: 'concrete', name } })])
+      const resolve = (type: string) => type === 'List' ? list : type === 'Sink' ? sink : schemas[type]
+      const doc = docOf({ prim: { type: 'Primitive', values: { value } }, list: { type: 'List' }, sink: { type: 'Sink' } },
+        [['prim', 'value', 'list', 'item'], ['list', 'list', 'sink', 'items']])
+      const node = doc.graphs.g0!.nodes.prim!
+      const drawn = documentNodeResolver(doc, resolve, documentPrimitiveResolver(doc, resolve))('g0', node, [])!
+      expect(inputsOf(drawn).find((row) => row.id === 'value')?.widget?.widgetType, name).toBe(editor)
+      expect(node.values.value).toEqual(value)
+    }
+    expect(effectiveOf(docOf({ prim: { type: 'Primitive', values: { value: '#ab12cd' } } }, []), 'prim')?.spec).toBeUndefined()
+  })
+
   it('keeps renamed known-value limits and literal delivery independent through one and two boundaries', () => {
     for (const depth of [1, 2]) {
       const field = depth === 1 ? 'amount' : 'quantity'
