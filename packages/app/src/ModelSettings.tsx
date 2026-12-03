@@ -241,6 +241,7 @@ export function ModelSettings(props: {
     return children?.status === 'unavailable' && children.reason !== 'unsupported'
   }
   const needsKind = () => listed() !== undefined && recognised().length === 0
+  // While adding, the line under the folder is held empty until the folder is read, so the rows below never move when it arrives.
   const foundLine = () => {
     const names = recognised()
     return names.length > 3
@@ -322,7 +323,7 @@ export function ModelSettings(props: {
     <folderChooser.Content>
     <Show when={state()}>{(current) => <form class="dinkster-stack model-folder-form" onSubmit={(event) => { event.preventDefault(); if (canSubmit()) void add() }}>
       <SharedField label={message('storagePanel.mountFolder')} error={error() || (unreadable() ? message('storagePanel.folderUnreadable') : '')}
-        description={listed() ? recognised().length > 0 ? foundLine() : message('storagePanel.nothingRecognised') : undefined}>
+        description={listed() ? recognised().length > 0 ? foundLine() : message('storagePanel.nothingRecognised') : editing() ? undefined : '\u00a0'}>
         {(attributes) => <div class="dinkster-actions" data-layout="input">
           <ProductPathInput {...attributes} value={path()} placeholder={message('storagePanel.noFolderChosen')} disabled={disabled()} onInput={(event) => enterPath(event.currentTarget.value)} />
           <Show when={folderChooser.available()}><SharedButton icon={Folder} disabled={disabled()} onClick={() => void choose()}>{message('storagePanel.choose')}</SharedButton></Show>
