@@ -543,6 +543,29 @@ describe('groups of records', () => {
 // ---------------------------------------------------------------------------
 
 describe('choices', () => {
+  it('keeps one output address while a choice switches between list and batch', () => {
+    const batch = output('result')
+    const list = output('result', 'IMAGE', { type: { kind: 'list', element: batch.type } })
+    const schema = schemaOf([choiceOf('mode', [
+      { key: 'list', rows: [list] },
+      { key: 'batch', rows: [batch] },
+    ])])
+    checkBody(schema.body)
+    for (const [selected, expected] of [['list', list.type], ['batch', batch.type]] as const) {
+      const effective = elaborateInterface(schema, { values: {}, dynamic: { mode: { selected } } })
+      expect(effective.diagnostics).toEqual([])
+      expect(elabOutputsOf(effective).map((item) => [item.address.port, item.spec.type])).toEqual([
+        ['mode.result', expected],
+      ])
+    }
+    expect(() => checkBody([choiceOf('mode', [
+      { key: 'list', rows: [list, batch] },
+    ])])).toThrow('declared twice')
+    expect(() => checkBody([choiceOf('mode', [
+      { key: 'list', rows: [list] },
+    ], { shared: [batch] })])).toThrow('declared twice')
+  })
+
   const modes = choiceOf('mode', [
     { key: 'simple', rows: [{ kind: 'use', id: 'strength' }] },
     { key: 'advanced', rows: [{ kind: 'use', id: 'strength' }, socketInput('mask', 'MASK')] },

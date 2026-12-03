@@ -38,6 +38,7 @@ import {
   boardMediaKindOf,
   canonicalJson,
   canonicalTypeIdOf,
+  regionOutputMetadataOf,
   automaticValuesOfJob,
   companionSourcesOf,
   compile,
@@ -516,10 +517,12 @@ const decodeWorkspaceOutputSummary = (value: unknown): NodeOutputSummary | undef
   const inline = value['value']
   if (inline !== undefined &&
     typeof inline !== 'string' && typeof inline !== 'boolean' && !workspaceNumber(inline)) return undefined
+  const meta = value['typeId'] === 'REGION' ? regionOutputMetadataOf(value['meta']) : undefined
   return {
     typeId: value['typeId'],
     ...(length === undefined ? {} : { length }),
     ...(inline === undefined ? {} : { value: inline }),
+    ...(meta === undefined ? {} : { meta }),
   }
 }
 
@@ -10080,10 +10083,12 @@ export class AppState {
           continue
         }
         const descriptor = peek.descriptor
+        const meta = descriptor.typeId === 'REGION' ? regionOutputMetadataOf(descriptor.meta) : undefined
         const summary: NodeOutputSummary = {
           typeId: descriptor.typeId,
           ...(descriptor.length === undefined ? {} : { length: descriptor.length }),
           ...(descriptor.value === undefined ? {} : { value: descriptor.value }),
+          ...(meta === undefined ? {} : { meta }),
         }
         nodes[nodeId] = {
           ...progress,

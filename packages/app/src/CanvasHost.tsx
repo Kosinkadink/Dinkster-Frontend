@@ -202,7 +202,7 @@ import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEd
 import { createAssetFieldImports } from './asset-field-imports.js'
 import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './editors/RowFocusOverlay.js'
 import type { RowBox } from './editors/row-placement.js'
-import type { ExecutedImagePreview } from './scene-overlays.js'
+import type { ExecutedImagePreview, SceneOverlayModel } from './scene-overlays.js'
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
@@ -4601,6 +4601,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (target.kind !== 'badge') {
           let tooltipTarget: unknown = target
           if (target.kind === 'header') tooltipTarget = { ...target, titleCut: renderer.isNodeTitleCut(target.hit.node) }
+          if (target.kind === 'link') {
+            const link = target.hit.link
+            const source = link.to.kind === 'port' ? companionInputs.get(link.to.node)?.get(link.to.port) : undefined
+            const meta = source?.kind === 'producer'
+              ? regionMetadataFor(source.node, source.output, source.instancePath)
+              : link.from.kind === 'port' && link.source === undefined
+                ? regionMetadataFor(link.from.node, link.from.port)
+                : undefined
+            tooltipTarget = { ...target, regionMetadata: meta }
+          }
           if (target.kind === 'widget' || target.kind === 'controller') {
             const companion = target.kind === 'widget'
               ? renderer.fieldCompanion(target.hit.node.id, target.hit.row.valueKey)
@@ -6426,6 +6436,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // and the dormant stored value must survive untouched underneath.
     let companionInputs: CompanionSourceMap = new Map()
     let companionDisplays: CompanionMap = {}
+    let regionMetadataFor: SceneOverlayModel['regionMetadataFor'] = () => undefined
     // The last run's automatic fields that used their default, derived with
     // the overlays from the tab's latest run against the installed scene.
     let lastRunAutomatic: readonly Diagnostic[] = []
@@ -6572,6 +6583,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         renderer.setInactiveNodes(undefined)
         companionInputs = new Map()
         companionDisplays = {}
+        regionMetadataFor = () => undefined
         arrivingCompanions = {}
         setWidgetA11yTargets([])
         setPreviewA11yTargets([])
@@ -6734,6 +6746,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       lastRunNodes = model.lastRunNodes
       minimap.setStates(model.states)
       companionInputs = model.companionSources
+      regionMetadataFor = model.regionMetadataFor
       arrivingCompanions = model.companions
       companionDisplays = companionsAsUsed(scene, model.companions)
       renderer.setCompanions(companionDisplays)
