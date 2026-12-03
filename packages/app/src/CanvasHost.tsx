@@ -216,7 +216,7 @@ import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap
 import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
 import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from './replacement-selection.js'
-import { cardinalityOf } from '@dinkster/core'
+import { cardinalityOf, fileRowLiteralType } from '@dinkster/core'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
 import { ContextMenu } from './ContextMenu.js'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
@@ -257,6 +257,8 @@ import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
 import { boundaryItems } from '@dinkster/core'
+import { fetchSavePlaces, placeLabel } from './storage-places.js'
+import Undo2 from 'lucide-solid/icons/undo-2'
 
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
 
@@ -491,7 +493,7 @@ export function storedValueProblems(
   // reach the validator.
   if (value === undefined) return []
   if (row.derivedValue !== undefined) value = row.derivedValue
-  if (row.spec.widgetType === 'ASSET' && row.spec.selection !== true && typeof value === 'string') {
+  if (row.spec.widgetType === 'ASSET' && row.spec.selection !== true && row.spec.place !== true && typeof value === 'string') {
     // Model names are valid bindings; the backend presence read owns their availability.
     if (row.spec.kind?.startsWith('model/')) return []
     return [describe(unresolvedAssetImportDiagnostic({
@@ -3284,8 +3286,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (editorOpen && isInside(event, '[data-editor-surface="choice-options"]')) return
       // So does the open mount list in a save target's box: it closes before the box.
       if (editorOpen && isInside(event, '.dinkster-canvas-target-choice[aria-expanded="true"]')) return
-      // A shared type menu owns the first Escape and restores its trigger focus.
-      if (paletteOpen && isInside(event, '.dinkster-menu-popover')) return
+      // A shared menu, such as a type menu or a file list's place menu, owns
+      // the first Escape and restores its trigger focus.
+      if ((paletteOpen || editorOpen) && isInside(event, '.dinkster-menu-popover')) return
       // A suggestion surface is part of the live text editor, not a
       // request to close that editor. Let its target handler close only the
       // surface; the ordinary host-owned editor Escape path resumes once the
@@ -3412,9 +3415,44 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return tab === undefined ? undefined : props.app.backendForTab(tab)
     })
     const [mountFacts, setMountFacts] = createSolidSignal<Record<string, Json>>({})
+    const [imagePlaceCounts, setImagePlaceCounts] = createSolidSignal<Record<string, Json>>({})
     const [mountsKnown, setMountsKnown] = createSolidSignal(false)
     const [mountReadFailed, setMountReadFailed] = createSolidSignal(false)
-    createEffect(() => renderer.setWidgetFacts({ ...mountFacts(), SECRET: secretFacts() }))
+    createEffect(() => renderer.setWidgetFacts({ ...mountFacts(), IMAGE_PLACES: imagePlaceCounts(), SECRET: secretFacts() }))
+    const imagePlaces = createMemo(() => {
+      sceneVersion()
+      return [...new Set(renderer.getScene().nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
+        if (row.kind !== 'widget' || row.spec.place !== true) return []
+        const value = node.node.values[row.valueKey]
+        return typeof value === 'string' ? [value] : []
+      })))].sort()
+    }, undefined, { equals: (before, after) => before.length === after.length && before.every((value, index) => value === after[index]) })
+    createEffect(() => {
+      const backend = factsBackend()
+      const places = imagePlaces()
+      const abort = new AbortController()
+      setImagePlaceCounts({})
+      if (backend?.protocol !== 'dinkster') return
+      let request = 0
+      const read = (): void => {
+        const current = ++request
+        setImagePlaceCounts({})
+        for (const place of places) {
+          const match = /^mounts\/([^/]+)(?:\/(.*))?$/.exec(place)
+          if (match === null) continue
+          void backend.connection.listMountEntries(match[1]!, {
+            path: match[2] ?? '', kind: 'media/image', recursive: false, limit: 1, signal: abort.signal,
+          }).then((page) => {
+            const count = page.total
+            if (!abort.signal.aborted && current === request && count !== undefined) setImagePlaceCounts((counts) => ({ ...counts, [place]: count }))
+          }).catch(() => {})
+        }
+      }
+      read()
+      const stop = backend.connection.onMountsChanged(read)
+      const stopPrincipal = backend.connection.principalGeneration.subscribe(read)
+      onCleanup(() => { abort.abort(); stop(); stopPrincipal() })
+    })
     createEffect(() => {
       const backend = factsBackend()
       setMountFacts({})
@@ -3427,13 +3465,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const read = (): void => {
         const current = ++request
         setMountsKnown(false)
-        void connection.fetchMountSettings().then((settings) => {
+        void fetchSavePlaces(connection).then((settings) => {
           if (!live || current !== request) return
           // A run saves to the project's output mount and never falls back to the machine's.
           const projectMount = settings.activeOutputMount
+          const ready = settings.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError).map((mount) => mount.id)
           setMountFacts({ SAVE_TARGET: {
-            ready: settings.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError).map((mount) => mount.id),
+            ready,
             ...(projectMount === undefined ? {} : { projectMount }),
+            names: Object.fromEntries([...ready, ...(projectMount === undefined ? [] : [projectMount])].map((id) => [id, placeLabel(message, id)])),
           } })
           setMountsKnown(true)
         }).catch(() => { if (live && current === request) setMountFacts({}) })
@@ -5612,7 +5652,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           plan.rowLosses.length === 0 ? 'palette.replace.removed' : wireCount === 0 ? 'palette.replace.rowsRemoved' : 'palette.replace.mixedRemoved', {
           count: wireCount, rows: plan.rowLosses.length,
         }), {
-          tone: 'info', action: { label: message('command.edit.undo'), onSelect: () => {
+          tone: 'info', action: { label: message('command.edit.undo'), icon: Undo2, onSelect: () => {
             if (tab.execution === undefined && tab.store === store && store.revision === revision && activeTab() === tab && currentGraphId(tab) === graphId &&
               (viewInstancePath(tab) ?? []).join('/') === owner.pathKey && store.undo()) controller.setSelection([...nodeIds])
           } },
@@ -7229,7 +7269,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         spec: widgetKind === undefined ? undefined : spec,
         viewId: hit.row.viewId,
         ...(widgetKind === undefined ? { anchorSpec: spec } : {}),
-        declaredType: hit.row.type,
+        // A file row is drawn as its content but stores a file reference.
+        declaredType: fileRowLiteralType(hit.row),
         ...(hit.row.sourceFilename !== undefined ? { sourceFilename: hit.row.sourceFilename } : {}),
         // Captured at open time like declaredType: the merge arm gates on
         // the OWNER backend's advertised batch-merge providers.
@@ -7293,7 +7334,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (renderer.getDesignTokens().widgetEditing !== 'in-row') return false
       // The select view belongs to COMBO alone.
       const choice = row.viewId === 'core.select'
-      const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, row.type, registry()?.mergeableTypes)
+      const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, fileRowLiteralType(row), registry()?.mergeableTypes)
       if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice && !file) return false
       if (widgetRegistry().kind(row.spec.widgetType) === undefined) return false
       if (widgetRegistry().viewsFor(row.spec.widgetType).find((view) => view.id === row.viewId)?.editorUi !== undefined) return false
@@ -9242,7 +9283,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const fetchSaveTargetMounts = createMemo(() => {
           saveTargetMountVersion()
           const connection = saveTargetMounts()
-          return connection === undefined ? undefined : () => connection.fetchMountSettings()
+          return connection === undefined ? undefined : () => fetchSavePlaces(connection)
         })
         const saveTarget = createMemo(() => {
           const at = valueTarget()

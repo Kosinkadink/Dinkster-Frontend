@@ -21,7 +21,6 @@ import {
   ProductProjectRows,
   ProductProjectSection,
   ProductProjectsView,
-  ProductTextButton,
   ProductToast,
 } from '@dinkster/ui'
 import { activeLocale, formatByteSize } from '@dinkster/core'
@@ -41,6 +40,10 @@ import { setupJobActive, type SetupJob } from '../setup-job.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { windowBarPlatform } from '../ShellChrome.js'
 import { WslModelCopy } from '../wsl-job.js'
+import ArchiveRestore from 'lucide-solid/icons/archive-restore'
+import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import X from 'lucide-solid/icons/x'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -82,7 +85,7 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
       actions={props.actions} />
     <Show when={usage.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
       action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-        ? <ProductTextButton label={message('common.tryAgain')} disabled={usage.pending()} onClick={refresh} /> : undefined} />}</Show>
+        ? <ProductButton density="panel" icon={RotateCcw} disabled={usage.pending()} onClick={refresh}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
   </>
 }
 
@@ -134,9 +137,8 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
             <For each={[...record.history].reverse()}>{(entry) => <ProductListRow title={title(entry)}
               description={<time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })}</time>}
               trailing={entry.kind !== 'import' && entry.generation === record.current ? message('installations.history.current') : undefined}
-              action={entry.kind !== 'import' && entry.generation === record.current ? undefined : <Show when={!props.disabled && !page.pending() && !page.error()}><ProductTextButton
-                label={message('installations.restore.title')}
-                onClick={() => props.onRestore(entry.id)} /></Show>} />}</For>
+              action={entry.kind !== 'import' && entry.generation === record.current ? undefined : <Show when={!props.disabled && !page.pending() && !page.error()}><ProductButton density="panel" icon={ArchiveRestore}
+                onClick={() => props.onRestore(entry.id)}>{message('installations.restore.title')}</ProductButton></Show>} />}</For>
           </ProductList>
         </ProductPanel>
       </ProductProjectSection>
@@ -206,12 +208,12 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
     <Show when={folderError()}>{(error) => <ProductErrorBanner onDismiss={() => setFolderError(undefined)}>{error()}</ProductErrorBanner>}</Show>
     <Show when={space.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
       action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-        ? <ProductTextButton label={message('common.tryAgain')} disabled={space.pending()} onClick={() => { void space.load(readSpace) }} /> : undefined} />}</Show>
+        ? <ProductButton density="panel" icon={RotateCcw} disabled={space.pending()} onClick={() => { void space.load(readSpace) }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.factsLoading')}>
     {(facts) => <ProductProjectFacts label={message('installations.facts')} columns={[
       [
         { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder && !openingFolder()}>
-          <ProductTextButton icon={ExternalLink} label={message('projects.facts.showInFolder')} onClick={() => { void openFolder() }} />
+          <ProductButton density="panel" icon={ExternalLink} onClick={() => { void openFolder() }}>{message('projects.facts.showInFolder')}</ProductButton>
         </Show> },
         { label: message('installations.host'), value: facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer') },
         { label: message('setup.build'), value: facts.build?.label ?? message('installations.noSelectedBuild') },
@@ -225,8 +227,8 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
           action: <Show when={facts.build?.source === 'published' && !props.disabled && !page.pending() && !page.error()
             && !update.pending() && !update.error() && !update.value()?.plan.refusal && !setupJobActive(update.value()?.activeJob)
             && update.value() && (update.value()!.plan.engineRelease !== facts.build.release || update.value()!.plan.baseId !== facts.build.baseId)}>
-            <ProductTextButton label={message('installations.update.to', { version: update.value()!.plan.version })}
-              onClick={() => props.onUpdate(update.value()!.plan.id)} />
+            <ProductButton density="panel" icon={CircleArrowUp}
+              onClick={() => props.onUpdate(update.value()!.plan.id)}>{message('installations.update.to', { version: update.value()!.plan.version })}</ProductButton>
           </Show> },
         { label: message('installations.size'), value: <Show when={!space.pending()} fallback={message('installations.sizeLoading')}>
           <Show when={space.value()?.space.allocatedBytes !== null && space.value()} fallback={message('installations.sizeUnknown')}>
@@ -355,7 +357,7 @@ export function InstallationsView(props: {
 
   const JobsReadFailure = () => <Show when={jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
     action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-      ? <ProductTextButton label={message('common.tryAgain')} disabled={jobs.page.pending()} onClick={() => { void jobs.refresh() }} /> : undefined} />}</Show>
+      ? <ProductButton density="panel" icon={RotateCcw} disabled={jobs.page.pending()} onClick={() => { void jobs.refresh() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
 
   return <>
     <ProductProjectsView
@@ -377,8 +379,8 @@ export function InstallationsView(props: {
                 progress: setupJobActive(job) ? { label: rowDetail(row), value: value?.total && value.total > 0 ? Math.min(1, Math.max(0, value.completed / value.total)) : undefined } : undefined }
             })}
             action={(row) => <Show when={jobFor(row.id) && setupJobActive(jobFor(row.id)) && !jobs.changing() && jobFor(row.id)?.state !== 'cancelling'}>
-              <ProductTextButton label={message('setup.cancel')}
-                onClick={() => { void jobs.cancel() }} />
+              <ProductButton density="panel" icon={X}
+                onClick={() => { void jobs.cancel() }}>{message('setup.cancel')}</ProductButton>
             </Show>}
             selected={showSetup() ? undefined : developing()?.root ?? selected()?.root}
             onSelect={(root) => { if (developing() && jobs.changing()) return; setDeveloping(undefined); setChosen(root); setSettingUp(false); setNarrowDetail(true) }} />

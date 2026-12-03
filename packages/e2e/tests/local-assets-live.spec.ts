@@ -26,7 +26,7 @@ async function openPicker(page: Page): Promise<void> {
     }
   })
   await page.mouse.click(point.x, point.y)
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   await expect(page.getByTestId('asset-editor')).toBeVisible()
 }
 
@@ -94,38 +94,17 @@ test('reopened workflow checks exact asset presence without acquiring or rewriti
   })
   expect(saved).toEqual({ revision: 0, values: [available, missing] })
   await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const editor = page.getByTestId('asset-editor')
   await expect(editor).toBeVisible()
   await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(0)
-  let finishLocation: (() => Promise<void>) | undefined
-  await page.route((url) => url.pathname === '/api/mounts/locations' && url.searchParams.get('digest') === available.digest, async (route) => {
-    const response = await route.fetch()
-    const body = await response.json() as { locations: { path: string }[] }
-    finishLocation = async () => {
-      await route.fulfill({ response })
-      expect(body.locations.length).toBeGreaterThan(0)
-      for (const [index, location] of body.locations.entries()) {
-        await page.getByTestId('asset-file-location').getByRole('button', { name: 'Copy path', exact: true }).click()
-        if (body.locations.length > 1) {
-          const choices = page.getByRole('menuitem')
-          await expect(choices).toHaveCount(body.locations.length)
-          await choices.nth(index).click()
-        }
-        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(location.path)
-      }
-    }
-  }, { times: 1 })
   await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
-  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   await editor.getByTestId('collection-search').fill(available.name)
   await editor.getByTestId('collection-entry').filter({ hasText: available.name }).click()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['absent']!.values['file'])).toEqual(missing)
   await editor.getByTestId('asset-apply').scrollIntoViewIfNeeded()
-  await expect(editor.getByTestId('asset-apply')).toBeInViewport()
-  await expect.poll(() => finishLocation !== undefined).toBe(true)
-  await finishLocation!()
   await expect(editor.getByTestId('asset-apply')).toBeInViewport()
   await expect(editor.getByRole('button', { name: 'Cancel', exact: true })).toBeInViewport()
   await page.screenshot({ path: info.outputPath('workflow-explicit-replacement.png') })
@@ -267,7 +246,12 @@ for (const fixture of [
     expect(response.status(), await response.text()).toBe(201)
     const { asset } = await response.json() as { asset: { digest: string; name: string; virtualPath: string } }
     expect(asset.virtualPath).toMatch(/^mounts\/imports\//)
-    await expect(editor).toContainText(asset.virtualPath)
+    const locationsResponse = await request.get(`${process.env['DINKSTER_NATIVE_BACKEND']}/api/mounts/locations?scope=local&digest=${encodeURIComponent(asset.digest)}`)
+    expect(locationsResponse.ok()).toBe(true)
+    const { locations } = await locationsResponse.json() as { locations: { virtualPath: string; path: string }[] }
+    const imported = locations.find((location) => location.virtualPath === asset.virtualPath)!
+    await editor.getByText('Details', { exact: true }).click()
+    await expect(editor).toContainText(imported.path)
     await editor.getByTestId('asset-apply').click()
     await expect(editor).toHaveCount(0)
     const saved = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['asset']!.values['file'])

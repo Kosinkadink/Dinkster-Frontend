@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
-const PROOF = '/tmp/asset-widget-presentation-proof'
+const PROOF = `${process.env['TMPDIR'] ?? '/tmp'}/asset-widget-presentation-proof`
 const digest = `blake3:${'a'.repeat(64)}`
 const videoDigest = `blake3:${'d'.repeat(64)}`
 const videoBytes = readFileSync(resolve(import.meta.dirname, '../fixtures/media-overlay/visible-2s.webm'))
@@ -44,7 +44,7 @@ async function openAsset(page: Page, nodeId = 'source', inputId = 'files'): Prom
   }, { nodeId, inputId })
   await page.mouse.click(point.x, point.y)
   const editor = page.getByTestId('asset-editor')
-  const browse = page.getByRole('button', { name: 'Browse folders', exact: true })
+  const browse = page.getByRole('button', { name: 'Browse', exact: true })
   await expect(editor.or(browse)).toBeVisible()
   if (await browse.isVisible()) await browse.click()
   await expect(editor).toBeVisible()
@@ -98,6 +98,10 @@ test('source media upload adopts canonical refs and preserves list and cancel se
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: {} }))
   const plates = { id: 'plates', mode: 'readwrite', state: 'ready', path: '/studio/plates' }
   await page.route('/api/mounts*', (route) => route.fulfill({ json: { mounts: [plates], mountChangesAllowed: false } }))
+  await page.route(/\/api\/mounts\/(?:plates\/)?entries\?/, (route) => route.fulfill({ json: {
+    entries: new URL(route.request().url()).searchParams.get('limit') === '1' ? [canonicalA] : [],
+    folders: ['scene-17'],
+  } }))
   await page.route('/api/mounts/locations', (route) => route.fulfill({ json: { mounts: [plates], activeMounts: [plates], importMount: 'plates' } }))
   await page.route('/api/mounts/locations?*', (route) => {
     const query = new URL(route.request().url()).searchParams
@@ -190,7 +194,7 @@ test('source media upload adopts canonical refs and preserves list and cancel se
     })
   }
   await expect(page.getByTestId('asset-chip')).toHaveCount(3)
-  await page.getByTestId('asset-chip').nth(1).getByRole('button').click()
+  await page.getByTestId('asset-chip').nth(1).getByRole('button', { name: /^Remove / }).click()
   await expect(page.getByTestId('asset-chip')).toHaveCount(2)
   await page.screenshot({ path: `${PROOF}/multi-selection-1600x950.png`, fullPage: true })
   await page.getByTestId('asset-apply').click()
@@ -199,27 +203,25 @@ test('source media upload adopts canonical refs and preserves list and cancel se
 
   const committedRevision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
   await openAsset(page)
-  await page.getByTestId('asset-chip').first().getByRole('button').click()
+  await page.getByTestId('asset-chip').first().getByRole('button', { name: /^Remove / }).click()
   await page.getByTestId('asset-editor').getByRole('button', { name: 'cancel' }).click()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(committedRevision)
   expect(await page.evaluate(() =>
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.source!.values.files)).toEqual([canonicalA, canonicalA])
 
   await openAsset(page, 'scalar', 'file')
-  await page.getByTestId('asset-editor').getByRole('button', { name: 'Change', exact: true }).click()
-  await page.getByTestId('upload-destination-folder').fill('scene-17')
-  await page.getByText('Remember for this project', { exact: true }).click()
-  await expect(page.getByTestId('upload-destination-remember')).toBeChecked()
+  await page.getByTestId('asset-chooser-place').filter({ hasText: /^plates$/ }).click()
+  await page.getByRole('button', { name: 'scene-17', exact: true }).click()
   await page.getByTestId('asset-editor').locator('input[type=file]').setInputFiles({
     name: 'c.png', mimeType: 'image/png', buffer: bytesA,
   })
   // The finished upload stages the canonical ref; Apply commits it.
-  await expect(page.getByTestId('asset-selection-summary')).toContainText('c.png')
+  await expect(page.getByTestId('asset-selection-summary')).toContainText('canonical-c.png')
   expect(Object.fromEntries(new URL(uploads.at(-1)!.url).searchParams)).toEqual({
-    scope: 'local', project: 'default', kind: 'media/image', name: 'c.png', folder: 'scene-17',
+    scope: 'local', project: 'default', kind: 'media/image', name: 'c.png', mount: 'plates', folder: 'scene-17',
   })
   await page.getByTestId('asset-editor').getByText('Details', { exact: true }).click()
-  await expect(page.getByText('mounts/plates/scene-17/canonical-c.png', { exact: true })).toBeVisible()
+  await expect(page.getByText('/studio/plates/scene-17/canonical-c.png', { exact: true })).toBeVisible()
   await page.getByTestId('asset-apply').click()
   await expect(page.getByTestId('asset-editor')).toBeHidden()
   expect(await page.evaluate(() =>
@@ -227,9 +229,6 @@ test('source media upload adopts canonical refs and preserves list and cancel se
 
   const scalarRevision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
   await openAsset(page, 'scalar', 'file')
-  await page.getByTestId('asset-editor').getByRole('button', { name: 'Change', exact: true }).click()
-  await expect(page.getByTestId('upload-destination-folder')).toHaveValue('scene-17')
-  await page.getByTestId('upload-destination-folder').fill('cancelled-draft')
   await page.getByTestId('asset-editor').locator('input[type=file]').setInputFiles({
     name: 'slow.png', mimeType: 'image/png', buffer: bytesA,
   })
@@ -248,8 +247,6 @@ test('source media upload adopts canonical refs and preserves list and cancel se
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.scalar!.values.file)).toEqual(canonicalC)
 
   await openAsset(page, 'video', 'video')
-  await page.getByTestId('asset-editor').getByRole('button', { name: 'Change', exact: true }).click()
-  await expect(page.getByTestId('upload-destination-folder')).toHaveValue('scene-17')
   const uploadCount = uploads.length
   const videoInput = page.getByTestId('asset-editor').locator('input[type=file]')
   await videoInput.setInputFiles({ name: 'wrong.png', mimeType: 'image/png', buffer: bytesA })
@@ -267,7 +264,7 @@ test('source media upload adopts canonical refs and preserves list and cancel se
   expect(videoUpload.bytes.equals(videoBytes)).toBe(true)
   expect(videoUpload.contentType).toBe('video/webm')
   expect(Object.fromEntries(new URL(videoUpload.url).searchParams)).toEqual({
-    scope: 'local', project: 'default', kind: 'media/video', name: 'visible-2s.webm', folder: 'scene-17',
+    scope: 'local', project: 'default', kind: 'media/video', name: 'visible-2s.webm',
   })
   expect(await page.evaluate(() =>
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.video!.values.video)).toEqual(canonicalVideo)

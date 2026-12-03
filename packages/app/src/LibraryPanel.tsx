@@ -1,24 +1,27 @@
-import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch, untrack, type JSX } from 'solid-js'
 import type { ConnectionStatus } from '@dinkster/client'
 import type { CollectionEntry, CollectionSource, MessageParams } from '@dinkster/core'
 import { copyText, declaredButtonIcon, ProductSegmented } from '@dinkster/ui'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
+import { CollectionImage } from './CollectionImage.js'
 import { initialsOf } from './collections.js'
 import { useAppMessage } from './locale.js'
-import { ProductSelect } from './ProductSelect.js'
 import { BlueprintIcon, ProductButton, ProductConfirmationDialog, ProductIcon, ProductList, ProductListRow, ProductTextInput } from '@dinkster/ui'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { ProductMenu } from '@dinkster/ui'
 import Download from 'lucide-solid/icons/download'
+import Package from 'lucide-solid/icons/package'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
+import Images from 'lucide-solid/icons/images'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import Workflow from 'lucide-solid/icons/workflow'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { ProductIconButton, ProductTextButton } from '@dinkster/ui'
+import { AssetRow } from './asset-browser/asset-tiles.js'
 import { activeProjectId } from './projects.js'
 import { LIBRARY_CARD_DRAG_TYPE, type LibraryCardDrag } from './library-card-drag.js'
 import { isDinksterPack } from './pack-display.js'
 
-const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints', 'boards', 'models'])
+const DIRECT_LIBRARY_SOURCES = new Set(['packs', 'templates', 'workflows', 'blueprints', 'boards'])
 const ACTIVITY_SOURCES = new Set(['history', 'runs'])
 type LibraryMessage = (key: string, params?: MessageParams) => string
 
@@ -30,12 +33,9 @@ interface LibraryBackendContext {
 
 export interface LibraryPanelProps {
   readonly sources: readonly CollectionSource[]
-  readonly models?: (() => JSX.Element) | undefined
-  readonly modelsFocus?: object | undefined
   readonly blueprintsFocus?: object | undefined
   readonly onImportBlueprints?: (() => void) | undefined
   readonly onImportWorkflows?: (() => void) | undefined
-  readonly onSourceChange?: (id: string) => void
   readonly backend: () => LibraryBackendContext
   readonly refreshTick?: () => number
   readonly catalogRecovery?: JSX.Element
@@ -46,70 +46,39 @@ export interface LibraryPanelProps {
   readonly onSourceAction?: (sourceId: string, actionId: string, owner?: string) => void
 }
 
-function LibrarySourceControl(props: {
+/** The Library's tabs, in one row; a dropdown when the row does not fit. */
+function LibrarySourceTabs(props: {
   readonly sources: readonly Pick<CollectionSource, 'id' | 'label'>[]
-  readonly segmented?: boolean
   readonly selectedId: () => string
   readonly select: (id: string) => void
   readonly message: LibraryMessage
 }) {
-  let controls: HTMLDivElement | undefined
-  const selectAt = (index: number): void => {
-    const source = props.sources[index]
-    if (source === undefined) return
-    props.select(source.id)
-    queueMicrotask(() => controls?.querySelectorAll<HTMLButtonElement>('[data-testid="collection-source"]')[index]?.focus())
-  }
-  const move = (event: KeyboardEvent, index: number): void => {
-    let next: number | undefined
-    if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = props.sources.length - 1
-    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + props.sources.length) % props.sources.length
-    else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % props.sources.length
-    if (next === undefined) return
-    event.preventDefault()
-    selectAt(next)
-  }
   return (
     <Show when={props.sources.length > 1}>
-      <div class="library-source-tabs" role="group" aria-label={props.message('library.source.collections')} ref={controls}>
-        <For each={props.sources}>
-          {(source, index) => (
-            <button
-              type="button"
-              class="library-source"
-              data-testid="collection-source"
-              data-source={source.id}
-              data-family={DIRECT_LIBRARY_SOURCES.has(source.id) ? 'library' : 'activity'}
-              aria-pressed={source.id === props.selectedId()}
-              tabindex={source.id === props.selectedId() ? '0' : '-1'}
-              onClick={() => props.select(source.id)}
-              onKeyDown={(event) => move(event, index())}
-            >
-              {source.label}
-            </button>
-          )}
-        </For>
+      <div class="library-source-tabs" data-testid="library-source-tabs">
+        <ProductSegmented
+          label={props.message('library.source.collection')}
+          value={props.selectedId()}
+          overflow="select"
+          options={props.sources.map((source) => ({ value: source.id, label: source.label }))}
+          onChange={props.select}
+        />
       </div>
-      <Show when={props.segmented} fallback={<ProductSelect
-        class="library-source-select"
-        testId="library-source-select"
-        ariaLabel={props.message('library.source.collection')}
-        selectedId={props.selectedId()}
-        options={props.sources.map((source) => ({ id: source.id, label: source.label, value: source.id }))}
-        onSelect={(option) => props.select(option.value)}
-      />}>
-        <div class="library-source-segmented">
-          <ProductSegmented
-            label={props.message('library.source.collection')}
-            value={props.selectedId()}
-            options={props.sources.map((source) => ({ value: source.id, label: source.label }))}
-            onChange={props.select}
-          />
-        </div>
-      </Show>
     </Show>
   )
+}
+
+/** The picture on an item's row: its icon, or a pack's or template's own picture. */
+function LibraryRowPicture(props: { readonly sourceId: string; readonly entry: CollectionEntry }) {
+  return <Switch fallback={<ProductIcon icon={Workflow} />}>
+    <Match when={props.sourceId === 'blueprints'}><ProductIcon icon={BlueprintIcon} /></Match>
+    <Match when={props.sourceId === 'boards'}><ProductIcon icon={Images} /></Match>
+    <Match when={props.sourceId === 'packs' && isDinksterPack(props.entry.id)}><ProductIcon icon={Package} /></Match>
+    <Match when={props.sourceId === 'packs' || props.sourceId === 'templates'}>
+      <CollectionImage entry={props.entry} class="collection-thumb" alt=""
+        fallback={<span class="collection-initials" aria-hidden="true">{props.sourceId === 'packs' ? props.entry.title.charAt(0).toUpperCase() : initialsOf(props.entry.title)}</span>} />
+    </Match>
+  </Switch>
 }
 
 function LibraryDetailRail(props: {
@@ -242,7 +211,7 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
   }
   if (props.state.sourceLabel === 'Blueprints') {
     return <ProductEmptyState title={props.message('library.state.noBlueprints.title')} action={props.onImportBlueprints
-      ? <ProductTextButton icon={BlueprintIcon} label={props.message('projectImport.open')} onClick={props.onImportBlueprints} /> : undefined} />
+      ? <ProductButton density="panel" icon={BlueprintIcon} onClick={props.onImportBlueprints}>{props.message('projectImport.open')}</ProductButton> : undefined} />
   }
   if (props.state.sourceLabel === 'Boards') {
     return props.backend.protocol === 'v1'
@@ -253,7 +222,7 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
     return <ProductEmptyState title={props.message('library.state.savedWorkflowsUnavailable.title')} />
   }
   return <ProductEmptyState title={props.message('library.state.noSavedWorkflows.title')} action={props.onImportWorkflows
-    ? <ProductTextButton icon={Workflow} label={props.message('projectImport.open')} onClick={props.onImportWorkflows} /> : undefined} />
+    ? <ProductButton density="panel" icon={Workflow} onClick={props.onImportWorkflows}>{props.message('projectImport.open')}</ProductButton> : undefined} />
 }
 
 function ActivityState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage }) {
@@ -370,6 +339,8 @@ export function LibraryPanel(props: LibraryPanelProps) {
       onBlur={(event) => { if (renamingId() === entry.id) finish(event.currentTarget, false) }}
     />
   }
+  // A row keeps the picture of the tab it was listed under while the next tab's rows arrive.
+  const listedUnder = new WeakMap<CollectionEntry, string>()
   const panelSources = createMemo(() => props.sources.map((source): CollectionSource => ({
     ...source,
     page: async (request) => {
@@ -377,6 +348,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
       if (request.cursor === undefined) latestFirstPageRequest = requestId
       try {
         const page = await source.page(request)
+        for (const item of page.items) listedUnder.set(item, source.id)
         if (request.cursor === undefined) settleFirstPage(source.id, requestId, page.items.length > 0, request.signal?.aborted === true)
         return page
       } catch (error) {
@@ -386,21 +358,16 @@ export function LibraryPanel(props: LibraryPanelProps) {
     },
   })))
   createEffect(() => {
-    if (!(props.models && sourceId() === 'models') && !props.sources.some((source) => source.id === sourceId())) {
+    if (!props.sources.some((source) => source.id === sourceId())) {
       setSourceId(props.sources[0]?.id ?? '')
       setTransitionSourceId(undefined)
     }
   })
   createEffect(() => {
-    if (props.modelsFocus === undefined || !props.models) return
-    setSourceId('models')
-    setTransitionSourceId(undefined)
-  })
-  createEffect(() => {
     if (props.blueprintsFocus === undefined) return
     untrack(() => selectSource('blueprints', selectCollection))
   })
-  const sourceLabel = () => sourceId() === 'models' ? message('library.models.title') : props.sources.find((source) => source.id === sourceId())?.label ?? 'library'
+  const sourceLabel = () => props.sources.find((source) => source.id === sourceId())?.label ?? 'library'
   const directSource = () => DIRECT_LIBRARY_SOURCES.has(sourceId())
   const activitySource = () => ACTIVITY_SOURCES.has(sourceId())
   const transitioning = () => transitionSourceId() === sourceId()
@@ -459,43 +426,21 @@ export function LibraryPanel(props: LibraryPanelProps) {
         <strong>{props.backend().label}</strong>
         <span role="status">{props.backend().protocol === 'dinkster' ? 'Dinkster' : 'ComfyUI'} - {props.backend().status}</span>
       </div>
-      <Show when={props.models}>
-        <div class="library-collection-control">
-          <LibrarySourceControl
-            sources={[...props.sources, { id: 'models', label: message('library.models.title') }]}
-            selectedId={sourceId}
-            segmented
-            select={(id) => {
-              props.onSourceChange?.(id)
-              if (id === 'models') {
-                setTransitionSourceId(undefined)
-                setSourceId(id)
-              } else if (sourceId() === 'models') {
-                setSourceId(id)
-                selectCollection(id)
-              } else selectSource(id, selectCollection)
-            }}
-            message={message}
-          />
-        </div>
-      </Show>
-      <div class="library-collection-body" hidden={sourceId() === 'models'}>
+      <div class="library-collection-body">
       <CollectionPanel
         sources={panelSources()}
-        sourceRail={({ selectedId, select }) => {
+        navigation={({ selectedId, select }) => {
           selectCollection = select
-          return <Show when={!props.models}><LibrarySourceControl
-          sources={props.sources}
-          selectedId={selectedId}
-          select={(id) => selectSource(id, select)}
-          message={message}
-        /></Show>
+          return <LibrarySourceTabs sources={props.sources} selectedId={selectedId} select={(id) => selectSource(id, select)} message={message} />
         }}
         toolbarActions={(id) => {
           const onImport = id === 'blueprints' ? props.onImportBlueprints : id === 'workflows' ? props.onImportWorkflows : undefined
-          return onImport ? <ProductIconButton icon={Download} label={message('projectImport.open')} onClick={onImport} /> : undefined
+          return onImport ? <ProductMenu label={message('assets.options')} icon={SlidersHorizontal} iconOnly align="end"
+            items={[{ label: message('projectImport.open'), icon: Download, onSelect: onImport }]} /> : undefined
         }}
-        modeKey="dinkster.library.view.v1"
+        listOnly
+        hideCount
+        pagination="scroll"
         groupPacks={sourceId() === 'packs'}
         pageSize={sourceId() === 'packs' ? Number.MAX_SAFE_INTEGER : 24}
         searchLabel={message('library.search', { source: sourceLabel().toLocaleLowerCase() })}
@@ -535,7 +480,6 @@ export function LibraryPanel(props: LibraryPanelProps) {
         {...(props.refreshTick ? { refreshTick: props.refreshTick } : {})}
         {...(props.onActivate ? { onActivate: props.onActivate } : {})}
         onAction={entryAction}
-        titleEditor={titleEditor}
         drag={{
           enabled: (entry, owner) => (sourceId() === 'workflows' || sourceId() === 'blueprints') &&
             props.backend().protocol === 'dinkster' && owner !== undefined && entry.owner === owner &&
@@ -548,14 +492,14 @@ export function LibraryPanel(props: LibraryPanelProps) {
             event.dataTransfer.effectAllowed = 'copy'
           },
         }}
-        entryFallback={(entry) => sourceId() === 'packs' ? <span class="collection-initials" aria-hidden="true">{entry.title.charAt(0).toUpperCase()}</span>
-          : sourceId() === 'blueprints' ? <ProductIcon icon={BlueprintIcon} />
-          : sourceId() === 'workflows' ? <ProductIcon icon={Workflow} /> : undefined}
+        entryContent={(entry, _selected, scope) => <AssetRow entry={entry()} assetUrl={(digest) => digest}
+          picture={<LibraryRowPicture sourceId={listedUnder.get(entry()) ?? scope.sourceId()} entry={entry()} />}
+          facts={entry().subtitle ?? ''} name={titleEditor(entry()) ?? <span class="asset-row-name library-row-name"
+            data-tooltip-label={entry().title} data-tooltip-visible-label>{entry().title}</span>} />}
         {...(props.sourceActions ? { sourceActions: props.sourceActions } : {})}
         {...(props.onSourceAction ? { onSourceAction: props.onSourceAction } : {})}
       />
       </div>
-      <Show when={sourceId() === 'models'}>{props.models?.()}</Show>
       <Show when={removing()}>
         {(entry) => (
           <ProductConfirmationDialog

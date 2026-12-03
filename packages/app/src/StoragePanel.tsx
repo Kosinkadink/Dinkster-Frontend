@@ -13,7 +13,7 @@ import Plus from 'lucide-solid/icons/plus'
 import Upload from 'lucide-solid/icons/upload'
 import Lock from 'lucide-solid/icons/lock'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { createPageLoad, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductTextButton, ProductToast, type ProductMenuItem } from '@dinkster/ui'
+import { createPageLoad, ProductButton, ProductConfirmation, ProductCountStrip, ProductDisclosure, ProductField, ProductFieldError, ProductIcon, ProductIconButton, ProductList, ProductListRow, ProductMenu, ProductNotice, ProductPageLoad, ProductPanelMessage, ProductProgress, ProductSection, ProductSelect, ProductToast, type ProductMenuItem } from '@dinkster/ui'
 import type { AppState, Backend } from './app-state.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
@@ -22,14 +22,17 @@ import { ModelSettings } from './ModelSettings.js'
 import { MountFolderForm } from './MountFolderForm.js'
 import { failureMessage, folderFailureMessage, folderWriteFailureMessage } from './request-failure.js'
 import { FolderPath } from './FolderPath.js'
+import { normalizedPath, placeLabel } from './storage-places.js'
+import Ban from 'lucide-solid/icons/ban'
+import Boxes from 'lucide-solid/icons/boxes'
+import RefreshCw from 'lucide-solid/icons/refresh-cw'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 type NativeBackend = Extract<Backend, { protocol: 'dinkster' }>
 type MenuEntry = ProductMenuItem | 'separator'
 type ModelLocation = ModelSettingsState['locations'][number]
 type Place = { readonly location?: ModelLocation; readonly mount?: MountDescriptor }
 
-/** Stored names the engine creates; they read as words. A name the person gave is shown as given. */
-const placeWords = ['models', 'output', 'imports', 'input', 'downloads'] as const
 /** Each place's square and its part of the size bar, biggest place first. */
 const placePalette = ['CONTROL_NET', 'IMAGE', 'CONDITIONING', 'MODEL', 'LATENT', 'MASK', 'CLIP', 'VAE'] as const
 
@@ -58,7 +61,7 @@ export function StoragePanel(props: {
         const supervisor = useSignal(native.supervisor)
         const [restartActive, setRestartActive] = createSignal(false)
         return <Show when={status() === 'connected' || restartActive()} fallback={<ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
-          action={<ProductTextButton label={message('common.tryAgain')} onClick={() => void props.app.startBackend(native)} />} />}>
+          action={<ProductButton density="panel" icon={RotateCcw} onClick={() => void props.app.startBackend(native)}>{message('common.tryAgain')}</ProductButton>} />}>
         <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark"
         onRestart={supervisor() && supervisor()?.state !== 'starting' ? () => props.app.restartEngine(native) : undefined}
         connected={status() === 'connected'} onRestartActivity={setRestartActive}
@@ -237,7 +240,6 @@ export function StorageFolders(props: {
   const all = () => (locations()?.mounts.map((row) => ({ ...selected().find((mount) => mount.id === row.id), ...row })) ?? selected())
     .filter((row): row is MountDescriptor & { path?: string } => row.mode !== undefined && row.state !== undefined)
   const modelIds = createMemo(() => new Set(models()?.locations.flatMap((row) => row.mounts) ?? []))
-  const normalizedPath = (value: string) => value.replaceAll('\\', '/').replace(/\/+$/, '')
   const parentOf = (location: ModelSettingsState['locations'][number]) => location.kind ? models()?.locations
     .find((row) => !row.kind && normalizedPath(location.path).startsWith(`${normalizedPath(row.path)}/`) &&
       !normalizedPath(location.path).slice(normalizedPath(row.path).length + 1).includes('/')) : undefined
@@ -360,8 +362,8 @@ export function StorageFolders(props: {
   }
   const readFailure = (folders: readonly string[], reason: string, ids: readonly string[]) => <ProductPanelMessage tone="warning"
     message={<>{reason}<Show when={folders.length}><br /><code class="dinkster-mono" dir="ltr">{folders.join(', ')}</code></Show></>}
-    action={<ProductTextButton label={message('common.tryAgain')} disabled={disabled()}
-      onClick={() => { void perform(() => Promise.all(ids.map((id) => props.connection.retryMount(id))), false) }} />} />
+    action={<ProductButton density="panel" icon={RotateCcw} disabled={disabled()}
+      onClick={() => { void perform(() => Promise.all(ids.map((id) => props.connection.retryMount(id))), false) }}>{message('common.tryAgain')}</ProductButton>} />
   const mountFailure = (mount: MountDescriptor) => <Show when={mount.state === 'failed'}>
     {readFailure([], folderFailureMessage(mount.error), [mount.id])}
   </Show>
@@ -389,10 +391,7 @@ export function StorageFolders(props: {
     })
     return [...pairs, ...mounts.filter((row) => !paired.has(row.id)).map((mount): Place => ({ mount }))]
   }
-  const placeName = (place: Place) => {
-    const id = place.location?.id ?? place.mount!.id
-    return (placeWords as readonly string[]).includes(id) ? message(`storagePanel.place.${id}`) : id
-  }
+  const placeName = (place: Place) => placeLabel(message, place.location?.id ?? place.mount!.id)
   const placeBytes = (place: Place) => {
     const size = place.mount?.state === 'ready' && place.mount.folderSize?.status === 'available' ? place.mount.folderSize.bytes : undefined
     if (size !== undefined || !place.location) return size
@@ -474,8 +473,8 @@ export function StorageFolders(props: {
     </span>
   }
   const mountStatus = (mount: MountDescriptor) => <>{mountFailure(mount)}<Show when={mount.saveError}>{(reason) => <ProductNotice tone="warning" action={
-    <ProductTextButton label={message('common.tryAgain')} disabled={disabled() || mount.state === 'scanning'}
-      onClick={() => { void perform(() => props.connection.retryMount(mount.id)) }} />
+    <ProductButton density="panel" icon={RotateCcw} disabled={disabled() || mount.state === 'scanning'}
+      onClick={() => { void perform(() => props.connection.retryMount(mount.id)) }}>{message('common.tryAgain')}</ProductButton>
   }>{folderWriteFailureMessage(reason())}</ProductNotice>}</Show></>
   const mountItems = (mount: MountDescriptor, location?: ModelLocation): MenuEntry[] => [
     ...(mount.mode === 'readwrite' && !mount.saveError && mount.state !== 'failed' && mount.id !== settings()?.outputMount ? [{ label: message('storagePanel.saveHere'), disabled: disabled(), onSelect: () => setOutput(mount) }] : []),
@@ -563,7 +562,7 @@ export function StorageFolders(props: {
       ? { get expanded() { return opened() }, onToggle: setOpened } : {})
     const progress = () => reading([...counts(modelMounts()), ...(mount ? [mount] : [])])
     const size = () => placeBytes(place)
-    const showModels = () => <Show when={props.onOpenModels && modelCount(modelMounts()) !== 0}><ProductTextButton label={message('storagePanel.showModels')} onClick={() => props.onOpenModels?.(location.id)} /></Show>
+    const showModels = () => <Show when={props.onOpenModels && modelCount(modelMounts()) !== 0}><ProductButton density="panel" icon={Boxes} onClick={() => props.onOpenModels?.(location.id)}>{message('storagePanel.showModels')}</ProductButton></Show>
     const modelItems = (): MenuEntry[] => [
       ...(mount && used ? [{ label: message('storagePanel.openAssets'), onSelect: () => props.onOpenAssets(mount.id) }] : []),
       { label: message('modelSettings.edit'), disabled: busy() || models()?.changesAllowed !== true, onSelect: () => { setEditModel(location.id); setEditing('model') } },
@@ -599,7 +598,7 @@ export function StorageFolders(props: {
           <Show when={location.readError === undefined && failures().length === 0 && (childrenError() || children()?.children.status === 'unavailable')}>
             <section class="storage-other-children" aria-label={message('storagePanel.otherChildren')}>
               <ProductPanelMessage tone="warning" message={message('storagePanel.childrenUnavailable')}
-                action={<ProductTextButton label={message('common.tryAgain')} onClick={() => { void load(); setDiscoveryRead((value) => value + 1) }} />} />
+                action={<ProductButton density="panel" icon={RotateCcw} onClick={() => { void load(); setDiscoveryRead((value) => value + 1) }}>{message('common.tryAgain')}</ProductButton>} />
             </section>
           </Show>
           <Show when={otherChildren().length > 0 && !childrenError() && location.readError === undefined}>
@@ -615,8 +614,8 @@ export function StorageFolders(props: {
                       <Show when={entry().state === 'available'} fallback={<span class="dinkster-metadata">{message('storagePanel.childUnavailable')}</span>}>
                         <Show when={assigned(name)} fallback={<ProductMenu label={message('storagePanel.setKind')}
                           items={(children()?.knownKinds ?? []).filter((kind) => kind !== 'model/upscale').map((kind) => ({ label: kindLabel(kind), disabled: busy() || models()?.changesAllowed !== true || children()?.revision !== models()?.revision, onSelect: () => assign(name, kind) }))} />}>
-                          {(child) => <span class="storage-child-kind"><span>{kindLabel(child().kind!)}</span><ProductTextButton label={message('storagePanel.notThisKind')}
-                            disabled={busy() || models()?.changesAllowed !== true} onClick={() => unassign(name)} /></span>}
+                          {(child) => <span class="storage-child-kind"><span>{kindLabel(child().kind!)}</span><ProductButton density="panel" icon={Ban}
+                            disabled={busy() || models()?.changesAllowed !== true} onClick={() => unassign(name)}>{message('storagePanel.notThisKind')}</ProductButton></span>}
                         </Show>
                       </Show>
                     </div>
@@ -695,7 +694,7 @@ export function StorageFolders(props: {
       <Show when={editing()} fallback={<>
         <Show when={models() && (settings()?.restartRequired || models()?.restartRequired)}><ProductPanelMessage tone={restartError() ? 'error' : 'info'} testId="storage-restart-required"
           message={message(restartError() ? 'storagePanel.restartFailed' : 'storagePanel.restart')}
-          action={<Show when={props.onRestart && !restartPending()}><ProductTextButton label={message(restartError() ? 'common.tryAgain' : 'shell.engine.restart')} disabled={busy()} onClick={() => { void restart() }} /></Show>} /></Show>
+          action={<Show when={props.onRestart && !restartPending()}><ProductButton density="panel" icon={RefreshCw} disabled={busy()} onClick={() => { void restart() }}>{message(restartError() ? 'common.tryAgain' : 'shell.engine.restart')}</ProductButton></Show>} /></Show>
         <Show when={confirmRestart()}><EngineRestartConfirmation
           onCancel={() => setConfirmRestart(false)} onConfirm={() => { void restart(true) }} /></Show>
         <div class="storage-places-heading">
@@ -717,7 +716,7 @@ export function StorageFolders(props: {
       </>}>
         {(editor) => <>
           <Show when={editor() === 'order'}>{orderPage()}</Show>
-          <Show when={editor() !== 'order'}><ProductTextButton icon={ChevronLeft} label={message('storagePanel.title')} onClick={() => { setEditing(undefined); void load() }} /></Show>
+          <Show when={editor() !== 'order'}><ProductButton density="panel" icon={ChevronLeft} onClick={() => { setEditing(undefined); void load() }}>{message('storagePanel.title')}</ProductButton></Show>
           <Show when={editor() === 'model'}><ProductSection title={message('modelSettings.edit')}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
           <Show when={editor() === 'add-model'}><ProductSection title={message('storagePanel.addModelFolder')}><ModelSettings variant="storage" connection={props.connection} backendLabel="" backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onChanged={() => { setEditing(undefined); void load() }} /></ProductSection></Show>
           <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendLabel="" backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { void load() }} /></Show>

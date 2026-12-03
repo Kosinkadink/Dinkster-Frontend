@@ -2144,6 +2144,10 @@ function planReplacementForCase(
     : []
   const diagnostics = [...errors, ...warnings, ...migrationInfo]
   if (errors.length > 0) return { diagnostics }
+  if (matched.warning) diagnostics.push({
+    ...diag('warning', 'replace.case.warning', matched.warning),
+    refs: [{ graphId, nodeId }],
+  })
 
   const createdNodes = [...helperTargets.entries()].map(([localId, helper]) => {
     const helperControllerValues = helperControllers.get(localId)!

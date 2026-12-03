@@ -96,7 +96,6 @@ import {
   ProductTable,
   ProductTextArea,
   ProductTextListEditor,
-  ProductTextButton,
   ProductTextInput,
   ProductSearchInput,
   ProductToast,
@@ -146,6 +145,14 @@ import { TooltipsGallery } from './tooltips.js'
 import { ToastGallery } from './toasts.js'
 import { ResizeGallery } from './resize.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
+import Boxes from 'lucide-solid/icons/boxes'
+import Copy from 'lucide-solid/icons/copy'
+import Crosshair from 'lucide-solid/icons/crosshair'
+import Folder from 'lucide-solid/icons/folder'
+import Globe from 'lucide-solid/icons/globe'
+import MemoryStick from 'lucide-solid/icons/memory-stick'
+import RefreshCw from 'lucide-solid/icons/refresh-cw'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 const navigation = [
   { label: 'Buttons and fields', href: '#controls', icon: MousePointer },
@@ -392,7 +399,7 @@ function Gallery() {
                     { label: 'View package', onSelect: () => complete('Package viewed') },
                     { label: 'Unavailable action', disabled: true, onSelect: () => {} },
                   ]} />
-                  <ProductMenu label="Copy path" textAction fitTo={() => pathMenuContainer} items={[
+                  <ProductMenu label="Copy path" density="panel" icon={Copy} fitTo={() => pathMenuContainer} items={[
                     { label: 'imports', description: 'videos/project-with-a-long-name/scene.mp4', descriptionMono: true, onSelect: () => complete('Video location chosen') },
                     { label: 'output', description: 'archive/scene.mp4', descriptionMono: true, onSelect: () => complete('Archive location chosen') },
                   ]} />
@@ -419,12 +426,12 @@ function Gallery() {
                 ]} />
                 </div>
               </Section>
-              <Section title="Quiet pack rows" components="ProductPanel, ProductTable, ProductTextButton">
+              <Section title="Quiet pack rows" components="ProductPanel, ProductTable, ProductButton">
                 <ProductPanel fill="quiet">
                   <ProductTable variant="quiet" label="Installed packs" columns={[
                     { label: 'Pack', cell: (row: { name: string; graphics: string; count: string }) => row.name },
                     { label: 'Graphics card', cell: (row) => row.graphics },
-                    { label: 'Internet', cell: (row) => <ProductTextButton label={row.count} onClick={() => complete('Addresses opened')} /> },
+                    { label: 'Internet', cell: (row) => <ProductButton density="panel" icon={Globe} onClick={() => complete('Addresses opened')}>{row.count}</ProductButton> },
                   ]} rows={[
                     { name: 'requesting-pack', graphics: 'Uses it', count: '3 addresses' },
                     { name: 'local-tools', graphics: 'Not used', count: '0 addresses' },
@@ -434,9 +441,9 @@ function Gallery() {
               <Section title="Plain address rows" components="ProductList, ProductListRow, ProductField, ProductTextInput, ProductButton">
                 <ProductList variant="plain" label="Allowed internet addresses">
                   <ProductListRow title={<span class="dinkster-mono">https://models.example.com</span>} description="Asked by the pack"
-                    action={<ProductTextButton intent="remove" label="Remove" onClick={() => complete('Address removed')} />} />
+                    action={<ProductButton density="panel" icon={Trash2} intent="remove" onClick={() => complete('Address removed')}>Remove</ProductButton>} />
                   <ProductListRow title={<span class="dinkster-mono">https://mirror.example.com</span>} description="Added by you"
-                    action={<ProductTextButton intent="remove" label="Remove" onClick={() => complete('Address removed')} />} />
+                    action={<ProductButton density="panel" icon={Trash2} intent="remove" onClick={() => complete('Address removed')}>Remove</ProductButton>} />
                 </ProductList>
                 <ProductField label="Allow another address">{(attributes) => <div class="dinkster-actions" data-layout="input">
                   <ProductTextInput {...attributes} placeholder="https://" />
@@ -471,7 +478,7 @@ function Gallery() {
                       options={['input', 'reference'].map((value) => ({ value, label: value }))} />}
                   </ProductField>
                   <ProductField label="Folder" layout="responsive"
-                    description={<ProductTextButton label="Choose another folder" onClick={() => setFormFolder('input/chosen')} />}
+                    description={<ProductButton density="panel" icon={Folder} onClick={() => setFormFolder('input/chosen')}>Choose another folder</ProductButton>}
                     controls={<div class="dinkster-actions"><ProductSwitch label="Run from this folder" checked={formRemember()} onChange={setFormRemember} /><span>Run from this folder</span></div>}
                     {...(formFolder().startsWith('/') || formFolder().split('/').includes('..')
                       ? { error: 'Enter a folder inside this Mount.' } : {})}>
@@ -525,7 +532,7 @@ function Gallery() {
                 </ProductPanel>
                 <ProductNotice tone="error">Setup failed. Check the connection, then try again.</ProductNotice>
                 <ProductNotice tone="status">Checking the installation...</ProductNotice>
-                <ProductNotice tone="status" action={<ProductTextButton label="Check again" pending={activity() === 'Checking the installation...'} onClick={() => setActivity('Checking the installation...')} />}>Checking the installation...</ProductNotice>
+                <ProductNotice tone="status" action={<ProductButton density="panel" icon={RotateCcw} pending={activity() === 'Checking the installation...'} onClick={() => setActivity('Checking the installation...')}>Check again</ProductButton>}>Checking the installation...</ProductNotice>
                 <ProductPanel fill="quiet">
                   <ProductNotice tone="warning" detail="Stop it, then check again.">Another Dinkster installation is running.</ProductNotice>
                 </ProductPanel>
@@ -580,7 +587,7 @@ function Gallery() {
                     <span>Flux model</span><span>3.0 GB</span>
                     <span class="dinkster-resource-model-action">
                       <span aria-hidden="true">Unload</span>
-                      <Show when={inUse} fallback={<ProductButton intent="remove" fill="quiet" data-resource-release>Unload</ProductButton>}>
+                      <Show when={inUse} fallback={<ProductButton density="panel" icon={MemoryStick}>Unload</ProductButton>}>
                         <span>In use</span>
                       </Show>
                     </span>
@@ -1230,7 +1237,7 @@ function Gallery() {
                     action={<ProductMenu label="Server actions" icon={Ellipsis} iconOnly fill="quiet" items={[{ label: 'Change access token', onSelect: () => complete('Change access token chosen') }]} />}
                   >
                     <ProductFacts label="This computer" items={[{ label: 'Address', value: 'This computer' }, { label: 'Engine', value: 'Running' }]} />
-                    <ProductTextButton label="Restart engine" onClick={() => complete('Restart engine chosen')} />
+                    <ProductButton density="panel" icon={RefreshCw} onClick={() => complete('Restart engine chosen')}>Restart engine</ProductButton>
                   </ProductListRow>
                   <ProductListRow title="Studio" trailing="Not connected" />
                 </ProductList>
@@ -1247,11 +1254,11 @@ function Gallery() {
                     <p class="dinkster-metadata">Download continues when details are closed.</p>
                   </ProductListRow>
                   <ProductListRow title="Pending checkpoint" description="Checkpoint, not downloaded"
-                    action={<ProductTextButton icon={Download} label="7.1 GB" aria-label="Download Pending checkpoint, 7.1 GB" intent="add" onClick={() => complete('Checkpoint download chosen')} />} />
+                    action={<ProductButton density="panel" icon={Download} aria-label="Download Pending checkpoint, 7.1 GB" intent="add" onClick={() => complete('Checkpoint download chosen')}>7.1 GB</ProductButton>} />
                 </ProductList>
               </Section>
-              <Section title="Selectable rows" components="ProductList, ProductListRow, ProductTextButton">
-                <ProductTextButton label="Focus version" onClick={() => versionButton?.focus()} />
+              <Section title="Selectable rows" components="ProductList, ProductListRow, ProductButton">
+                <ProductButton density="panel" icon={Crosshair} onClick={() => versionButton?.focus()}>Focus version</ProductButton>
                 <ProductList label="Model versions" variant="plain">
                   <ProductListRow title="Studio checkpoint fp16" ref={(element) => { versionButton = element }} tabIndex={-1}
                     pressed={versionSelected()} onActivate={() => setVersionSelected(!versionSelected())} />
@@ -1266,7 +1273,7 @@ function Gallery() {
                       description={<span class="storage-folder-description"><span class="storage-place-facts"><code class="storage-folder-path">/home/name/Dinkster/Models</code><span class="storage-place-files">60 files</span></span><span class="storage-folder-role"><ProductIcon icon={Download} />Model downloads land here</span></span>}
                       action={<ProductMenu label="Folder actions" fill="quiet" icon={Ellipsis} iconOnly items={[{ label: 'Edit', onSelect: () => complete('Edit folder chosen') }]} />}>
                       <ProductFacts label="Model kinds" items={[{ label: 'Checkpoints', value: 12 }, { label: 'LoRAs', value: 48 }]} />
-                      <ProductTextButton label="Show these models" onClick={() => complete('Models chosen')} />
+                      <ProductButton density="panel" icon={Boxes} onClick={() => complete('Models chosen')}>Show these models</ProductButton>
                     </ProductListRow>
                     <ProductListRow title={<span class="storage-place-title"><svg class="storage-place-color" aria-hidden="true" width="8" height="8"><rect width="100%" height="100%" rx="2" fill={canvasTypePaintForTheme('dark').typeColors.IMAGE!} /></svg><strong>Renders</strong></span>} trailing="400 GB" onActivate={() => complete('Assets chosen')}
                       description={<span class="storage-folder-description"><span class="storage-place-facts"><code class="storage-folder-path">/home/name/Portraits/renders</code><span class="storage-place-files">24 files</span></span><span class="storage-folder-role"><ProductIcon icon={Check} />New saves go here</span></span>} />
@@ -1398,10 +1405,10 @@ function Gallery() {
                   rows={[]}
                 />
               </Section>
-              <Section title="Panel messages" components="ProductPanelMessage, ProductTextButton">
-                <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductTextButton label="Restart engine" onClick={() => complete('Engine restart chosen')} />} />
-                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductTextButton label="Try again" onClick={() => complete('Connection retry chosen')} />} />
-                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductTextButton label="Try again" onClick={() => complete('Read retry chosen')} />} />
+              <Section title="Panel messages" components="ProductPanelMessage, ProductButton">
+                <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductButton density="panel" icon={RefreshCw} onClick={() => complete('Engine restart chosen')}>Restart engine</ProductButton>} />
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Try again</ProductButton>} />
+                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
                 <ProductPanelMessage message="No packs installed" />
               </Section>
             </Match>

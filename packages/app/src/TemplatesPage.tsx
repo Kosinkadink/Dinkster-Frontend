@@ -11,7 +11,6 @@ import {
   ProductTemplateDetail,
   ProductTemplateDownload,
   ProductTemplatesPage,
-  ProductTextButton,
   createPageLoad,
   type ProductTemplateEntry,
 } from '@dinkster/ui'
@@ -26,6 +25,7 @@ import { useSignal } from './solid-adapter.js'
 import { RemoteTemplateCatalog } from './template-catalog.js'
 import { workflowModelOccurrences } from './workflow-asset-locations.js'
 import { pageLoadFailure } from './request-failure.js'
+import Square from 'lucide-solid/icons/square'
 
 const makes = ['image', 'video', 'audio', '3d', 'tool'] as const
 
@@ -390,13 +390,13 @@ export function TemplatesPage(props: {
               }>
                 <span class="dinkster-template-folder">
                   <span class="dinkster-description">{message('templatesPage.noFolder')}</span>
-                  <ProductTextButton icon={FolderOpen} label={message('templatesPage.openStorage')} onClick={props.onOpenStorage} />
+                  <ProductButton density="panel" icon={FolderOpen} onClick={props.onOpenStorage}>{message('templatesPage.openStorage')}</ProductButton>
                 </span>
               </Show>}>
                 <ProductTemplateDownload
                   label={message('templatesPage.downloading', { count: activeDownloads(entry()).length, percent: Math.round(progress(entry())! * 100) })}
                   progress={progress(entry())!}
-                  stop={<ProductTextButton label={message('templatesPage.stop')} disabled={stopping() || !activeDownloads(entry()).some(cancellable)} onClick={() => { void stop(entry()) }} />}
+                  stop={<ProductButton density="panel" icon={Square} disabled={stopping() || !activeDownloads(entry()).some(cancellable)} onClick={() => { void stop(entry()) }}>{message('templatesPage.stop')}</ProductButton>}
                 />
               </Show>
             </Show>

@@ -50,6 +50,11 @@ import {
   type CanvasListOption,
   type CanvasListStatus,
 } from '../src/index.js'
+import type { LucideIcon } from 'lucide-solid'
+import Pencil from 'lucide-solid/icons/pencil'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import X from 'lucide-solid/icons/x'
 
 type WidgetRow = Extract<LayoutRow, { kind: 'widget' }>
 
@@ -567,11 +572,13 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
 /** Every example on the page, in page order. */
 export const rowListExamples: readonly ListExample[] = groups.flatMap((group) => group.examples)
 
+const listActionIcons: Readonly<Record<string, LucideIcon>> = { 'Clear filter': X, Refresh: RotateCw, 'Try again': RotateCcw, 'Edit options': Pencil }
+
 function actionsOf(list: ListContent): CanvasListAction[] {
   return (list.actions ?? []).map((item) =>
     typeof item === 'string'
-      ? { id: item, label: item, onClick: () => undefined }
-      : { id: item.label, label: item.label, disabled: true, onClick: () => undefined },
+      ? { id: item, label: item, icon: listActionIcons[item] ?? Pencil, onClick: () => undefined }
+      : { id: item.label, label: item.label, icon: listActionIcons[item.label] ?? Pencil, disabled: true, onClick: () => undefined },
   )
 }
 
@@ -761,7 +768,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
                       text: list()!.status!.text,
                       ...(list()!.status!.action === undefined
                         ? {}
-                        : { action: { id: list()!.status!.action!, label: list()!.status!.action!, onClick: () => undefined } }),
+                        : { action: { id: list()!.status!.action!, label: list()!.status!.action!, icon: listActionIcons[list()!.status!.action!] ?? RotateCcw, onClick: () => undefined } }),
                     },
                   })}
               {...(list()!.empty === undefined ? {} : { empty: list()!.empty! })}

@@ -1,12 +1,14 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it } from 'vitest'
+import Layers from 'lucide-solid/icons/layers'
 import {
   ProductModelList,
-  ProductTextButton,
+  ProductButton,
   type ProductModel,
   type ProductModelListHandle,
 } from '@dinkster/ui'
+import X from 'lucide-solid/icons/x'
 
 const models: readonly ProductModel[] = [
   {
@@ -63,6 +65,49 @@ function button(root: HTMLElement, text: string): HTMLButtonElement {
 }
 
 describe('ProductModelList', () => {
+  it('checks a selected model in place of its size or version count and can leave out the type', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(
+      () => (
+        <>
+          <ProductModelList label="Checked" models={models} checkSelected hideKind
+            selected={[{ modelId: 'sdxl', versionId: 'fp8' }, { modelId: 'flux', versionId: 'fp8' }]} />
+          <ProductModelList label="Plain" models={models}
+            selected={[{ modelId: 'sdxl', versionId: 'fp8' }]} />
+          <ProductModelList label="Aligned" models={models} factsLine inlineDetails={false} icon={Layers} />
+          <ProductModelList label="States" factsLine models={[{ id: 'base', name: 'base', kind: 'Checkpoint',
+            versions: [{ id: 'fp16', name: 'base', precision: 'FP16', size: '2 GB', state: 'not-downloaded' }] }]} />
+          <ProductModelList label="Given facts" factsLine hideKind models={[{ ...models[0]!, facts: 'FP8, 11.9 GB' }]} />
+        </>
+      ),
+      root,
+    )
+    try {
+      const [checked, plain, aligned, states, given] = [...root.querySelectorAll('.dinkster-models')]
+      // A state after other facts is lower case; a precision keeps its case. Alone, a state stays "Not downloaded" (tested below).
+      expect(states!.querySelector('.dinkster-model-summary')?.textContent).toBe('Checkpoint, FP16, 2 GB, not downloaded')
+      const row = (list: Element, text: string) => [...list.querySelectorAll('button')].find((element) => element.textContent?.includes(text))!
+      expect(checked!.querySelectorAll('.dinkster-model-check')).toHaveLength(2)
+      // A row that does not fold keeps the fold arrow's space before its icon, so its text lines up.
+      const sdxl = row(aligned!, 'SDXL base')
+      expect(sdxl.hasAttribute('aria-expanded')).toBe(false)
+      expect(sdxl.querySelectorAll(':scope > svg')).toHaveLength(2)
+      expect(checked!.textContent).not.toContain('6.9 GB')
+      expect(checked!.textContent).not.toContain('2 versions')
+      expect(checked!.textContent).not.toContain('Checkpoint')
+      expect(checked!.textContent).not.toContain('Diffusion model')
+      expect(plain!.querySelector('.dinkster-model-check')).toBeNull()
+      expect(row(plain!, 'SDXL base').getAttribute('aria-pressed')).toBe('true')
+      expect(plain!.textContent).toContain('6.9 GB')
+      expect(plain!.textContent).toContain('Checkpoint')
+      // A model with several versions takes the caller's line in place of its type, before "1 of 2 installed".
+      expect(row(given!, 'FLUX.1 dev').querySelector('.dinkster-metadata')?.textContent).toBe('FP8, 11.9 GB, 1 of 2 installed')
+    } finally {
+      dispose()
+    }
+  })
+
   it('inspects field versions by keyboard without committing or downloading and keeps chosen keys controlled', () => {
     const root = document.createElement('div')
     document.body.append(root)
@@ -98,7 +143,7 @@ describe('ProductModelList', () => {
           onDownload={(modelId, versionId) =>
             downloaded.push([modelId, versionId])
           }
-          onShowFolder={() => {
+          onHide={() => {
             throw new Error('Inline field action must not run')
           }}
           renderActions={() => <span>Replacement actions</span>}
@@ -129,7 +174,7 @@ describe('ProductModelList', () => {
       expect(button(root, 'FP8 A').hasAttribute('aria-expanded')).toBe(false)
       button(root, 'FP8 A').click()
       expect(root.textContent).not.toContain('flux-dev-fp8.safetensors')
-      expect(root.textContent).not.toContain('Show folder')
+      expect(root.textContent).not.toContain('Hide in this project')
       expect(root.textContent).not.toContain('Replacement actions')
       key('ArrowDown')
       expect(document.activeElement).toBe(button(root, 'FP8 B'))
@@ -177,7 +222,6 @@ describe('ProductModelList', () => {
     document.body.append(root)
     const chosen: string[][] = []
     const downloaded: string[][] = []
-    const shown: string[][] = []
     const [confirming, setConfirming] = createSignal<string>()
     const dispose = render(
       () => (
@@ -188,18 +232,18 @@ describe('ProductModelList', () => {
           onDownload={(modelId, versionId) =>
             downloaded.push([modelId, versionId])
           }
-          onShowFolder={(modelId, versionId) =>
-            shown.push([modelId, versionId])
-          }
           onHide={(modelId, versionId) =>
             setConfirming(JSON.stringify([modelId, versionId]))
           }
           renderActions={(modelId, versionId) =>
             confirming() === JSON.stringify([modelId, versionId]) ? (
-              <ProductTextButton
-                label="Cancel hiding"
+              <ProductButton
+                density="panel"
+                icon={X}
                 onClick={() => setConfirming(undefined)}
-              />
+              >
+                Cancel hiding
+              </ProductButton>
             ) : undefined
           }
         />
@@ -218,21 +262,19 @@ describe('ProductModelList', () => {
       )
       button(root, 'FP8').click()
       expect(root.textContent).toContain('flux-dev-fp8.safetensors')
-      button(root, 'Show folder').click()
-      expect(shown).toEqual([['flux', 'fp8']])
       expect(chosen).toEqual([['flux', 'fp8']])
       button(root, 'Hide').click()
       expect(root.textContent).toContain('flux-dev-fp8.safetensors')
       expect(root.textContent).toContain('Studio models')
-      expect(root.textContent).not.toContain('Show folder')
+      expect(root.textContent).not.toContain('Hide in this project')
       button(root, 'SDXL base').click()
-      expect(root.textContent).toContain('Show folder')
+      expect(root.textContent).toContain('Hide in this project')
       expect(root.textContent).toContain('sdxl-base.safetensors')
       button(root, 'Cancel hiding').click()
       expect(root.textContent).not.toContain('Cancel hiding')
       expect(
         [...root.querySelectorAll('button')].filter(
-          (element) => element.textContent === 'Show folder',
+          (element) => element.textContent === 'Hide in this project',
         ),
       ).toHaveLength(2)
       button(root, 'SDXL base').click()

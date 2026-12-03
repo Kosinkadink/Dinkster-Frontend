@@ -18,9 +18,10 @@ import {
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import Plus from 'lucide-solid/icons/plus'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
-import { ProductButton, ProductIcon, ProductTextButton, ProductTextInput } from './controls.js'
+import { ProductButton, ProductIcon, ProductTextInput } from './controls.js'
 import { ProductDisclosure } from './account.js'
 import { ProductProgress } from './messages.js'
+import Undo2 from 'lucide-solid/icons/undo-2'
 
 /** One project in the projects page's list. */
 export interface ProductProjectEntry {
@@ -73,12 +74,14 @@ export function ProductProjectsView(props: {
         <Show when={props.back}>
           {(back) => (
             <div class="dinkster-projects-back" ref={backButton}>
-              <ProductTextButton
-                label={back().label}
+              <ProductButton
+                density="panel"
                 icon={ChevronLeft}
                 disabled={back().disabled}
                 onClick={() => back().onSelect()}
-              />
+              >
+                {back().label}
+              </ProductButton>
             </div>
           )}
         </Show>
@@ -309,7 +312,7 @@ export function ProductProjectRows(props: {
                     if (
                       button &&
                       cell.isConnected &&
-                      (button.disabled || !button.isConnected) &&
+                      (button.disabled || button.getAttribute('aria-disabled') === 'true' || !button.isConnected) &&
                       (document.activeElement === button ||
                         document.activeElement === document.body)
                     ) {
@@ -324,7 +327,7 @@ export function ProductProjectRows(props: {
                     childList: true,
                     subtree: true,
                     attributes: true,
-                    attributeFilter: ['disabled'],
+                    attributeFilter: ['disabled', 'aria-disabled'],
                   })
                   onCleanup(() => {
                     observer.disconnect()
@@ -437,11 +440,14 @@ export function ProductProjectRows(props: {
                       <span class="dinkster-project-row-detail">
                         {row.detail}
                       </span>
-                      <ProductTextButton
-                        label={deleted().restoreLabel}
+                      <ProductButton
+                        density="panel"
+                        icon={Undo2}
                         aria-describedby={name}
                         onClick={() => deleted().onRestore(row.id)}
-                      />
+                      >
+                        {deleted().restoreLabel}
+                      </ProductButton>
                     </li>
                   )
                 }}

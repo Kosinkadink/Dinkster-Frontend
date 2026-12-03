@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { expect, test, type Page, type Request } from '../visual.js'
 import { evidencePath, evidenceGroupDir } from './evidence-output.js'
-import { selectProductOption, waitForWorkspaceReady } from './fixtures.js'
+import { waitForWorkspaceReady } from './fixtures.js'
 import { requireBackendNodes } from './required-nodes.js'
 
 const NATIVE_BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
@@ -83,6 +83,7 @@ test.beforeEach(async ({ page, context }, testInfo) => {
     class CapturingMediaRecorder extends NativeMediaRecorder {
       constructor(stream: MediaStream, options?: MediaRecorderOptions) {
         super(stream, options)
+        captures.length = 0
         ;(window as unknown as { __dinksterRecordedAudioTrack: MediaStreamTrack }).__dinksterRecordedAudioTrack = stream.getAudioTracks()[0]!
         this.addEventListener('dataavailable', (event) => {
           captures.push(event.data.arrayBuffer().then((bytes) => [...new Uint8Array(bytes)]))
@@ -137,29 +138,18 @@ test(PHYSICAL_MICROPHONE
 
   const point = await inputPoint(page)
   await page.mouse.click(point.x, point.y)
-  const recorder = page.getByRole('region', { name: 'Record audio', exact: true })
+  await page.getByRole('button', { name: 'Browse folders', exact: true }).click()
+  await page.getByTestId('asset-record').click()
+  const recorder = page.getByTestId('audio-recorder')
   await expect(recorder).toBeVisible()
-  await selectProductOption(page, page.getByTestId('upload-destination-mount'), 'output')
   let selectedDevice: Buffer | undefined
   if (PHYSICAL_MICROPHONE) {
     const microphone = recorder.getByRole('combobox', { name: 'Microphone' })
     await microphone.click()
-    if (await page.getByRole('option', { name: PHYSICAL_MICROPHONE, exact: true }).count() === 0) {
-      await page.keyboard.press('Escape')
-      await recorder.getByRole('button', { name: 'Record', exact: true }).click()
-      await expect(recorder.getByTestId('audio-recording-time')).toBeVisible()
-      await recorder.getByRole('button', { name: 'Discard recording' }).click()
-      await expect(recorder).toContainText('Recording cancelled')
-      await page.evaluate(() => {
-        (window as unknown as { __dinksterRecordedAudioChunks: Promise<readonly number[]>[] }).__dinksterRecordedAudioChunks.length = 0
-      })
-      await microphone.click()
-    }
     await page.getByRole('option', { name: PHYSICAL_MICROPHONE, exact: true }).click()
     selectedDevice = await page.getByTestId('asset-editor').screenshot({ animations: 'disabled' })
     await testInfo.attach('physical-microphone-selected', { body: selectedDevice, contentType: 'image/png' })
   }
-  await recorder.getByRole('button', { name: 'Record', exact: true }).click()
   await expect(recorder.getByTestId('audio-recording-time')).toHaveText('0:01 / 1:00')
   if (PHYSICAL_MICROPHONE) {
     const track = await page.evaluate(() => {
@@ -180,15 +170,6 @@ test(PHYSICAL_MICROPHONE
     expect(track.readyState).toBe('live')
   }
   await page.waitForTimeout(3_250)
-  await recorder.getByRole('button', { name: 'Stop recording' }).click()
-  await expect(recorder.getByRole('button', { name: 'Save recording' })).toBeVisible()
-  if (PHYSICAL_MICROPHONE) {
-    await expect.poll(() => page.evaluate(() =>
-      (window as unknown as { __dinksterRecordedAudioTrack: MediaStreamTrack }).__dinksterRecordedAudioTrack.readyState)).toBe('ended')
-  }
-  const staged = await page.getByTestId('asset-editor').screenshot({ animations: 'disabled' })
-  await testInfo.attach('audio-recording-staged', { body: staged, contentType: 'image/png' })
-
   let postedBytes: Buffer = Buffer.alloc(0)
   let postedContentType: string | undefined
   await page.route('**/api/assets/media?*', async (route) => {
@@ -198,7 +179,13 @@ test(PHYSICAL_MICROPHONE
   })
   const uploadResponse = page.waitForResponse((candidate) => candidate.request().method() === 'POST' &&
     new URL(candidate.url()).pathname === '/api/assets/media')
-  await recorder.getByRole('button', { name: 'Save recording' }).click()
+  await recorder.getByTestId('audio-recorder-stop').click()
+  if (PHYSICAL_MICROPHONE) {
+    await expect.poll(() => page.evaluate(() =>
+      (window as unknown as { __dinksterRecordedAudioTrack: MediaStreamTrack }).__dinksterRecordedAudioTrack.readyState)).toBe('ended')
+  }
+  const staged = await page.getByTestId('asset-editor').screenshot({ animations: 'disabled' })
+  await testInfo.attach('audio-recording-staged', { body: staged, contentType: 'image/png' })
   const accepted = await uploadResponse
   expect([200, 201]).toContain(accepted.status())
   const response = await accepted.json() as { readonly asset: UploadedAsset; readonly kind: string }
@@ -210,7 +197,7 @@ test(PHYSICAL_MICROPHONE
   expect(postedBytes.subarray(0, 4)).toEqual(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))
   expect(postedBytes).toEqual(recordedBytes)
   expect(response).toMatchObject({ kind: 'media/audio', asset: { mediaType: 'audio/webm', size: postedBytes.length } })
-  await expect(recorder).toContainText('Recording saved to the asset selection')
+  await expect(page.getByTestId('asset-picked-file')).toContainText(response.asset.name)
   await page.getByTestId('asset-apply').click()
   await expect(page.getByTestId('asset-editor')).toBeHidden()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.load!.values.audio))
@@ -275,15 +262,15 @@ test(PHYSICAL_MICROPHONE
     expect(peakAbsoluteSample).toBeGreaterThan(0)
   }
 
-  const transport = page.locator('.node-media-overlay[data-node-id="load"] .audio-transport')
+  const preview = page.locator('.node-media-overlay[data-node-id="load"]')
+  const transport = preview.locator('.audio-transport')
   await expect(transport).toBeVisible({ timeout: 15_000 })
-  await expect(transport).toContainText(/Sample rate \(Hz\): [1-9][0-9]*/)
-  await expect(transport).toContainText(/Channels: [1-9][0-9]*/)
-  await expect(transport).toContainText(/Layout: \S+/)
-  await expect(transport).toContainText(`Duration (s): ${reportedDuration}`)
+  const displayedDuration = `${Math.floor(reportedDuration / 60)}:${String(Math.floor(reportedDuration) % 60).padStart(2, '0')}`
+  await expect(preview.getByTestId('media-heading-facts')).toHaveText(displayedDuration)
+  await expect(transport.locator('.media-player-time')).toHaveText(`0:00 / ${displayedDuration}`)
   await expect(transport).not.toContainText(/NaN|Infinity/)
   await expect(transport.getByRole('button', { name: 'Play audio' })).toBeEnabled()
-  const executed = await transport.screenshot({ animations: 'disabled' })
+  const executed = await preview.screenshot({ animations: 'disabled' })
   await testInfo.attach('audio-recording-executed', { body: executed, contentType: 'image/png' })
   if (process.env['DINKSTER_CAPTURE_EVIDENCE'] === '1') {
     mkdirSync(evidenceGroupDir('issue-404'), { recursive: true })

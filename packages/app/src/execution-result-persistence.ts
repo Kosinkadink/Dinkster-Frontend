@@ -88,6 +88,7 @@ const persistedNodes = (nodes: ExecutionState['nodes']): Record<string, NodeProg
       ...(progress.pack === undefined ? {} : { pack: progress.pack }),
       ...(progress.worker === undefined ? {} : { worker: progress.worker }),
       ...(outputs === undefined ? {} : { outputs }),
+      ...(progress.unmadeOutputs === undefined ? {} : { unmadeOutputs: [...progress.unmadeOutputs] }),
     } satisfies NodeProgress]]
   }))
 

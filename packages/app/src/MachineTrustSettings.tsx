@@ -1,8 +1,9 @@
 import { createEffect, createSignal, Index, Show } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type MachineInfo } from '@dinkster/client'
-import { createPageLoad, ProductConfirmation, ProductLink, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductTextButton } from '@dinkster/ui'
+import { createPageLoad, ProductConfirmation, ProductLink, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
+import Square from 'lucide-solid/icons/square'
 
 /**
  * Settings / Machines: which machines this account trusts with its secrets.
@@ -115,8 +116,8 @@ export function MachineTrustSettings(props: {
                 <Show when={machine().machineId !== null || machine().status === 'connected'}><div class="machine-trust-locked" data-insecure={machine().machineId === null}>
                   <output id={id} class="dinkster-setting-locked" tabIndex={-1}>{state(machine())}</output>
                   <Show when={machine().canStopTrust && stopping() !== machine().name}>
-                    <ProductTextButton intent="remove" label={message('machineSettings.stop')} disabled={saving() !== undefined}
-                      onClick={() => { setError(undefined); setStopping(machine().name) }} />
+                    <ProductButton density="panel" icon={Square} intent="remove" disabled={saving() !== undefined}
+                      onClick={() => { setError(undefined); setStopping(machine().name) }}>{message('machineSettings.stop')}</ProductButton>
                   </Show>
                 </div></Show>
               }>

@@ -2389,10 +2389,26 @@ export function layoutNode(
         content = Math.max(content, measure(row.label, 'label') + measure(translate('mountWidget.default'), 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
       }
+      if (row.kind === 'widget' && row.spec.place === true) {
+        const value = row.derivedValue ?? node.values[row.valueKey]
+        const name = typeof value === 'string' ? value.slice('mounts/'.length) : ''
+        content = Math.max(content, measure(row.label, 'label') + measure(name, 'value') +
+          canvasPaintTokens.node.widgetValueMinWidth + canvasPaintTokens.node.widgetLabelPadding +
+          canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
+      }
       if (row.kind === 'widget' && row.recordSelection !== undefined) {
         const shown = normalizedComboOptions(row.spec).find((option) => option.value === row.derivedValue)?.label ?? ''
         content = Math.max(content, measure(row.label, 'label') + measure(shown, 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
+      }
+      if (row.kind === 'widget' && (row.selector !== undefined || row.spec.fitOptions === true)) {
+        // Structural choices and opted-in fields fit without widening ordinary lists.
+        const options = normalizedComboOptions(row.spec)
+        if (options.length > 0) {
+          const valueWidth = Math.max(...options.map((option) => measure(option.label, 'value')))
+          content = Math.max(content, measure(row.label, 'label') + valueWidth +
+            canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
+        }
       }
       if (row.kind === 'widget' && row.viewId === 'core.curve' && !row.unfolded && tokens.widgetRowLook === 'raised-editors') {
         // Reserve the picture beside the count as well as the header's icon

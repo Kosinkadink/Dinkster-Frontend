@@ -1,0 +1,24 @@
+import type { DinksterConnection, MountSettings } from '@dinkster/client'
+
+/** Stored names the engine creates; they read as words. A name the person gave is shown as given. */
+export const placeWords = ['models', 'output', 'imports', 'input', 'downloads'] as const
+
+/** The name Storage shows for a place stored as `id`. */
+export function placeLabel(message: (key: string) => string, id: string): string {
+  return (placeWords as readonly string[]).includes(id) ? message(`storagePanel.place.${id}`) : id
+}
+
+export const normalizedPath = (value: string) => value.replaceAll('\\', '/').replace(/\/+$/, '')
+
+/**
+ * The mount settings with only the places a run may save to: the Storage places that are not model
+ * folders. Each model folder is also listed as one mount per model kind, and may share its folder
+ * with a plain mount; neither is a save place.
+ */
+export async function fetchSavePlaces(connection: Pick<DinksterConnection, 'fetchMountSettings' | 'fetchModelSettings'>): Promise<MountSettings> {
+  const [settings, models] = await Promise.all([connection.fetchMountSettings(), connection.fetchModelSettings().catch(() => undefined)])
+  const modelMounts = new Set(models?.locations.flatMap((location) => location.mounts) ?? [])
+  const modelFolders = new Set(models?.locations.map((location) => normalizedPath(location.path)) ?? [])
+  return { ...settings, mounts: settings.mounts.filter((mount) => mount.source !== 'shared-models' && !modelMounts.has(mount.id)
+    && (mount.path === undefined || !modelFolders.has(normalizedPath(mount.path)))) }
+}

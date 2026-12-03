@@ -566,7 +566,9 @@ export const isAssetRefList = (v: unknown): v is readonly AssetRef[] =>
 export const assetKind: WidgetKind<Json> = {
   type: 'ASSET',
   valueSchema: { version: 1, validate: (v: unknown, spec?: WidgetSpec): v is Json =>
-    spec?.selection === true
+    spec?.place === true
+      ? v === null || typeof v === 'string' && /^mounts\/[a-z0-9][a-z0-9-]*(?:\/[^\\]+)?$/.test(v)
+      : spec?.selection === true
       ? v === null || typeof v === 'string' || (spec.kind === 'model/vae' && isAssetRef(v))
       : v === null || isAssetRef(v) || isAssetRefList(v) },
   defaultValue: (spec) => assetKind.valueSchema.validate(spec.default, spec) ? spec.default as Json : null,
@@ -1007,6 +1009,14 @@ export const assetView: WidgetView<Json> = {
   ...makeCompactView<Json>('core.asset', 'ASSET'),
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
+    if (spec.place === true && typeof value === 'string') {
+      const counts = state.hostFacts?.['IMAGE_PLACES']
+      const count = isJsonObject(counts) ? counts[value] : undefined
+      const name = assetText(value, spec)
+      compactRow(ctx, label, typeof count === 'number' ? `${name} (${t('assets.place.imageCount', { count })})` : name,
+        state, 'widget.edit')
+      return
+    }
     if (isAssetRefList(value) && value.length > 1) {
       // Every file counts, repeated names too: as many names as fit, in
       // stored order, then how many more, or the count alone.
@@ -1016,7 +1026,7 @@ export const assetView: WidgetView<Json> = {
       return
     }
     const text = assetText(value, spec)
-    const populated = (spec.selection === true && typeof value === 'string') || isAssetRef(value)
+    const populated = ((spec.selection === true || spec.place === true) && typeof value === 'string') || isAssetRef(value)
       || (isAssetRefList(value) && value.length > 0)
     compactRow(ctx, label, text, state, 'widget.edit', !populated)
   },
@@ -1027,7 +1037,8 @@ export const assetView: WidgetView<Json> = {
 
 /** One asset's name or a model selection as written; empty rows show only their label. */
 function assetText(value: Json, spec: WidgetSpec): string {
-  return spec.selection === true && typeof value === 'string' ? value
+  return spec.place === true && typeof value === 'string' ? value.slice('mounts/'.length)
+    : spec.selection === true && typeof value === 'string' ? value
     : isAssetRef(value) ? value.name
     : isAssetRefList(value) && value.length > 0 ? value[0]!.name
     : ''
@@ -1130,11 +1141,13 @@ export const cameraAngleView: WidgetView<string> = {
 /**
  * What the host tells a closed save target row about this machine's
  * mounts, under the SAVE_TARGET key of the row's host facts: the project's
- * default output mount and the ready writable mounts.
+ * default output mount, the ready writable mounts, and the names the host
+ * shows for mounts (Storage's place names).
  */
 export interface SaveTargetFacts {
   readonly projectMount?: string
   readonly ready: readonly string[]
+  readonly names?: Readonly<Record<string, string>>
 }
 
 const saveTargetFacts = (facts: Readonly<Record<string, Json>> | undefined): SaveTargetFacts | undefined => {
@@ -1143,7 +1156,9 @@ const saveTargetFacts = (facts: Readonly<Record<string, Json>> | undefined): Sav
   const ready = entry['ready']
   if (!Array.isArray(ready) || !ready.every((id) => typeof id === 'string')) return undefined
   const projectMount = entry['projectMount']
-  return { ready: ready as string[], ...(typeof projectMount === 'string' ? { projectMount } : {}) }
+  const names = entry['names']
+  return { ready: ready as string[], ...(typeof projectMount === 'string' ? { projectMount } : {}),
+    ...(isJsonObject(names) ? { names: Object.fromEntries(Object.entries(names).filter((row): row is [string, string] => typeof row[1] === 'string')) } : {}) }
 }
 
 /**
@@ -1154,12 +1169,16 @@ const saveTargetFacts = (facts: Readonly<Record<string, Json>> | undefined): Sav
  * if there is one. An empty target reads as Project default with the
  * input's default name when it declares one.
  */
+// The place is what a save row says; its field name gives way first when the row is narrow.
+const VALUE_FIRST = { valueFirst: true } as const
+
 export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null> = {
   ...makeCompactView<SaveTarget | ProjectDefaultTarget | null>('core.saveTarget', 'SAVE_TARGET'),
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     const facts = saveTargetFacts(state.hostFacts)
-    const projectMount = facts?.projectMount ?? t(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount')
+    const name = (id: string) => facts?.names?.[id] ?? id
+    const projectMount = facts?.projectMount !== undefined ? name(facts.projectMount) : t(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount')
     const declared = isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? spec.default : undefined
     const shown: SaveTarget | ProjectDefaultTarget | null = value === null && declared !== undefined ? { prefix: declared.prefix } : value
     const named = isSaveTarget(shown) ? shown : undefined
@@ -1168,16 +1187,23 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
       if (severity !== undefined) ctx.rect(0, 0, 1, 1, { role: 'widgetProblem', severity })
     }
     if (shown === null) {
-      compactRow(ctx, label, t('saveTargetWidget.default'), state, 'widget.edit', true)
+      compactRow(ctx, label, t('saveTargetWidget.default'), state, 'widget.edit', true, VALUE_FIRST)
       return
     }
     if (named !== undefined && (facts === undefined || facts.ready.includes(named.mount))) {
-      compactRow(ctx, label, `${named.mount}/${named.prefix}`, state, 'widget.edit', false)
+      compactRow(ctx, label, `${name(named.mount)}/${named.prefix}`, state, 'widget.edit', false, VALUE_FIRST)
       return
     }
-    compactRow(ctx, label, named !== undefined ? `${named.mount}/${named.prefix}` : `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {
+    // A stored place this machine lacks shows as stored, in the warning colour: the fix is offered
+    // in the open box, so the row does not suggest the save already goes elsewhere.
+    if (named !== undefined) {
+      const text = `${named.mount}/${named.prefix}`
+      compactRow(ctx, label, text, state, 'widget.edit', false, { ...VALUE_FIRST, parts: [{ text, look: 'warning' }] })
+      return
+    }
+    compactRow(ctx, label, `${projectMount}/${shown.prefix}`, state, 'widget.edit', false, {
+      ...VALUE_FIRST,
       parts: [
-        ...(named !== undefined ? [{ text: named.mount, look: 'gone' }] : []),
         { text: projectMount, look: 'resolved' },
         { text: `/${shown.prefix}` },
       ],

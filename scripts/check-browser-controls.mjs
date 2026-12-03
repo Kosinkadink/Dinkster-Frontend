@@ -71,7 +71,6 @@ const forwarders = new Map([
       'Button',
       'ProductButton',
       'ProductProviderButton',
-      'ProductTextButton',
       'ProductLink',
       'ProductTextInput',
       'ProductSearchInput',
