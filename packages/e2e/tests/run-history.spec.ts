@@ -451,7 +451,7 @@ test('runs lingering through a backend switch can never clear the incoming backe
   expect(clearCalls).toEqual([])
 })
 
-test('without an active workflow Runs shows all workflows, and the earlier choice returns on a workflow tab', async ({ page }) => {
+test('with a page tab in front Runs shows all workflows, and the earlier choice returns on the workflow tab', async ({ page }) => {
   const jobId = await queueAndComplete(page)
   await page.evaluate(() => (window.__dinksterTest!.app.commands.get('workflow.new') as { id: string; run(): void }).run())
   await openRailPanel(page, 'Runs')
@@ -493,22 +493,6 @@ test('without an active workflow Runs shows all workflows, and the earlier choic
   await expect(scope).toHaveCount(0)
   await showTab(workflowTab)
   await expect(scope).toHaveAttribute('data-selected-id', 'all')
-  await chooseRunScope(page, 'workflow')
-  await page.evaluate((ids) => {
-    const pages = (window.__dinksterTest!.app as unknown as { pages: { close(id: string): void } }).pages
-    for (const id of ids) pages.close(id)
-  }, [boardTab, pageTab])
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app
-    for (const tab of app.tabs.get()) app.closeTab(tab.id)
-  })
-  await expect(page.getByTestId('no-document')).toBeVisible()
-  await expect(scope).toHaveCount(0)
-  await expect(entryFor(page, jobId)).toBeVisible()
-  await expect(page.getByTestId('runs-panel')).not.toContainText('No runs for this workflow')
-  await page.getByRole('button', { name: 'New workflow', exact: true }).click()
-  await expect(scope).toHaveAttribute('data-selected-id', 'workflow')
-  await expect(page.getByTestId('runs-panel')).toContainText('No runs for this workflow')
 })
 
 nativeTest('clear immediately wipes the whole finished scope with Assets open', async ({ page }) => {

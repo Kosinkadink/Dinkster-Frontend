@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { chooseRunScope, expect, nativeTest as test, openRailPanel, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { mkdir } from 'node:fs/promises'
 import type { AssetLocation } from '@dinkster/client'
 
@@ -250,11 +250,17 @@ test('JSON bytes import through the existing workflow ingress while script bytes
     const app = window.__dinksterTest!.app
     for (const tab of app.tabs.get()) if (tab.id !== 'file-drop-json') app.closeTab(tab.id)
   })
+  await openRailPanel(page, 'Runs')
+  await chooseRunScope(page, 'workflow')
+  await expect(page.getByTestId('runs-panel')).toContainText('No runs for this workflow')
   await page.getByTestId('tab-close').click()
   await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   await expect(page.getByTestId('no-document')).toBeVisible()
   await expect(page.locator('.canvas-stage-toolbar')).toHaveCount(0)
   await expect(page.getByRole('heading', { name: 'Recent', exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('runs-scope')).toHaveCount(0)
+  await expect(page.getByTestId('runs-panel')).toContainText('No runs yet')
+  await expect(page.getByTestId('runs-panel')).not.toContainText('No runs for this workflow')
   await page.locator('.canvas-stage').evaluate((stage, workflow) => {
     const transfer = new DataTransfer()
     transfer.items.add(new File([JSON.stringify({ ...workflow, lineage: 'no-tab-drop' })], 'Open from no tab.json', { type: 'application/json' }))
@@ -263,6 +269,8 @@ test('JSON bytes import through the existing workflow ingress while script bytes
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()?.id)).toBe('no-tab-drop')
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
   await expect(page.getByTestId('no-document')).toHaveCount(0)
+  await expect(page.getByTestId('runs-scope')).toHaveAttribute('data-selected-id', 'workflow')
+  await expect(page.getByTestId('runs-panel')).toContainText('No runs for this workflow')
 })
 
 test('embedded PNG is keyboard-modal and Cancel leaves graph and history unchanged', async ({ page }) => {
