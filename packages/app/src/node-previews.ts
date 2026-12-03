@@ -187,16 +187,16 @@ export interface SelectedPreviewAsset {
   readonly name: string
   readonly count: number
   readonly mediaType: string
-  readonly mediaKind: 'image' | 'video' | 'model3d'
+  readonly mediaKind: 'image' | 'video' | 'audio' | 'model3d'
   /** Exact represented output when this asset is a schema-declared estimate. */
   readonly outputId?: string
 }
 
 /** MIME family that must own an asset's mediaType for its preview kind. */
-const mimeFamilyOfKind = (mediaKind: 'image' | 'video' | 'model3d'): string =>
+const mimeFamilyOfKind = (mediaKind: SelectedPreviewAsset['mediaKind']): string =>
   mediaKind === 'model3d' ? 'model' : mediaKind
 
-/** First stored ASSET value claimed by a registered image/video/model3d renderer. */
+/** First stored ASSET value claimed by a registered media renderer. */
 export function selectedPreviewAssetForRows(
   values: Readonly<Record<string, Json>>,
   rows: readonly { readonly widgetType: string; readonly valueKey: string }[],
@@ -212,7 +212,7 @@ export function selectedPreviewAssetForRows(
         typeof asset.name !== 'string' || typeof asset.size !== 'number' || !Number.isSafeInteger(asset.size) || asset.size < 0 ||
         typeof asset.mediaType !== 'string' || typeof asset.virtualPath !== 'string') continue
     const mediaKind = previewRendererFor(asset.mediaType)?.mediaKind
-    if (mediaKind !== 'image' && mediaKind !== 'video' && mediaKind !== 'model3d') continue
+    if (mediaKind !== 'image' && mediaKind !== 'video' && mediaKind !== 'audio' && mediaKind !== 'model3d') continue
     if (!asset.mediaType.startsWith(`${mimeFamilyOfKind(mediaKind)}/`)) continue
     return {
       digest: asset.digest,

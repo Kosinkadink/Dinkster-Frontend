@@ -1126,7 +1126,7 @@ export function NodeMediaOverlay(props: {
         }</Show>
         <div class="node-media-body">
           <Show when={props.media.kind === 'video'} fallback={
-            <AudioTransport media={props.media} interactive onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
+            <AudioTransport media={props.media} interactive decodeWaveform={props.media.audio === undefined} onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
           }>
             <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
               autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload}
@@ -1934,7 +1934,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       opacity: paint.opacity,
       paintScale: paint.scale,
       ...(node === undefined ? {} : {
-        node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
+        node: dragged({ x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }, item.id),
       }),
       ...(resized?.id !== item.id || preview === undefined ? {} : {
         preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
