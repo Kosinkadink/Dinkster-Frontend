@@ -37,7 +37,10 @@ function ModelSourceChoices(props: { readonly sources: readonly string[]; readon
 
 export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequest; readonly onClose: () => void }) {
   const message = useAppMessage()
-  const [settings] = createResource(() => props.request.fetchModelSettings, (fetch) => fetch().catch(() => undefined))
+  const [settingsRead, { refetch }] = createResource(() => props.request.fetchModelSettings, async (fetch) => {
+    try { return { value: await fetch(), failed: false } } catch { return { value: undefined, failed: true } }
+  })
+  const settings = () => settingsRead()?.value
   const [unchecked, setUnchecked] = createSignal<ReadonlySet<string>>(new Set())
   const [sourceOpen, setSourceOpen] = createSignal<ReadonlySet<string>>(new Set())
   const [signInOpen, setSignInOpen] = createSignal<ReadonlySet<string>>(new Set())
@@ -203,6 +206,10 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
   return <ProductDialog title={message('modelDownloads.title')} onDismiss={props.onClose} size="wide">
     <ProductModelDownloads listLabel={message('modelDownloads.list')}
       destination={{ label: message('modelDownloads.saveTo'), selectedId: locationId(), emptyLabel: message('modelDownloads.chooseFolder'),
+        ...(!settings() && props.request.fetchModelSettings ? { status: {
+          label: message(!settingsRead.loading && settingsRead()?.failed ? 'modelDownloads.destinationFailed' : 'modelDownloads.destinationReading'),
+          ...(!settingsRead.loading && settingsRead()?.failed ? { retry: { label: message('modelDownloads.tryAgain'), icon: RotateCw, onClick: () => { void refetch() } } } : {}),
+        } } : {}),
         freeSpace: (() => {
           const observed = location()?.space
           const space = observed?.status === 'available' ? observed.freeBytes : undefined

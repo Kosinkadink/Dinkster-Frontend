@@ -626,6 +626,8 @@
   "modelDownloads.license": "许可证",
   "modelDownloads.file": "文件",
   "modelDownloads.saveTo": "保存到",
+  "modelDownloads.destinationReading": "读取中",
+  "modelDownloads.destinationFailed": "无法读取保存位置",
   "modelDownloads.free": "可用空间 {size}",
   "modelDownloads.spaceUnknown": "无法获取可用空间",
   "modelDownloads.copyIdentity": "复制版本和校验值",

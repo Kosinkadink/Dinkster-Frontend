@@ -40,17 +40,24 @@ it('renders plan answers, selected filesystem capacity, and independent download
   const location = { id: 'opaque-folder', path: '/models/disabled', mode: 'read', visibility: 'opt-in' }
   const shared = { id: 'shared', path: '/models', mode: 'readwrite', visibility: 'opt-in' }
   const portable = { id: 'portable', path: '/portable', mode: 'readwrite', visibility: 'opt-in' }
+  let releaseSettings!: () => void
+  let settingsAnswer = new Promise<void>((resolve) => { releaseSettings = resolve })
+  let settingsFailed = true
   const connection = new DinksterConnection({ id: asConnectionId('downloads'), baseUrl: '/engine', clientId: 'test', project: 'studio',
     webSocketFactory: () => ({}) as WebSocketLike,
     fetchFn: async (url, init) => {
       const path = new URL(url, 'http://localhost').pathname
-      if (path.endsWith('/settings')) return Response.json({
-        settings: { version: 1, downloadLocation: 'shared', locations: [location, shared, portable] },
-        locations: [{ ...location, mounts: [], enabled: false, active: false },
-          { ...shared, mounts: ['root-1', 'root-2'], enabled: true, active: true, space: { status: 'available', filesystem: 'shared-volume', freeBytes: 1000 } },
-          { ...portable, mounts: ['portable-vae'], enabled: true, active: true, space: { status: 'available', filesystem: 'portable', freeBytes: 100 } }], revision: 'one', project: 'studio',
-        changesAllowed: true, restartRequired: false, pendingRemovals: [],
-      })
+      if (path.endsWith('/settings')) {
+        await settingsAnswer
+        if (settingsFailed) return Response.json({ detail: 'Settings unavailable' }, { status: 503 })
+        return Response.json({
+          settings: { version: 1, downloadLocation: 'shared', locations: [location, shared, portable] },
+          locations: [{ ...location, mounts: [], enabled: false, active: false },
+            { ...shared, mounts: ['root-1', 'root-2'], enabled: true, active: true, space: { status: 'available', filesystem: 'shared-volume', freeBytes: 1000 } },
+            { ...portable, mounts: ['portable-vae'], enabled: true, active: true, space: { status: 'available', filesystem: 'portable', freeBytes: 100 } }], revision: 'one', project: 'studio',
+          changesAllowed: true, restartRequired: false, pendingRemovals: [],
+        })
+      }
       if (path.endsWith('/plan')) {
         const requirement = JSON.parse(String(init?.body)) as { name: string; kind: string; location?: string }
         const index = requirements.findIndex((row) => row.name === requirement.name)
@@ -90,6 +97,21 @@ it('renders plan answers, selected filesystem capacity, and independent download
   const rows = () => [...root.querySelectorAll<HTMLElement>('.dinkster-model-download-row')]
   try {
     open()
+    await vi.waitFor(() => expect(rows()[1]?.dataset['state']).toBe('available'))
+    const destination = () => root.querySelector('.dinkster-model-download-destination')!
+    expect(destination().textContent).toContain('Reading')
+    expect(destination().textContent).not.toContain('Choose a folder')
+    expect(destination().querySelector('button')).toBeNull()
+    releaseSettings()
+    await vi.waitFor(() => expect(destination().textContent).toContain('Could not read destination'))
+    expect(destination().textContent).not.toContain('Choose a folder')
+    expect(rows()[1]!.dataset['state']).toBe('available')
+    settingsFailed = false
+    settingsAnswer = new Promise<void>((resolve) => { releaseSettings = resolve })
+    button('Try again').click()
+    await vi.waitFor(() => expect(destination().textContent).toContain('Reading'))
+    expect(destination().querySelector('button')).toBeNull()
+    releaseSettings()
     await vi.waitFor(() => expect(root.textContent).toContain('Already in /models/disabled'))
     await vi.waitFor(() => expect(button('Download 2 models')).toBeDefined())
     expect(rows().map((row) => row.dataset['state'])).toEqual(['ready', 'available', 'available', ...Array(9).fill('needs')])

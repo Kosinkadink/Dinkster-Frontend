@@ -607,6 +607,8 @@
   "modelDownloads.license": "License",
   "modelDownloads.file": "File",
   "modelDownloads.saveTo": "Save to",
+  "modelDownloads.destinationReading": "Reading",
+  "modelDownloads.destinationFailed": "Could not read destination",
   "modelDownloads.free": "{size} free",
   "modelDownloads.spaceUnknown": "Free space unavailable",
   "modelDownloads.copyIdentity": "Copy revision and checksum",
