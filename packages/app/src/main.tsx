@@ -222,6 +222,7 @@ async function startEditor(
   const disposeRender = render(() => <App
     app={app}
     projectOpening={projectOpening()}
+    awaitNodeTables
     initialProjectName={projectName}
     {...(desktopWindow ? { desktopWindow } : {})}
     {...(shell ? { shell } : {})}

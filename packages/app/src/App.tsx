@@ -405,6 +405,7 @@ export function dispatchAppCommandKey(
 export function App(props: {
   app: AppState
   projectOpening?: boolean
+  awaitNodeTables?: boolean
   initialProjectName?: string | undefined
   desktopWindow?: { readonly context: DesktopWindowContext; readonly layout: DesktopWindowLayout }
   /** Under the always-on process: the projects page and project switches stay in this page. */
@@ -2338,6 +2339,14 @@ export function App(props: {
       const root = tab.store.doc.graphs[tab.store.doc.root]
       return root !== undefined && Object.keys(root.nodes).length === 0
     }
+    // Keep raw kinds and stored values off the first frame, without remounting
+    // an established canvas when its engine later reconnects.
+    const nodeTablesReady = createMemo((ready: boolean) => {
+      backendsTick()
+      const tab = activeEditorTab()
+      return ready || !props.awaitNodeTables || (tab !== undefined &&
+        (app.registryForTab(tab) ?? app.keptRegistryForTab(tab)) !== undefined)
+    }, false)
     const templatesEnabled = (): boolean => {
       backendsTick()
       const tab = activeEditorTab()
@@ -2353,9 +2362,11 @@ export function App(props: {
               {message('shell.workflow.recovery.action')}
             </ProductButton>} />
         }>
-          <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
-            {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
-            />
+          <Show when={empty() || nodeTablesReady()}>
+            <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
+              {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
+              />
+          </Show>
         </Show>
       </div>
       <Show when={empty() && !catalogSetupRequested()}>
