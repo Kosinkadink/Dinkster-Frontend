@@ -69,10 +69,11 @@ import type {
   SectionSpec,
   TypeChoiceSpec,
   TypeExpr,
+  UpstreamSetting,
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, scopeRowsOf } from './model.js'
+import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isUpstreamSpec, scopeRowsOf } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
 import { recordTypeLabel } from './type-presentation.js'
@@ -819,6 +820,12 @@ export interface ElaborateOptions {
   readonly incomingType?: (path: string) => string | undefined
   /** Read-only branch selection for structural boundary type checks, not stored state. */
   readonly hypotheticalChoices?: Readonly<Record<string, string>>
+  /**
+   * The generation setting found in the workflow feeding one of the node's
+   * inputs, or undefined when none is found. Absent where the node's
+   * workflow is not known: such a field then shows nothing.
+   */
+  readonly upstream?: (input: string, setting: UpstreamSetting) => Json | undefined
 }
 
 /** What a formula sees in one scope of a node, and where each name it reads is stored. */
@@ -1290,6 +1297,11 @@ function elaboratePass(
 
   const workOutAutomatic = ({ row, scope }: { readonly row: InputSpec; readonly scope: Scope }): AutomaticState => {
     const automatic = row.automatic!
+    if (isUpstreamSpec(automatic)) {
+      // Nothing found leaves the field empty with no warning; the run is sent nothing for it.
+      const found = options.upstream?.(automatic.input, automatic.upstream)
+      return found === undefined ? { value: null, state: 'not-known' } : { value: found, state: 'worked-out' }
+    }
     const fallback = (readWhenUnset(row) ?? null) as Json
     const kind = automaticKindOf(row.type)
     const standIn = (reason: AutomaticReason, call?: LookupCallSpec): AutomaticState =>

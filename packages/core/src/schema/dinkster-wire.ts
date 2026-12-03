@@ -9,7 +9,7 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import type { Json } from '../format/document.js'
 import { isReplacementRule, type ReplacementRule } from '../replace/model.js'
-import { allRowsOf, canonicalTypeIdOf, inputsOf, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf } from './model.js'
+import { allRowsOf, canonicalTypeIdOf, inputsOf, isUpstreamSpec, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf, UPSTREAM_SETTINGS } from './model.js'
 import { checkBody, formulaTablesOf, isLayoutId, isMemberKey, isOptionKey, isRowId, isVariantKey, MAX_GROUP_MEMBERS } from './body.js'
 import { isCanonicalUnsafeInteger } from './numeric-step.js'
 import { isComboValue } from './combo-options.js'
@@ -54,6 +54,8 @@ import type {
   StepSpec,
   TextCompletionsSpec,
   TypeExpr,
+  UpstreamSetting,
+  UpstreamSpec,
   UseSpec,
   WidgetDescriptorSpec,
   WidgetRepresentationSpec,
@@ -1657,6 +1659,33 @@ function wireLooked(value: unknown, where: string, text = false): Looked<string>
   return wireFormula(data, where, text)
 }
 
+/** The field types that hold each upstream setting's value, as the engine checks them. */
+const UPSTREAM_FIELD_TYPES: Readonly<Record<UpstreamSetting, readonly (readonly string[])[]>> = {
+  prompt: [['STRING']], negative_prompt: [['STRING']], sampler: [['STRING']], scheduler: [['STRING']],
+  seed: [['INT']], steps: [['INT']], cfg: [['FLOAT'], ['FLOAT', 'INT']], model: [['ASSET']],
+}
+
+/** An input entry's upstream automatic: on an optional field with no default, of its setting's type. */
+function wireUpstream(entry: Record<string, unknown>, where: string): UpstreamSpec {
+  const data = wireObject(entry['automatic'], where)
+  rejectUnknownFields(data, ['upstream', 'input'], where)
+  const setting = data['upstream']
+  if (typeof setting !== 'string' || !(UPSTREAM_SETTINGS as readonly string[]).includes(setting)) {
+    throw new Error(`${where}.upstream must be one of ${UPSTREAM_SETTINGS.join(', ')}`)
+  }
+  const input = wireRowId(data['input'], `${where}.input`)
+  if (entry['required'] !== false || (entry['default'] !== undefined && entry['default'] !== null)) {
+    throw new Error(`${where}: an upstream setting needs an optional field with no default`)
+  }
+  const type = wireType(entry['type'], where)
+  const names = type.kind === 'concrete' ? [type.name] : type.kind === 'union' ? [...type.names] : []
+  if (!UPSTREAM_FIELD_TYPES[setting as UpstreamSetting].some((wanted) =>
+    wanted.length === names.length && wanted.every((name) => names.includes(name)))) {
+    throw new Error(`${where}: the ${setting} setting does not fit a field of this type`)
+  }
+  return { upstream: setting as UpstreamSetting, input }
+}
+
 function wireSteps(value: unknown, where: string): readonly StepSpec[] {
   return wireList(value, where).map((raw, index) => {
     const step = wireObject(raw, `${where}[${index}]`)
@@ -1740,9 +1769,12 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     throw new Error(`${where}.afterRun must be one of ${[...AFTER_RUN_MODES].join(', ')}`)
   }
   const onEdit = entry['onEdit'] === undefined ? [] : wireOnEdit(entry['onEdit'], `${where}.onEdit`)
-  const automatic = entry['automatic'] === undefined ? undefined : wireLooked(entry['automatic'], `${where}.automatic`)
+  const automatic = entry['automatic'] === undefined ? undefined
+    : typeof entry['automatic'] === 'object' && entry['automatic'] !== null && 'upstream' in entry['automatic']
+      ? wireUpstream(entry, `${where}.automatic`)
+      : wireLooked(entry['automatic'], `${where}.automatic`)
   if (typeof automatic === 'string') throw new Error(`${where}.automatic must be a formula or a lookup`)
-  if (automatic !== undefined && (entry['default'] === undefined || entry['default'] === null)) {
+  if (automatic !== undefined && !isUpstreamSpec(automatic) && (entry['default'] === undefined || entry['default'] === null)) {
     throw new Error(`${where}.automatic needs a default`)
   }
   const tooltip = wireOptionalString(entry['tooltip'], `${where}.tooltip`)
