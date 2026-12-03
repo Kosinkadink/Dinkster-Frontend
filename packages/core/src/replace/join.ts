@@ -68,8 +68,8 @@ export function resolveReplacementJoins(
   )
   const byOutput = new Map<string, ReplacementJoin>()
   for (const join of joins) {
-    if (!inputs.has(join.input) || !outputs.has(join.output))
-      return fail('port', 'The import rule names an input or output this node does not have.')
+    if (!inputs.has(join.input)) return fail('port', `This node has no ${join.input} input.`)
+    if (!outputs.has(join.output)) return fail('port', `This node has no ${join.output} output.`)
     if (byOutput.has(join.output) || retainedOutputs.has(join.output))
       return fail('ambiguous', 'The import rule gives an output more than one destination.')
     byOutput.set(join.output, join)
@@ -163,6 +163,8 @@ export function resolveReplacementJoins(
   for (const join of joins) {
     const consumers = used.get(join.output)
     if (consumers === undefined) continue
+    const input = inputs.get(join.input)!
+    const name = input.spec.displayName ?? join.input
     const target = { node: node.id, port: asPortId(join.input) }
     const drivers: ReplacementJoinSource[] = [
       ...allLinks
@@ -176,7 +178,7 @@ export function resolveReplacementJoins(
       ...inputBoundary(join.input).map((item): ReplacementJoinSource => ({ kind: 'boundary', item: item.id })),
     ]
     if (drivers.length > 1)
-      return fail('drivers', 'An input has more than one source. Keep just one source before joining its wires.')
+      return fail('drivers', `Its ${name} input has more than one source. Keep one before joining its wires.`)
     let source = drivers[0]
     if (source?.kind === 'endpoint') {
       const seen = new Set<string>()
@@ -186,20 +188,20 @@ export function resolveReplacementJoins(
           return fail('cycle', 'Joining these wires would make a loop. Unplug the return wire first.')
         if (isPortEndpoint(endpoint)) {
           if (graph.nodes[endpoint.node] === undefined)
-            return fail('source', 'The input wire no longer has a source. Reconnect it before joining its wires.')
+            return fail('source', `Its ${name} input wire no longer has a source. Reconnect it before joining its wires.`)
           break
         }
         const identity = isRerouteRef(endpoint)
           ? `r:${endpoint.reroute}`
           : JSON.stringify(['tap', endpoint.node, endpoint.tap])
-        if (seen.has(identity)) return fail('cycle', 'The input wire runs in a circle. Unplug the return wire first.')
+        if (seen.has(identity)) return fail('cycle', `Its ${name} input wire runs in a circle. Unplug the return wire first.`)
         seen.add(identity)
         let upstream: LinkEndpoint[]
         let boundary: BoundaryItem[]
         if (isRerouteRef(endpoint)) {
           const reroute = endpoint.reroute
           if (graph.reroutes[reroute] === undefined)
-            return fail('source', 'The input wire no longer has a source. Reconnect it before joining its wires.')
+            return fail('source', `Its ${name} input wire no longer has a source. Reconnect it before joining its wires.`)
           upstream = allLinks
             .filter((link) => isRerouteRef(link.to) && link.to.reroute === reroute)
             .map((link) => link.from)
@@ -233,34 +235,33 @@ export function resolveReplacementJoins(
                 (input) => input.address.port === tapped.port && input.inactiveOption !== true,
               )
             if (field === undefined || field.spec.widget === undefined)
-              return fail('source', 'The input wire no longer has a source. Reconnect it before joining its wires.')
+              return fail('source', `Its ${name} input wire no longer has a source. Reconnect it before joining its wires.`)
             break
           }
         }
         if (upstream.length + boundary.length !== 1)
-          return fail('drivers', 'The input wire needs exactly one source before its wires can be joined.')
+          return fail('drivers', `Its ${name} input wire needs exactly one source before its wires can be joined.`)
         if (boundary.length === 1) break
         endpoint = upstream[0]!
       }
     }
     if (source === undefined) {
-      const input = inputs.get(join.input)!
       const value = Object.hasOwn(node.values, join.input)
         ? node.values[join.input]
         : (input.derivedValue ?? readWhenUnset(input.spec))
       if (value === undefined)
         return fail(
           'value',
-          'The input has no source or value. Connect it or give it a value before joining its wires.',
+          `Its ${name} input has no source or value. Connect it or give it a value before joining its wires.`,
         )
       const owned = ownJson(value)
-      if (!owned.ok) return fail('value', 'The input value cannot be kept on a wire. Give it a valid value first.')
+      if (!owned.ok) return fail('value', `Its ${name} input value cannot be kept on a wire. Give it a valid value first.`)
       const primitive = primitiveForField(available, input.spec)
       const shape = primitive === undefined ? undefined : primitiveOf(primitive)
       if (primitive === undefined || shape === undefined)
         return fail(
           'literal',
-          'The input value cannot be kept on a wire. Connect a value node before joining its wires.',
+          `Its ${name} input value cannot be kept on a wire. Connect a value node before joining its wires.`,
         )
       const controller = node.controllers?.[join.input]
       source = {

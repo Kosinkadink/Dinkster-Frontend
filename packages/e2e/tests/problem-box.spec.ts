@@ -489,7 +489,7 @@ test('removing a missing node refuses a used output until its wire is removed', 
   await page.mouse.click(errorTab.x, errorTab.y)
   const box = page.getByTestId('problem-box')
   const remove = box.getByRole('button', { name: 'Remove and join wires', exact: true })
-  await expect(box).toContainText('Removing it and joining its wires changes the result.')
+  await expect(box).toContainText('Joining its wires can change the result.')
   await expect(remove).toHaveAttribute('data-role', 'remove')
   const original = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
   await remove.click()

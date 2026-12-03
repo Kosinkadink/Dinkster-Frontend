@@ -6,7 +6,7 @@ import { canonicalJson, fnv1a64 } from '../compile/hash.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { boundaryItems, type Json, type WorkflowDocument } from '../format/document.js'
 import { ownJson } from '../format/json.js'
-import { isPortEndpoint, isRerouteRef, isWidgetTapRef, type LinkEndpoint } from '../ids.js'
+import { isPortEndpoint, isRerouteRef, isWidgetTapRef, type LinkEndpoint, type PortRef, type WidgetTapRef } from '../ids.js'
 import { primitiveForField, primitiveOf } from '../primitive.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface } from '../schema/elaborate.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
@@ -55,7 +55,7 @@ export function planReplacementJoins(
     )
       return fail(
         'localWires',
-        'This node has wires changed on another use. Remove those wires before joining its wires.',
+        'One use of this subgraph has its own wires on this node. Unplug those wires first.',
       )
   }
   const available = [...schemas]
@@ -77,16 +77,17 @@ export function planReplacementJoins(
     if (join.source.kind === 'endpoint' && isPortEndpoint(join.source.endpoint) && !exposed) continue
     if (relays[join.input] !== undefined) continue
     const input = fields.get(join.input)!
+    const name = input.spec.displayName ?? join.input
     const primitive = primitiveForField(available, input.spec)
     const shape = primitive === undefined ? undefined : primitiveOf(primitive)
     if (primitive === undefined || shape === undefined)
-      return fail('literal', 'The input value cannot be kept on a wire. Connect a value node before joining its wires.')
+      return fail('literal', `Its ${name} input value cannot be kept on a wire. Connect a value node before joining its wires.`)
     const fallback = Object.hasOwn(node.values, join.input)
       ? node.values[join.input]
       : (input.derivedValue ?? readWhenUnset(input.spec))
     const owned = fallback === undefined ? undefined : ownJson(fallback)
     if (owned !== undefined && !owned.ok)
-      return fail('value', 'The input value cannot be kept on a wire. Give it a valid value first.')
+      return fail('value', `Its ${name} input value cannot be kept on a wire. Give it a valid value first.`)
     const controller = join.source.kind === 'endpoint' ? undefined : node.controllers?.[join.input]
     relays[join.input] = {
       type: primitive.type,
@@ -139,6 +140,14 @@ export function planReplacementJoins(
   for (const id of changedGraphs) {
     const next = tx.current.graphs[id]!
     const solved = solveGraphTypes(next, nextResolve)
+    const incompatibleInput = (endpoint: PortRef | WidgetTapRef): OutputJoinPlanResult => {
+      const consumer = next.nodes[endpoint.node]!
+      const schema = nextResolve(consumer.type)
+      const port = isWidgetTapRef(endpoint) ? endpoint.tap : endpoint.port
+      const input = schema === undefined ? undefined : elabInputsOf(elaborateInterface(schema, consumer,
+        buildGraphConnectivity(next)(consumer.id))).find((input) => input.address.port === port)
+      return fail('type', `The ${input?.spec.displayName ?? port} input on ${consumer.title ?? schema?.displayName ?? 'the connected node'} cannot accept the joined value. Unplug that wire first.`)
+    }
     const changedOccurrence = (endpoint: LinkEndpoint): boolean => {
       if (isRerouteRef(endpoint)) return false
       const type = next.nodes[endpoint.node]?.type
@@ -172,15 +181,15 @@ export function planReplacementJoins(
     for (const id of affected) {
       const link = next.links[id]!
       if (!isRerouteRef(link.to) && solved.linkVerdicts.get(link.id) !== 'ok')
-        return fail('type', 'A connected input cannot accept the joined value. Unplug that wire first.')
+        return incompatibleInput(link.to)
     }
     const nets = new Set(id === graphId ? resolved.joins.flatMap((join) => join.nets) : [])
     for (const net of Object.values(next.nets))
       if (changedOccurrence(net.source) || net.sinks.some(changedOccurrence)) nets.add(net.id)
     for (const netId of nets) {
       const net = next.nets[netId]!
-      if (net.sinks.some((_, index) => solved.netSinkVerdicts.get(netSinkKey(netId, index)) !== 'ok'))
-        return fail('type', 'A connected input cannot accept the joined value. Unplug that wire first.')
+      const sink = net.sinks.find((_, index) => solved.netSinkVerdicts.get(netSinkKey(netId, index)) !== 'ok')
+      if (sink !== undefined) return incompatibleInput(sink)
     }
   }
   return { plan, diagnostics, document: tx.current }
