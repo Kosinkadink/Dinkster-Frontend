@@ -1,6 +1,7 @@
 import type { DinksterConnection, MountDescriptor, MountEntry } from '@dinkster/client'
+import type { CollectionPageRequest } from '@dinkster/core'
 import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
-import { assetKindMatches } from './helpers.js'
+import { assetKindMatches, committableAssetRef, isCompatible } from './helpers.js'
 
 export function normalizeMountEntry(adapterId: string, label: string, entry: MountEntry): AssetBrowserItem {
   return {
@@ -85,4 +86,25 @@ export async function mountAssetSources(
     return page !== undefined && page.entries.length > 0 ? mount : undefined
   }))
   return scoped.flatMap((mount) => mount === undefined ? [] : [mountAssetSource(connection, mount.id)])
+}
+
+/** The first pickable file in the field's all-places quick list order. */
+export async function firstAssetFile(connection: DinksterConnection, accept: readonly string[],
+  kind: string | undefined, sort: CollectionPageRequest['sort']) {
+  const sources = await mountAssetSources(connection, kind)
+  if (sources.length === 0) return undefined
+  const all = mountAssetSource(connection, sources.map((source) => source.id.slice('mount:'.length)))
+  let cursor: string | undefined
+  do {
+    const page = await all.page({ query: '', recursive: true, limit: 24,
+      ...(kind === undefined ? {} : { kind }), ...(sort === undefined ? {} : { sort }),
+      ...(cursor === undefined ? {} : { cursor }) })
+    for (const item of page.items) {
+      if (!isCompatible(item, accept, kind)) continue
+      const ref = committableAssetRef(item)
+      if (ref !== undefined) return ref
+    }
+    cursor = page.cursor
+  } while (cursor !== undefined)
+  return undefined
 }
