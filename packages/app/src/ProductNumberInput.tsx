@@ -175,13 +175,7 @@ export function ProductNumberInput(props: {
     }
     const current = valid(raw()) ? Number(raw()) : numeric(props.min) ?? 0
     const amount = numeric(props.step) ?? 1
-    const base = numeric(props.min) ?? 0
-    const index = (current - base) / amount
-    const aligned = Math.abs(index - Math.round(index)) < 1e-9
-    const nextIndex = aligned
-      ? Math.round(index) + multiple
-      : multiple > 0 ? Math.floor(index) + multiple : Math.ceil(index) + multiple
-    setStepped(base + nextIndex * amount)
+    setStepped(current + multiple * amount)
   }
   const keydown: JSX.EventHandlerUnion<HTMLInputElement, KeyboardEvent> = (event) => {
     if (event.key === 'Escape') {

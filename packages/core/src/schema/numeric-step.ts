@@ -1,5 +1,4 @@
 /** Shared numeric stepping keeps canvas controls and queue-time advancement identical. */
-import { formatNumber } from '../i18n/index.js'
 import { formatReadOnlyValue } from '../value-display.js'
 import { comboOptionLabel, isComboValue } from './combo-options.js'
 import { isNumberWidget, type WidgetSpec } from './model.js'
@@ -332,20 +331,8 @@ export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widget
   if (special !== undefined) return special
   if (spec.widgetType === 'FLOAT' && typeof value === 'number') {
     if (!Number.isFinite(value)) return String(value)
-    const constraints = numericStepConstraints(spec)
-    if (constraints.integer) return String(value)
-    const precision = spec.options['precision']
-    const digits = typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100
-      ? precision : Number.isInteger(value) && Number.isInteger(constraints.step)
-        ? 0 : Math.max(1, numericStepPrecision(constraints.step))
-    const shown = formatReadOnlyValue(value)
-    if ((digits <= 4 || Number(value.toFixed(digits)) === 0)
-      && (shown.split('.')[1]?.length ?? 0) >= digits) return shown
-    return formatNumber(value === 0 ? 0 : value, {
-      useGrouping: false,
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    })
+    const shown = String(value)
+    return Number.isInteger(value) && !shown.includes('e') ? `${shown}.0` : shown
   }
   if (spec.widgetType === 'INT' && typeof value === 'number' && Number.isFinite(value)) return String(Math.round(value))
   if (spec.widgetType === 'INT' && isCanonicalUnsafeInteger(value)) return value
