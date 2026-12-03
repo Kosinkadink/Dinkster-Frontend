@@ -18,6 +18,21 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import ListX from 'lucide-solid/icons/list-x'
 
+/** The quiet centered hint on an empty canvas: one line, then "or" and one small action. */
+export function ProductCanvasHint(props: {
+  hint: string
+  or: string
+  action?: { icon: LucideIcon; label: string; onClick: () => void } | undefined
+  testId?: string | undefined
+}) {
+  return <div class="dinkster-canvas-hint" data-testid={props.testId}>
+    <span>{props.hint}</span>
+    <Show when={props.action}>{(action) => <span>{props.or}{' '}
+      <ProductButton density="panel" icon={action().icon} onClick={() => action().onClick()}>{action().label}</ProductButton>
+    </span>}</Show>
+  </div>
+}
+
 /** The ordinary pointer refusal; the caller owns placement and lifetime. */
 export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title'> & {
   onDismiss?: () => void

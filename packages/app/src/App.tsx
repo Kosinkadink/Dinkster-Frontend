@@ -5,7 +5,7 @@
 
 import { createEffect, createMemo, createSignal as createSolidSignal, For, Index, on, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { canvasPaintTokens, widgetValueText } from '@dinkster/canvas'
-import { copyText, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
+import { copyText, ProductCanvasHint, animateProductNumber, createProductMenuPresence, ProductDisclosure } from '@dinkster/ui'
 import { productMotion } from '@dinkster/core'
 import { BrandMark } from './BrandMark.js'
 import { failureMessage } from './request-failure.js'
@@ -2369,10 +2369,8 @@ export function App(props: {
         }} />
       </Show>
       <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
-        <div class="template-empty-canvas" data-testid="template-empty-canvas">
-          <span>{message('templatesEntry.addNode')}</span>
-          <span>{message('templatesEntry.or')}{' '}<SharedProductButton density="panel" icon={LayoutTemplate} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))}>{message('templateGallery.open')}</SharedProductButton></span>
-        </div>
+        <ProductCanvasHint testId="template-empty-canvas" hint={message('templatesEntry.addNode')} or={message('templatesEntry.or')}
+          action={{ icon: LayoutTemplate, label: message('templateGallery.open'), onClick: () => openTemplates(app.backendForTab(activeEditorTab()!)) }} />
       </Show>
     </div>
   }
