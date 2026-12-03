@@ -165,8 +165,10 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     return {
       title: translate('canvas.hover.regions.title'),
       lines: [
-        translate('canvas.hover.regions.count', { count: meta.region_count, frames: meta.region_frames }),
-        translate('canvas.hover.regions.fields', { fields: [translate('canvas.hover.regions.box'), ...meta.region_fields].join(', ') }),
+        translate(meta.region_frames === 1 ? 'canvas.hover.regions.singleFrameCount' : 'canvas.hover.regions.count', { count: meta.region_count, frames: meta.region_frames }),
+        ...(meta.region_count > 0 && meta.region_fields.length > 0
+          ? [translate('canvas.hover.regions.fields', { fields: meta.region_fields.join(', ') })]
+          : []),
       ],
     }
   }

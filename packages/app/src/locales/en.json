@@ -161,7 +161,7 @@
   "canvas.hover.badge.errors": "{count, plural, one {{amount} error} other {{amount} errors}}",
   "canvas.hover.badge.warnings": "{count, plural, one {{amount} warning} other {{amount} warnings}}",
   "canvas.hover.regions.title": "Regions",
-  "canvas.hover.regions.box": "box",
+  "canvas.hover.regions.singleFrameCount": "{count} regions",
   "canvas.hover.regions.count": "{count} regions across {frames} frames",
   "canvas.hover.regions.fields": "Fields: {fields}",
   "canvas.hover.region.inputs": "its inputs",
