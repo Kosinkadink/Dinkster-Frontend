@@ -229,6 +229,7 @@ import { NamePrompt } from './NamePrompt.js'
 import { nodeHeaderTooltipImmediate, type TooltipController } from './tooltips.js'
 import { deprecationBadgeInfo, subgraphBadgeInfo } from './badge-info.js'
 import { isInNodeTextEditor, unresolvedAssetBasename, WidgetEditor, withMaterializeFrames, type EditorTarget, type WidgetEditorState } from './WidgetEditor.js'
+import { widgetInputValueCommand } from './widget-editor-command.js'
 import { assetQuickListAllowed } from './editors/AssetQuickList.js'
 import { GLSL_EDITOR_KIND, type EditorHostContext } from './editors.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatExtractInvocation, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
@@ -7255,13 +7256,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // The built-in Boolean view toggles in place. A registered declarative
       // editor takes the ordinary expanded path instead. A ghost widget's
       // first toggle materializes its member in the SAME batch (one undo step).
-      if (spec.widgetType === 'BOOLEAN' && hit.row.selector === undefined && widgetView?.editorUi === undefined) {
+      // An off/on choice's switch picks the other option.
+      if (spec.widgetType === 'BOOLEAN' && widgetView?.editorUi === undefined) {
         props.app.dispatchEditTo(
           tab,
-          withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
-            command: 'node.setValue',
-            params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: value !== true },
-          }),
+          hit.row.selector !== undefined
+            ? widgetInputValueCommand(graphId, {
+                kind: 'input', nodeId, valueKey: hit.row.valueKey, selector: hit.row.selector,
+                ...(hit.row.materialize !== undefined ? { materialize: hit.row.materialize } : {}),
+                ...(hit.row.familyOwner !== undefined ? { familyOwner: hit.row.familyOwner } : {}),
+              }, value !== true)
+            : withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
+                command: 'node.setValue',
+                params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: value !== true },
+              }),
         )
         return
       }
