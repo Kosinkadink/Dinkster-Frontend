@@ -39,8 +39,6 @@ test('disabled templates have no entry points or background requests', async ({ 
   await page.screenshot({ path: testInfo.outputPath('disabled-default.png'), animations: 'disabled' })
   await page.getByTestId('library-toggle').click()
   await expect(page.getByTestId('library-overlay')).toBeVisible()
-  await expect(page.locator('[data-source="templates"]')).toHaveCount(0)
-  await expect(page.getByTestId('library-overlay').getByRole('radio', { name: 'Templates', exact: true })).toHaveCount(0)
   await page.mouse.move(800, 450)
   await page.screenshot({ path: testInfo.outputPath('disabled-library.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')

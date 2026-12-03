@@ -1664,8 +1664,6 @@
   "library.state.noSavedWorkflows.detail": "Save a workflow to {backend} to find it here.",
   "library.state.noSavedWorkflows.title": "No saved workflows",
   "library.state.noSnapshots.detail": "Queue this workflow to create a local snapshot after backend acceptance.",
-  "library.state.noTemplates.detail": "No workflow templates are available from {backend}.",
-  "library.state.noTemplates.title": "No templates available",
   "library.state.none.title": "No {source}",
   "library.state.savedBoardsUnavailable.detail": "Saved Boards require a native Dinkster backend.",
   "library.state.savedBoardsUnavailable.title": "Saved Boards unavailable",
