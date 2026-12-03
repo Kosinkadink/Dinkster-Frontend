@@ -175,7 +175,7 @@
   color: var(--dinkster-text-primary);
   background: var(--dinkster-action-neutral-bg);
 }
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button):hover { background: var(--dinkster-action-neutral-hover); }
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button):hover:where(:not(:disabled, [aria-disabled='true'])) { background: var(--dinkster-action-neutral-hover); }
 :is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 :is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button, a) > .dinkster-icon { width: 12px; height: 12px; }
 /* Without room left of the count, the buttons take the size's place at the right. */
@@ -225,7 +225,7 @@
 .node-output-pager button.node-output-position { min-width: 58px; height: auto; min-height: 28px; font-size: 12px; }
 .node-output-label { min-width: 58px; text-align: center; font-size: 12px; }
 .node-output-position span { display: block; }
-.node-output-pager button:disabled { opacity: 0.35; cursor: default; }
+.node-output-pager button:disabled { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .node-output-pager button:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
 .node-output-pager a {
   padding: 6px 8px;
@@ -478,6 +478,19 @@
   top: 0;
   transform-origin: 0 0;
 }
+
+/* A Load node a file drop is adding: drawn, not yet part of the workflow; only its Stop link takes the pointer. */
+.canvas-pending-drop { pointer-events: none; }
+.canvas-pending-drop-node { display: block; }
+.canvas-pending-drop .node-editor-space-world { pointer-events: auto; }
+.canvas-pending-drop-picture {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 var(--dinkster-space-8);
+}
+/* The node being added replaces the empty-canvas hint as soon as it is drawn. */
+.graph-editor-with-gallery:has(.canvas-pending-drop) .dinkster-canvas-hint { display: none; }
 
 /* The picture is as tall as the node's layout gives it, or as its bottom edge is being dragged. */
 .node-editor-space-world .dinkster-canvas-editor-picture {
