@@ -151,7 +151,7 @@ export function ProjectsDialog(props: {
       <Show when={error()}>{(message) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{message()}</ProductErrorBanner>}</Show>
       <Show when={loading()}><p class="dinkster-settings-note" role="status">{message('projectsDialog.loading')}</p></Show>
       <Show when={loadError()} keyed>{(failure) => <p class="dinkster-settings-note">
-        <ProductInlineProblem message={failure.message} onRetry={failure.retryable ? () => setReload((value) => value + 1) : undefined} />
+        <ProductInlineProblem message={failure.message} retryDisabled={busy()} onRetry={failure.retryable ? () => setReload((value) => value + 1) : undefined} />
       </p>}</Show>
       <ul class="projects-dialog-list">
         <For each={projects()}>{(project) => (
