@@ -1021,6 +1021,7 @@
   "assets.place.useAll": "使用全部 {count} 张图像",
   "assets.place.imageCount": "{count} 张图像",
   "assets.place.emptyBatch": "此文件夹中没有图片。",
+  "assets.batch.tooManyFrames": "请求 {count} 帧，但批次只有 {size} 帧。",
   "assets.place.loadFailed": "无法加载图像位置",
   "assets.place.countFailed": "无法统计图像数量",
   "assets.quickList.placeholder": "输入名称",

@@ -10319,7 +10319,14 @@ export class AppState {
     })
     if (source?.kind !== 'producer') return undefined
     const descriptor = execution.outputs[source.query.nodeId]?.[source.query.outputId]
-    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return undefined
+    if (!workspaceRecord(descriptor) || !workspaceRecord(descriptor['meta'])) return undefined
+    if (descriptor['typeId'] === 'IMAGE' || descriptor['typeId'] === 'MASK') {
+      const shape = descriptor['meta']['shape']
+      if (!Array.isArray(shape) || !shape.slice(0, 3).every((value) => Number.isSafeInteger(value) && value >= 0)) return undefined
+      return shape.length === (descriptor['typeId'] === 'IMAGE' ? 4 : 3)
+        ? { frames: shape[0] as number, height: shape[1] as number, width: shape[2] as number } : undefined
+    }
+    if (descriptor['typeId'] !== 'VIDEO') return undefined
     const facts = videoTiming(descriptor['meta'])
     const { frameCount, frameCountKind: _kind, ...numeric } = facts
     return { ...numeric, ...(frameCount === undefined ? {} : { frames: frameCount }) }

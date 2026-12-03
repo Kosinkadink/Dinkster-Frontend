@@ -147,7 +147,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 507,
+      "line": 508,
       "column": 7,
       "symbol": "widgetType:ASSET",
       "issue": 122
@@ -155,7 +155,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 2167,
+      "line": 2168,
       "column": 76,
       "symbol": "widgetType:ASSET",
       "issue": 122
@@ -163,7 +163,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 7275,
+      "line": 7294,
       "column": 11,
       "symbol": "widgetType:COMPOSITOR",
       "issue": 1112
@@ -171,7 +171,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 7325,
+      "line": 7344,
       "column": 11,
       "symbol": "widgetType:BOOLEAN",
       "issue": 122
@@ -179,7 +179,7 @@
     {
       "kind": "widgetTypeComparison",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 7755,
+      "line": 7774,
       "column": 63,
       "symbol": "widgetType:ASSET",
       "issue": 122
@@ -637,7 +637,7 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 3473,
+      "line": 3474,
       "column": 23,
       "symbol": "dinkster.image.load_images",
       "issue": 2054
@@ -645,9 +645,17 @@
     {
       "kind": "nodeIdLiteral",
       "path": "packages/app/src/CanvasHost.tsx",
-      "line": 6530,
+      "line": 6531,
       "column": 27,
       "symbol": "dinkster.image.load_images",
+      "issue": 2054
+    },
+    {
+      "kind": "nodeIdLiteral",
+      "path": "packages/app/src/CanvasHost.tsx",
+      "line": 6545,
+      "column": 27,
+      "symbol": "dinkster.image.pick_from_batch",
       "issue": 2054
     },
     {

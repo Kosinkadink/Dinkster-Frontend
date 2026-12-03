@@ -114,6 +114,7 @@ import {
   elabOutputsOf,
   effectiveOccurrenceTopology,
   effectiveWidgetDefault,
+  parseTypedLiteralWire,
   normalizedComboOptions,
   elabInputsOf,
   lookupSitesOf,
@@ -6540,7 +6541,25 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           data: { input: 'place', nodeMessage: text },
         })]
       })
-      return [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...mountDiags, ...secretDiags, ...emptyFolderDiags].map((diagnostic) => {
+      const batchCountDiags = isReadOnlyTab(tab) ? [] : scene.nodes.flatMap(({ node, layout }): Diagnostic[] => {
+        if (node.type !== 'dinkster.image.pick_from_batch' || node.dynamic?.pick?.selected !== 'random') return []
+        const incoming = companionInputs.get(node.id)
+        const held = (key: string): unknown => {
+          const source = incoming?.get(key)
+          return source === undefined ? node.values[key] : source.kind === 'literal'
+            ? parseTypedLiteralWire(source.value)?.value ?? source.value : undefined
+        }
+        if (held('skip_missing') === true || (incoming?.has('skip_missing') && held('skip_missing') === undefined)) return []
+        const count = held('pick.count') ?? (incoming?.has('pick.count') ? undefined : 1)
+        const size = props.app.inputFactsForTab(tab, scene.graphId, node.id, 'batch')?.frames
+        if (typeof count !== 'number' || size === undefined || count <= size) return []
+        const text = message('assets.batch.tooManyFrames', { count, size })
+        return [diag('error', 'validation', 'image.batch.count', `${layout.title}: ${text}`, {
+          refs: [{ graphId: scene.graphId, nodeId: node.id, portId: 'pick.count', valueKey: 'pick.count', direction: 'input' }],
+          data: { input: 'pick.count', nodeMessage: text },
+        })]
+      })
+      return [...scene.diagnostics, ...widgetDiags, ...ruleDiags, ...mountDiags, ...secretDiags, ...emptyFolderDiags, ...batchCountDiags].map((diagnostic) => {
         const node = diagnostic.anchor?.port?.node ?? diagnostic.refs?.[0]?.nodeId
         return node !== undefined && diagnostic.anchor?.occurrence === undefined
           ? { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: { instancePath: instancePath.map(asNodeId), node: asNodeId(node) } } }
