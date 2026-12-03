@@ -574,6 +574,17 @@ test('wheel input over drawn bars scrolls their own surface', async ({ page }) =
   expect(await list.evaluate((element) => element.scrollTop)).toBe(beforePage + pageHeight)
   await bar.dispatchEvent('wheel', { deltaY: 37, ctrlKey: true })
   expect(await list.evaluate((element) => element.scrollTop)).toBe(beforePage + pageHeight)
+
+  await page.goto('/#dropdowns')
+  const choice = page.getByRole('combobox', { name: 'Long list', exact: true })
+  await choice.click()
+  const choices = page.locator(`[id=${JSON.stringify(await choice.getAttribute('aria-controls'))}]`)
+  const inside = (await choices.locator('.dinkster-scrollbar[data-axis="y"]').boundingBox())!
+  const pageBefore = await page.evaluate(() => document.scrollingElement!.scrollTop)
+  await page.mouse.move(inside.x + inside.width / 2, inside.y + inside.height / 2)
+  await page.mouse.wheel(0, 73)
+  await expect.poll(() => choices.evaluate((element) => element.scrollTop)).toBe(73)
+  expect(await page.evaluate(() => document.scrollingElement!.scrollTop)).toBe(pageBefore)
 })
 
 test('every element that scrolls on any gallery page draws the shared scrollbar', async ({ page }) => {

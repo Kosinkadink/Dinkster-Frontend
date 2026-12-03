@@ -234,7 +234,7 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
     const end = (event: PointerEvent): void => {
       if (bar.hasPointerCapture(event.pointerId)) bar.releasePointerCapture(event.pointerId)
     }
-    // A sibling rail is outside the target's native wheel scroll chain.
+    // Sibling and fixed inside rails can bypass the target's native scroll chain.
     const wheel = (event: WheelEvent): void => {
       if (event.ctrlKey || event.defaultPrevented) return
       const style = getComputedStyle(target)
@@ -259,7 +259,7 @@ function bindScrollbars(target: HTMLElement, page: boolean, y: AxisParts, x: Axi
         event.stopPropagation()
       }
     }
-    if (!page && !target.contains(bar)) bar.addEventListener('wheel', wheel, { passive: false })
+    if (!page) bar.addEventListener('wheel', wheel, { passive: false })
     bar.addEventListener('pointerdown', down)
     bar.addEventListener('pointerup', end)
     bar.addEventListener('pointercancel', end)
