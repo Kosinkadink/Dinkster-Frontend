@@ -226,7 +226,6 @@ export function CanvasRowList(
     /** Width of the row in screen pixels. */
     rowWidth: number
     rowScale?: number
-    panelWidth?: number
     place: CanvasSidePlace
     /** The side part's top, from the top of the row and list together, at normal size. */
     sideTop?: number
@@ -466,7 +465,6 @@ export function CanvasRowList(
     <CanvasRowField
       rowWidth={props.rowWidth}
       {...(props.rowScale === undefined ? {} : { rowScale: props.rowScale })}
-      {...(props.panelWidth === undefined ? {} : { panelWidth: props.panelWidth })}
       place={props.place}
       {...(props.sideTop === undefined ? {} : { sideTop: props.sideTop })}
       {...(props.sideMaxHeight === undefined ? {} : { sideMaxHeight: props.sideMaxHeight })}

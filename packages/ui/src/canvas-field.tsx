@@ -282,7 +282,11 @@ interface CanvasRowFrameProps {
   rowWidth: number
   /** Only the editable row magnifies; panels and side parts do not. */
   rowScale?: number
-  /** Screen-sized panel width, independent of a magnified or clipped row. */
+  /**
+   * A screen-sized panel width, independent of a magnified or clipped row:
+   * above normal zoom such a panel has its own outline. Without it the panel
+   * takes the row's width and shares its outline at every zoom.
+   */
   panelWidth?: number
   /** Height of a painted row whose focus frame has no content of its own. */
   rowHeight?: number
@@ -341,7 +345,7 @@ export function CanvasRowFrame(
   let openingFrame: number | undefined
   const [rowHeight, setRowHeight] = createSignal(0)
   const [panelHeight, setPanelHeight] = createSignal(0)
-  const separatePanel = () => (props.rowScale ?? 1) > 1 && props.panel !== undefined
+  const separatePanel = () => (props.rowScale ?? 1) > 1 && props.panel !== undefined && props.panelWidth !== undefined
   const [sideSize, setSideSize] = createSignal<{
     width: number
     height: number
@@ -356,7 +360,7 @@ export function CanvasRowFrame(
     row.style.height = props.rowHeight === undefined ? '' : `${props.rowHeight}px`
     setRowHeight(row.offsetHeight * (props.rowScale ?? 1))
     if (panel) {
-      panel.style.width = `${props.panelWidth ?? props.rowWidth / (props.rowScale ?? 1)}px`
+      panel.style.width = `${(separatePanel() ? props.panelWidth : undefined) ?? props.rowWidth}px`
       panel.style.maxHeight =
         props.panelMaxHeight === undefined ? '' : `${props.panelMaxHeight}px`
       setPanelHeight(panel.offsetHeight)
@@ -509,7 +513,7 @@ export function CanvasRowFrame(
           transform={`translate(0 ${separatePanel() ? 0 : columnTop()})`}
         />
         <Show when={separatePanel()}>
-          <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline({ width: props.panelWidth ?? props.rowWidth / (props.rowScale ?? 1), height: panelHeight() }, undefined, 'right', 0, 4, 1)}
+          <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline({ width: props.panelWidth!, height: panelHeight() }, undefined, 'right', 0, 4, 1)}
             transform={`translate(0 ${props.panelPlace === 'above' ? -panelHeight() : rowHeight()})`} />
           <Show when={sideSize()}>{(size) => <path class="dinkster-canvas-field-outline-path" d={canvasFieldOutline(size(), undefined, 'right', 0, 4, 1)}
             transform={`translate(${props.place === 'right' ? props.rowWidth : props.place === 'left' ? -size().width : (props.sideLeft ?? 0)} ${(props.sideTop ?? 0) + columnTop()})`} />}</Show>

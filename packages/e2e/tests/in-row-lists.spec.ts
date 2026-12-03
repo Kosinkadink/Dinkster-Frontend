@@ -220,6 +220,24 @@ test('a long list reaches its last entry past the render window and stores its e
   await expect.poll(() => value(page, 'many')).toBe(9980)
 })
 
+test('zoomed in, an open list hangs from its magnified field at the field width inside one outline', async ({ page }) => {
+  await openLists(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1.5 }))
+  const many = await rowPoint(page, 'many')
+  await page.mouse.click(many.x, many.y)
+  await expect(options(page).first()).toBeVisible()
+  const surface = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(surface.locator('.dinkster-canvas-field-side')).toBeVisible()
+  const row = (await surface.locator('.dinkster-canvas-field-row').boundingBox())!
+  const list = (await surface.locator('.dinkster-canvas-field-panel').boundingBox())!
+  expect(row.height).toBeGreaterThan(30)
+  expect(list.x).toBeCloseTo(row.x, 0)
+  expect(list.width).toBeCloseTo(row.width, 0)
+  expect(list.y).toBeCloseTo(row.y + row.height, 0)
+  // The field, its list and its side part share one outline.
+  await expect(surface.locator('.dinkster-canvas-field-outline-path')).toHaveCount(1)
+})
+
 test('a pending pick blocks a second store and a refusal keeps the list open; the default link stores the declared default even when the list lacks it', async ({ page }) => {
   await openLists(page)
   // Hold the next store so its pending and refused states can be seen.
