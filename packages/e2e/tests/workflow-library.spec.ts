@@ -199,13 +199,21 @@ test('imports independent workflows from another project without opening them or
   expect(await page.evaluate(() => window.__dinksterTest!.app.tabs.get().map((tab) => tab.id))).toEqual(tabsBefore)
   await page.screenshot({ path: testInfo.outputPath('workflow-import-added.png') })
   await page.keyboard.press('Escape')
+  const copyName = `${name} edited`
+  const renamed = await page.request.patch(`${NATIVE_BACKEND}/api/library/${copy.id}`, { data: { scope: 'local', revision: copy.revision, name: copyName } })
+  expect(renamed.ok()).toBe(true)
+  const renamedCopy = await renamed.json() as { revision: number }
   await options.click()
   await page.getByRole('menuitem', { name: 'Add from another project', exact: true }).click()
   await dialog.getByRole('combobox', { name: 'Source project' }).click()
   await page.getByRole('option', { name: sourceTitle, exact: true }).click()
   const copiedAgain = page.waitForResponse((answer) => new URL(answer.url()).pathname === '/api/library' && answer.request().method() === 'POST')
   await row.getByRole('button', { name: 'Add', exact: true }).click()
-  const second = await (await copiedAgain).json() as { id: string }
+  const secondResponse = await copiedAgain
+  expect(secondResponse.status()).toBe(201)
+  const second = await secondResponse.json() as { id: string }
+  expect(second.id).toEqual(expect.any(String))
+  expect(second.id).not.toBe('')
   expect(new Set([source.id, copy.id, second.id]).size).toBe(3)
   await page.keyboard.press('Escape')
   document.graphs[document.root].nodes.mirror.values.gain = 1.75
@@ -213,20 +221,20 @@ test('imports independent workflows from another project without opening them or
   const changedDigest = (await changed.json()).digest as string
   expect((await page.request.patch(`${NATIVE_BACKEND}/api/library/${source.id}`, { data: { scope: 'local', revision: source.revision, name: 'Foreign workflow only', digest: changedDigest } })).ok()).toBe(true)
   const unchanged = await (await page.request.get(`${NATIVE_BACKEND}/api/library/${copy.id}?scope=local`)).json()
-  expect(unchanged.name).toBe(name)
+  expect(unchanged.name).toBe(copyName)
   expect(unchanged.digest).toBe(digest)
   const destinationBody = await (await page.request.get(`${NATIVE_BACKEND}/api/assets/${unchanged.digest}`)).json()
   destinationBody.graphs[destinationBody.root].nodes.mirror.values.gain = 0.25
   const destinationUpload = await page.request.post(`${NATIVE_BACKEND}/api/assets`, { data: JSON.stringify(destinationBody), headers: { 'Content-Type': 'application/octet-stream' } })
   const destinationDigest = (await destinationUpload.json()).digest as string
-  expect((await page.request.patch(`${NATIVE_BACKEND}/api/library/${copy.id}`, { data: { scope: 'local', revision: copy.revision, digest: destinationDigest } })).ok()).toBe(true)
+  expect((await page.request.patch(`${NATIVE_BACKEND}/api/library/${copy.id}`, { data: { scope: 'local', revision: renamedCopy.revision, digest: destinationDigest } })).ok()).toBe(true)
   const sourceAfter = await (await page.request.get(`${NATIVE_BACKEND}/api/library/${source.id}?scope=local`)).json()
   expect(sourceAfter.name).toBe('Foreign workflow only')
   expect(sourceAfter.digest).toBe(changedDigest)
   expect((await (await page.request.get(`${NATIVE_BACKEND}/api/library/${second.id}?scope=local`)).json()).digest).toBe(digest)
   await library.locator(`[data-entry="${copy.id}"]`).click()
   await expect(library).not.toBeVisible()
-  await expect(page.locator('.tab.active .tab-select')).toHaveText(name)
+  await expect(page.locator('.tab.active .tab-select')).toHaveText(copyName)
   expect(await page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     return doc.graphs[doc.root]!.nodes.mirror!.values['gain']

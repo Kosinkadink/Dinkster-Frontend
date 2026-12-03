@@ -267,6 +267,29 @@ const plus = (a: Ratio, b: Ratio): Ratio => ratio(a[0] * b[1] + b[0] * a[1], a[1
 const times = (a: Ratio, b: Ratio): Ratio => ratio(a[0] * b[0], a[1] * b[1])
 const below = (a: Ratio, b: Ratio): boolean => a[0] * b[1] < b[0] * a[1]
 const floorOf = (a: Ratio): number => { const q = a[0] / a[1]; return Number(a[0] < 0n && q * a[1] !== a[0] ? q - 1n : q) }
+/**
+ * The rate frames are placed at: the nearest fraction to `fps` with a
+ * denominator of at most 1001 (Python's `Fraction.limit_denominator`), which
+ * recovers 24000/1001 and 30000/1001 from their decimals. The engine's
+ * `picture_rate` in `dinkster_values/file_facts.py` (Dinkster) follows the same
+ * rule to count frames that sit off this spacing; change both together.
+ */
+function pictureRate(fps: number): Ratio {
+  const exact = ratioOf(fps)
+  const limit = 1001n
+  if (exact[1] <= limit) return exact
+  let [p0, q0, p1, q1] = [0n, 1n, 1n, 0n]
+  let [n, d] = exact
+  for (;;) {
+    const a = n / d
+    const q2 = q0 + a * q1
+    if (q2 > limit) break
+    ;[p0, q0, p1, q1] = [p1, q1, p0 + a * p1, q2]
+    ;[n, d] = [d, n - a * d]
+  }
+  const k = (limit - q0) / q1
+  return 2n * d * (q0 + k * q1) <= exact[1] ? ratio(p1, q1) : ratio(p0 + k * p1, q0 + k * q1)
+}
 const half: Ratio = [1n, 2n]
 const zero: Ratio = [0n, 1n]
 
@@ -294,7 +317,7 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
   // and the one trim a run holds on them.
   let base: number[] | undefined
   let baseDuration: Ratio | undefined = facts.duration !== undefined ? ratioOf(facts.duration)
-    : sourceCount !== undefined && fps !== undefined ? ratio(BigInt(sourceCount) * ratioOf(fps)[1], ratioOf(fps)[0]) : undefined
+    : sourceCount !== undefined && fps !== undefined ? ratio(BigInt(sourceCount) * pictureRate(fps)[1], pictureRate(fps)[0]) : undefined
   let held: { start: number; length: number } | undefined
   let changed = false
   const unknownLength = 'the length of the video is not known before a run'
@@ -320,7 +343,7 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
     if (held === undefined || typeof frames === 'string') return frames
     const selected = kept(held)
     if (typeof selected === 'string') return selected
-    const rate = ratioOf(fps!)
+    const rate = pictureRate(fps!)
     const start = startOf(held)
     const end = plus(start, selected)
     const time = (index: number): Ratio => ratio(BigInt(index) * rate[1], rate[0])
@@ -358,7 +381,7 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
       if (failed !== undefined) return failed
     } else if (edit.kind === 'trim') {
       if (fps === undefined) return unknownLength
-      const rate = ratioOf(fps)
+      const rate = pictureRate(fps)
       // Trim Video counts what reaches it as round(duration * fps); not
       // strict, a start past the end keeps the last frame and a count stops at the end.
       const duration = held === undefined ? baseDuration : kept(held)
@@ -385,7 +408,7 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
       const picked = pickFrames(window.length, edit.pick)
       base = picked.map((index) => window[index] as number)
       fps = edit.pick.kind === 'every-nth' ? fps! / Math.max(1, Math.floor(edit.pick.nth)) : window.length > 0 ? fps! * picked.length / window.length : fps
-      baseDuration = fps !== undefined && fps > 0 ? ratio(BigInt(base.length) * ratioOf(fps)[1], ratioOf(fps)[0]) : undefined
+      baseDuration = fps !== undefined && fps > 0 ? ratio(BigInt(base.length) * pictureRate(fps)[1], pictureRate(fps)[0]) : undefined
       held = undefined
       changed = true
       size = { width: edit.width > 0 ? edit.width : size.width, height: edit.height > 0 ? edit.height : size.height }

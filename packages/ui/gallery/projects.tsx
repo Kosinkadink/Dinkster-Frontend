@@ -1028,7 +1028,15 @@ export function ProjectsGallery() {
                     </Show>} />
                 }>
                   <ProductProjectHeader title={installation() === 'stable' ? 'Stable' : 'Nightly'}
-                    subtitle={installation() === 'stable' ? 'Stopped' : cancelling() ? 'Cancelling restore' : 'Restoring software'} />
+                    subtitle={installation() === 'stable' ? 'Stopped' : cancelling() ? 'Cancelling restore' : 'Restoring software'}
+                    problem={<Show when={installation() === 'nightly'}><ProductPanelMessage tone="error" message="Could not read project usage"
+                      action={<ProductButton density="panel" onClick={() => setActivity('Project usage retry requested')}>Try again</ProductButton>} /></Show>} />
+                  <ProductProjectFacts label="About this installation" columns={[
+                    [{ label: 'Engine host', value: 'This computer' }],
+                    [{ label: 'Size', value: '3 GB', note: 'Installed software only. Models, outputs and workflows are not counted.',
+                      problem: <Show when={installation() === 'nightly'}><ProductPanelMessage tone="error" message="Could not measure installation size"
+                        action={<ProductButton density="panel" onClick={() => setActivity('Installation size retry requested')}>Try again</ProductButton>} /></Show> }],
+                  ]} />
                 </ProductProjectsView>
               </Match>
               <Match when={place() === 'models'}>{otherPlace('Models')}</Match>

@@ -2170,16 +2170,20 @@ export class CanvasRenderer {
       let baseLayout = node.previewCapable === true || (preview !== undefined && !panel)
         ? withCompactPreviewRegion(node.layout, tokens)
         : node.layout
-      if (!panel && node.audioPreview === true && baseLayout.preview?.compact === true) {
+      if (!panel && baseLayout.preview?.compact === true) {
         const ctx = this.canvas.getContext('2d')!
         const caption = canvasPaintTokens.preview.caption
         ctx.save()
         ctx.font = `${tokens.fontSize}px ${tokens.fontFamily}`
         const labelWidth = measureWidth(ctx, 'Preview')
         ctx.font = `${Math.max(canvasPaintTokens.type.smallMinSize, tokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${tokens.fontFamily}`
-        const detailWidth = measureWidth(ctx, 'no sound yet')
+        const detailWidth = measureWidth(ctx, node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'no picture yet')
         ctx.restore()
         const minWidth = Math.max(baseLayout.minWidth, Math.ceil(tokens.padX * 2 + caption.padLeft + labelWidth + caption.gap + Math.ceil(detailWidth) + caption.padRight))
+        baseLayout = { ...projectNodeLayoutWidth(baseLayout, Math.max(baseLayout.width, minWidth)), minWidth }
+      }
+      if (node.videoPreview === true) {
+        const minWidth = Math.max(baseLayout.minWidth, canvasPaintTokens.node.videoPreview.minWidth)
         baseLayout = { ...projectNodeLayoutWidth(baseLayout, Math.max(baseLayout.width, minWidth)), minWidth }
       }
       if (panel) {

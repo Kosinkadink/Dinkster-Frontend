@@ -184,6 +184,9 @@ import {
 } from '@dinkster/core'
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
 import { FileFacts } from './file-facts.js'
+import { videoInputFacts } from './video-frames.js'
+import { videoTiming } from './video-preview.js'
+import { editorInputSource } from './in-node-editor-source.js'
 import {
   DINKSTER_GRAPH_FEATURE_PLACEMENT,
   DinksterConnection,
@@ -10162,6 +10165,43 @@ export class AppState {
     return true
   }
 
+  /** Held media facts; reading never starts a request or decodes a picture. */
+  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['fileFacts']>> {
+    const graph = tab.store.doc.graphs[graphId]
+    const resolve = this.registryForTab(tab)?.resolve
+    if (!graph || !resolve) return undefined
+    const backend = this.backendForTab(tab)
+    const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
+    if (chosen) return chosen
+    const execution = this.executionForTab(tab)
+    if (execution?.status !== 'completed') return undefined
+    const source = editorInputSource(this, tab, { graphId, nodeId, inputId: path }, undefined, () => {
+      const registry = this.registryForTab(tab)
+      if (!registry) return undefined
+      const generation = backend.lookupGeneration.get()
+      const extensions = this.extensionRevision.get()
+      const cached = this.videoFactCompiles.get(tab)
+      if (cached?.document === tab.store.doc && cached.registry === registry && cached.connection === backend.id &&
+          cached.generation === generation && cached.extensions === extensions) return cached.result
+      const input = this.compileInputForTab(tab, { kind: 'full' })
+      // Compare upstream recipes without asking these same incoming facts recursively.
+      const result = input && compile({ ...input, inputFacts: () => undefined })
+      this.videoFactCompiles.set(tab, { document: tab.store.doc, registry, connection: backend.id, generation, extensions, result })
+      return result
+    })
+    if (source?.kind !== 'producer') return undefined
+    const descriptor = execution.outputs[source.query.nodeId]?.[source.query.outputId]
+    if (!workspaceRecord(descriptor) || descriptor['typeId'] !== 'VIDEO' || !workspaceRecord(descriptor['meta'])) return undefined
+    const facts = videoTiming(descriptor['meta'])
+    const { frameCount, frameCountKind: _kind, ...numeric } = facts
+    return { ...numeric, ...(frameCount === undefined ? {} : { frames: frameCount }) }
+  }
+
+  private readonly videoFactCompiles = new WeakMap<Tab, {
+    document: WorkflowDocument; registry: SchemaRegistry; connection: ConnectionId; generation: number; extensions: number
+    result: CompileResult | undefined
+  }>()
+
   /**
    * The shared CompileInput for a tab's TARGET backend: its registry
    * resolve, identity, schema hash, and capability-negotiated graph wire
@@ -10186,7 +10226,8 @@ export class AppState {
       ...(registry.graphFeatures ? { graphFeatures: registry.graphFeatures } : {}),
       // An automatic lookup field copied into another node passes on the
       // answer its row shows; a frozen view of a run calls no lookups.
-      ...(tab.execution === undefined ? { lookupAnswers: lookupAnswersOf(backend.lookups), fileFacts: backend.fileFacts.read } : {}),
+      ...(tab.execution === undefined ? { lookupAnswers: lookupAnswersOf(backend.lookups), fileFacts: backend.fileFacts.read,
+        inputFacts: (graphId: string, nodeId: string, path: string) => this.inputFactsForTab(tab, graphId, nodeId, path) } : {}),
     }
   }
 
