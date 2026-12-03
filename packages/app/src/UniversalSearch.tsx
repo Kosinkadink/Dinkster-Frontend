@@ -45,7 +45,7 @@ const moreKey = (group: SearchGroup): string => `more\u0000${group.id}`
 
 export { productShortcutKeys as shortcutKeys } from '@dinkster/ui'
 
-export function UniversalSearchTrigger(props: { readonly shortcut?: string | undefined; readonly open?: boolean; readonly onOpen: () => void }) {
+export function UniversalSearchTrigger(props: { readonly shortcut?: string | undefined; readonly open?: boolean; readonly disabled?: boolean; readonly onOpen: () => void }) {
   const message = useAppMessage()
   return (
     <ProductWindowAction
@@ -53,6 +53,7 @@ export function UniversalSearchTrigger(props: { readonly shortcut?: string | und
       icon={Search}
       shortcut={props.shortcut ?? ''}
       data-testid="topbar-search"
+      disabled={props.disabled}
       aria-haspopup="dialog"
       aria-expanded={props.open ?? false}
       onClick={props.onOpen}

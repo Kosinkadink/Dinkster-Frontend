@@ -552,6 +552,25 @@ it('offers setup only after a failed installations read recovers to a known empt
   dispose()
 })
 
+it('reveals saved sandbox controls only with the installed-pack answer', async () => {
+  let finishPacks!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (input) => String(input).includes('/readiness')
+    ? Response.json({ sandboxPacks: true, available: true, detail: '' })
+    : new Promise<Response>((resolve) => { finishPacks = resolve })))
+  const dispose = render(() => <InstallationSandbox root="/installation" engine="main" />, document.body)
+  try {
+    await settle()
+    expect(document.querySelector('[role="switch"]')).toBeNull()
+    finishPacks(Response.json({ available: true, packs: [
+      { pack: 'image-tools', graphicsCard: { requested: true, granted: true }, internetAddresses: [] },
+    ] }))
+    await settle()
+    expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(document.body.textContent).toContain('image-tools')
+    expect(document.querySelector('table')?.textContent).toContain('Uses it')
+  } finally { dispose() }
+})
+
 it('shows sandbox repair commands separately and copies only the chosen command', async () => {
   const commands = [
     'sudo apt install apparmor-profiles',

@@ -28,14 +28,14 @@ describe('media before a run', () => {
     expect(pickFrames(8, { kind: 'random', count: 3, seed: 11 })).toEqual([2, 4, 6])
     expect(pickFrames(10, { kind: 'random', count: 4, seed: 2 ** 32 - 1 + 7 })).toEqual([0, 2, 5, 8])
     expect(pickFrames(1000, { kind: 'random', count: 5, seed: 123456789 })).toEqual([526, 692, 731, 863, 947])
-    // Trim Video turns frames into time and a later trim adds its start and
-    // replaces the length; a start past the end keeps the last frame. A video
+    // Trim Video turns frames into time and a later trim works within what
+    // the earlier kept; a start past the end keeps the last frame. A video
     // cut at 1,1 of 5 x 3 moves to 0,0 and evens to 4 x 2.
     const clip = { width: 10, height: 8, frameCount: 12, fps: 6 }
     const frames = (start: number, length: number) => ({ kind: 'trim', unit: 'frames', start, length }) as const
     expect(applyMediaEdits(clip, [frames(20, 1)])).toMatchObject({ frames: [11] })
-    expect(applyMediaEdits(clip, [frames(2, 2), { kind: 'trim', unit: 'time', start: 0, length: 1 }])).toMatchObject({ frames: [2, 3, 4, 5, 6, 7] })
-    expect(applyMediaEdits(clip, [frames(2, 2), frames(1, 0)])).toMatchObject({ frames: [3, 4, 5, 6, 7, 8, 9, 10, 11] })
+    expect(applyMediaEdits(clip, [frames(2, 2), { kind: 'trim', unit: 'time', start: 0, length: 1 }])).toMatchObject({ frames: [2, 3] })
+    expect(applyMediaEdits(clip, [frames(2, 2), frames(1, 0)])).toMatchObject({ frames: [3] })
     // 0.2 s at 6 fps counts as one frame, so frame 1 past it moves back to frame 0 of the window.
     expect(applyMediaEdits(clip, [{ kind: 'trim', unit: 'time', start: 0.15, length: 0.2 }, frames(1, 1)])).toMatchObject({ frames: [1] })
     // A start before 0 counts from the end; uneven frame timing leaves a trim to the run.

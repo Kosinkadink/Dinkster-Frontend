@@ -144,6 +144,7 @@ import { FieldAlignmentGallery, SelectGallery } from './select.js'
 import { TooltipsGallery } from './tooltips.js'
 import { ToastGallery } from './toasts.js'
 import { ResizeGallery } from './resize.js'
+import { ScrollbarsGallery } from './scrollbars.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 import Boxes from 'lucide-solid/icons/boxes'
 import Copy from 'lucide-solid/icons/copy'
@@ -314,6 +315,8 @@ function Gallery() {
             ? 'Tooltips'
             : route() === '#resize'
             ? 'Resize surfaces'
+            : route() === '#scrollbars'
+            ? 'Scrollbars'
             : route() === '#search-field'
             ? 'Search field'
             : route() === '#message-names'
@@ -754,6 +757,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#resize'}>
               <ResizeGallery />
+            </Match>
+            <Match when={route() === '#scrollbars'}>
+              <ScrollbarsGallery />
             </Match>
             <Match when={route() === '#search-field'}>
               <Section title="Search field" components="ProductSearchInput, ProductField, ProductIconButton">

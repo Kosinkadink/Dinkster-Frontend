@@ -4,6 +4,7 @@
    closed-dialog hiding is never overridden. */
 .modal-surface { min-width: calc(var(--dinkster-space-32) * 10); max-width: 90vw; max-height: 86vh; margin: auto; padding: 0; pointer-events: auto; color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); box-shadow: var(--dinkster-elevation-high); }
 .modal-surface[open] { display: flex; flex-direction: column; }
+.modal-surface:focus { outline: none; }
 .modal-surface::backdrop { background: var(--dinkster-modal-backdrop); }
 .modal-surface[data-modal='settings'] { width: min(960px, calc(100vw - var(--dinkster-space-32))); height: min(760px, calc(100vh - var(--dinkster-space-32))); max-width: calc(100vw - var(--dinkster-space-32)); max-height: calc(100vh - var(--dinkster-space-32)); min-width: 0; }
 .modal-surface[data-modal='settings'] .dinkster-settings-sidebar { padding-top: var(--dinkster-space-16); }
@@ -97,8 +98,6 @@
   max-height: calc(100vh - 16px);
 }
 .modal-surface[data-modal='widget-asset'] { width: min(1180px, calc(100vw - 16px)); max-height: min(820px, calc(100vh - 16px)); }
-.modal-surface[data-modal='widget-video-edit'] { width: min(760px, calc(100vw - 16px)); max-height: min(860px, calc(100vh - 16px)); }
-.modal-surface[data-modal='widget-video-edit'] .widget-modal-help { flex: none; padding: var(--dinkster-space-12) var(--dinkster-space-12) 0; }
 .projects-dialog { box-sizing: border-box; width: min(480px, calc(100vw - 32px)); min-width: 0; max-width: 100%; padding: var(--dinkster-space-12); }
 .modal-surface[data-modal='project-needs'] .projects-dialog { display: flex; flex-direction: column; min-height: 0; }
 .project-needs-content { min-height: 0; overflow: auto; overflow-wrap: anywhere; }

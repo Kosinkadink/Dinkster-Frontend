@@ -66,7 +66,7 @@ export function menuFlat(groups: readonly ResolvedMenuGroup[]): { item: MenuItem
   const out: { item: MenuItem; sep: boolean }[] = []
   groups.forEach((group) => {
     const items = group.items.flatMap((item): MenuItem[] => {
-      if (item.disabled === true) return []
+      if (item.disabled === true && item.keepWhenDisabled !== true) return []
       if (item.children === undefined) return [item]
       const children = menuFlat([{ group: group.group, items: item.children }]).map((entry) => entry.item)
       return children.length === 0 ? [] : [{ ...item, children }]

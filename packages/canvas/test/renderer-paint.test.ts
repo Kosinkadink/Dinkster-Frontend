@@ -197,6 +197,56 @@ it('clears the whole canvas on the next frame while an open frame fades in', () 
   }
 })
 
+it('keeps the selection toolbox on the painted node while a frame opens in place and while it is dragged', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'INT' } }] }
+  const sceneWith = (open: boolean) => {
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-toolbox', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        box: { id: 'box', type: '#body', values: {} },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+        nodes: { inner: { id: 'inner', type: 'Pass', values: {} } },
+        boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'out' } }] } },
+    }, view: { graphs: { root: { nodes: { box: { position: { x: 100, y: 100 }, frame: { open } } } },
+      body: { nodes: { inner: { position: { x: 300, y: 200 } } } } } } }).document!
+    return buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  }
+  const closed = sceneWith(false)
+  const opened = sceneWith(true)
+  const { ctx } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const centerX = () => { const box = renderer.getToolboxLayout()!; return box.x + box.width / 2 }
+  try {
+    renderer.setScene(closed)
+    renderer.setToolbox([[{ kind: 'button', button: { id: 'core.delete', icon: 'trash-2', label: 'Delete' } }]])
+    renderer.setOverlay({ selection: new Set(['box']) })
+    const restingY = renderer.getToolboxLayout()!.y
+    renderer.setScene(opened, true)
+    now += 40
+    renderer.renderNow()
+    const painted = renderer.nodeForPaint(renderer.getScene().nodes.find((node) => node.id === 'box')!)
+    const committed = renderer.getScene().nodes.find((node) => node.id === 'box')!
+    // Mid-opening the frame is wider than closed but not yet at its final width.
+    expect(painted.layout.width).toBeGreaterThan(closed.nodes[0]!.layout.width)
+    expect(painted.layout.width).toBeLessThan(committed.layout.width)
+    expect(centerX()).toBeCloseTo(painted.x + painted.layout.width / 2)
+    expect(renderer.getToolboxLayout()!.y).toBeCloseTo(restingY)
+    now += 1000
+    renderer.renderNow()
+    const settledX = centerX()
+    expect(settledX).toBeCloseTo(committed.x + committed.layout.width / 2)
+    renderer.setOverlay({ selection: new Set(['box']), dragOffsets: new Map([['box', { dx: 37, dy: -23 }]]) })
+    expect(centerX()).toBeCloseTo(settledX + 37)
+    expect(renderer.getToolboxLayout()!.y).toBeCloseTo(restingY - 23)
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it.each([false, true])('keeps an unrelated node above frame names and fields and gives it covered hits (Repeat: %s)', (repeat) => {
   const type = { kind: 'concrete' as const, name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
@@ -3124,6 +3174,14 @@ describe('node chrome paint on the live renderer', () => {
     expect(ordinaryCalls.some((call) =>
       call.method === 'roundRect' && call.args[0] === ordinary.x + 3 && call.args[1] === ordinary.y + 3 &&
       call.args[2] === ordinary.layout.width - 6 && call.args[3] === ordinary.layout.height - 6
+    )).toBe(false)
+
+    const repeat: SceneNode = { ...region, node: { ...ordinary.node, region: { kind: 'repeat' } }, regionKind: 'repeat' }
+    const repeatCalls = paint({ ...scene, nodes: scene.nodes.map((node) => node.id === repeat.id ? repeat : node) })
+    expect(nodeBorder(repeatCalls, repeat)).toBeDefined()
+    expect(repeatCalls.some((call) =>
+      call.method === 'roundRect' && call.args[0] === repeat.x + 3 && call.args[1] === repeat.y + 3 &&
+      call.args[2] === repeat.layout.width - 6 && call.args[3] === repeat.layout.height - 6
     )).toBe(false)
   })
 

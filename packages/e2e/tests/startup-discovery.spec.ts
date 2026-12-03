@@ -37,11 +37,32 @@ test('slow font startup shows the boot message before the native shell', async (
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/api/*', (route) => route.fulfill({ status: 503 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: NATIVE_TABLE }))
+  let statusReads = 0
+  let state = 'ready'
+  await page.route('/supervisor/status', (route) => route.fulfill({ json: {
+    protocol: 1, state, ...(statusReads++ > 0 ? { role: 'home' } : {}),
+  } }))
   try {
     await page.goto('/', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Starting Dinkster...')
+    await expect(page.locator('.boot-indicator img:visible')).toHaveCount(1)
+    await expect(page.locator('.boot-indicator img:visible')).toHaveAttribute('alt', 'Dinkster')
+    await page.locator('.boot-indicator img:visible').evaluate((img) => (img as HTMLImageElement).decode())
+    await expect(page.locator('.boot-indicator-waiting')).toBeHidden()
+    const wordmarkPosition = await page.locator('.boot-indicator-name').boundingBox()
+    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Loading...')
     await expect(page.locator('.boot-indicator-waiting')).toBeVisible()
+    expect(await page.locator('.boot-indicator-name').boundingBox()).toEqual(wordmarkPosition)
     await page.screenshot({ path: testInfo.outputPath('native-font-startup.png') })
+    statusReads = 0
+    state = 'starting'
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.boot-indicator img:visible')).toHaveCount(1)
+    await expect(page.locator('.boot-indicator img:visible')).toHaveAttribute('alt', 'Dinkster')
+    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Starting Dinkster...')
+    expect(await page.locator('.boot-indicator-name').boundingBox()).toEqual(wordmarkPosition)
+    state = 'ready'
+    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Loading...')
+    expect(await page.locator('.boot-indicator-name').boundingBox()).toEqual(wordmarkPosition)
   } finally {
     await page.evaluate(() => Reflect.get(window, 'releaseStartupFonts')())
   }

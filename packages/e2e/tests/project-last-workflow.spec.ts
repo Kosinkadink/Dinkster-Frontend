@@ -120,6 +120,10 @@ test('Projects Open restores only this person and project selection without losi
   let availability: 'saved' | 'deleted' | 'moved' = 'saved'
   let installationRoot = '/installs/test'
   let openedRoot = installationRoot
+  let releaseRecord!: () => void
+  let recordRead!: () => void
+  let recordGate: Promise<void> | undefined = new Promise(resolve => { releaseRecord = resolve })
+  const recordStarted = new Promise<void>(resolve => { recordRead = resolve })
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/supervisor/**', async route => {
     const path = new URL(route.request().url()).pathname
@@ -135,7 +139,7 @@ test('Projects Open restores only this person and project selection without losi
       : path.includes('/setup') ? { activeJob: null }
         : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: 'ready', installations: 2, open: { root: openedRoot, engine: 'main' } } })
   })
-  await page.route('**/api/**', route => {
+  await page.route('**/api/**', async route => {
     if (!reachable) return route.abort('connectionrefused')
     const path = new URL(route.request().url()).pathname
     if (path === '/api/principals') return route.fulfill({ json: [{ principalId: person, kind: 'person', categories: {}, self: true }] })
@@ -147,13 +151,15 @@ test('Projects Open restores only this person and project selection without losi
       schemaVersion: 1, epoch: 1, dinkster: { version: 'project-opening-test', schemaWire: 2 }, nodes: {},
     } })
     if (path === '/api/library') return route.fulfill({ json: { records: [], cursor: null } })
-    if (path === '/api/library/chosen') return availability === 'deleted'
-      ? route.fulfill({ status: 404 })
-      : route.fulfill({ json: {
+    if (path === '/api/library/chosen') {
+      recordRead()
+      await recordGate
+      return availability === 'deleted' ? route.fulfill({ status: 404 }) : route.fulfill({ json: {
         id: 'chosen', scope: 'local', name: openedRoot === '/installs/second' ? 'Second installation workflow' : 'Selected saved workflow', digest: 'chosen-asset',
         mediaType: 'application/x-dinkster-workflow+json', labels: [], created: 1, modified: 1, revision: 1,
         project: availability === 'moved' ? 'mountains' : 'bookshop',
       } })
+    }
     if (path === '/api/assets/chosen-asset') return route.fulfill({ json: document('chosen-document', 'Saved contents') })
     return route.fulfill({ status: 404, json: { error: 'not-found' } })
   })
@@ -195,6 +201,19 @@ test('Projects Open restores only this person and project selection without losi
     }))
   }, { selected: document('chosen-document', 'Old selected contents'), background: document('background', 'Background contents') })
 
+  await page.goto('/?dinksterProject=bookshop')
+  await recordStarted
+  await expect(page.locator('.dinkster-window-toolbar-host')).toBeVisible()
+  await expect(page.locator('nav.left-sidebar')).toBeVisible()
+  await expect(page.locator('.canvas-pane')).toBeVisible()
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
+  await expect(page.getByTestId('dinkster-menu-button')).toBeDisabled()
+  await expect(page.getByTestId('topbar-search')).toBeDisabled()
+  await home(page)
+  recordGate = undefined
+  releaseRecord()
+  await expect(page.getByTestId('app-shell-editor').locator('.shell')).toHaveCount(0)
+  await expect(page.getByTestId('projects-page')).toBeVisible()
   await openProject(page, projects[0]!.name)
   await expect(page.locator('.tab')).toHaveCount(1)
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
