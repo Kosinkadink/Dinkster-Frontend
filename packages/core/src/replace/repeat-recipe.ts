@@ -1,0 +1,204 @@
+import { diag, type Diagnostic } from '../diagnostics.js'
+import { boundaryItems, type ControllerMode, type Json, type JsonObject, type WorkflowDocument } from '../format/document.js'
+import { ownJson } from '../format/json.js'
+import { asPortId, isPortEndpoint, isRerouteRef, type LinkEndpoint } from '../ids.js'
+import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface } from '../schema/elaborate.js'
+import { parseDinksterSchema } from '../schema/dinkster-wire.js'
+import { readWhenUnset } from '../schema/widget-defaults.js'
+import type { LoopMapping, LoopPredicate, RepeatReplacementCase } from './import-model.js'
+import { evaluatePredicate, sourceStateOf } from './plan.js'
+import type { RepeatPair } from './repeat-topology.js'
+
+/** A source remains symbolic until the loop's body and its wall are allocated. */
+export type RepeatValue =
+  | { readonly kind: 'endpoint'; readonly endpoint: LinkEndpoint }
+  | { readonly kind: 'boundary'; readonly input: string }
+  | { readonly kind: 'literal'; readonly value: Json; readonly controller?: ControllerMode }
+  | { readonly kind: 'helper'; readonly node: string; readonly output: string }
+  | { readonly kind: 'unset' }
+
+type SupportedCase = Extract<RepeatReplacementCase, { repeat: unknown }>
+
+export interface ResolvedRepeatRecipe {
+  readonly branch: SupportedCase
+  readonly count?: RepeatValue
+  readonly elements: ReadonlyMap<string, RepeatValue>
+  readonly initial: ReadonlyMap<string, RepeatValue>
+  readonly next: ReadonlyMap<string, RepeatValue>
+  readonly outputs: ReadonlyMap<string, RepeatValue>
+  readonly helpers: ReadonlyMap<string, ReadonlyMap<string, RepeatValue>>
+}
+
+/** Resolve a whole recipe against the unchanged pair, never against partially moved wires. */
+export function resolveRepeatRecipe(
+  document: WorkflowDocument,
+  graphId: string,
+  pair: RepeatPair,
+): { readonly recipe?: ResolvedRepeatRecipe; readonly diagnostics: readonly Diagnostic[] } {
+  const diagnostics: Diagnostic[] = []
+  const fail = (code: string, message: string): void => {
+    diagnostics.push(diag('error', 'import', `import.repeat.${code}`, message, {
+      refs: [{ graphId, nodeId: pair.open }, { graphId, nodeId: pair.close }],
+    }))
+  }
+  const graph = document.graphs[graphId]
+  const open = graph?.nodes[pair.open], close = graph?.nodes[pair.close]
+  if (graph === undefined || open?.type !== pair.rule.open || close?.type !== pair.rule.from) {
+    fail('source', 'The loop has changed. Import the workflow again.')
+    return { diagnostics }
+  }
+  const nodes = { open, close }
+  const schemas = {
+    open: parseDinksterSchema(open.type, { body: pair.rule.openBody }).schema,
+    close: parseDinksterSchema(close.type, { body: pair.rule.sourceBody }).schema,
+  }
+  if (schemas.open === undefined || schemas.close === undefined) {
+    fail('sourceBody', 'The saved loop definition cannot be read. Its nodes were kept.')
+    return { diagnostics }
+  }
+  if ([open, close].some((node) => node.mode !== undefined && node.mode !== 'active')) {
+    fail('mode', 'Turn the loop nodes on before importing them as Repeat.')
+    return { diagnostics }
+  }
+  if ((pair.rule.fromVersion !== undefined && close.ext?.['importer.comfyNodeVersion'] !== pair.rule.fromVersion) ||
+      (pair.rule.fromSignature !== undefined && document.environment?.nodes[close.type]?.signature !== pair.rule.fromSignature)) {
+    fail('version', 'This saved loop uses a different definition. Its nodes were kept.')
+    return { diagnostics }
+  }
+  const states = { open: sourceStateOf(graph, open), close: sourceStateOf(graph, close) }
+  const matches = (predicate: LoopPredicate): boolean => {
+    switch (predicate.kind) {
+      case 'always': return true
+      case 'not': return !matches(predicate.of)
+      case 'all': return predicate.of.every(matches)
+      case 'any': return predicate.of.some(matches)
+      default: {
+        const { node, ...local } = predicate
+        return evaluatePredicate(local, states[node])
+      }
+    }
+  }
+  const branch = pair.rule.cases.find((branch) => branch.when === undefined || matches(branch.when))
+  if (branch === undefined || 'unsupported' in branch) {
+    fail('unsupported', branch?.unsupported ?? 'These loop settings cannot be imported as Repeat. The nodes were kept.')
+    return { diagnostics }
+  }
+  const connectivity = buildGraphConnectivity(graph)
+  const interfaces = {
+    open: elaborateInterface(schemas.open, open, connectivity(open.id)),
+    close: elaborateInterface(schemas.close, close, connectivity(close.id)),
+  }
+  const input = (source: 'open' | 'close', id: string): RepeatValue => {
+    const node = nodes[source]
+    const field = elabInputsOf(interfaces[source]).find((field) => field.address.port === id)
+    if (field === undefined) {
+      fail('input', 'The loop rule names an input that is not in its saved definition. Its nodes were kept.')
+      return { kind: 'unset' }
+    }
+    const exposed = boundaryItems(graph.boundary, 'inputs').filter((item) =>
+      [item.binds, ...(item.alsoBinds ?? [])].some((binding) =>
+        binding.kind === 'port' && binding.node === node.id && binding.port === id))
+    const drivers = [
+      ...Object.values(graph.links).filter((link) => isPortEndpoint(link.to) && link.to.node === node.id && link.to.port === id).map((link) => link.from),
+      ...Object.values(graph.nets).filter((net) => net.sinks.some((sink) => sink.node === node.id && sink.port === id)).map((net) => net.source),
+    ]
+    if (drivers.length + exposed.length > 1) {
+      fail('drivers', `The loop's ${field.spec.displayName ?? id} input has more than one source. Its nodes were kept.`)
+      return { kind: 'unset' }
+    }
+    if (exposed.length === 1) return { kind: 'boundary', input: exposed[0]!.id }
+    if (drivers.length === 1) {
+      let endpoint = drivers[0]!
+      const seen = new Set<string>()
+      while (isRerouteRef(endpoint)) {
+        if (seen.has(endpoint.reroute)) {
+          fail('cycle', 'A loop input wire runs in a circle. Its nodes were kept.')
+          return { kind: 'unset' }
+        }
+        seen.add(endpoint.reroute)
+        const reroute = endpoint.reroute
+        const incoming = Object.values(graph.links).filter((link) => isRerouteRef(link.to) && link.to.reroute === reroute)
+        if (incoming.length !== 1) {
+          fail('reroute', 'A loop input wire has no single source. Its nodes were kept.')
+          return { kind: 'unset' }
+        }
+        endpoint = incoming[0]!.from
+      }
+      return { kind: 'endpoint', endpoint }
+    }
+    const stored = node.values[id] === undefined ? node.dynamic?.[id]?.selected : node.values[id]
+    const raw = stored === undefined
+      ? (field.derivedValue === undefined ? readWhenUnset(field.spec) : field.derivedValue) : stored
+    if (raw === undefined) return { kind: 'unset' }
+    const owned = ownJson(raw)
+    if (!owned.ok) {
+      fail('literal', 'A saved loop value cannot be read. Its nodes were kept.')
+      return { kind: 'unset' }
+    }
+    const controller = node.controllers?.[id]
+    return { kind: 'literal', value: owned.value, ...(controller === undefined ? {} : { controller }) }
+  }
+  const mapping = (source: LoopMapping): RepeatValue => {
+    if (source.kind === 'constant') return { kind: 'literal', value: source.value }
+    if (source.kind === 'output') return { kind: 'helper', node: source.node, output: source.output }
+    if (source.kind !== 'value') {
+      const value = input(source.node, source.input)
+      return source.kind === 'link' && value.kind === 'literal' ? { kind: 'unset' } : value
+    }
+    const node = nodes[source.node]
+    if (!elabInputsOf(interfaces[source.node]).some((field) => field.address.port === source.input)) {
+      fail('input', 'The loop rule names an input that is not in its saved definition. Its nodes were kept.')
+      return { kind: 'unset' }
+    }
+    // Value mappings deliberately ignore wires; copy/link mappings retain them.
+    const stored = node.values[source.input]
+    const raw = stored === undefined ? node.dynamic?.[source.input]?.selected : stored
+    if (raw === undefined) return { kind: 'unset' }
+    let value: Json | undefined = raw
+    const transform = source.transform
+    if (transform?.kind === 'enumRename') {
+      value = typeof raw === 'string' ? transform.map[raw] : undefined
+      if (value === undefined) fail('enum', 'A saved loop option is not recognized. Its nodes were kept.')
+    } else if (transform?.kind === 'scale') {
+      value = typeof raw === 'number' ? raw * transform.factor + (transform.offset ?? 0) : undefined
+      if (value === undefined || !Number.isFinite(value)) fail('number', 'A loop number cannot be read. Its nodes were kept.')
+    } else if (transform?.kind === 'field') {
+      for (const key of transform.path) {
+        value = value !== null && typeof value === 'object' && !Array.isArray(value) && Object.hasOwn(value, key)
+          ? (value as JsonObject)[key] : undefined
+        if (value === undefined) break
+      }
+    }
+    if (value === undefined) return { kind: 'unset' }
+    return { kind: 'literal', value }
+  }
+  const output = (source: { readonly node: string; readonly output: string }): RepeatValue => {
+    if (source.node !== 'open' && source.node !== 'close')
+      return { kind: 'helper', node: source.node, output: source.output }
+    const valid = elabOutputsOf(interfaces[source.node]).some((field) => field.address.port === source.output)
+    if (!valid) {
+      fail('output', 'The loop rule names an output that is not in its saved definition. Its nodes were kept.')
+      return { kind: 'unset' }
+    }
+    return { kind: 'endpoint', endpoint: { node: nodes[source.node].id, port: asPortId(source.output) } }
+  }
+  const recipe: ResolvedRepeatRecipe = {
+    branch,
+    ...(branch.repeat.count === undefined ? {} : { count: mapping(branch.repeat.count) }),
+    elements: new Map((branch.repeat.elements ?? []).map((row) => [row.id, mapping(row.source)])),
+    initial: new Map((branch.repeat.state ?? []).map((row) => [row.id, mapping(row.initial)])),
+    next: new Map((branch.repeat.state ?? []).map((row) => [row.id, input('close', row.next.input)])),
+    outputs: new Map(branch.repeat.outputs.map((row) => [row.id, 'input' in row.source
+      ? input('close', row.source.input) : output(row.source)])),
+    helpers: new Map(Object.entries(branch.nodes ?? {}).map(([id, helper]) => [id,
+      new Map(Object.entries(helper.inputs ?? {}).map(([input, source]) => [input, mapping(source)]))])),
+  }
+  for (const row of [...(branch.repeat.elements ?? []), ...(branch.repeat.state ?? [])]) output(row.current)
+  for (const row of branch.repeat.index ?? []) output(row)
+  for (const row of branch.repeat.outputs) if (row.target !== undefined) output(row.target)
+  const literals = [recipe.count, ...recipe.elements.values(), ...recipe.initial.values(), ...recipe.next.values(),
+    ...recipe.outputs.values(), ...[...recipe.helpers.values()].flatMap((inputs) => [...inputs.values()])]
+  for (const value of literals) if (value?.kind === 'literal' && !ownJson(value.value).ok)
+    fail('literal', 'A saved loop value cannot be read. Its nodes were kept.')
+  return diagnostics.some((entry) => entry.severity === 'error') ? { diagnostics } : { recipe, diagnostics }
+}

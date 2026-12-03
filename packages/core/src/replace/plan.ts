@@ -279,7 +279,7 @@ const memberOutputAddress = (key: string): { family: string; suffix: string } =>
   return { family, suffix }
 }
 
-const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
+export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   const boundaryInputs = new Set((boundaryItems(def.boundary, 'inputs') ?? [])
     .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
     .flatMap((binding) => binding.kind === 'port' && binding.node === node.id ? [binding.port] : []))
