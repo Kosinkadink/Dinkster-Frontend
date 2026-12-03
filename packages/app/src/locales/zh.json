@@ -3159,7 +3159,7 @@
   "projects.deleted.when": "{when}删除",
   "projects.deleted.restore": "恢复",
   "projects.restore.failed": "无法恢复 {project}。",
-  "setup.editorTitle": "在此计算机上设置 Dinkster",
+  "setup.editorTitle": "设置 Dinkster",
   "setup.loading": "正在检查此计算机",
   "setup.loadFailed": "无法检查此计算机",
   "wsl.checking": "正在检查 WSL2",
