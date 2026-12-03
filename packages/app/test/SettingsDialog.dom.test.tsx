@@ -16,12 +16,13 @@ const isolatedSettings = (): SettingsRegistry => new SettingsRegistry({ getItem:
 
 it.each(['runtime', 'principals'])('waits for %s before publishing either engine settings region', async (late) => {
   let release!: () => void
-  const held = new Promise<void>((resolve) => { release = resolve })
+  let held = new Promise<void>((resolve) => { release = resolve })
+  let maximum = 3
   const fetchFn = vi.fn(async (input: string | URL | Request) => {
     const url = String(input)
     if ((late === 'runtime' && url.endsWith('/api/settings')) || (late === 'principals' && url.endsWith('/api/principals'))) await held
     return new Response(JSON.stringify(url.endsWith('/api/settings')
-      ? { categories: { granted: ['jobs'], available: ['jobs'] }, settings: { jobs: { value: { maxRunningJobs: 3 }, source: 'default', writable: true, mutability: 'live', persistence: { available: true, persisted: true } } } }
+      ? { categories: { granted: ['jobs'], available: ['jobs'] }, settings: { jobs: { value: { maxRunningJobs: maximum }, source: 'default', writable: true, mutability: 'live', persistence: { available: true, persisted: true } } } }
       : [{ principalId: 'self', kind: 'human', self: true, local: true, categories: { edit: true } }]))
   })
   const connection = new DinksterConnection({ id: asConnectionId('local'), baseUrl: '', clientId: 'human', fetchFn })
@@ -40,6 +41,19 @@ it.each(['runtime', 'principals'])('waits for %s before publishing either engine
     expect(root.querySelector('[data-testid="agent-permissions"]')?.textContent).toContain('Agent permissions')
     expect(root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')?.value).toBe('3')
     expect(fetchFn.mock.calls.map(([url]) => String(url)).sort()).toEqual(['/api/principals', '/api/settings'])
+    root.querySelector<HTMLAnchorElement>('a[href="#general"]')!.click()
+    held = new Promise<void>((resolve) => { release = resolve })
+    maximum = 7
+    root.querySelector<HTMLAnchorElement>('a[href="#engine"]')!.click()
+    const input = root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')
+    const permissions = root.querySelector('[data-testid="agent-permissions"]')
+    expect(input?.value).toBe('3')
+    expect(permissions?.textContent).toContain('Agent permissions')
+    expect(root.textContent).not.toContain('Loading engine settings')
+    release()
+    await vi.waitFor(() => expect(input?.value).toBe('7'))
+    expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBe(input)
+    expect(root.querySelector('[data-testid="agent-permissions"]')).toBe(permissions)
   } finally { unmount(); connection.disconnect() }
 })
 

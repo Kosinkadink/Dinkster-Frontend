@@ -6,7 +6,7 @@
  * while a keybinding capture is active or a nonempty search is cleared.
  * Controls that own Escape handle it before the body fallback.
  */
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import { activeLocale, type MessageParams } from '@dinkster/core'
@@ -331,25 +331,34 @@ function EngineSettingsPage(props: {
   const message = useAppMessage()
   const principals = createMemo(() => props.backends.map((backend) => useSignal(backend.connection.principalGeneration)))
   const load = createMemo(() => {
-    principals().forEach((principal) => principal())
     const backends = props.backends
-    const read = () => Promise.all(backends.map(async (backend) => {
-      const [runtime, permissions] = await Promise.allSettled([
-        backend.connection.fetchRuntimeSettings(), readAgentPermissions(backend.connection),
-      ])
-      return { backend, runtime, permissions }
-    }))
-    return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read }
+    const readers = backends.map((backend, index) => {
+      const read = retainedPageRead(backend.connection, JSON.stringify(['engine-settings', principals()[index]!()]), async () => {
+        const [runtime, permissions] = await Promise.allSettled([
+          backend.connection.fetchRuntimeSettings(), readAgentPermissions(backend.connection),
+        ])
+        return { runtime, permissions }
+      }, (answer) => answer.runtime.status === 'fulfilled' && answer.permissions.status === 'fulfilled')
+      return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read }
+    })
+    const fresh = Promise.all(readers.map(async ({ page, read }) => { await page.load(read); return page.value()! }))
+    const known = untrack(() => readers.every(({ page }) => page.value() !== undefined) ? readers.map(({ page }) => page.value()!) : undefined)
+    const read = () => fresh
+    return { backends, page: createPageLoad<Awaited<typeof fresh>>(known), read }
   })
   createEffect(() => { const current = load(); void current.page.load(current.read) })
   return <Show when={load()} keyed>{(current) => <Show when={current.page.value()} fallback={<ProductPageLoad page={current.page} read={current.read} loadingLabel={message('runtimeSettings.engine.loading')}>{null}</ProductPageLoad>}>
-    <For each={current.page.value()}>{({ backend, runtime, permissions }) => <>
+    <For each={current.backends}>{(backend, index) => {
+      const { runtime, permissions } = current.page.value()![index()]!
+      return <>
       <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label}
         categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={props.onCopyId}
-        initialRead={async () => { if (runtime.status === 'rejected') throw runtime.reason; return runtime.value }} />
+        initialValue={runtime.status === 'fulfilled' ? runtime.value : undefined}
+        initialRead={async () => { const answer = (await current.read())[index()]!.runtime; if (answer.status === 'rejected') throw answer.reason; return answer.value }} />
       <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label}
-        initialRead={async () => { if (permissions.status === 'rejected') throw permissions.reason; return permissions.value }} />
-    </>}</For>
+        initialValue={permissions.status === 'fulfilled' ? permissions.value : undefined}
+        initialRead={async () => { const answer = (await current.read())[index()]!.permissions; if (answer.status === 'rejected') throw answer.reason; return answer.value }} />
+    </>}}</For>
   </Show>}</Show>
 }
 
