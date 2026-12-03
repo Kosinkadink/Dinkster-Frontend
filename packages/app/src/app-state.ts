@@ -7454,7 +7454,7 @@ export class AppState {
       return runSteps(store, parts, host, {
         onEdit: true, noWait: true,
         lead: invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [invocation],
-        dispatch: (invocation) => this.dispatchCorrectedEditTo(tab, invocation, reportFailure),
+        dispatch: (batch) => this.dispatchCorrectedEditTo(tab, { ...batch, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }, reportFailure),
         unchanged: (document) => tab.store === store && document === prepared.currentDocument,
         stillCurrent: () => this.tabs.get().includes(tab) && tab.store === store,
         onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
@@ -7502,6 +7502,7 @@ export class AppState {
     return this.applyProblemFixes(tab, fixes, true, {
       lead: invocation.command === 'batch'
         ? (invocation.params as JsonObject).invocations as unknown as readonly CommandInvocation[] : [invocation],
+      dispatch: (batch) => this.dispatchTo(tab, { ...batch, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }, reportFailure),
       unchanged: (document) => tab.store === store && document === prepared.currentDocument,
       onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
     }).then((outcome): CommandOutcome => {
