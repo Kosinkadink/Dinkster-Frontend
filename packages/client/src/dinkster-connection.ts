@@ -4832,6 +4832,7 @@ export class DinksterConnection {
     const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { project?: unknown } | null
+    if (payload?.project === null) throw new RequestFailure('GET', `/api/projects/${encodeURIComponent(id)}`, 404, 'Project is unavailable')
     const project = decodeLibraryProject(payload?.project)
     if (project.id !== id) throw new Error('Library returned another project')
     if (project.deleted) throw new Error('Project is unavailable')

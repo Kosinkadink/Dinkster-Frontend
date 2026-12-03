@@ -4382,6 +4382,8 @@ describe('workflow library wire', () => {
     const { conn } = submitHarness(() => jsonResponse(200, { project }))
     await expect(conn.getProject('p-film')).rejects.toThrow('unavailable')
     await expect(conn.getProject('p-other')).rejects.toThrow('another project')
+    const { conn: missing } = submitHarness(() => jsonResponse(200, { project: null }))
+    await expect(missing.getProject('p-film')).rejects.toMatchObject({ status: 404, serverMessage: 'Project is unavailable' })
   })
 
   it.each([
