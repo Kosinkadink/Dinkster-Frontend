@@ -347,7 +347,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   }) }} />, document.body)
   await settle()
   const summary = () => document.querySelector('.dinkster-project-header')!
-  expect(summary().textContent).toContain('Reading project usage')
+  expect(summary().textContent).not.toContain('Reading project usage')
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
   expect(summary().textContent).toContain('Stopped - Used by 23 projects')
@@ -412,7 +412,8 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not load installation facts')
   expect(document.body.textContent).not.toContain('Selected snapshot cannot be read')
-  expect(document.querySelector('[aria-label="About this installation"]')).toBeNull()
+  expect(facts().textContent).toContain('0.3.7')
+  expect(facts().textContent).not.toContain('0.1.2')
   nightlyUnavailable = false
   noBuild = true
   ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
@@ -964,7 +965,7 @@ it('shows only the known project name before slow project facts arrive', async (
   expect(document.body.textContent).toContain('Latest outputs')
 })
 
-it('retains inert project detail until slow loading, retries failures, and replaces fast answers together', async () => {
+it('isolates project details immediately, restores known answers, and retries failed deciding reads', async () => {
   vi.useFakeTimers({ now: NOW })
   let finish!: (value: Awaited<ReturnType<ProjectsSource['needs']>>) => void
   let reject!: (error: Error) => void
@@ -986,13 +987,10 @@ it('retains inert project detail until slow loading, retries failures, and repla
     const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Valley'))!
     row.click()
     await vi.advanceTimersByTimeAsync(100)
-    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
-    expect(detail().textContent).toContain('0 B')
-    expect(oldOpen.isConnected).toBe(true)
-    expect(oldOpen.disabled).toBe(false)
-    oldOpen.click()
-    button('Show in folder')!.click()
-    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
+    expect(detail().textContent).not.toContain('0 B')
+    expect(oldOpen.isConnected).toBe(false)
+    expect(document.querySelector('[data-testid="projects-open"]')).toBeNull()
     expect(navigation.openProject).not.toHaveBeenCalled()
     expect(openFolder).not.toHaveBeenCalled()
     expect(document.querySelector('[role="menu"]')).toBeNull()
@@ -1031,8 +1029,8 @@ it('retains inert project detail until slow loading, retries failures, and repla
     expect(detail().textContent).toBe(painted)
     const film = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent?.startsWith('Film'))!
     film.click()
-    expect(detail().querySelector('h2')?.textContent).toBe('Valley matte paintings')
-    expect(detail().textContent).toContain('1.5 KB')
+    expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
+    expect(detail().textContent).toContain('0 B')
     await vi.advanceTimersByTimeAsync(0)
     expect(detail().querySelector('h2')?.textContent).toBe('Film grain tests')
     expect(detail().textContent).toContain('0 B')

@@ -3,6 +3,7 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { RequestFailure, type LibraryProject } from '@dinkster/client'
+import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProjectsDialog } from '../src/ProjectsDialog.js'
 import { PROJECTS_KEY } from '../src/projects.js'
@@ -15,6 +16,7 @@ function engine(): ProjectClient & { readonly records: Map<string, LibraryProjec
   const records = new Map([['default', row('default', 'Default')]])
   return {
     records,
+    principalGeneration: createCoreSignal(0),
     accountStatus: async () => ({ available: false, canStartSignIn: false, signInUnavailableReason: 'account-unavailable', signedIn: false, profile: null, signIn: 'idle' }),
     accountProjects: async () => ({ issuer: 'https://identity.test', projects: [] }),
     getProject: async (id) => records.get(id)!,
@@ -192,7 +194,8 @@ describe('ProjectsDialog', () => {
     old.listProjects = () => new Promise((resolve) => { answer = resolve })
     const mounted = mount({ connection: old })
     await flush()
-    expect(mounted.root.textContent).toContain('Loading projects')
+    expect(rows(mounted.root)).toHaveLength(0)
+    expect(mounted.root.textContent).not.toContain('Loading projects')
     expect(old.records.get('p-film')?.name).toBe('Browser film')
     const current = engine()
     current.listProjects = async (cursor) => cursor === undefined
@@ -205,5 +208,17 @@ describe('ProjectsDialog', () => {
     expect(rows(mounted.root).map((entry) => entry.dataset['projectId'])).toEqual(['default', 'p-last'])
     expect(mounted.root.textContent).not.toContain('Retired engine')
     mounted.unmount()
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const list = current.listProjects
+    current.listProjects = async (...args) => { await held; return list(...args) }
+    const reopened = mount({ connection: current })
+    const kept = rows(reopened.root)[1]
+    expect(kept?.dataset['projectId']).toBe('p-last')
+    expect(reopened.root.textContent).not.toContain('Loading projects')
+    release()
+    await flush()
+    expect(rows(reopened.root)[1]).toBe(kept)
+    reopened.unmount()
   })
 })

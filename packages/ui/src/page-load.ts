@@ -9,6 +9,7 @@ export interface PageReadKey {
 
 export type PageRead<T> = (() => Promise<T>) & {
   readonly retained?: PageReadKey
+  readonly cacheable?: (value: T) => boolean
 }
 
 const retained = new WeakMap<
@@ -73,8 +74,23 @@ export function retainedPageRead<T>(
   owner: object,
   key: string,
   read: () => Promise<T>,
+): (() => Promise<T>) & { readonly retained: PageReadKey }
+export function retainedPageRead<T>(
+  owner: object,
+  key: string,
+  read: () => Promise<T>,
+  cacheable: (value: T) => boolean,
+): PageRead<T> & { readonly retained: PageReadKey }
+export function retainedPageRead<T>(
+  owner: object,
+  key: string,
+  read: () => Promise<T>,
+  cacheable?: (value: T) => boolean,
 ): PageRead<T> {
-  return Object.assign(read, { retained: { owner, key } })
+  return Object.assign(read, {
+    retained: { owner, key },
+    ...(cacheable ? { cacheable } : {}),
+  })
 }
 
 /** Writes discard prior observations, including any reads still in flight. */
@@ -205,7 +221,7 @@ export function createPageLoad<T>() {
           next = { value: keepEqual(entry?.answer?.value, next.value) as T }
         if (
           entry?.request === request &&
-          options.cacheable?.(next.value) !== false
+          (options.cacheable ?? read.cacheable)?.(next.value) !== false
         ) {
           entry.answer = next
         } else if (key !== undefined && entry?.request === request) {
