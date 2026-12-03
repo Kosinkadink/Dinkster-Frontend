@@ -120,6 +120,40 @@ async function openPalette(page: Page, edge = false): Promise<void> {
 
 test.beforeEach(async ({ page }) => installPaletteFixture(page))
 
+test('new file nodes choose the first compatible file in the placement undo step and allow empty catalogs', async ({ page }) => {
+  let empty = false
+  const chosen = { digest: `blake3:${'b'.repeat(64)}`, name: 'z-newest.png', size: 27,
+    mediaType: 'image/png', virtualPath: 'mounts/input/z-newest.png' }
+  await page.route('**/api/mounts', (route) => route.fulfill({ json: {
+    mounts: [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
+  } }))
+  await page.route('**/api/mounts/entries?*', (route) => route.fulfill({ json: { entries: empty ? [] : [
+    { ...chosen, name: 'unsupported.tiff', mediaType: 'image/tiff' }, chosen,
+    { ...chosen, name: 'a-older.png', virtualPath: 'mounts/input/a-older.png', digest: `blake3:${'c'.repeat(64)}` },
+  ] } }))
+  await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
+    type: 'PaletteFile', displayName: 'Palette file', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+      widget: { widgetType: 'ASSET', default: null, options: { accept: ['image/png'] }, kind: 'media/image' } }],
+  }]))
+  const values = () => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes)
+    .map((node) => node.values.image))
+  const place = async () => {
+    await openPalette(page)
+    await page.getByTestId('palette-search').fill('Palette file')
+    await page.getByTestId('palette-search').press('Enter')
+    await expect(page.getByTestId('node-palette')).not.toBeVisible()
+    await page.getByTestId('graph-canvas').click({ position: { x: 450, y: 300 } })
+  }
+  await place()
+  await expect.poll(values).toEqual([chosen])
+  await page.keyboard.press('Control+z')
+  await expect.poll(values).toEqual([])
+  empty = true
+  await place()
+  await expect.poll(values).toEqual([null])
+})
+
 test('paste and palette placement use the pointed frame body and the containing surface on its bar and wall', async ({ page, context }, testInfo) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.emulateMedia({ reducedMotion: 'reduce' })
