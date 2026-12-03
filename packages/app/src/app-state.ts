@@ -7153,12 +7153,14 @@ export class AppState {
 
   private markTabDirty(tab: Tab): void {
     const tabId = tab.id
-    if (this.isEmptyUnsavedTab(tab)) {
-      this.markTabClean(tabId)
-      return
-    }
-    if (this.dirtyTabs.get().has(tabId)) return
-    this.dirtyTabs.update((ids) => new Set(ids).add(tabId))
+    const dirty = !this.isEmptyUnsavedTab(tab)
+    if (this.dirtyTabs.get().has(tabId) === dirty) return
+    this.dirtyTabs.update((ids) => {
+      const next = new Set(ids)
+      if (dirty) next.add(tabId)
+      else next.delete(tabId)
+      return next
+    })
   }
 
   private markTabClean(tabId: string): void {
