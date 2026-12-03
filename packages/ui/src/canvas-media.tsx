@@ -344,6 +344,6 @@ export function CanvasMediaPicture(props: {
     onCleanup(() => cancelAnimationFrame(animation))
   })
   return <div ref={frame} class="dinkster-media-picture">
-    <canvas ref={canvas} />{props.children}
+    <canvas ref={canvas} class="dinkster-transparency-checker" />{props.children}
   </div>
 }

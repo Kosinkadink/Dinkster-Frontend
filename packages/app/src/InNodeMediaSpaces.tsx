@@ -31,6 +31,7 @@ const EDGES = ['left', 'top', 'right', 'bottom'] as const
 
 export function CropSpace(props: MediaSpaceProps) {
   const message = useAppMessage()
+  const preview = props.preview
   const [draft, setDraft] = createSignal<CanvasCropBox>()
   const [failed, setFailed] = createSignal(false)
   createEffect(() => { props.source?.src; props.regions; setFailed(false); setDraft(undefined) })
@@ -69,8 +70,8 @@ export function CropSpace(props: MediaSpaceProps) {
     const step = percent ? 0.1 : 1
     return Object.fromEntries(parts().map((part, index) => [part, Number((roundHalfUp(values[index]! / step) * step).toFixed(1))]))
   })
-  createEffect(() => props.preview?.(draftValues()))
-  onCleanup(() => props.preview?.(undefined))
+  createEffect(() => preview?.(draftValues()))
+  onCleanup(() => preview?.(undefined))
   const note = () => {
     const box = kept(), dimensions = size()
     if (typeof box === 'string') return box
