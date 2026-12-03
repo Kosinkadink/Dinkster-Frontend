@@ -1206,6 +1206,8 @@ export function ProjectsView(props: {
     <>
       <ProductProjectHeader title={message('projects.new.title')} />
       <Show when={createError()}>{(error) => <ProductErrorBanner onDismiss={() => setCreateError(undefined)}>{error()}</ProductErrorBanner>}</Show>
+      <div class="dinkster-stack">
+      <folderChooser.Content>
       <form
         class="dinkster-project-form"
         onSubmit={(event) => {
@@ -1223,12 +1225,12 @@ export function ProjectsView(props: {
         />
         <div class="dinkster-project-form-folder">
           <span>{message('projects.facts.filesFolder')}</span>
-          <span class="dinkster-project-form-path">
-            <Show when={folderChooser.available()} fallback={<ProductTextInput aria-label={message('projects.facts.filesFolder')} value={filesFolder()} disabled={creationLocked()} onInput={(event) => setFilesChoice(event.currentTarget.value)} />}>
+          <Show when={folderChooser.available()} fallback={<ProductTextInput aria-label={message('projects.facts.filesFolder')} value={filesFolder()} disabled={creationLocked()} onInput={(event) => setFilesChoice(event.currentTarget.value)} />}>
+            <span class="dinkster-project-form-path">
               <span data-testid="new-project-files" data-tooltip-label={filesFolder() || undefined}>{filesFolder() || message('projects.new.folderUnknown')}</span>
-            </Show>
-            <Show when={folderChooser.available()}><ProductButton density="panel" icon={Pencil} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }}>{message('projects.facts.change')}</ProductButton></Show>
-          </span>
+              <ProductButton density="panel" icon={Pencil} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }}>{message('projects.facts.change')}</ProductButton>
+            </span>
+          </Show>
         </div>
         <label for="new-project-runs-on">{message('projects.facts.runsOn')}</label>
         <ProductSelect id="new-project-runs-on" value={chosenInstallation()?.root ?? ''}
@@ -1278,6 +1280,8 @@ export function ProjectsView(props: {
           </ProductButton>
         </div>
       </form>
+      </folderChooser.Content>
+      </div>
       <folderChooser.Dialog />
     </>
   )

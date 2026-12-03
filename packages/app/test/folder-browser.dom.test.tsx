@@ -11,6 +11,7 @@ import {
   type ProductFolderSource,
 } from '@dinkster/ui'
 import { createFolderChooser } from '../src/ChooseFolder.js'
+import { MountFolderForm } from '../src/MountFolderForm.js'
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -258,4 +259,45 @@ it('keeps Desktop native choosing and cancellation behind the same call', async 
   button('Choose folder').click()
   await settle()
   expect(field('Destination').value).toBe('/native/models')
+})
+
+it('waits for folder capability before publishing grant controls and distinguishes unavailable, failed and refused reads', async () => {
+  const pending: { url: string; resolve: (response: Response) => void }[] = []
+  vi.stubGlobal('fetch', (url: string) => new Promise<Response>((resolve) => pending.push({ url, resolve })))
+  const [backend, setBackend] = createSignal('/first')
+  dispose = render(() => <MountFolderForm backendUrl={backend()} connection={{ addMount: async () => { throw new Error('Not submitted') } }} />, document.body)
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  expect(document.querySelector('input')).toBeNull()
+  expect(button('Choose folder')).toBeUndefined()
+  expect(button('Grant folder')).toBeUndefined()
+  pending.shift()!.resolve(Response.json({ places: [{ kind: 'home', name: 'Home', path: '/home', freeBytes: null }] }))
+  await vi.waitFor(() => expect(button('Choose folder')).toBeDefined())
+  expect(document.querySelector('#desktop-mount-path')).toBeNull()
+
+  setBackend('/unavailable')
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  expect(button('Choose folder')).toBeUndefined()
+  expect(document.querySelector('input')).toBeNull()
+  pending.shift()!.resolve(Response.json({ places: [] }))
+  await vi.waitFor(() => expect(document.querySelector('#desktop-mount-path')).not.toBeNull())
+  const path = document.querySelector<HTMLInputElement>('#desktop-mount-path')!
+  path.value = '/typed/models'
+  path.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(document.querySelector<HTMLInputElement>('#desktop-mount-id')!.value).toBe('models')
+  expect(button('Choose folder')).toBeUndefined()
+
+  setBackend('/failure')
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  pending.shift()!.resolve(Response.json({ message: '/private/detail' }, { status: 503 }))
+  await vi.waitFor(() => expect(button('Try again')).toBeDefined())
+  expect(document.querySelector('input')).toBeNull()
+  expect(document.body.textContent).toContain('Could not load folder choice')
+  expect(document.body.textContent).not.toContain('/private/detail')
+  button('Try again').click()
+  await vi.waitFor(() => expect(pending).toHaveLength(1))
+  pending.shift()!.resolve(Response.json({ message: '/private/detail' }, { status: 403 }))
+  await vi.waitFor(() => expect(document.body.textContent).toContain('You do not have access'))
+  expect(button('Try again')).toBeUndefined()
+  expect(document.querySelector('input')).toBeNull()
+  expect(button('Grant folder')).toBeUndefined()
 })

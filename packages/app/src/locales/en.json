@@ -3,6 +3,8 @@
   "collab.guest": "Guest",
   "collab.guest.numbered": "Guest {number}",
   "common.clearSearch": "Clear search",
+  "folders.choiceLoading": "Loading folder choice",
+  "folders.choiceFailed": "Could not load folder choice",
   "choiceList.loading": "Loading options",
   "choiceList.highlighted": "Highlighted",
   "choiceList.detail": "Detail",
