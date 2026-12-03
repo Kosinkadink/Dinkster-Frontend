@@ -3110,6 +3110,14 @@ describe('node chrome paint on the live renderer', () => {
       call.method === 'roundRect' && call.args[0] === ordinary.x + 3 && call.args[1] === ordinary.y + 3 &&
       call.args[2] === ordinary.layout.width - 6 && call.args[3] === ordinary.layout.height - 6
     )).toBe(false)
+
+    const repeat: SceneNode = { ...region, node: { ...ordinary.node, region: { kind: 'repeat' } }, regionKind: 'repeat' }
+    const repeatCalls = paint({ ...scene, nodes: scene.nodes.map((node) => node.id === repeat.id ? repeat : node) })
+    expect(nodeBorder(repeatCalls, repeat)).toBeDefined()
+    expect(repeatCalls.some((call) =>
+      call.method === 'roundRect' && call.args[0] === repeat.x + 3 && call.args[1] === repeat.y + 3 &&
+      call.args[2] === repeat.layout.width - 6 && call.args[3] === repeat.layout.height - 6
+    )).toBe(false)
   })
 
   it('keeps state outline precedence on a colored node', () => {
