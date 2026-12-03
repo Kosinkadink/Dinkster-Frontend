@@ -2771,6 +2771,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-model-download-header { display: grid; gap: var(--dinkster-space-12); min-width: 0; }
 .dinkster-model-download-destination { padding: var(--dinkster-space-12); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); min-width: 0; }
 .dinkster-model-download-destination-status { display: flex; align-items: center; gap: var(--dinkster-space-12); min-height: var(--dinkster-input-canvas-height); }
+.dinkster-model-download-destination-status > :first-child { flex: none; white-space: nowrap; }
 .dinkster-model-download-destination > .dinkster-menu-anchor, .dinkster-model-download-destination > .dinkster-model-download-destination-label { min-height: var(--dinkster-input-canvas-height); }
 .dinkster-model-download-destination-status > .dinkster-button { flex: none; }
 .dinkster-model-download-destination .dinkster-menu-anchor, .dinkster-model-download-destination .dinkster-menu-trigger { width: 100%; }
