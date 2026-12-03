@@ -257,7 +257,7 @@ it('reads a folder before adding it: names what it holds, asks what the files ar
     expect(root.textContent).not.toContain('The files in it are')
     expect(add().disabled).toBe(false)
     choose('/locked')
-    await vi.waitFor(() => expect(root.textContent).toContain('This folder cannot be read from the computer Dinkster runs on.'))
+    await vi.waitFor(() => expect(root.textContent).toContain('This folder cannot be read.'))
     expect(add().disabled).toBe(true)
     choose('/library/My LoRAs')
     await vi.waitFor(() => expect(root.textContent).toContain('No model folders were recognised inside.'))

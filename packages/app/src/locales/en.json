@@ -355,7 +355,7 @@
   "storagePanel.foundInside": "Found inside: {names}",
   "storagePanel.foundInsideMore": "Found inside: {names}, and {count} more",
   "storagePanel.nothingRecognised": "No model folders were recognised inside.",
-  "storagePanel.folderUnreadable": "This folder cannot be read from the computer Dinkster runs on.",
+  "storagePanel.folderUnreadable": "This folder cannot be read.",
   "storagePanel.filesAre": "The files in it are",
   "storagePanel.chooseKind": "Choose a kind",
   "storagePanel.nameFromFolder": "Taken from the folder",

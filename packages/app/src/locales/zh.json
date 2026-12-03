@@ -375,7 +375,7 @@
   "storagePanel.foundInside": "其中包含：{names}",
   "storagePanel.foundInsideMore": "其中包含：{names}，以及另外 {count} 个",
   "storagePanel.nothingRecognised": "其中没有识别出模型文件夹。",
-  "storagePanel.folderUnreadable": "无法从运行 Dinkster 的计算机读取此文件夹。",
+  "storagePanel.folderUnreadable": "无法读取此文件夹。",
   "storagePanel.filesAre": "其中的文件是",
   "storagePanel.chooseKind": "选择类型",
   "storagePanel.nameFromFolder": "取自文件夹名称",
