@@ -5113,6 +5113,28 @@ describe('dragging a number row', () => {
     ])
   })
 
+  it('keeps the minimum precision when dragging a slider onto its step grid', () => {
+    for (const [min, max, pointer, expected, precision] of [
+      [0.013, 1, 73, 0.663, undefined],
+      [0.01, 1, 73, 0.66, undefined],
+      [0.013, 0.9997, 101, 0.9997, undefined],
+      [0.013, 1, 73, 0.66, 2],
+    ] as const) {
+      const scene = interactionScene() as any
+      scene.nodes[0].node.values.amount = 0.405
+      scene.nodes[0].layout.rows[0].spec = { widgetType: 'FLOAT', options: { min, max, step: 0.05, display: 'slider', precision }, default: 0.5 }
+      scene.nodes[0].layout.rows[0].width = 81
+      scene.nodes[0].layout.rows[0].viewId = 'core.slider'
+      const harness = inRowHarness(scene)
+      harness.fire('pointerdown', 30, 35)
+      harness.fire('pointermove', pointer, 35)
+      harness.fire('pointerup', pointer, 35)
+      expect(harness.dispatched).toEqual([
+        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'amount', value: expected } },
+      ])
+    }
+  })
+
   it('leaves a drag inert under card editing and on touch', () => {
     const card = cardHarness(stepsScene())
     card.fire('pointerdown', 60, 35)

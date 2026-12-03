@@ -3935,10 +3935,11 @@ export class InteractionController {
       const fraction = Math.min(1, Math.max(0, (worldX - g.rowLeft) / Math.max(1, g.hit.width)))
       const step = constraints.integer ? Number(constraints.step) : constraints.step
       const raw = min + Math.round((fraction * (max - min)) / step) * step
-      const clamped = Math.min(max, Math.max(min, raw))
-      g.value = constraints.integer
-        ? Math.round(clamped)
-        : Number(clamped.toFixed(numericStepPrecision(step)))
+      const snapped = constraints.integer ? raw : Number(raw.toFixed(
+        Math.max(numericStepPrecision(Math.abs(min)), numericStepPrecision(step)),
+      ))
+      const clamped = Math.min(max, Math.max(min, snapped))
+      g.value = constraints.integer ? Math.round(clamped) : clamped
     } else {
       g.value = dragNumericValue(g.start, sx - this.downX, constraints, fast)
     }
@@ -4625,6 +4626,13 @@ export class InteractionController {
       case 'number-drag': {
         this.renderer.setRowDrag(undefined)
         this.pushOverlay()
+        const row = g.hit.row
+        const precision = row.spec.options['precision']
+        if (row.spec.options['display'] === 'slider' && typeof g.value === 'number'
+          && typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100) {
+          const constraints = numericStepConstraints(row.spec)
+          if (!constraints.integer) g.value = Math.min(constraints.max, Math.max(constraints.min, Number(g.value.toFixed(precision))))
+        }
         // A drag that ends where it began stores nothing and leaves no undo step.
         if (String(g.value) === String(g.start)) return
         this.host.dispatch(rowValueCommand(g.hit.row, scene.graphId, g.hit.node.id, g.value))
