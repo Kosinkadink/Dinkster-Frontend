@@ -225,9 +225,6 @@ export function SetupForm(props: {
           <Show when={props.surface === 'projects'} fallback={<h1 class="dinkster-title">{message('setup.editorTitle')}</h1>}>
             <ProductProjectHeader title={message('projects.setup.title')} />
           </Show>
-          <div class="setup-facts">
-          <ProductPanel fill="quiet">
-          <div class="dinkster-stack">
           <Show when={wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
             <Show when={!busy() && canChange()} fallback={<span>{isWsl() ? 'WSL2' : 'Windows'}</span>}>
               <div><ProductSegmented label={message('installations.host')} value={isWsl() ? 'wsl' : 'windows'} options={[
@@ -236,6 +233,10 @@ export function SetupForm(props: {
               ]} onChange={(value) => { void changeHost(value) }} /></div>
             </Show>
           }</ProductField></Show>
+          <folderChooser.Content when={!isWsl() && canChange()}>
+          <div class="setup-facts">
+          <ProductPanel fill="quiet">
+          <div class="dinkster-stack">
           <Show when={host() === 'wsl'}>
             <Show when={hostChanging()}><span role="status">{message('wsl.checking')}</span></Show>
             <Show when={!hostChanging() && !hostError() && wslStatus()?.available && !preparation.failedRead() && !preparation.unresolvedStart()}>
@@ -261,7 +262,6 @@ export function SetupForm(props: {
             </Show>
           </Show>
           <Show when={hostReady()}>
-          <folderChooser.Content when={!isWsl() && canChange()}>
           <ProductField label={message('setup.folder')} layout="responsive"
             description={isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && folderChooser.available()
               ? <ProductButton density="panel" icon={Folder} onClick={() => { void chooseFolder() }}>{message('setup.chooseFolder')}</ProductButton> : undefined}>{(attributes) =>
@@ -278,7 +278,6 @@ export function SetupForm(props: {
               }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
             }><div id={attributes.id}><ProductPath value={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root} /></div></Show>
           }</ProductField>
-          </folderChooser.Content>
           </Show>
           <Show when={host() === 'wsl' && preparation.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
           </div>
@@ -344,6 +343,7 @@ export function SetupForm(props: {
             }><Show when={!setup.changing() && setup.job()?.state !== 'cancelling'}><ProductButton icon={X} onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show></Show>
           </div>
           <Show when={props.surface === 'editor' && setup.job()?.state !== 'completed'}><p class="dinkster-description">{message('setup.editorNote')}</p></Show>
+          </folderChooser.Content>
         </section>}
       </Show>
       </ProductPageLoad>

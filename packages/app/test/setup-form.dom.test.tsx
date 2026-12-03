@@ -99,7 +99,7 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   expect(document.body.textContent).toContain('Downloading Linux environment')
   expect(button('Set up')).toBeUndefined()
   expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
-  expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
+  expect(document.querySelector('.setup-form .dinkster-field')?.textContent).toBe('Engine hostWSL2')
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Cancelled')
@@ -139,7 +139,7 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   dispose = render(() => <SetupForm surface="editor" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
-  expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
+  expect(document.querySelector('.setup-form .dinkster-field')?.textContent).toBe('Engine hostWSL2')
   expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')).toBeNull()
   expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(root)
   expect(button('Cancel').disabled).toBe(false)
@@ -267,7 +267,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
   await vi.advanceTimersByTimeAsync(0)
   if (operation === 'prepare') {
     expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
-    expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
+    expect(document.querySelector('.setup-form .dinkster-field')?.textContent).toBe('Engine hostWSL2')
     expect(button(action)).toBeUndefined()
     expect(button('Set up')).toBeUndefined()
   } else {
@@ -287,7 +287,7 @@ it.each(['prepare', 'copy-models'] as const)('blocks another %s after its native
     button('Set up').click()
     await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
-    expect(document.querySelector('.setup-facts .dinkster-field')?.textContent).toBe('Engine hostWSL2')
+    expect(document.querySelector('.setup-form .dinkster-field')?.textContent).toBe('Engine hostWSL2')
     expect(button('Prepare Linux environment')).toBeUndefined()
     expect(document.querySelector('.setup-actions button')).toBeNull()
     expect(document.body.textContent).toContain('A WSL2 operation may have started. Its outcome is not known.')
@@ -602,7 +602,7 @@ it.each(['amd', 'intel', 'nvidia'] as const)('shows only product names below the
   vi.useFakeTimers()
   const brand = { amd: 'AMD', intel: 'Intel', nvidia: 'NVIDIA' }[vendor]
   let name = ''
-  vi.stubGlobal('fetch', async () => answer({ plan: {
+  vi.stubGlobal('fetch', async (url: string) => answer(url.endsWith('/folders/places') ? { places: [] } : { plan: {
     ...plan, graphicsVendor: vendor, buildLabel: `${brand} graphics`,
     detectedCards: [{ id: '0', vendor, name, driver: '31.2', computeCapability: null, memoryMiB: 8192 }],
     choices: [{ ...plan.choices![0]!, vendor }],
