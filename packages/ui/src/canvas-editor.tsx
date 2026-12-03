@@ -304,7 +304,12 @@ export function CanvasEditorSection(props: {
         if (open !== props.open) props.onToggle?.(open)
       }}
     >
-      <summary>
+      <summary onClick={(event) => {
+        if (props.onToggle === undefined) return
+        // Store the controlled state before a resize can restore the old open prop.
+        event.preventDefault()
+        props.onToggle(!props.open)
+      }}>
         <svg class="dinkster-canvas-editor-section-arrow" viewBox="0 0 4 6" aria-hidden="true">
           <path d="M0 0L4 3L0 6Z" />
         </svg>

@@ -166,6 +166,7 @@ it('edits exposed save destinations through the canvas choosers and keeps summar
   vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.open = false })
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const backend = app.backends.get()[0]!
+  vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({ locations: [] } as never)
   vi.spyOn(backend.connection, 'fetchMountSettings').mockResolvedValue({ activeOutputMount: 'output', mountChangesAllowed: false,
     mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }, { id: 'alternate', mode: 'readwrite', state: 'ready' }] })
   const entry = (inputId: string) => ({ graphId: 'g0', nodeId: 'n0', inputId, ...(inputId === 'layers' ? { label: 'Compositor' } : {}) })
@@ -206,7 +207,11 @@ it('edits exposed save destinations through the canvas choosers and keeps summar
       root.querySelector<HTMLButtonElement>('[aria-label="Edit destination"]')!.click()
       const dialog = () => document.querySelector('[data-testid="exposed-editor-space"]')!
       await vi.waitFor(() => expect(dialog()?.querySelector('input')).not.toBeNull())
-      const mount = [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('Project default'))!
+      const mount = await vi.waitFor(() => {
+        const button = [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent?.includes('Project default'))
+        expect(button).toBeDefined()
+        return button!
+      })
       mount.click()
       await vi.waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull())
       ;[...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((button) => button.textContent === 'alternate')!.click()
@@ -747,7 +752,7 @@ it('chooses an exposed picture through the canvas quick list without changing th
     field().click()
     await vi.waitFor(() => expect(document.querySelector('[data-editor-surface="asset-quick-list"]')).not.toBeNull())
     const browse = [...document.querySelectorAll<HTMLButtonElement>('[data-editor-surface="asset-quick-list"] button')]
-      .find((button) => button.textContent?.includes('Browse folders'))!
+      .find((button) => button.textContent === 'Browse')!
     browse.click()
     await vi.waitFor(() => expect(document.querySelector<HTMLDialogElement>('[data-modal="widget-asset"]')?.open).toBe(true))
     await vi.waitFor(() => expect(document.querySelector('[data-modal="widget-asset"]')?.textContent).toContain('The backend is not connected.'))

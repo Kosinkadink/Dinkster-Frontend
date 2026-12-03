@@ -18,6 +18,7 @@ import { useAppMessage } from './locale.js'
 import { HostUiProviderHost } from './host-ui.js'
 import { ImageCompareSpace } from './InNodeImageCompareSpace.js'
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
+import { fetchSavePlaces } from './storage-places.js'
 
 export const exposedInlineEditor = (kind: string | undefined): boolean =>
   kind === 'AUDIO_RECORD' || kind === 'WEBCAM' || kind === 'IMAGECOMPARE' || kind === 'BUTTON'
@@ -379,7 +380,7 @@ function ExposedEditorSpace(props: {
       <Switch>
         <Match when={view() === 'core.saveTarget'}>
           <SaveTargetSpace value={props.row.value} parts={saveTargetParts()} wired={props.row.linked}
-            fetchMounts={(() => { mountRevision(); return native === undefined ? undefined : () => native.fetchMountSettings() })()}
+            fetchMounts={(() => { mountRevision(); return native === undefined ? undefined : () => fetchSavePlaces(native) })()}
             queue={() => undefined} commit={async (value) => {
               const parts = saveTargetParts()
               if (parts === undefined) return (await dispatch(parameterValueCommand(props.row, value)))?.ok === true

@@ -1,4 +1,4 @@
-import { expect, nativeTest as test } from './fixtures.js'
+import { chooseLibrarySource, expect, nativeTest as test } from './fixtures.js'
 
 test('saves an inner subgraph as a detached blueprint from its frame menu', async ({ page }, testInfo) => {
   await page.goto('/')
@@ -84,15 +84,12 @@ test('imports independent project-owned blueprints without exposing foreign reco
   await expect(canvas).toBeVisible()
   await page.getByTestId('library-toggle').click()
   const library = page.getByTestId('library-overlay')
-  await library.locator('.dinkster-segment').filter({ hasText: /^Blueprints$/ }).click()
-  await expect(library.getByRole('radio', { name: 'Blueprints', exact: true })).toBeChecked()
+  await chooseLibrarySource(page, 'blueprints')
   const open = library.getByRole('button', { name: 'Add from another project', exact: true })
-  await expect(open).toHaveCount(2)
+  await expect(open).toHaveCount(1)
   await page.screenshot({ path: testInfo.outputPath('import-empty-library.png') })
-  await open.first().hover()
-  await expect(page.getByRole('tooltip')).toContainText('Add from another project')
-  await page.screenshot({ path: testInfo.outputPath('import-toolbar-tooltip.png') })
-  await open.first().click()
+  await library.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Add from another project', exact: true }).click()
   const dialog = page.getByRole('dialog')
   const row = dialog.locator('.dinkster-row').filter({ hasText: name })
   await expect(row).toBeVisible()
@@ -122,7 +119,8 @@ test('imports independent project-owned blueprints without exposing foreign reco
   await page.screenshot({ path: testInfo.outputPath('import-empty-project.png') })
   await page.keyboard.press('Escape')
   await expect(dialog).not.toBeVisible()
-  await open.first().click()
+  await library.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Add from another project', exact: true }).click()
   const secondResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
   await row.getByRole('button', { name: 'Add', exact: true }).click()
   const second = await (await secondResponse).json() as { id: string }
@@ -394,8 +392,7 @@ test('a saved blueprint is detached, placeable, renameable and removable without
 
   await page.getByTestId('library-toggle').click()
   const library = page.getByTestId('library-overlay')
-  const source = library.getByRole('radio', { name: 'Blueprints', exact: true })
-  await source.check()
+  await chooseLibrarySource(page, 'blueprints')
   await library.getByTestId('collection-entry').filter({ hasText: name }).click()
   await expect(library.getByTestId('collection-details')).toHaveCount(0)
   const remove = library.getByRole('button', { name: 'Remove', exact: true })
@@ -421,7 +418,7 @@ test('a saved blueprint is detached, placeable, renameable and removable without
   await expect(savedResult).toContainText(renamed)
   await page.keyboard.press('Escape')
   await page.getByTestId('library-toggle').click()
-  await source.check()
+  await chooseLibrarySource(page, 'blueprints')
   await row.click()
   await library.getByRole('button', { name: 'Remove', exact: true }).click()
   const confirm = page.getByRole('button', { name: 'Remove blueprint', exact: true })

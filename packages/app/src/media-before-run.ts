@@ -80,9 +80,9 @@ registerMediaPassThrough('CROP', {
     if (setBy !== 'rectangle' && setBy !== 'edges') return undefined
     const numbers = (setBy === 'rectangle' ? ['x', 'y', 'width', 'height'] : ['left', 'top', 'right', 'bottom']).map((part) => number(field(part)))
     const multipleOf = number(field('multiple_of'))
-    if (numbers.some((value) => value === undefined) || multipleOf === undefined) return undefined
-    return { kind: 'crop', setBy, unit: field('unit') === 'percent' ? 'percent' : 'pixels',
-      numbers: numbers as unknown as readonly [number, number, number, number], multipleOf }
+    const unit = field('unit')
+    if (numbers.some((value) => value === undefined) || multipleOf === undefined || (unit !== 'pixels' && unit !== 'percent')) return undefined
+    return { kind: 'crop', setBy, unit, numbers: numbers as unknown as readonly [number, number, number, number], multipleOf }
   },
 })
 
@@ -160,9 +160,10 @@ export const roundHalfUp = (value: number): number => Math.floor(value + 0.5)
 /**
  * The box Crop keeps from a picture of `width` x `height`, as a run works it
  * out: the typed box, clipped to the picture, then shrunk toward its own
- * middle to a multiple. A string says why the crop keeps nothing.
+ * middle to a multiple; a video's cut is then evened as the engine does.
+ * A string says why the crop keeps nothing.
  */
-export function cropBox(edit: Extract<MediaEdit, { kind: 'crop' }>, width: number, height: number):
+export function cropBox(edit: Extract<MediaEdit, { kind: 'crop' }>, width: number, height: number, video = false):
   { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | string {
   let [first, second, third, fourth] = edit.numbers
   if (edit.unit === 'percent') {
@@ -184,7 +185,17 @@ export function cropBox(edit: Extract<MediaEdit, { kind: 'crop' }>, width: numbe
   }
   const [x, keptWidth] = snap(left, right, width)
   const [y, keptHeight] = snap(top, bottom, height)
-  return { x, y, width: keptWidth, height: keptHeight }
+  if (!video) return { x, y, width: keptWidth, height: keptHeight }
+  // A video cut moves the corner down to even pixels and evens the size, the
+  // engine's crop_rectangle; a cut that evens to nothing keeps the whole frame.
+  const evenX = Math.floor(Math.min(x, width - 1) / 2) * 2
+  const evenY = Math.floor(Math.min(y, height - 1) / 2) * 2
+  const clippedWidth = Math.min(keptWidth, width - evenX)
+  const clippedHeight = Math.min(keptHeight, height - evenY)
+  if (evenX === 0 && evenY === 0 && clippedWidth === width && clippedHeight === height) return { x: 0, y: 0, width, height }
+  const evenWidth = Math.floor(clippedWidth / 2) * 2
+  const evenHeight = Math.floor(clippedHeight / 2) * 2
+  return evenWidth > 0 && evenHeight > 0 ? { x: evenX, y: evenY, width: evenWidth, height: evenHeight } : { x: 0, y: 0, width, height }
 }
 
 /** Rounds halves to the even neighbour, as Python's `round` does. */
@@ -241,53 +252,126 @@ export function pickFrames(length: number, pick: FramePick): number[] {
   return all.slice(0, count).sort((a, b) => a - b)
 }
 
+/** An exact fraction, as the engine counts seconds; a number is read from its shortest decimal, as Python's `Fraction(str(x))`. */
+type Ratio = readonly [bigint, bigint]
+const gcd = (a: bigint, b: bigint): bigint => { a = a < 0n ? -a : a; while (b) [a, b] = [b, a % b]; return a }
+const ratio = (num: bigint, den: bigint): Ratio => { const g = gcd(num, den) || 1n; return den < 0n ? [-num / g, -den / g] : [num / g, den / g] }
+const ratioOf = (value: number): Ratio => {
+  const [mantissa, exponent = '0'] = String(value).toLowerCase().split('e')
+  const [whole, fraction = ''] = mantissa!.split('.')
+  const shift = BigInt(Number(exponent) - fraction.length)
+  const digits = BigInt(whole! + fraction)
+  return shift >= 0n ? ratio(digits * 10n ** shift, 1n) : ratio(digits, 10n ** -shift)
+}
+const plus = (a: Ratio, b: Ratio): Ratio => ratio(a[0] * b[1] + b[0] * a[1], a[1] * b[1])
+const times = (a: Ratio, b: Ratio): Ratio => ratio(a[0] * b[0], a[1] * b[1])
+const below = (a: Ratio, b: Ratio): boolean => a[0] * b[1] < b[0] * a[1]
+const floorOf = (a: Ratio): number => { const q = a[0] / a[1]; return Number(a[0] < 0n && q * a[1] !== a[0] ? q - 1n : q) }
+const half: Ratio = [1n, 2n]
+const zero: Ratio = [0n, 1n]
+
 /**
  * Applies the edits to a file of the given size, length and frame rate, the
  * way a run applies them. A string says which edit keeps nothing.
+ *
+ * Trims follow the run step by step: Trim Video turns frames into seconds
+ * over the frames that reach it (round(duration * fps)), a trim at start 0
+ * keeping the rest passes the video on, and a later trim adds the earlier
+ * starts to its own and replaces the earlier ones; the engine then counts a
+ * start before 0 from the end, keeps `min(duration, what is left)` from the
+ * start, and the frames whose times fall in that window, compared in the
+ * stream's ticks when the file's facts give them. When the facts say some
+ * frames sit off even spacing, a trim gives only a run knows.
  */
-export function applyMediaEdits(facts: { readonly width: number; readonly height: number; readonly duration?: number; readonly fps?: number; readonly frameCount?: number },
+export function applyMediaEdits(facts: { readonly width: number; readonly height: number; readonly duration?: number; readonly fps?: number; readonly frameCount?: number; readonly tickRate?: number; readonly startTime?: number; readonly unevenFrames?: number },
   edits: readonly MediaEdit[]): EditedMedia | string {
   let box = { x: 0, y: 0, width: facts.width, height: facts.height }
   let size = { width: facts.width, height: facts.height }
+  const video = facts.fps !== undefined || facts.duration !== undefined || facts.frameCount !== undefined
   let fps = facts.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
   const sourceCount = facts.frameCount ?? (fps !== undefined && facts.duration !== undefined ? Math.round(facts.duration * fps) : undefined)
-  let frames: number[] | undefined
-  // A trim after a trim adds its start to the earlier one and replaces its length, as a run does.
-  let trimmed: { readonly before: number[]; start: number; length: number } | undefined
+  // The frames a trim works over (source indices at `fps`), their duration,
+  // and the one trim a run holds on them.
+  let base: number[] | undefined
+  let baseDuration: Ratio | undefined = facts.duration !== undefined ? ratioOf(facts.duration)
+    : sourceCount !== undefined && fps !== undefined ? ratio(BigInt(sourceCount) * ratioOf(fps)[1], ratioOf(fps)[0]) : undefined
+  let held: { start: number; length: number } | undefined
+  let changed = false
+  const unknownLength = 'the length of the video is not known before a run'
+  const baseFrames = (): number[] | string => base ?? (sourceCount === undefined ? unknownLength : Array.from({ length: sourceCount }, (_, index) => index))
+  // The engine's trim_window: the seconds kept from the start.
+  // A start before 0 counts from the end, as trim_window does: max(0, duration + start).
+  const startOf = (trim: { start: number }): Ratio => {
+    const start = ratioOf(trim.start)
+    if (!below(start, zero)) return start
+    const fromEnd = plus(baseDuration!, start)
+    return below(fromEnd, zero) ? zero : fromEnd
+  }
+  const kept = (trim: { start: number; length: number }): Ratio | string => {
+    if (baseDuration === undefined) return unknownLength
+    const start = startOf(trim)
+    const left = below(start, baseDuration) ? plus(baseDuration, times(start, [-1n, 1n])) : zero
+    const length = ratioOf(trim.length)
+    const selected = trim.length > 0 && below(length, left) ? length : left
+    return below(zero, selected) ? selected : 'the edits keep no frames'
+  }
   const current = (): number[] | string => {
-    if (trimmed !== undefined) {
-      const { before, length } = trimmed
-      const rate = fps!
-      const start = trimmed.start < 0 ? Math.max(0, before.length / rate + trimmed.start) : trimmed.start
-      const end = length > 0 ? start + length : Infinity
-      frames = before.filter((_, index) => index / rate >= start - 1e-9 && index / rate < end - 1e-9)
-      trimmed = undefined
-    }
-    if (frames !== undefined) return frames
-    if (sourceCount === undefined || fps === undefined) return 'the length of the video is not known before a run'
-    return Array.from({ length: sourceCount }, (_, index) => index)
+    const frames = baseFrames()
+    if (held === undefined || typeof frames === 'string') return frames
+    const selected = kept(held)
+    if (typeof selected === 'string') return selected
+    const rate = ratioOf(fps!)
+    const start = startOf(held)
+    const end = plus(start, selected)
+    const time = (index: number): Ratio => ratio(BigInt(index) * rate[1], rate[0])
+    if (facts.tickRate === undefined || base !== undefined) return frames.filter((_, index) => !below(time(index), start) && below(time(index), end))
+    // The engine compares stream ticks from where the stream starts: each
+    // bound truncated to a tick, each frame at its own tick as the encoder
+    // stamps it.
+    const ticks = ratioOf(facts.tickRate)
+    const origin = ratioOf(facts.startTime ?? 0)
+    const tick = (seconds: Ratio): number => floorOf(times(plus(origin, seconds), ticks))
+    const first = tick(start)
+    const last = tick(end)
+    const startTick = floorOf(plus(times(origin, ticks), half))
+    return frames.filter((_, index) => { const at = startTick + floorOf(plus(times(time(index), ticks), half)); return at >= first && at < last })
+  }
+  const trim = (start: number, length: number): string | undefined => {
+    if (start === 0 && length === 0) return undefined
+    if (fps === undefined) return unknownLength
+    if (base === undefined && (facts.unevenFrames ?? 0) > 0) return 'the frames of this video are not evenly spaced, so only a run knows which frames a trim keeps'
+    held = { start: start + (held?.start ?? 0), length }
+    changed = true
+    const selected = kept(held)
+    return typeof selected === 'string' ? selected : undefined
   }
   for (const edit of edits) {
     if (edit.kind === 'crop') {
-      const kept = cropBox(edit, size.width, size.height)
-      if (typeof kept === 'string') return kept
+      const cut = cropBox(edit, size.width, size.height, video)
+      if (typeof cut === 'string') return cut
       const scaleX = box.width / size.width
       const scaleY = box.height / size.height
-      box = { x: box.x + kept.x * scaleX, y: box.y + kept.y * scaleY, width: kept.width * scaleX, height: kept.height * scaleY }
-      size = { width: kept.width, height: kept.height }
+      box = { x: box.x + cut.x * scaleX, y: box.y + cut.y * scaleY, width: cut.width * scaleX, height: cut.height * scaleY }
+      size = { width: cut.width, height: cut.height }
     } else if (edit.kind === 'trim' && edit.unit === 'time') {
-      if (trimmed !== undefined) {
-        trimmed.start += edit.start
-        trimmed.length = edit.length
-      } else {
-        const before = current()
-        if (typeof before === 'string') return before
-        trimmed = { before, start: edit.start, length: edit.length }
-      }
+      const failed = trim(edit.start, edit.length)
+      if (failed !== undefined) return failed
     } else if (edit.kind === 'trim') {
-      const before = current()
-      if (typeof before === 'string') return before
-      frames = before.slice(edit.start, edit.length > 0 ? edit.start + edit.length : undefined)
+      if (fps === undefined) return unknownLength
+      const rate = ratioOf(fps)
+      // Trim Video counts what reaches it as round(duration * fps); not
+      // strict, a start past the end keeps the last frame and a count stops at the end.
+      const duration = held === undefined ? baseDuration : kept(held)
+      if (typeof duration === 'string') return duration
+      let start = edit.start
+      let count = edit.length
+      if (duration !== undefined) {
+        const total = floorOf(plus(times(duration, rate), half))
+        start = Math.min(start, Math.max(total - 1, 0))
+        if (count > 0) count = Math.min(count, total - start)
+      }
+      const failed = trim(Number(BigInt(start) * rate[1]) / Number(rate[0]), Number(BigInt(count) * rate[1]) / Number(rate[0]))
+      if (failed !== undefined) return failed
     } else {
       let before = current()
       if (typeof before === 'string') return before
@@ -299,16 +383,18 @@ export function applyMediaEdits(facts: { readonly width: number; readonly height
       }
       const window = before.slice(edit.start, edit.count > 0 ? edit.start + edit.count : undefined)
       const picked = pickFrames(window.length, edit.pick)
-      frames = picked.map((index) => window[index] as number)
+      base = picked.map((index) => window[index] as number)
       fps = edit.pick.kind === 'every-nth' ? fps! / Math.max(1, Math.floor(edit.pick.nth)) : window.length > 0 ? fps! * picked.length / window.length : fps
+      baseDuration = fps !== undefined && fps > 0 ? ratio(BigInt(base.length) * ratioOf(fps)[1], ratioOf(fps)[0]) : undefined
+      held = undefined
+      changed = true
       size = { width: edit.width > 0 ? edit.width : size.width, height: edit.height > 0 ? edit.height : size.height }
+      if (base.length === 0) return 'the edits keep no frames'
     }
-    if (frames !== undefined && frames.length === 0) return 'the edits keep no frames'
   }
-  if (trimmed !== undefined) {
-    const kept = current()
-    if (typeof kept === 'string') return kept
-  }
-  if (frames !== undefined && frames.length === 0) return 'the edits keep no frames'
+  if (!changed) return { width: size.width, height: size.height, box, frames: undefined, fps }
+  const frames = current()
+  if (typeof frames === 'string') return frames
+  if (frames.length === 0) return 'the edits keep no frames'
   return { width: size.width, height: size.height, box, frames, fps }
 }

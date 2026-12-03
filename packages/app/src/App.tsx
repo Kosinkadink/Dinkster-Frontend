@@ -48,14 +48,13 @@ import { CollectionPanel } from './CollectionPanel.js'
 import { executionProblemDiagnostics, groupNodeProblems, problemKindOf, resolveNodeOccurrence, uniqueProblemDiagnostics, withoutPassedOnDefaults } from './problem-display.js'
 import { Icon } from './Icon.js'
 import { LibraryPanel } from './LibraryPanel.js'
-import { LibraryModels } from './LibraryModels.js'
 import { APP_EDITOR_KIND, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, type EditorHostContext } from './editors.js'
 import { builtinEditorBindings, builtinEditorRoles } from './builtin-bindings.js'
 import { AppView } from './AppView.js'
 import { GlslEditor } from './GlslEditor.js'
 import { ProductNotice } from './ProductForm.js'
 import { ProductButton } from './ProductControls.js'
-import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfirmationDialog, ProductErrorBanner, ProductIcon, ProductIconButton, ProductMenu, ProductProjectMenu, ProductSegmented, ProductTextButton, type ProductAttention, type ProductMenuItem, type ProductProject, ProductWindowAction, ProductWindowToolbar, ProductBrandMark, useFieldFocus } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductConfirmation, ProductConfirmationDialog, ProductErrorBanner, ProductIcon, ProductIconButton, ProductMenu, ProductProjectMenu, ProductSegmented, type ProductAttention, type ProductMenuItem, type ProductProject, ProductWindowAction, ProductWindowToolbar, ProductBrandMark, useFieldFocus } from '@dinkster/ui'
 import PanelTop from 'lucide-solid/icons/panel-top'
 import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import type { ShellNavigation } from './Shell.js'
@@ -180,6 +179,7 @@ import {
   type SplitDropTarget,
   type SplitRect,
 } from './editor-split-rects.js'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 /**
  * Apply a reordering of one group's tabs to the global tab list: the
@@ -669,7 +669,7 @@ export function App(props: {
   const logsDropped = useSignal(app.logsDropped)
   // Built-in browsable collections; sources are live (corpus re-read per
   // page), so one instance each for the app's lifetime is correct.
-  const builtinLibrarySources = [packsSource(app), templatesSource(app), workflowsSource(app), blueprintsSource(app), boardsSource(app)]
+  const builtinLibrarySources = [workflowsSource(app), boardsSource(app), blueprintsSource(app), packsSource(app), templatesSource(app)]
   const storedRuns = runsSource(app)
   const browserHistory = historySource(app)
   const libraryTemplatesEnabled = createMemo(() => {
@@ -1534,62 +1534,19 @@ export function App(props: {
     }
     return <Show when={(!homeRecovery || homeRecovery.state() === 'ready') && (disconnected() || error())} fallback={props.children}>
       <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
-        <ProductTextButton disabled={retrying()} onClick={() => void retry()} label={message('common.tryAgain')} />
+        <SharedProductButton density="panel" icon={RotateCcw} disabled={retrying()} onClick={() => void retry()}>{message('common.tryAgain')}</SharedProductButton>
       } />
     </Show>
   }
-  const [libraryModelsFocus, setLibraryModelsFocus] = createSolidSignal<{ readonly backend: Backend; readonly modelLocationId: string }>()
-  createEffect(() => {
-    if (blueprintLibraryRequest() !== undefined) setLibraryModelsFocus(undefined)
-  })
-  const libraryModelsBackend = () => libraryModelsFocus()?.backend ?? activeBackend()
-  const libraryActiveBackendId = createMemo(() => activeBackend().id)
-  createEffect(() => { libraryActiveBackendId(); setLibraryModelsFocus(undefined) })
-  createEffect(() => {
-    const focus = libraryModelsFocus()
-    if (focus && !backends().includes(focus.backend)) setLibraryModelsFocus(undefined)
-  })
-  const LibraryModelsBody = () => <Show when={libraryModelsBackend()} keyed>
-    {(backend) => {
-      const project = activeProjectId()
-      const downloadJobs = app.modelDownloadJobsFor(backend, project)
-      return backend.protocol === 'dinkster' ? <LibraryModels
-      connection={backend.connection}
-      downloadJobs={downloadJobs}
-      onDownload={(job) => {
-        const requirement = { name: job.name, kind: job.kind,
-          ...(job.digest === undefined ? {} : { asset: { digest: job.digest, name: job.name,
-            size: job.size, mediaType: 'application/octet-stream', virtualPath: job.file } }),
-        }
-        app.openModelDownloads(backend, [{ ...requirement, source: job.source }], {
-          focusedModel: requirement,
-          stillCurrent: () => libraryModelsBackend() === backend && activeProjectId() === project,
-        })
-      }}
-      focus={libraryModelsFocus()}
-      onOpenStorage={(modelLocationId) => {
-        openStorage(backend)
-        setStorageFocus({ id: backend.id, ...(modelLocationId ? { modelLocationId } : {}) })
-      }}
-      onAddModelFolder={() => {
-        openStorage(backend)
-        setStorageFocus({ id: backend.id, addModelFolder: true })
-      }}
-    /> : undefined}}
-  </Show>
-  const libraryModelsBody = createMemo(() => libraryModelsBackend().protocol === 'dinkster' ? LibraryModelsBody : undefined)
   const LibraryBody = () => (
-    <BackendMetadataState backend={libraryModelsBackend} inset failureMessage={message('panel.libraryLoadFailed')}>
+    <BackendMetadataState inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
       sources={librarySources()}
-      modelsFocus={libraryModelsFocus()}
       blueprintsFocus={blueprintLibraryRequest()}
       onImportBlueprints={importProjects().length > 0 ? openBlueprintImport : undefined}
       onImportWorkflows={importProjects().length > 0 ? openWorkflowImport : undefined}
-      onSourceChange={(id) => { if (id !== 'models') setLibraryModelsFocus(undefined) }}
-      models={libraryModelsBody()}
       backend={() => {
-        const backend = libraryModelsBackend()
+        const backend = activeBackend()
         return { label: backend.label, protocol: backend.protocol, status: statusOf(backend) }
       }}
       refreshTick={libraryTick}
@@ -1628,10 +1585,12 @@ export function App(props: {
   onCleanup(unregisterStorageCommand)
   const [assetsBackendId, setAssetsBackendId] = createSolidSignal<string>()
   const [assetsMountFocus, setAssetsMountFocus] = createSolidSignal<{ readonly mountId: string }>()
+  const [assetsModelsFocus, setAssetsModelsFocus] = createSolidSignal<{ readonly modelLocationId: string }>()
   const activeAssetsBackendId = createMemo(() => activeBackend().id)
-  createEffect(() => { activeAssetsBackendId(); setAssetsBackendId(undefined); setAssetsMountFocus(undefined) })
+  createEffect(() => { activeAssetsBackendId(); setAssetsBackendId(undefined); setAssetsMountFocus(undefined); setAssetsModelsFocus(undefined) })
   const AssetsPanelBody = () => <Show when={backends().find((backend) => backend.id === assetsBackendId()) ?? activeBackend()} keyed>
     {(backend) => {
+      const project = activeProjectId()
       return backend.protocol === 'dinkster'
       ? <BackendMetadataState independentMounts inset failureMessage={message('panel.assetsLoadFailed')}><AssetsBody
           connection={backend.connection}
@@ -1639,7 +1598,23 @@ export function App(props: {
           baseUrl={backend.baseUrl}
           backendLabel={backend.label}
           mountFocus={assetsMountFocus()}
+          modelsFocus={assetsModelsFocus()}
           onOpenStorage={() => openStorage(backend)}
+          onAddModelFolder={() => {
+            openStorage(backend)
+            setStorageFocus({ id: backend.id, addModelFolder: true })
+          }}
+          modelDownloads={app.modelDownloadJobsFor(backend, project)}
+          onModelDownload={(job) => {
+            const requirement = { name: job.name, kind: job.kind,
+              ...(job.digest === undefined ? {} : { asset: { digest: job.digest, name: job.name,
+                size: job.size, mediaType: 'application/octet-stream', virtualPath: job.file } }),
+            }
+            app.openModelDownloads(backend, [{ ...requirement, source: job.source }], {
+              focusedModel: requirement,
+              stillCurrent: () => backends().includes(backend) && activeProjectId() === project,
+            })
+          }}
         /></BackendMetadataState>
       : <ProductEmptyState title={message('shell.backend.assetsRequireNative')} />
     }}
@@ -2138,9 +2113,11 @@ export function App(props: {
       placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 29,
       toggleTestId: 'storage-sidebar-toggle', component: () => <StoragePanel app={app} focusBackend={storageFocus()} activeBackend={activeBackend}
         onOpenModels={(backend, modelLocationId) => {
-          setLibraryModelsFocus({ backend, modelLocationId })
+          setAssetsBackendId(backend.id)
+          setAssetsMountFocus(undefined)
+          setAssetsModelsFocus({ modelLocationId })
           app.modalPanel.set('')
-          setPanelOpen(app.panels, app.dock, 'library', 'left', true)
+          setPanelOpen(app.panels, app.dock, 'assets', 'left', true)
         }}
         onOpenAssets={(backend, mountId) => {
           setAssetsBackendId(backend.id)
@@ -2387,7 +2364,7 @@ export function App(props: {
       <Show when={templatesEnabled() && !isReadOnlyTab(activeEditorTab()) && !sessionFailed() && empty()}>
         <div class="template-empty-canvas" data-testid="template-empty-canvas">
           <span>{message('templatesEntry.addNode')}</span>
-          <span>{message('templatesEntry.or')}{' '}<ProductTextButton icon={LayoutTemplate} label={message('templateGallery.open')} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))} /></span>
+          <span>{message('templatesEntry.or')}{' '}<SharedProductButton density="panel" icon={LayoutTemplate} onClick={() => openTemplates(app.backendForTab(activeEditorTab()!))}>{message('templateGallery.open')}</SharedProductButton></span>
         </div>
       </Show>
     </div>
@@ -3773,7 +3750,7 @@ export function App(props: {
       <Show when={homeRecovery?.state() === 'failed' && !homeRecovery.bannerDismissed()}>
         <div class="dinkster-root">
           <ProductErrorBanner onDismiss={() => homeRecovery?.dismissBanner()}
-            action={<ProductTextButton label={message('common.tryAgain')} pending={homeRecovery?.retrying()} onClick={() => { void homeRecovery?.retry() }} />}>
+            action={<SharedProductButton density="panel" icon={homeRecovery?.retrying() ? undefined : RotateCcw} pending={homeRecovery?.retrying() === true} onClick={() => { void homeRecovery?.retry() }}>{message('common.tryAgain')}</SharedProductButton>}>
             {message('shell.status.notAnsweringSentence')}
           </ProductErrorBanner>
         </div>

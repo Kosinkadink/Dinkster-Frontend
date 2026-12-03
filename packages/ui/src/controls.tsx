@@ -340,41 +340,6 @@ export function ProductCancelButton(
   )
 }
 
-/** A secondary action drawn as underlined text beside the value it acts on. */
-export function ProductTextButton(
-  props: Omit<ButtonAttributes, 'children'> & {
-    label: string
-    labels?: readonly string[] | undefined
-    icon?: LucideIcon | undefined
-    intent?: ProductRole
-    pending?: boolean | undefined
-  },
-) {
-  useFieldFocus()
-  const [local, button] = splitProps(props, ['label', 'labels', 'icon', 'intent', 'pending', 'onClick'])
-  return (
-    <button
-      {...button}
-      type="button"
-      class="dinkster-text-button"
-      data-role={local.intent ?? 'neutral'}
-      aria-busy={local.pending ? 'true' : undefined}
-      aria-disabled={local.pending ? 'true' : button['aria-disabled']}
-      onClick={(event) => {
-        if (local.pending) { event.preventDefault(); return }
-        const handler = local.onClick
-        if (typeof handler === 'function') handler(event)
-        else if (handler) handler[0](handler[1], event)
-      }}
-    >
-      <Show when={local.pending}><span class="dinkster-spinner" aria-hidden="true" /></Show>
-      <span><ProductActionLabel labels={local.labels} icon={local.icon}>
-        {local.label}
-      </ProductActionLabel></span>
-    </button>
-  )
-}
-
 /** One choice of a few, shown side by side. */
 export function ProductSegmented(props: {
   label: string
@@ -387,6 +352,8 @@ export function ProductSegmented(props: {
    */
   options: readonly { value: string; label: string; icon?: LucideIcon; disabled?: string | undefined }[]
   onChange: (value: string) => void
+  /** Draws only each option's icon; its label stays its name and its tooltip. */
+  iconOnly?: boolean | undefined
 }) {
   useFieldFocus()
   const name = createUniqueId()
@@ -403,14 +370,14 @@ export function ProductSegmented(props: {
     onCleanup(() => observer.disconnect())
   })
   const segments = () => (
-    <div ref={row} class="dinkster-segmented" role="radiogroup" aria-label={props.label}
+    <div ref={row} class="dinkster-segmented" data-icon-only={props.iconOnly === true ? '' : undefined} role="radiogroup" aria-label={props.label}
       aria-hidden={collapsed() || undefined} inert={collapsed()}>
       <For each={props.options}>
         {(option) => {
           const reasonId = createUniqueId()
           return (
             <>
-              <label class="dinkster-segment" data-tooltip-label={option.disabled}>
+              <label class="dinkster-segment" data-tooltip-label={option.disabled ?? (props.iconOnly === true ? option.label : undefined)}>
                 <input
                   type="radio"
                   class="dinkster-visually-hidden"
@@ -422,7 +389,9 @@ export function ProductSegmented(props: {
                   onChange={() => props.onChange(option.value)}
                 />
                 <Show when={option.icon}>{(icon) => <ProductIcon icon={icon()} />}</Show>
-                <span>{option.label}</span>
+                <Show when={props.iconOnly === true} fallback={<span>{option.label}</span>}>
+                  <span class="dinkster-visually-hidden">{option.label}</span>
+                </Show>
               </label>
               {/* Outside the label, so the reason never joins the option's name. */}
               <Show when={option.disabled}>

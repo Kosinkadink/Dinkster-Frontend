@@ -6,7 +6,7 @@ import Hammer from 'lucide-solid/icons/hammer'
 import {
   ProductButton, ProductErrorBanner, ProductField, ProductFieldError, ProductIconButton, ProductPanel,
   ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
-  ProductSwitch, ProductTextButton,
+  ProductSwitch,
 } from '@dinkster/ui'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import { createFolderChooser } from '../ChooseFolder.js'
@@ -71,7 +71,7 @@ function SourceFields(props: {
       error={props.errors[`${props.prefix}.location`] ?? (props.prefix === 'editor' ? '' : props.errors[props.prefix]) ?? ''}
       controls={kind() === 'folder' && (props.onChoose || props.liveLabel && props.value.location.trim()) ? <div class="dinkster-stack">
         <div class="dinkster-actions">
-          <Show when={props.onChoose}><ProductTextButton icon={Folder} label={message('installations.move.chooseFolder')}
+          <Show when={props.onChoose}><ProductButton density="panel" icon={Folder}
             disabled={props.busy} onClick={async () => {
               try {
                 const chosen = await props.onChoose?.(props.value.location)
@@ -79,7 +79,7 @@ function SourceFields(props: {
               } finally {
                 if (input.isConnected) input.focus()
               }
-            }} /></Show>
+            }}>{message('installations.move.chooseFolder')}</ProductButton></Show>
           <Show when={props.liveLabel && props.value.location.trim()}>
             <div class="dinkster-actions">
               <ProductSwitch label={props.liveLabel!} checked={props.value.live} disabled={props.busy}
@@ -184,8 +184,8 @@ export function InstallationDevelopment(props: {
           onChange={(value) => { edited(); setEngine(value) }} onChoose={folderChooser.available() ? choose : undefined} />
       </ProductProjectSection></ProductPanel>
       <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.development.packs')}
-        aside={<ProductTextButton label={message('installations.development.addPack')} icon={Plus} disabled={busy()}
-          onClick={() => { edited(); setPacks((values) => [...values, emptySource()]) }} />}>
+        aside={<ProductButton density="panel" icon={Plus} disabled={busy()}
+          onClick={() => { edited(); setPacks((values) => [...values, emptySource()]) }}>{message('installations.development.addPack')}</ProductButton>}>
         <div class="dinkster-stack" data-divided><Index each={packs()}>{(row, index) =>
           <SourceFields prefix={`packs.${index}`} value={row()} busy={busy()} autofocus errors={errors()} liveLabel={message('installations.development.watch')}
             onChange={(value) => { edited(); setPacks((values) => values.map((item, position) => position === index ? value : item)) }} onChoose={folderChooser.available() ? choose : undefined}

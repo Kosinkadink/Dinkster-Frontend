@@ -2,10 +2,11 @@ import { For, Show } from 'solid-js'
 import List from 'lucide-solid/icons/list'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import type { CollectionSource } from '@dinkster/core'
-import { ProductSegmented, ProductTextButton } from '@dinkster/ui'
+import { ProductSegmented, ProductButton } from '@dinkster/ui'
 import type { CollectionViewMode } from '../collections.js'
 import { ProductSelect } from '../ProductSelect.js'
 import { useAppMessage } from '../locale.js'
+import Folder from 'lucide-solid/icons/folder'
 
 export function AssetBrowserNavigation(props: {
   readonly sources: readonly CollectionSource[]
@@ -14,7 +15,8 @@ export function AssetBrowserNavigation(props: {
   readonly folder: string
   readonly navigate: (path: string) => void
   readonly recursive: boolean
-  readonly setRecursive: (value: boolean) => void
+  readonly setRecursive?: (value: boolean) => void
+  readonly hideScope?: boolean
   readonly mode: CollectionViewMode
   readonly setMode: (mode: CollectionViewMode) => void
   readonly firstLoadFailed: boolean
@@ -28,17 +30,17 @@ export function AssetBrowserNavigation(props: {
           id: source.id, label: source.id === 'all-mounts' ? message('assets.mounts.all') : source.label, value: source.id,
         }))}
         onReselect={() => props.navigate('')}
-        onSelect={(option) => { props.setRecursive(true); props.select(option.value) }} />
+        onSelect={(option) => { props.setRecursive?.(true); props.select(option.value) }} />
       <div class="asset-path-segments"><For each={segments()}>{(part, index) => <>
         <span aria-hidden="true">/</span>
         <Show when={index() < segments().length - 1} fallback={<span aria-current="page">{part}</span>}>
-          <ProductTextButton label={part} onClick={() => props.navigate(segments().slice(0, index() + 1).join('/'))} />
+          <ProductButton density="panel" icon={Folder} onClick={() => props.navigate(segments().slice(0, index() + 1).join('/'))}>{part}</ProductButton>
         </Show>
       </>}</For></div>
     </nav>
     <div class="asset-view-controls">
-      <Show when={props.selectedId !== 'all-mounts'}>
-        <ProductSegmented label={message('assets.depth.label')} value={String(props.recursive)} onChange={(value) => props.setRecursive(value === 'true')}
+      <Show when={props.selectedId !== 'all-mounts' && props.setRecursive !== undefined}>
+        <ProductSegmented label={message('assets.depth.label')} value={String(props.recursive)} onChange={(value) => props.setRecursive?.(value === 'true')}
           options={[{ value: 'false', label: message('assets.depth.this') }, { value: 'true', label: message('assets.depth.subfolders') }]} />
       </Show>
       <Show when={!props.firstLoadFailed}><div class="asset-view-switch">
@@ -46,6 +48,6 @@ export function AssetBrowserNavigation(props: {
           options={[{ value: 'list', label: message('assets.view.list'), icon: List }, { value: 'grid', label: message('assets.view.grid'), icon: Grid2X2 }]} />
       </div></Show>
     </div>
-    <Show when={props.selectedId !== 'all-mounts' && !props.recursive}><p class="asset-scope" data-testid="asset-scope">{message('assets.scope.this')}</p></Show>
+    <Show when={!props.hideScope && props.selectedId !== 'all-mounts' && !props.recursive}><p class="asset-scope" data-testid="asset-scope">{message('assets.scope.this')}</p></Show>
   </div>
 }

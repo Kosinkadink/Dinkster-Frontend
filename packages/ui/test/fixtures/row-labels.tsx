@@ -20,13 +20,13 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { CanvasRowField } from '../../src/canvas-field.js'
 
-export function mountTyping() {
+export function mountTyping(wholeLabel = false) {
   const container = document.createElement('div')
   document.body.replaceChildren(container)
   const [value, setValue] = createSignal('1')
   const dispose = render(() => <CanvasRowField look="flat-title" rowWidth={222}
     label="A considerably longer field name" subgraphMark value={value()} initialValue="1"
-    onInput={setValue} inputLabel="Drag name" onStep={() => undefined} place="right" sideTop={0} />, container)
+    onInput={setValue} inputLabel="Drag name" onStep={() => undefined} place="right" sideTop={0} wholeLabel={wholeLabel} />, container)
   return { dispose }
 }
 

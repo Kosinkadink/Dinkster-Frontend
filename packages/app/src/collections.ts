@@ -402,7 +402,7 @@ const blueprintEntry = (r: LibraryRecord, backend: Backend): CollectionEntry => 
   id: r.id,
   owner: backend.id,
   title: r.name,
-  subtitle: `Saved ${formatCollectionDate(r.modified * 1000)}`,
+  subtitle: `Modified ${formatCollectionRowDate(r.modified * 1000)}`,
   actions: [{ id: 'rename', label: 'Rename', icon: 'pencil' }, { id: 'remove', label: 'Remove', icon: 'trash-2' }],
 })
 

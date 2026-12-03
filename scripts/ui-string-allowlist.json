@@ -241,12 +241,6 @@
     "text:image",
     "text:x"
   ],
-  "Model3dPosterImage.tsx": [
-    "attribute:alt:3D model preview",
-    "attribute:label:Download model",
-    "text:3D preview unavailable.",
-    "text:Rendering 3D preview..."
-  ],
   "NodePalette.tsx": [
     "text:x"
   ],

@@ -460,10 +460,10 @@ test('with a page tab in front Runs shows all workflows, and the earlier choice 
   await chooseRunScope(page, 'workflow')
   await expect(page.getByTestId('runs-panel')).toContainText('No runs for this workflow')
   const workflowTab = await page.evaluate(() => window.__dinksterTest!.app.activeTabId.get())
-  const boardTab = await page.evaluate(() => {
+  const boardTab = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.settings.set('features.board.enabled', true)
-    ;(app.commands.get('board.new') as { id: string; run(): void }).run()
+    await (app.commands.get('board.new') as { id: string; run(): Promise<void> }).run()
     return app.activeTabId.get()
   })
   await expect(page.locator('.board-page-canvas')).toBeVisible()
