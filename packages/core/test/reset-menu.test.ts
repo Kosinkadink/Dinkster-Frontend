@@ -10,8 +10,14 @@ import type { Json, WorkflowDocument } from '../src/format/document.js'
 import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId } from '../src/ids.js'
 import { type MenuActionItem, type MenuContext, type MenuItem, type MenuTarget } from '../src/menus/contract.js'
 import { resetMenuContributions } from '../src/menus/reset-items.js'
-import { defaultValuesOf } from '../src/schema/body.js'
+import { defaultValuesOf, initialValuesOf } from '../src/schema/body.js'
 import type { BodyRow, NodeSchema, SchemaResolver } from '../src/index.js'
+import { compile, documentResolver } from '../src/compile/compile.js'
+import { coreCommandRegistry } from '../src/commands/core-commands.js'
+import { DocumentStore } from '../src/commands/store.js'
+import { boundaryOf, type BoundaryItem } from '../src/format/document.js'
+import { asConnectionId } from '../src/ids.js'
+import { inputsOf } from '../src/schema/model.js'
 
 const tunableSchema: NodeSchema = {
   type: 'Tunable',
@@ -112,6 +118,77 @@ const valuesOf = (item: MenuItem) => {
   if (action.kind !== 'command') throw new Error(`expected '${item.id}' to dispatch a command`)
   return action.invocation as { command: string; params: { values: Record<string, Json> } }
 }
+
+describe('subgraph default inheritance', () => {
+  const numberSchema: NodeSchema = { ...tunableSchema, isOutputNode: true, body: [
+    { kind: 'input', id: 'steps', type: { kind: 'concrete', name: 'INT' }, optional: false,
+      widget: { widgetType: 'INT', options: {}, default: 1 } },
+  ] }
+  const resolve: SchemaResolver = (type) => type === 'Tunable' ? numberSchema : undefined
+  const storeFor = () => {
+    const doc = docWith({ steps: 1 })
+    const graph = doc.graphs.g0!
+    const boundary = boundaryOf([{ id: 'steps', binds: { kind: 'port', node: 'n1', port: 'steps' }, promoted: true } as unknown as BoundaryItem], [])
+    return new DocumentStore({ ...doc, graphs: {
+      g0: { ...graph, nodes: {} },
+      sub: { ...graph, id: asGraphDefId('sub'), boundary },
+      outer: { ...graph, id: asGraphDefId('outer'), boundary,
+        nodes: { n1: { id: asNodeId('n1'), type: '#sub', values: { steps: 2 } } } },
+    } }, coreCommandRegistry())
+  }
+  const run = (store: DocumentStore) => {
+    const result = compile({ document: store.doc, resolve, revision: store.revision,
+      connection: asConnectionId('c0'), schemaHash: 'h', scope: { kind: 'full' } })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) throw new Error('compile failed')
+    return Object.values(result.artifact.prompt).map((node) => node.inputs.steps)
+  }
+  const shown = (store: DocumentStore, graphId: string, nodeId: string) => {
+    const node = store.doc.graphs[graphId]!.nodes[nodeId]!
+    return node.values.steps ?? inputsOf(documentResolver(store.doc, resolve)(node.type)!)[0]!.widget!.default
+  }
+
+  it('an untouched placed use follows a changed default while an edited use keeps its value', () => {
+    const store = storeFor()
+    const schema = documentResolver(store.doc, resolve)('#sub')!
+    expect(store.dispatch({ command: 'node.add', params: { graphId: 'g0', type: '#sub', position: { x: 0, y: 0 }, values: initialValuesOf(schema) as Record<string, Json> } }).ok).toBe(true)
+    expect(store.dispatch({ command: 'node.add', params: { graphId: 'g0', type: '#sub', position: { x: 300, y: 0 }, values: { steps: 6 } } }).ok).toBe(true)
+    expect(run(store)).toEqual([1, 6])
+    expect(store.dispatch({ command: 'node.setValue', params: { graphId: 'sub', nodeId: 'n1', inputId: 'steps', value: 9 } }).ok).toBe(true)
+    const [untouched, edited] = Object.keys(store.doc.graphs.g0!.nodes)
+    expect(shown(store, 'g0', untouched!)).toBe(9)
+    expect(shown(store, 'g0', edited!)).toBe(6)
+    expect(run(store)).toEqual([9, 6])
+  })
+
+  it('reset clears each nested use, even when its own value equals the default, and follows the innermost default', () => {
+    const store = storeFor()
+    expect(store.dispatch({ command: 'node.add', params: { graphId: 'g0', type: '#outer', position: { x: 0, y: 0 }, values: { steps: 3 } } }).ok).toBe(true)
+    const top = Object.keys(store.doc.graphs.g0!.nodes)[0]!
+    const reset = (graphId: string, nodeId: string) => {
+      const item = resetMenuContributions(() => resolve)[0]!.resolve({
+        ...ctx(widgetTarget('steps'), {}), doc: store.doc, graphId,
+        target: { kind: 'widget', nodeId, inputId: 'steps' },
+      })[0] as MenuActionItem
+      expect(item.disabled).not.toBe(true)
+      if (item.action.kind !== 'command') throw new Error('reset must be a command')
+      expect(store.dispatch(item.action.invocation).ok).toBe(true)
+    }
+    expect(run(store)).toEqual([3])
+    reset('g0', top)
+    expect(run(store)).toEqual([2])
+    reset('outer', 'n1')
+    expect(run(store)).toEqual([1])
+    expect(store.dispatch({ command: 'node.setValue', params: { graphId: 'sub', nodeId: 'n1', inputId: 'steps', value: 7 } }).ok).toBe(true)
+    expect(shown(store, 'g0', top)).toBe(7)
+    expect(shown(store, 'outer', 'n1')).toBe(7)
+    expect(run(store)).toEqual([7])
+    expect(store.dispatch({ command: 'node.setValue', params: { graphId: 'outer', nodeId: 'n1', inputId: 'steps', value: 7 } }).ok).toBe(true)
+    reset('outer', 'n1')
+    expect(store.dispatch({ command: 'node.setValue', params: { graphId: 'sub', nodeId: 'n1', inputId: 'steps', value: 8 } }).ok).toBe(true)
+    expect(run(store)).toEqual([8])
+  })
+})
 
 describe('reset menu contributions', () => {
   it.each([undefined, null])('resets a save target or one part with Mount default %s without changing wired or unrelated fields', (mountDefault) => {

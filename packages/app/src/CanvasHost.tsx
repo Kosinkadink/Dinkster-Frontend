@@ -99,6 +99,7 @@ import {
   createTransactionBuilder,
   executeCommand,
   defaultValuesOf,
+  initialValuesOf,
   formatByteProgress,
   formatByteSize,
   hasKnownLinkDropAnchorType,
@@ -5617,9 +5618,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // Registry state can change after the palette opens. Preserve the old
       // unresolved-node fallback rather than turning that narrow race into a
       // silent no-op; only known schemas can contribute defaults or state.
-      const values = { ...(virtualKind?.defaultValues ?? (schema ? (defaultValuesOf(schema) as Record<string, Json>) : {})), ...startValues }
+      const values = { ...(virtualKind?.defaultValues ?? (schema ? (initialValuesOf(schema) as Record<string, Json>) : {})), ...startValues }
       const dynamic = schema ? initialDynamicStateOf(schema) : {}
-      const fileFields = schema === undefined || virtualKind !== undefined ? []
+      const fileFields = schema === undefined || schema.source === 'subgraph' || virtualKind !== undefined ? []
         : elabInputsOf(elaborateInterface(schema, { values, dynamic }))
           .filter((field) => assetQuickListAllowed(field.spec.widget, field.spec.type) &&
             !Object.hasOwn(startValues ?? {}, valueKeyOf(field)) &&
