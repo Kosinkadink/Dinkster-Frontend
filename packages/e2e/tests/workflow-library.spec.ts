@@ -491,7 +491,8 @@ test('wheel scrolling keeps the current Library row, and node help leaves and re
   await expect(library).toBeHidden()
   const canvas = page.getByTestId('graph-canvas')
   const canvasBox = (await canvas.boundingBox())!
-  await page.mouse.dblclick(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2)
+  // The empty canvas's centered template button is not a node-search target.
+  await canvas.dblclick({ position: { x: canvasBox.width / 4, y: canvasBox.height / 4 } })
   const search = page.getByTestId('node-palette')
   const current = search.locator('[role="option"][aria-selected="true"]')
   const preview = search.getByTestId('search-preview')
@@ -501,7 +502,7 @@ test('wheel scrolling keeps the current Library row, and node help leaves and re
   const resultsBox = (await results.boundingBox())!
   await page.mouse.move(resultsBox.x + resultsBox.width / 2, resultsBox.y + 20)
   await page.mouse.wheel(0, 650)
-  await expect.poll(async () => (await current.boundingBox())!.y + (await current.boundingBox())!.height).toBeLessThan(resultsBox.y)
+  await expect(current).not.toBeInViewport()
   await expect(preview).toBeHidden()
   await page.screenshot({ path: testInfo.outputPath('node-row-out.png') })
   await page.mouse.wheel(0, -650)
