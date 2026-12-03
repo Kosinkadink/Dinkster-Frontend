@@ -592,7 +592,18 @@ export function CanvasRowField(
     let opening = true
     let live = true
     const fit = (): void => {
-      if (!live || props.wrapLabel) return
+      if (!live) return
+      if (props.wrapLabel) {
+        // A wrapping row's control is as wide as its content, so it shares the
+        // name's line when both fit. Without field-sizing (Firefox) the control
+        // would take its default width; give it the content width instead.
+        if (CSS.supports('field-sizing', 'content')) return
+        const style = getComputedStyle(input)
+        ctx.font = `${props.value ? '' : 'italic '}${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+        input.style.width = `${Math.ceil(measureWidth(ctx, props.value || props.placeholder || ''))
+          + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)}px`
+        return
+      }
       const row = label.parentElement!
       row.dataset.fittedName = 'true'
       const font = getComputedStyle(label)
