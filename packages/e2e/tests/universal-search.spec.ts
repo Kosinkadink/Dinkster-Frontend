@@ -10,6 +10,12 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(proofDir, `${name}.png`), animations: 'disabled' })
 }
 
+async function useNativeProject(page: Page): Promise<void> {
+  for (const path of ['/api/projects?limit=100', '/api/projects/default', '/api/projects/default/needs']) {
+    await page.unroute(path)
+  }
+}
+
 test.beforeEach(async ({ page }) => {
   await mockProjectPacks(page)
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
@@ -17,14 +23,17 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('opens universal search without stale help, restores Tab help and runs a command', async ({ page }) => {
+  await useNativeProject(page)
   await page.goto('/')
+  await waitForWorkspaceReady(page)
   const trigger = page.getByTestId('topbar-search')
   const tooltip = page.getByTestId('app-tooltip')
   const tabs = page.getByTestId('tab-bar').locator('.tab-select')
   await tabs.first().focus()
   await tabs.first().press('ArrowRight')
   await expect(tabs.nth(1)).toBeFocused()
-  await expect(tooltip).toContainText('Subgraph')
+  await expect(tooltip.locator('img')).toBeVisible()
+  await expect(tooltip).toHaveText('')
   await page.mouse.click(900, 700)
   await expect(tooltip).toHaveCount(0)
   await trigger.focus()
@@ -92,6 +101,7 @@ nativeTest('Ctrl+K opens from the canvas but remains suppressed while typing', a
 })
 
 test('node search ghost appears at the selection cursor with zero movement and Escape clears placement affordances', async ({ page }) => {
+  await useNativeProject(page)
   await page.goto('/')
   // Placement needs the app bridge and node schemas; wait for readiness.
   await waitForWorkspaceReady(page)
@@ -367,6 +377,7 @@ test('manifest-gated extension providers are kinds of their own, show no preview
 })
 
 test('Search Dinkster keeps the node title center under the placement click at every canvas zoom', async ({ page }) => {
+  await useNativeProject(page)
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
