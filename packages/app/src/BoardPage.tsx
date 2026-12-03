@@ -572,7 +572,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
           value={destination()} disabled={busy()} onChange={setDestination} />
         <ProductActionFooter>
           <ProductButton icon={X} type="button" onClick={cancelImport}>{t('canvasImport.cancel')}</ProductButton>
-          <ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" loading={busy()}
+          <ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" autofocus loading={busy()}
             onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton>
         </ProductActionFooter>
       </div>

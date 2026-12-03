@@ -9650,7 +9650,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             value={canvasDestination()} onChange={setCanvasDestination} />
           <ProductActionFooter>
             <ProductButton icon={X} type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
-            <ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
+            <ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" autofocus onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton>
           </ProductActionFooter>
         </div>
       </ModalSurface>}</Show>
