@@ -30,6 +30,7 @@ async function importExample(page: Page, file: string): Promise<void> {
   }
   const chooserPromise = page.waitForEvent('filechooser')
   await page.getByTestId('dinkster-menu-button').click()
+  await page.locator('[data-item-id="appMenu.file"]').hover()
   await page.locator('[data-item-id="workflow.importFile"]').click()
   const chooser = await chooserPromise
   await chooser.setFiles(`${EXAMPLES_ROOT}${file}`)

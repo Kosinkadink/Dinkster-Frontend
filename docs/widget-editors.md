@@ -80,7 +80,7 @@ document command is accepted. Pending content is inert and duplicate commits
 are ignored. A refusal keeps the exact draft and shows an inline error for
 retry. Escape, outside dismissal and modal close dismiss only the editor;
 they do not cancel a submitted command. A completed command cannot close a
-replacement editor. Combo menu and branch-label edits and video edit batches
+replacement editor. Combo menu and branch-label edits
 use the same acceptance path. Explicit refresh selection closes a multi-combo
 only after acceptance. Single refresh does not request closure, but a document
 change can still dismiss its stale canvas anchor.

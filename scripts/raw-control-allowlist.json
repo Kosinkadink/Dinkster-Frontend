@@ -1,7 +1,7 @@
 {
   "issue": 382,
   "ceilings": {
-    "rawControl": 149,
+    "rawControl": 147,
     "inlineStyle": 65,
     "cssLiteral": 65
   },
@@ -235,12 +235,6 @@
       "issue": 382
     },
     {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/VideoEditEditor.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
       "kind": "rawControl",
       "path": "packages/app/src/VideoPreview.tsx",
       "count": 5,
@@ -250,12 +244,6 @@
       "kind": "inlineStyle",
       "path": "packages/app/src/WidgetEditorController.tsx",
       "count": 3,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/WorkflowQueueControl.tsx",
-      "count": 2,
       "issue": 382
     },
     {

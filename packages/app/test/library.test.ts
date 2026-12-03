@@ -1589,6 +1589,47 @@ describe('saveWorkflow', () => {
     expect(create).toHaveBeenCalledTimes(2)
   })
 
+  it('Save As keeps the saved original, saves unsaved edits as a new workflow, and shows it in the same tab', async () => {
+    const { backend, tab } = await nativeSetup()
+    const other = await app.createWorkflow()
+    app.activeTabId.set(tab.id)
+    const titles = app.tabs.get().map((open) => open.title)
+    const records: LibraryRecord[] = []
+    vi.spyOn(backend.connection, 'listLibrary').mockImplementation(async () => ({ records: [...records] }))
+    const upload = vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValueOnce(DIGEST).mockResolvedValue(DIGEST2)
+    const create = vi.spyOn(backend.connection, 'createLibraryRecord').mockImplementation(async (args) => {
+      const saved = record({ ...args, id: `r${records.length + 1}` })
+      records.push(saved)
+      return saved
+    })
+    const patch = vi.spyOn(backend.connection, 'patchLibraryRecord')
+      .mockResolvedValue({ ok: true, record: record({ id: 'r2', name: 'Chain copy', digest: DIGEST2, revision: 2 }) })
+    expect(await app.saveWorkflow(tab.id)).toBe(true)
+    expect((await app.dispatchTo(tab, { command: 'node.move', params: { graphId: 'g0', positions: { n0: { x: 25, y: 25 } } } })).ok).toBe(true)
+
+    expect(await app.saveWorkflowAs(tab.id, 'Chain')).toBe('A workflow with this name already exists.')
+    expect(await app.saveWorkflowAs(tab.id, other.title)).toBe('A workflow with this name already exists.')
+    expect(await app.saveWorkflowAs(tab.id, ' Chain copy ')).toBeUndefined()
+
+    expect(patch).not.toHaveBeenCalled()
+    expect(records.map(({ id, name, digest }) => ({ id, name, digest }))).toEqual([
+      { id: 'r1', name: 'Chain', digest: DIGEST },
+      { id: 'r2', name: 'Chain copy', digest: DIGEST2 },
+    ])
+    const saved = JSON.parse(upload.mock.calls[1]![0] as string) as { lineage: string; view: { graphs: Record<string, { nodes: Record<string, { position: unknown }> }> } }
+    expect(saved.view.graphs['g0']!.nodes['n0']!.position).toEqual({ x: 25, y: 25 })
+    expect(saved.lineage).not.toBe(tab.id)
+    const copy = app.activeTab()!
+    expect(app.tabs.get().map((open) => open.title)).toEqual(titles.map((title) => title === 'Chain' ? 'Chain copy' : title))
+    expect(copy.id).toBe(saved.lineage)
+    expect(app.isTabDirty(copy.id)).toBe(false)
+
+    expect((await app.dispatchTo(copy, { command: 'node.move', params: { graphId: 'g0', positions: { n0: { x: 50, y: 50 } } } })).ok).toBe(true)
+    expect(await app.saveWorkflow(copy.id)).toBe(true)
+    expect(patch).toHaveBeenCalledWith('r2', expect.objectContaining({ revision: 1 }))
+    expect(create).toHaveBeenCalledTimes(2)
+  })
+
   it('failures land in Problems and return false', async () => {
     const { backend, tab } = (await nativeSetup())
     app.reportProblems(tab.id, [diag('info', 'import', 'import.notice', 'Sampler: saved seed format is upgraded')])

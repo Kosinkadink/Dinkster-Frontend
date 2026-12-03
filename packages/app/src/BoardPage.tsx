@@ -410,7 +410,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     <div class="board-page-canvas"><ProductBoard
     fill
     store={props.entry.session}
-    start={{ message: t('board.start.message'), media: t('board.addMedia'), workflow: t('board.addWorkflow'), note: t('board.addNote') }}
+    start={{ hint: t('board.start.message'), or: t('templatesEntry.or'), workflow: t('board.start.addWorkflow') }}
     wheelNavigationMode={wheelNavigationMode()}
     pendingRuns={pendingRuns()}
     sectionRun={(id) => {

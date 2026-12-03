@@ -1426,6 +1426,7 @@ export interface CollabTabState {
   readonly presence: PresenceChannel
 }
 
+const SAVE_AS_UNAVAILABLE = 'This workflow could not be saved under a new name. Try again.'
 let newWorkflowOrdinal = 0
 
 /** Build a schema-independent document for New and native clean startup. */
@@ -3551,6 +3552,14 @@ export class AppState {
       }
       const tab = activeTabNow()
       return tab !== undefined && !isReadOnlyTab(tab) && this.backendForTab(tab).protocol === 'dinkster'
+    })
+    register('workflow.saveAs', 'command.workflow.saveAs', 'Ctrl+Shift+S', () => {
+      const tab = activeTabNow()
+      if (tab) this.saveAsRequest.set(tab.id)
+    }, () => {
+      const tab = activeTabNow()
+      return tab !== undefined && !isReadOnlyTab(tab) && [GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(tab.editorKind) &&
+        this.backendForTab(tab).protocol === 'dinkster'
     })
     register('workflow.open', 'command.workflow.open', 'Ctrl+O', () => {
       setPanelOpen(this.panels, this.dock, 'library', 'left', true)
@@ -6925,6 +6934,43 @@ export class AppState {
     return copy && this.tabs.get().find((tab) => tab.id === copy.id)
   }
 
+  /**
+   * Save a live tab's document, with its unsaved changes, as a new library
+   * workflow named `title`. The new workflow takes the tab's place; the
+   * library workflow the tab showed keeps its last saved state. Returns the
+   * problem to show in the name field, if any.
+   */
+  async saveWorkflowAs(tabId: string, title: string): Promise<string | undefined> {
+    const requested = this.tabs.get().find((tab) => tab.id === tabId)
+    title = title.trim()
+    if (!requested || !title || isReadOnlyTab(requested) || ![GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(requested.editorKind))
+      return SAVE_AS_UNAVAILABLE
+    const unavailable = this.saveUnavailableReason(requested)
+    if (unavailable !== undefined) return unavailable
+    const backend = this.backendForTab(requested)
+    if (backend.protocol !== 'dinkster') return SAVE_AS_UNAVAILABLE
+    // Unlike a rename, the name of the workflow being saved from is taken too.
+    const records = await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE)
+    if (records.some((record) => record.name === title) ||
+      this.tabs.get().some((tab) => !isReadOnlyTab(tab) && tab.title === title)) return DUPLICATE_WORKFLOW_NAME
+    // The tab may have been promoted or renamed while names loaded; follow its document.
+    const source = this.liveTabContinuing(requested.store)
+    if (!source || this.backendForTab(source) !== backend) return SAVE_AS_UNAVAILABLE
+    let lineage: LineageId
+    do lineage = asLineageId(`${source.store.doc.lineage}-copy-${Date.now()}-${++newWorkflowOrdinal}`)
+    while (this.tabs.get().some((tab) => tab.id === lineage))
+    const stillWanted = this.beginDocumentOpen()
+    const prepared = this.prepareDocumentOpen({ ...source.store.doc, lineage }, title, backend)
+    if (!prepared.ok) return SAVE_AS_UNAVAILABLE
+    // A later open can supersede the promotion wait after the copy already took the tab's place.
+    const copy = await this.publishOpenedDocument(prepared, backend, stillWanted, backend, true, source) ??
+      this.tabs.get().find((tab) => tab.id === lineage)
+    if (!copy) return SAVE_AS_UNAVAILABLE
+    if (source.editorKind === APP_EDITOR_KIND) this.setTabEditorKind(copy.id, APP_EDITOR_KIND)
+    if (source.appArrange === true) this.setTabAppArrange(copy.id, true)
+    await this.saveWorkflow(copy.id)
+  }
+
   openEditorForBinding(tabId: string, context: EditorBindingContext): boolean {
     const binding = this.editorBindings.resolve(context, (candidate) =>
       this.extensionEditorIds.has(candidate.editor) && this.editors.get(candidate.editor) !== undefined)
@@ -7364,9 +7410,25 @@ export class AppState {
     return outcome
   }
 
+  /**
+   * Writes that go with a person's own edit, in its undo step: an open Crop
+   * or Trim picture stores the size it last knew only this way, never when
+   * the picture merely opens or its source changes. Each sees the document
+   * the edit alone would make.
+   */
+  readonly editCompanions = new Set<(tab: Tab, invocation: CommandInvocation, after: WorkflowDocument) => CommandInvocation | undefined>()
+
   /** A direct edit, its declared steps and numeric corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return this.dispatchTo(tab, invocation, reportFailure)
+    const alone = this.editCompanions.size > 0 ? tab.store.prepareDispatch?.(invocation) : undefined
+    const after = alone === undefined ? tab.store.doc : alone.ok ? alone.document : undefined
+    const companions = after === undefined ? [] : [...this.editCompanions].flatMap((companion) => companion(tab, invocation, after) ?? [])
+    if (companions.length > 0) invocation = { command: 'batch', params: { invocations: [
+      ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
+        : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
+      ...companions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
+    ] } }
     const store = tab.store
     const prepared = store.prepareDispatch?.(invocation)
     if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
@@ -7380,7 +7442,8 @@ export class AppState {
     if (parts.length > 0) {
       let stored: Extract<CommandOutcome, { ok: true }> | undefined
       return runSteps(store, parts, host, {
-        onEdit: true, noWait: true, lead: [invocation],
+        onEdit: true, noWait: true,
+        lead: invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [invocation],
         dispatch: (invocation) => this.dispatchCorrectedEditTo(tab, invocation, reportFailure),
         unchanged: (document) => tab.store === store && document === prepared.currentDocument,
         stillCurrent: () => this.tabs.get().includes(tab) && tab.store === store,
@@ -9178,6 +9241,8 @@ export class AppState {
   private readonly saveChains = new Map<string, Promise<boolean>>()
 
   readonly documentNameProblems = createSignal<ReadonlyMap<string, string>>(new Map())
+  /** The tab whose name field asks for the name of a Save As. */
+  readonly saveAsRequest = createSignal<string | undefined>(undefined)
 
   private async workflowNameProblem(tab: Tab, title: string): Promise<string | undefined> {
     const backend = this.backendForTab(tab)
@@ -9833,12 +9898,14 @@ export class AppState {
    * from the engine, whichever was recorded last.
    */
   async loadKeptSchemas(): Promise<void> {
+    const project = activeProjectId()
     await Promise.all(this.backends.get().map(async (backend) => {
       const kept = newerKeptTable(...await Promise.all([
-        readKeptSchemas(backend.baseUrl, activeProjectId()),
+        readKeptSchemas(backend.baseUrl, project),
         backend.connection.fetchProvisionalSchemas(),
       ]))
-      if (kept === undefined || backend.registry.get() !== undefined) return
+      if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) ||
+          kept === undefined || backend.registry.get() !== undefined) return
       backend.keptRegistry.set(keptRegistry(backend.id, kept))
     }))
   }

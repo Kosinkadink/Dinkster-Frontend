@@ -205,8 +205,9 @@ default or whether it is required; an overriding field is checked against the
 shared row's type. Shared rows hold values: a Section, Row, Note, Button or
 Editor there is refused at load. Different options may each hold a section,
 note, button or editor with one id, since only one option shows. Without a
-leader it draws a dropdown of its options; changing it stores the new key
-(`dynamic.selectOption`) as one undo step. A choice with a leader formula has
+leader it draws a dropdown of its options, or the on/off switch when it is
+required and its two options are exactly `off` and `on`; changing it stores
+the new key (`dynamic.selectOption`) as one undo step. A choice with a leader formula has
 no dropdown: the formula over stored values and link state gives the key.
 
 A required choice always has a stored key. A new node stores its start key

@@ -40,6 +40,16 @@ export function AudioTransport(props: {
   const [batch, setBatch] = createSignal(0)
   const [loop, setLoop] = createSignal(false)
   const [gain, setGain] = createSignal(1)
+  createEffect(() => {
+    if (!playing()) return
+    let frame: number
+    const update = () => {
+      if (!busy()) setTime(start + (element?.currentTime ?? 0))
+      frame = requestAnimationFrame(update)
+    }
+    frame = requestAnimationFrame(update)
+    onCleanup(() => cancelAnimationFrame(frame))
+  })
   const meta = () => props.media.audio?.meta ?? {}
   const duration = () => props.media.audio ? audioNumber(meta(), 'duration') ?? 0 : nativeDuration()
   createEffect(() => props.onDuration?.(duration()))

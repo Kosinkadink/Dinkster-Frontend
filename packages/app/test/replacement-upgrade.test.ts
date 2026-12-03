@@ -265,6 +265,11 @@ describe('native open-time replacement', () => {
     expect(tab.store.canUndo).toBe(false)
     expect(tab.store.redo()).toBe(true)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
+    // The same edit inside a batch, as a picture sends it with the size it knows.
+    expect(tab.store.undo()).toBe(true)
+    expect((await app.dispatchEditTo(tab, { command: 'batch', params: { invocations: [{ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' } }] } })).ok).toBe(true)
+    expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127 })
   })
 
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {

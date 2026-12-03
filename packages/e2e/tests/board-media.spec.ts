@@ -92,10 +92,10 @@ test('adds existing mixed media at the Board Add point as one undo step without 
     await waitForWorkspaceReady(page)
     await page.getByRole('button', { name: 'Close Inspector panels', exact: true }).click()
     await expect(page.getByRole('complementary', { name: 'Inspector panels', exact: true })).toHaveCount(0)
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const app = window.__dinksterTest!.app
       app.settings.set('features.board.enabled', true)
-      ;(app.commands.get('board.new') as { id: string; run(): void }).run()
+      await (app.commands.get('board.new') as { id: string; run(): Promise<void> }).run()
     })
     const before = await page.evaluate(() => window.__dinksterTest!.app.boards.entries.get().at(-1)!.session.doc)
     const insertion = await board.evaluate((element) => {
@@ -105,11 +105,6 @@ test('adds existing mixed media at the Board Add point as one undo step without 
         .matrixTransform(world.getScreenCTM()!.inverse())
       return { x: point.x, y: point.y }
     })
-    await board.getByRole('button', { name: 'Add media', exact: true }).click()
-    await expect(picker).toBeVisible()
-    await expect(picker.getByTestId('collection-entry').filter({ hasText: 'Board chimes.wav' })).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(picker).toHaveCount(0)
     await board.getByRole('button', { name: 'Add', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Media', exact: true }).click()
     await expect(picker).toBeVisible()

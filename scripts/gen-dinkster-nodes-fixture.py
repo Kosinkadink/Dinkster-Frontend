@@ -36,7 +36,6 @@ from dinkster_schema import (  # noqa: E402
     TypeExpr,
     schema_to_wire,
 )
-from dinkster_values import VIDEO_EDIT_TYPE, CustomWidgetDescriptor  # noqa: E402
 
 INT = TypeExpr.concrete("INT")
 FLOAT = TypeExpr.concrete("FLOAT")
@@ -64,20 +63,6 @@ schemas = [
             Input("enabled", BOOLEAN, default=True),
             Input("image", IMAGE, required=False),
             Output("out", STRING),
-        ),
-    ),
-    NodeSchema(
-        node_type="test.editor_metadata",
-        display_name="Editor Metadata",
-        category="test",
-        editor_role="video-edit",
-        body=(
-            Input(
-                "edit",
-                TypeExpr.concrete(VIDEO_EDIT_TYPE),
-                required=False,
-                widget=CustomWidgetDescriptor("VIDEO_EDIT", {"features": ["trim", "crop"]}),
-            ),
         ),
     ),
     # Absence: onAbsent policies + optional outputs.
