@@ -49,7 +49,7 @@ const SCALAR_NOUN: Readonly<Record<string, string>> = {
   BOOLEAN: 'switch',
   COMBO: 'text',
 }
-const JSON_TYPES = new Set(['DICT', 'ARRAY'])
+const JSON_TYPES = new Set(['DICT', 'ARRAY', 'json'])
 
 const characters = (text: string): number => [...text].length
 const scalarText = (value: unknown): string =>

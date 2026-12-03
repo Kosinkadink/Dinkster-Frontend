@@ -3471,5 +3471,6 @@
   "preview.value.listOf.text": "{amount} 段文本的列表",
   "preview.value.listOf.number": "{amount} 个数字的列表",
   "preview.value.listOf.switch": "{amount} 个开关的列表",
+  "preview.value.items": "{amount} 项",
   "preview.value.copy": "复制为文本"
 }

@@ -1171,16 +1171,23 @@ export function NodeMediaOverlay(props: {
 
 /** One json member: a branch opens and closes, a leaf shows its value. */
 function JsonTreeNode(props: { readonly name: string; readonly value: unknown; readonly open?: boolean }) {
+  const message = useAppMessage()
   const branch = () => props.value !== null && typeof props.value === 'object'
   const entries = (): readonly (readonly [string, unknown])[] => Array.isArray(props.value)
     ? props.value.map((item, index) => [String(index + 1), item] as const)
     : Object.entries(props.value as Record<string, unknown>)
-  const leaf = (): string => typeof props.value === 'string' ? JSON.stringify(props.value) : String(props.value)
+  const leafText = (value: unknown): string => typeof value === 'string' ? JSON.stringify(value) : String(value)
+  // A closed branch states what it holds: a count for an array, its first
+  // two plain values for an object.
+  const summary = (): string => Array.isArray(props.value)
+    ? message('preview.value.items', { count: props.value.length, amount: String(props.value.length) })
+    : entries().map(([, value]) => value).filter((value) => value === null || typeof value !== 'object').slice(0, 2).map(leafText).join(', ')
   return (
     <Show when={branch()} fallback={
-      <div class="node-value-json-leaf"><span class="node-value-json-key">{props.name}</span><span class="node-value-json-value">{leaf()}</span></div>
+      <div class="node-value-json-leaf"><span class="node-value-json-key">{props.name}</span><span class="node-value-json-value">{leafText(props.value)}</span></div>
     }>
-      <ProductDisclosure open={props.open === true} title={<span class="node-value-json-key">{props.name}</span>}>
+      <ProductDisclosure surface="node-value-json" open={props.open === true}
+        title={<><span class="node-value-json-key">{props.name}</span><span class="node-value-json-value">{summary()}</span></>}>
         <For each={entries()}>{([name, value]) => <JsonTreeNode name={name} value={value} />}</For>
       </ProductDisclosure>
     </Show>
