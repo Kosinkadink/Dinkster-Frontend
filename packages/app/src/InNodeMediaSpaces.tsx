@@ -82,7 +82,7 @@ export function CropSpace(props: MediaSpaceProps) {
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
-      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video} inset={CANVAS_CROP_REACH}
+      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video} inset={CANVAS_CROP_REACH} checker
         sourceBox={source().media.box} frames={source().media.frames} sourceFps={source().sourceFps} fps={source().media.fps}
         onError={() => setFailed(true)}>
         <Show when={draft() ?? normalized()}>{(box) => <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}
