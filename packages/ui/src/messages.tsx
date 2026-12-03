@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-solid'
 import Check from 'lucide-solid/icons/check'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Info from 'lucide-solid/icons/info'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
 import {
@@ -70,6 +71,29 @@ export function ProductPanelMessage(props: {
     </Show>
     <span class="dinkster-panel-message-copy">{props.message}<Show when={props.action}>{' '}<span class="dinkster-message-actions">{props.action}</span></Show></span>
   </div>
+}
+
+/**
+ * A failed late answer, shown in the place its value belongs: an error icon, a
+ * few words and an optional small Try again button. It is one text line tall,
+ * so it moves nothing around it.
+ */
+export function ProductInlineProblem(props: {
+  message: string
+  onRetry?: (() => void) | undefined
+  retryDisabled?: boolean
+}) {
+  const strings = useProductStrings()
+  return (
+    <span class="dinkster-inline-problem" role="alert">
+      <ProductIcon icon={CircleAlert} />
+      <span>{props.message}</span>
+      <Show when={props.onRetry}>
+        {(retry) => <ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
+          disabled={props.retryDisabled} onClick={() => retry()()} />}
+      </Show>
+    </span>
+  )
 }
 
 export function ProductNotice(props: {
