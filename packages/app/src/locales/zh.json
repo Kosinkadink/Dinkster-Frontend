@@ -814,7 +814,7 @@
   "modelSettings.editNotice": "更改适用于所有项目中的此文件夹。允许下载后模型可保存到这里；不会移动或删除任何文件。",
   "modelSettings.staleEdit": "编辑期间此位置已更改。请刷新文件夹，重新打开编辑后再保存。",
   "modelSettings.description": "所有项目共享的模型文件夹。ComfyUI 模型文件夹可直接使用，并可保持只读。",
-  "modelSettings.project": "“使用者”适用于所有项目；每个文件夹的使用开关只更改此项目。",
+  "modelSettings.project": "“使用者”适用于所有项目。每个文件夹下的“在此项目中使用 ...”复选框只更改此项目。",
   "modelSettings.restart": "文件夹更改将在引擎重启后生效。",
   "modelSettings.download": "默认下载文件夹",
   "modelSettings.noDownload": "没有允许下载的文件夹。添加一个即可下载模型；只读文件夹中已有的模型仍可使用。",
