@@ -7434,7 +7434,7 @@ export class AppState {
     const alone = this.editCompanions.size > 0 ? tab.store.prepareDispatch?.(invocation) : undefined
     const after = alone === undefined ? tab.store.doc : alone.ok ? alone.document : undefined
     const companions = after === undefined ? [] : [...this.editCompanions].flatMap((companion) => companion(tab, invocation, after) ?? [])
-    if (companions.length > 0) invocation = { command: 'batch', params: { invocations: [
+    if (companions.length > 0) invocation = { ...invocation, command: 'batch', params: { invocations: [
       ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
         : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
       ...companions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
