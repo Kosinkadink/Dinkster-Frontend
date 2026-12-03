@@ -1947,35 +1947,55 @@ export class CanvasRenderer {
 
   /**
    * Live toolbox placement, or undefined when hidden: no buttons, no node
-   * selection, or a gesture in flight (drags/marquee/link ghosts) - chrome
-   * must never sit under an active gesture. One shared answer for drawing
-   * AND hit-testing, so a click can never land on an invisible button.
+   * selection, or a marquee, wire or resize in flight - chrome must never
+   * sit under an active gesture. It stays through node drags and follows
+   * the selection where this frame paints it: drag offsets, open-in-place
+   * and fold morphs, and the grow-in of placed nodes. One shared answer for
+   * drawing AND hit-testing, so a click can never land on an invisible button.
    */
   getToolboxLayout(): ToolboxLayout | undefined {
     if (this.toolbox.length === 0) return undefined
     if (this.getDetailLevel() === 'overview') return undefined
     const o = this.overlay
-    if (o.dragOffsets || o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview) return undefined
+    if (o.marquee || o.ghostLink || o.ghostLinks || o.resizePreview) return undefined
     if (!o.selection || o.selection.size === 0) return undefined
     const union = this.selectionUnionOutlineRect()
     const unionOuterTop = union
       ? union.y - MULTI_SELECTION_OUTLINE_STROKE_WIDTH / this.viewport.scale / 2
       : undefined
+    const off = (id: string) => o.dragOffsets?.get(id) ?? ZERO_OFFSET
     let attachedBadgeTop: number | undefined
-    for (const node of this.scene.nodes) {
-      if (!o.selection.has(node.id)) continue
-      for (const entry of this.getNodeBadgeLayout(node)) {
+    const nodes: SceneNode[] = []
+    for (const sceneNode of this.scene.nodes) {
+      if (!o.selection.has(sceneNode.id)) continue
+      const live = this.nodeForPaint(sceneNode)
+      const { dx, dy } = off(live.id)
+      const moved = { ...live, x: live.x + dx, y: live.y + dy }
+      // A placed node grows in about its center, tabs included.
+      const { scale } = this.nodePresentationForPaint(live.id)
+      const { width, height } = moved.layout
+      const centerY = moved.y + height / 2
+      const scaleY = (y: number) => centerY + (y - centerY) * scale
+      for (const entry of this.getNodeBadgeLayout(moved)) {
         if ((entry.badge.placement ?? 'above') !== 'above') continue
-        attachedBadgeTop = attachedBadgeTop === undefined ? entry.y : Math.min(attachedBadgeTop, entry.y)
+        attachedBadgeTop = Math.min(attachedBadgeTop ?? Infinity, scaleY(entry.y))
       }
+      nodes.push(scale === 1 ? moved : { ...moved, x: moved.x + width * (1 - scale) / 2, y: scaleY(moved.y),
+        layout: { ...moved.layout, width: width * scale, height: height * scale } })
     }
+    const boundaryNodes = this.scene.boundaryNodes
+      .filter((node) => o.selection!.has(boundarySceneId(node.side)))
+      .map((node) => {
+        const { dx, dy } = off(boundarySceneId(node.side))
+        return { ...node, x: node.x + dx, y: node.y + dy }
+      })
     const badgeDefinesOccupiedTop = attachedBadgeTop !== undefined &&
       (unionOuterTop === undefined || attachedBadgeTop <= unionOuterTop)
     const occupiedTop = attachedBadgeTop === undefined
       ? unionOuterTop
       : unionOuterTop === undefined ? attachedBadgeTop : Math.min(unionOuterTop, attachedBadgeTop)
     return toolboxLayout(
-      this.scene,
+      { ...this.scene, nodes, boundaryNodes },
       o.selection,
       this.toolbox,
       this.viewport.scale,
