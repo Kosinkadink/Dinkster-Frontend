@@ -4,8 +4,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve, extname } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
-const [build, output, comparison] = process.argv.slice(2)
-if (!build || !output) throw new Error('Usage: node scripts/capture-installation-facts-retention.mjs <built-app-directory> <new-output-directory> [before]')
+const [build, output, comparison, selection] = process.argv.slice(2)
+if (!build || !output) throw new Error('Usage: node scripts/capture-installation-facts-retention.mjs <built-app-directory> <new-output-directory> [before|after] [problems]')
 for (const key of ['HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'DINKSTER_HOME', 'XDG_DATA_HOME', 'TMPDIR']) {
   if (!process.env[key]) throw new Error(`${key} must name lane-local state`)
 }
@@ -27,12 +27,13 @@ await new Promise(done => server.listen(0, '0.0.0.0', done))
 const browser = await chromium.launch({ args: ['--disable-gpu'] })
 const results = []
 try {
-  for (const [width, delay] of [[1440, 0], [1440, 1000], [700, 1000]]) {
-    for (const state of ['shared', 'zero', 'unknown', 'failure', 'refusal']) {
+  for (const [width, delay] of selection === 'problems' ? [[1440, 0], [1440, 1000], [700, 1000], [390, 1000]] : [[1440, 0], [1440, 1000], [700, 1000]]) {
+    for (const state of selection === 'problems' ? ['failure', 'refusal'] : ['shared', 'zero', 'unknown', 'failure', 'refusal']) {
       const name = `${width}-${delay}-${state}`
       const context = await browser.newContext({ viewport: { width, height: 1000 }, colorScheme: 'dark', recordVideo: { dir: out } })
       const page = await context.newPage()
       const errors = []
+      let problemGeometry
       page.on('pageerror', error => errors.push(error.message))
       await page.routeWebSocket('**/*', socket => socket.close())
       let refreshing = false
@@ -73,6 +74,9 @@ try {
       const heading = await header.locator('h2').elementHandle()
       const retainedFacts = await facts.elementHandle()
       const geometry = await header.boundingBox()
+      const factsGeometry = await facts.boundingBox()
+      const sandbox = page.getByRole('region', { name: 'Pack sandboxing', exact: true })
+      const sandboxGeometry = await sandbox.boundingBox()
       await page.evaluate(() => {
         window.retainedFrames = []
         window.recordingFacts = true
@@ -107,10 +111,23 @@ try {
           await expect(facts).toContainText('Includes the shared software store')
         }
         await page.waitForTimeout(750)
+        if (selection === 'problems') {
+          expect(await header.boundingBox()).toEqual(geometry)
+          expect(await facts.boundingBox()).toEqual(factsGeometry)
+          expect(await sandbox.boundingBox()).toEqual(sandboxGeometry)
+          await expect(header.getByRole('alert')).toContainText(state === 'refusal' ? 'You do not have access to project usage' : 'Could not read project usage')
+          await expect(facts.getByRole('alert')).toContainText(state === 'refusal' ? 'You do not have access to installation size' : 'Could not measure installation size')
+          problemGeometry = await page.getByRole('alert').evaluateAll(nodes => nodes.map(node => ({
+            height: node.getBoundingClientRect().height,
+            width: node.getBoundingClientRect().width,
+            reserved: node.parentElement.getBoundingClientRect().height,
+          })))
+        }
         await page.screenshot({ path: `${out}/${name}-failed.png`, fullPage: true })
         if (state === 'failure') {
           recovered = true
           for (const button of await page.getByRole('button', { name: 'Try again', exact: true }).elementHandles()) await button.click()
+          if (delay) await page.screenshot({ path: `${out}/${name}-retry-pending.png`, fullPage: true })
           await expect(header).toContainText('Used by 7 projects')
           await expect(facts).toContainText('5 GB')
         } else await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
@@ -131,7 +148,7 @@ try {
       const video = page.video()
       await context.close()
       await video.saveAs(`${out}/${name}.webm`)
-      results.push({ name, reads, errors, frames: frames.length, minimumOpacity: Math.min(...frames.map(frame => frame.opacity)) })
+      results.push({ name, reads, errors, problemGeometry, frames: frames.length, minimumOpacity: Math.min(...frames.map(frame => frame.opacity)) })
     }
   }
 } finally {

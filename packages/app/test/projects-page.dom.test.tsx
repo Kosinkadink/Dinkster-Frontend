@@ -330,7 +330,7 @@ it('keeps recorded facts with their selected installation through late replies, 
     if (url.pathname.endsWith('/space')) {
       if (url.searchParams.get('root') === stable.root) return stableSpace.then((response) => response.clone())
       return sizeUnavailable
-        ? Response.json({ error: 'space-unavailable', message: 'Allocation cannot be measured' }, { status: 503 })
+        ? Response.json({ error: 'space-unavailable', message: 'Allocation cannot be measured' }, { status: usageDenied ? 403 : 503 })
         : Response.json({ root: nightly.root, space: { allocatedBytes: size, observedAllocatedBytes: 17, complete: size !== null, store: '/shared/software' } })
     }
     if (url.pathname.endsWith('/facts')) {
@@ -434,6 +434,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size')
+  expect(facts().querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
   const sizeFailures: RequestFailure[] = []
   subscribeRequestFailures((failure) => sizeFailures.push(failure), true)()
@@ -477,6 +478,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('You do not have access')
+  expect(summary().querySelector('[role="alert"]')?.textContent).toContain('You do not have access to project usage')
   expect(document.querySelector('[role="alert"] button')).toBeNull()
   expect(summary().textContent).toContain('Used by 1 project')
   expect(facts().textContent).toContain('2 GB')
@@ -485,6 +487,8 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(facts().textContent).toContain('2 GB')
   expect(facts().textContent).toContain('Includes the shared software store')
+  expect(facts().querySelector('[role="alert"]')?.textContent).toContain('You do not have access to installation size')
+  expect(facts().querySelector('[role="alert"] button')).toBeNull()
   dispose()
 })
 

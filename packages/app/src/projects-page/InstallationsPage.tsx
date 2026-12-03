@@ -80,13 +80,10 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
     const count = usage.value()?.projects
     return count == null ? undefined : message('installations.usedBy', { count })
   }
-  return <>
-    <ProductProjectHeader title={props.name} subtitle={[props.status, summary()].filter(Boolean).join(' - ')}
-      actions={props.actions} />
-    <Show when={usage.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
+  return <ProductProjectHeader title={props.name} subtitle={[props.status, summary()].filter(Boolean).join(' - ')}
+    actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
       action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-        ? <ProductButton density="panel" icon={RotateCcw} disabled={usage.pending()} onClick={refresh}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
-  </>
+        ? <ProductButton density="panel" icon={RotateCcw} disabled={usage.pending()} onClick={refresh}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>} />
 }
 
 interface InstallationHistory {
@@ -186,7 +183,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
       if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
       return await response.json() as InstallationSpace
     } catch (failure) {
-      throw pageLoadFailure(failure, message('installations.sizeFailed'))
+      throw pageLoadFailure(failure, message('installations.sizeFailed'), message('request.access.installationSize'))
     }
   }
   const refresh = () => { void page.load(read); void space.load(readSpace) }
@@ -207,9 +204,6 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const facts = () => page.value()!
   return <>
     <Show when={folderError()}>{(error) => <ProductErrorBanner onDismiss={() => setFolderError(undefined)}>{error()}</ProductErrorBanner>}</Show>
-    <Show when={space.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
-      action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-        ? <ProductButton density="panel" icon={RotateCcw} disabled={space.pending()} onClick={() => { void space.load(readSpace) }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.factsLoading')}>
     {() => <ProductProjectFacts label={message('installations.facts')} columns={[
       [
@@ -235,7 +229,10 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
           {(result) => result().space.allocatedBytes === null ? message('installations.sizeUnknown') : formatByteSize(result().space.allocatedBytes!)}
         </Show>,
           note: space.value() && space.value()!.space.allocatedBytes !== null
-            ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined },
+            ? message(space.value()!.space.store === null ? 'installations.sizeScope' : 'installations.sizeSharedScope') : undefined,
+          problem: <Show when={space.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
+            action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
+              ? <ProductButton density="panel" icon={RotateCcw} disabled={space.pending()} onClick={() => { void space.load(readSpace) }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show> },
       ],
     ]} />}
   </ProductPageLoad>
