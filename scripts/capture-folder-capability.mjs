@@ -159,10 +159,12 @@ try {
             const requested = new URL(route.request().url()).searchParams.get(
               'path',
             )
+            const delayed = new Promise((done) => setTimeout(done, delay))
             if (delay || navigation)
               await new Promise((done) => {
                 releaseListing = done
               })
+            await delayed
             if (!retry && state === 'failure') return json({}, 503)
             return json({
               path: requested || '/studio',
@@ -378,6 +380,7 @@ try {
             path: `${out}/${name}-answer.png`,
             fullPage: true,
           })
+          await page.waitForTimeout(1000)
           if (state === 'failure' || state === 'available') {
             retry = true
             navigation = true
@@ -402,6 +405,7 @@ try {
               path: `${out}/${name}-recovered.png`,
               fullPage: true,
             })
+            await page.waitForTimeout(1000)
           }
           expect(errors).toEqual([])
           await context.close()
