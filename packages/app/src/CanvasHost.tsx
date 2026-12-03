@@ -2522,7 +2522,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [canvasImportChoice, setCanvasImportChoice] = createSolidSignal<{
     readonly backend: Extract<Backend, { protocol: 'dinkster' }>
     readonly name: string
-    readonly video: boolean
+    readonly kind: 'media/image' | 'media/audio' | 'media/video'
     readonly maxBytes?: number
     readonly confirm: (destination: UploadDestinationChoice) => void
     readonly cancel: () => void
@@ -8042,10 +8042,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         props.app.reportProblems(tab.id, [diag('warning', 'import', code, message)])
         presentFileDropResult({ state: 'error', title, detail: message })
       }
-      const uploadLimit = (kind: 'media/image' | 'media/video' | 'data/latent'): number | undefined => {
+      const uploadLimit = (kind: 'media/image' | 'media/audio' | 'media/video' | 'data/latent'): number | undefined => {
         return assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits).maxBytes
       }
-      const withinUploadLimit = (kind: 'media/image' | 'media/video' | 'data/latent'): boolean => {
+      const withinUploadLimit = (kind: 'media/image' | 'media/audio' | 'media/video' | 'data/latent'): boolean => {
         if (desktopFileBridge()?.importFile) return true
         const problem = assetUploadSizeProblem(file, kind, assetUploadPolicy(kind, props.app.registryForTab(tab)?.uploadLimits))
         if (problem === undefined) return true
@@ -8142,10 +8142,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!ownerLive()) { finish(); return }
         const project = activeProjectId()
         const video = mediaType.startsWith('video/')
-        const noun = video ? 'video' : 'image'
-        const titleNoun = video ? 'Video' : 'Image'
-        const loaderName = video ? 'Load Video' : 'Load Image'
-        const kind = video ? 'media/video' : 'media/image'
+        const audio = mediaType.startsWith('audio/')
+        const noun = video ? 'video' : audio ? 'audio' : 'image'
+        const titleNoun = video ? 'Video' : audio ? 'Audio' : 'Image'
+        let loaderName = video ? 'Load Video' : audio ? 'Load Audio' : 'Load Image'
+        const kind = video ? 'media/video' : audio ? 'media/audio' : 'media/image'
         if (!existing && !withinUploadLimit(kind)) return
         let uploaded: AssetRef | undefined
         let sizeProblem: string | undefined
@@ -8189,7 +8190,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return uploaded
           },
           dispatch: async (invocation) => (await dispatchInsertion(tab, invocation, placement)).ok,
-          onInserted: (nodeId) => { if (activeTab() === tab) controller.setSelection([placedSceneItemId(frame, nodeId, renderer.getScene())]) },
+          onInserted: (nodeId, name) => {
+            loaderName = name
+            if (activeTab() === tab) controller.setSelection([placedSceneItemId(frame, nodeId, renderer.getScene())])
+          },
         })
         const reportable = ownerLive()
         finish()
@@ -8216,7 +8220,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setEmbeddedDropChoice(undefined)
         if (backend.protocol !== 'dinkster') { finish(); report('fileDrop.uploadFailed', 'Asset uploads require a native Dinkster backend'); return }
         const video = mediaType.startsWith('video/')
-        const kind = video ? 'media/video' : 'media/image'
+        const kind = video ? 'media/video' : mediaType.startsWith('audio/') ? 'media/audio' : 'media/image'
         if (!withinUploadLimit(kind)) return
         const maxBytes = await nativeFileImportAvailable(backend.baseUrl) ? undefined : uploadLimit(kind)
         if (!ownerLive()) return
@@ -8224,7 +8228,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setCanvasDestination(readUploadDestination(String(backend.id), activeProjectId()))
         const choice = singleUseFileDropChoice(() => setCanvasImportChoice(undefined))
         setCanvasImportChoice({
-          backend, name: file.name, video, ...(maxBytes === undefined ? {} : { maxBytes }), valid: ownerLive,
+          backend, name: file.name, kind, ...(maxBytes === undefined ? {} : { maxBytes }), valid: ownerLive,
           confirm: (destination) => { choice.run(() => { void uploadMedia(mediaType, destination) }) },
           cancel: () => { choice.run(finish) },
         })
@@ -8239,13 +8243,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           }
           if (!ownerLive()) return
           if (existing) {
-            if (existing.mediaType === 'image/png' || existing.mediaType === 'image/jpeg' || existing.mediaType === 'image/webp' || existing.mediaType.startsWith('video/')) {
+            if (existing.mediaType === 'image/png' || existing.mediaType === 'image/jpeg' || existing.mediaType === 'image/webp' || existing.mediaType.startsWith('video/') || existing.mediaType.startsWith('audio/')) {
               await uploadMedia(existing.mediaType, undefined, existing)
             } else if (existing.mediaType === 'application/x-comfy-latent') {
               await loadLatent({}, existing)
             } else {
               finish()
-              report('fileDrop.unsupportedNativeAsset', 'The existing file is not a supported image, video or latent; no node was inserted. Nothing was uploaded.')
+              report('fileDrop.unsupportedNativeAsset', 'The existing file is not a supported image, audio, video or latent; no node was inserted. Nothing was uploaded.')
             }
             return
           }
@@ -9912,7 +9916,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         pending={promotionPending()} error={promotionError()}
         onConfirm={() => void confirmAncestorPromotion()} onCancel={promotion.cancel} />}</Show>
       <Show when={canvasImportChoice()} keyed>{(choice) => <ModalSurface
-        title={message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog" focusArrives
+        title={message(choice.kind === 'media/video' ? 'canvasImport.videoTitle' : choice.kind === 'media/audio' ? 'canvasImport.audioTitle' : 'canvasImport.title')} modalId="canvas-import" testId="canvas-import-dialog" focusArrives
         onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); choice.cancel() } }}
         closeLabel={message('canvasImport.cancel')} onRequestClose={choice.cancel}>
         <div class="canvas-import-choice">
@@ -9922,7 +9926,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             value={canvasDestination()} onChange={setCanvasDestination} onAvailabilityChange={setCanvasDestinationAvailable} />
           <ProductActionFooter>
             <ProductButton icon={X} type="button" onClick={choice.cancel}>{message('canvasImport.cancel')}</ProductButton>
-            <Show when={canvasDestinationAvailable()}><ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" ref={focusOnArrival} onClick={() => choice.confirm(canvasDestination())}>{message(choice.video ? 'canvasImport.videoTitle' : 'canvasImport.confirm')}</ProductButton></Show>
+            <Show when={canvasDestinationAvailable()}><ProductButton icon={Images} type="button" variant="primary" data-testid="canvas-import-confirm" ref={focusOnArrival} onClick={() => choice.confirm(canvasDestination())}>{message(choice.kind === 'media/video' ? 'canvasImport.videoTitle' : choice.kind === 'media/audio' ? 'canvasImport.audioTitle' : 'canvasImport.confirm')}</ProductButton></Show>
           </ProductActionFooter>
         </div>
       </ModalSurface>}</Show>
