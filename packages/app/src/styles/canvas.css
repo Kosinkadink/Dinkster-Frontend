@@ -225,7 +225,7 @@
 .node-output-pager button.node-output-position { min-width: 58px; height: auto; min-height: 28px; font-size: 12px; }
 .node-output-label { min-width: 58px; text-align: center; font-size: 12px; }
 .node-output-position span { display: block; }
-.node-output-pager button:disabled { opacity: 0.35; cursor: default; }
+.node-output-pager button:disabled { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
 .node-output-pager button:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
 .node-output-pager a {
   padding: 6px 8px;
