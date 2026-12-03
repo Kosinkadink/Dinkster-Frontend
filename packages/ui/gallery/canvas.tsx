@@ -221,7 +221,7 @@ const pageNotes: Record<CanvasGalleryPage, string> = {
   'row-states':
     'What a row shows when a finished run proved that nothing arrives, for a skipped node, while a wired value is not known, for a promoted field, and the control at the end of the side part that switches how a field is drawn. Ready, disabled and busy Buttons keep the shared keyboard outline, with host and declaration reasons beside disabled rows.',
   'exposure-rows':
-    'Exposure ticks have their own slot after the field controls. Ordinary Graph rows keep their full width.',
+    'App inputs tick boxes have their own slot after the field controls. Ordinary Graph rows keep their full width.',
   'row-automatic':
     'A number whose value is automatic: closed, opened, stepped, while a lookup loads, and when it cannot be worked out.',
   'row-lists':

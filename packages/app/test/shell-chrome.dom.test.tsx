@@ -19,6 +19,7 @@ import {
 } from '../src/App.js'
 import { ActivityBarButton, DockZoneHost, FloatingPanelHost, IconBar, ShellResizeHandle } from '../src/ShellChrome.js'
 import { CanvasCornerControls, CanvasViewControls, type CanvasCornerMenu } from '../src/CanvasChrome.js'
+import { createCoreLensRegistry } from '../src/lenses.js'
 import { ContextMenu } from '../src/ContextMenu.js'
 import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from '../src/editors.js'
 import { AppState, workflowExportFilename } from '../src/app-state.js'
@@ -141,11 +142,7 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
       activeView={activeView()}
       appViewEnabled={appViewEnabled}
       activeLens={lens}
-      lenses={[
-        { id: 'standard', label: 'Standard', description: 'Default graph presentation.' },
-        { id: 'types', label: 'Types', description: 'Show type details.' },
-        { id: 'data', label: 'Data', description: 'Show recorded execution data.' },
-      ]}
+      lenses={createCoreLensRegistry().list()}
       viewMenuOpen={viewMenuOpen()}
       lensMenuOpen={lensMenuOpen()}
       onToggleViewMenu={() => setViewMenuOpen((open) => !open)}
@@ -237,15 +234,16 @@ describe('canvas view controls', () => {
     dispose()
   })
 
-  it('shows the lens name on the lens button only while it is not Standard', () => {
+  it('names the lens that is on, in the accent unless it is Standard', () => {
     const standard = canvasViewControlsFixture()
-    expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.textContent).toBe('')
+    expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.textContent).toBe('Standard')
     expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('aria-label')).toBe('Lens: Standard')
+    expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-lens-on')).toBeNull()
     standard.dispose()
-    const types = canvasViewControlsFixture(true, { id: 'types', label: 'Types' })
-    expect(types.root.querySelector('[data-testid="lens-switcher"]')?.textContent).toBe('Types')
-    expect(types.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-lens-named')).toBe('true')
-    types.dispose()
+    const results = canvasViewControlsFixture(true, { id: 'data', label: 'Results' })
+    expect(results.root.querySelector('[data-testid="lens-switcher"]')?.textContent).toBe('Results')
+    expect(results.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-lens-on')).toBe('true')
+    results.dispose()
   })
 
   it('switches the editor kind and updates the active view name', () => {
@@ -298,7 +296,7 @@ describe('canvas view controls', () => {
     setLensMenuOpen(true)
     const lensMenu = root.querySelector('.lens-menu')!
     expect(lensMenu.textContent).toContain('[Ansichtenlinsen]')
-    expect(lensMenu.textContent).toContain('StandardDefault graph presentation.')
+    expect([...lensMenu.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent)).toEqual(['Standard', 'ResultsD', 'App inputs'])
     expect(root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-tooltip-label')).toBeNull()
     setLensMenuOpen(false)
     expect(root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-tooltip-label')).toBe('[Diagrammdarstellung wahlen]')

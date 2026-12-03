@@ -33,8 +33,13 @@ export interface NodeBadge {
   readonly neutralGround?: true
   /** Vector icon before the words. */
   readonly icon?: CanvasIconName
-  /** A number a title mark paints after its icon. */
+  /** A number a title mark paints after its icon; a bare mark paints it before, as "x24". */
   readonly count?: number
+  /**
+   * A title mark drawn as its icon alone in `color`, without a tab. Its
+   * words (`glyph`) follow the title only when they fit after the whole title.
+   */
+  readonly bare?: true
 }
 
 /** node id -> badges; each lane lays out in list order from its start. */
@@ -249,7 +254,7 @@ export function layoutNodeBadges(
     if (badge.placement !== 'title') continue
     const width = badge.count === undefined
       ? mark.size
-      : mark.padding * 2 + mark.iconSize + mark.gap + labelWidth(String(badge.count))
+      : mark.padding * 2 + mark.iconSize + mark.gap + labelWidth(badge.bare === true ? `x${badge.count}` : String(badge.count))
     markRight -= width
     result.push({
       x: markRight, y: node.y + node.layout.headerHeight / 2 - mark.size / 2,

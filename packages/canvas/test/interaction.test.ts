@@ -194,7 +194,7 @@ describe('field-line rail', () => {
 })
 
 describe('lens widget-row affordance', () => {
-  it('claims its registered row region and activates without opening the widget editor', () => {
+  it('claims the whole row and activates without opening or editing the field', () => {
     const scene = interactionScene()
     const activateAffordance = vi.fn()
     const activateWidget = vi.fn()
@@ -220,14 +220,13 @@ describe('lens widget-row affordance', () => {
     expect(activateWidget).not.toHaveBeenCalled()
     expect(harness.dispatched).toEqual([])
 
-    // The number's plus is before the trailing tick, not underneath it.
+    // The whole row is the target: a press on the number's plus toggles the row and edits nothing.
     const plusX = scene.nodes[0]!.x + row.inset + rect.x - 4 - defaultTokens.rowGeometry.stepperCenter
     harness.fire('pointerdown', plusX, y)
     harness.fire('pointerup', plusX, y)
-    expect(harness.dispatched).toEqual([{
-      command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'amount', value: 0.3 },
-    }])
-    expect(activateAffordance).toHaveBeenCalledOnce()
+    expect(harness.dispatched).toEqual([])
+    expect(activateAffordance).toHaveBeenCalledTimes(2)
+    expect(activateWidget).not.toHaveBeenCalled()
   })
 
 })

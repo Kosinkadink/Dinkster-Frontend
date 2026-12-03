@@ -16,7 +16,7 @@ import {
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 
 const schema: NodeSchema = {
-  type: 'Exposure controls', displayName: 'Exposure controls', category: 'gallery', source: 'v3', isOutputNode: false,
+  type: 'App inputs', displayName: 'App inputs', category: 'gallery', source: 'v3', isOutputNode: false,
   body: [
     { kind: 'input', id: 'text', optional: false, type: { kind: 'concrete', name: 'STRING' }, widget: { widgetType: 'STRING', default: 'Quiet studio light', options: {} } },
     { kind: 'input', id: 'number', optional: false, type: { kind: 'concrete', name: 'INT' }, widget: { widgetType: 'INT', default: 37, options: { min: 0, max: 100, step: 1 }, controller: 'after_generate' } },
@@ -29,8 +29,8 @@ export function ExposureRowsGallery(props: { theme: 'dark' | 'light' }) {
   registerCoreWidgets(widgetRegistrationDoors(registry))
   const examples = [
     { id: 'ordinary', title: 'Ordinary Graph rows', active: undefined },
-    { id: 'unchecked', title: 'Exposure: not exposed', active: false },
-    { id: 'checked', title: 'Exposure: exposed', active: true },
+    { id: 'unchecked', title: 'App inputs: not shown in App view', active: false },
+    { id: 'checked', title: 'App inputs: shown in App view', active: true },
   ] as const
   return <div class="dinkster-canvas-examples">
       <For each={examples}>{(example) => {
@@ -59,13 +59,13 @@ export function ExposureRowsGallery(props: { theme: 'dark' | 'light' }) {
             }
             const loaded = loadDocument({
               format: 'dinkster-workflow', formatVersion: 1, lineage: 'exposure-gallery', root: 'g0',
-              graphs: { g0: { id: 'g0', name: 'Exposure controls', nextOrdinal: 1,
+              graphs: { g0: { id: 'g0', name: 'App inputs', nextOrdinal: 1,
                 nodes: { n0: { id: 'n0', type: schema.type, values: { text: 'Quiet studio light', number: 37, choice: 'A very long selected choice with fine detail' }, controllers: { number: 'fixed', choice: 'fixed' } } },
                 links: {}, nets: {}, reroutes: {},
               } },
               view: { graphs: { g0: { nodes: { n0: { position: { x: 12, y: 12 }, size: { width: 320, height: 180 } } } } } },
             })
-            if (!loaded.document) throw new Error('Invalid Exposure gallery document')
+            if (!loaded.document) throw new Error('Invalid App inputs gallery document')
             const scene = buildScene({ document: loaded.document, graphId: 'g0', tokens, measure, widgetMeasure, resolve: () => schema })
             canvas.style.width = '344px'
             canvas.style.height = `${scene.nodes[0]!.layout.height + 24}px`

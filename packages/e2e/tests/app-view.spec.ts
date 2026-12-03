@@ -224,7 +224,7 @@ test('use mode is the default clean form; arrange mode reveals the row tools per
 test('exposure lens marks the exposed set and toggles App view rows', async ({ page }) => {
   await exposeViaMenu(page, 'count')
   await page.getByTestId('lens-switcher').click()
-  await page.getByRole('menuitemradio', { name: /Exposure/ }).click()
+  await page.getByRole('menuitemradio', { name: /App inputs/ }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-lens', 'exposure')
 
   const indicators = await page.evaluate(() => {

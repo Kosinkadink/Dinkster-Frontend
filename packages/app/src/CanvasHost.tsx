@@ -73,10 +73,12 @@ import {
   type BoundaryExposureSource,
   type ButtonPaint,
   type ButtonPaintMap,
+  type NodeBadge,
   BUTTON_CANCEL_ZONE,
   outputRowKey,
   problemBoxPlacement,
 } from '@dinkster/canvas'
+import { resultBadge } from './data-lens.js'
 import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type ButtonState } from './button-presses.js'
 import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from './ButtonOverlays.js'
 import { canvasMeasures } from './canvas-measures.js'
@@ -4428,7 +4430,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       onBadgeClick: (node, badge, rect) => {
         const tab = activeTab()
-        if (!tab) return
+        if (!tab || badge.id === 'core.result') return
         if (badge.id === 'core.repeat') {
           if (!isReadOnlyTab(tab)) void dispatchGesture(tab, repeatInvocation(node))
           return
@@ -4593,7 +4595,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           props.tooltips?.show(
             tooltipTarget,
             { x: target.x + 12, y: target.y + 14, above: target.y - 14 },
-            activeLens().detailedPinTooltips === true && target.kind === 'pin',
+            false,
             immediateHeader,
             tooltipOwner,
           )
@@ -4613,6 +4615,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         } else if (badgeId === 'core.subgraph') {
           const info = subgraphInfoFor(nodeId)
           if (info) tooltip = { title: message('canvas.hover.badge.subgraph', { name: info.name }), summary: message('canvas.hover.badge.open'), detail: [message('canvas.hover.badge.nodes', { count: info.nodeCount, amount: String(info.nodeCount) })] }
+        } else if (badgeId === 'core.result') {
+          const runs = target.hit.badge.count
+          tooltip = { summary: target.hit.badge.glyph, detail: runs === undefined ? [] : [message('canvas.results.runs', { count: runs, amount: String(runs) })] }
         } else if (badgeId === 'core.deprecated') {
           const info = deprecationInfoFor(nodeId)
           if (info) tooltip = {
@@ -6677,12 +6682,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
       // Resolve capabilities once; the renderer receives functions, never a
       // lens id. Runtime data is bound here without making the renderer know
-      // about executions or the data lens.
+      // about executions or the Results lens.
       const lens = props.app.lensRegistry.resolve(props.app.lensFor(tab.id))
       const context = {
-        typeDisplayNames: (registry() ?? keptRegistry())?.typeDisplayNames,
         execNodes: exec?.nodes,
-        activities: exec?.activities,
         runtimeIdsOf: model.ownRuntimeIds,
         frozen,
         exactProducer,
@@ -6765,7 +6768,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...previewExposureA11yTargets,
       ].map((item) => ({ ...item, id: JSON.stringify([tab.id, tab.store.doc.lineage, gid, viewedPath, item.id]) })))
       renderer.setLensCapabilities({
-        ...(lens.typeAdornments ? { typeAdornments: true } : {}),
         ...(lens.nodeBodyContent
           ? { nodeBodyContent: (node) => lens.nodeBodyContent!(node, context) }
           : {}),
@@ -6787,7 +6789,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         badges: model.badges,
         onResult: (id, error) => props.app.reportNodeDecorationResult(id, error),
       })
-      renderer.setBadges({ ...decorations.badges, ...Object.fromEntries(scene.nodes.filter((node) => node.isSubgraph &&
+      const badges: Record<string, readonly NodeBadge[]> = { ...decorations.badges, ...Object.fromEntries(scene.nodes.filter((node) => node.isSubgraph &&
         (node.frame !== undefined || node.regionKind === 'repeat')).map((node) => [node.id, [
         ...(decorations.badges[node.id] ?? []),
         ...(node.frame !== undefined ? [{ id: 'core.closeSubgraphFrame', glyph: 'Close', icon: 'panel-top-close' as const,
@@ -6796,7 +6798,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           color: defaultTokens.colors.label,
           ...(node.frame !== undefined ? { pressed: node.regionKind === 'repeat' } : { interactive: false as const }),
         },
-      ]])) })
+      ]])) }
+      if (lens.nodeResult !== undefined) {
+        for (const node of scene.nodes) {
+          const result = lens.nodeResult(node, context)
+          if (result !== undefined) badges[node.id] = [...(badges[node.id] ?? []), resultBadge(result, renderer.getDesignTokens())]
+        }
+      }
+      renderer.setBadges(badges)
       renderer.setNodeDecorations(decorations.presentation)
       renderer.setRowMarks(model.rowProblems)
       const nodeOutputTexts = lens.id === 'standard' ? model.outputTexts : {}

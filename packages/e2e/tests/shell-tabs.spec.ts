@@ -307,7 +307,7 @@ test('center-stage view menus stay reachable without overlapping App view at nar
   const stage = (await page.locator('.canvas-stage').boundingBox())!
   expect(menu.x).toBeGreaterThanOrEqual(stage.x)
   expect(menu.x + menu.width).toBeLessThanOrEqual(stage.x + stage.width)
-  await expect(page.getByRole('menuitemradio', { name: /Data/ })).toBeVisible()
+  await expect(page.getByRole('menuitemradio', { name: /Results/ })).toBeVisible()
 })
 
 test('shell separators expose values and resize from the keyboard', async ({ page }) => {

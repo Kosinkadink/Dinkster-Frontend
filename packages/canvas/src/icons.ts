@@ -9,6 +9,10 @@ import VolumeX from 'lucide/dist/esm/icons/volume-x.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Circle from 'lucide/dist/esm/icons/circle.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Minus from 'lucide/dist/esm/icons/minus.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import X from 'lucide/dist/esm/icons/x.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import EllipsisVertical from 'lucide/dist/esm/icons/ellipsis-vertical.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Lock from 'lucide/dist/esm/icons/lock.mjs'
@@ -192,6 +196,10 @@ const ICONS: Record<NonNullable<ToolboxButton['icon']>, IconNode> = {
   ],
   'trash-2': Trash2,
   circle: Circle,
+  // The outlined circle; 'circle' paints a filled dot.
+  ring: Circle,
+  minus: Minus,
+  x: X,
   'ellipsis-vertical': EllipsisVertical,
   'folder-open': FolderOpen,
   group: Group,

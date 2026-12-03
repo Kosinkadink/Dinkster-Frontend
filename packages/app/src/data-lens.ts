@@ -1,34 +1,33 @@
 /**
- * Data lens: an alternate canvas VIEW that re-skins node bodies with the
- * bound execution's recorded data - per-output values, types, list lengths,
- * run states - so the whole graph is interrogable at a glance without
- * cluttering the default view. Presentation only, by contract:
+ * Results lens: an alternate canvas VIEW that shows what the bound execution
+ * did to each node - one mark in the header for how it ran, and on each
+ * output pin's line the value when there is one worth reading - so the
+ * whole graph is interrogable at a glance without cluttering the default
+ * view. Presentation only, by contract:
  *
  * - pure derivation over state the app already holds (execution progress,
  *   occurrence mapping, exactness oracle); never stored, never document
  *   state, and switching lenses changes zero semantics;
  * - layout is untouched - nodes keep size/position so spatial memory
- *   survives lens switches (the renderer draws panels OVER bodies);
+ *   survives lens switches (the renderer draws the results over the body);
  * - the same honesty rules as companion values apply verbatim: inline
  *   scalars display exact only when the exactness oracle proves every
  *   contributing occurrence current (frozen tabs are exact by identity),
  *   multi-occurrence disagreement says 'varies' rather than presenting one
- *   arbitrary iteration, and an unknown instance path abstains ('-') rather
- *   than guessing attribution;
- * - subgraph instance nodes get a panel only when the run records their
+ *   arbitrary iteration, and an unknown instance path abstains (nothing
+ *   shown) rather than guessing attribution;
+ * - subgraph instance nodes get results only when the run records their
  *   own region outputs; inner-node values stay inside the subgraph.
  */
 
-import { companionText, typeIdDisplayLabel, type DataPanelMap, type DataPanelRow, type PinLayout, type SceneNode } from '@dinkster/canvas'
-import { t, type NodeActivity, type NodeProgress, type TypeDisplayNames } from '@dinkster/core'
+import { companionText, type DataPanelMap, type DesignTokens, type NodeBadge, type DataPanelRow, type PinLayout, type SceneNode } from '@dinkster/canvas'
+import { t, type NodeProgress, type NodeRunState } from '@dinkster/core'
 
 /** Registered canvas lens ids. 'standard' is the default editing view. */
-export type CanvasLens = 'standard' | 'types' | 'data' | 'exposure'
+export type CanvasLens = 'standard' | 'data' | 'exposure'
 
 export interface DataLensContext {
-  readonly typeDisplayNames?: TypeDisplayNames | undefined
   readonly execNodes?: Readonly<Record<string, NodeProgress>> | undefined
-  readonly activities?: readonly NodeActivity[] | undefined
   readonly runtimeIdsOf?: ((nodeId: string) => readonly string[]) | undefined
   readonly frozen: boolean
   readonly exactProducer?: ((runtimeId: string) => boolean) | undefined
@@ -64,13 +63,13 @@ const entriesForNode = (
 }
 
 /**
- * The recorded-output projection shared by the Data lens and Standard-view
+ * The recorded-output projection shared by the Results lens and Standard-view
  * text results. Keeping agreement and exactness here prevents the automatic
  * result surface from inventing a second interpretation of execution data.
  */
 const projectRecordedOutputs = (
   entries: readonly (readonly [string, NodeProgress])[],
-  context: Pick<DataLensContext, 'frozen' | 'exactProducer' | 'typeDisplayNames'>,
+  context: Pick<DataLensContext, 'frozen' | 'exactProducer'>,
   selectedOutputIds?: readonly string[],
   pins: readonly OutputPinLabel[] = [],
 ): RecordedOutputProjection => {
@@ -89,9 +88,8 @@ const projectRecordedOutputs = (
     const label = pins.find((pin) => pin.direction === 'out' && pin.widgetTap !== true && pin.portId === outputId)?.label ?? outputId
     const unmade = entries.filter(([, progress]) => progress.unmadeOutputs?.includes(outputId))
     if (unmade.length > 0) {
-      rows.push(unmade.length === entries.length
-        ? { label, port: outputId, text: t('canvas.output.notNeeded'), tone: 'unmade' }
-        : { label, port: outputId, text: 'varies', tone: 'muted' })
+      // An output no occurrence made has nothing to read.
+      if (unmade.length < entries.length) rows.push({ label, port: outputId, text: t('canvas.results.varies'), tone: 'muted' })
       continue
     }
     const recorded = entries.filter(([, progress]) => progress.outputs?.[outputId] !== undefined)
@@ -99,27 +97,23 @@ const projectRecordedOutputs = (
     const values = summaries.map((summary) => summary.value)
     const isText = summaries.length > 0 && summaries.every((summary) => summary.typeId === 'STRING' && typeof summary.value === 'string')
     if (isText) stringOutputCount += 1
+    const exact =
+      context.frozen ||
+      (context.exactProducer !== undefined && recorded.every(([runtimeId]) => context.exactProducer!(runtimeId)))
     if (values.every((value) => value !== undefined)) {
       if (new Set(values).size === 1) {
-        const exact =
-          context.frozen ||
-          (context.exactProducer !== undefined && recorded.every(([runtimeId]) => context.exactProducer!(runtimeId)))
         const value = values[0]!
         rows.push({ label, port: outputId, text: companionText(value), tone: exact ? 'value' : 'stale' })
         inline.push({ id: outputId, value, isText, stale: !exact })
       } else {
-        rows.push({ label, port: outputId, text: 'varies', tone: 'muted' })
+        rows.push({ label, port: outputId, text: t('canvas.results.varies'), tone: 'muted' })
       }
-    } else {
-      const first = summaries[0]!
-      const typeText = summaries.every((summary) => summary.typeId === first.typeId) ? typeIdDisplayLabel(first.typeId, context.typeDisplayNames) : 'varies'
-      const length =
-        first.length !== undefined && summaries.every((summary) => summary.length === first.length)
-          ? ` [${first.length}]`
-          : ''
-      rows.push({ label, port: outputId, text: `${typeText}${length}`, tone: 'muted',
-        accessibleDescription: [...new Set(summaries.map((summary) => summary.typeId))].join(', '),
-      })
+    } else if (summaries.length > 0 && summaries.every((summary) => summary.length !== undefined)) {
+      // A list reads as its count; a model, a conditioning or the like has nothing to read.
+      const lengths = new Set(summaries.map((summary) => summary.length))
+      rows.push(lengths.size === 1
+        ? { label, port: outputId, text: t('canvas.results.count', { count: summaries[0]!.length!, amount: String(summaries[0]!.length!) }), tone: exact ? 'value' : 'stale' }
+        : { label, port: outputId, text: t('canvas.results.varies'), tone: 'muted' })
     }
   }
   return { rows, inline, stringOutputCount }
@@ -148,27 +142,62 @@ export function recordedTextOutputForNode(
   return strings[0]!.stale ? { text: strings[0]!.value, stale: true } : { text: strings[0]!.value }
 }
 
-const activityText = (activity: NodeActivity): string =>
-  activity.kind === 'lazy_demand'
-    ? activity.status === 'waiting'
-      ? activity.requestedInputs.length > 0
-        ? `waiting on lazy inputs: ${activity.requestedInputs.join(', ')}`
-        : 'waiting on lazy inputs'
-      : 'lazy inputs ready'
-    : `cache miss (${activity.reason.replaceAll('-', ' ')})`
+/** How a node took part in the last run, as the one mark its header shows. */
+export type ResultMark = 'ran' | 'cached' | 'skipped' | 'failed'
 
+export interface NodeResult {
+  readonly mark: ResultMark
+  /** How many times the node ran in the run; more than one shows as a count beside the mark. */
+  readonly runs: number
+  /** The mark in words, shown after the title when they fit and always in the mark's tooltip. */
+  readonly words: string
+}
+
+const markOf: Partial<Record<NodeRunState, ResultMark>> = { done: 'ran', cached: 'cached', skipped: 'skipped', error: 'failed' }
+
+const entriesWithResults = (
+  node: Pick<SceneNode, 'id' | 'isSubgraph'>,
+  context: DataLensContext,
+): readonly (readonly [string, NodeProgress])[] | undefined => {
+  const entries = entriesForNode(node.id, context)
+  if (node.isSubgraph && !entries?.some(([, progress]) => progress.unmadeOutputs !== undefined)) return undefined
+  return entries
+}
+
+/**
+ * The header mark of a node that took part in the run, or undefined for a
+ * node that did not run, is still running, or cannot be attributed. A
+ * failure anywhere marks the node failed; otherwise one state marks itself
+ * and a mix of them marks the node ran, naming each state in the words.
+ */
+export function nodeResultFor(node: Pick<SceneNode, 'id' | 'isSubgraph'>, context: DataLensContext): NodeResult | undefined {
+  const entries = entriesWithResults(node, context)
+  if (entries === undefined || entries.length === 0) return undefined
+  const marks = entries.map(([, progress]) => markOf[progress.state])
+  if (marks.some((mark) => mark === undefined)) return undefined
+  const kinds = [...new Set(marks as ResultMark[])]
+  const mark = kinds.includes('failed') ? 'failed' : kinds.length === 1 ? kinds[0]! : 'ran'
+  const skipReason = entries.find(([, progress]) => progress.state === 'skipped')?.[1].skipReason
+  const words = kinds.map((kind) => kind === 'skipped' && skipReason !== undefined
+    ? t('canvas.results.skippedBecause', { reason: skipReason })
+    : t(`canvas.results.${kind}`)).join(', ')
+  return { mark, runs: entries.length, words }
+}
+
+/** The output rows of one node, or null for a subgraph instance node whose values belong to its inner nodes. */
 export function dataPanelForNode(node: SceneNode, context: DataLensContext): readonly DataPanelRow[] | null {
   return deriveDataPanels({ nodes: [node], ...context })[node.id] ?? null
 }
 
+/**
+ * Each node's readable output rows. A node that did not run, or whose
+ * occurrences are unknown, has no rows: its body shows nothing.
+ */
 export function deriveDataPanels(args: {
-  readonly typeDisplayNames?: TypeDisplayNames | undefined
   /** Scene nodes of the CURRENT graph view. */
   readonly nodes: readonly { readonly id: string; readonly isSubgraph: boolean; readonly layout?: { readonly pins: readonly OutputPinLabel[] } }[]
   /** Bound execution's per-node progress (runtime node id keyed). */
   readonly execNodes?: Readonly<Record<string, NodeProgress>> | undefined
-  /** Bound execution's non-semantic activity log. */
-  readonly activities?: readonly NodeActivity[] | undefined
   /** Occurrence mapping (see deriveCompanions); undefined = abstain. */
   readonly runtimeIdsOf?: ((nodeId: string) => readonly string[]) | undefined
   /** Frozen tab: the document is the run's snapshot (values exact). */
@@ -178,46 +207,22 @@ export function deriveDataPanels(args: {
 }): DataPanelMap {
   const panels: Record<string, readonly DataPanelRow[]> = {}
   for (const n of args.nodes) {
-    if (n.isSubgraph && !entriesForNode(n.id, args)?.some(([, progress]) => progress.unmadeOutputs !== undefined)) continue
-    if (args.runtimeIdsOf === undefined) {
-      // Unknown instance path: attribution is unknowable, never guessed.
-      panels[n.id] = [{ label: '', text: '-', tone: 'muted' }]
-      continue
-    }
-    const runtimeIds = new Set(args.runtimeIdsOf(n.id))
-    const entries = entriesForNode(n.id, args)!
-    const activity = [...(args.activities ?? [])].reverse().find((item) => runtimeIds.has(item.nodeId))
-    if (entries.length === 0) {
-      panels[n.id] = activity === undefined
-        ? [{ label: '', text: 'not run', tone: 'muted' }]
-        : [{ label: '', text: activityText(activity), tone: 'muted' }]
-      continue
-    }
-    const rows: DataPanelRow[] = []
-    // Rows about the whole node have no label: their text reads alone in the node's header.
-    if (entries.length > 1) rows.push({ label: '', text: `${entries.length} runs`, tone: 'muted' })
-
-    const states = new Set(entries.map(([, p]) => p.state))
-    if (states.size > 1) {
-      rows.push({ label: '', text: 'state varies', tone: 'muted' })
-    } else {
-      const state = [...states][0]!
-      if (state === 'skipped') {
-        rows.push({ label: '', text: `skipped: ${entries[0]![1].skipReason ?? 'absent upstream'}`, tone: 'muted' })
-      } else if (state !== 'done') {
-        // 'done' is the unremarkable default; cached/running/pending/error
-        // are information (error additionally keeps its border + badge).
-        rows.push({ label: '', text: state, tone: 'muted' })
-      }
-    }
-
-    if (activity !== undefined) {
-      rows.push({ label: '', text: activityText(activity), tone: 'muted' })
-    }
-
-    rows.push(...projectRecordedOutputs(entries, args, undefined, n.layout?.pins).rows)
-    if (rows.length === 0) rows.push({ label: '', text: 'no recorded outputs', tone: 'muted' })
-    panels[n.id] = rows
+    if (n.isSubgraph && entriesWithResults(n, args) === undefined) continue
+    const entries = entriesForNode(n.id, args) ?? []
+    panels[n.id] = entries.length === 0 ? [] : projectRecordedOutputs(entries, args, undefined, n.layout?.pins).rows
   }
   return panels
+}
+
+const markIcons = { ran: 'check', cached: 'ring', skipped: 'minus', failed: 'x' } as const
+
+/** A result as its header mark: the icon in its state's color, the run count beside it, the words as its text. */
+export function resultBadge(result: NodeResult, tokens: DesignTokens): NodeBadge {
+  const color = result.mark === 'failed' ? tokens.stateColors.error
+    : result.mark === 'skipped' ? tokens.colors.warningMark
+      : tokens.colors.widgetAffordanceActive
+  return {
+    id: 'core.result', glyph: result.words, placement: 'title', bare: true, icon: markIcons[result.mark], color,
+    ...(result.runs > 1 ? { count: result.runs } : {}),
+  }
 }
