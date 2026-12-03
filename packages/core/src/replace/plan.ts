@@ -1272,6 +1272,14 @@ function planReplacementForCase(
           return
         }
         out = t.map[raw]!
+      } else if (t.kind === 'field') {
+        let member: Json | undefined = raw
+        for (const key of t.path) {
+          member = member !== null && typeof member === 'object' && !Array.isArray(member) && Object.hasOwn(member, key)
+            ? (member as Readonly<Record<string, Json>>)[key] : undefined
+          if (member === undefined) return
+        }
+        out = member
       } else {
         if (typeof raw !== 'number') {
           errors.push(diag('error', 'replace.transform.scale', `replace: '${mapping.input}' is not a number; cannot scale`))
@@ -2136,6 +2144,10 @@ function planReplacementForCase(
     : []
   const diagnostics = [...errors, ...warnings, ...migrationInfo]
   if (errors.length > 0) return { diagnostics }
+  if (matched.warning) diagnostics.push({
+    ...diag('warning', 'replace.case.warning', matched.warning),
+    refs: [{ graphId, nodeId }],
+  })
 
   const createdNodes = [...helperTargets.entries()].map(([localId, helper]) => {
     const helperControllerValues = helperControllers.get(localId)!

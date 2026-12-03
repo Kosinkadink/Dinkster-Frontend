@@ -307,6 +307,8 @@ export interface WidgetDescriptorSpec {
   readonly allowUpload?: true
   /** Source-named file, pair, directory or file-free option under exact grants. */
   readonly selection?: true
+  /** A mount-relative place whose members are read at run time. */
+  readonly place?: true
   readonly default?: unknown
   /** Controller slot (control_after_generate / control_after_refresh). */
   readonly controller?: 'after_generate' | 'after_refresh'
@@ -321,6 +323,8 @@ export interface WidgetDescriptorSpec {
   readonly remote?: RemoteSourceSpec
   /** Ordered choices authored on an occurrence, independently of its selected value. */
   readonly editableOptions?: true
+  /** Reserve static option labels in the node's automatic width. */
+  readonly fitOptions?: true
   /** With editableOptions: the hidden list<STRING> input the compiler fills with the authored options. */
   readonly optionsInput?: string
   /** Schema-declared text completion vocabulary (wire 36). */

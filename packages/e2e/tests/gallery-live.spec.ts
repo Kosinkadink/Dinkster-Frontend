@@ -7,7 +7,7 @@
  * Skips loudly without a reachable native backend (DINKSTER_NATIVE_BACKEND,
  * default http://127.0.0.1:8765). Missing required gallery nodes fail.
  */
-import { expect, selectProductOption, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { chooseLibrarySource, expect, selectProductOption, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { requireBackendNodes } from './required-nodes.js'
 
 const NATIVE_BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
@@ -26,14 +26,8 @@ async function addNativeBackend(page: Page): Promise<void> {
 
 async function selectSource(page: Page, source: string): Promise<void> {
   const library = page.getByTestId('library-overlay')
-  const sourceTab = library.locator(`[data-testid=collection-source][data-source=${source}]`)
-  await expect(sourceTab).toHaveCount(1)
-  if (await sourceTab.isVisible()) await sourceTab.click()
-  else {
-    const control = library.locator(`.library-source-segmented label:has(input[value="${source}"])`)
-    await control.click()
-    await expect(control.locator('input')).toBeChecked()
-  }
+  await chooseLibrarySource(page, source)
+  await expect(library).toHaveAttribute('data-source', source)
 }
 
 test.beforeEach(async ({ page }, testInfo) => {

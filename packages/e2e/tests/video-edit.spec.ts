@@ -286,7 +286,7 @@ test('native crop source-pixel geometry, pointer handles, presets, and App edito
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await expect(page.getByTestId('views-switcher')).toHaveAttribute('aria-label', 'View: App')
   await page.getByRole('button', { name: 'Edit Video edit', exact: true }).click()
-  await expect(page.getByRole('dialog', { name: /Edit Video edit/ })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Video edit', exact: true })).toBeVisible()
   await page.getByTestId('widget-modal-surface').screenshot({ path: info.outputPath('app-video-editor.png') })
   await page.getByTestId('video-crop-width').fill('0')
   await page.keyboard.press('Tab')

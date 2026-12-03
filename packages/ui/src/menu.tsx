@@ -20,8 +20,7 @@ import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import LogOut from 'lucide-solid/icons/log-out'
 import Plus from 'lucide-solid/icons/plus'
 import User from 'lucide-solid/icons/user'
-import { Dynamic } from 'solid-js/web'
-import { ProductIcon, ProductTextButton, ProductTextInput, type ProductRole } from './controls.js'
+import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { ProductShortcut } from './shortcut.js'
 import { createProductMenuPresence } from './motion.js'
@@ -92,7 +91,7 @@ function Menu(props: {
   project?: boolean
   iconOnly?: boolean | undefined
   windowAction?: boolean | undefined
-  textAction?: boolean | undefined
+  density?: 'panel' | undefined
   disabled?: boolean | undefined
   fill?: 'quiet' | undefined
   intent?: ProductRole | undefined
@@ -330,11 +329,10 @@ function Menu(props: {
       }}
     >
       <Show when={!props.contextMenu} fallback={props.children}>
-      <Dynamic
-        component={props.textAction ? ProductTextButton : 'button'}
-        label={props.textAction ? props.triggerName : undefined}
+      <button
         ref={trigger}
         class="dinkster-button dinkster-menu-trigger"
+        data-density={props.density}
         disabled={props.disabled}
         data-fill={props.fill}
         data-role={props.intent}
@@ -371,7 +369,7 @@ function Menu(props: {
         <Show when={props.attention}>
           {(attention) => <Attention attention={attention()} />}
         </Show>
-      </Dynamic>
+      </button>
       </Show>
       <Show when={presence.value()}>
         <div
@@ -611,8 +609,8 @@ export function ProductMenu(props: {
   iconOnly?: boolean
   /** Uses the same chrome wrapper as ProductWindowAction. */
   windowAction?: boolean
-  /** Use the shared text action as the trigger, with label-only content. */
-  textAction?: boolean
+  /** panel: the small trigger, as tall as a list row, as on ProductButton. */
+  density?: 'panel'
   disabled?: boolean
   /** A borderless text trigger; absent keeps the outlined trigger. */
   fill?: 'quiet'
@@ -635,7 +633,7 @@ export function ProductMenu(props: {
       identity={props.identity}
       iconOnly={props.iconOnly}
       windowAction={props.windowAction}
-      textAction={props.textAction}
+      density={props.density}
       disabled={props.disabled}
       fill={props.fill}
       intent={props.intent}

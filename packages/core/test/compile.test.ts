@@ -750,9 +750,9 @@ const dynSchemas: Record<string, NodeSchema> = {
     ...dynSchemaOf('BooleanSrc', [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'BOOLEAN' } }]),
     isOutputNode: false,
   },
-  MountSrc: dynSchemaOf('MountSrc', [{ kind: 'output', id: 'mount', type: { kind: 'concrete', name: 'STRING' } }]),
+  MountSrc: dynSchemaOf('MountSrc', [{ kind: 'output', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' } }]),
   MountSink: dynSchemaOf('MountSink', [dynInput('mount', {
-    type: { kind: 'concrete', name: 'STRING' },
+    type: { kind: 'concrete', name: 'MOUNT' },
     optional: true,
     widget: {
       widgetType: 'MOUNT',
@@ -1492,41 +1492,24 @@ describe('dynamic interfaces', () => {
   })
 
   it('compiles saved mount names and project defaults with a concrete mount type', () => {
-    const mountSchema = dynSchemaOf('MountSink', [dynInput('mount', {
-      type: { kind: 'union', names: ['MOUNT', 'STRING'] },
-      optional: true,
-      widget: { widgetType: 'MOUNT', options: {}, default: null },
-    })])
-    const resolve = (type: string) => type === 'MountSink' ? mountSchema : dynResolve(type)
     for (const values of [{ mount: 'archive' }, { mount: null }, {}]) {
       const stored = dynDoc({ nodes: { save: { type: 'MountSink', values } } })
       const document = loadDocument(JSON.parse(JSON.stringify(stored))).document!
-      const result = compile({ ...compileInput(document), resolve, graphFeatures: ['regions', 'typedLiteral'] })
+      const result = dynCompile(document)
       expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
       if (!result.ok) continue
-      expect(result.artifact.prompt.save?.inputs.mount).toEqual({ $typed: { type: 'MOUNT', value: values.mount ?? null } })
+      expect(result.artifact.prompt.save?.inputs.mount).toEqual(values.mount ?? null)
       expect(result.artifact.snapshot).toEqual(document)
     }
-    const named = dynDoc({ nodes: { save: { type: 'MountSink', values: { mount: 'archive' } } } })
-    const legacy = dynCompile(named)
-    expect(legacy.ok).toBe(true)
-    if (legacy.ok) expect(legacy.artifact.prompt.save?.inputs.mount).toBe('archive')
-    const unsupported = compile({ ...compileInput(named), resolve })
-    expect(unsupported.ok).toBe(false)
-    if (!unsupported.ok) expect(unsupported.diagnostics.map((diagnostic) => diagnostic.code)).toContain('compile.value.mountUnionUnsupported')
-    const wired = compile({
-      ...compileInput(dynDoc({
+    const wired = dynCompile(dynDoc({
         nodes: { source: { type: 'MountSrc' }, save: { type: 'MountSink', values: { mount: 'archive' } } },
         links: [[['source', 'mount'], ['save', 'mount']]],
-      })),
-      resolve,
-      graphFeatures: ['regions', 'typedLiteral'],
-    })
+    }))
     expect(wired.ok, JSON.stringify(!wired.ok && wired.diagnostics)).toBe(true)
     if (wired.ok) expect(wired.artifact.prompt.save?.inputs.mount).toEqual(['source', 0])
   })
 
-  it('compiles a STRING producer into a mount widget as an ordinary link without changing dormant values', () => {
+  it('compiles a MOUNT producer into a mount widget without changing dormant values', () => {
     const result = dynCompile(dynDoc({
       nodes: {
         producer: { type: 'MountSrc' },

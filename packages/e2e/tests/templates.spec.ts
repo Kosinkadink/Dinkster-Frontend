@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, selectProductOption, nativeTest as test, type Page } from './fixtures.js'
+import { chooseLibrarySource, expect, selectProductOption, nativeTest as test, type Page } from './fixtures.js'
 
 const MOCK = 'http://templates.test'
 const proofDir = process.env['DINKSTER_TEMPLATE_PROOF_DIR']
@@ -61,9 +61,7 @@ async function openTemplatesPanel(page: Page): Promise<void> {
   const library = page.getByTestId('library-overlay')
   if (!await library.isVisible()) await page.getByTestId('library-toggle').click()
   await expect(library).toBeVisible()
-  const templates = library.locator('[data-testid=collection-source][data-source=templates]')
-  if (await templates.isVisible()) await templates.click()
-  else await library.locator('.library-source-segmented label').filter({ hasText: /^Templates$/ }).click()
+  await chooseLibrarySource(page, 'templates')
   await expect(library.getByTestId('collection-entry')).toHaveCount(2)
 }
 
@@ -73,10 +71,7 @@ test('searches templates and opens the body as a new document', async ({ page })
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
   const starter = library.getByRole('option', { name: /Stable Diffusion 1.5/ })
   await expect(starter).not.toHaveAttribute('title')
-  await starter.hover()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stable Diffusion 1.5', { timeout: 1_500 })
-  await starter.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Two expected nodes')
+  await expect(starter).toContainText('From Demo Pack')
   await library.getByTestId('collection-search').fill('SD 1.5')
   const search = library.getByTestId('collection-search')
   const clearSearch = library.getByRole('button', { name: 'Clear search templates', exact: true })
@@ -104,25 +99,10 @@ test('searches templates and opens the body as a new document', async ({ page })
     })
   }
   await library.getByTestId('collection-entry').click()
-  await expect(library.getByTestId('collection-entry')).toContainText('Demo Model - model/checkpoint - 1 KiB')
-  await library.locator('[data-testid=collection-action][data-action=open]').click()
-  await expect(page.getByTestId('library-overlay')).not.toBeVisible()
-  expect(await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes))).toEqual(['expectedA', 'expectedB'])
-})
-
-test('Enter on a nested entry action clicks the action, not the row', async ({ page }) => {
-  // The action button lives INSIDE the roving row. If the row's keydown
-  // swallowed Enter, activation would toggle the selection off (templates
-  // have no click-activation), the action strip would vanish, and the
-  // template could never open by keyboard. Native button Enter must win.
-  await openTemplatesPanel(page)
-  const library = page.getByTestId('library-overlay')
-  await library.getByTestId('collection-search').fill('SD 1.5')
-  await expect(library.getByTestId('collection-entry')).toHaveCount(1)
-  await library.getByTestId('collection-entry').click()
-  const action = library.locator('[data-testid=collection-action][data-action=open]')
-  await action.focus()
-  await page.keyboard.press('Enter')
+  const rail = library.getByTestId('library-detail-rail')
+  await expect(rail).toContainText('Two expected nodes')
+  await expect(rail).toContainText('Demo Model')
+  await rail.getByTestId('library-detail-action').filter({ hasText: 'Open template' }).click()
   await expect(page.getByTestId('library-overlay')).not.toBeVisible()
   expect(await page.evaluate(() => Object.keys(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes))).toEqual(['expectedA', 'expectedB'])
 })

@@ -17,9 +17,9 @@ import {
   ProductButton,
   ProductIcon,
   ProductIconButton,
-  ProductTextButton,
 } from './controls.js'
 import { CanvasEditorNote } from './canvas-editor.js'
+import Settings from 'lucide-solid/icons/settings'
 
 /** One change the editor made by itself and reports in the notice. */
 export interface FixesNoticeChange {
@@ -266,10 +266,13 @@ export function ProductFixesNotice(props: {
             when={props.changes.some((change) => change.kind === 'replaced')}
           >
             <div class="dinkster-fixes-review-foot">
-              <ProductTextButton
-                label={props.strings.settings}
+              <ProductButton
+                density="panel"
+                icon={Settings}
                 onClick={() => props.onSettings()}
-              />
+              >
+                {props.strings.settings}
+              </ProductButton>
             </div>
           </Show>
         </div>

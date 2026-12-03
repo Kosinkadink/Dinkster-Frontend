@@ -7,6 +7,8 @@ import {
   ProductToastStack,
   type ProductToastItem,
 } from '../src/index.js'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
+import Library from 'lucide-solid/icons/library'
 
 export function ToastGallery() {
   const [items, setItems] = createSignal<readonly ProductToastItem[]>([])
@@ -19,9 +21,9 @@ export function ToastGallery() {
     const id = String(++sequence)
     setItems((previous) => [...previous, persistent
       ? { id, message: 'Run refused', detail: '2 problems', tone: 'error', persistent: true,
-          action: { label: 'Show Problems', onSelect: () => setActivity('Problems opened') } }
+          action: { label: 'Show Problems', icon: CircleAlert, onSelect: () => setActivity('Problems opened') } }
       : { id, message: 'Saved', subject: { icon: BlueprintIcon, name: `Color tools ${id}` },
-          action: { label: 'Show in Library', onSelect: () => setActivity(`Library opened for Color tools ${id}`) } }])
+          action: { label: 'Show in Library', icon: Library, onSelect: () => setActivity(`Library opened for Color tools ${id}`) } }])
   }
   return <>
     <div class="dinkster-actions">

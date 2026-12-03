@@ -13,7 +13,10 @@ const catalog = {
     RuntimeScalar: {
       schemaVersion: 2, nodeType: 'RuntimeScalar', displayName: 'Runtime Scalar',
       category: 'test', signature: 'runtime-scalar-v1',
-      body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } }],
+      body: [
+        { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } },
+        { kind: 'output', id: 'unused', type: { kind: 'concrete', types: ['FLOAT'] } },
+      ],
     },
     MathExpression: {
       schemaVersion: 2, nodeType: 'MathExpression', displayName: 'Math Expression',
@@ -131,6 +134,7 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
     return route.fulfill({ json: {
       clientId: decodeURIComponent(parts.at(-2)!), jobId, jobRef: runId, runId, scope: 'local',
       state: 'completed', attemptId: 1, nodeStates, outputs, artifacts: [],
+      unmadeOutputs: jobId === 'job-a' ? { producer: ['unused'] } : {},
       submittedBy: { ...PRINCIPAL, principalId: servedPrincipalId },
       sourceDocument: SOURCE_DIGEST,
     } })
@@ -179,7 +183,7 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
     const runA = { connection: full.artifact.connection, prompt: 'job-a' }
     store.register(runA, full.artifact, 100, { jobRef: 'run-a', sourceDocument: sourceDigest })
     store.apply({ kind: 'nodeStates', execution: runA, timestamp: 105, nodes: {
-      producer: { state: 'done', outputs: { value: { typeId: 'FLOAT', value: 7.5 } } },
+      producer: { state: 'done', outputs: { value: { typeId: 'FLOAT', value: 7.5 } }, unmadeOutputs: ['unused'] },
       math: { state: 'done', outputs: { value: { typeId: 'FLOAT', value: 15 } } },
       other: { state: 'done', outputs: { value: { typeId: 'INT', value: 3 } } },
     } })
@@ -206,7 +210,7 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   await expect.poll(() => page.evaluate(() => localStorage.getItem('dinkster.executionResults'))).toContain('run-a')
   await expect.poll(() => page.evaluate(() => localStorage.getItem('dinkster.openTabs'))).toContain('issue-347-persistence')
   await page.getByTestId('canvas-widget-a11y').filter({ hasText: 'Math Expression, x' }).focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Retained last-resolved value: 7.5')
+  await expect(page.getByTestId('app-tooltip')).toContainText('From the last run: 7.5')
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.mouse.move(0, 0)
   await expect(page.getByTestId('app-tooltip')).not.toBeVisible()
@@ -215,9 +219,11 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   await page.reload()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size), { timeout: 15_000 }).toBe(2)
   await expect.poll(() => page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()]
+    .find((run) => run.ref.prompt === 'job-a')?.nodes['producer'])).toMatchObject({ unmadeOutputs: ['unused'] })
+  await expect.poll(() => page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()]
     .find((run) => run.ref.prompt === 'job-a')?.warnings?.map((warning) => warning.message))).toEqual(['Expected 3 items; received 1'])
   await page.getByTestId('canvas-widget-a11y').filter({ hasText: 'Math Expression, x' }).focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Retained last-resolved value: 7.5')
+  await expect(page.getByTestId('app-tooltip')).toContainText('From the last run: 7.5')
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await page.mouse.move(0, 0)
   await expect(page.getByTestId('app-tooltip')).not.toBeVisible()
@@ -261,8 +267,10 @@ test('runtime scalar and coded warnings survive an unrelated branch and browser 
   valuesMode = 'evicted'
   await restoreSavedEnvelope()
   await page.reload()
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(0)
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('dinkster.executionResults') ?? '')).not.toContain('run-a')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.store.executions.get().size)).toBe(1)
+  await expect.poll(() => page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()]
+    .find((run) => run.ref.prompt === 'job-a')?.nodes['producer'])).toEqual({ state: 'done', unmadeOutputs: ['unused'] })
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('dinkster.executionResults') ?? '')).not.toContain('run-b')
 
   valuesMode = 'available'
   servedCatalog = {

@@ -157,6 +157,7 @@ for (const type of ['load3_d', 'load3_d_advanced', 'preview3_d_advanced', 'previ
     const loader = type.startsWith('load')
     await openGraph(page, loader ? `dinkster.3d.${type}` : 'dinkster.3d.load3_d_advanced', { width: 256, height: 192 })
     await openInput(page, 'target', 'model_file')
+    await page.getByRole('button', { name: 'Browse', exact: true }).click()
     const picker = page.getByTestId('asset-editor')
     await expect(picker).toBeVisible()
     const uploaded = page.waitForResponse((response) => response.request().method() === 'POST' && ['/api/assets', '/api/assets/media'].includes(new URL(response.url()).pathname))
@@ -176,15 +177,15 @@ for (const type of ['load3_d', 'load3_d_advanced', 'preview3_d_advanced', 'previ
     const [rowId, valueKey] = type === 'load3_d' ? ['image', 'image'] : ['viewport', 'viewport_state']
     const editor = await unfoldNodeEditor(page, 'target', rowId)
     // The camera's fields fill in once the model has loaded in the view.
-    const fov = editor.getByRole('button', { name: /^Field of view: \d/ })
+    const fov = editor.getByRole('button', { name: /^field of view: \d/ })
     await expect(fov).toBeVisible({ timeout: 20_000 })
     await fov.click()
     await page.keyboard.press('ControlOrMeta+A'); await page.keyboard.type('53'); await page.keyboard.press('Enter')
-    await expect(editor.getByRole('button', { name: 'Field of view: 53' })).toBeVisible()
+    await expect(editor.getByRole('button', { name: 'field of view: 53' })).toBeVisible()
     await editor.locator('summary', { hasText: 'Model placement' }).click()
-    await editor.getByRole('button', { name: /^Position X Y Z/ }).click()
+    await editor.getByRole('button', { name: /^position x y z/ }).click()
     await page.keyboard.press('ControlOrMeta+A'); await page.keyboard.type('0.25, 0, 0'); await page.keyboard.press('Enter')
-    await expect(editor.getByRole('button', { name: /^Position X Y Z/ })).toContainText('0.25, 0, 0')
+    await expect(editor.getByRole('button', { name: /^position x y z/ })).toContainText('0.25, 0, 0')
     if (type.includes('splat')) {
       await expect.poll(async () => {
         const png = await editor.locator('.node-load3d-view').screenshot()

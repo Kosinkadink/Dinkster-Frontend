@@ -112,7 +112,7 @@ describe('buildParamRows', () => {
       const schema = resolveBoundarySample(type)
       return schema?.type === 'Boundary sample' ? { ...schema, body: schema.body.map((row) =>
         row.kind === 'described' ? { ...row, fixedIds: false, kinds: [...row.kinds, {
-          kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+          kind: 'input', id: 'mount', type: { kind: 'concrete', name: 'MOUNT' }, optional: false,
           widget: { widgetType: 'MOUNT', options: {}, default: 'kind mount' },
         } as InputSpec] } : row) } : schema
     }

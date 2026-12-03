@@ -10,7 +10,7 @@ import Check from 'lucide-solid/icons/check'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import Download from 'lucide-solid/icons/download'
 import Search from 'lucide-solid/icons/search'
-import { ProductIcon, ProductTextButton, ProductSearchInput } from './controls.js'
+import { ProductIcon, ProductButton, ProductSearchInput } from './controls.js'
 import { ProductPageAnswer, ProductPageLoad } from './page-load-content.js'
 import type { createPageLoad } from './page-load.js'
 import { ProductPanelMessage } from './messages.js'
@@ -375,11 +375,13 @@ export function ProductTemplatesPage<T>(props: {
         >
           <aside class="dinkster-template-detail">
             <div class="dinkster-templates-back" ref={back}>
-              <ProductTextButton
-                label={props.title}
+              <ProductButton
+                density="panel"
                 icon={ChevronLeft}
                 onClick={showList}
-              />
+              >
+                {props.title}
+              </ProductButton>
             </div>
             <Show when={props.load} fallback={props.children}>
               {(load) => (

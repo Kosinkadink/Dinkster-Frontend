@@ -52,7 +52,7 @@ test('proves product select semantics across the five replacement sites', async 
     }, {
       type: 'SaveProof', displayName: 'Save Proof', category: 'proof', source: 'v3', isOutputNode: true,
       body: [{
-        kind: 'input', id: 'mount', displayName: 'Mount', type: { kind: 'concrete', name: 'STRING' }, optional: true,
+        kind: 'input', id: 'mount', displayName: 'Mount', type: { kind: 'concrete', name: 'MOUNT' }, optional: true,
         widget: { widgetType: 'MOUNT', options: {}, default: null },
       }],
     }])
