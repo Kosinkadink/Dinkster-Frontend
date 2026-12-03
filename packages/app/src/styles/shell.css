@@ -641,6 +641,16 @@ body.panel-drag-not-allowed * { cursor: not-allowed !important; }
   overflow: hidden;
 }
 
+.editor-split-region[data-opening] {
+  background-color: var(--dinkster-surface-canvas);
+}
+
+.editor-split-region[data-opening][data-grid] {
+  background-image: radial-gradient(circle, var(--dinkster-border-subtle) var(--canvas-grid-radius), transparent var(--canvas-grid-radius));
+  background-size: var(--canvas-grid-spacing) var(--canvas-grid-spacing);
+  background-position: calc(var(--canvas-grid-spacing) / -2) calc(var(--canvas-grid-spacing) / -2);
+}
+
 .editor-group {
   position: absolute;
   display: flex;
