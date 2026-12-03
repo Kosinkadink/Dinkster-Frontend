@@ -74,3 +74,14 @@ it('stops on the frame it shows when paused, and holds a frame chosen on the rul
     window.requestAnimationFrame = realRequest; window.cancelAnimationFrame = realCancel
   }
 })
+
+it('draws a gradient that is already chosen when the picture opens', () => {
+  let written: Readonly<Record<string, Json>> | undefined
+  const svg = space('gradient', { start_x: 100, start_y: 100, end_x: 400, end_y: 300 }, (value) => { written = value })
+  // Both ends are handles; dragging the end writes the end fields.
+  expect(svg.querySelectorAll('circle').length).toBeGreaterThanOrEqual(2)
+  svg.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1, clientX: page(400), clientY: page(300) }))
+  svg.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: page(450), clientY: page(320) }))
+  svg.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }))
+  expect(written).toEqual({ start_x: 100, start_y: 100, end_x: 450, end_y: 320 })
+})

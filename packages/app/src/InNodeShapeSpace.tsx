@@ -77,11 +77,11 @@ export function ShapeSpace(props: ShapeSpaceProps) {
   const typedPoints = () => readShapePoints(props.field('points'))
   // Field reads rerun on any store change; equal values keep the picture from redrawing.
   const same = <T,>(a: T, b: T) => JSON.stringify(a) === JSON.stringify(b)
-  const points = createMemo(() => draftPoints() ?? (kind() === 'gradient' ? line() : typedPoints()) ?? [], undefined, { equals: same })
   const line = (): readonly CanvasShapePoint[] | undefined => {
     const [sx, sy, ex, ey] = ['start_x', 'start_y', 'end_x', 'end_y'].map((part) => number(props.field(part)))
     return sx === undefined || sy === undefined || ex === undefined || ey === undefined ? undefined : [{ x: sx, y: sy }, { x: ex, y: ey }]
   }
+  const points = createMemo(() => draftPoints() ?? (kind() === 'gradient' ? line() : typedPoints()) ?? [], undefined, { equals: same })
   const box = () => {
     const [x, y, width, height] = ['x', 'y', 'shape_width', 'shape_height'].map((part) => number(props.field(part)))
     if (x === undefined || y === undefined || width === undefined || height === undefined) return undefined
