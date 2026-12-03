@@ -106,9 +106,11 @@ import { HostUiProviderHost } from './host-ui.js'
 import {
   activePanelIndicator,
   ActivityBarButton,
+  backOnEscape,
   DockZoneHost,
   FloatingPanelHost,
   IconBar,
+  PanelHeading,
   PanelIndicatorBadge,
   positionResizeGrip,
   ShellRegionIcon,
@@ -120,7 +122,7 @@ import { PanelDragOverlay } from './PanelDragOverlay.js'
 import { TabDragGhost } from './TabDragGhost.js'
 import { canDockInZone, DOCK_ZONE_IDS, type DockZoneId } from './dock-layout.js'
 import { movePanel, panelDockZone, returnPanelToZone, setPanelOpen, zoneSectionsView, zoneTabsView } from './panel-location.js'
-import { aggregatePanelIndicators, type PanelIndicator, type PanelPlacement } from './panels.js'
+import { aggregatePanelIndicators, type PanelIndicator, type PanelPage, type PanelPlacement } from './panels.js'
 import {
   beginPanelDragModel,
   createPanelDragSnapshot,
@@ -2118,7 +2120,7 @@ export function App(props: {
       id: 'storage', get title() { return message('storagePanel.title') }, icon: FolderOpen,
       get description() { return message('storagePanel.description') }, get ariaLabel() { return message('storagePanel.title') },
       placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 29,
-      toggleTestId: 'storage-sidebar-toggle', component: () => <StoragePanel app={app} focusBackend={storageFocus()} activeBackend={activeBackend}
+      toggleTestId: 'storage-sidebar-toggle', component: (surface) => <StoragePanel app={app} focusBackend={storageFocus()} activeBackend={activeBackend} onPage={(page) => surface.showPage(page)}
         onOpenModels={(backend, modelLocationId) => {
           setAssetsBackendId(backend.id)
           setAssetsMountFocus(undefined)
@@ -3092,6 +3094,8 @@ export function App(props: {
       dinksterPanelReturn: returnPlacement,
     })
   }
+  // The page the panel shown in this separate window has open.
+  const [windowPage, setWindowPage] = createSolidSignal<PanelPage>()
   const redockCurrentWindow = (): void => {
     const desktop = desktopBridge()
     if (desktop) void desktop.redockWindow()
@@ -3591,21 +3595,23 @@ export function App(props: {
           </section>
         </Show>}
       >{(panel) => (
-        <section class="native-panel-window" data-testid="native-panel-window" data-panel={panel.id} ref={shellEl}>
+        <section class="native-panel-window" data-testid="native-panel-window" data-panel={panel.id} ref={shellEl}
+          data-panel-host onKeyDown={backOnEscape(windowPage, () => shellEl)}>
           <header class="native-panel-window-header">
             <Show when={servicesLabel()}><div class="topbar-group"><BrandMark symbol /><ServicesBadge /></div></Show>
-            <h1>
-              {panel.title}
+            <PanelHeading name={panel.title} page={windowPage()} title={(text, ref) => <h1 ref={ref} tabindex="-1" data-panel-title>
+              {text}
               <Show when={activePanelIndicator(panel)} keyed>
                 {(indicator) => <PanelIndicatorBadge indicator={indicator} />}
               </Show>
-            </h1>
+            </h1>} />
             <ProductButton icon={PanelTop} variant="ghost" size="compact" type="button" class="shell-panel-header-action" data-testid="redock-window" onClick={redockCurrentWindow}>{message('shell.window.moveToMain')}</ProductButton>
           </header>
           <div class="native-panel-window-content">
             {panel.component({
               placement: 'window',
               requestClose: redockCurrentWindow,
+              showPage: setWindowPage,
             })}
           </div>
         </section>
@@ -3751,7 +3757,7 @@ export function App(props: {
                   onClick={() => { closeModal(); app.pages.open('settings') }} />
               </Show>}
             >
-              {panel.component({ placement: 'modal', requestClose: closeModal })}
+              {panel.component({ placement: 'modal', requestClose: closeModal, showPage: () => {} /* modal panels have no pages */ })}
             </ModalSurface>
           )
         }}

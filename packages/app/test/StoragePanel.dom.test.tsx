@@ -7,6 +7,7 @@ import { asConnectionId, createSignal as createCoreSignal, registerCatalog, sema
 import { StorageFolders, StoragePanel } from '../src/StoragePanel.js'
 import { AppState } from '../src/app-state.js'
 import { folderFailureMessage } from '../src/request-failure.js'
+import type { PanelPage } from '../src/panels.js'
 import chinese from '../src/locales/zh.json'
 
 const disposers: (() => void)[] = []
@@ -517,12 +518,14 @@ it.each([true, false])('keeps a refused mount form and adds with saving allowed:
     },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
-  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  let shown = undefined as PanelPage | undefined
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} onPage={(page) => { shown = page }} />, root))
   await vi.waitFor(() => expect(root.querySelector('.storage-places-heading')).not.toBeNull())
   root.querySelector<HTMLButtonElement>('.storage-places-heading button[aria-label="Add"]')!.click()
   expect([...root.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(['Add a model folder', 'Add a mount'])
   ;[...root.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === 'Add a mount')!.click()
-  expect(root.querySelector('h2')?.textContent).toBe('Add a mount')
+  expect(shown?.title).toBe('Add a mount')
+  expect(root.querySelector('h2')).toBeNull()
   await vi.waitFor(() => expect([...root.querySelectorAll('label')].some((row) => row.textContent === 'Folder')).toBe(true))
   const field = (label: string) => root.querySelector<HTMLInputElement>(`#${[...root.querySelectorAll('label')].find((row) => row.textContent === label)!.htmlFor}`)!
   const folder = field('Folder'); folder.value = '/archive/plates'; folder.dispatchEvent(new Event('input', { bubbles: true }))
@@ -975,7 +978,8 @@ it('orders places in the Order view: the downloads folder stays first, and only 
     },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
-  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} />, root))
+  let shown = undefined as PanelPage | undefined
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} onPage={(page) => { shown = page }} />, root))
   await vi.waitFor(() => expect(root.querySelectorAll('ul[aria-label="Places"] > li')).toHaveLength(5))
   expect(root.textContent).not.toContain('Move up')
   ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Order')!.click()
@@ -983,7 +987,7 @@ it('orders places in the Order view: the downloads folder stays first, and only 
   const press = (id: string, key: string) => root.querySelector<HTMLButtonElement>(`[data-order-id="${id}"] button`)!
     .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
   await vi.waitFor(() => expect(group('Model folders')).toEqual(['downloads', 'old', 'studio']))
-  expect(root.querySelector('[aria-current="page"]')?.textContent).toBe('Order')
+  expect(shown?.title).toBe('Order')
   expect(root.querySelector('[data-order-id="downloads"]')?.textContent).toContain('Model downloads land here')
   expect(root.querySelector('[data-order-id="downloads"] button')).toBeNull()
   press('studio', 'ArrowUp')
@@ -997,8 +1001,9 @@ it('orders places in the Order view: the downloads folder stays first, and only 
   press('alpha', 'ArrowDown')
   await vi.waitFor(() => expect(group('Other places')).toEqual(['beta', 'alpha']))
   expect(mounts.map((mount) => mount.id)).toEqual(['model-a', 'beta', 'model-b', 'alpha'])
-  ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-label') === 'Back to Storage')!.click()
+  shown!.back()
   await vi.waitFor(() => expect(root.querySelector('ul[aria-label="Places"]')).not.toBeNull())
+  expect(shown).toBeUndefined()
 })
 
 it('keeps a pending folder removal visible when edit controls are activated', async () => {

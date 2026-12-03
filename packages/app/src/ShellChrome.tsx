@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createRenderEffect, createRoot, createSignal, createUniqueId, For, Index, getOwner, on, onCleanup, onMount, Show, type Component, type JSX } from 'solid-js'
 import type { MenuActionItem, MenuItem, ResolvedMenuGroup } from '@dinkster/core'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import X from 'lucide-solid/icons/x'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import Settings from 'lucide-solid/icons/settings'
@@ -13,12 +15,109 @@ import {
   zonePlacement,
   type DockZoneId,
 } from './dock-layout.js'
-import { aggregatePanelIndicators, type PanelDescriptor, type PanelIndicator } from './panels.js'
+import { aggregatePanelIndicators, type PanelDescriptor, type PanelIndicator, type PanelPage } from './panels.js'
 import { ProductTabs, type ProductTab } from './ProductTabs.js'
 import type { ShellRegion } from './shell-layout.js'
 import type { PanelDragModel, PanelDragTabFit } from './panel-drag.js'
 import { useAppMessage } from './locale.js'
-import { createProductMenuPresence, ProductResizeHandle, ProductTooltip, scrollTabRow, type VisibleTooltip } from '@dinkster/ui'
+import { createProductMenuPresence, ProductButton, ProductIcon, ProductIconButton, ProductResizeHandle, ProductTooltip, scrollTabRow, type VisibleTooltip } from '@dinkster/ui'
+
+/** The page each panel body shows, as the body reports it to its host. */
+function createPanelPages() {
+  const [pages, setPages] = createSignal<ReadonlyMap<string, PanelPage>>(new Map())
+  return {
+    page: (id: string | undefined): PanelPage | undefined => id === undefined ? undefined : pages().get(id),
+    show: (id: string, page: PanelPage | undefined): void => {
+      setPages((current) => {
+        const next = new Map(current)
+        if (page === undefined) next.delete(id)
+        else next.set(id, page)
+        return next
+      })
+    },
+  }
+}
+
+/**
+ * Goes back one level on Escape while the panel shows a page. Controls that
+ * use Escape themselves (menus, choices, inline editors) prevent it first.
+ */
+export function backOnEscape(page: () => PanelPage | undefined, root: () => HTMLElement | undefined) {
+  return (event: KeyboardEvent): void => {
+    const current = page()
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || current === undefined) return
+    event.preventDefault()
+    event.stopPropagation()
+    goBack(current, root())
+  }
+}
+
+function goBack(page: PanelPage, root: HTMLElement | undefined): void {
+  page.back()
+  // The control that went back is gone with the page; keep focus in the panel.
+  queueMicrotask(() => {
+    if (document.activeElement && document.activeElement !== document.body) return
+    root?.querySelector<HTMLElement>('[data-panel-title], [role="tab"][aria-selected="true"]')?.focus()
+  })
+}
+
+/**
+ * A panel header's title: the panel's name, or the path to the page its body
+ * shows ("Storage > Add a mount"), where the panel's name goes back to the
+ * first page. A page opened from another page, a header too narrow for the
+ * whole path, or a header whose tab already names the panel (`compact`)
+ * shows one back arrow button before the page's name instead. `title`
+ * renders the host's own title element around the given text.
+ */
+export function PanelHeading(props: {
+  readonly name: string
+  readonly page: PanelPage | undefined
+  readonly compact?: boolean
+  readonly title: (text: string, ref: (element: HTMLElement) => void) => JSX.Element
+}) {
+  const message = useAppMessage()
+  let root!: HTMLDivElement
+  let titleElement: HTMLElement | undefined
+  // The heading width at which the whole path fits again, while it does not.
+  const [fitsFrom, setFitsFrom] = createSignal<number>()
+  const fixed = (): boolean => props.compact === true || props.page?.nested === true
+  const compact = (): boolean => fixed() || fitsFrom() !== undefined
+  const measure = (): void => {
+    if (props.page === undefined || fixed() || titleElement === undefined) return
+    const fitWidth = fitsFrom()
+    if (fitWidth === undefined) {
+      const overflow = titleElement.scrollWidth - titleElement.clientWidth
+      if (overflow > 0) setFitsFrom(root.clientWidth + overflow)
+    } else if (root.clientWidth >= fitWidth) {
+      setFitsFrom(undefined)
+      measure()
+    }
+  }
+  createEffect(on(() => [props.page?.title, props.name], () => { setFitsFrom(undefined); queueMicrotask(measure) }))
+  onMount(() => {
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
+    onCleanup(() => observer.disconnect())
+  })
+  const sectionRoot = (): HTMLElement | undefined => root.closest<HTMLElement>('[data-panel-host]') ?? undefined
+  return (
+    <div ref={root} class="panel-heading" data-compact={compact() ? 'true' : undefined}>
+      <Show when={props.page} keyed>{(page) => (
+        <Show when={!compact()} fallback={
+          <ProductIconButton icon={ChevronLeft} fill="outline" data-testid="panel-page-back"
+            label={page.nested === true ? message('shell.panel.back') : message('shell.panel.backTo', { panel: props.name })}
+            onClick={() => goBack(page, sectionRoot())} />
+        }>
+          <ProductButton fill="quiet" data-testid="panel-page-parent" onClick={() => goBack(page, sectionRoot())}>{props.name}</ProductButton>
+          <ProductIcon icon={ChevronRight} />
+        </Show>
+      )}</Show>
+      <Show when={props.page !== undefined || props.compact !== true}>
+        {props.title(props.page?.title ?? props.name, (element) => { titleElement = element })}
+      </Show>
+    </div>
+  )
+}
 
 export function ShellTooltip(props: { readonly tip: VisibleTooltip }) {
   const message = useAppMessage()
@@ -335,6 +434,7 @@ function DockZoneSection(props: {
   // Eviction disposes the root so a departed body releases its
   // subscriptions instead of leaking.
   const owner = getOwner()
+  const pages = createPanelPages()
   const entries = new Map<PanelDescriptor, { readonly tab: ProductTab; readonly dispose: () => void }>()
   onCleanup(() => {
     for (const entry of entries.values()) entry.dispose()
@@ -346,6 +446,7 @@ function DockZoneSection(props: {
       if (current.has(key)) continue
       entry.dispose()
       entries.delete(key)
+      pages.show(key.id, undefined)
     }
     return props.panels.map((panel) => {
       let entry = entries.get(panel)
@@ -360,7 +461,11 @@ function DockZoneSection(props: {
               <span class="tab-title-text">{panel.title}</span>
               <Show when={activePanelIndicator(panel)} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>
             </span>,
-            panel: panel.component({ placement: zonePlacement(props.zone), requestClose: props.onRequestClose }),
+            panel: panel.component({
+              placement: zonePlacement(props.zone),
+              requestClose: props.onRequestClose,
+              showPage: (page) => pages.show(panel.id, page),
+            }),
           },
         }), owner)
         entries.set(panel, entry)
@@ -562,6 +667,8 @@ function DockZoneSection(props: {
     <div
       ref={root}
       class="dock-zone-section"
+      data-panel-host
+      onKeyDown={backOnEscape(() => pages.page(props.activeId), () => root)}
       data-testid={`dock-zone-section-${props.zone}-${props.section}`}
       data-section={props.section}
       style={props.share === undefined ? undefined : { flex: `${props.share} 1 0%` }}
@@ -589,11 +696,12 @@ function DockZoneSection(props: {
             <div ref={scrollBar} class="dock-zone-tab-scrollbar" data-testid="dock-zone-tab-scrollbar" aria-hidden="true" hidden={!rowScrolls()}>
               <div ref={scrollThumb} class="dock-zone-tab-scrollbar-thumb" onPointerDown={dragThumb} />
             </div>
-            <Show when={props.titleOnly}>
-              <h2 class="dock-title" tabindex="0" data-panel-title data-tab-id={props.activeId}>
-                {active()?.title}
-                <Show when={active() && activePanelIndicator(active()!)} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>
-              </h2>
+            <Show when={props.titleOnly || pages.page(props.activeId) !== undefined}>
+              <PanelHeading name={active()?.title ?? ''} page={pages.page(props.activeId)} compact={!props.titleOnly}
+                title={(text, ref) => <h2 ref={ref} class="dock-title" tabindex={props.titleOnly ? 0 : undefined} data-panel-title={props.titleOnly ? '' : undefined} data-tab-id={props.activeId}>
+                  {text}
+                  <Show when={props.titleOnly && active() && activePanelIndicator(active()!)} keyed>{(indicator) => <PanelIndicatorBadge indicator={indicator} />}</Show>
+                </h2>} />
             </Show>
             <Show when={!props.titleOnly && tabsClipped()}>
               <div ref={overflowRoot} class="dock-zone-overflow">
@@ -814,6 +922,7 @@ export function FloatingPanelHost(props: {
 }) {
   const message = useAppMessage()
   let panelElement!: HTMLElement
+  const [page, setPage] = createSignal<PanelPage>()
   const [position, setPosition] = createSignal({
     x: Math.max(8, Math.min(window.innerWidth - 368, window.innerWidth - 720 + props.index * 28)),
     y: Math.max(8, Math.min(window.innerHeight - 448, 204 + props.index * 28)),
@@ -881,6 +990,8 @@ export function FloatingPanelHost(props: {
   return (
     <section
       ref={panelElement}
+      data-panel-host
+      onKeyDown={backOnEscape(page, () => panelElement)}
       class="floating-panel-window"
       classList={{ 'floating-panel-menu-open': placementMenu() !== undefined }}
       data-testid="floating-panel"
@@ -888,16 +999,16 @@ export function FloatingPanelHost(props: {
       style={{ left: `${position().x}px`, top: `${position().y}px` }}
     >
       <header class="floating-panel-header" onPointerDown={beginDrag} onContextMenu={openPlacementMenu}>
-        <h2>
-          {props.panel.title}
+        <PanelHeading name={props.panel.title} page={page()} title={(text, ref) => <h2 ref={ref} tabindex="-1" data-panel-title>
+          {text}
           <Show when={activePanelIndicator(props.panel)} keyed>
             {(indicator) => <PanelIndicatorBadge indicator={indicator} />}
           </Show>
-        </h2>
+        </h2>} />
         <button ref={dockButton} class="shell-panel-header-action" onClick={props.onDock}>{message('shell.chrome.dock')}</button>
       </header>
       <div class="floating-panel-content">
-        {props.panel.component({ placement: 'floating', requestClose: props.onDock })}
+        {props.panel.component({ placement: 'floating', requestClose: props.onDock, showPage: setPage })}
       </div>
       <ProductResizeHandle target={() => panelElement} label={message('common.resize', { label: props.panel.title })} />
       <Show when={menuPresence.value()} keyed>{(menu) => (
