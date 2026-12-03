@@ -34,10 +34,54 @@ async function openEditor(page: Page, inputId: string): Promise<void> {
 }
 
 /** Audit + screenshot one opened editor surface, then close it. */
-async function auditSurface(page: Page, name: string, rootSelector: string): Promise<void> {
+async function auditSurface(page: Page, name: string, rootSelector: string, numberHitWidth?: number): Promise<void> {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) })
-  expect(await auditLayout(page, rootSelector), `layout audit of ${name}`).toEqual([])
+  expect(await auditLayout(page, rootSelector, numberHitWidth), `layout audit of ${name}`).toEqual([])
   await page.keyboard.press('Escape')
+}
+
+async function openNumberAtHitEdges(page: Page, inputId: string, decreased: number, restored: number): Promise<number> {
+  const area = await page.evaluate((inputId) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'widgets')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (row?.kind !== 'widget') throw new Error(`Missing number row ${inputId}`)
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const viewport = renderer.getViewport()
+    const inset = row.inset!
+    const width = row.width ?? node.layout.width - inset * 2
+    const stepper = (renderer as typeof renderer & {
+      widgetRowStepperZone(node: unknown, row: unknown): number
+    }).widgetRowStepperZone(node, row)
+    return {
+      left: canvas.left + (node.x + inset + stepper) * viewport.scale + viewport.x,
+      y: canvas.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
+      width: (width - stepper * 2) * viewport.scale,
+      stepper: stepper * viewport.scale,
+    }
+  }, inputId)
+  expect(area.width).toBeGreaterThanOrEqual(24)
+  const editor = page.getByTestId('widget-editor')
+  for (const [x, expected] of [[area.left - area.stepper / 2, decreased], [area.left + area.width + area.stepper / 2, restored]] as const) {
+    await page.mouse.click(x, area.y)
+    await expect(editor).toHaveCount(0)
+    await expect.poll(() => page.evaluate((inputId) =>
+      window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.widgets!.values[inputId], inputId)).toBe(expected)
+  }
+  for (const x of [area.left + 1, area.left + area.width - 1]) {
+    await page.mouse.click(x, area.y)
+    await expect(editor.locator('input')).toBeFocused()
+    await expect(editor.locator('input')).toHaveValue(String(restored))
+    await page.keyboard.press('Escape')
+    await expect(editor).toHaveCount(0)
+  }
+  await page.mouse.click(area.left + area.width / 2, area.y)
+  await expect(editor.locator('input')).toBeFocused()
+  const drawnWidth = await editor.locator('input').evaluate((input) => input.getBoundingClientRect().width)
+  await test.info().attach(`${inputId}-hit-target`, {
+    body: JSON.stringify({ ...area, drawnWidth }), contentType: 'application/json',
+  })
+  return area.width
 }
 
 test.describe('universal search surfaces', () => {
@@ -83,15 +127,15 @@ test.describe('plain widget editors', () => {
   })
 
   test('INT editor passes the layout audit', async ({ page }) => {
-    await openEditor(page, 'count')
+    const hitWidth = await openNumberAtHitEdges(page, 'count', 0, 5)
     await expect(page.getByTestId('widget-editor').locator('input')).toBeVisible()
-    await auditSurface(page, 'editor-int', '[data-testid=widget-editor]')
+    await auditSurface(page, 'editor-int', '[data-testid=widget-editor]', hitWidth)
   })
 
   test('FLOAT editor passes the layout audit', async ({ page }) => {
-    await openEditor(page, 'amount')
+    const hitWidth = await openNumberAtHitEdges(page, 'amount', 1.4, 1.5)
     await expect(page.getByTestId('widget-editor').locator('input')).toBeVisible()
-    await auditSurface(page, 'editor-float', '[data-testid=widget-editor]')
+    await auditSurface(page, 'editor-float', '[data-testid=widget-editor]', hitWidth)
   })
 
   test('STRING editor passes the layout audit', async ({ page }) => {
