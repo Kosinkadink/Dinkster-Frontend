@@ -491,9 +491,8 @@ export function storedValueProblems(
         ...(row.label === undefined ? {} : { nodeMessageParts: [messageName('input', row.label), ` ${diagnostic.message}`] }) } }
   }
   const kind = registry.kind(row.spec.widgetType)
-  if (!kind) {
-    return [describe(diag('warning', 'schema', 'widget.kindUnavailable', 'This kind of field is not available; its saved value is shown as text.'))]
-  }
+  // unavailableFieldProblems names a field of a kind this version cannot draw.
+  if (!kind) return []
   // JSON cannot store undefined, so undefined means "not stored". An
   // explicit null IS stored (ASSET and MOUNT use it as "no value") and must
   // reach the validator.
@@ -515,6 +514,31 @@ export function storedValueProblems(
     return [describe(diag('warning', 'schema', `widget.${row.spec.widgetType}.badValue`, 'The saved value does not fit this field.'))]
   }
   return kind.validate(value, row.spec).map(describe)
+}
+
+/**
+ * One line per field whose kind this version cannot draw. The node leaves the
+ * field out and keeps its stored value, so the line is the node's and names the
+ * field in its chip, as the node names it.
+ */
+export function unavailableFieldProblems(
+  registry: ReturnType<AppState['widgetRegistryForTab']>,
+  graphId: string,
+  node: Pick<SceneNode, 'id' | 'elaborated'> & { readonly layout: { readonly title: string } },
+): Diagnostic[] {
+  const out: Diagnostic[] = []
+  for (const item of node.elaborated?.items ?? []) {
+    const field = item.kind === 'editor' ? { widget: item.widget, name: item.id.slice(item.id.lastIndexOf('.') + 1).replaceAll('_', ' '), type: undefined, pinless: true }
+      : item.kind === 'input' && item.spec.widget !== undefined && item.spec.hidden !== true && item.spec.forceInput !== true
+        ? { widget: item.spec.widget, name: item.spec.displayName ?? item.spec.id, type: canonicalTypeIdOf(item.spec.type), pinless: item.spec.socketless === true } : undefined
+    if (field === undefined || registry.kind(field.widget.widgetType) !== undefined) continue
+    const sentence = 'Not available in this version of Dinkster.'
+    out.push(diag('warning', 'schema', 'widget.kindUnavailable', `${node.layout.title}: ${field.name}: ${sentence}`, {
+      refs: [{ graphId, nodeId: node.id }],
+      data: { nodeMessage: `${field.name}: ${sentence}`, nodeMessageParts: [field.pinless ? { kind: 'input', text: field.name, pinless: true } : messageName('input', field.name, field.type), ` ${sentence}`] },
+    }))
+  }
+  return out
 }
 
 export function unresolvedAssetImportDiagnostic(args: {
@@ -6371,6 +6395,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         problem.code === 'automatic.numberOutsideLimits' && problem.refs?.[0]?.graphId === scene.graphId &&
         JSON.stringify(problem.anchor?.occurrence?.instancePath ?? []) === JSON.stringify(path))
       for (const node of scene.nodes) {
+        out.push(...unavailableFieldProblems(widgetRegistry(), scene.graphId, node))
         for (const row of node.fieldRows ?? node.layout.rows) {
           if (row.kind !== 'widget' || row.selector !== undefined) continue
           if (companionInputs.get(node.id)?.has(row.valueKey) || numberIsKept(node.id, row.valueKey, scene.graphId, path)) continue
