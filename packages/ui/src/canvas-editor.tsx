@@ -4,6 +4,7 @@ import type { LucideIcon } from 'lucide-solid'
 import Camera from 'lucide-solid/icons/camera'
 import Circle from 'lucide-solid/icons/circle'
 import Play from 'lucide-solid/icons/play'
+import Pause from 'lucide-solid/icons/pause'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import Square from 'lucide-solid/icons/square'
 import Trash2 from 'lucide-solid/icons/trash-2'
@@ -14,6 +15,7 @@ import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton, Produ
 import { ProductProgress } from './messages.js'
 import { useFieldFocus } from './field-focus.js'
 import { useProductStrings } from './strings.js'
+import { ProductScrollbar } from './scroll.js'
 
 /**
  * The controls of an editor shown in the node, laid over the space the
@@ -213,6 +215,7 @@ function CanvasEditorProblemNote(props: {
   onClose: () => void
 }) {
   let popup!: HTMLDivElement
+  let content!: HTMLDivElement
   let point!: HTMLSpanElement
   const close = (restore: boolean): void => {
     if (restore) props.anchor.focus()
@@ -277,13 +280,14 @@ function CanvasEditorProblemNote(props: {
   return <Portal><div ref={popup} id={props.id} class="dinkster-canvas-editor-problem-note" data-tone={props.tone} data-keyboard={props.keyboard}
     role="dialog" aria-labelledby={`${props.id}-title`} tabindex={-1}>
     <span ref={point} class="dinkster-canvas-editor-problem-point" aria-hidden="true" />
-    <div class="dinkster-canvas-editor-problem-note-content">
+    <div ref={content} class="dinkster-canvas-editor-problem-note-content">
     <strong id={`${props.id}-title`}>{props.title}</strong>
     <Show when={props.body}>{(body) => <p>{body()}</p>}</Show>
     <Show when={props.action}>{(action) => <CanvasEditorButtons buttons={[{
       get label() { return action().label }, onClick: () => { close(true); action().onClick() },
     }]} />}</Show>
     </div>
+    <ProductScrollbar target={() => content} />
   </div></Portal>
 }
 
@@ -324,6 +328,7 @@ export const canvasEditorIcons = {
   record: Circle,
   stop: Square,
   play: Play,
+  pause: Pause,
   remove: Trash2,
   capture: Camera,
   retry: RotateCcw,

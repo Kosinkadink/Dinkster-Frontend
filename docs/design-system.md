@@ -571,7 +571,7 @@ The raw-control baseline after these adoptions is 441 controls, 70 inline-style
 attributes and 423 CSS color/radius literals. The largest remaining control
 surfaces are App view (60), Canvas host overlays (39), Image document's editor
 controls outside its converted empty state (36), App shell (20), Executed image
-viewer (18), Compositor editor (15), Runtime settings (13), and Video edit,
+viewer (18), Compositor editor (15), Runtime settings (13), and
 Output descriptor and Combo editor (12 each). Their counts may shrink but may
 not grow. This inventory is a migration queue, not a second component system.
 
@@ -617,14 +617,15 @@ A popover or dialog counts on its own, and so does a confirmation step that
 replaces the button that opened it.
 
 Every scrolling surface in the app, the gallery and the site uses one scrollbar
-from the shared stylesheet: `scrollbar-size` (8 px) with no track or arrows, so
-the surface behind shows, and a fully rounded thumb 1 px clear of each side.
-The thumb is `border-subtle` at rest, `border-hover` under the pointer and
-`border-strong` while dragged. Firefox, which has no `::-webkit-scrollbar`,
-gets `scrollbar-width: thin` with the resting color on a transparent track.
-Chrome ignores the WebKit rules on an element that sets `scrollbar-width` or
-`scrollbar-color`, so a surface does not set either; it may reserve the space
-with `scrollbar-gutter: stable`.
+that Dinkster draws itself, `ProductScrollbar`, and no surface shows the
+browser's, so every browser shows the same bar: `scrollbar-size` (8 px) with
+no track or arrows, so the surface behind shows, and a fully rounded thumb 1 px
+clear of each side. The thumb is `border-subtle` at rest, `border-hover` under
+the pointer and `border-strong` while dragged. Render it right after the
+scrolling element, or inside a popover or floating surface with `inside`. The
+bar overlays the element's inline end; a surface that keeps that space clear
+pads for `--dinkster-scrollbar-size`. The canvas paints a text box's bar the
+same way.
 
 `pnpm check:raw-controls` also rejects undefined `--dinkster-*` references in
 app TypeScript and every app stylesheet. Use a name from the shared projection
@@ -866,7 +867,7 @@ Closed row summaries draws each kind's closed row empty, populated and in a
 narrow node, with incoming values, problems and the pointer readout.
 The default `widgetRowLook: 'raised-editors'` keeps a value typed in its row,
 color included, in an inset field, and raises every row that opens an editor:
-asset, recording, camera, 3D model, crop, compare, save target, video edit,
+asset, recording, camera, 3D model, crop, trim, compare, save target,
 list, colors, curve and camera angle. A raised row has a
 lucide icon for its kind and an opening chevron; an output mount is drawn as a
 choice row. A row whose editor is parked (`PARKED_EDITOR_VIEWS`, today the
@@ -881,8 +882,8 @@ option label, an empty item as `""`. When none fits whole the first is cut,
 unless less of it would stay visible than the count, which then stands alone
 (`3 selected`, `3 items`, `3 assets`). Markdown shows its first line
 with text and its line count, `# Heading (3 lines)`. A crop region reads
-`x 8, y 12; 512 x 768` and a video edit its trim and crop numbers, each with
-a shorter form for a narrow row (`8, 12 / 512 x 768`, `Trim + crop`); a value that fails its kind's
+`x 8, y 12; 512 x 768`, with
+a shorter form for a narrow row (`8, 12 / 512 x 768`); a value that fails its kind's
 validation reads `Invalid value` with its problem outline. The 3D, image
 comparison and camera angle rows say what they open (`Open 3D viewport`,
 `Open image comparison`, `Open camera angle`). Pointing at a row shows its

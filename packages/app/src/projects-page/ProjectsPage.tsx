@@ -64,6 +64,7 @@ import {
   ProductTileGrid,
   ProductWindowToolbar,
   type ProductProjectEntry,
+  ProductScrollbar,
 } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
@@ -1318,13 +1319,13 @@ export function ProjectsView(props: {
     <SetupForm surface="projects" onStatusChange={props.onSetupStatusChange} onInstallation={() => void rereadPage()} />
   ) : undefined)
   const setup = () => (
-      <div class="projects-page-first-run" data-testid="projects-first-run">
+      <><div class="projects-page-first-run" data-testid="projects-first-run">
         <Show when={projects() === null}>
           <ProductPanelMessage tone="error" message={message('projects.unreadable')}
             action={<ProductButton density="panel" icon={RotateCcw} disabled={page.pending()} onClick={() => void rereadPage()}>{message('projects.action.tryAgain')}</ProductButton>} />
         </Show>
         {setupInstructions()}
-      </div>
+      </div><ProductScrollbar /></>
   )
   return (
     <div class="projects-page-content" data-testid="projects-content">

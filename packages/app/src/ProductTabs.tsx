@@ -1,5 +1,5 @@
 import { children, createRenderEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
-import { useFieldFocus } from '@dinkster/ui'
+import { useFieldFocus, ProductScrollbar } from '@dinkster/ui'
 
 export interface ProductTab {
   readonly id: string
@@ -183,7 +183,7 @@ export function ProductTabs(props: ProductTabsProps) {
     queueMicrotask(() => slot.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }))
   }
 
-  const tablistRow = (
+  const tablistRow = (<>
     <div
       ref={tablist}
       class="product-tablist"
@@ -241,7 +241,8 @@ export function ProductTabs(props: ProductTabsProps) {
         </Show>
         <span ref={marker} class="product-tab-mark" aria-hidden="true" hidden />
       </div>
-  )
+    <ProductScrollbar />
+  </>)
   // JSX getters can create another tree on each read, overwriting action refs.
   const trailing = children(() => props.trailing)
   return (
@@ -251,7 +252,7 @@ export function ProductTabs(props: ProductTabsProps) {
         : tablistRow}
       <For each={tabIds()}>
         {(id) => (
-          <div
+          <><div
             id={panelId(id)}
             class="product-tabpanel"
             role="tabpanel"
@@ -260,7 +261,7 @@ export function ProductTabs(props: ProductTabsProps) {
             hidden={resolvedSelected() !== id}
           >
             {tabOf(id).panel}
-          </div>
+          </div><ProductScrollbar /></>
         )}
       </For>
     </div>

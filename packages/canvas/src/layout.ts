@@ -137,6 +137,8 @@ export interface WidgetMeasure {
   (spec: WidgetSpec): { viewId: string; rows: number; editorControls?: number } | undefined
   /** Kind-owned alternatives, resolved through the same registry as measurement. */
   representations?: WidgetKind['representations']
+  /** A kind this version cannot draw: the node leaves its field out, and an input keeps only its pin. */
+  unavailable?: (spec: WidgetSpec) => boolean
 }
 
 export interface DynamicEditOwner {
@@ -1588,6 +1590,7 @@ export function layoutNode(
       continue
     }
     if (item.kind === 'editor') {
+      if (widgetMeasure.unavailable?.(item.widget) === true) continue
       hold(chain)
       if (isHidden(chain)) continue
       const measured = widgetMeasure(item.widget) ?? { viewId: 'core.unknown', rows: 1 }
@@ -1701,7 +1704,8 @@ export function layoutNode(
     const spec = item.spec
     const pinType = fileRowPinType(spec)
     if (spec.hidden === true) continue
-    const widget = spec.widget
+    const widget = spec.widget !== undefined && widgetMeasure.unavailable?.(spec.widget) === true ? undefined : spec.widget
+    if (widget === undefined && spec.widget !== undefined && spec.socketless === true) continue
     const asSocket = !widget || spec.forceInput
     if (asSocket) holdPort(chain, 'inputs')
     else if (spec.adjacentTo === undefined) hold(chain)

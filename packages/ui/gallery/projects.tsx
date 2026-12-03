@@ -57,6 +57,7 @@ import {
   ProductField,
   ProductIcon,
   ProductIconButton,
+  ProductInlineProblem,
   ProductMenu,
   ProductPage,
   ProductProjectFacts,
@@ -387,6 +388,7 @@ function outputPicture(hue: number, seed: number): string {
  * project's detail. Every value here is mock data.
  */
 export function ProjectsGallery() {
+  const sizeInfo = 'Installed software, including any shared software store. Models, outputs and workflows are not counted.'
   const [state, setState] = createSignal<State>('ready')
   const [platform, setPlatform] =
     createSignal<keyof typeof platforms>('browser')
@@ -1029,13 +1031,14 @@ export function ProjectsGallery() {
                 }>
                   <ProductProjectHeader title={installation() === 'stable' ? 'Stable' : 'Nightly'}
                     subtitle={installation() === 'stable' ? 'Stopped' : cancelling() ? 'Cancelling restore' : 'Restoring software'}
-                    problem={<Show when={installation() === 'nightly'}><ProductPanelMessage tone="error" message="Could not read project usage"
-                      action={<ProductButton density="panel" onClick={() => setActivity('Project usage retry requested')}>Try again</ProductButton>} /></Show>} />
+                    detail={installation() === 'stable' ? 'used by 23 projects' : undefined}
+                    problem={<Show when={installation() === 'nightly'}><ProductInlineProblem message="Could not read usage"
+                      onRetry={() => setActivity('Project usage retry requested')} /></Show>} />
                   <ProductProjectFacts label="About this installation" columns={[
                     [{ label: 'Engine host', value: 'This computer' }],
-                    [{ label: 'Size', value: '3 GB', note: 'Installed software only. Models, outputs and workflows are not counted.',
-                      problem: <Show when={installation() === 'nightly'}><ProductPanelMessage tone="error" message="Could not measure installation size"
-                        action={<ProductButton density="panel" onClick={() => setActivity('Installation size retry requested')}>Try again</ProductButton>} /></Show> }],
+                    [installation() === 'nightly'
+                      ? { label: 'Size', value: <ProductInlineProblem message="Could not measure" onRetry={() => setActivity('Installation size retry requested')} />, info: sizeInfo }
+                      : { label: 'Size', value: '3 GB', info: sizeInfo }],
                   ]} />
                 </ProductProjectsView>
               </Match>

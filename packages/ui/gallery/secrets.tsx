@@ -3,7 +3,7 @@ import { loadDocument, registerCatalog, type NodeSchema } from '@dinkster/core'
 import { CanvasRenderer, buildScene, createRegistryPainter, defaultTokens, canvasColorsForTheme, canvasTypePaintForTheme, canvasPaintTokens, type TextMeasurer } from '@dinkster/canvas'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import english from '../../app/src/locales/en.json'
-import { ProductButton, ProductCheckbox, ProductSecretDialog, ProductSection, ProductToast } from '../src/index.js'
+import { ProductButton, ProductCheckbox, ProductSecretDialog, ProductSection, ProductToast, ProductScrollbar } from '../src/index.js'
 
 function SecretRows() {
   let canvas!: HTMLCanvasElement
@@ -62,7 +62,7 @@ function SecretRows() {
     <div class="dinkster-canvas-examples">
       <figure class="dinkster-canvas-example">
         <canvas ref={canvas} role="img" aria-label="Secret rows" />
-      </figure>
+      </figure><ProductScrollbar />
     </div>
   </ProductSection>
 }

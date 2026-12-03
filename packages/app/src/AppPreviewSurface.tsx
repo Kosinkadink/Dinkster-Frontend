@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '@dinkster/ui'
 import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
 import type { NodePreviewSurface, PreviewLoader } from './node-previews.js'
@@ -82,6 +83,7 @@ export function AppPreviewSurface(props: {
     const height = Math.max(1, Math.round(preview.height ?? 1))
     canvas.width = width
     canvas.height = height
+    canvas.style.setProperty('--app-preview-aspect', String(width / height))
     const context = canvas.getContext('2d')
     if (context === null) return
     context.clearRect(0, 0, width, height)
@@ -159,7 +161,7 @@ export function AppPreviewSurface(props: {
             <Show when={preview().image !== undefined && preview().status === undefined && !videoPlayer()}>
               <canvas
                 ref={canvas}
-                class="app-preview-image"
+                class="app-preview-image dinkster-transparency-checker"
                 data-testid="app-preview-image"
                 role="img"
                 aria-label="Image preview"
@@ -196,9 +198,9 @@ export function AppPreviewSurface(props: {
       </Show>
       <Show when={props.surface.text}>
         {(text) => (
-          <pre classList={{ 'app-preview-text': true, stale: text().stale === true }} data-testid="app-preview-text">
+          <><pre classList={{ 'app-preview-text': true, stale: text().stale === true }} data-testid="app-preview-text">
             {text().text}
-          </pre>
+          </pre><ProductScrollbar /></>
         )}
       </Show>
     </div>

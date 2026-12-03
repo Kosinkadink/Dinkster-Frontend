@@ -434,6 +434,18 @@ export interface ElaboratedBox {
 export const groupBoxKey = (path: string): string => `group:${path}`
 
 /**
+ * A required choice whose two options are exactly off and on is drawn as the
+ * on/off switch instead of a dropdown. Its row's value is true for "on"; the
+ * choice still stores the option's key.
+ */
+const isSwitchChoice = (row: ChoiceSpec): boolean =>
+  row.required && row.options.length === 2 && row.options.some((option) => option.key === 'on') &&
+  row.options.some((option) => option.key === 'off')
+
+/** The option key a switch choice's row stores for the switch's value. */
+export const switchChoiceKey = (on: boolean): string => on ? 'on' : 'off'
+
+/**
  * A group's add control: a member the node offers when a spare member would
  * show no pin or field (a button-grown group, or a member of only boxes).
  * Not a port: it has no address and never compiles. Activating it dispatches
@@ -2601,17 +2613,21 @@ function elaboratePass(
       const label = labelOf(row.displayName, row.id, scope)
       const tooltip = answer(row.tooltip, scope, 'string')
       const startKey = row.required ? row.default ?? keys[0] : undefined
-      const widget: WidgetSpec = {
-        widgetType: 'COMBO',
-        options: {
-          options: row.options.map((option) => option.label !== undefined ? { value: option.key, label: option.label } : option.key),
-        },
-        ...(startKey !== undefined ? { default: startKey } : {}),
-      }
+      const switched = isSwitchChoice(row)
+      const optionLabel = (key: string): string => row.options.find((option) => option.key === key)?.label ?? key
+      const widget: WidgetSpec = switched
+        ? { widgetType: 'BOOLEAN', options: { labelOn: optionLabel('on'), labelOff: optionLabel('off') }, default: startKey === 'on' }
+        : {
+            widgetType: 'COMBO',
+            options: {
+              options: row.options.map((option) => option.label !== undefined ? { value: option.key, label: option.label } : option.key),
+            },
+            ...(startKey !== undefined ? { default: startKey } : {}),
+          }
       const selector: InputSpec = {
         kind: 'input',
         id: row.id,
-        type: { kind: 'concrete', name: 'COMBO' },
+        type: { kind: 'concrete', name: switched ? 'BOOLEAN' : 'COMBO' },
         optional: !row.required,
         displayName: label,
         socketless: true,
@@ -2635,7 +2651,7 @@ function elaboratePass(
         },
         ...(scope.inMemberBox && scope.labelPrefix !== undefined ? { ownLabel: label } : {}),
         origin: { kind: 'selector', construct: path, ...(key !== undefined ? { selected: key } : {}) },
-        ...(key !== undefined ? { derivedValue: key } : {}),
+        ...(key !== undefined ? { derivedValue: switched ? key === 'on' : key } : {}),
         ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
         ...(readingLookups?.size ? { lookupDependencies: [...readingLookups] } : {}),
         ...(scope.ancestry.length > 0 ? { ancestry: scope.ancestry } : {}),

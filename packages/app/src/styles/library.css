@@ -102,7 +102,7 @@
   background: var(--dinkster-surface-inset);
   border: 1px solid var(--dinkster-border-subtle);
   border-radius: var(--dinkster-radius-card);
-  scrollbar-gutter: stable;
+  padding-inline-end: calc(var(--dinkster-space-12) + var(--dinkster-scrollbar-size));
   -webkit-user-select: text;
   user-select: text;
 }
@@ -476,7 +476,7 @@
   box-sizing: border-box;
   padding-bottom: 4px;
   overflow-y: auto;
-  scrollbar-gutter: stable;
+  padding-inline-end: var(--dinkster-scrollbar-size);
 }
 
 .collection-items.list {

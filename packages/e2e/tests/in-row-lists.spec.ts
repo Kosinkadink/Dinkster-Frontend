@@ -113,6 +113,28 @@ test('a choice opens one list in its row; a pick stores the option value once an
   await expect.poll(() => openLabel(page)).toBe('steps')
 })
 
+test('without field-sizing, as in Firefox, an open list keeps its name and filter on one line', async ({ page }) => {
+  await page.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS) as (condition: string, value?: string) => boolean
+    CSS.supports = ((condition: string, value?: string) => condition.includes('field-sizing')
+      ? false
+      : value === undefined ? supports(condition) : supports(condition, value)) as typeof CSS.supports
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style')
+      style.textContent = 'input { field-sizing: fixed !important; }'
+      document.head.append(style)
+    })
+  })
+  await openLists(page)
+  const style = await rowPoint(page, 'style')
+  await page.mouse.click(style.x, style.y)
+  await expect(filter(page)).toBeFocused()
+  const name = await page.locator('[data-editor-surface="in-row-list"] .dinkster-canvas-field-label').boundingBox()
+  const box = await filter(page).boundingBox()
+  expect(Math.abs(box!.y - name!.y)).toBeLessThan(1)
+  expect(box!.x).toBeGreaterThan(name!.x + name!.width - 1)
+})
+
 test('walking with Tab and Shift+Tab through an open list never changes the choice', async ({ page }) => {
   await openLists(page)
   const style = await rowPoint(page, 'style')

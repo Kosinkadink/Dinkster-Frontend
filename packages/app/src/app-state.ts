@@ -1426,6 +1426,7 @@ export interface CollabTabState {
   readonly presence: PresenceChannel
 }
 
+const SAVE_AS_UNAVAILABLE = 'This workflow could not be saved under a new name. Try again.'
 let newWorkflowOrdinal = 0
 
 /** Build a schema-independent document for New and native clean startup. */
@@ -3413,6 +3414,13 @@ export class AppState {
   private readonly workspaceExecutionEvents = new Set<string>()
   private readonly pendingExecutionEvents = new Map<string, Promise<void>>()
   private readonly receiveWorkspaceEvent = (event: MessageEvent<unknown>): void => this.receiveWorkspaceExecution(event.data)
+  private readonly handleBeforeUnload = (event: BeforeUnloadEvent): void => {
+    if (!this.pages.tabs().some((tab) => isPageTab(tab)
+      ? this.pages.descriptor(tab.pageId)?.dirty?.() === true
+      : this.isTabDirty(tab.id))) return
+    event.preventDefault()
+    event.returnValue = ''
+  }
   private readonly handlePageHide = (event: PageTransitionEvent): void => {
     if (event.persisted) {
       this.flushPersistTabs(true)
@@ -3544,6 +3552,14 @@ export class AppState {
       }
       const tab = activeTabNow()
       return tab !== undefined && !isReadOnlyTab(tab) && this.backendForTab(tab).protocol === 'dinkster'
+    })
+    register('workflow.saveAs', 'command.workflow.saveAs', 'Ctrl+Shift+S', () => {
+      const tab = activeTabNow()
+      if (tab) this.saveAsRequest.set(tab.id)
+    }, () => {
+      const tab = activeTabNow()
+      return tab !== undefined && !isReadOnlyTab(tab) && [GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(tab.editorKind) &&
+        this.backendForTab(tab).protocol === 'dinkster'
     })
     register('workflow.open', 'command.workflow.open', 'Ctrl+O', () => {
       setPanelOpen(this.panels, this.dock, 'library', 'left', true)
@@ -3854,7 +3870,7 @@ export class AppState {
     this.tabViewStates.set(tabViewStates)
     this.tabs.set(tabs)
     this.dirtyTabs.set(new Set(tabs.filter((tab) => !tab.execution && (persisted !== undefined || local.protocol !== 'dinkster') &&
-      persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.unsaved !== false).map((tab) => tab.id)))
+      persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.unsaved !== false && !this.isEmptyUnsavedTab(tab)).map((tab) => tab.id)))
     for (const tab of tabs) if (!this.isTabDirty(tab.id) && !this.savedWorkflows.has(tab.id) && !this.libraryLinks.has(tab.id)) {
       this.savedWorkflows.set(tab.id, {
         token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
@@ -3906,6 +3922,7 @@ export class AppState {
     // page going away would never reach storage. pagehide is the last
     // reliable moment to write (fires for close, navigation, AND bfcache
     // entry, unlike beforeunload). Guarded: absent outside the browser.
+    globalThis.window?.addEventListener('beforeunload', this.handleBeforeUnload)
     globalThis.window?.addEventListener('pagehide', this.handlePageHide)
     globalThis.window?.addEventListener('pageshow', this.handlePageShow)
     this.unsubscribePackLocale = activeLocale.subscribe(() => {
@@ -3991,6 +4008,7 @@ export class AppState {
     this.workspaceEvents?.removeEventListener?.('message', this.receiveWorkspaceEvent)
     this.workspaceEvents?.close?.()
     globalThis.removeEventListener?.('storage', this.receiveStorage)
+    globalThis.window?.removeEventListener('beforeunload', this.handleBeforeUnload)
     globalThis.window?.removeEventListener('pagehide', this.handlePageHide)
     globalThis.window?.removeEventListener('pageshow', this.handlePageShow)
     for (const entry of this.collabTabs.get().values()) {
@@ -4240,7 +4258,7 @@ export class AppState {
         if (!tab) {
           tab = this.makeTab(record.document, record.title, undefined, record.editorKind ?? GRAPH_EDITOR_KIND)
           this.workspaceRecoveryDocuments.delete(record.id)
-          this.markTabDirty(tab.id)
+          this.markTabDirty(tab)
         } else {
           const editorKind = isSessionOnlyEditorKind(tab.editorKind)
             ? tab.editorKind
@@ -4882,7 +4900,7 @@ export class AppState {
         }
         this.documentPersistenceDirty.add(id)
         reconcileGraphNavigation(tab)
-        this.markTabDirty(id)
+        this.markTabDirty(tab)
         this.schedulePersistTabs()
         this.refreshWorkflowAssets(tab)
         if (this.problemWireChecks.has(tab.store)) this.refreshProblemWires(tab)
@@ -6889,7 +6907,7 @@ export class AppState {
       return DUPLICATE_WORKFLOW_NAME
     const latest = this.lastEndedExecutionForTab(tab)
     if (latest !== undefined) this.clearedTabResults.update((results) => new Map(results).set(tab.id, latest.key))
-    this.markTabDirty(tab.id)
+    this.markTabDirty(tab)
     this.tabs.update((list) => list.map((candidate) => candidate === tab ? { ...tab, title } : candidate))
     await this.workspaceOperationSubmission
     if (this.tabs.get().find((candidate) => candidate.id === tab.id)?.title !== title) return DUPLICATE_WORKFLOW_NAME
@@ -6914,6 +6932,43 @@ export class AppState {
       replaceFrozen && isReadOnlyTab(source) ? source : undefined)
     if (copy && !source.execution && source.editorKind === APP_EDITOR_KIND) this.setTabEditorKind(copy.id, APP_EDITOR_KIND)
     return copy && this.tabs.get().find((tab) => tab.id === copy.id)
+  }
+
+  /**
+   * Save a live tab's document, with its unsaved changes, as a new library
+   * workflow named `title`. The new workflow takes the tab's place; the
+   * library workflow the tab showed keeps its last saved state. Returns the
+   * problem to show in the name field, if any.
+   */
+  async saveWorkflowAs(tabId: string, title: string): Promise<string | undefined> {
+    const requested = this.tabs.get().find((tab) => tab.id === tabId)
+    title = title.trim()
+    if (!requested || !title || isReadOnlyTab(requested) || ![GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(requested.editorKind))
+      return SAVE_AS_UNAVAILABLE
+    const unavailable = this.saveUnavailableReason(requested)
+    if (unavailable !== undefined) return unavailable
+    const backend = this.backendForTab(requested)
+    if (backend.protocol !== 'dinkster') return SAVE_AS_UNAVAILABLE
+    // Unlike a rename, the name of the workflow being saved from is taken too.
+    const records = await savedDocumentNames(backend.connection, WORKFLOW_MEDIA_TYPE)
+    if (records.some((record) => record.name === title) ||
+      this.tabs.get().some((tab) => !isReadOnlyTab(tab) && tab.title === title)) return DUPLICATE_WORKFLOW_NAME
+    // The tab may have been promoted or renamed while names loaded; follow its document.
+    const source = this.liveTabContinuing(requested.store)
+    if (!source || this.backendForTab(source) !== backend) return SAVE_AS_UNAVAILABLE
+    let lineage: LineageId
+    do lineage = asLineageId(`${source.store.doc.lineage}-copy-${Date.now()}-${++newWorkflowOrdinal}`)
+    while (this.tabs.get().some((tab) => tab.id === lineage))
+    const stillWanted = this.beginDocumentOpen()
+    const prepared = this.prepareDocumentOpen({ ...source.store.doc, lineage }, title, backend)
+    if (!prepared.ok) return SAVE_AS_UNAVAILABLE
+    // A later open can supersede the promotion wait after the copy already took the tab's place.
+    const copy = await this.publishOpenedDocument(prepared, backend, stillWanted, backend, true, source) ??
+      this.tabs.get().find((tab) => tab.id === lineage)
+    if (!copy) return SAVE_AS_UNAVAILABLE
+    if (source.editorKind === APP_EDITOR_KIND) this.setTabEditorKind(copy.id, APP_EDITOR_KIND)
+    if (source.appArrange === true) this.setTabAppArrange(copy.id, true)
+    await this.saveWorkflow(copy.id)
   }
 
   openEditorForBinding(tabId: string, context: EditorBindingContext): boolean {
@@ -7137,9 +7192,21 @@ export class AppState {
     return this.dirtyTabs.get().has(tabId)
   }
 
-  private markTabDirty(tabId: string): void {
-    if (this.dirtyTabs.get().has(tabId)) return
-    this.dirtyTabs.update((ids) => new Set(ids).add(tabId))
+  private isEmptyUnsavedTab(tab: Tab): boolean {
+    return this.savedWorkflows.get(tab.id)?.recordId === undefined && !this.libraryLinks.has(tab.id) &&
+      Object.values(tab.store.doc.graphs).every((graph) => Object.keys(graph.nodes).length === 0)
+  }
+
+  private markTabDirty(tab: Tab): void {
+    const tabId = tab.id
+    const dirty = !this.isEmptyUnsavedTab(tab)
+    if (this.dirtyTabs.get().has(tabId) === dirty) return
+    this.dirtyTabs.update((ids) => {
+      const next = new Set(ids)
+      if (dirty) next.add(tabId)
+      else next.delete(tabId)
+      return next
+    })
   }
 
   private markTabClean(tabId: string): void {
@@ -7343,9 +7410,25 @@ export class AppState {
     return outcome
   }
 
+  /**
+   * Writes that go with a person's own edit, in its undo step: an open Crop
+   * or Trim picture stores the size it last knew only this way, never when
+   * the picture merely opens or its source changes. Each sees the document
+   * the edit alone would make.
+   */
+  readonly editCompanions = new Set<(tab: Tab, invocation: CommandInvocation, after: WorkflowDocument) => CommandInvocation | undefined>()
+
   /** A direct edit, its declared steps and numeric corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return this.dispatchTo(tab, invocation, reportFailure)
+    const alone = this.editCompanions.size > 0 ? tab.store.prepareDispatch?.(invocation) : undefined
+    const after = alone === undefined ? tab.store.doc : alone.ok ? alone.document : undefined
+    const companions = after === undefined ? [] : [...this.editCompanions].flatMap((companion) => companion(tab, invocation, after) ?? [])
+    if (companions.length > 0) invocation = { command: 'batch', params: { invocations: [
+      ...(invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as readonly Json[]
+        : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
+      ...companions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
+    ] } }
     const store = tab.store
     const prepared = store.prepareDispatch?.(invocation)
     if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
@@ -7359,7 +7442,8 @@ export class AppState {
     if (parts.length > 0) {
       let stored: Extract<CommandOutcome, { ok: true }> | undefined
       return runSteps(store, parts, host, {
-        onEdit: true, noWait: true, lead: [invocation],
+        onEdit: true, noWait: true,
+        lead: invocation.command === 'batch' ? (invocation.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [invocation],
         dispatch: (invocation) => this.dispatchCorrectedEditTo(tab, invocation, reportFailure),
         unchanged: (document) => tab.store === store && document === prepared.currentDocument,
         stillCurrent: () => this.tabs.get().includes(tab) && tab.store === store,
@@ -7991,7 +8075,7 @@ export class AppState {
       tab.instancePath.set(prior.instancePath.get())
     }
     this.replaceProblems(tab.id, [])
-    this.markTabDirty(tab.id) // shared edits are library-unpersisted work
+    this.markTabDirty(tab) // shared edits are library-unpersisted work
     this.followLatestExecution(tab.id)
     this.releaseFrozenPin(tab.id) // a displaced frozen view drops its pin
     this.tabTargets.update((targets) => new Map(targets).set(tab.id, backend.id))
@@ -8330,11 +8414,11 @@ export class AppState {
       // Load/translation warnings belong to the tab they describe: a
       // same-lineage replacement swaps them out; other tabs keep theirs.
       this.replaceProblems(tab.id, loaded.diagnostics)
-      this.markTabDirty(tab.id)
       this.followLatestExecution(tab.id) // a replaced document starts unpinned
       this.dropTabTarget(tab.id) // ... and untargeted
       this.libraryLinks.delete(tab.id) // ... and unlinked (openFromLibrary relinks)
       this.setSavedWorkflow(tab.id, { token: uuidv4() })
+      this.markTabDirty(tab)
       this.dropCollabFor(tab.id) // a replaced shared tab leaves its session
       this.releaseFrozenPin(tab.id) // a displaced frozen view drops its pin
       // Session-keyed caches (sourceDocCache etc.) die with the replaced Tab.
@@ -8959,7 +9043,7 @@ export class AppState {
     }
     if (saved.sourceDigest !== undefined && tab.title === saved.title &&
       persistedWorkflowDigest(tab.store.doc) === saved.sourceDigest) this.markTabClean(tab.id)
-    else this.markTabDirty(tab.id)
+    else this.markTabDirty(tab)
     this.refreshBoardWorkflowPresence()
   }
 
@@ -9157,6 +9241,8 @@ export class AppState {
   private readonly saveChains = new Map<string, Promise<boolean>>()
 
   readonly documentNameProblems = createSignal<ReadonlyMap<string, string>>(new Map())
+  /** The tab whose name field asks for the name of a Save As. */
+  readonly saveAsRequest = createSignal<string | undefined>(undefined)
 
   private async workflowNameProblem(tab: Tab, title: string): Promise<string | undefined> {
     const backend = this.backendForTab(tab)
@@ -9812,12 +9898,14 @@ export class AppState {
    * from the engine, whichever was recorded last.
    */
   async loadKeptSchemas(): Promise<void> {
+    const project = activeProjectId()
     await Promise.all(this.backends.get().map(async (backend) => {
       const kept = newerKeptTable(...await Promise.all([
-        readKeptSchemas(backend.baseUrl, activeProjectId()),
+        readKeptSchemas(backend.baseUrl, project),
         backend.connection.fetchProvisionalSchemas(),
       ]))
-      if (kept === undefined || backend.registry.get() !== undefined) return
+      if (this.disposed || activeProjectId() !== project || !this.backends.get().includes(backend) ||
+          kept === undefined || backend.registry.get() !== undefined) return
       backend.keptRegistry.set(keptRegistry(backend.id, kept))
     }))
   }

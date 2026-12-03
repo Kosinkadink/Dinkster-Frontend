@@ -88,12 +88,14 @@ import {
   ProductRadio,
   ProductSection,
   ProductSegmented,
+  ProductScrollbar,
   ProductSelect,
   ProductShell,
   ProductSpinner,
   ProductStringsProvider,
   ProductSwitch,
   ProductTable,
+  ProductTableNote,
   ProductTextArea,
   ProductTextListEditor,
   ProductTextInput,
@@ -144,6 +146,7 @@ import { FieldAlignmentGallery, SelectGallery } from './select.js'
 import { TooltipsGallery } from './tooltips.js'
 import { ToastGallery } from './toasts.js'
 import { ResizeGallery } from './resize.js'
+import { ScrollbarsGallery } from './scrollbars.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 import Boxes from 'lucide-solid/icons/boxes'
 import Copy from 'lucide-solid/icons/copy'
@@ -222,6 +225,9 @@ function SegmentedStates() {
 
 function Gallery() {
   const [route, setRoute] = createSignal(window.location.hash || '#controls')
+  const [replacement, setReplacement] = createSignal('1.9')
+  const [growing, setGrowing] = createSignal(false)
+  const [grown, setGrown] = createSignal(false)
   const [brushColor, setBrushColor] = createSignal(canvasPaintTokens.editor.painter.initialColor)
   const [toast, setToast] = createSignal<{ readonly message: string }>()
   const [error, setError] = createSignal(true)
@@ -314,6 +320,8 @@ function Gallery() {
             ? 'Tooltips'
             : route() === '#resize'
             ? 'Resize surfaces'
+            : route() === '#scrollbars'
+            ? 'Scrollbars'
             : route() === '#search-field'
             ? 'Search field'
             : route() === '#message-names'
@@ -437,6 +445,42 @@ function Gallery() {
                     { name: 'local-tools', graphics: 'Not used', count: '0 addresses' },
                   ]} />
                 </ProductPanel>
+              </Section>
+              <Section title="Changes with a note" components="ProductTable, ProductTableNote, ProductSelect">
+                <ProductTable variant="quiet" label="What changes" columns={[
+                  { label: 'Software', cell: (row: { name: string; now: string; after: string; gone?: string; choices?: readonly string[] }) => <>
+                    {row.name}<Show when={row.gone}>{(gone) => <ProductTableNote tone="warning">{gone()} is no longer available</ProductTableNote>}</Show>
+                  </> },
+                  { label: 'Now', cell: (row) => row.now },
+                  { label: 'After restore', cell: (row) => <Show when={row.choices} fallback={row.after}>{(choices) =>
+                    <ProductSelect aria-label={`${row.name} after restore`} value={replacement()} onChange={setReplacement}
+                      options={choices().map((value) => ({ value, label: value }))} />}</Show> },
+                ]} rows={[
+                  { name: 'Dinkster', now: '2.0', after: '1.9', gone: '1.8', choices: ['1.9', '1.10'] },
+                  { name: 'Flux pack', now: '0.4.2', after: '0.3.1' },
+                ]} />
+              </Section>
+              <Section title="Dialog that grows downward" components="ProductDialog, ProductPanelMessage, ProductLoading, ProductTable">
+                <ProductButton onClick={() => { setGrowing(true); setGrown(false); setTimeout(() => setGrown(true), 1500) }}>Open growing dialog</ProductButton>
+                <Show when={growing()}>
+                  <ProductDialog title="Restore to Oct 31, 2026, 5:00 PM" growth="down" onDismiss={() => setGrowing(false)}
+                    action={<ProductButton fill="solid" disabled={!grown()} onClick={() => setGrowing(false)}>Restore</ProductButton>}>
+                    <p class="dinkster-description">The title and this line stay where they are drawn; the answer extends the dialog downward.</p>
+                    <ProductPanelMessage tone="error" message="A short message spans the dialog" />
+                    <Show when={grown()} fallback={<ProductLoading label="Checking what can be restored" />}>
+                      <ProductTable variant="quiet" label="What changes" columns={[
+                        { label: 'Software', cell: (row: { name: string; now: string; after: string }) => row.name },
+                        { label: 'Now', cell: (row) => row.now },
+                        { label: 'After restore', cell: (row) => row.after },
+                      ]} rows={[
+                        { name: 'Dinkster', now: '0.3.7', after: '0.3.1' },
+                        { name: 'Editor', now: '0.9.2', after: '0.8.4' },
+                        { name: 'PyTorch', now: '2.9.1', after: '2.8.0' },
+                        { name: 'Flux pack', now: '0.5.0', after: '0.4.2' },
+                      ]} />
+                    </Show>
+                  </ProductDialog>
+                </Show>
               </Section>
               <Section title="Plain address rows" components="ProductList, ProductListRow, ProductField, ProductTextInput, ProductButton">
                 <ProductList variant="plain" label="Allowed internet addresses">
@@ -754,6 +798,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#resize'}>
               <ResizeGallery />
+            </Match>
+            <Match when={route() === '#scrollbars'}>
+              <ScrollbarsGallery />
             </Match>
             <Match when={route() === '#search-field'}>
               <Section title="Search field" components="ProductSearchInput, ProductField, ProductIconButton">
@@ -2150,24 +2197,31 @@ function GalleryRoot() {
     <Show
       when={route().startsWith('#site-') && route() !== '#site-field-alignment'}
       fallback={
+        // These pages render without ProductShell, so each draws the document's bar itself.
         <Switch fallback={<Gallery />}>
           <Match when={route() === '#window-toolbar'}>
             <WindowToolbarGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#editor-bar'}>
             <EditorBarGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#projects'}>
             <ProjectsGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#templates'}>
             <TemplatesGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#model-downloads'}>
             <ModelDownloadsGallery />
+            <ProductScrollbar page />
           </Match>
           <Match when={route() === '#page-tabs'}>
             <PageTabsGallery />
+            <ProductScrollbar page />
           </Match>
         </Switch>
       }

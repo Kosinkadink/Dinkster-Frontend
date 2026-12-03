@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, type Component } from 'solid-js'
 import { assetMultiSelect, isAssetWidgetInput, type CollectionEntry, type WidgetSpec, type TypeExpr } from '@dinkster/core'
-import { CanvasRowField, CanvasRowPopup, ProductButton, type CanvasBox } from '@dinkster/ui'
+import { CanvasRowField, CanvasRowPopup, ProductButton, type CanvasBox, ProductScrollbar } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import Folder from 'lucide-solid/icons/folder'
 import Mic from 'lucide-solid/icons/mic'
@@ -212,6 +212,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
           </Show>
         </div>
       </div>
+      <ProductScrollbar />
     </CanvasRowPopup>
     <ProductFileInput ref={chooser} accept={accept.join(',')} onChange={(event) => {
       const file = event.currentTarget.files?.[0]

@@ -489,11 +489,11 @@ test('Open on a node video or sound and a Runs press on a saved video or sound o
   await tiles.nth(2).click()
   await expect(stage.locator('.audio-transport')).toBeVisible()
   await expect(viewer.getByText('saved-sound.wav').first()).toBeVisible()
-  // The last item has no Next button rather than a greyed one.
-  await expect(viewer.getByRole('button', { name: 'Next image' })).toHaveCount(0)
+  // At the last item Next is drawn dimmed.
+  await expect(viewer.getByRole('button', { name: 'Next', exact: true })).toBeDisabled()
   await page.screenshot({ path: testInfo.outputPath('viewer-runs-audio.png'), animations: 'disabled' })
   // Stepping back reaches the run's saved videos, as it reaches pictures.
-  await viewer.getByRole('button', { name: 'Previous image' }).click()
+  await viewer.getByRole('button', { name: 'Previous', exact: true }).click()
   await expect(stage.locator('video')).toBeVisible()
   await expect(viewer.getByText('saved-result-2.mp4').first()).toBeVisible()
   await expect.poll(() => stage.locator('video').evaluate((video: HTMLVideoElement) => video.readyState)).toBeGreaterThan(1)

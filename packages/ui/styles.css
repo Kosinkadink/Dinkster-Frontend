@@ -18,17 +18,22 @@
 :root[data-control-focus='pointer'] .dinkster-root :is(.dinkster-segment, .dinkster-project-row, .workflow-queue-cancel):has(:focus-visible),
 :root[data-control-focus='pointer'] .dinkster-check:focus-visible + :is(.product-checkbox-mark, .product-radio-mark) { outline: none; }
 .dinkster-root [hidden] { display: none !important; }
-/* One quiet scrollbar for every surface: no track, a rounded thumb 1 px clear of each side that brightens under the pointer and while dragged. */
-*::-webkit-scrollbar { width: var(--dinkster-scrollbar-size); height: var(--dinkster-scrollbar-size); }
-*::-webkit-scrollbar-track, *::-webkit-scrollbar-corner { background: transparent; }
-*::-webkit-scrollbar-thumb { min-width: var(--dinkster-space-24); min-height: var(--dinkster-space-24); border: var(--dinkster-border-width) solid transparent; border-radius: var(--dinkster-radius-card); background-color: var(--dinkster-border-subtle); background-clip: padding-box; }
-*::-webkit-scrollbar-thumb:hover { background-color: var(--dinkster-border-hover); }
-*::-webkit-scrollbar-thumb:active { background-color: var(--dinkster-border-strong); }
-*::-webkit-scrollbar-button { display: none; }
-/* Chrome ignores the rules above on an element that sets either standard property, so only browsers without them get the standard ones. */
-@supports not selector(::-webkit-scrollbar) {
-  * { scrollbar-width: thin; scrollbar-color: var(--dinkster-border-subtle) transparent; }
-}
+/* Dinkster draws every scrollbar itself (ProductScrollbar), so no surface shows the browser's: no track, an 8 px bar with a 6 px fully rounded thumb that brightens under the pointer and while dragged. */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; }
+:where([data-dinkster-scroll]:not(html)) { position: relative; }
+.dinkster-scrollbar { position: absolute; z-index: 1; margin: 0; padding: 0; touch-action: none; }
+.dinkster-scrollbar[hidden] { display: none; }
+.dinkster-scrollbar:is([data-placement='fixed'], [data-page]) { position: fixed; }
+.dinkster-scrollbar[data-axis='y'] { width: var(--dinkster-scrollbar-size); }
+.dinkster-scrollbar[data-axis='x'] { height: var(--dinkster-scrollbar-size); }
+.dinkster-scrollbar[data-page][data-axis='y'] { top: 0; right: 0; bottom: 0; }
+.dinkster-scrollbar[data-page][data-axis='x'] { right: 0; bottom: 0; left: 0; }
+.dinkster-scrollbar-thumb { position: absolute; border: var(--dinkster-border-width) solid transparent; border-radius: var(--dinkster-radius-capsule); background-color: var(--dinkster-border-subtle); background-clip: padding-box; }
+.dinkster-scrollbar[data-axis='y'] > .dinkster-scrollbar-thumb { right: 0; left: 0; }
+.dinkster-scrollbar[data-axis='x'] > .dinkster-scrollbar-thumb { top: 0; bottom: 0; }
+.dinkster-scrollbar-thumb:hover { background-color: var(--dinkster-border-hover); }
+.dinkster-scrollbar[data-dragging] > .dinkster-scrollbar-thumb { background-color: var(--dinkster-border-strong); }
 :root[data-shell-topbar] { scroll-padding-top: calc(var(--dinkster-top-bar-height) + var(--dinkster-space-16)); }
 .dinkster-shell { display: grid; min-height: 100dvh; grid-template: var(--dinkster-top-bar-height) 1fr / var(--dinkster-sidebar-width) minmax(0, 1fr); }
 /* Mounted controls can establish keyboard focus before the first paint. */
@@ -292,6 +297,12 @@
 .dinkster-button[data-icon-only] { width: var(--dinkster-control-compact-height); padding: 0; }
 .dinkster-button[data-density='panel'] { gap: var(--dinkster-space-4); height: var(--dinkster-input-canvas-height); min-height: 0; padding: 0 var(--dinkster-space-8); }
 .dinkster-button[data-density='panel'] > .dinkster-icon { width: 14px; height: 14px; }
+.dinkster-canvas-hint { position: absolute; z-index: 7; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-section-size); line-height: var(--dinkster-type-section-line); pointer-events: none; }
+.dinkster-canvas-hint .dinkster-button[data-density='panel'] { height: auto; padding-block: var(--dinkster-space-4); font-size: inherit; pointer-events: auto; }
+.dinkster-canvas-hint .dinkster-button[data-density='panel'] > .dinkster-icon { width: 16px; height: 16px; }
+/* One message owns a canvas centre at a time. Whatever is drawn there yields in place, keeping its box, to a higher-ranked message in its canvas or over it: the empty hint yields to any [data-canvas-centre] message, and a standing one yields to a [data-canvas-centre='momentary'] answer to what the user is doing now. */
+:has(> .dinkster-canvas-hint):has([data-canvas-centre]) > .dinkster-canvas-hint, :has(> [data-canvas-centre]) .dinkster-canvas-hint,
+:has(> [data-canvas-centre]):has([data-canvas-centre='momentary']) > [data-canvas-centre]:not([data-canvas-centre='momentary']) { visibility: hidden; }
 .dinkster-button:not([data-icon-only]) > .dinkster-icon, .product-button > .dinkster-icon, .status-item.product-button > .dinkster-icon, .dinkster-action-label .dinkster-icon { width: 1em; height: 1em; }
 .dinkster-button:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-action-neutral-hover); }
 .dinkster-button:not(:disabled, [aria-disabled='true']):is(:active, [aria-expanded='true']) { background: var(--dinkster-action-neutral-pressed); }
@@ -462,6 +473,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-table-scroll[data-variant='quiet'] th { color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); font-weight: var(--dinkster-weight-regular); background: transparent; }
 .dinkster-table-scroll[data-variant='quiet'] :is(th, td):first-child { padding-inline-start: 0; }
 .dinkster-table-scroll[data-variant='quiet'] :is(th, td):last-child { padding-inline-end: 0; }
+.dinkster-table-note { display: block; margin-top: var(--dinkster-space-4); color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
+.dinkster-table-note[data-tone='warning'] { color: var(--dinkster-warning-foreground); }
 .dinkster-actions[data-layout='input'] { flex-wrap: nowrap; }
 .dinkster-actions[data-layout='input'] > :is(.dinkster-input, .dinkster-path-input) { flex: 1; width: 0; }
 .dinkster-actions[data-layout='input'] > .dinkster-button { flex: none; }
@@ -471,6 +484,9 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-table-scroll[data-variant='quiet'] tbody tr { display: grid; gap: var(--dinkster-space-8); padding-block: var(--dinkster-space-12); }
   .dinkster-table-scroll[data-variant='quiet'] tbody tr + tr { border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); }
   .dinkster-table-scroll[data-variant='quiet'] td { display: flex; align-items: baseline; justify-content: space-between; gap: var(--dinkster-space-16); min-width: 0; padding: 0; border: 0; }
+  .dinkster-table-scroll[data-variant='quiet'] td:has(> .dinkster-table-note) { flex-direction: column; align-items: flex-start; gap: var(--dinkster-space-4); }
+  .dinkster-table-scroll[data-variant='quiet'] td > .dinkster-table-note { margin-top: 0; }
+  .dinkster-table-scroll[data-variant='quiet'] td:empty { display: none; }
   .dinkster-table-scroll[data-variant='quiet'] td:not(:first-child)::before { content: attr(data-label); flex: none; color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 }
 .dinkster-menu { min-width: min(var(--dinkster-menu-width), calc(100vw - var(--dinkster-space-32))); padding: var(--dinkster-space-4); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); box-shadow: var(--dinkster-elevation-high); }
@@ -576,6 +592,11 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-panel-message[data-kind='warning'] > .dinkster-icon { color: var(--dinkster-warning-foreground); }
 .dinkster-panel-message[data-kind='error'] > .dinkster-icon { color: var(--dinkster-danger-foreground); }
 .dinkster-panel-message-copy { min-width: 0; overflow-wrap: anywhere; }
+.dinkster-inline-problem { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); max-width: 100%; vertical-align: top; color: var(--dinkster-danger-foreground); }
+.dinkster-inline-problem > .dinkster-icon { flex: none; width: 1em; height: 1em; }
+.dinkster-inline-problem > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dinkster-inline-problem > .dinkster-button { flex: none; width: var(--dinkster-type-body-line); height: var(--dinkster-type-body-line); min-height: 0; margin-inline-start: var(--dinkster-space-4); color: var(--dinkster-text-primary); }
+.dinkster-inline-problem > .dinkster-button > .dinkster-icon { width: 12px; height: 12px; }
 .dinkster-message-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--dinkster-space-4); margin-top: var(--dinkster-space-8); }
 /* Toasts use a neutral raised surface; only the meaning icon carries color. */
 .dinkster-toast { position: fixed; inset: auto auto var(--dinkster-space-12) var(--dinkster-space-12); max-width: calc(100vw - var(--dinkster-space-24)); z-index: 2; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); }
@@ -622,6 +643,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-dialog { box-sizing: border-box; width: min(var(--dinkster-dialog-max-width), calc(100vw - var(--dinkster-space-32))); padding: var(--dinkster-space-16); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-high); }
 .dinkster-dialog[data-size='wide'] { width: min(var(--dinkster-dialog-wide-max-width), calc(100vw - var(--dinkster-space-32))); }
 .dinkster-dialog[data-size='confirmation'] { width: min(var(--dinkster-confirmation-max-width), calc(100vw - var(--dinkster-space-32))); }
+.dinkster-dialog[data-growth='down'] { margin-block: calc(var(--dinkster-space-32) * 3) auto; max-height: calc(100dvh - var(--dinkster-space-32) * 3 - var(--dinkster-space-16)); }
+.dinkster-dialog[data-growth='down'] .dinkster-panel-message { width: 100%; }
 .dinkster-dialog .dinkster-stack { gap: var(--dinkster-space-12); }
 .dinkster-dialog .dinkster-button[aria-busy='true'] { opacity: 1; }
 .dinkster-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--dinkster-space-8); }
@@ -1192,12 +1215,15 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-project-header-copy { display: grid; gap: var(--dinkster-space-4); min-width: 0; }
 .dinkster-project-header-copy > .dinkster-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-project-header .dinkster-actions { flex: none; flex-wrap: nowrap; }
-.dinkster-project-problem { min-block-size: calc(2 * var(--dinkster-type-body-line) + var(--dinkster-control-compact-height) + var(--dinkster-space-8)); }
 .dinkster-project-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: var(--dinkster-space-16); }
 .dinkster-project-header + .dinkster-project-facts { margin-top: calc(-1 * var(--dinkster-space-8)); }
 .dinkster-project-facts-box { container: project-facts / inline-size; margin: 0; padding: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2) var(--dinkster-space-16); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); min-width: 0; }
 .dinkster-project-fact { display: grid; grid-template-columns: 76px minmax(0, 1fr); grid-template-rows: minmax(34px, auto); align-items: center; gap: var(--dinkster-space-12); min-width: 0; min-height: 34px; }
 .dinkster-project-fact dt { color: var(--dinkster-text-secondary); white-space: nowrap; }
+.dinkster-project-fact-info { display: inline-flex; vertical-align: middle; margin-inline-start: var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-secondary); cursor: default; }
+.dinkster-project-fact-info > .dinkster-icon { width: 14px; height: 14px; }
+.dinkster-project-fact-info:hover { color: var(--dinkster-text-primary); }
+.dinkster-project-fact-info:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 .dinkster-project-fact dd { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); min-width: 0; margin: 0; }
 .dinkster-project-fact dd.dinkster-project-fact-note { display: block; grid-column: 1 / -1; color: var(--dinkster-text-secondary); white-space: normal; overflow-wrap: anywhere; }
 .dinkster-project-fact dd.dinkster-project-fact-note[data-align='value'] { grid-column: 2; justify-self: stretch; }
@@ -1211,6 +1237,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-path-input:focus-within > .dinkster-path-input-display { visibility: hidden; }
 .dinkster-path-input[data-filled]:not(:focus-within) > .dinkster-input { color: transparent; }
 .dinkster-project-fact-detail { color: var(--dinkster-text-secondary); }
+.dinkster-project-header-detail::before { content: '\00b7'; margin-inline: var(--dinkster-space-8); }
+.dinkster-description:has(> .dinkster-inline-problem) { display: flex; min-width: 0; }
+.dinkster-description > .dinkster-inline-problem { min-width: 0; margin-inline-start: var(--dinkster-space-8); }
 .dinkster-project-section { display: grid; gap: var(--dinkster-space-12); min-width: 0; }
 .dinkster-project-section-header { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); min-height: var(--dinkster-control-compact-height); }
 .dinkster-installation-restart { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--dinkster-space-12); padding-top: var(--dinkster-space-12); border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); }
@@ -1267,7 +1296,6 @@ button.dinkster-row-main { cursor: pointer; }
     .dinkster-project-fact dd { display: contents; }
     .dinkster-project-fact dd:not(.dinkster-project-fact-note) > :not(.dinkster-project-fact-value) { grid-column: 2; grid-row: 1; justify-self: end; }
     .dinkster-project-fact dd.dinkster-project-fact-note[data-align='value'] { grid-column: 1 / -1; }
-    .dinkster-project-fact-note .dinkster-project-problem { min-block-size: calc(3 * var(--dinkster-type-body-line) + var(--dinkster-control-compact-height) + var(--dinkster-space-8)); }
     .dinkster-project-fact-value { grid-column: 1 / -1; grid-row: 2; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     .dinkster-project-fact-value > .dinkster-page-load-answer { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   }
@@ -1331,7 +1359,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-field-mark { position: relative; display: grid; place-items: center; flex: none; margin-left: auto; padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2) 0 var(--dinkster-space-8); color: var(--dinkster-text-secondary); }
 .dinkster-canvas-field-input { position: relative; flex: 0 1 auto; field-sizing: content; min-width: var(--dinkster-space-24); margin-left: auto; height: 100%; padding: 0 calc(var(--dinkster-space-4) / 2); border: 0; border-radius: 0; outline: 0; background: transparent; color: var(--dinkster-text-primary); font: inherit; text-align: right; }
 .dinkster-canvas-field .dinkster-input[data-density='canvas'] { position: relative; flex: 1; field-sizing: fixed; min-width: 0; min-height: 0; height: var(--dinkster-type-canvas-line); margin-left: auto; margin-bottom: calc(2 * var(--dinkster-border-width)); padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); border: 0; border-radius: 0; outline: 0; background: transparent; color: var(--dinkster-text-primary); font: inherit; text-align: right; resize: none; white-space: pre; scrollbar-width: none; box-shadow: none; }
-.dinkster-canvas-field textarea[data-density='canvas']::-webkit-scrollbar { display: none; }
 /* The open field's outline marks its focus; the input draws no ring of its own. */
 .dinkster-canvas-field .dinkster-canvas-field-input:focus-visible { outline: 0; }
 .dinkster-canvas-field-row[data-steppers='false'] .dinkster-canvas-field-input { padding-right: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); }
@@ -1460,6 +1487,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-list[data-scroll='whole'] { overflow-y: auto; }
 .dinkster-canvas-list-entries { position: relative; flex: 0 1 auto; overflow-y: auto; padding: var(--dinkster-space-4) 0; }
 .dinkster-canvas-list[data-scroll='whole'] .dinkster-canvas-list-entries { flex: none; overflow: visible; }
+/* A scrolling list keeps its bar clear of the open field's outline, and its rows clear of the bar. */
+.dinkster-canvas-list-entries:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])) { padding-right: calc(var(--dinkster-scrollbar-size) + 2 * var(--dinkster-border-width)); }
+.dinkster-canvas-list-entries + .dinkster-scrollbar[data-axis='y'] { translate: calc(-2 * var(--dinkster-border-width)) 0; }
 .dinkster-canvas-list-option { display: flex; align-items: center; gap: var(--dinkster-space-4); box-sizing: border-box; height: calc(var(--dinkster-input-canvas-height) + 2 * var(--dinkster-border-width)); padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2 + var(--dinkster-border-width)); color: var(--dinkster-text-primary); cursor: pointer; user-select: none; }
 .dinkster-canvas-list-option[data-detail='true'] { height: calc(var(--dinkster-space-32) + var(--dinkster-space-8)); }
 .dinkster-canvas-list-option[data-active='true'] { background: var(--dinkster-surface-selected); }
@@ -1506,6 +1536,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-color-handle { pointer-events: none; }
 .dinkster-canvas-color-checker-light { fill: var(--dinkster-checker-light); }
 .dinkster-canvas-color-checker-dark { fill: var(--dinkster-checker-dark); }
+/* The transparency checker behind a picture. It goes on the picture element itself, so its squares start at the picture's top-left corner and move and scale with it. */
+.dinkster-transparency-checker { background-color: var(--dinkster-surface-panel); background-image: conic-gradient(var(--dinkster-surface-raised) 25%, transparent 0 50%, var(--dinkster-surface-raised) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
 .dinkster-canvas-color-code { display: inline-flex; align-items: center; gap: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); white-space: nowrap; vertical-align: top; font-family: var(--dinkster-font-mono); }
 .dinkster-canvas-side-facts:has(.dinkster-canvas-color-code) { display: flex; flex-direction: column; }
 .dinkster-canvas-side-fact:has(.dinkster-canvas-color-code) { display: flex; flex-wrap: wrap; column-gap: var(--dinkster-space-12); }
@@ -1825,6 +1857,32 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-angle-sight { stroke: var(--dinkster-accent-border); stroke-width: 1; stroke-opacity: 0.6; }
 .dinkster-canvas-angle-dot { fill: var(--dinkster-accent-border); }
 .dinkster-canvas-angle-dot[data-fixed='true'] { fill: var(--dinkster-surface-canvas); stroke: var(--dinkster-accent-border); stroke-width: 2; }
+
+.dinkster-media-picture { position: relative; max-width: 100%; max-height: 100%; margin: auto; }
+.dinkster-media-picture canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+.dinkster-crop-overlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
+.dinkster-crop-shade { fill: var(--dinkster-surface-canvas); fill-opacity: 0.65; pointer-events: none; }
+.dinkster-crop-box { fill: transparent; stroke: var(--dinkster-accent-border); stroke-width: 2; vector-effect: non-scaling-stroke; cursor: move; }
+.dinkster-crop-handle { fill: var(--dinkster-accent-border); cursor: crosshair; }
+.dinkster-crop-overlay[data-disabled='true'] { pointer-events: none; }
+.dinkster-trim-strip { width: 100%; margin-top: calc(var(--dinkster-space-4) - var(--dinkster-border-width)); }
+.dinkster-trim-strip svg { display: block; width: 100%; height: calc(var(--dinkster-space-24) + var(--dinkster-space-4) * 1.5); border-radius: 0 0 var(--dinkster-radius-control) var(--dinkster-radius-control); overflow: hidden; touch-action: none; user-select: none; }
+.dinkster-trim-track { fill: var(--dinkster-surface-inset); }
+.dinkster-trim-cut { fill: var(--dinkster-surface-canvas); fill-opacity: 0.72; pointer-events: none; }
+.dinkster-trim-kept { fill: var(--dinkster-accent-border); fill-opacity: 0.1; cursor: grab; }
+.dinkster-trim-kept[data-fixed='true'] { cursor: default; }
+.dinkster-trim-outline { fill: none; stroke: var(--dinkster-accent-border); stroke-width: 2; pointer-events: none; }
+.dinkster-trim-playhead { stroke: var(--dinkster-text-primary); stroke-width: var(--dinkster-border-width); pointer-events: none; }
+.dinkster-trim-handle { cursor: ew-resize; }
+.dinkster-trim-handle:not([fill]) { fill: var(--dinkster-accent-border); }
+.dinkster-trim-handle[data-fixed='true'] { cursor: not-allowed; }
+.dinkster-trim-ruler { position: relative; height: calc(var(--dinkster-space-12) - var(--dinkster-border-width)); border-radius: var(--dinkster-radius-small) var(--dinkster-radius-small) 0 0; background: var(--dinkster-surface-inset); cursor: ew-resize; touch-action: none; }
+.dinkster-trim-ruler-in { position: absolute; inset-block: 0; background: var(--dinkster-surface-raised); pointer-events: none; }
+.dinkster-trim-knob { position: absolute; top: var(--dinkster-border-width); width: calc(var(--dinkster-space-8) + var(--dinkster-border-width)); height: calc(var(--dinkster-space-8) + var(--dinkster-border-width)); transform: translateX(-50%); border-radius: var(--dinkster-radius-small); background: var(--dinkster-text-primary); pointer-events: none; }
+.dinkster-button[data-media-playback] { position: absolute; left: calc(var(--dinkster-space-4) * 1.5); bottom: calc(var(--dinkster-space-4) * 1.5); width: var(--dinkster-space-24); height: var(--dinkster-space-24); min-height: 0; padding: 0; border-radius: 50%; border: var(--dinkster-border-width) solid var(--dinkster-border-strong); background: var(--dinkster-media-backdrop); color: var(--dinkster-text-primary); z-index: 2; }
+.dinkster-media-clock { position: absolute; right: calc(var(--dinkster-space-4) * 1.5); bottom: calc(var(--dinkster-space-4) * 1.5); padding: var(--dinkster-border-width) var(--dinkster-space-4); border-radius: var(--dinkster-radius-small); background: var(--dinkster-media-backdrop); color: var(--dinkster-text-secondary); font: var(--dinkster-type-metadata-size) / var(--dinkster-type-metadata-line) var(--dinkster-font-family); font-variant-numeric: tabular-nums; }
+.dinkster-media-summary { display: flex; justify-content: space-between; gap: var(--dinkster-space-4); margin-top: calc(var(--dinkster-space-4) - var(--dinkster-border-width)); color: var(--dinkster-text-muted); font: var(--dinkster-type-metadata-size) / var(--dinkster-type-metadata-line) var(--dinkster-font-family); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dinkster-media-summary > :last-child { color: var(--dinkster-text-secondary); }
 .dinkster-canvas-curve { display: block; width: 100%; height: 100%; cursor: crosshair; touch-action: none; -webkit-user-select: none; user-select: none; }
 .dinkster-canvas-curve[tabindex]:focus { outline: none; }
 :root:not([data-control-focus='pointer']) .dinkster-canvas-curve:focus-visible:not([data-pointer-focus='true']) .dinkster-canvas-curve-border { stroke: var(--dinkster-border-keyboard-focus); }
@@ -1928,7 +1986,7 @@ button.dinkster-row-main { cursor: pointer; }
 .menu-label { white-space: nowrap; }
 .menu-icon { display: inline-flex; width: 14px; height: 14px; flex: none; color: var(--dinkster-text-secondary); }
 .menu-shortcut { margin-left: auto; }
-.menu-item.disabled .menu-icon, .menu-item.disabled .menu-shortcut { color: var(--dinkster-text-disabled); }
+.menu-item.disabled .menu-icon, .menu-item.disabled .menu-shortcut, .menu-item.disabled .dinkster-shortcut { color: var(--dinkster-text-disabled); }
 .menu-hint { margin-left: auto; padding-left: var(--dinkster-space-16); color: var(--dinkster-text-muted); white-space: nowrap; }
 .menu-item.disabled .menu-hint { color: var(--dinkster-text-disabled); }
 .menu-submenu-caret { width: 0; height: 0; margin-left: auto; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid currentColor; }
@@ -2011,7 +2069,7 @@ button.dinkster-row-main { cursor: pointer; }
 .lens-menu-heading { margin-top: 5px; padding: 7px; color: var(--dinkster-text-disabled); border-top: 1px solid var(--dinkster-border-subtle); font-size: var(--dinkster-type-metadata-size); text-transform: uppercase; }
 .lens-menu > .lens-menu-heading:first-child { margin-top: 0; border-top: 0; }
 /* A gallery frame holding the canvas chrome over a piece of canvas. */
-/* Run keeps its green role with a dim fill. When Run is off only Run quiets; the list still works and keeps its look. */
+/* Run, its runs list and the cancel X are one outlined bar of shared buttons: Run on the opaque accent fill, the list and X on the neutral fill. */
 .workflow-queue-control {
   position: relative;
   font-size: var(--dinkster-type-body-size);
@@ -2021,60 +2079,28 @@ button.dinkster-row-main { cursor: pointer; }
   align-items: stretch;
   margin-left: auto;
 }
-.workflow-queue-buttons { display: flex; align-items: stretch; }
-.workflow-queue-submit,
-.workflow-queue-toggle {
-  min-height: var(--dinkster-control-compact-height);
-  color: var(--dinkster-text-primary);
-  border: 1px solid var(--dinkster-border-subtle);
-  background: var(--dinkster-surface-raised);
-  font: inherit;
-  cursor: pointer;
-}
-.workflow-queue-submit {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--dinkster-space-8);
-  padding: var(--dinkster-space-8) var(--dinkster-space-12);
-  color: var(--dinkster-success-foreground);
-  border-color: transparent;
-  border-radius: var(--dinkster-radius-control) 0 0 var(--dinkster-radius-control);
-  background: var(--dinkster-success-button-fill);
-}
-.workflow-queue-submit svg { width: 15px; height: 15px; }
-.workflow-queue-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--dinkster-space-4);
-  min-width: var(--dinkster-control-compact-height);
-  padding: var(--dinkster-space-4) var(--dinkster-space-8);
-  border-color: var(--dinkster-border-subtle);
-  border-left: 0;
-  border-radius: 0 var(--dinkster-radius-control) var(--dinkster-radius-control) 0;
-  color: var(--dinkster-text-primary);
-  background: var(--dinkster-surface-panel);
-  font-size: var(--dinkster-type-metadata-size);
-}
-/* Run's fill strengthens without adding an outline. The list beside it takes the neutral hover. */
-.workflow-queue-submit:hover:not(:disabled) { background: var(--dinkster-success-wash); }
-.workflow-queue-submit:active:not(:disabled) { background: var(--dinkster-success-wash-pressed); }
-.workflow-queue-toggle:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
-.workflow-queue-toggle:is(:active, [aria-expanded='true']) { background: var(--dinkster-interaction-pressed); }
-.workflow-queue-buttons :is(.workflow-queue-submit, .workflow-queue-toggle):focus-visible,
+/* The panel color under the bar keeps the canvas from showing through the neutral fill; the outline is the other floating canvas controls' outline. */
+.workflow-queue-buttons { position: relative; display: flex; align-items: stretch; width: fit-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); }
+/* Run, or Start engine in its place, is the add look on the opaque accent fill, so the canvas does not show through; hover and press take the shared solid step. */
+.workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']) { background: var(--dinkster-accent-fill); }
+.workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-accent-fill); filter: brightness(0.9); }
+.workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']):active { background: var(--dinkster-accent-fill); filter: brightness(0.8); }
+/* As tall as the engine's Start and Restart, which take Run's place. */
+.workflow-queue-buttons > .dinkster-button { min-height: calc(var(--dinkster-space-32) + var(--dinkster-space-4)); }
+.workflow-queue-buttons > .dinkster-button:not([aria-expanded]),
+.workflow-queue-buttons > .engine-run-control > .dinkster-button:only-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.workflow-queue-buttons > .dinkster-button[aria-expanded] { min-width: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-8); border-top-left-radius: 0; border-bottom-left-radius: 0; font-size: var(--dinkster-type-metadata-size); }
+.workflow-queue-buttons > .dinkster-button[aria-expanded] svg { width: 15px; height: 15px; }
+.workflow-queue-buttons > .dinkster-button:focus-visible,
+.workflow-queue-buttons > .engine-run-control > .dinkster-button:focus-visible,
 .workflow-queue-cancel:has(:focus-visible) { z-index: 1; outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: calc(-1 * var(--dinkster-focus-ring-width)); }
 /* The cancel segment owns the joined corners; its smaller icon button does not. */
 .workflow-queue-buttons .workflow-queue-cancel > :focus-visible { outline: none; }
-.workflow-queue-buttons .workflow-queue-submit:disabled { color: var(--dinkster-text-muted); border-color: var(--dinkster-border-subtle); background: transparent; opacity: 1; cursor: default; }
-.workflow-queue-toggle svg { width: 15px; height: 15px; }
-.workflow-queue-buttons .workflow-queue-toggle { font-size: var(--dinkster-type-metadata-size); }
-.workflow-queue-toggle[data-running='true'] { color: var(--dinkster-accent-foreground); }
-/* A frozen tab has no Run button, so its list button stands alone with all four edges. */
-.workflow-queue-toggle:first-child { border-left: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
-/* The slim X after the count joins the list button's segment, which then gives up its right edge. */
-.workflow-queue-buttons { position: relative; }
-.workflow-queue-buttons:has(.workflow-queue-cancel) .workflow-queue-toggle { padding-right: var(--dinkster-space-4); border-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.workflow-queue-cancel { display: inline-flex; align-items: center; padding-right: var(--dinkster-space-8); border: 1px solid var(--dinkster-border-subtle); border-left: 0; border-radius: 0 var(--dinkster-radius-control) var(--dinkster-radius-control) 0; background: var(--dinkster-surface-panel); }
+/* A frozen tab has no Run button, so its list button stands alone with all four corners. */
+.workflow-queue-buttons > .dinkster-button[aria-expanded]:first-child { border-radius: var(--dinkster-radius-control); }
+/* The slim X after the count joins the list button's segment, which then gives up its right corners. */
+.workflow-queue-buttons:has(.workflow-queue-cancel) > .dinkster-button[aria-expanded] { padding-right: var(--dinkster-space-4); border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.workflow-queue-cancel { display: inline-flex; align-items: center; padding-right: var(--dinkster-space-8); border-radius: 0 var(--dinkster-radius-control) var(--dinkster-radius-control) 0; background: var(--dinkster-action-neutral-bg); }
 /* A run's progress: one 4 px bar of two 2 px lines, the whole workflow above and the running node below in the same cyan, fainter. */
 .run-progress { display: grid; grid-template-rows: 2px 2px; height: 4px; overflow: hidden; border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-border-subtle); }
 .run-progress > .dinkster-product-progress { width: 100%; height: 2px; border-radius: 0; background: transparent; }
@@ -2497,9 +2523,6 @@ button.dinkster-row-main { cursor: pointer; }
 
 .engine-run-control { position: relative; display: inline-flex; align-items: stretch; }
 .engine-run-control > .dinkster-button, .engine-run-starting { min-height: calc(var(--dinkster-space-32) + var(--dinkster-space-4)); }
-.engine-run-control[data-state='stopped'] > .dinkster-button { color: var(--dinkster-success-foreground); background: var(--dinkster-success-button-fill); }
-.engine-run-control[data-state='stopped'] > .dinkster-button:hover:not(:disabled) { background: var(--dinkster-success-wash); }
-.engine-run-control[data-state='stopped'] > .dinkster-button:active:not(:disabled) { background: var(--dinkster-success-wash-pressed); }
 .engine-run-control > .dinkster-button[data-role='remove'] { background: var(--dinkster-danger-button-fill); }
 .engine-run-control > .dinkster-button[data-role='remove']:hover:not(:disabled) { background: var(--dinkster-danger-wash); }
 .engine-run-control > .dinkster-button[data-role='remove']:active:not(:disabled) { background: var(--dinkster-danger-wash-pressed); }
@@ -2616,8 +2639,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-board { position: relative; width: 100%; height: 800px; min-height: 360px; overflow: hidden; touch-action: none; user-select: none; background: var(--dinkster-surface-canvas); border-radius: var(--dinkster-radius-card); outline: none; }
 .dinkster-board[data-fill='true'] { height: 100%; min-height: 0; }
 .dinkster-board-grid { fill: var(--dinkster-border-subtle); fill-opacity: .8; }
-.dinkster-board-start { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: calc(100% - var(--dinkster-space-32)); max-width: var(--dinkster-empty-state-max-width); pointer-events: none; }
-.dinkster-board-start-actions { display: flex; flex-wrap: wrap; gap: var(--dinkster-space-8); margin-top: var(--dinkster-space-16); pointer-events: auto; }
 .dinkster-board-lines { color: var(--dinkster-text-muted); pointer-events: none; }
 .dinkster-board-lines [data-traced='true'] { color: var(--dinkster-accent-rest-border); }
 .dinkster-board-lines path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
@@ -3066,6 +3087,19 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-root .dinkster-resize-handle[data-axis='vertical']:focus-visible { outline: none; }
 .dinkster-resize-handle[data-axis='vertical']:focus-visible::before { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: calc(var(--dinkster-space-4) / 2); }
 :root[data-control-focus='pointer'] .dinkster-resize-handle[data-axis='vertical']:focus-visible::before { outline: none; }
+/* Gallery examples of the drawn scrollbar. */
+.dinkster-scrollbar-examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: var(--dinkster-space-16); }
+.dinkster-scrollbar-example { display: grid; align-content: start; gap: var(--dinkster-space-8); min-width: 0; }
+.dinkster-scrollbar-example-title { margin: 0; font-size: var(--dinkster-type-body-size); font-weight: var(--dinkster-weight-bold); }
+.dinkster-scrollbar-example-list { display: grid; align-content: start; gap: 2px; height: calc(var(--dinkster-space-32) * 6); margin: 0; padding: var(--dinkster-space-4); overflow-y: auto; list-style: none; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); }
+.dinkster-scrollbar-example-row { padding: var(--dinkster-space-8) var(--dinkster-space-12); border-radius: var(--dinkster-radius-small); }
+.dinkster-scrollbar-example-row:hover { background: var(--dinkster-surface-raised); }
+.dinkster-scrollbar-example-strip { display: flex; gap: var(--dinkster-space-8); padding: var(--dinkster-space-8) var(--dinkster-space-8) var(--dinkster-space-16); overflow-x: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); }
+.dinkster-scrollbar-example-strip-row { display: flex; gap: var(--dinkster-space-4); }
+.dinkster-scrollbar-example-cell { flex: none; padding: var(--dinkster-space-8) var(--dinkster-space-12); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-raised); white-space: nowrap; }
+.dinkster-scrollbar-example-table { display: grid; align-content: start; gap: var(--dinkster-space-4); height: calc(var(--dinkster-space-32) * 6); padding: var(--dinkster-space-8); overflow: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); }
+.dinkster-scrollbar-example-panel { display: grid; align-content: start; gap: var(--dinkster-space-12); height: calc(var(--dinkster-space-32) * 8); padding: var(--dinkster-space-12); overflow-y: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }
+.dinkster-scrollbar-example-panel > .dinkster-scrollbar-example-list { height: calc(var(--dinkster-space-32) * 5); }
 .dinkster-resize-example { position: relative; width: 100%; min-width: 0; }
 .dinkster-resize-example > .dinkster-textarea { display: block; width: 100%; height: 160px; min-height: 112px; max-height: 288px; field-sizing: fixed; }
 .dinkster-resize-example-panel { width: 320px; max-width: 100%; min-width: 160px; height: 160px; min-height: 112px; max-height: 288px; padding: var(--dinkster-space-16) var(--dinkster-space-24) var(--dinkster-space-24) var(--dinkster-space-16); overflow: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-inset); }

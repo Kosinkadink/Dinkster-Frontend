@@ -395,7 +395,6 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
   expect(initialGeometry.actual).toEqual(initialGeometry.expected)
   const styles = await textarea.evaluate((element) => {
     const style = getComputedStyle(element)
-    const scrollbar = getComputedStyle(element, '::-webkit-scrollbar')
     return {
       fontFamily: style.fontFamily,
       fontSize: style.fontSize,
@@ -406,7 +405,6 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
       overflowX: style.overflowX,
       overflowY: style.overflowY,
       scrollbarWidth: style.scrollbarWidth,
-      webkitScrollbarWidth: scrollbar.width,
     }
   })
   expect(styles.fontFamily).toContain('Noto Sans')
@@ -417,8 +415,7 @@ test('in-node multiline editor tracks camera and keeps commit, cancel, and blur 
   expect(styles.borderTopWidth).toBe('0px')
   expect(styles.overflowX).toBe('hidden')
   expect(styles.overflowY).toBe('auto')
-  expect(styles.scrollbarWidth).toBe('auto')
-  expect(styles.webkitScrollbarWidth).toBe('6px')
+  expect(styles.scrollbarWidth).toBe('none')
 
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 55, y: -20, scale: 1.4 }))
   await expect.poll(geometry).not.toEqual(initialGeometry)

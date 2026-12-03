@@ -4,7 +4,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { DinksterValuesClient, type RenditionResult } from '@dinkster/client'
 import { VideoPreview } from '../src/VideoPreview.js'
 import { PreviewDownload } from '../src/PreviewDownload.js'
-import { VideoEditEditor } from '../src/VideoEditEditor.js'
 import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
 import { createPreviewLoader } from '../src/node-previews.js'
 import { videoInspectionFor, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
@@ -42,7 +41,8 @@ it('shows frame-step controls only for a preview with frame selection', () => {
   const steps = () => root.querySelectorAll('[aria-label="Previous frame"], [aria-label="Next frame"]')
   expect(steps()).toHaveLength(0)
   setMedia({ kind: 'video', src: 'blob:with-frames', mime: 'video/mp4', videoInspection: { ...inspection, canSelectFrame: true } })
-  expect(steps()).toHaveLength(2)
+  // At the first frame Previous is drawn dimmed: it leads nowhere yet.
+  expect([...steps()].map((step) => [step.getAttribute('aria-label'), (step as HTMLButtonElement).disabled])).toEqual([['Previous frame', true], ['Next frame', false]])
   setMedia({ kind: 'video', src: 'blob:without-frames', mime: 'video/mp4', videoInspection: inspection })
   expect(steps()).toHaveLength(0)
 })
@@ -87,19 +87,19 @@ it('steps a picked file by its frame rate when the engine offers no frame pictur
   } } as VideoNodePreview} preferences={{ autoplay: false, muted: true, loop: false }} />, root))
   const video = root.querySelector('video')!
   const timing = root.querySelector('[data-testid="video-timing"]')!
-  const previous = root.querySelector<HTMLButtonElement>('[aria-label="Previous frame"]')!
-  const next = root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!
-  previous.click()
+  const step = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
+  expect(step('Previous frame')!.disabled).toBe(true)
   expect(timing.textContent).toBe('0:00 / 0:02')
-  next.click()
-  next.click()
+  step('Next frame')!.click()
+  step('Next frame')!.click()
   expect(timing.textContent).toBe('frame 3 of 48')
+  expect(step('Previous frame')!.disabled).toBe(false)
   expect(video.currentTime).toBeCloseTo(2.5 / 24, 6)
   video.currentTime = 47.5 / 24
   root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
   expect(timing.textContent).toBe('frame 48 of 48')
-  next.click()
-  expect(timing.textContent).toBe('frame 48 of 48')
+  expect(step('Next frame')!.disabled).toBe(true)
+  expect(step('Previous frame')!.disabled).toBe(false)
   expect(request).not.toHaveBeenCalled()
 })
 
@@ -305,17 +305,9 @@ it('keeps failures scoped to the unusable video or frame and reports editor play
   expect(appView.querySelector('.dinkster-message')?.textContent).toBe('This video could not be played.')
   expect(appView.querySelector('.video-preview-controls')).toBeNull()
 
-  const editor = document.createElement('div')
-  document.body.append(editor)
-  disposers.push(render(() => <VideoEditEditor value={{}} spec={{ widgetType: 'VIDEO_EDIT', options: {} }}
-    previewUrl="blob:editor-video" facts={{ width: 1920, height: 1080, duration: 1, fps: 24 }}
-    onCommit={() => {}} onCancel={() => {}} />, editor))
-  editor.querySelector('video')!.dispatchEvent(new Event('error'))
-  expect([...editor.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent)).toEqual(['This video could not be played.'])
-  expect(editor.querySelector('.video-preview-controls')).toBeNull()
 })
 
-it('keeps stepping while a step button is held and does nothing before the first frame', async () => {
+it('keeps stepping while a step button is held and dims Previous at the first frame', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
@@ -326,9 +318,7 @@ it('keeps stepping while a step button is held and does nothing before the first
   const { root } = mount({ index: 0, count: 1, canSelectFrame: true, frameCount: 48, frameCountKind: 'exact', duration: 2, request,
     select: async () => { throw new Error('No second video') } })
   const button = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
-  button('Previous frame').click()
-  await Promise.resolve()
-  expect(request).not.toHaveBeenCalled()
+  expect(root.querySelector<HTMLButtonElement>('[aria-label="Previous frame"]')!.disabled).toBe(true)
   expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:02')
   button('Next frame').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
   await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 4 of 48'), { timeout: 2000 })

@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '@dinkster/ui'
 import { createEffect, createSignal, For, Show } from 'solid-js'
 import type { AssetGuessCandidate, AssetGuessConfidence } from '@dinkster/client'
 import type { AppState } from './app-state.js'
@@ -124,6 +125,7 @@ export function ImportAssetResolutionDialog(props: { app: AppState }) {
           </fieldset>
         }}</For>
       </div>
+      <ProductScrollbar />
       <ProductActionFooter status={<span role="status" aria-live="polite" data-testid="import-assets-selection-status">{selectionStatus()}</span>}>
         <ProductButton size="compact" data-testid="import-assets-cancel" onClick={cancel}>{message('importAssetResolution.action.skip')}</ProductButton>
         <ProductButton size="compact" variant="accent" data-testid="import-assets-accept" disabled={busy()} onClick={accept}>{message('importAssetResolution.action.accept')}</ProductButton>

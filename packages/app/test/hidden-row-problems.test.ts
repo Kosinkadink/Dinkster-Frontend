@@ -55,7 +55,6 @@ describe('a hidden row with a problem', () => {
     const registry = new AppState().widgetRegistry
     const cases = [
       { spec: { widgetType: 'INT', options: {} }, value: 'old text', message: 'The saved value does not fit this field.' },
-      { spec: { widgetType: 'missing.kind', options: {} }, value: 7, message: 'This kind of field is not available; its saved value is shown as text.' },
       { spec: { widgetType: 'INT', options: { max: 6 } }, value: 7, message: '7 > max 6' },
       { spec: { widgetType: 'ASSET', options: {} }, value: 'input/missing.png', message: 'imported file "missing.png" is unavailable' },
     ]

@@ -10,7 +10,7 @@
 import { createEffect, createMemo, createSignal, createUniqueId, Show, type JSX } from 'solid-js'
 import type { DinksterConnection, ModelDownloadJob } from '@dinkster/client'
 import { formatNumber, type ReadonlySignal } from '@dinkster/core'
-import { copyText, ProductButton, ProductErrorBanner, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductToast, type ProductModel, type ProductToastNotification } from '@dinkster/ui'
+import { copyText, ProductButton, ProductErrorBanner, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductToast, type ProductModel, type ProductToastNotification, ProductScrollbar } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { SearchInput } from '../SearchSurface.js'
@@ -205,6 +205,7 @@ export function AssetModels(props: {
         </Show>
       </Show>
     </div>
+    <ProductScrollbar />
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </div>
 }

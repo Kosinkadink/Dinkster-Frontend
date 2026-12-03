@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, Match, onCleanup, Show, Switch, untrack, type JSX } from 'solid-js'
 import type { ConnectionStatus } from '@dinkster/client'
 import type { CollectionEntry, CollectionSource, MessageParams } from '@dinkster/core'
-import { copyText, declaredButtonIcon, ProductSegmented } from '@dinkster/ui'
+import { copyText, declaredButtonIcon, ProductSegmented, ProductScrollbar } from '@dinkster/ui'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { CollectionImage } from './CollectionImage.js'
 import { initialsOf } from './collections.js'
@@ -36,6 +36,7 @@ export interface LibraryPanelProps {
   readonly blueprintsFocus?: object | undefined
   readonly onImportBlueprints?: (() => void) | undefined
   readonly onImportWorkflows?: (() => void) | undefined
+  readonly onNewBoard?: (() => void) | undefined
   readonly backend: () => LibraryBackendContext
   readonly refreshTick?: () => number
   readonly catalogRecovery?: JSX.Element
@@ -113,7 +114,7 @@ function LibraryDetailRail(props: {
     props.onAction?.(props.sourceId, entry, actionId)
   }
   return (
-    <aside
+    <><aside
       class="library-detail-rail"
       data-testid="library-detail-rail"
       data-selected={props.entry !== undefined}
@@ -188,11 +189,15 @@ function LibraryDetailRail(props: {
           </>
         )}
       </Show>
-    </aside>
+    </aside><ProductScrollbar /></>
   )
 }
 
-function DirectLibraryState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage; readonly onImportBlueprints?: (() => void) | undefined; readonly onImportWorkflows?: (() => void) | undefined }) {
+function NewBoardButton(props: { readonly message: LibraryMessage; readonly onNewBoard: () => void }) {
+  return <ProductButton density="panel" icon={Images} data-testid="library-new-board" onClick={props.onNewBoard}>{props.message('command.board.new')}</ProductButton>
+}
+
+function DirectLibraryState(props: { readonly state: CollectionPanelState; readonly backend: LibraryBackendContext; readonly message: LibraryMessage; readonly onImportBlueprints?: (() => void) | undefined; readonly onImportWorkflows?: (() => void) | undefined; readonly onNewBoard?: (() => void) | undefined }) {
   const source = () => props.state.sourceLabel.toLocaleLowerCase()
   if (props.state.kind === 'loading') {
     return <ProductEmptyState tone="loading" title={props.message('library.state.loading.title', { source: source() })} />
@@ -213,7 +218,8 @@ function DirectLibraryState(props: { readonly state: CollectionPanelState; reado
   if (props.state.sourceLabel === 'Boards') {
     return props.backend.protocol === 'v1'
       ? <ProductEmptyState title={props.message('library.state.savedBoardsUnavailable.title')} />
-      : <ProductEmptyState title={props.message('library.state.noSavedBoards.title')} />
+      : <ProductEmptyState title={props.message('library.state.noSavedBoards.title')} action={props.onNewBoard
+        ? <NewBoardButton message={props.message} onNewBoard={props.onNewBoard} /> : undefined} />
   }
   if (props.backend.protocol === 'v1') {
     return <ProductEmptyState title={props.message('library.state.savedWorkflowsUnavailable.title')} />
@@ -344,7 +350,9 @@ export function LibraryPanel(props: LibraryPanelProps) {
           selectCollection = select
           return <LibrarySourceTabs sources={props.sources} selectedId={selectedId} select={(id) => selectSource(id, select)} message={message} />
         }}
-        toolbarActions={(id) => {
+        toolbarActions={(id, state) => {
+          if (id === 'boards') return props.onNewBoard && (state.items.length > 0 || state.query.trim() !== '')
+            ? <NewBoardButton message={message} onNewBoard={props.onNewBoard} /> : undefined
           const onImport = id === 'blueprints' ? props.onImportBlueprints : id === 'workflows' ? props.onImportWorkflows : undefined
           return onImport ? <ProductMenu label={message('assets.options')} icon={SlidersHorizontal} iconOnly align="end"
             items={[{ label: message('projectImport.open'), icon: Download, onSelect: onImport }]} /> : undefined
@@ -359,7 +367,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
         renderState={(state) => sourceId() === 'packs' && props.catalogRecovery !== undefined
           ? props.catalogRecovery
           : directSource()
-          ? <DirectLibraryState state={state} backend={props.backend()} message={message} onImportBlueprints={props.onImportBlueprints} onImportWorkflows={props.onImportWorkflows} />
+          ? <DirectLibraryState state={state} backend={props.backend()} message={message} onImportBlueprints={props.onImportBlueprints} onImportWorkflows={props.onImportWorkflows} onNewBoard={props.onNewBoard} />
           : activitySource()
             ? <ActivityState state={state} backend={props.backend()} message={message} />
             : inheritedState(state, message)}
