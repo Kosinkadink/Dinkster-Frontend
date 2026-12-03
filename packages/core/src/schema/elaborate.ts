@@ -1276,6 +1276,7 @@ function elaboratePass(
     if (outcome === undefined) return UNKNOWN
     if (!waiting(outcome)) return outcome.value
     readWaiting = true
+    if (outcome.reason === 'argument-empty') readEmpty = outcome.waitingFor
     return UNKNOWN
   }
 
@@ -1372,7 +1373,11 @@ function elaboratePass(
         return standIn(held.reason === 'timeout' ? 'lookup-timeout' : 'lookup-failed', call)
       } else return { value: fallback, state: 'loading', call }
     } else {
+      readWaiting = false
+      readEmpty = undefined
       const outcome = evaluate(automatic.formula, scope)
+      if (outcome.kind === 'unknown' && readEmpty !== undefined)
+        return { value: fallback, state: 'not-known', reason: 'argument-empty', waitingFor: readEmpty }
       if (outcome.kind === 'unknown') return standIn('unknown')
       if (outcome.kind === 'failed') return standIn('failed')
       found = outcome.value
@@ -1592,6 +1597,7 @@ function elaboratePass(
         : path === undefined ? undefined : linked(path) ? options.incomingValue?.(path)
           : Object.hasOwn(node.values, path) ? node.values[path] : defaults.get(path)
       const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
+      if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
       if (fact === 'sizes') return held?.sizes
       if (fact === 'kind' && held?.kind !== undefined) return held.kind
       if (fact !== 'filename' && fact !== 'kind') {
