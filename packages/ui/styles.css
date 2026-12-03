@@ -2789,8 +2789,11 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-model-download-source { display: grid; gap: var(--dinkster-space-12); min-width: 0; }
 .dinkster-model-download-source .dinkster-choice { overflow-wrap: anywhere; min-width: 0; }
 .dinkster-model-download-source .dinkster-choice > span { min-width: 0; }
-.dinkster-model-download-source-check { display: flex; align-items: end; gap: var(--dinkster-space-12); }
-.dinkster-model-download-source-check > .dinkster-field { flex: 1; min-width: 0; }
+/* The field's label, input and error share the row's grid so Check stays beside the input when an error appears under it. */
+.dinkster-model-download-source-check { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--dinkster-space-4) var(--dinkster-space-12); }
+.dinkster-model-download-source-check > .dinkster-field { display: contents; }
+.dinkster-model-download-source-check > .dinkster-field > * { grid-column: 1; }
+.dinkster-model-download-source-check > .product-button { grid-column: 2; grid-row: 2; }
 .dinkster-model-provider > .dinkster-actions { justify-content: flex-start; }
 .dinkster-model-provider > .dinkster-heading { font-size: var(--dinkster-type-body-size); line-height: var(--dinkster-type-body-line); }
 .dinkster-model-provider > .dinkster-page-load { min-height: calc(1lh + var(--dinkster-control-compact-height)); }
