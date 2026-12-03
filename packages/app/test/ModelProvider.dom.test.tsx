@@ -1,5 +1,6 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
+import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ModelProvider, type ModelProviderConnection } from '../src/ModelProvider.js'
 import { ModelSettings } from '../src/ModelSettings.js'
@@ -34,6 +35,7 @@ it('masks and clears private input, confirms forgetting, and never starts a mode
     restartRequired: false, pendingRemovals: [],
   }
   const folders = {
+    principalGeneration: createCoreSignal(0),
     fetchModelSettings: async () => settings, onMountsChanged: () => () => {},
     updateModelSettings: async () => settings, setModelLocationEnabled: async () => settings,
   }

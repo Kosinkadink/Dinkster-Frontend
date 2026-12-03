@@ -110,15 +110,17 @@ export class PageLoadError extends Error {
 }
 
 /** The read resolves only after all facts deciding the page have arrived. */
-export function createPageLoad<T>() {
-  const [result, setResult] = createSignal<{ value: T }>()
+export function createPageLoad<T>(initial?: T) {
+  const [result, setResult] = createSignal<{ value: T } | undefined>(
+    initial === undefined ? undefined : { value: initial },
+  )
   const [error, setError] = createSignal<Error>()
   const [pending, setPending] = createSignal(false)
   const [loading, setLoading] = createSignal(false)
   let generation = 0
   let shownAt: number | undefined
   let identity: PageReadKey | undefined
-  const [kept, setKept] = createSignal(false)
+  const [kept, setKept] = createSignal(initial !== undefined)
   let cancel = () => {}
   onCleanup(() => {
     generation++

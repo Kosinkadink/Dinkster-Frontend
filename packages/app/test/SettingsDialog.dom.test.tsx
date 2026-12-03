@@ -939,10 +939,20 @@ describe('SettingsDialog search', () => {
     const settings = isolatedSettings()
     const root = document.createElement('div')
     document.body.append(root)
-    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{ client: { principalGeneration: coreSignal(0), fetchPackSettings, updatePackSettings }, packs: () => [{ id: 'render.pack', displayName: 'Render Pack' }] }} />, root)
+    const client = { principalGeneration: coreSignal(0), fetchPackSettings, updatePackSettings }
+    const unmount = render(() => <SettingsDialog settings={settings} commands={new CommandRegistry()} keybindings={new KeybindingRegistry(settings)} packSettings={{ client, packs: () => [{ id: 'render.pack', displayName: 'Render Pack' }] }} />, root)
 
     root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
     await vi.waitFor(() => expect(root.querySelector('[data-pack-id="render.pack"]')).not.toBeNull())
+    let finishReread!: (answer: PackSettings) => void
+    fetchPackSettings.mockImplementationOnce(() => new Promise((resolve) => { finishReread = resolve }))
+    root.querySelector<HTMLAnchorElement>('a[href="#general"]')!.click()
+    root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
+    expect(root.querySelector('[data-pack-setting-id="quality"]')).not.toBeNull()
+    expect(root.textContent).not.toContain('Loading pack settings')
+    const keptInput = root.querySelector('[data-pack-setting-id="quality"] input')
+    finishReread(packSettings)
+    await vi.waitFor(() => expect(root.querySelector('[data-pack-setting-id="quality"] input')).toBe(keptInput))
     const enabled = root.querySelector<HTMLButtonElement>('[data-pack-setting-id="enabled"] [role="switch"]')!
     expect(enabled.getAttribute('aria-describedby')).toBe('pack-setting-render.pack-enabled-description')
     enabled.click()

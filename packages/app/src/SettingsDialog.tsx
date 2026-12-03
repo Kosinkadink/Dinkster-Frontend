@@ -21,7 +21,7 @@ import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
-import { copyText, createPageLoad, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel, readAgentPermissions } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
@@ -51,34 +51,37 @@ function PackSettingsPage(props: {
   const message = useAppMessage()
   const principal = createMemo(() => useSignal(props.client.principalGeneration))
   const load = createMemo(() => {
-    principal()()
+    const generation = principal()()
     const client = props.client
-    const packs = props.packs().map((pack) => ({
-      ...pack, client, packId: pack.id, page: createPageLoad<PackSettings>(),
-      read: async () => {
-        try { return await client.fetchPackSettings(pack.id) }
-        catch (cause) { throw pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) }
-      },
-    }))
-    const page = createPageLoad<typeof packs>()
-    const read = async () => {
-      await Promise.all(packs.map((pack) => pack.page.load(pack.read)))
-      if (packs.length > 0 && packs.every((pack) => {
-        const error = pack.page.error()
-        return error instanceof PageLoadError && !error.retryable
-      })) throw new PageLoadError(message('settingsDialog.pack.accessDenied'), false)
-      return packs
-    }
-    return { page, read }
+    const packs = props.packs()
+    const read = retainedPageRead(client, JSON.stringify(['pack-settings', generation, packs]), async () => {
+      const answers = await Promise.all(packs.map(async (pack) => {
+        try { return { ...pack, settings: await client.fetchPackSettings(pack.id), error: undefined } }
+        catch (cause) { return { ...pack, settings: undefined, error: pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) } }
+      }))
+      if (answers.length > 0 && answers.every((pack) => pack.error && !pack.error.retryable))
+        throw new PageLoadError(message('settingsDialog.pack.accessDenied'), false)
+      return answers
+    }, (answers) => answers.every((pack) => pack.settings !== undefined))
+    return { page: createPageLoad<Awaited<ReturnType<typeof read>>>(), read, client }
   })
   createEffect(() => { const owner = load(); void owner.page.load(owner.read) })
   return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
     {(packs) => {
       const firstParty = () => packs.filter((pack) => isDinksterPack(pack.id))
       const others = () => packs.filter((pack) => !isDinksterPack(pack.id))
-      const section = (pack: typeof packs[number]) => <ProductSettingsSection title={packDisplayName(pack.id, pack.displayName)}>
-        <PackSettingsPanel load={pack} onCopyId={props.onCopyId} />
-      </ProductSettingsSection>
+      const section = (pack: typeof packs[number]) => {
+        const client = load().client
+        const page = createPageLoad<PackSettings>(pack.settings)
+        const read = async () => {
+          try { return await client.fetchPackSettings(pack.id) }
+          catch (cause) { throw pageLoadFailure(cause, message('settingsDialog.pack.loadFailed'), message('settingsDialog.pack.accessDenied')) }
+        }
+        if (pack.error) void page.load(async () => { throw pack.error })
+        return <ProductSettingsSection title={packDisplayName(pack.id, pack.displayName)}>
+          <PackSettingsPanel load={{ client, packId: pack.id, page, read }} onCopyId={props.onCopyId} />
+        </ProductSettingsSection>
+      }
       return <div class="dinkster-stack">
         <Show when={firstParty().length > 0}><DinksterPackGroup count={firstParty().length} open={others().length === 0}>
           <For each={firstParty()}>{section}</For>
@@ -121,6 +124,7 @@ function PackSettingsPanel(props: {
     if (current === undefined) return
     const owner = load()
     const active = generation
+    invalidatePageReads(owner.client)
     const next = { ...current.values, [name]: value }
     const submitted = ++revision
     setSettings({ ...current, values: next })

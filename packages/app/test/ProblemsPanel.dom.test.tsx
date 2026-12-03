@@ -209,7 +209,10 @@ describe('ProblemsPanel browser interactions', () => {
     ])
     vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ status: 'destination-required' })
-    vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({ locations: [] } as never)
+    vi.spyOn(backend.connection, 'fetchModelSettings').mockResolvedValue({
+      settings: { version: 1, locations: [], downloadLocation: null }, locations: [],
+      revision: 'current', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+    })
     await app.openDocument({ ...workflow, lineage: 'grouped-models', graphs: { g0: { ...workflow.graphs.g0!, nodes: {
       n1: { id: asNodeId('n1'), type: 'Loader', values: { first: 'same.safetensors', repeated: 'same.safetensors', exact: asset, vae: 'same.safetensors', image: media } },
     } } } }, 'Image starter')
