@@ -4626,14 +4626,17 @@ export class InteractionController {
       case 'number-drag': {
         this.renderer.setRowDrag(undefined)
         this.pushOverlay()
+        // A drag that ends where it began stores nothing and leaves no undo step.
+        if (String(g.value) === String(g.start)) return
         const row = g.hit.row
         const precision = row.spec.options['precision']
         if (row.spec.options['display'] === 'slider' && typeof g.value === 'number'
           && typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100) {
           const constraints = numericStepConstraints(row.spec)
-          if (!constraints.integer) g.value = Math.min(constraints.max, Math.max(constraints.min, Number(g.value.toFixed(precision))))
+          if (!constraints.integer && Number.isFinite(constraints.min) && Number.isFinite(constraints.max) && constraints.max > constraints.min) {
+            g.value = Math.min(constraints.max, Math.max(constraints.min, Number(g.value.toFixed(precision))))
+          }
         }
-        // A drag that ends where it began stores nothing and leaves no undo step.
         if (String(g.value) === String(g.start)) return
         this.host.dispatch(rowValueCommand(g.hit.row, scene.graphId, g.hit.node.id, g.value))
         return
