@@ -200,8 +200,10 @@ function nearestSampler(viewOf: ViewOf, producerOf: ProducerOf, nodeId: string, 
 
 /**
  * The one node with no `type` input reached backwards from the input through
- * `type` inputs, or undefined. With `sameName`, a node that has an input named
- * like the output the walk came through is followed through that input only.
+ * `type` inputs, or undefined. With `sameName`, a node is followed only through
+ * the input named like the output the walk came through, such as a ControlNet's
+ * positive; a node without one changes what it passes on, such as Conditioning
+ * Zero Out, so nothing is found.
  */
 function onlySource(viewOf: ViewOf, producerOf: ProducerOf, nodeId: string, input: string, type: string, sameName: boolean): NodeView | undefined {
   const sources = new Set<NodeView>()
@@ -226,8 +228,12 @@ function onlySource(viewOf: ViewOf, producerOf: ProducerOf, nodeId: string, inpu
       sources.add(view)
       continue
     }
-    const same = sameName ? typed.find((item) => item.address.port === port) : undefined
-    for (const item of same === undefined ? typed : [same]) if (!follow(node, item.address.port)) return undefined
+    if (!sameName) {
+      for (const item of typed) if (!follow(node, item.address.port)) return undefined
+      continue
+    }
+    const same = typed.find((item) => item.address.port === port)
+    if (same === undefined || !follow(node, same.address.port)) return undefined
   }
   return sources.size === 1 ? [...sources][0] : undefined
 }

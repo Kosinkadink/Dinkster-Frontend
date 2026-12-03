@@ -38,6 +38,10 @@ const schemas: Record<string, NodeSchema> = {
     inp('clip', 'CLIP'), out('CONDITIONING', 'CONDITIONING'),
   ]),
   Combine: schemaOf('Combine', [inp('conditioning_1', 'CONDITIONING'), inp('conditioning_2', 'CONDITIONING'), out('CONDITIONING', 'CONDITIONING')]),
+  ZeroOut: schemaOf('ZeroOut', [inp('conditioning', 'CONDITIONING'), out('CONDITIONING', 'CONDITIONING')]),
+  ApplyControl: schemaOf('ApplyControl', [
+    inp('positive', 'CONDITIONING'), inp('negative', 'CONDITIONING'), out('positive', 'CONDITIONING'), out('negative', 'CONDITIONING'),
+  ]),
   EmptyLatent: schemaOf('EmptyLatent', [out('LATENT', 'LATENT')]),
   KSampler: schemaOf('KSampler', [
     inp('model', 'MODEL'),
@@ -171,6 +175,20 @@ describe('settings found upstream', () => {
     ])
     expect(find(doc, 'prompt')).toBeUndefined()
     expect(find(doc, 'negative_prompt')).toBe('blurry')
+  })
+
+  it('follows a prompt kept under its own name and finds none through changed conditioning', () => {
+    const { nodes, links } = basic()
+    const doc = docOf({ ...nodes, control: { type: 'ApplyControl' }, zero: { type: 'ZeroOut' } }, [
+      ...links.filter(([, to]) => !(to.node === 'sampler' && (to.port === 'positive' || to.port === 'negative'))),
+      [P('pos', 'CONDITIONING'), P('control', 'positive')],
+      [P('neg', 'CONDITIONING'), P('control', 'negative')],
+      [P('control', 'positive'), P('sampler', 'positive')],
+      [P('control', 'negative'), P('zero', 'conditioning')],
+      [P('zero', 'CONDITIONING'), P('sampler', 'negative')],
+    ])
+    expect(find(doc, 'prompt')).toBe('a red fox')
+    expect(find(doc, 'negative_prompt')).toBeUndefined()
   })
 
   it('leaves a row whose setting is not found empty and unmarked', () => {
