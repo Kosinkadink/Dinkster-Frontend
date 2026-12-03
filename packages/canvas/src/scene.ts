@@ -329,6 +329,8 @@ export interface SceneNode {
   readonly previewSection?: false
   /** Declared final preview is sound rather than a picture. */
   readonly audioPreview?: true
+  /** A video player reserves room for its file field and transport. */
+  readonly videoPreview?: true
   /** Declared final preview is text rather than a picture. */
   readonly textPreview?: true
   /** The open node's preview is folded to its caption row. */
@@ -1384,6 +1386,10 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(schema !== undefined && outputsOf(schema).some((output) => output.preview === true) &&
         outputsOf(schema).filter((output) => output.preview === true).every((output) => canonicalTypeIdOf(output.type) === 'AUDIO')
         ? { audioPreview: true as const }
+        : {}),
+      ...(schema !== undefined && outputsOf(schema).some((output) =>
+        output.preview === true && canonicalTypeIdOf(output.type) === 'VIDEO')
+        ? { videoPreview: true as const }
         : {}),
       ...(schema !== undefined && outputsOf(schema).some((output) =>
         output.preview === true && output.type.kind === 'concrete' && output.type.name === 'STRING')

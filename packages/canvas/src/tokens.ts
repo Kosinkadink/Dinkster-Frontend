@@ -162,6 +162,8 @@ export const canvasPaintTokens = {
     textOutputMinRows: 2,
     /** Waveform, two transport rows and padding, without the caption. */
     audioPreview: { minWidth: 240, minHeight: 126 },
+    /** Matches an open frame editor's width, including its option box and node padding. */
+    videoPreview: { minWidth: 296 },
     /**
      * The bar of a node whose preview is open: the text box's bar
      * (`widget.textBoxEdge`), its top `barRise` above the node's bottom edge
