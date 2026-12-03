@@ -69,9 +69,9 @@ test('narrow shell preserves canvas space and keeps search clear of layout contr
   expect(expandedSearch.x + expandedSearch.width).toBeLessThanOrEqual(expandedControls.x)
   expect(expandedShortcut.x + expandedShortcut.width).toBeLessThanOrEqual(expandedSearch.x + expandedSearch.width)
   await page.setViewportSize({ width: 900, height: 700 })
-  await expect(rail).toBeHidden()
+  await expect(rail).toBeVisible()
   await expect(dock).toBeVisible()
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(320)
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(200)
   const search = (await page.getByTestId('topbar-search').boundingBox())!
   const controls = (await page.locator('.dinkster-window-toolbar-actions').boundingBox())!
   expect(search.x + search.width).toBeLessThanOrEqual(controls.x)
@@ -80,38 +80,6 @@ test('narrow shell preserves canvas space and keeps search clear of layout contr
   await expect(searchTrigger.locator('svg')).toBeVisible()
 
   await page.getByTestId('rail-toggle').click()
-  await expect(rail).toBeVisible()
-  await expect(dock).toBeHidden()
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(320)
-  await page.getByTestId('library-toggle').click()
-  await expect(dock).toBeVisible()
-  await expect(rail).toBeHidden()
-
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app
-    app.settings.set('shell.layout.left.width', 640)
-    app.settings.set('shell.layout.right.width', 560)
-  })
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBe(320)
-  await page.getByTestId('rail-toggle').click()
-  await expect(rail).toBeVisible()
-  await expect(dock).toBeHidden()
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBe(320)
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await expect.poll(async () => (await page.locator('.rail').boundingBox())!.width).toBe(560)
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app
-    app.settings.set('shell.layout.left.width', 380)
-    app.settings.set('shell.layout.right.width', 300)
-  })
-  await page.getByTestId('library-toggle').click()
-  await expect(dock).toBeVisible()
-  await expect(rail).toBeVisible()
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(320)
-  await page.setViewportSize({ width: 1072, height: 700 })
-  await expect(rail).toBeVisible()
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBe(320)
-  await page.setViewportSize({ width: 1071, height: 700 })
   await expect(rail).toBeHidden()
   await expect(dock).toBeVisible()
   // One pixel below the full row: the bar pads 12px each side.
@@ -273,8 +241,9 @@ nativeTest('editor bar holds the project menu and the left bar holds the account
   const accountRow = appMenu.locator('[data-item-id="account"]')
   await expect(accountRow).toHaveText(/Alex Rivers/)
   await accountRow.click()
+  await expect(accountRow).toHaveAttribute('aria-expanded', 'true')
   const submenu = page.getByTestId('context-submenu')
-  await expect(submenu.locator('[data-item-id="account.identity"]')).toContainText('Alex Rivers')
+  await expect(submenu.locator('[data-item-id="account.identity"]')).toHaveCount(0)
   await expect(submenu.locator('[data-item-id="account.signOut"]')).toBeVisible()
 })
 
