@@ -123,6 +123,8 @@ import {
   type StoredSaveTargetFix,
   storedRuleFixes,
   applyStoredProblemFixes,
+  onEditParts,
+  runSteps,
   type StoredNumberFix,
   type StoredProblemFix,
   type PressOutcome,
@@ -7341,8 +7343,48 @@ export class AppState {
     return outcome
   }
 
-  /** A person's edit and its newly caused numeric corrections share one undo step. */
+  /** A direct edit, its declared steps and numeric corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
+    if (isReadOnlyTab(tab)) return this.dispatchTo(tab, invocation, reportFailure)
+    const store = tab.store
+    const prepared = store.prepareDispatch?.(invocation)
+    if (prepared === undefined) return this.dispatchTo(tab, invocation, reportFailure)
+    if (!prepared.ok) {
+      reportFailure(prepared.diagnostics)
+      return prepared
+    }
+    if (prepared.forward.length === 0) return prepared.commit()
+    const host = createActionHost(this, undefined, { tab, graphId: prepared.document.root, nodeId: '', button: '' })
+    const parts = onEditParts(prepared.currentDocument, prepared.document, invocation, host, tab.instancePath.get())
+    if (parts.length > 0) {
+      let stored: Extract<CommandOutcome, { ok: true }> | undefined
+      return runSteps(store, parts, host, {
+        onEdit: true, noWait: true, lead: [invocation],
+        dispatch: (invocation) => this.dispatchCorrectedEditTo(tab, invocation, reportFailure),
+        unchanged: (document) => tab.store === store && document === prepared.currentDocument,
+        stillCurrent: () => this.tabs.get().includes(tab) && tab.store === store,
+        onStored: (record, document) => { stored = { ok: true, doc: document, ...record, diagnostics: [] } },
+      }).then(async (outcome): Promise<CommandOutcome> => {
+        let result: CommandOutcome = stored ?? { ok: false, diagnostics: [] }
+        if (stored === undefined && tab.store === store && store.doc === prepared.currentDocument && this.tabs.get().includes(tab)) {
+          result = await this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
+        }
+        const message = outcome.kind === 'failed' && result.ok
+          ? outcome.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : outcome.message
+        const diagnostics = outcome.message === undefined ? [] : parts.map((part) => diag(
+          'warning', 'command', 'onEdit.result', message!,
+          { refs: [{ graphId: part.graphId, nodeId: part.nodeId, valueKey: part.field, portId: part.field }] }))
+        this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id || problem.code !== 'onEdit.result' ||
+          !parts.some((part) => problem.refs?.some((ref) => ref.graphId === part.graphId && ref.nodeId === part.nodeId && ref.valueKey === part.field))))
+        this.reportProblems(tab.id, diagnostics)
+        if (diagnostics.length > 0) reportFailure(diagnostics)
+        return { ...result, diagnostics: [...result.diagnostics, ...diagnostics] }
+      })
+    }
+    return this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
+  }
+
+  private dispatchCorrectedEditTo(tab: Tab, invocation: CommandInvocation, reportFailure: (diagnostics: readonly Diagnostic[]) => void): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) || this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') return this.dispatchTo(tab, invocation, reportFailure)
     const store = tab.store
     const prepared = store.prepareDispatch?.(invocation)

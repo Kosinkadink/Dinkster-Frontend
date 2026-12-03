@@ -1660,6 +1660,16 @@ function wireSteps(value: unknown, where: string): readonly StepSpec[] {
   })
 }
 
+function wireOnEdit(value: unknown, where: string): readonly StepSpec[] {
+  const steps = wireSteps(value, where)
+  for (const step of steps) {
+    if (!['set', 'reset', 'swap', 'setEach'].includes(step.step)) throw new Error(`${where} only allows Set, Reset, Swap and SetEach`)
+    const value = step['value']
+    if (typeof value === 'object' && value !== null && 'lookup' in value) throw new Error(`${where} cannot call a lookup`)
+  }
+  return steps
+}
+
 function wireRule(value: unknown, where: string): RuleSpec {
   const data = wireObject(value, where)
   rejectUnknownFields(data, ['check', 'message', 'fix', 'fixLabel'], where)
@@ -1723,7 +1733,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
   if (afterRun !== undefined && (typeof afterRun !== 'string' || !AFTER_RUN_MODES.has(afterRun))) {
     throw new Error(`${where}.afterRun must be one of ${[...AFTER_RUN_MODES].join(', ')}`)
   }
-  const onEdit = entry['onEdit'] === undefined ? [] : wireSteps(entry['onEdit'], `${where}.onEdit`)
+  const onEdit = entry['onEdit'] === undefined ? [] : wireOnEdit(entry['onEdit'], `${where}.onEdit`)
   const automatic = entry['automatic'] === undefined ? undefined : wireLooked(entry['automatic'], `${where}.automatic`)
   if (typeof automatic === 'string') throw new Error(`${where}.automatic must be a formula or a lookup`)
   if (automatic !== undefined && (entry['default'] === undefined || entry['default'] === null)) {
@@ -2064,7 +2074,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       if (options.length === 0) throw new Error(`${where}: choice ${id} needs at least one option`)
       const defaultKey = entry['default'] === undefined ? undefined : wireString(entry['default'], `${where}.default`)
       if (defaultKey !== undefined && !keys.has(defaultKey)) throw new Error(`${where}.default must name an option`)
-      const onEdit = entry['onEdit'] === undefined ? [] : wireSteps(entry['onEdit'], `${where}.onEdit`)
+      const onEdit = entry['onEdit'] === undefined ? [] : wireOnEdit(entry['onEdit'], `${where}.onEdit`)
       return {
         kind: 'choice',
         id,

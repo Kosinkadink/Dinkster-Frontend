@@ -7159,7 +7159,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               const current = props.app.liveTabContinuing(tab.store)
               if (!isCurrent() || current === undefined) throw new Error('Secret context changed')
               if (chosen === initialName) return
-              const outcome = await props.app.dispatchTo(current,
+              const outcome = await props.app.dispatchEditTo(current,
                 withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
                   command: 'node.setValue',
                   params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: chosen },
