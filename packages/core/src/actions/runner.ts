@@ -375,6 +375,8 @@ function defaultValueOf(field: ElaboratedInput, name: string): Json | undefined 
 // ---------------------------------------------------------------------------
 // Looking at a node
 
+export type ActionViewHost = Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'fileFacts' | 'lookupAnswers'>
+
 interface View {
   readonly doc: WorkflowDocument
   readonly graph: GraphDef
@@ -388,7 +390,7 @@ interface View {
   readonly incomingType: (path: string, onRead?: (place: StepPlace, path: string) => void) => string | undefined
 }
 
-function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionHost, reading = new Set<string>()): View | undefined {
+function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, reading = new Set<string>()): View | undefined {
   const graph = doc.graphs[target.graphId]
   const stored = graph?.nodes[target.nodeId]
   const path = target.instancePath ?? []
@@ -557,7 +559,7 @@ export interface StoredNumberFix {
 }
 
 /** Wired, derived, unstored and not-yet-known values are never correction targets. */
-export function storedNumberFixes(doc: WorkflowDocument, target: StepPlace, host: ActionHost): readonly StoredNumberFix[] {
+export function storedNumberFixes(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost): readonly StoredNumberFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
   return elabInputsOf(view.elaborated).flatMap((field): StoredNumberFix[] => {
@@ -597,7 +599,7 @@ export interface StoredSaveTargetFix {
 
 /** Only stored, unwired targets are offered; Project default and derived values stay as they are. */
 export function storedSaveTargetFixes(
-  doc: WorkflowDocument, target: StepPlace, host: ActionHost, readyMounts: ReadonlySet<string>,
+  doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, readyMounts: ReadonlySet<string>,
 ): readonly StoredSaveTargetFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
@@ -635,7 +637,7 @@ export interface StoredRuleFix {
 export type StoredProblemFix = StoredNumberFix | StoredRuleFix
 
 /** Rules are always offered, never applied merely because their check failed. */
-export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: ActionHost): readonly StoredRuleFix[] {
+export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost): readonly StoredRuleFix[] {
   const view = viewOf(doc, target, host)
   if (view === undefined) return []
   const failed = new Set(view.elaborated.diagnostics.filter((diagnostic) => diagnostic.code === 'node.rule.failed')

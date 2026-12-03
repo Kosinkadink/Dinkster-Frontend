@@ -22,6 +22,11 @@ export class FileFacts {
   readonly read: NonNullable<ElaborateOptions['fileFacts']> = (digest) =>
     this.active ? this.entries.get(digest)?.facts : undefined
 
+  snapshot(): NonNullable<ElaborateOptions['fileFacts']> {
+    const facts = new Map(this.active ? [...this.entries].map(([digest, entry]) => [digest, entry.facts]) : [])
+    return (digest) => facts.get(digest)
+  }
+
   reason(digest: string): string | undefined {
     return this.active ? this.entries.get(digest)?.reason : undefined
   }

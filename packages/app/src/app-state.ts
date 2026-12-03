@@ -247,6 +247,8 @@ import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
+import { WorkflowProblemWorker } from './workflow-problem-worker.js'
+import type { WorkflowProblems } from './workflow-problem-scan.js'
 import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, persistedWorkflowDocument, withPersistenceSources } from './workflow-persistence-value.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
 import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
@@ -3987,6 +3989,7 @@ export class AppState {
     this.workspaceAuthorityDesired = false
     this.flushPersistTabs(true)
     this.workflowPersistenceCodec.dispose()
+    this.workflowProblemWorker.dispose()
     this.disableWorkspaceAuthority(false)
     if (this.persistTimer !== undefined) clearTimeout(this.persistTimer)
     this.persistTimer = undefined
@@ -5144,11 +5147,8 @@ export class AppState {
           if (this.backendForTab(tab).id !== id) continue
           this.refreshWorkflowAssets(tab)
           if (isReadOnlyTab(tab)) continue
-          const before = this.scanTabProblemFixes(tab, tab.store.doc, { lookupAnswers: previousAnswers })
-          const fixes = this.scanTabProblemFixes(tab, tab.store.doc, { lookupAnswers: currentAnswers }).filter((fix) => fix.kind === 'number' &&
-            !before.some((old) => problemFixKey(old) === problemFixKey(fix) && old.stamp === fix.stamp))
           // Only a new external cause follows Apply; existing personal Ask me problems stay offered.
-          void this.applyProblemFixes(tab, fixes, true)
+          void this.applyNewExternalNumberFixes(tab, { lookupAnswers: previousAnswers }, { lookupAnswers: currentAnswers })
         }
         previousAnswers = currentAnswers
       })
@@ -5289,10 +5289,7 @@ export class AppState {
             this.reportEnvironmentDrift(tab)
             this.reportUnresolvedTypes(tab)
             if (beforeRegistry !== undefined) {
-              const before = this.scanTabProblemFixes(tab, tab.store.doc, { resolve: beforeRegistry.resolve })
-              const fixes = this.scanTabProblemFixes(tab).filter((fix) => fix.kind === 'number' &&
-                !before.some((old) => problemFixKey(old) === problemFixKey(fix) && old.stamp === fix.stamp))
-              void this.applyProblemFixes(tab, fixes, true)
+              void this.applyNewExternalNumberFixes(tab, { resolve: beforeRegistry.resolve })
             }
           }
           this.backendsTick.update((v) => v + 1)
@@ -5329,19 +5326,16 @@ export class AppState {
       let previousFileFacts: ElaborateOptions['fileFacts'] = () => undefined
       const disposeFileFacts = fileFacts.generation.subscribe(() => queueMicrotask(() => {
         if (this.disposed || !this.backends.get().includes(nativeBackend)) return
+        const beforeFacts = previousFileFacts
+        const currentFacts = fileFacts.snapshot()
+        previousFileFacts = currentFacts
         lookupGeneration.update((value) => value + 1)
         this.backendsTick.update((value) => value + 1)
-        const held = new Map<string, ReturnType<typeof fileFacts.read>>()
         for (const tab of this.tabs.get()) {
           if (isReadOnlyTab(tab) || this.backendForTab(tab) !== nativeBackend) continue
-          for (const { asset } of workflowAssetOccurrences(tab.store.doc, registry.get()?.resolve)) held.set(asset.digest, fileFacts.read(asset.digest))
           if (this.settings.get<string>('automaticFixes.numberOutsideLimits') !== 'apply') continue
-          const before = this.scanTabProblemFixes(tab, tab.store.doc, { fileFacts: previousFileFacts })
-          const fixes = this.scanTabProblemFixes(tab).filter((fix) => fix.kind === 'number' &&
-            !before.some((old) => problemFixKey(old) === problemFixKey(fix) && old.stamp === fix.stamp))
-          void this.applyProblemFixes(tab, fixes, true)
+          void this.applyNewExternalNumberFixes(tab, { fileFacts: beforeFacts }, { fileFacts: currentFacts })
         }
-        previousFileFacts = (digest) => held.get(digest)
       }))
       // Epoch-gated registry refresh (schema_changed / composition_complete
       // pings are invalidations, never deltas). Coalesced: one fetch in
@@ -6005,7 +5999,59 @@ export class AppState {
   }
 
   readonly problemFixes = new ProblemFixes(this)
+  private readonly workflowProblemWorker = new WorkflowProblemWorker()
   private readonly keptNumberFixes = new WeakMap<DocumentSession, Map<string, Pick<StoredNumberFix, 'before' | 'stamp' | 'owner'>>>()
+
+  async scanTabProblemsInBackground(tab: Tab, document = tab.store.doc,
+    options: NonNullable<Parameters<AppState['scanTabProblemFixes']>[2]> = {}): Promise<WorkflowProblems> {
+    const registry = this.registryForTab(tab)
+    if (isReadOnlyTab(tab) || registry === undefined) return { fixes: [], saveTargets: [] }
+    const backend = this.backendForTab(tab)
+    const resolve = options.resolve ?? registry.resolve
+    const types = new Set([...registry.schemas.keys(), ...Object.values(document.graphs).flatMap((graph) =>
+      Object.values(graph.nodes).map((node) => node.type).filter((type) => subgraphDefIdOf(type) === undefined))])
+    const schemas = new Map([...types].flatMap((type) => {
+      const schema = resolve(type)
+      return schema === undefined ? [] : [[type, schema] as const]
+    }))
+    const result = await this.workflowProblemWorker.scan({ document, schemas,
+      typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.() }, {
+      lookupAnswers: options.lookupAnswers ?? lookupAnswersOf({ entry: backend.lookups.snapshot() }),
+      fileFacts: options.fileFacts ?? backend.fileFacts.snapshot(),
+    })
+    return { ...result, fixes: this.filterKeptNumberFixes(tab, result.fixes, document, options.keptOnly, false) }
+  }
+
+  private async applyNewExternalNumberFixes(tab: Tab,
+    beforeOptions: NonNullable<Parameters<AppState['scanTabProblemFixes']>[2]>,
+    afterOptions: NonNullable<Parameters<AppState['scanTabProblemFixes']>[2]> = {}): Promise<void> {
+    const store = tab.store
+    const backend = this.backendForTab(tab)
+    try {
+      while (!this.disposed && tab.store === store && this.tabs.get().includes(tab) && this.backendForTab(tab) === backend) {
+        const document = store.doc
+        const registry = this.registryForTab(tab)
+        const generation = backend.lookupGeneration.get()
+        const [before, after] = await Promise.all([
+          this.scanTabProblemsInBackground(tab, document, beforeOptions),
+          this.scanTabProblemsInBackground(tab, document, afterOptions),
+        ])
+        if (this.disposed || tab.store !== store || !this.tabs.get().includes(tab) || this.backendForTab(tab) !== backend) return
+        // Keep the original cause when another edit or fact arrives while checking.
+        if (this.registryForTab(tab) !== registry || backend.lookupGeneration.get() !== generation) {
+          afterOptions = {}
+          continue
+        }
+        if (store.doc !== document) continue
+        const fixes = after.fixes.filter((fix) => fix.kind === 'number' &&
+          !before.fixes.some((old) => problemFixKey(old) === problemFixKey(fix) && old.stamp === fix.stamp))
+        await this.applyProblemFixes(tab, fixes, true)
+        return
+      }
+    } catch (error) {
+      if (!this.disposed) console.warn('Automatic number check failed', error)
+    }
+  }
 
   scanTabNumberFixes(tab: Tab, document = tab.store.doc): readonly StoredNumberFix[] {
     return this.scanTabProblemFixes(tab, document).filter((fix): fix is StoredNumberFix => fix.kind === 'number')
@@ -6047,14 +6093,18 @@ export class AppState {
         if (!fixes.has(key)) fixes.set(key, fix)
       }
     }
+    return this.filterKeptNumberFixes(tab, [...fixes.values()], document, options.keptOnly)
+  }
+
+  private filterKeptNumberFixes(tab: Tab, fixes: readonly StoredProblemFix[], document: WorkflowDocument, keptOnly = false, prune = true): readonly StoredProblemFix[] {
     const kept = this.keptNumberFixes.get(tab.store)
-    return [...fixes.values()].filter((fix) => {
-      if (fix.kind === 'rule') return !options.keptOnly
+    return fixes.filter((fix) => {
+      if (fix.kind === 'rule') return !keptOnly
       const key = JSON.stringify([fix.owner.graphId, fix.owner.nodeId, fix.owner.valueKey, fix.stamp])
       const cause = kept?.get(key)
       const isKept = fix.before === cause?.before && fix.stamp === cause.stamp
-      if (!isKept && document === tab.store.doc) kept?.delete(key)
-      return options.keptOnly ? isKept : !isKept
+      if (prune && !isKept && document === tab.store.doc) kept?.delete(key)
+      return keptOnly ? isKept : !isKept
     })
   }
 
