@@ -8,7 +8,7 @@
  * links) lives in the controller/renderer overlay, never in the document.
  */
 
-import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
 import type { ExecutionLogEntry, ExecutionState, LookupClient, PreviewData } from '@dinkster/client'
 import {
   buildScene,
@@ -260,6 +260,7 @@ import { videoFramesEdit } from './video-frames.js'
 import { openVideoFramesPicture, VideoFramesSpace } from './InNodeVideoFrames.js'
 import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type ImageCompareSide } from './image-compare-frames.js'
 import { CropSpace, TrimSpace, type MediaPictureSource } from './InNodeMediaSpaces.js'
+import { ShapeSpace } from './InNodeShapeSpace.js'
 import { mediaBeforeRun, applyMediaEdits } from './media-before-run.js'
 import { readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
@@ -9526,10 +9527,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         createEffect(() => {
           docTick()
           const at = valueTarget()
-          if (at === undefined || !['core.crop', 'core.trim'].includes(at.current.row.viewId)) return
+          if (at === undefined || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return
           const graph = at.tab.store.doc.graphs[at.target.graphId]
           const resolve = props.app.registryForTab(at.tab)?.resolve
-          const inputId = at.current.field.parts?.reads[at.current.row.viewId === 'core.crop' ? 'input' : 'video']
+          const inputId = at.current.field.parts?.reads[{ 'core.crop': 'input', 'core.shape': 'image' }[at.current.row.viewId] ?? 'video']
           const backend = props.app.backendForTab(at.tab)
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
@@ -9557,11 +9558,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         })
         const mediaPicture = () => {
           const at = valueTarget()
-          if (!at || !['core.crop', 'core.trim'].includes(at.current.row.viewId)) return undefined
+          if (!at || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return undefined
           const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
           const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
           const defaults = schema ? defaultValuesOf(schema) : {}
-          const row = (part: string) => at.current.field.parts?.writes[part]
+          const row = (part: string) => at.current.field.parts?.writes[part] ?? at.current.field.parts?.reads[part]
           const fixed = (part: string) => {
             const live = item()
             const graph = at.tab.store.doc.graphs[at.target.graphId]
@@ -9577,8 +9578,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             return index.inputDriverOf.has(port) || index.netSourceOf.has(port)
           }
           return {
-            field: (part: string): Json | undefined => (at.current.wiredParts.has(part) ? at.current.carriedParts[part]
-              : row(part) === undefined ? undefined : node?.values[row(part)!] ?? defaults[row(part)!]) as Json | undefined,
+            field: (part: string): Json | undefined => {
+              if (at.current.wiredParts.has(part)) return at.current.carriedParts[part] as Json | undefined
+              const id = row(part)
+              if (id === undefined) return undefined
+              // A row under a choice's option has no top-level default: its own widget's applies.
+              const widget = () => schema && node ? elabInputsOf(elaborateInterface(schema, node)).find((input) => input.spec.id === id)?.spec.widget : undefined
+              return (node?.values[id] ?? defaults[id] ?? (widget() === undefined ? undefined : effectiveWidgetDefault(widget()!))) as Json | undefined
+            },
             choice: (id: string) => node?.dynamic?.[id]?.selected,
             fixed,
             wireColor: (part: string) => {
@@ -9586,7 +9593,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               const input = elabInputsOf(elaborateInterface(schema, node)).find((input) => input.spec.id === row(part))
               return input ? presentedType(defaultTokens, input.spec.type).color : undefined
             },
-            commit: (values: Readonly<Record<string, number>>) => {
+            commit: (values: Readonly<Record<string, Json>>) => {
               const live = item()
               if (!live || live.field.readOnly || live.field.disabled) return
               const written = Object.fromEntries(Object.entries(values).flatMap(([part, value]) => {
@@ -9603,7 +9610,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           // The size the picture knows is stored only with the person's own
           // edit of this node, in the same undo step; opening never writes it.
           const source = pictureSource(), editor = mediaPicture(), at = valueTarget()
-          if (!source || !editor || !at || source.owner !== pictureOwner()) return
+          if (!source || !editor || !at || source.owner !== pictureOwner() || at.current.row.viewId === 'core.shape') return
           const facts = at.current.row.viewId === 'core.crop'
             ? { last_width: source.media.width, last_height: source.media.height }
             : { last_fps: source.media.fps, last_duration: source.duration }
@@ -9730,11 +9737,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <Show when={cameraAngle()}>
                 {(at) => <CameraAngleSpace fields={at().fields} readOnly={readOnly()} commit={at().commit} />}
               </Show>
-              <Show when={mediaPicture()}>{(at) => <Show when={item()?.row.viewId === 'core.crop'} fallback={
+              <Show when={mediaPicture()}>{(at) => <Switch>
+                <Match when={item()?.row.viewId === 'core.shape'}>
+                  <ShapeSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
+                    color={presentedType(defaultTokens, { kind: 'concrete', name: 'MASK' }).color}
+                    measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
+                </Match>
+                <Match when={true}><Show when={item()?.row.viewId === 'core.crop'} fallback={
                 <TrimSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
                   measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
               }><CropSpace source={pictureSource()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit}
-                measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} /></Show>}</Show>
+                measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} /></Show></Match>
+              </Switch>}</Show>
               <Show when={compare()?.owner} keyed>
                 {(_owner) => <ImageCompareSpace frames={compare() ?? { image_a: [], image_b: [] }} pictureHeight={item()?.row.picture?.height ?? 0}
                   measured={(height) => { const current = item(); if (current !== undefined) measureEditorControls(current, height) }} />}

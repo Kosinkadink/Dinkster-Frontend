@@ -1854,9 +1854,27 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-media-picture canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
 .dinkster-crop-overlay { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
 .dinkster-crop-shade { fill: var(--dinkster-surface-canvas); fill-opacity: 0.65; pointer-events: none; }
+.dinkster-crop-shade[data-hidden='true'] { display: none; }
 .dinkster-crop-box { fill: transparent; stroke: var(--dinkster-accent-border); stroke-width: 2; vector-effect: non-scaling-stroke; cursor: move; }
 .dinkster-crop-handle { fill: var(--dinkster-accent-border); cursor: crosshair; }
 .dinkster-crop-overlay[data-disabled='true'] { pointer-events: none; }
+.dinkster-shape-frame { background: var(--dinkster-surface-inset); box-shadow: inset 0 0 0 var(--dinkster-border-width) var(--dinkster-border-subtle); }
+.dinkster-shape-tint { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.4; pointer-events: none; }
+.dinkster-shape-points { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; touch-action: none; user-select: none; outline: none; cursor: crosshair; }
+.dinkster-shape-points[data-look='line'] { cursor: default; }
+.dinkster-shape-points[tabindex]:focus { outline: none; }
+.dinkster-shape-points[data-disabled='true'] { pointer-events: none; }
+.dinkster-shape-outline { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
+.dinkster-shape-line { stroke: var(--dinkster-text-primary); stroke-width: 1.5; }
+.dinkster-shape-handle { fill: var(--dinkster-text-primary); stroke: var(--dinkster-surface-canvas); stroke-width: 1.5; cursor: grab; }
+.dinkster-shape-handle[data-selected='true'] { fill: var(--dinkster-accent-border); }
+.dinkster-shape-handle[data-hollow='true'] { fill: var(--dinkster-surface-canvas); stroke: var(--dinkster-text-primary); }
+.dinkster-shape-points[data-disabled='true'] .dinkster-shape-handle { display: none; }
+.dinkster-shape-insert { pointer-events: none; }
+.dinkster-shape-insert circle { fill: var(--dinkster-surface-canvas); stroke: var(--dinkster-accent-border); stroke-width: 1.5; }
+.dinkster-shape-insert path { stroke: var(--dinkster-accent-border); stroke-width: 1.5; stroke-linecap: round; }
+.dinkster-frame-ruler { border-radius: var(--dinkster-radius-small); }
+.dinkster-frame-ruler[aria-disabled='true'] { cursor: default; }
 .dinkster-trim-strip { width: 100%; margin-top: calc(var(--dinkster-space-4) - var(--dinkster-border-width)); }
 .dinkster-trim-strip svg { display: block; width: 100%; height: calc(var(--dinkster-space-24) + var(--dinkster-space-4) * 1.5); border-radius: 0 0 var(--dinkster-radius-control) var(--dinkster-radius-control); overflow: hidden; touch-action: none; user-select: none; }
 .dinkster-trim-track { fill: var(--dinkster-surface-inset); }

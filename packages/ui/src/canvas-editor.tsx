@@ -84,6 +84,8 @@ export function CanvasEditorControls(props: { measured?: ((height: number) => vo
     if (props.measured === undefined) return
     const observer = new ResizeObserver(() => props.measured?.(element.offsetHeight))
     observer.observe(element)
+    // An observer says nothing of controls that start empty, so their height is reported once.
+    onMount(() => { if (element.offsetHeight === 0) props.measured?.(0) })
     onCleanup(() => observer.disconnect())
   }}>{props.children}</div>
 }

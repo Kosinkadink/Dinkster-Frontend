@@ -110,6 +110,7 @@ const RAISED_ROW_ICONS: Readonly<Record<string, NonNullable<ToolboxButton['icon'
   'core.mount': 'folder-output',
   'core.crop': 'crop',
   'core.trim': 'film',
+  'core.shape': 'shapes',
   'core.list': 'list',
   'core.curve': 'spline',
   'core.secret': 'key-round',
