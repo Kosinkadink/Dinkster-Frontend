@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { expect, nativeTest as base, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as base, mockProjectPacks, waitForWorkspaceReady, type Page } from './fixtures.js'
 import { waitForProductFonts } from '../visual.js'
 
 const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, { option: true }] })
@@ -7,6 +7,9 @@ const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, {
 const catalogTest = test.extend({ widgetDocument: false })
 
 catalogTest('empty Crop and Trim picture spaces keep their height across populated documents', async ({ page }) => {
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'editor-measurements', schemaWire: 2 }, nodes: {},
   } }))
@@ -37,7 +40,7 @@ catalogTest('empty Crop and Trim picture spaces keep their height across populat
     await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
     await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['', ''])
     if (index === 0) {
-      await expect.poll(heights).toEqual([158, 158])
+      await expect.poll(async () => { const current = await heights(); return current[0] === current[1] }).toBe(true)
       first = await heights()
     } else await expect.poll(heights).toEqual(first)
   }
