@@ -24,6 +24,7 @@ import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { ProductShortcut } from './shortcut.js'
 import { createProductMenuPresence } from './motion.js'
+import { ProductScrollbar } from './scroll.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import tokens from '@dinkster/branding/components' with { type: 'json' }
 
@@ -579,6 +580,7 @@ function Menu(props: {
           <Show when={props.filter && !entries().some((entry) => menuItem(entry))}>
             <div class="dinkster-menu-note" role="status">{strings.noMenuMatches}</div>
           </Show>
+          <ProductScrollbar target={() => menu} />
         </div>
       </Show>
     </div>

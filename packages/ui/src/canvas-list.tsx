@@ -16,6 +16,7 @@ import { canvasPaintTokens } from '@dinkster/canvas'
 import type { LucideIcon } from 'lucide-solid'
 import { createListPointer } from './list-pointer.js'
 import { ProductButton } from './controls.js'
+import { ProductScrollbar } from './scroll.js'
 import {
   CanvasRowField,
   canvasSideLayout,
@@ -64,7 +65,7 @@ export function CanvasRowPopup(props: {
     if (popup.firstElementChild) observer.observe(popup.firstElementChild)
     onCleanup(() => observer.disconnect())
   })
-  return <div ref={popup} class="dinkster-canvas-row-popup">{props.children}</div>
+  return <div ref={popup} class="dinkster-canvas-row-popup">{props.children}<ProductScrollbar target={() => popup} /></div>
 }
 
 /** One entry of a list opened in a row. */
@@ -396,7 +397,7 @@ export function CanvasRowList(
   // actions, so the options never move when a refresh starts, fails or
   // pauses; with none, it stands where the options would be.
   const statusBelow = (): boolean => props.status !== undefined && props.options.length > 0
-  const listBody = (
+  const listBody = (<>
     <div ref={(element) => (body = element)} class="dinkster-canvas-list" data-frozen={props.frozen === true}
       onWheel={pointer.wheel}
       onPointerLeave={pointer.leave}
@@ -452,6 +453,7 @@ export function CanvasRowList(
           <p class="dinkster-canvas-list-empty">{props.empty}</p>
         </Show>
       </div>
+      <ProductScrollbar target={() => entries} />
       <Show when={(props.actions?.length ?? 0) > 0 || statusBelow()}>
         <div ref={(element) => (actions = element)} class="dinkster-canvas-list-actions">
           <Show when={statusBelow() && props.status} keyed>{(current) => statusLine(current, false)}</Show>
@@ -459,7 +461,8 @@ export function CanvasRowList(
         </div>
       </Show>
     </div>
-  ) as JSX.Element
+    <ProductScrollbar target={() => body} />
+  </>) as JSX.Element
   return (
     <CanvasRowField
       rowWidth={props.rowWidth}

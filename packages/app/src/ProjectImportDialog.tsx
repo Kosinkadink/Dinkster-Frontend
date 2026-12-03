@@ -4,7 +4,7 @@ import Check from 'lucide-solid/icons/check'
 import Folder from 'lucide-solid/icons/folder'
 import Search from 'lucide-solid/icons/search'
 import type { DinksterConnection, LibraryProject, LibraryRecord } from '@dinkster/client'
-import { PageLoadError, ProductButton, ProductIcon, ProductList, ProductListRow, ProductPanelMessage, ProductSearchInput } from '@dinkster/ui'
+import { PageLoadError, ProductButton, ProductIcon, ProductList, ProductListRow, ProductPanelMessage, ProductSearchInput, ProductScrollbar } from '@dinkster/ui'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { formatCollectionDate } from './collections.js'
@@ -157,5 +157,6 @@ export function ProjectImportDialog(props: {
         </Show>
       </Show>
     </div>
+    <ProductScrollbar />
   </div>
 }

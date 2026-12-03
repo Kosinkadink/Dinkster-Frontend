@@ -191,7 +191,7 @@ test('switch names align with their first line and changing a setting does not m
       if (kind === 'select') await chooseOption(row.getByRole('combobox'), 'Pan')
       else if (kind === 'shortcut') {
         await row.locator('[data-shortcut-capture]').click()
-        await page.keyboard.press('Control+Shift+S')
+        await page.keyboard.press('Control+Alt+S')
       } else {
         const input = row.getByRole(kind === 'number' ? 'spinbutton' : 'textbox')
         await input.fill(kind === 'number' ? '650' : 'https://example.org/nodes')

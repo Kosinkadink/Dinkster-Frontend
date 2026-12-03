@@ -5,7 +5,7 @@ import AudioLines from 'lucide-solid/icons/audio-lines'
 import { RunActivityControl, RunRow, RunSection } from '../../app/src/RunControls.js'
 import { RunSquare } from '../../app/src/RunThumbnail.js'
 import { WorkflowQueueControl } from '../../app/src/WorkflowQueueControl.js'
-import { ProductSegmented } from '../src/index.js'
+import { ProductSegmented, ProductScrollbar } from '../src/index.js'
 
 type ExecutionState = Parameters<typeof RunRow>[0]['entry']
 
@@ -63,10 +63,10 @@ const thumbnail = (entry: ExecutionState): JSX.Element => {
 
 function Example(props: { readonly id: string; readonly caption: string; readonly shape?: string | undefined; readonly children: JSX.Element }) {
   return (
-    <figure class="dinkster-canvas-example" data-testid={`run-controls-${props.id}`}>
+    <><figure class="dinkster-canvas-example" data-testid={`run-controls-${props.id}`}>
       <div class="dinkster-canvas-example-stage dinkster-run-controls-stage" data-shape={props.shape ?? 'bar'}>{props.children}</div>
       <figcaption class="dinkster-metadata">{props.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -121,7 +121,7 @@ export function RunControlsGallery() {
       )}</For>
       <Example id="list" shape="list" caption="The list beside Run, for this workflow: rows named by their state.">
         <div class="workflow-queue-popover dinkster-run-controls-list">
-          <header><span class="workflow-queue-heading-name">Long run</span><span>1 running, 2 queued</span></header>
+          <header><span class="workflow-queue-heading-name">Runs</span><span>1 running, 2 queued</span></header>
           <div class="workflow-queue-list">
             <div class="run-rows dinkster-list-rows" role="list" aria-label="Workflow jobs">
               {row(running, 'Running', false, 'run-controls-list-row')}
@@ -143,6 +143,7 @@ export function RunControlsGallery() {
             <For each={finished}>{(entry, index) => row(entry, workflowOf(entry), true, 'run-controls-panel-row', index() === 0)}</For>
           </RunSection>
         </div>
+        <ProductScrollbar />
       </Example>
     </div>
   )

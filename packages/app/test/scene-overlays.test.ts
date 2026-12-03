@@ -129,13 +129,15 @@ describe('selected asset preview qualification', () => {
     })
   })
 
-  it('dispatches exact MIME channels and keeps audio and unregistered assets out of selected-input previews', () => {
+  it('dispatches image, video and audio MIME channels and rejects unregistered assets', () => {
     const previewRendererFor = vi.fn(previewRegistry.previewRendererFor)
     expect(selectedPreviewAssetForNode(node({ ...image('4'), name: 'clip.webm', mediaType: 'video/webm' }), previewRendererFor)).toEqual({
       digest: `blake3:${'4'.repeat(64)}`, name: 'clip.webm', count: 1, mediaType: 'video/webm', mediaKind: 'video',
     })
     expect(previewRendererFor).toHaveBeenCalledWith('video/webm')
-    expect(selectedPreviewAssetForNode(node({ ...image('5'), mediaType: 'audio/wav' }), previewRendererFor)).toBeUndefined()
+    expect(selectedPreviewAssetForNode(node({ ...image('5'), name: 'sound.wav', mediaType: 'audio/wav' }), previewRendererFor)).toEqual({
+      digest: `blake3:${'5'.repeat(64)}`, name: 'sound.wav', count: 1, mediaType: 'audio/wav', mediaKind: 'audio',
+    })
     expect(selectedPreviewAssetForNode(node({ ...image('6'), mediaType: 'text/plain' }), previewRendererFor)).toBeUndefined()
   })
 

@@ -23,6 +23,7 @@ import { ProductIcon, ProductTextInput } from './controls.js'
 import { createListPointer } from './list-pointer.js'
 import { ProductMiddleText } from './log.js'
 import { createProductMenuPresence } from './motion.js'
+import { ProductScrollbar } from './scroll.js'
 
 export interface ProductSelectOption {
   readonly value: string
@@ -494,6 +495,7 @@ export function ProductSelect(
                 </div>
               )}
             </For>
+            <ProductScrollbar target={() => list} />
           </div>
         </Portal>
       </Show>

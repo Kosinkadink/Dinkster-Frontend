@@ -11,7 +11,7 @@ import FolderOpen from 'lucide-solid/icons/folder-open'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import { activeLocale, formatDate, formatNumber, type RuntimeErrorDetail } from '@dinkster/core'
 import type { ExecutionLogEntry, ExecutionState } from '@dinkster/client'
-import { ProductButton as SharedProductButton, ProductLogRow, ProductProgress } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductLogRow, ProductProgress, ProductScrollbar } from '@dinkster/ui'
 import { LogCopyButton, LogTimestamp } from './ActivityLog.js'
 import { useAppMessage } from './locale.js'
 import { useSignal } from './solid-adapter.js'
@@ -355,7 +355,8 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
                   detail={row().runtime === undefined ? undefined : <Show when={row().runtime}>{(runtime) => <>
                     <Show when={runtime().hints?.length}><RuntimeErrorHints hints={runtime().hints!} /></Show>
                     <pre class="traceback">{runtime().traceback.join('\n')}</pre>
-                    <Show when={runtime().currentInputs}><pre class="traceback">{JSON.stringify(runtime().currentInputs, null, 2)}</pre></Show>
+                    <ProductScrollbar />
+                    <Show when={runtime().currentInputs}><pre class="traceback">{JSON.stringify(runtime().currentInputs, null, 2)}</pre><ProductScrollbar /></Show>
                   </>}</Show>}
                 >
                   <Show when={row().progress} fallback={<>
@@ -392,6 +393,7 @@ export function ExecutionLogPanel(props: ExecutionLogPanelProps) {
           </Show>
         </Show>
       </div>
+      <ProductScrollbar />
       <Show when={!followsTail() && visibleRows().length > 0}>
         <ProductButton
           icon={ArrowDownToLine}

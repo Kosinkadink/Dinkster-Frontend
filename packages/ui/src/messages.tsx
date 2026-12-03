@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-solid'
 import Check from 'lucide-solid/icons/check'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Info from 'lucide-solid/icons/info'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
 import {
@@ -14,9 +15,25 @@ import {
 } from './controls.js'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { useProductStrings } from './strings.js'
+import { ProductScrollbar } from './scroll.js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import ListX from 'lucide-solid/icons/list-x'
+
+/** The quiet centered hint on an empty canvas: one line, then "or" and one small action. */
+export function ProductCanvasHint(props: {
+  hint: string
+  or: string
+  action?: { icon: LucideIcon; label: string; onClick: () => void } | undefined
+  testId?: string | undefined
+}) {
+  return <div class="dinkster-canvas-hint" data-testid={props.testId}>
+    <span>{props.hint}</span>
+    <Show when={props.action}>{(action) => <span>{props.or}{' '}
+      <ProductButton density="panel" icon={action().icon} onClick={() => action().onClick()}>{action().label}</ProductButton>
+    </span>}</Show>
+  </div>
+}
 
 /** The ordinary pointer refusal; the caller owns placement and lifetime. */
 export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title'> & {
@@ -36,6 +53,7 @@ export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, '
   }} class="dinkster-refusal" role={attributes.role ?? 'alert'}
     data-compact={local.compact ? '' : undefined} data-balanced={local.balanced ? '' : undefined}>
     <span ref={copy}><Show when={!local.compact}><ProductIcon icon={TriangleAlert} /></Show>{local.children}</span>
+    <ProductScrollbar target={() => copy} />
     <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label="Dismiss refusal message" onClick={dismiss()} />}</Show>
   </div>
 }
@@ -55,6 +73,29 @@ export function ProductPanelMessage(props: {
     </Show>
     <span class="dinkster-panel-message-copy">{props.message}<Show when={props.action}>{' '}<span class="dinkster-message-actions">{props.action}</span></Show></span>
   </div>
+}
+
+/**
+ * A failed late answer, shown in the place its value belongs: an error icon, a
+ * few words and an optional small Try again button. It is one text line tall,
+ * so it moves nothing around it.
+ */
+export function ProductInlineProblem(props: {
+  message: string
+  onRetry?: (() => void) | undefined
+  retryDisabled?: boolean
+}) {
+  const strings = useProductStrings()
+  return (
+    <span class="dinkster-inline-problem" role="alert">
+      <ProductIcon icon={CircleAlert} />
+      <span>{props.message}</span>
+      <Show when={props.onRetry}>
+        {(retry) => <ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
+          disabled={props.retryDisabled} onClick={() => retry()()} />}
+      </Show>
+    </span>
+  )
 }
 
 export function ProductNotice(props: {
@@ -192,6 +233,7 @@ export function ProductToastStack(props: {
       setClearSnapshot(undefined)
     }, 200)
   }
+  let toastList!: HTMLDivElement
   return <div class="dinkster-toast-stack" aria-live="polite" data-placement={props.placement ?? 'page'} data-clearing={clearing() ? '' : undefined}>
     <Show when={folded() > 0}>
       <div class="dinkster-toast-fold" data-hidden={clearing() ? '' : undefined}>
@@ -200,7 +242,7 @@ export function ProductToastStack(props: {
         <ProductButton density="panel" icon={ListX} onClick={clear}>{strings.clearNotifications}</ProductButton>
       </div>
     </Show>
-    <div class="dinkster-toast-list" data-expanded={expanded() ? '' : undefined}>
+    <div ref={toastList} class="dinkster-toast-list" data-expanded={expanded() ? '' : undefined}>
       <For each={items().map((item) => item.id)}>{(id) => {
         const item = createMemo(() => items().find((notification) => notification.id === id)!)
         return <div class="dinkster-toast-row" data-folded={!shown(item()) ? '' : undefined} aria-hidden={!shown(item()) ? 'true' : undefined} inert={!shown(item())}>
@@ -208,6 +250,7 @@ export function ProductToastStack(props: {
         </div>
       }}</For>
     </div>
+    <ProductScrollbar target={() => toastList} />
     {props.adjusted}
   </div>
 }
@@ -390,6 +433,8 @@ export function ProductDialog(props: {
   /** Keep dismissal controls drawn while a caller's capture guard holds them. */
   holdDismissal?: boolean
   size?: 'default' | 'wide' | 'confirmation'
+  /** Content that arrives after the dialog opens extends it downward; its top edge stays put. */
+  growth?: 'down'
   testId?: string | undefined
   modalId?: string | undefined
 }) {
@@ -407,6 +452,7 @@ export function ProductDialog(props: {
       ref={dialog}
       class="dinkster-dialog"
       data-size={props.size ?? 'default'}
+      data-growth={props.growth}
       data-testid={props.testId}
       data-modal={props.modalId}
       aria-labelledby={id}

@@ -347,13 +347,14 @@ it('keeps recorded facts with their selected installation through late replies, 
   }) }} />, document.body)
   await settle()
   const summary = () => document.querySelector('.dinkster-project-header')!
-  expect(summary().textContent).toContain('Reading project usage')
+  expect(summary().textContent).not.toContain('used by')
   document.querySelectorAll<HTMLElement>('[data-project-selection]')[1]!.click()
   await settle()
-  expect(summary().textContent).toContain('Stopped - Used by 23 projects')
+  expect(summary().textContent).toContain('Stoppedused by 23 projects')
   const facts = () => document.querySelector('[aria-label="About this installation"]')!
   expect(facts().textContent).toContain(nightly.root)
   expect(facts().textContent).toContain('NVIDIA graphics')
+  expect(facts().querySelector('.dinkster-project-fact-info')?.getAttribute('data-tooltip-label')).toBe('Installed software, including any shared software store. Models, outputs and workflows are not counted.')
   expect(facts().textContent).toContain('WSL2')
   expect(facts().textContent).toContain('WSL2 - private Linux disk')
   const copyButton = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Copy Windows model folder')!
@@ -362,16 +363,14 @@ it('keeps recorded facts with their selected installation through late replies, 
   await settle()
   expect(facts().textContent).toContain('Copying models')
   expect(facts().textContent).toContain('3 GB')
-  expect(facts().textContent).toContain('Includes the shared software store')
   expect(facts().textContent).toContain('0.3.7')
   const retainedFacts = facts()
   let release!: () => void
   heldReads = new Promise<void>((resolve) => { release = resolve })
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(summary().textContent).toContain('Used by 23 projects')
+  expect(summary().textContent).toContain('used by 23 projects')
   expect(facts().textContent).toContain('3 GB')
-  expect(facts().textContent).toContain('Includes the shared software store')
   expect(facts()).toBe(retainedFacts)
   release()
   heldReads = undefined
@@ -380,7 +379,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   finishStableSpace(Response.json({ root: stable.root, space: { allocatedBytes: 9 * 1024 ** 3, store: null } }))
   finishStableUsage(Response.json({ root: stable.root, projects: 97 }))
   await settle()
-  expect(summary().textContent).toContain('Used by 23 projects')
+  expect(summary().textContent).toContain('used by 23 projects')
   expect(summary().textContent).not.toContain('97 projects')
   expect(facts().textContent).not.toContain('0.1.2')
   expect(facts().textContent).not.toContain('9 GB')
@@ -395,15 +394,12 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).not.toContain('Copy Windows model folder')
   expect(facts().textContent).toContain('CPU only')
   expect(facts().textContent).toContain('0 B')
-  expect(facts().textContent).toContain('Installed software only')
-  expect(facts().textContent).not.toContain('Includes the shared software store')
-  expect(summary().textContent).toContain('Running - Used by 0 projects')
+  expect(summary().textContent).toContain('Runningused by 0 projects')
   heldReads = new Promise<void>((resolve) => { release = resolve })
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(summary().textContent).toContain('Used by 0 projects')
+  expect(summary().textContent).toContain('used by 0 projects')
   expect(facts().textContent).toContain('0 B')
-  expect(facts().textContent).toContain('Installed software only')
   release()
   heldReads = undefined
   await settle()
@@ -429,19 +425,18 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).toContain('Not known')
   expect(facts().textContent).not.toContain('17 B')
   expect(facts().textContent).not.toContain('0 B')
-  expect(facts().textContent).not.toContain('Includes the shared software store')
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size')
-  expect(facts().querySelector('[role="alert"]')?.textContent).toContain('Could not measure installation size')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not measure')
+  expect(facts().querySelector('[role="alert"]')?.textContent).toContain('Could not measure')
   expect(document.body.textContent).not.toContain('Allocation cannot be measured')
   const sizeFailures: RequestFailure[] = []
   subscribeRequestFailures((failure) => sizeFailures.push(failure), true)()
   expect(sizeFailures.some((failure) => failure.path === '/supervisor/installations/space'
     && failure.serverMessage === 'Allocation cannot be measured')).toBe(true)
   expect(facts().textContent).toContain('0.3.7')
-  expect(facts().textContent).toContain('Not known')
+  expect(facts().textContent).not.toContain('Not known')
   sizeUnavailable = false
   size = 2 * 1024 ** 3
   document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
@@ -452,17 +447,17 @@ it('keeps recorded facts with their selected installation through late replies, 
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(summary().querySelector('p')?.textContent).toBe('Stopped')
-  expect(summary().textContent).not.toContain('Used by 0 projects')
+  expect(summary().textContent).not.toContain('used by 0 projects')
   usageUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read project usage')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not read usage')
   expect(document.querySelector('[role="alert"]')?.textContent).not.toContain('Project library cannot be read')
   const replayed: RequestFailure[] = []
   subscribeRequestFailures((failure) => replayed.push(failure), true)()
   expect(replayed.some((failure) => failure.path === '/supervisor/installations/usage'
     && failure.serverMessage === 'Project library cannot be read')).toBe(true)
-  expect(summary().querySelector('p')?.textContent).toBe('Stopped')
+  expect(summary().querySelector('p')?.textContent).toBe('StoppedCould not read usage')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('2 GB')
   usageUnavailable = false
@@ -470,24 +465,23 @@ it('keeps recorded facts with their selected installation through late replies, 
   document.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   await settle()
   expect(document.querySelector('[role="alert"]')).toBeNull()
-  expect(summary().textContent).toContain('Used by 1 project')
+  expect(summary().textContent).toContain('used by 1 project')
   expect(summary().textContent).not.toContain('1 projects')
-  expect([...summary().querySelectorAll('button')].find((button) => button.textContent === 'Try again')).toBeUndefined()
+  expect(summary().querySelector('[aria-label="Try again"]')).toBeNull()
   usageUnavailable = true
   usageDenied = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('You do not have access')
-  expect(summary().querySelector('[role="alert"]')?.textContent).toContain('You do not have access to project usage')
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('No access to usage')
+  expect(summary().querySelector('[role="alert"]')?.textContent).toContain('No access to usage')
   expect(document.querySelector('[role="alert"] button')).toBeNull()
-  expect(summary().textContent).toContain('Used by 1 project')
+  expect(summary().textContent).not.toContain('used by')
   expect(facts().textContent).toContain('2 GB')
   sizeUnavailable = true
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
-  expect(facts().textContent).toContain('2 GB')
-  expect(facts().textContent).toContain('Includes the shared software store')
-  expect(facts().querySelector('[role="alert"]')?.textContent).toContain('You do not have access to installation size')
+  expect(facts().textContent).not.toContain('2 GB')
+  expect(facts().querySelector('[role="alert"]')?.textContent).toBe('No access')
   expect(facts().querySelector('[role="alert"] button')).toBeNull()
   dispose()
 })
@@ -550,6 +544,25 @@ it('offers setup only after a failed installations read recovers to a known empt
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('Registry is unavailable')
   expect(document.body.textContent).not.toContain('No installations yet')
   dispose()
+})
+
+it('reveals saved sandbox controls only with the installed-pack answer', async () => {
+  let finishPacks!: (response: Response) => void
+  vi.stubGlobal('fetch', vi.fn(async (input) => String(input).includes('/readiness')
+    ? Response.json({ sandboxPacks: true, available: true, detail: '' })
+    : new Promise<Response>((resolve) => { finishPacks = resolve })))
+  const dispose = render(() => <InstallationSandbox root="/installation" engine="main" />, document.body)
+  try {
+    await settle()
+    expect(document.querySelector('[role="switch"]')).toBeNull()
+    finishPacks(Response.json({ available: true, packs: [
+      { pack: 'image-tools', graphicsCard: { requested: true, granted: true }, internetAddresses: [] },
+    ] }))
+    await settle()
+    expect(document.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true')
+    expect(document.body.textContent).toContain('image-tools')
+    expect(document.querySelector('table')?.textContent).toContain('Uses it')
+  } finally { dispose() }
 })
 
 it('shows sandbox repair commands separately and copies only the chosen command', async () => {
@@ -2104,14 +2117,17 @@ it('keeps Restore unavailable on failed or empty reviews and requires a new choi
   let mode: 'error' | 'empty' | 'available' = 'error'
   let revision = 0
   let posts = 0
+  let reviewRead: Promise<void> | undefined
+  let finishReview = () => {}
   vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname.endsWith('/restore')) {
       if (init?.method === 'POST') { posts++; return Response.json({ error: 'plan-changed', message: 'Review a new plan.' }, { status: 409 }) }
+      if (reviewRead) await reviewRead
       if (mode === 'error') return Response.json({ error: 'restore-unavailable', message: 'History cannot be read.' }, { status: 503 })
       revision++
       return Response.json({ plan: { root: stable.root, entry: 19, exact: true, missing: [], alternatives: mode === 'empty' ? [] : [
-        { planId: `review-${revision}`, snapshot: { engine: { version: '1.9' } }, substitutions: [] },
+        { planId: `review-${revision}`, snapshot: { engine: { version: '1.9' } }, substitutions: [{ field: 'engine', before: '1.8', after: '1.9' }] },
       ] }, activeJob: null })
     }
     if (url.pathname.endsWith('/history')) return Response.json({ current: 5, history: [
@@ -2138,11 +2154,25 @@ it('keeps Restore unavailable on failed or empty reviews and requires a new choi
     expect(posts).toBe(1)
     expect(document.querySelector('dialog')!.textContent).toContain('Review a new plan.')
     expect(button('Apply restore')!.disabled).toBe(true)
+    reviewRead = new Promise<void>((resolve) => { finishReview = resolve })
     button('Review again')!.click(); await settle()
+    expect(document.querySelector('dialog [role="combobox"]')!.textContent).toContain('Alternative 1: version 1.9')
+    expect(document.querySelector('dialog')!.textContent).toContain('engine')
+    expect(button('Apply restore')!.disabled).toBe(true)
+    mode = 'error'; finishReview(); await settle()
+    expect(document.querySelector('dialog')!.textContent).toContain('Could not load restore alternatives')
+    expect(document.querySelector('dialog [role="combobox"]')!.textContent).toContain('Alternative 1: version 1.9')
+    expect(document.querySelector('dialog')!.textContent).toContain('engine')
+    expect(button('Apply restore')!.disabled).toBe(true)
+    mode = 'available'; reviewRead = new Promise<void>((resolve) => { finishReview = resolve })
+    button('Try again')!.click(); await settle()
+    expect(document.querySelector('dialog [role="combobox"]')!.textContent).toContain('Alternative 1: version 1.9')
+    expect(button('Apply restore')!.disabled).toBe(true)
+    finishReview(); await settle()
     expect(button('Apply restore')!.disabled).toBe(true)
     expect(document.querySelector('dialog [role="combobox"]')!.textContent).toContain('Choose an alternative')
     expect(posts).toBe(1)
-  } finally { dispose() }
+  } finally { finishReview(); dispose() }
 })
 
 it.each([

@@ -1,4 +1,4 @@
-import { ProductField, ProductResizeHandle, ProductSection, ProductTextArea } from '../src/index.js'
+import { ProductField, ProductResizeHandle, ProductScrollbar, ProductSection, ProductTextArea } from '../src/index.js'
 
 export function ResizeGallery() {
   let notes!: HTMLTextAreaElement
@@ -14,9 +14,11 @@ export function ResizeGallery() {
       <p>Panel content stays available while its surface changes size.</p>
       <ProductResizeHandle target={() => panel} label="Resize panel" />
     </div>
+    <ProductScrollbar />
     <div class="dinkster-resize-example dinkster-resize-example-panel" ref={disabled} data-example="disabled">
       <p>This panel keeps its size and has no resize handle.</p>
       <ProductResizeHandle target={() => disabled} label="Resize unavailable panel" disabled />
     </div>
+    <ProductScrollbar />
   </ProductSection>
 }

@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
+import { ProductCanvasHint } from '@dinkster/ui'
 import '../src/locale.js'
 import { SetupForm } from '../src/SetupForm.js'
 import { EditorFirstRunSetup } from '../src/EditorFirstRunSetup.js'
@@ -772,6 +775,35 @@ it('delays the first loading sign and keeps it for the minimum before revealing 
   expect(document.body.textContent).toContain('NVIDIA graphics card build')
 })
 
+it.each([true, false])('keeps the empty canvas hint, with no loading sign, until a slow first-run check offers setup (eligible %s)', async (eligible) => {
+  vi.useFakeTimers()
+  const styles = document.createElement('style')
+  styles.textContent = readFileSync(resolve('../ui/styles.css'), 'utf8')
+  document.head.append(styles)
+  let release!: (response: Response) => void
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/supervisor/status') return new Promise<Response>((resolve) => { release = resolve })
+    if (url === '/supervisor/installations') return answer({ installations: eligible ? [] : [{ root: '/existing' }] })
+    if (url.endsWith('/folders/places')) return answer({ places: [] })
+    return answer({ plan, activeJob: null })
+  })
+  dispose = render(() => <div>
+    <EditorFirstRunSetup backendUrl="" />
+    <ProductCanvasHint hint="Double-click to add a node" or="or" />
+  </div>, document.body)
+  const hint = () => getComputedStyle(document.querySelector('.dinkster-canvas-hint')!).visibility
+  try {
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(document.querySelector('.editor-first-run-setup')).toBeNull()
+    expect(document.body.textContent).toBe('Double-click to add a node')
+    expect(hint()).not.toBe('hidden')
+    release(answer({ role: 'home', state: 'stopped' }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(Boolean(document.querySelector('[data-testid="setup-form"]'))).toBe(eligible)
+    expect(hint() === 'hidden').toBe(eligible)
+  } finally { styles.remove() }
+})
+
 it.each(['unavailable', 'installed', 'remote', 'unknown', 'standalone'] as const)('does not offer local setup for an %s editor backend', async (state) => {
   vi.useFakeTimers()
   const fetch = vi.fn(async (url: string) => answer(url.startsWith('/supervisor/setup')
@@ -815,7 +847,7 @@ it('offers the editor form only after a confirmed empty supervisor and leaves it
   }))
   dispose = render(() => <EditorFirstRunSetup backendUrl="" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
-  expect(document.body.textContent).toContain('Set up Dinkster on this computer')
+  expect(document.querySelector('.dinkster-title')?.textContent).toBe('Set up Dinkster')
   button('Set up').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()

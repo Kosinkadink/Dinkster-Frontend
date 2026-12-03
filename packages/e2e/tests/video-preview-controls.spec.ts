@@ -126,10 +126,9 @@ for (const appView of [false, true]) test(`VIDEO scrub, frames, outputs and pers
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false))
   await controls.getByRole('slider', { name: 'Video position' }).focus()
   await page.keyboard.press('Home')
-  // At the first frame Previous does nothing; Next shows the frame and the readout counts from one.
+  // At the first frame Previous is dimmed; the readout counts from one.
   await expect(controls.getByTestId('video-timing')).toHaveText('frame 1 of 24')
-  await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
-  await expect(controls.getByTestId('video-timing')).toHaveText('frame 1 of 24')
+  await expect(controls.getByRole('button', { name: 'Previous frame', exact: true })).toBeDisabled()
   await controls.getByRole('button', { name: 'Next frame', exact: true }).focus()
   await page.keyboard.press('.')
   await expect(controls.getByTestId('video-timing')).toHaveText('frame 2 of 24')
@@ -254,8 +253,7 @@ for (const appView of [false, true]) for (const unknown of [false, true]) test(`
     await slider.focus()
     await page.keyboard.press('Home')
     await expect(readout).toHaveText('frame 1')
-    await controls.getByRole('button', { name: 'Previous frame', exact: true }).click()
-    await expect(readout).toHaveText('frame 1')
+    await expect(controls.getByRole('button', { name: 'Previous frame', exact: true })).toBeDisabled()
     await page.keyboard.press('.')
     await expect(readout).toHaveText('frame 2')
   } else {

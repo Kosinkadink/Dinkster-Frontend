@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '../src/scroll.js'
 import { For, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import { registerCatalog } from '@dinkster/core'
 import {
@@ -147,7 +148,7 @@ function CornerExampleCard(props: { readonly example: CornerExample }) {
     })
   })
   return (
-    <figure ref={figure} class="dinkster-canvas-example" data-testid={`canvas-chrome-corner-${props.example.id}`}>
+    <><figure ref={figure} class="dinkster-canvas-example" data-testid={`canvas-chrome-corner-${props.example.id}`}>
       <div class="dinkster-canvas-example-stage dinkster-canvas-chrome-stage" data-shape="tall">
         <CanvasCornerControls
           size={props.example.size}
@@ -171,7 +172,7 @@ function CornerExampleCard(props: { readonly example: CornerExample }) {
         />
       </div>
       <figcaption class="dinkster-metadata">{props.example.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
@@ -197,7 +198,7 @@ function ViewExampleCard(props: { readonly example: ViewExample }) {
   dismissOnOutside(() => figure, () => menu() !== undefined, '.canvas-view-controls', () => setMenu(undefined))
   const active = () => lenses.find((item) => item.id === lens()) ?? lenses[0]!
   return (
-    <figure ref={figure} class="dinkster-canvas-example" data-testid={`canvas-chrome-view-${props.example.id}`}>
+    <><figure ref={figure} class="dinkster-canvas-example" data-testid={`canvas-chrome-view-${props.example.id}`}>
       <div class="dinkster-canvas-example-stage dinkster-canvas-chrome-stage" data-shape={props.example.menu === undefined ? 'bar' : 'top'}>
         <div class="dinkster-canvas-chrome-toolbar">
           <CanvasViewControls
@@ -218,18 +219,18 @@ function ViewExampleCard(props: { readonly example: ViewExample }) {
         </div>
       </div>
       <figcaption class="dinkster-metadata">{props.example.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 
 const runs = [
-  { id: 'ready', canQueue: true, caption: 'Run has a dim green fill; the runs list beside it takes the subtle outline of the canvas bars.' },
-  { id: 'off', canQueue: false, caption: 'With nothing to run, only Run goes quiet: muted text, no fill. The runs list still works and keeps its look.' },
+  { id: 'ready', canQueue: true, caption: 'Run is the add button on its opaque teal fill; the runs list beside it is the ordinary neutral button, joined to Run as one bar.' },
+  { id: 'off', canQueue: false, caption: 'With nothing to run, Run takes the unavailable button look. The runs list still works and keeps its look.' },
 ] as const
 
 function RunExampleCard(props: { readonly example: (typeof runs)[number] }) {
   return (
-    <figure class="dinkster-canvas-example" data-testid={`canvas-chrome-run-${props.example.id}`}>
+    <><figure class="dinkster-canvas-example" data-testid={`canvas-chrome-run-${props.example.id}`}>
       <div class="dinkster-canvas-example-stage dinkster-canvas-chrome-stage" data-shape="bar">
         <div class="dinkster-canvas-chrome-toolbar" data-side="right">
           <WorkflowQueueControl
@@ -242,7 +243,7 @@ function RunExampleCard(props: { readonly example: (typeof runs)[number] }) {
         </div>
       </div>
       <figcaption class="dinkster-metadata">{props.example.caption}</figcaption>
-    </figure>
+    </figure><ProductScrollbar /></>
   )
 }
 

@@ -1,3 +1,4 @@
+import { ProductScrollbar } from '../src/scroll.js'
 import { For, createEffect, onCleanup } from 'solid-js'
 import { loadDocument, type NodeSchema } from '@dinkster/core'
 import {
@@ -80,7 +81,7 @@ export function ExposureRowsGallery(props: { theme: 'dark' | 'light' }) {
           })
           onCleanup(() => { disposed = true; renderer?.dispose(); delete canvas.dataset.ready })
         })
-        return <figure class="dinkster-canvas-example"><figcaption>{example.title}</figcaption><canvas ref={canvas} role="img" aria-label={example.title} data-testid={`exposure-${example.id}`} /></figure>
+        return <><figure class="dinkster-canvas-example"><figcaption>{example.title}</figcaption><canvas ref={canvas} role="img" aria-label={example.title} data-testid={`exposure-${example.id}`} /></figure><ProductScrollbar /></>
       }}</For>
     </div>
 }
