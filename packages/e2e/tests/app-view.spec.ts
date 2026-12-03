@@ -223,6 +223,16 @@ test('use mode is the default clean form; arrange mode reveals the row tools per
 
 test('exposure lens marks the exposed set and toggles App view rows', async ({ page }) => {
   await exposeViaMenu(page, 'count')
+  await page.evaluate(() => {
+    const state = window as unknown as { exposureMenuCalls: number }
+    state.exposureMenuCalls = 0
+    const registry = window.__dinksterTest!.app.menuRegistry
+    const resolve = registry.resolve.bind(registry)
+    registry.resolve = (...args) => {
+      state.exposureMenuCalls++
+      return resolve(...args)
+    }
+  })
   await page.getByTestId('lens-switcher').click()
   await page.getByRole('menuitemradio', { name: /Exposure/ }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-lens', 'exposure')
@@ -257,6 +267,7 @@ test('exposure lens marks the exposed set and toggles App view rows', async ({ p
   expect((await exposedList(page))!.map((entry) => entry.inputId)).toEqual(['count'])
   await selectView(page, 'App')
   await expect(page.getByTestId('app-view-row')).toHaveCount(1)
+  expect(await page.evaluate(() => (window as unknown as { exposureMenuCalls: number }).exposureMenuCalls)).toBe(0)
 })
 
 test('custom WidgetView drawCompact renders in the graph and App view adapter', async ({ page }) => {
