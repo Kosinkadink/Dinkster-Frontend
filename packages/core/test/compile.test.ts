@@ -1080,6 +1080,23 @@ it('warns for cleared required file lists without rejecting optional or non-file
     expect(cleared.map((diagnostic) => diagnostic.anchor?.port?.port)).toEqual(['required', 'single'])
     expect(cleared.every((diagnostic) => diagnostic.blocksExecution)).toBe(true)
   }
+  const native = parseDinksterSchema('LoadVideo', {
+    schemaVersion: 2, nodeType: 'LoadVideo', outputNode: true, body: [
+      { kind: 'input', id: 'file', required: true, type: { kind: 'union', types: ['ASSET', 'VIDEO'] },
+        widget: { type: 'ASSET', kind: 'media/video', accept: ['video/*'], allowUpload: true },
+        sourceFilename: { kind: 'media/video', category: 'input' },
+        fileReader: { nodeType: 'LoadVideo', input: 'file', output: 'video' } },
+    ],
+  }).schema!
+  for (const values of [{}, { file: null }]) {
+    const result = compile({ ...compileInput(dynDoc({ nodes: { load: { type: 'LoadVideo', values } } })),
+      resolve: () => native, graphFeatures: ['typedLiteral', 'absentInput'],
+    })
+    expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+    expect(result.artifact.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(['compile.input.missing'])
+    expect(result.artifact.diagnostics[0]!.anchor?.port?.port).toBe('file')
+  }
 })
 
 describe('secret names', () => {
