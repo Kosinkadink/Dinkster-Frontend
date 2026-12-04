@@ -7627,7 +7627,8 @@ export class AppState {
   }
 
   /** Dispatch to the tab's session; ordinary command failures append to Problems. */
-  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
+  dispatchTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics),
+    yieldControl?: () => Promise<void>): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     const editsBoundary = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') ||
       edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
@@ -7650,9 +7651,21 @@ export class AppState {
         }
       }
     }
-    const outcome = tab.store.dispatch(invocation)
-    if (!outcome.ok) reportFailure(outcome.diagnostics)
-    return this.acceptPendingRedoBranch(tab, invocation, outcome)
+    const store = tab.store
+    const prepared = yieldControl === undefined ? undefined : store.prepareDispatch?.(invocation)
+    const backend = prepared === undefined ? undefined : this.backendForTab(tab)
+    const registry = backend?.registry.get()
+    const dispatch = (): CommandOutcome => {
+      const outcome: CommandOutcome = prepared !== undefined &&
+        (this.disposed || !this.tabs.get().includes(tab) || tab.store !== store ||
+          this.backendForTab(tab) !== backend || backend?.registry.get() !== registry ||
+          isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation))
+        ? { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
+        : prepared === undefined ? store.dispatch(invocation) : prepared.ok ? prepared.commit() : prepared
+      if (!outcome.ok) reportFailure(outcome.diagnostics)
+      return this.acceptPendingRedoBranch(tab, invocation, outcome)
+    }
+    return prepared?.ok ? yieldControl!().then(dispatch) : dispatch()
   }
 
   /**
@@ -9429,7 +9442,8 @@ export class AppState {
       const appliedNames = new Set<string>()
       if (invocations.length > 0) {
         const store = current.store
-        const outcome = await this.dispatchTo(current, { command: 'batch', params: { invocations } as unknown as Json })
+        const outcome = await this.dispatchTo(current, { command: 'batch', params: { invocations } as unknown as Json },
+          undefined, () => new Promise<void>((resolve) => setTimeout(resolve, 0)))
         if (liveTab() !== current || current.store !== store || this.backendForTab(current) !== backend || backend.registry.get() !== registry) return
         if (outcome.ok) {
           for (const name of liveNames) if (Object.prototype.hasOwnProperty.call(plan.auto, name)) appliedNames.add(name)
