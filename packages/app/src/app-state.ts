@@ -10515,11 +10515,13 @@ export class AppState {
           if (frame !== undefined) importedDocument = layoutImportedRepeatHelpers(importedDocument, graphId, frame.id, helpers, sceneOf, selection)
         }
       }
+      const { boundaryPositionsFor } = this.geometryResolvers(registry.resolve)
+      for (const graphId of Object.keys(importedDocument.graphs)) {
+        importedDocument = initializeBoundaryViews(importedDocument, boundaryPositionsFor, [graphId]).doc
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      }
     }
-    const imported = importedDocument === undefined ? result : {
-      ...result,
-      document: initializeBoundaryViews(importedDocument, this.geometryResolvers(registry.resolve).boundaryPositionsFor).doc,
-    }
+    const imported = importedDocument === undefined ? result : { ...result, document: importedDocument }
     if (!unavailable) return imported
     return { ...imported, diagnostics: result.diagnostics.map((entry) => entry.code === 'import.schema.missing'
       ? { ...entry, code: 'import.registry.unreachable', message: `registry could not be reached; ${entry.message}`, data: { detail: entry.message } }
