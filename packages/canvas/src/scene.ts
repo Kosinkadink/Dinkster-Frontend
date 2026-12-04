@@ -1796,7 +1796,8 @@ export function buildScene(input: BuildSceneInput): Scene {
         if (diagnostic.code === 'boundary.danglingNode' &&
           !connectivity.isInputConnected(boundaryRef.portId) && !connectivity.isOutputConnected(boundaryRef.portId)) continue
         const anchored = { ...diagnostic, origin: 'compile' as const,
-          anchor: { port: { node: asNodeId(node.id), port: asPortId(boundaryRef.portId) } },
+          anchor: { port: { node: asNodeId(node.id), port: asPortId(boundaryRef.portId) },
+            ...(sourcePath === undefined ? {} : { occurrence: { instancePath: sourcePath, node: asNodeId(node.id) } }) },
           refs: [{ ...boundaryRef, graphId: input.graphId, nodeId: node.id }],
         }
         fieldDiagnostics.set(JSON.stringify(anchored), anchored)
