@@ -71,6 +71,7 @@ const productMotionProgress = productMotion.sample
  * painter's table of raised rows for when an editor returns.
  */
 export const PARKED_EDITOR_VIEWS: ReadonlySet<string> = new Set(['core.compositor'])
+export const INACTIVE_ROW_LABEL = 'inactive'
 
 /** Pin color for a declared type: canonical id (closed lists included) when
  * the type is recursively closed, else the neutral default. */
@@ -5004,7 +5005,12 @@ export class CanvasRenderer {
             const mark = panel === undefined ? undefined : l.rows.find((candidate) =>
               candidate.kind === 'widget' && candidate.repeatPin?.port === row.input!.portId)
             const labelWidth = mark?.kind === 'widget' ? mark.inset - t.rowGeometry.portLabelInset - t.padX : t.nodeMinWidth
-            paintPinLabel(ctx, t, panel === undefined ? row.input.label : fitText(ctx, row.input.label, labelWidth), node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0), rowY + row.height / 2, 'left')
+            const left = node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0)
+            const right = node.x + (halves ? l.width / 2 : l.width) - t.rowGeometry.portLabelInset
+            const keptWidth = row.input.kept === undefined ? 0 : measureWidth(ctx, INACTIVE_ROW_LABEL) + canvasPaintTokens.widget.labelValueGap
+            paintPinLabel(ctx, t, keptWidth > 0 ? fitText(ctx, row.input.label, Math.max(0, right - left - keptWidth))
+              : panel === undefined ? row.input.label : fitText(ctx, row.input.label, labelWidth), left, rowY + row.height / 2, 'left')
+            if (row.input.kept !== undefined) paintPinLabel(ctx, t, INACTIVE_ROW_LABEL, right, rowY + row.height / 2, 'right')
             ctx.globalAlpha = rowAlpha
           }
           if (row.output) {

@@ -2280,6 +2280,22 @@ const nodeBorder = (calls: PaintCall[], node: SceneNode): PaintCall | undefined 
 const ERR = defaultTokens.colors.error
 
 describe('diagnostic paint on the live renderer', () => {
+  it('marks a retained input row inactive at its right end without marking ordinary rows', () => {
+    const base = nodeOf(fixtureScene('clean'), 'c1')
+    const node: SceneNode = { ...base, layout: { ...base.layout, width: 280, pins: [], rows: [
+      { kind: 'ports', y: base.layout.headerHeight, height: 26,
+        input: { portId: 'audio', address: { port: 'audio' }, label: 'Audio', type: typed('AUDIO'), inactive: true, kept: 'Not used.' } },
+      { kind: 'ports', y: base.layout.headerHeight + 26, height: 26,
+        input: { portId: 'video', address: { port: 'video' }, label: 'Video', type: typed('VIDEO') } },
+    ] } }
+    const calls = paint(emptyScene({ nodes: [node] }))
+    const marks = calls.filter((call) => call.method === 'fillText' && call.args[0] === 'inactive')
+    expect(marks).toHaveLength(1)
+    expect(marks[0]!.globalAlpha).toBe(canvasPaintTokens.widget.inactiveOpacity)
+    expect(marks[0]!.args[1]).toBe(node.x + node.layout.width - defaultTokens.rowGeometry.portLabelInset)
+    expect(calls.find((call) => call.method === 'fillText' && call.args[0] === 'Video')?.globalAlpha).toBe(1)
+  })
+
   it.each([
     ['error', ERR],
     ['warning', PROBLEM_WARNING_BADGE.color],
