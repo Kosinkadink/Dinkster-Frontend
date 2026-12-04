@@ -67,10 +67,11 @@ function PackSettingsPage(props: {
   })
   createEffect(() => { const owner = load(); void owner.page.load(owner.read) })
   return <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('settingsDialog.pack.loading')}>
-    {(packs) => {
-      const firstParty = () => packs.filter((pack) => isDinksterPack(pack.id))
-      const others = () => packs.filter((pack) => !isDinksterPack(pack.id))
-      const section = (pack: typeof packs[number]) => {
+    {() => {
+      const packs = () => load().page.value() ?? []
+      const firstParty = () => packs().filter((pack) => isDinksterPack(pack.id))
+      const others = () => packs().filter((pack) => !isDinksterPack(pack.id))
+      const section = (pack: ReturnType<typeof packs>[number]) => {
         const client = load().client
         const page = createPageLoad<PackSettings>(pack.settings)
         const read = async () => {

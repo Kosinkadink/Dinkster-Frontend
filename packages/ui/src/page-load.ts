@@ -22,25 +22,19 @@ const retained = new WeakMap<
 function keepEqual(previous: unknown, next: unknown): unknown {
   if (Object.is(previous, next)) return previous
   if (Array.isArray(previous) && Array.isArray(next)) {
-    const key = previous.some(
-      (row) => row && typeof row === 'object' && 'id' in row,
+    const key = ['id', 'sessionId', 'path', 'address', 'pack'].find((candidate) =>
+      previous.some((row) => row && typeof row === 'object' && candidate in row),
     )
-      ? 'id'
-      : previous.some(
-            (row) => row && typeof row === 'object' && 'sessionId' in row,
-          )
-        ? 'sessionId'
-        : 'path'
     const byKey = new Map(
       previous.flatMap((row) =>
-        row && typeof row === 'object' && key in row
+        key !== undefined && row && typeof row === 'object' && key in row
           ? [[row[key], row] as const]
           : [],
       ),
     )
     const rows = next.map((row, index) =>
       keepEqual(
-        row && typeof row === 'object' && key in row
+        key !== undefined && row && typeof row === 'object' && key in row
           ? byKey.get(row[key])
           : previous[index],
         row,

@@ -129,14 +129,14 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   }
 
   return <ProductPageLoad page={page} read={read()} loadingLabel={message('installations.history.loading')}>
-    {(record) => <Show when={record.history.length}>
+    {() => <Show when={page.value()?.history.length}>
       <ProductProjectSection title={message('installations.history.title')}>
         <ProductPanel fill="quiet">
           <ProductList variant="plain" label={message('installations.history.title')}>
-            <For each={[...record.history].reverse()}>{(entry) => <ProductListRow title={title(entry)}
+            <For each={[...(page.value()?.history ?? [])].reverse()}>{(entry) => <ProductListRow title={title(entry)}
               description={<time dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })}</time>}
-              trailing={entry.kind !== 'import' && entry.generation === record.current ? message('installations.history.current') : undefined}
-              action={entry.kind !== 'import' && entry.generation === record.current ? undefined : <Show when={!props.disabled && !page.pending() && !page.error()}><ProductButton density="panel" icon={ArchiveRestore}
+              trailing={entry.kind !== 'import' && entry.generation === page.value()?.current ? message('installations.history.current') : undefined}
+              action={entry.kind !== 'import' && entry.generation === page.value()?.current ? undefined : <Show when={!props.disabled && !page.pending() && !page.error()}><ProductButton density="panel" icon={ArchiveRestore}
                 onClick={() => props.onRestore(entry.id)}>{message('installations.restore.title')}</ProductButton></Show>} />}</For>
           </ProductList>
         </ProductPanel>

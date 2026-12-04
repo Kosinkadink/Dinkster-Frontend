@@ -1085,6 +1085,19 @@ describe('SettingsDialog search', () => {
       await vi.waitFor(() => expect(root.querySelectorAll('[data-pack-id]')).toHaveLength(3))
       expect(root.querySelector('[data-pack-id="middle"]')?.textContent).toContain('No settings')
       expect(root.querySelectorAll('[role="switch"]')).toHaveLength(2)
+      let finishLast!: (value: PackSettings) => void
+      together.fetchPackSettings.mockImplementation((id: string) => id === 'last'
+        ? new Promise<PackSettings>((resolve) => { finishLast = resolve })
+        : Promise.resolve(id === 'middle'
+          ? { ...answer, packId: id, schema: { ...answer.schema, properties: {}, required: [] }, values: {} }
+          : { ...answer, packId: id }))
+      root.querySelector<HTMLAnchorElement>('a[href="#general"]')!.click()
+      root.querySelector<HTMLAnchorElement>('a[href="#packs"]')!.click()
+      const firstControl = root.querySelector('[data-pack-id="first"] [role="switch"]')
+      expect(firstControl).not.toBeNull()
+      finishLast({ ...answer, packId: 'last', values: { enabled: false } })
+      await vi.waitFor(() => expect(root.querySelector('[data-pack-id="last"] [role="switch"]')?.getAttribute('aria-checked')).toBe('false'))
+      expect(root.querySelector('[data-pack-id="first"] [role="switch"]')).toBe(firstControl)
       together.fetchPackSettings.mockImplementation(async () => { throw new RequestFailure('GET', '/api/packs/test/settings', 403) })
       together.principalGeneration.set(1)
       await vi.waitFor(() => expect(root.textContent).toContain('You do not have access to pack settings'))

@@ -230,12 +230,17 @@ it('shows recorded history newest first and keeps current generations, imports a
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = false
+  globalThis.dispatchEvent(new Event('focus'))
+  await settle()
+  const unchangedHistory = items().find((row) => row.textContent?.includes('Restored to 0.3.0'))
+  expect(unchangedHistory).toBeDefined()
   nightlyHistory.history[1]!.reason = 'rollback'
   globalThis.dispatchEvent(new Event('focus'))
   await settle()
   expect(history().textContent).toContain('Restored to 0.3.0')
   expect(history().textContent).toContain('Restored previous version 0.2.0')
   expect(history().textContent).not.toContain('Rolled back')
+  expect(items().find((row) => row.textContent?.includes('Restored to 0.3.0'))).toBe(unchangedHistory)
   dispose()
 })
 
@@ -820,11 +825,14 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   await settle()
   expect(input().value).toBe('')
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
+  const keptAddress = [...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://mirror.example'))
+  expect(keptAddress).toBeDefined()
   ;[...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://models.example'))!.querySelector('button')!.click()
   await settle()
   expect(dialog().textContent).not.toContain('https://models.example')
   expect(dialog().textContent).toContain('https://mirror.exampleAdded by you')
   expect(dialog().textContent).toContain('https://extra.exampleAdded by you')
+  expect([...dialog().querySelectorAll('li')].find((row) => row.textContent?.includes('https://mirror.example'))).toBe(keptAddress)
   dialog().dispatchEvent(new Event('close'))
   await settle()
   const addressButton = [...document.querySelectorAll<HTMLButtonElement>('table button')]
