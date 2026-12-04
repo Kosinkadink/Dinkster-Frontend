@@ -5559,6 +5559,67 @@ describe('after-generate controller chip', () => {
 })
 
 describe('subgraph wall pin creation and search', () => {
+  it('moves a shared input binding in open and entered views whether fed or unfed, with one Undo', () => {
+    const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: true },
+        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'INT' } }] }
+    for (const entered of [false, true]) for (const fed of [false, true]) for (const secondary of [false, true]) {
+      const first = { kind: 'port', node: 'first', port: 'amount' }
+      const kept = { kind: 'port', node: 'kept', port: 'amount' }
+      const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'binding-move', root: 'root', graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
+          use: { id: 'use', type: '#body', values: {} }, sibling: { id: 'sibling', type: '#body', values: {} },
+          source: { id: 'source', type: 'Amount', values: {} }, other: { id: 'other', type: 'Amount', values: {} },
+        }, links: {
+          ...(fed ? { feed: { id: 'feed', from: { node: 'source', port: 'result' }, to: { node: 'use', port: 'value' } } } : {}),
+          siblingFeed: { id: 'siblingFeed', from: { node: 'other', port: 'result' }, to: { node: 'sibling', port: 'value' } },
+        } },
+        body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+          first: { id: 'first', type: 'Amount', values: {} }, second: { id: 'second', type: 'Amount', values: {} },
+          kept: { id: 'kept', type: 'Amount', values: {} },
+        }, boundary: { body: [{ kind: 'input', id: 'value', binds: secondary ? kept : first, alsoBinds: [secondary ? first : kept] }] } },
+      }, view: { graphs: {
+        root: { nodes: { use: { position: { x: 300, y: 100 }, frame: { open: true } },
+          sibling: { position: { x: 1500, y: 100 } } } },
+        body: { nodes: { first: { position: { x: 100, y: 100 } }, second: { position: { x: 500, y: 350 } },
+          kept: { position: { x: 100, y: 500 } } } },
+      } } }).document!
+      const resolve = () => schema
+      const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+      const scene = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root',
+        resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
+        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+        ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
+      })
+      const current = scene()
+      const wire = current.links.find((link) => link.boundary && link.boundaryBinding?.kind === 'port' &&
+        link.boundaryBinding.node === 'first')!
+      const target = current.nodes.find((node) => node.id === 'second' || node.source?.nodeId === 'second')!
+      const pin = target.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'amount')!
+      const harness = interactionHarness(current, {
+        dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)),
+        dispatchOccurrenceMutation: (intent) => {
+          const plan = planOccurrenceLinkCommand(store.doc, resolve, { ...intent, command: `occurrence.link.${intent.kind}` })
+          return plan === undefined ? { ok: false } : store.dispatch(plan.invocation)
+        },
+      })
+      harness.fire('pointerdown', wire.x2, wire.y2)
+      harness.fire('pointermove', target.x, target.y + pin.y)
+      harness.fire('pointerup', target.x, target.y + pin.y)
+      const moved = { kind: 'port', node: 'second', port: 'amount' }
+      expect(store.doc.graphs.body!.boundary?.body).toEqual([
+        { kind: 'input', id: 'value', binds: secondary ? kept : moved, alsoBinds: [secondary ? moved : kept] },
+      ])
+      expect(store.doc.graphs.root).toEqual(document.graphs.root)
+      expect(store.doc.occurrenceTopologies).toBeUndefined()
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(document)
+      expect(store.undo()).toBe(false)
+      harness.controller.dispose()
+    }
+  })
+
   it.each([false, true])('disconnects and restores an entered input from the Inputs panel (plus: %s)', (plus) => {
     const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: true },
