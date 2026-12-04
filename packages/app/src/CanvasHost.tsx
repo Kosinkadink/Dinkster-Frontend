@@ -98,7 +98,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -205,7 +205,7 @@ import { liveExactnessFor } from './companion-display.js'
 import { drawnAnewInputs, RunStandingMemory, runStandingFor } from './run-problem-standing.js'
 import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 import { createMirrorImageEstimator } from './mirror-image-previews.js'
-import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type PreviewSource } from './node-previews.js'
+import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type NodePreviewStripItem, type PreviewSource } from './node-previews.js'
 import { copyTextOf } from './value-preview.js'
 import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from './widget-editor-anchor.js'
 import { createAssetFieldImports } from './asset-field-imports.js'
@@ -1070,12 +1070,33 @@ export function reportBoundaryExposureRefusal(args: {
   )])
 }
 
-function NodeMediaWorld(props: { readonly rect: EditorWorldRect; readonly scale: number; readonly children: JSX.Element }) {
+function NodeMediaWorld(props: {
+  readonly rect: EditorWorldRect
+  readonly scale: number
+  /** CSS variables for what is drawn inside, such as the heading row's place. */
+  readonly vars?: Readonly<Record<`--${string}`, string>>
+  readonly children: JSX.Element
+}) {
   return <div class="node-media-world" style={{
     width: `${props.rect.width / props.scale}px`,
     height: `${props.rect.height / props.scale}px`,
     transform: `scale(${props.scale})`,
+    ...props.vars,
   }}>{props.children}</div>
+}
+
+/** An overlay clipped to the canvas, over a node's preview. */
+function NodeOverlayRoot(props: {
+  readonly class: string
+  readonly ownerId?: string | undefined
+  readonly kind: { readonly media?: string; readonly value?: string }
+  readonly rect: EditorWorldRect
+  readonly canvas: HTMLCanvasElement
+  readonly opacity?: number | undefined
+  readonly children: JSX.Element
+}) {
+  return <div class={props.class} data-node-id={props.ownerId} data-media-kind={props.kind.media} data-value-kind={props.kind.value}
+    style={{ ...overlayClipStyle(props.rect, props.canvas), opacity: props.opacity ?? 1 }}>{props.children}</div>
 }
 
 export function NodeMediaOverlay(props: {
@@ -1231,11 +1252,14 @@ export function NodeValueOverlay(props: {
   const copy = () => copyTextOf(props.content)
   const content = () => props.content
   return (
-    <div class="node-media-overlay node-value-overlay" data-node-id={props.ownerId} data-value-kind={props.content.kind}
-      style={{ ...overlayClipStyle(area(), props.canvas), opacity: props.opacity ?? 1, '--node-output-caption-height': `${caption}px` }}>
-      <NodeMediaWorld rect={area()} scale={props.scale}>
-        <div class="node-output-heading" role="group" aria-label={message('mediaPlayer.heading')}
-          style={{ left: `${headingLeft()}px`, height: `${caption}px`, font: previewHeadingFonts().detail }}>
+    <NodeOverlayRoot class="node-media-overlay node-value-overlay" ownerId={props.ownerId} kind={{ value: props.content.kind }}
+      rect={area()} canvas={props.canvas} opacity={props.opacity}>
+      <NodeMediaWorld rect={area()} scale={props.scale} vars={{
+        '--node-output-caption-height': `${caption}px`,
+        '--node-value-heading-left': `${headingLeft()}px`,
+        '--node-value-heading-font': previewHeadingFonts().detail,
+      }}>
+        <div class="node-output-heading" role="group" aria-label={message('mediaPlayer.heading')}>
           <Show when={props.state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
           <Show when={props.caption}>{(text) => <span class="node-output-heading-detail" data-testid="value-heading-facts">{text()}</span>}</Show>
           <Show when={copy()}>{(text) =>
@@ -1278,7 +1302,7 @@ export function NodeValueOverlay(props: {
           </Switch>
         </div>
       </NodeMediaWorld>
-    </div>
+    </NodeOverlayRoot>
   )
 }
 
@@ -1352,12 +1376,8 @@ export function NodeModel3dOverlay(props: {
     queueMicrotask(() => props.onActiveChange?.(false))
   })
   return (
-    <div
-      class="node-media-overlay"
-      data-node-id={props.ownerId}
-      data-media-kind="model3d"
-      style={{ ...overlayClipStyle(props.rect, props.canvas), opacity: props.opacity ?? 1 }}
-    >
+    <NodeOverlayRoot class="node-media-overlay" ownerId={props.ownerId} kind={{ media: 'model3d' }}
+      rect={props.rect} canvas={props.canvas} opacity={props.opacity}>
       <NodeMediaWorld rect={props.rect} scale={props.scale}>
         <Show when={active()} fallback={
           <div class="node-model3d-actions">
@@ -1388,7 +1408,7 @@ export function NodeModel3dOverlay(props: {
           </div>
         </Show>
       </NodeMediaWorld>
-    </div>
+    </NodeOverlayRoot>
   )
 }
 
@@ -1435,6 +1455,9 @@ function EditorSpaceOverlay(props: {
   </div>
 }
 
+/** Height of the strip of a list's items under its picture. */
+const PREVIEW_STRIP_HEIGHT = defaultTokens.previewCaptionHeight * 2
+
 export function NodeOutputPager(props: {
   readonly title: string
   readonly index: number
@@ -1444,6 +1467,9 @@ export function NodeOutputPager(props: {
   readonly refusal?: string | undefined
   readonly download?: NonNullable<NodePreview['download']> | undefined
   readonly savedPaths?: readonly string[] | undefined
+  /** A list's items under the picture, to jump to one. */
+  readonly strip?: readonly NodePreviewStripItem[] | undefined
+  readonly onPick?: ((index: number) => void) | undefined
   readonly onReveal?: (() => void) | undefined
   readonly rect: EditorWorldRect
   readonly scale: number
@@ -1486,6 +1512,7 @@ export function NodeOutputPager(props: {
     opacity: props.opacity ?? 1,
     '--node-output-caption-inset': `${canvasPaintTokens.preview.caption.padLeft}px`,
     '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
+    '--node-output-strip-height': `${PREVIEW_STRIP_HEIGHT}px`,
     ...(props.clip === undefined ? {} : {
       'clip-path': `inset(${[props.clip.top, props.clip.right, props.clip.bottom, props.clip.left]
         .map((inset) => `${inset / props.scale}px`).join(' ')})`,
@@ -1589,6 +1616,13 @@ export function NodeOutputPager(props: {
           <Show when={props.onReveal}><ProductButton icon={ExternalLink} size="compact" type="button" class="node-output-reveal" onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></Show>
         </div>
       </Show>
+      <Show when={props.refusal === undefined && props.strip !== undefined && props.strip.length > 1 && props.strip}>{(strip) =>
+        <div class="node-output-strip">
+          <CanvasItemStrip label={message('preview.value.strip')} items={strip()} index={props.index}
+            itemLabel={(index) => message('preview.value.stripItem', { index: index + 1, count: props.count })}
+            onPick={(index) => page(() => props.onPick?.(index))} />
+        </div>
+      }</Show>
       <Show when={props.refusal === undefined}>
         <Show when={savedPaths().length > 0}>
           <div class="node-output-path" data-tooltip-label={savedPaths().length > 1 ? savedPaths().map(filename).join('\n') : undefined} data-tooltip-path="">
@@ -7463,7 +7497,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const output = model.executedImages[id]
         return [id, {
           ...preview,
-          ...(output?.images.some((image) => image.virtualPath !== undefined) ? { savedCaptionHeight: defaultTokens.previewCaptionHeight } : {}),
+          ...(output?.images.some((image) => image.virtualPath !== undefined) || (output?.strip?.length ?? 0) > 1
+            ? { savedCaptionHeight: (output!.images.some((image) => image.virtualPath !== undefined) ? defaultTokens.previewCaptionHeight : 0) +
+                ((output!.strip?.length ?? 0) > 1 ? PREVIEW_STRIP_HEIGHT : 0) }
+            : {}),
           ...(output !== undefined && output.refusal === undefined && (output.mediaKind === undefined || output.mediaKind === 'image')
             ? { captionControls: true as const }
             : {}),
@@ -10526,6 +10563,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     {...(current().output.mediaKind === undefined ? {} : { mediaKind: current().output.mediaKind })}
                     {...(current().download === undefined ? {} : { download: current().download })}
                     savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
+                    strip={current().output.strip}
+                    onPick={page}
                     rect={rect()}
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}

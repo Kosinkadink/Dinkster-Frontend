@@ -238,6 +238,16 @@
 }
 .node-output-pager a:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
 .node-output-pager a:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
+.node-output-strip {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--node-output-strip-height);
+  pointer-events: auto;
+}
+.node-output-pager[data-saved] .node-output-strip { bottom: var(--node-output-caption-height); }
+.node-output-pager .node-output-strip button { min-width: 0; height: calc(100% - var(--dinkster-space-8)); padding: 0; font-size: inherit; }
 .node-output-path {
   position: absolute;
   left: 0;
@@ -532,6 +542,7 @@
 }
 
 /* A value drawn by its kind in the preview area: text, numbers, json or facts. */
+.node-output-heading:where(.node-value-overlay *) { left: var(--node-value-heading-left); height: var(--node-output-caption-height); font: var(--node-value-heading-font); }
 .node-value-overlay .node-value-body {
   align-items: stretch;
   justify-content: stretch;

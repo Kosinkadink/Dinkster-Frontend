@@ -123,6 +123,17 @@ export interface PeekImageBatch {
   readonly items?: readonly PeekImageBatch[]
 }
 
+/**
+ * A list of lists: the fewest and most items of the lists at each depth,
+ * outermost first, the kind of the innermost items, and the steps at which
+ * a new innermost list starts.
+ */
+export interface ListNesting {
+  readonly levels: readonly (readonly [number, number])[]
+  readonly typeId: string
+  readonly starts: readonly number[]
+}
+
 export class ImageBatchUnsupportedError extends Error {
   readonly negativeCache = true
   constructor() { super('IMAGE batch preview unavailable: backend does not advertise the PNG batch parameter.') }
@@ -162,11 +173,7 @@ export async function fetchPeekRendition(
   readonly node: string
   readonly output: string
   readonly count?: number
-  /**
-   * A list of lists: the fewest and most items of the lists at each depth,
-   * outermost first, and the kind of the innermost items.
-   */
-  readonly nesting?: { readonly levels: readonly (readonly [number, number])[]; readonly typeId: string }
+  readonly nesting?: ListNesting
   readonly colorTransform?: string
   readonly previewOnly?: true
   readonly imageBatch?: PeekImageBatch
@@ -230,7 +237,7 @@ export async function fetchPeekRendition(
     // items first. Only lists are peeked to learn their lengths; the items
     // themselves are read when shown.
     let listItem = false
-    let nesting: { readonly levels: readonly (readonly [number, number])[]; readonly typeId: string } | undefined
+    let nesting: ListNesting | undefined
     if (count !== undefined && imageBatchCount(peeked.descriptor) === undefined) {
       const lengths = async (element: readonly number[], level: number): Promise<number[][]> => {
         if (level === depth) return [[...element]]
@@ -260,7 +267,9 @@ export async function fetchPeekRendition(
           const counts = [...lengths.values()]
           return [Math.min(...counts), Math.max(...counts)] as const
         })
-        nesting = { levels, typeId: peeked.descriptor.typeId }
+        const parent = (item: readonly number[]) => JSON.stringify(item.slice(0, -1))
+        const starts = items.flatMap((item, index) => index > 0 && parent(item) !== parent(items[index - 1]!) ? [index] : [])
+        nesting = { levels, typeId: peeked.descriptor.typeId, starts }
       }
       count = items.length
       const selected = items[Math.max(0, Math.min(options?.elementIndex ?? options?.batchIndex ?? 0, count - 1))]

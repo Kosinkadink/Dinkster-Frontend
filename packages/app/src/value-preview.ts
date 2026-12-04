@@ -8,6 +8,7 @@
 import { typeIdDisplayLabel, type NodePreview, type NodeValueContent } from '@dinkster/canvas'
 import { inputsOf, outputsOf, parseListTypeId, t, type Json, type NodeSchema, type TypeDisplayNames } from '@dinkster/core'
 import type { DinksterValuesClient, ValueDescriptor, ValueQuery } from '@dinkster/client'
+import type { ListNesting } from './peek-preview.js'
 
 /** The open-typed preview output that marks a node drawing any kind. */
 export function anyKindPreviewOutput(schema: NodeSchema | undefined): string | undefined {
@@ -88,7 +89,7 @@ const counted = (key: string, count: number): string => t(key, { count, amount: 
  * The shape of a list of lists of pictures or masks, outermost first: "1 list
  * of 2 masks", "2 lists of 1 to 3 images".
  */
-export function nestedListFacts(nesting: { readonly levels: readonly (readonly [number, number])[]; readonly typeId: string }): string | undefined {
+export function nestedListFacts(nesting: Pick<ListNesting, 'levels' | 'typeId'>): string | undefined {
   const noun = MEDIA_NOUN[baseTypeOf(nesting.typeId)]
   if (noun !== 'image' && noun !== 'mask') return undefined
   const amount = ([low, high]: readonly [number, number]) => ({ count: high, amount: low === high ? String(high) : `${low}-${high}` })

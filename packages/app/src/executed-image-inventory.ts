@@ -5,6 +5,8 @@ import { imageBatchCount, type PeekValues } from './peek-preview.js'
 
 export interface ExecutedImageBatch {
   readonly count: number
+  /** Present for a list of pictures: the steps at which a new inner list starts. */
+  readonly listStarts?: readonly number[]
   imageAt(index: number): ExecutedImage
 }
 
