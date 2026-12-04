@@ -38,7 +38,7 @@
   "problemBox.importReplacementValues": "无法将保存的值与字段匹配，已保留原节点。",
   "problemBox.importReplacementCycle": "替代节点最终指回此节点，已保留原节点。",
   "problemBox.importReplacementUnavailable": "无法读取替代节点对原节点的描述，已保留原节点。",
-  "problemBox.importReplacementFailed": "无法替换此节点，已保留原节点。",
+  "problemBox.importReplacementFailed": "此节点无法转换为 Dinkster 版本，因此保留了导入时的节点。",
   "problemBox.importSubgraphTypes": "此子图输入的连接类型冲突，请检查连接的行。",
   "problemBox.importSubgraphRowGone": "此子图输入指向已不存在的行，已保持未连接状态。",
   "problemBox.importSubgraphRows": "部分子图行与已安装节点不匹配，请检查子图连接。",
