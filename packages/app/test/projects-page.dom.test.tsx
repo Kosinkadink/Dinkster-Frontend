@@ -1378,8 +1378,8 @@ it('keeps the chosen installation, starting contents and one project identity ac
   await settle()
   expect(stored.size).toBe(1)
   expect(creations).toEqual([
-    { filesFolder: '/custom/My film files', startWith: { kind: 'project', project: 'p-film' } },
-    { filesFolder: '/custom/My film files', startWith: { kind: 'project', project: 'p-film' } },
+    { filesFolder: '/custom/My film files', defaultFilesFolder: false, startWith: { kind: 'project', project: 'p-film' } },
+    { filesFolder: '/custom/My film files', defaultFilesFolder: false, startWith: { kind: 'project', project: 'p-film' } },
   ])
   expect([...stored.values()][0]?.name).toBe('My revised film')
   expect(rows().filter((row) => row?.startsWith('My revised film'))).toHaveLength(1)
@@ -1422,7 +1422,7 @@ it('refuses an invalid workflow file and preserves a valid file as the starting 
   expect(button('Create')!.disabled).toBe(false)
   button('Create')!.click()
   await settle()
-  expect(created).toEqual({ filesFolder: '/configured/projects/workflow-project', startWith: { kind: 'workflow', name: 'Scene', content } })
+  expect(created).toEqual({ filesFolder: '/configured/projects/workflow-project', defaultFilesFolder: true, startWith: { kind: 'workflow', name: 'Scene', content } })
 })
 
 it('renames an installation everywhere and keeps empty or refused saves in the shared dialog', async () => {

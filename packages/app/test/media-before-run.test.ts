@@ -1,17 +1,116 @@
 import { describe, expect, it, vi } from 'vitest'
-import { asNodeId, asPortId, asPromptId, type GraphDef, type NodeSchema } from '@dinkster/core'
+import { asNodeId, asPortId, asPromptId, buildGraphConnectivity, elaborateInterface, elabInputsOf, parseDinksterNodes, type GraphDef, type NodeSchema } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { applyMediaEdits, mediaBeforeRun, pickFrames, registerMediaPassThrough } from '../src/media-before-run.js'
-import { pictureDescriptorFacts } from '../src/video-frames.js'
+import { pictureDescriptorFacts, videoFramesEdit, videoInputFacts } from '../src/video-frames.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 describe('media before a run', () => {
-  it('uses completed selection sizes outside the full-run closure and rejects edited region bodies', async () => {
+  it('shows produced media facts, waits quietly only on safe runtime defaults, and keeps invalid-fact warnings', () => {
+    const { schemas: parsed, diagnostics } = parseDinksterNodes({ schemaVersion: 2, nodes: {
+      Image: { nodeType: 'Image', body: [
+        { kind: 'input', id: 'width', type: { kind: 'concrete', types: ['INT'] }, default: 24 },
+        { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] }, mediaFacts: {
+          width: { formula: 'width' }, height: { formula: '16' }, frames: { formula: '5' },
+        } },
+      ] },
+      Video: { nodeType: 'Video', body: [
+        { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+        { kind: 'output', id: 'video', type: { kind: 'concrete', types: ['VIDEO'] }, mediaFacts: {
+          width: { formula: 'width(image)' }, height: { formula: 'height(image)' },
+          frames: { formula: 'frames(image)' }, fps: { formula: '24.0' },
+        } },
+      ] },
+      Read: { nodeType: 'Read', body: [
+        { kind: 'input', id: 'video', type: { kind: 'concrete', types: ['VIDEO'] } },
+        ...['width', 'height', 'frames', 'fps'].map(id => ({ kind: 'input', id,
+          type: { kind: 'concrete', types: [id === 'fps' ? 'FLOAT' : 'INT'] }, default: 0,
+          automatic: { formula: `${id}(video)` }, automaticFallbackSafe: true })),
+      ] },
+    } })
+    expect(diagnostics).toEqual([])
+    const schemas = new Map(parsed)
+    const imageValues: Record<string, number> = {}
+    const graph = { id: 'g0', name: 'root', nextOrdinal: 3, nets: {}, reroutes: {}, nodes: {
+      image: { id: 'image', type: 'Image', values: imageValues },
+      video: { id: 'video', type: 'Video', values: {} },
+      read: { id: 'read', type: 'Read', values: {} },
+    }, links: {
+      image: { id: 'image', from: { node: 'image', port: 'image' }, to: { node: 'video', port: 'image' } },
+      video: { id: 'video', from: { node: 'video', port: 'video' }, to: { node: 'read', port: 'video' } },
+    } } as unknown as GraphDef
+    const resolve = (type: string) => schemas.get(type)
+    const read = () => elaborateInterface(schemas.get('Read')!, graph.nodes['read']!,
+      buildGraphConnectivity(graph)(asNodeId('read')), {
+        inputFacts: path => videoInputFacts(graph, resolve, () => undefined, 'read', path),
+      })
+    expect(elabInputsOf(read()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([24, 16, 5, 24])
+    expect(read().diagnostics).toEqual([])
+    imageValues['width'] = 0
+    expect(read().diagnostics.filter(problem => problem.code === 'automatic.default')).toHaveLength(1)
+    delete imageValues['width']
+    const controls = { start_frame: 0, frame_count: 0, 'pick.nth': 1, fps: 0, width: 0, height: 0 }
+    schemas.set('Window', { ...schemas.get('Video')!, type: 'Window', body: [
+      { kind: 'input', id: 'video', optional: false, type: { kind: 'concrete', name: 'VIDEO' } },
+      ...Object.entries(controls).map(([id, value]) => ({ kind: 'input' as const, id,
+        optional: false, type: { kind: 'concrete' as const, name: 'INT' }, widget: { widgetType: 'INT', options: {}, default: value } })),
+      { kind: 'editor', id: 'window', widget: { widgetType: 'VIDEO_FRAMES', reads: { video: 'video' },
+        writes: Object.fromEntries(Object.keys(controls).map(id => [id, id])), options: {} } },
+      { kind: 'output', id: 'images', type: { kind: 'concrete', name: 'IMAGE' } },
+    ] })
+    schemas.set('Width', { ...schemas.get('Image')!, type: 'Width', body: [{ kind: 'output', id: 'width', type: { kind: 'concrete', name: 'INT' } }] })
+    const transformed = { ...graph, nodes: { ...graph.nodes,
+      window: { id: 'window', type: 'Window', values: { width: 6, 'pick.nth': 2 }, dynamic: { pick: { selected: 'every-nth' } } },
+      width: { id: 'width', type: 'Width', values: { value: 12 } },
+    }, links: { ...graph.links,
+      video: { id: 'video', from: { node: 'window', port: 'images' }, to: { node: 'read', port: 'video' } },
+      source: { id: 'source', from: { node: 'video', port: 'video' }, to: { node: 'window', port: 'video' } },
+      width: { id: 'width', from: { node: 'width', port: 'width' }, to: { node: 'window', port: 'width' } },
+    } } as unknown as GraphDef
+    const transformedRead = () => elaborateInterface(schemas.get('Read')!, transformed.nodes['read']!,
+      buildGraphConnectivity(transformed)(asNodeId('read')), {
+        inputFacts: path => videoInputFacts(transformed, resolve, () => undefined, 'read', path),
+      })
+    expect(elabInputsOf(transformedRead()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([null, null, 3, 12])
+    expect(transformedRead().diagnostics).toEqual([])
+    imageValues['width'] = 0
+    expect(transformedRead().diagnostics.some(problem => problem.code === 'automatic.default')).toBe(true)
+    delete imageValues['width']
+    schemas.set('Width', { ...schemas.get('Image')!, type: 'Width', body: [
+      { kind: 'input', id: 'value', optional: false, type: { kind: 'concrete', name: 'INT' } },
+      { kind: 'output', id: 'width', type: { kind: 'concrete', name: 'INT' }, knownValue: { input: 'value' } },
+    ] })
+    expect(elabInputsOf(transformedRead()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([12, 8, 3, 12])
+    schemas.set('Image', { ...schemas.get('Image')!, body: [
+      { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } },
+    ] })
+    expect(elabInputsOf(read()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([null, null, null, 24])
+    expect(read().diagnostics).toEqual([])
+  })
+
+  it('shows model fitting after selection, including custom odd multiples and too few frames', () => {
+    const values: Record<string, number | string> = { start_frame: 2, frame_count: 12,
+      'pick.nth': 2, fps: 0, width: 0, height: 0,
+      'fit_to.size_multiple': 7, 'fit_to.frame_step': 5, 'fit_to.frame_extra': 3 }
+    const edit = videoFramesEdit({ field: (part) => values[part], choice: (id) => id === 'fit_to' ? 'custom' : 'every-nth' })!
+    const fitted = applyMediaEdits({ width: 28, height: 20, frameCount: 50, fps: 10 }, [edit])
+    expect(fitted).toMatchObject({ width: 28, height: 21, frames: [2, 4, 6, 8, 10, 12, 14, 16] })
+    const model = videoFramesEdit({ field: (part) => ({ ...values, start_frame: 0, frame_count: 0,
+      'pick.nth': 1 })[part], choice: (id) => id === 'fit_to' ? 'Wan' : 'every-nth',
+      params: { fit_rules: { Wan: [8, 4, 1] } } })!
+    const wan = applyMediaEdits({ width: 1920, height: 1080, frameCount: 50, fps: 10 }, [model])
+    expect(wan).toMatchObject({ width: 1920, height: 1080 })
+    expect(typeof wan === 'string' ? undefined : wan.frames).toEqual(Array.from({ length: 49 }, (_, index) => index))
+    expect(applyMediaEdits({ width: 28, height: 20, frameCount: 2, fps: 10 }, [{ ...edit, start: 0, count: 0 }]))
+      .toBe('The video has too few frames for this rule.')
+  })
+
+  it.each(['MASK', 'LATENT'])('uses completed %s selection sizes outside the full-run closure and rejects edited region bodies', async (type) => {
     vi.stubGlobal('location', { protocol: 'http:', host: 'test' })
     const app = createWorkflowApp(null)
     try {
       const backend = app.backends.get()[0]!
-      const mask = { kind: 'concrete' as const, types: ['MASK'] }
+      const mask = { kind: 'concrete' as const, types: [type] }
       const masks = { kind: 'list' as const, element: mask }
       backend.registry.set(buildDinksterRegistry(backend.id, {
         schemaVersion: 2, dinkster: { version: 'test', schemaWire: 2, graphFeatures: ['regions'] },
@@ -22,7 +121,10 @@ describe('media before a run', () => {
             { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 1 },
             { kind: 'output', id: 'mask', type: mask },
           ] },
-          Read: { nodeType: 'Read', body: [{ kind: 'input', id: 'list', required: true, type: masks }] },
+          Read: { nodeType: 'Read', body: [
+            { kind: 'input', id: 'list', required: true, type: masks },
+            { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 1 },
+          ] },
         },
       }))
       expect(backend.registry.get()!.diagnostics).toEqual([])
@@ -53,13 +155,15 @@ describe('media before a run', () => {
       const ref = { connection: backend.id, prompt: asPromptId('mask-selection') }
       app.registerRun(tab, ref, run.artifact)
       app.store.apply({ kind: 'nodeOutput', execution: ref, timestamp: 1, runtimeNodeId: 'each', output: {
-        result: { typeId: 'list<MASK>', fingerprint: 'masks', length: 2, elements: [
-          { typeId: 'MASK', fingerprint: 'first', meta: { shape: [1, 29, 13] } },
-          { typeId: 'MASK', fingerprint: 'second', meta: { shape: [1, 17, 11] } },
+        result: { typeId: `list<${type}>`, fingerprint: 'masks', length: 2, elements: [
+          { typeId: type, fingerprint: 'first', meta: { shape: type === 'MASK' ? [1, 29, 13] : [1, 4, 29, 13] } },
+          { typeId: type, fingerprint: 'second', meta: { shape: type === 'MASK' ? [1, 17, 11] : [1, 4, 3, 17, 11] } },
         ] },
       } })
       app.store.apply({ kind: 'completed', execution: ref, timestamp: 2 })
-      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: 'mask', sizes: ['13 x 29', '11 x 17'] })
+      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
+      tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'read', inputId: 'amount', value: 3 } })
+      expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toEqual({ kind: type === 'MASK' ? 'mask' : 'latent', sizes: ['13 x 29', '11 x 17'] })
       tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'body', nodeId: 'pass', inputId: 'amount', value: 2 } })
       expect(app.inputFactsForTab(tab, 'g0', 'read', 'list')).toBeUndefined()
     } finally {
@@ -69,7 +173,7 @@ describe('media before a run', () => {
     }
   })
 
-  it('reads picture and mask sizes in list order without claiming a truncated list is complete', () => {
+  it('reads media sizes in list order without claiming incomplete metadata is complete', () => {
     const first = { typeId: 'IMAGE', meta: { shape: [3, 404, 312, 3] } }
     const second = { typeId: 'IMAGE', meta: { shape: [1, 512, 512, 4] } }
     expect(pictureDescriptorFacts(first)).toEqual({ kind: 'image', frames: 3, width: 312, height: 404, sizes: ['312 x 404'] })
@@ -80,6 +184,10 @@ describe('media before a run', () => {
     expect(pictureDescriptorFacts({ ...list, elementsTruncated: true })).toBeUndefined()
     expect(pictureDescriptorFacts({ ...list, length: 3 })).toBeUndefined()
     expect(pictureDescriptorFacts({ ...list, typeId: 'list<MASK>' })).toBeUndefined()
+    expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: { shape: [2, 16, 64, 96] } }))
+      .toEqual({ kind: 'latent', width: 96, height: 64, sizes: ['96 x 64'] })
+    expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: {} })).toBeUndefined()
+    expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: { shape: [2, 64, 96] } })).toBeUndefined()
   })
 
   it('keeps the frames and the part of each frame that a run keeps', () => {

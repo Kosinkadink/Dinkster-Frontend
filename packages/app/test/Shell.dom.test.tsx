@@ -16,7 +16,7 @@ const installations: Record<string, InstallationFrontend> = {
   '/none': { wire: here + 1, selected: null, available: false },
 }
 
-function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void>> = new Map()) {
+function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void>> = new Map(), registrationStatus?: number) {
   let status: HomeStatus = { ...home }
   const opened: unknown[] = []
   const recorded: string[] = []
@@ -31,6 +31,7 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: Rea
     if (path === '/supervisor/engine') {
       const target = JSON.parse(String(init?.body)) as { root: string; engine: string }
       opened.push(target)
+      if (registrationStatus !== undefined) return new Response('{}', { status: registrationStatus })
       if (target.root === '/broken') return Response.json({ error: 'engine-failed', message: 'port 3639 is taken' })
       status = { ...status, state: 'starting', open: target }
       return Response.json(status)
@@ -64,6 +65,8 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: Rea
       return <div data-testid="page">
         <span data-testid="line" title={props.shell.opening()?.reason ?? ''}>{props.shell.opening()?.line}</span>
         <span data-testid="failed">{props.shell.opening()?.failed}</span>
+        <span data-testid="pause">{props.shell.recovery?.libraryPause() ?? ''}</span>
+        <span data-testid="library-error">{props.shell.recovery?.libraryError() ?? ''}</span>
       </div>
     }}
     mountEditor={async (projectId, host) => {
@@ -98,6 +101,21 @@ describe('the one app shell', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     document.body.replaceChildren()
+  })
+
+  it.each([403, 404])('watches status after registration is denied with %s without posting again', async (status) => {
+    const view = mount(undefined, undefined, status)
+    try {
+      view.shell.openProject('film', { root: '/same', engine: 'main' })
+      await vi.waitFor(() => expect(view.opened).toHaveLength(1))
+      expect(view.editors).toEqual([])
+      view.become({ state: 'ready', open: { root: '/same', engine: 'main' } })
+      await vi.waitFor(() => expect(view.editors).toEqual(['film']))
+      view.shell.openProject('next', { root: '/same', engine: 'other' })
+      view.become({ state: 'ready', open: { root: '/same', engine: 'other' } })
+      await vi.waitFor(() => expect(view.editors).toEqual(['film', 'next']))
+      expect(view.opened).toHaveLength(1)
+    } finally { view.dispose() }
   })
 
   it('leaves a deleted project and discards only its browser state after a pending editor settles', async () => {
@@ -374,5 +392,122 @@ describe('the one app shell', () => {
     await vi.waitFor(() => expect(view.navigated).toEqual(['http://127.0.0.1:3637/?dinksterProject=bookshop']))
     expect(view.editors).toEqual([])
     expect(view.opened).toEqual([])
+  })
+
+  it('waits behind library updates and moves without duplicate opens, follows moved installations, and retains library errors', async () => {
+    installations['/moved'] = { wire: here, selected: null, available: true }
+    let projectRoot = '/same'
+    let status: HomeStatus = { role: 'home', state: 'starting', detail: 'Updating library...', libraryPause: 'updating' }
+    const engineStarts: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const path = String(input)
+      if (path === '/supervisor/installations') {
+        return Response.json({ installations: Object.entries(installations).map(([root, frontend]) => ({ root, frontend })) })
+      }
+      if (path === '/supervisor/status') return Response.json(status)
+      if (/^\/supervisor\/projects\/[^/]+\/installation$/.test(path)) return Response.json({ root: projectRoot })
+      if (path === '/supervisor/engine') {
+        const target = JSON.parse(String(init?.body)) as { root: string; engine: string }
+        engineStarts.push(target)
+        status = { ...status, open: target }
+        return Response.json(status)
+      }
+      const project = /^\/api\/projects\/([^/]+)$/.exec(path)
+      if (project !== null && init?.method === 'PATCH') {
+        return Response.json(
+          {
+            error: 'Lost the library connection. Your last change may have saved; check it before trying again.',
+            code: 'disconnected',
+            message: 'Lost the library connection. Your last change may have saved; check it before trying again.',
+          },
+          { status: 503 },
+        )
+      }
+      if (project !== null) {
+        return Response.json({
+          project: { id: decodeURIComponent(project[1]!), name: 'Film', created: '2026-01-01T00:00:00Z', revision: 1, deleted: false },
+        })
+      }
+      if (/^\/api\/projects\/([^/]+)\/opened$/.test(path)) return new Response('{}', { status: 404 })
+      throw new Error(`unexpected fetch ${path}`)
+    }))
+    let shell!: ShellNavigation
+    const editors: string[] = []
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <Shell
+      home={status}
+      page={(props) => {
+        shell = props.shell
+        return <div data-testid="page">
+          <span data-testid="pause">{props.shell.recovery?.libraryPause() ?? ''}</span>
+          <span data-testid="library-error">{props.shell.recovery?.libraryError() ?? ''}</span>
+          <span data-testid="failed">{props.shell.opening()?.failed ?? ''}</span>
+        </div>
+      }}
+      mountEditor={async (projectId, host) => {
+        editors.push(projectId)
+        host.innerHTML = `<header class="dinkster-window-toolbar-host"><span class="dinkster-project-name">${projectId}</span></header><main>editor ${projectId}</main>`
+        return () => host.replaceChildren()
+      }}
+    />, root)
+    try {
+      shell.openProject('film', { root: '/same', engine: 'main', name: 'Main' }, 'Film')
+      expect(root.querySelector('[data-testid="pause"]')?.textContent).toBe('updating')
+      expect(editors).toEqual([])
+      expect(root.querySelector('[data-testid="app-shell-page"]')).not.toBeNull()
+
+      // Update finishes -> pending open continues once automatically with no duplicate mount.
+      status = { role: 'home', state: 'ready', open: { root: '/same', engine: 'main' } }
+      await vi.waitFor(() => expect(editors).toEqual(['film']), { timeout: 3000 })
+      expect(engineStarts).toEqual([{ root: '/same', engine: 'main', name: 'Main' }])
+      expect(shell.recovery?.libraryPause()).toBeUndefined()
+
+      // Move pause followed by destination registration opens at the moved destination.
+      shell.showProjects()
+      status = { role: 'home', state: 'stopped', libraryPause: 'moving' }
+      projectRoot = '/moved'
+      shell.openProject('cut', undefined, 'Cut')
+      await vi.waitFor(() => expect(shell.recovery?.libraryPause()).toBe('moving'))
+      expect(editors).toEqual(['film'])
+      status = { role: 'home', state: 'ready', open: { root: '/moved', engine: 'main' } }
+      await vi.waitFor(() => expect(editors).toEqual(['film', 'cut']), { timeout: 3000 })
+
+      // Bounded update-busy failure keeps page open and reports exact error.
+      shell.showProjects()
+      status = { role: 'home', state: 'starting', libraryPause: 'updating' }
+      shell.openProject('blocked', { root: '/same', engine: 'main', name: 'Main' }, 'Blocked')
+      await vi.waitFor(() => expect(shell.recovery?.libraryPause()).toBe('updating'))
+      status = {
+        role: 'home',
+        state: 'failed',
+        detail: 'Library update did not start: it is still in use. Nothing was changed.',
+      }
+      await vi.waitFor(() =>
+        expect(shell.recovery?.libraryError()).toBe('Library update did not start: it is still in use. Nothing was changed.'),
+      )
+      expect(root.querySelector('[data-testid="failed"]')?.textContent).toBe('Could not open')
+      expect(editors).toEqual(['film', 'cut'])
+      shell.recovery?.dismissLibraryError()
+      expect(shell.recovery?.libraryError()).toBeUndefined()
+
+      // Mid-write connection loss surfaces exact error and persists across background GET reads.
+      const { DinksterConnection } = await import('@dinkster/client')
+      const { asConnectionId } = await import('@dinkster/core')
+      const conn = new DinksterConnection({ id: asConnectionId('write-test'), baseUrl: '', clientId: 'write-test' })
+      await expect(conn.renameProject('film', 'Renamed', 1)).rejects.toThrow()
+      expect(shell.recovery?.libraryError()).toBe(
+        'Lost the library connection. Your last change may have saved; check it before trying again.',
+      )
+      await conn.getProject('film')
+      expect(shell.recovery?.libraryError()).toBe(
+        'Lost the library connection. Your last change may have saved; check it before trying again.',
+      )
+      shell.recovery?.dismissLibraryError()
+      expect(shell.recovery?.libraryError()).toBeUndefined()
+    } finally {
+      dispose()
+      delete installations['/moved']
+    }
   })
 })

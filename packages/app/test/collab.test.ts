@@ -662,6 +662,9 @@ describe('Board workspace collaboration', () => {
     }] } }).ok).toBe(true)
     const shared = await a.boards.share(document.lineage)
     const sessionId = shared.shared!.descriptor.sessionId
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(true)
     expect(b.settings.get('features.board.enabled')).toBe(true)
     b.settings.set('features.board.enabled', false)
     expect(await b.listCollabSessions()).toEqual([])
@@ -1376,10 +1379,8 @@ describe('share', () => {
     expect(published.graphs).toEqual(snapshot.graphs)
     expect(published.graphs[before.root]!.nodes.n0!.values).toEqual(incoming.graphs[before.root]!.nodes.n0!.values)
     if (part === 'slot') {
-      const compiled = app.compileTab(activeTab(app))
-      expect(compiled?.ok).toBe(false)
-      if (compiled === undefined || compiled.ok) throw new Error('required slot compiled without a variant')
-      expect(compiled.diagnostics.some((entry) => entry.code === 'prompt.missing_dynamic_choice')).toBe(true)
+      expect(published.graphs[before.root]!.nodes.n0!.dynamic?.mode?.selected).toBe('current')
+      expect(app.compileTab(activeTab(app))?.ok).toBe(true)
     }
   })
 

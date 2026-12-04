@@ -221,8 +221,10 @@ function holdsOutput(row: OptionRow): boolean {
   }
 }
 
-/** The pin type of a type choice before a variant is chosen. */
-function slotTypeOf(choice: TypeChoiceSpec): TypeExpr {
+/** An explicit choice narrows a port binding; otherwise preserve its match domain. */
+function slotTypeOf(choice: TypeChoiceSpec, selected?: string | null): TypeExpr {
+  const variant = choice.variants?.find((variant) => variant.key === selected)
+  if (variant !== undefined) return variant.type
   if (choice.typeVariable !== undefined && choice.default === undefined && choice.variants !== undefined) {
     return { kind: 'variable', templateId: choice.typeVariable, allowedTypes: choice.variants.map(({ type }) => type) }
   }
@@ -286,8 +288,8 @@ export function resolveBoundaryRoute(
       switch (row.kind) {
         case 'input':
         case 'output':
-          if (last) {
-            const route: BoundaryRoute = { side: row.kind, topItem: top, hops, terminal: { kind: 'port', slot: { ...row, id: full } } }
+          if (last || row.unavailable?.construct === true) {
+            const route: BoundaryRoute = { side: row.kind, topItem: top, hops, terminal: { kind: 'port', slot: { ...row, id: last ? full : path } } }
             // An input and an output may share an id; keep looking for the expected side.
             if (expectedSide !== undefined && row.kind !== expectedSide) {
               found ??= route
@@ -345,7 +347,7 @@ export function resolveBoundaryRoute(
         case 'typeChoice':
           if (last) {
             found = binding.kind !== 'construct'
-              ? { side: 'input', topItem: top, hops, terminal: { kind: 'port', slot: { kind: 'input', id: full, type: slotTypeOf(row), optional: true, ...(typeof row.displayName === 'string' ? { displayName: row.displayName } : {}) } } }
+              ? { side: 'input', topItem: top, hops, terminal: { kind: 'port', slot: { kind: 'input', id: full, type: slotTypeOf(row, choices?.[full] ?? _dynamic?.[full]?.selected), optional: true, ...(typeof row.displayName === 'string' ? { displayName: row.displayName } : {}) } } }
               : { side: 'input', topItem: top, hops, terminal: { kind: 'construct', row, constructPath: full } }
             break
           }
@@ -409,12 +411,18 @@ export function familyStateAt(
  * shows whole, and the first position past them. Those members stay inside
  * the definition; each subgraph node's own members come after them.
  */
-export function interiorMembersOf(group: GroupSpec, state: DynamicPortState | undefined): { readonly members: readonly string[]; readonly next: number } {
+export function interiorMembersOf(group: GroupSpec, node: NodeData, path: string, graph: GraphDef): { readonly members: readonly string[]; readonly next: number } {
   if (typeof group.grows !== 'string') return { members: [], next: 0 }
-  const members = state?.members ?? []
+  const state = node.dynamic?.[path]
+  const connected = buildGraphConnectivity(graph)(node.id)
+  const referenced = [...Object.keys(node.values), ...(connected.inputPorts?.() ?? []), ...(connected.outputPorts?.() ?? [])]
+  // An unused minimum is the bare node's empty affordance, not a member
+  // contributed by the definition ahead of this use's incoming members.
+  const members = (state?.members ?? []).filter((key, index) => group.grows !== 'link' || index >= group.minMembers ||
+    referenced.some((port) => port === `${path}.${key}` || port.startsWith(`${path}.${key}.`)))
   if (group.keys.kind === 'named') return { members, next: 0 }
   const keys = group.keys
-  return { members, next: Math.max(state?.seq ?? 0, 0, ...members.map((key) => (keyPosition(keys, key) ?? -1) + 1)) }
+  return { members, next: Math.max(group.grows === 'link' ? 0 : state?.seq ?? 0, 0, ...members.map((key) => (keyPosition(keys, key) ?? -1) + 1)) }
 }
 
 /**
@@ -854,7 +862,7 @@ export function deriveBoundarySchema(
     if (cached != null) return cached
     const node = def.nodes[binds.node]
     if (!node) {
-      fail('boundary.danglingNode', `${describe} binds missing node '${binds.node}'`)
+      fail('boundary.danglingNode', `${describe} binds missing node '${binds.node}'`, { graphId: graph.id, nodeId: binds.node })
       return undefined
     }
     const schema = resolveNode(node)
@@ -877,7 +885,7 @@ export function deriveBoundarySchema(
       if (currentItem !== undefined && !knownTypes.has(currentItem.id)) knownTypes.set(currentItem.id, freshenType(route.terminal.slot.type, binds.node, typeBindingsFor(node, route)))
       if (route.terminal.slot.unavailable !== undefined) {
         fail(route.terminal.slot.unavailable.code, `${describe}: ${route.terminal.slot.unavailable.message}`, route.terminal.slot.unavailable.source)
-        if (!route.terminal.slot.unavailable.inactive) return undefined
+        if (!route.terminal.slot.unavailable.inactive || route.terminal.slot.unavailable.construct === true) return undefined
         inactiveBindings.add(binds)
       }
     }
@@ -1019,7 +1027,7 @@ export function deriveBoundarySchema(
     if (derived.kind === 'group' && row.kind === 'group') {
       const occupied = groupTargets.map((target) => ({
         row: target.row,
-        members: interiorMembersOf(target.row, target.node.dynamic?.[target.path]).members,
+        members: interiorMembersOf(target.row, target.node, target.path, graph).members,
       }))
       const usedNames = new Set(occupied.flatMap((target) => target.members))
       const keys = derived.keys.kind === 'named'
@@ -1185,7 +1193,9 @@ export function deriveBoundarySchema(
     if (route.terminal.kind !== 'port') continue
     const inner = route.terminal.slot as InputSpec
     const promoted = (item.promoted === true || inner.secret === true) && inner.widget !== undefined
-    const primaryType = freshenType(inner.type, item.binds.node, typeBindingsFor(node, route))
+    const primaryType = inner.type.kind === 'concrete' ? inner.type :
+      definitionTypes().portTypeOf(node.id, 'input', item.binds.port, true) ??
+        freshenType(inner.type, item.binds.node, typeBindingsFor(node, route))
     const shared = item.alsoBinds?.length ? definitionTypes().fanTypeOf(item.id, primaryType.kind === 'variable') : undefined
     // Fan-out: the primary binding supplies the widget;
     // each additional target must resolve structurally (errors skip the
@@ -1313,7 +1323,7 @@ export function deriveBoundarySchema(
       const binding = item.binds
       const node = def.nodes[binding.node]
       if (node === undefined) {
-        fail('boundary.danglingNode', `boundary output '${item.id}' binds missing node '${binding.node}'`)
+        fail('boundary.danglingNode', `boundary output '${item.id}' binds missing node '${binding.node}'`, { graphId: graph.id, nodeId: binding.node })
         continue
       }
       const schema = resolveNode(node)
@@ -1539,7 +1549,7 @@ export function deriveBoundarySchema(
       id: item.id,
       ...(item.displayName !== undefined ? { displayName: item.displayName } : {}),
       type: knownTypes.get(item.id) ?? { kind: 'wildcard' as const },
-      unavailable: problem,
+      unavailable: item.binds.kind === 'construct' ? { ...problem, construct: true as const } : problem,
     }
     derivedItems.push(boundaryItems(def.boundary, 'inputs').includes(item)
       ? { ...row, kind: 'input', optional: true, ...(!problem.inactive ? { sent: false } : {}) }

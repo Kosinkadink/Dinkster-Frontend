@@ -9,7 +9,8 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import type { Json } from '../format/document.js'
 import { isReplacementRule, type ReplacementRule } from '../replace/model.js'
-import { allRowsOf, canonicalTypeIdOf, inputsOf, isUpstreamSpec, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf, UPSTREAM_SETTINGS } from './model.js'
+import { isImportRule, type ImportRule } from '../replace/import-model.js'
+import { allRowsOf, canonicalTypeIdOf, inputsOf, isFormulaSpec, isUpstreamSpec, KNOWN_VALUE_LIMITS, outputsOf, scopeRowsOf, UPSTREAM_SETTINGS } from './model.js'
 import { checkBody, formulaTablesOf, isLayoutId, isMemberKey, isOptionKey, isRowId, isVariantKey, MAX_GROUP_MEMBERS } from './body.js'
 import { isCanonicalUnsafeInteger } from './numeric-step.js'
 import { isComboValue } from './combo-options.js'
@@ -111,6 +112,7 @@ interface WireEntry {
   /** Typed primitive identity output declaration. */
   readonly knownValue?: unknown
   readonly mirror?: unknown
+  readonly mediaFacts?: unknown
   /** Exact list count or its declared input/group source. */
   readonly listCount?: unknown
   /** Compatibility-only presentation marker. */
@@ -1419,6 +1421,11 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
   const represents = decodeOutputRepresents(entry.represents)
   const knownValue = decodeOutputKnownValue(entry.knownValue)
   const mirror = entry.mirror === undefined ? undefined : wireFormula(entry.mirror, 'output.mirror')
+  const mediaFacts = entry.mediaFacts === undefined ? undefined : Object.fromEntries(
+    Object.entries(wireObject(entry.mediaFacts, 'output.mediaFacts')).map(([name, formula]) => {
+      if (!['width', 'height', 'frames', 'fps', 'duration'].includes(name)) throw new Error(`unknown media fact '${name}'`)
+      return [name, wireFormula(formula, `output.mediaFacts.${name}`)]
+    }))
   if (mirror !== undefined && (represents !== undefined || knownValue !== undefined)) {
     throw new Error(`output '${id}' mirror cannot overlap another estimate`)
   }
@@ -1433,6 +1440,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
     ...(represents !== undefined ? { represents } : {}),
     ...(knownValue !== undefined ? { knownValue } : {}),
     ...(mirror !== undefined ? { mirror } : {}),
+    ...(mediaFacts !== undefined ? { mediaFacts } : {}),
     ...(listCount !== undefined ? { listCount } : {}),
   }
 }
@@ -1741,7 +1749,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
   'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'sourceFilename', 'fileReader', 'seed',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'automaticFallbackSafe', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret',
 ]
 
 /** A port's label, literal or worked out by formula, and whether it shows. */
@@ -1781,6 +1789,9 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
   if (typeof automatic === 'string') throw new Error(`${where}.automatic must be a formula or a lookup`)
   if (automatic !== undefined && !isUpstreamSpec(automatic) && (entry['default'] === undefined || entry['default'] === null)) {
     throw new Error(`${where}.automatic needs a default`)
+  }
+  if (entry['automaticFallbackSafe'] === true && (automatic === undefined || !isFormulaSpec(automatic))) {
+    throw new Error(`${where}.automaticFallbackSafe needs a formula`)
   }
   const tooltip = wireOptionalString(entry['tooltip'], `${where}.tooltip`)
   const decoded = decodeInput(
@@ -1851,6 +1862,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
       ? { disabledReason: wireFormulated<string>(entry['disabledReason'], `${where}.disabledReason`, 'string') }
       : {}),
     ...(automatic !== undefined ? { automatic } : {}),
+    ...(entry['automaticFallbackSafe'] === undefined ? {} : { automaticFallbackSafe: wireBoolean(entry['automaticFallbackSafe'], `${where}.automaticFallbackSafe`, false) }),
     ...acceptsStorageOf({ role: 'input', acceptsStorage: entry['acceptsStorage'] }, where),
     ...acceptsStreamOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsStream') ? { acceptsStream: entry['acceptsStream'] } : {}) }, where),
     ...acceptsListOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsList') ? { acceptsList: entry['acceptsList'] } : {}) }, where),
@@ -1859,7 +1871,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 }
 
 const OUTPUT_FIELDS = [
-  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'listCount',
+  'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'mediaFacts', 'listCount',
   'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible',
 ]
 
@@ -2103,15 +2115,17 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       const options = wireList(entry['options'], `${where}.options`).map((raw, index) => {
         const optionWhere = `${where}.options[${index}]`
         const option = wireObject(raw, optionWhere)
-        rejectUnknownFields(option, ['key', 'rows', 'label'], optionWhere)
+        rejectUnknownFields(option, ['key', 'rows', 'label', 'info'], optionWhere)
         const key = option['key']
         if (!isOptionKey(key)) throw new Error(`${optionWhere}.key must be printable ASCII words separated by single spaces`)
         if (keys.has(key)) throw new Error(`${where}: choice ${id} declares option '${key}' twice`)
         keys.add(key)
         const label = wireOptionalString(option['label'], `${optionWhere}.label`)
+        const info = wireOptionalString(option['info'], `${optionWhere}.info`)
         return {
           key,
           ...(label !== undefined ? { label } : {}),
+          ...(info !== undefined ? { info } : {}),
           rows: decodeOptionRows(nodeType, option['rows'] ?? [], `${optionWhere}.rows`, diags, sharedScope),
         }
       })
@@ -2280,7 +2294,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     const idempotent = wire.idempotent !== false
     const additionalInputs = wire.additionalInputs === undefined ? undefined : wireType(wire.additionalInputs, 'additionalInputs')
     const deprecation = decodeDeprecation(nodeType, wire.deprecation, diags)
-    const replacements = decodeReplacements(nodeType, wire.replacements, diags)
+    const { replacements, importRules } = decodeReplacements(nodeType, wire.replacements, diags)
     const searchVisibility = decodeSearchVisibility(nodeType, wire.searchVisibility, diags)
     const searchTerms = Array.isArray(wire.searchTerms) && wire.searchTerms.every((term) => typeof term === 'string') ? ([...wire.searchTerms] as string[]) : []
     const executionArms = Array.isArray(wire.executionArms)
@@ -2327,6 +2341,7 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
       ...(wire.hasDocs === true ? { hasDocs: true } : {}),
       ...(deprecation !== undefined ? { deprecation } : {}),
       ...(replacements !== undefined ? { replacements } : {}),
+      ...(importRules !== undefined ? { importRules } : {}),
       ...(searchVisibility !== undefined ? { searchVisibility } : {}),
       searchTerms,
       ext: {
@@ -2730,19 +2745,36 @@ function decodeSearchVisibility(nodeType: string, wire: unknown, diags: Diagnost
 }
 
 /** Malformed migration advice must not hide an otherwise valid current node. */
-function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]): readonly ReplacementRule[] | undefined {
-  if (wire === undefined) return undefined
+function decodeReplacements(nodeType: string, wire: unknown, diags: Diagnostic[]): {
+  readonly replacements?: readonly ReplacementRule[]
+  readonly importRules?: readonly ImportRule[]
+} {
+  if (wire === undefined) return {}
   if (!Array.isArray(wire)) {
     diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements is not an array`))
-    return undefined
+    return {}
   }
   const rules: ReplacementRule[] = []
+  const importRules: ImportRule[] = []
   for (const [i, rule] of wire.entries()) {
+    if (isImportRule(rule)) {
+      const source = parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+      const open = rule.kind === 'repeat' ? parseDinksterSchema(rule.open, { body: rule.openBody }).schema : undefined
+      if (source !== undefined && (rule.kind !== 'repeat' || open !== undefined) &&
+        (rule.kind !== 'join' || rule.joins.every((join) =>
+          inputsOf(source).some((input) => input.id === join.input) && outputsOf(source).some((output) => output.id === join.output)))) {
+        importRules.push(rule)
+        continue
+      }
+    }
     if (isReplacementRule(rule) && (rule.sourceBody === undefined ||
       parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema !== undefined)) rules.push(rule)
     else diags.push(diag('warning', 'schema', 'schema.dinkster.badReplacements', `${nodeType}: replacements[${i}] is malformed`))
   }
-  return rules.length > 0 ? rules : undefined
+  return {
+    ...(rules.length > 0 ? { replacements: rules } : {}),
+    ...(importRules.length > 0 ? { importRules } : {}),
+  }
 }
 
 // ---------------------------------------------------------------------------

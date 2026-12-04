@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DINKSTER_REF: 36d28541199fec609ba4fcd118e5cc92620614b4
+  DINKSTER_REF: 6d87cfab4b0e45a410a2d27619830e151f0ccb09
 
 jobs:
   fast:
@@ -168,11 +168,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
       - name: Install Chromium
         timeout-minutes: 3
         run: pnpm --filter @dinkster/e2e exec playwright install chromium

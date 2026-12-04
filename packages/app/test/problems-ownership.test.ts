@@ -650,8 +650,10 @@ describe('workflow asset presence', () => {
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
       { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
     ])
-    vi.spyOn(backend.connection, 'fetchAssetLocations').mockImplementation(async (digest) =>
-      digest === first.digest ? ['/original/portrait.png', '/relocated/portrait.png'] : ['/other/portrait.png'])
+    vi.spyOn(backend.connection, 'fetchAssetLocationsBatch').mockImplementation(async (digests) => new Map(
+      digests.map((digest) => [digest, digest === first.digest
+        ? [{ storage: 'vault' as const, path: '/original/portrait.png' }, { storage: 'vault' as const, path: '/relocated/portrait.png' }]
+        : [{ storage: 'vault' as const, path: '/other/portrait.png' }]])))
     await app.openDocument({ ...document, meta: { ext: { unrelated: { keep: true } } } }, 'Assets')
     const tab = app.activeTab()!
     app.setTabTarget(tab.id, backend.id)
@@ -720,8 +722,8 @@ describe('workflow asset presence', () => {
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
       { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
     ])
-    const pending = deferred<readonly string[]>()
-    const paths = vi.spyOn(backend.connection, 'fetchAssetLocations').mockReturnValue(pending.promise)
+    const pending = deferred<ReadonlyMap<string, readonly { storage: 'vault'; path: string }[]>>()
+    const paths = vi.spyOn(backend.connection, 'fetchAssetLocationsBatch').mockReturnValue(pending.promise)
     await app.openDocument({ ...document, meta: { ext: { 'dinkster.assetLocations': { version: 1, observations: [{
       graph: 'g0', node: 'n0', input: 'a', index: 0, digest: other.digest, machine: 'Wrong identity', paths: ['/do/not/read'],
     }] } } } }, 'Assets')
@@ -735,7 +737,7 @@ describe('workflow asset presence', () => {
       { digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'missing' },
     ])
     app.setTabTarget(tab.id, empty.id)
-    pending.resolve(['/stale/location'])
+    pending.resolve(new Map([[first.digest, [{ storage: 'vault', path: '/stale/location' }]]]))
     await vi.waitFor(() => expect(app.problems.get().filter((entry) => entry.code === 'asset.availability.missing')).toHaveLength(3))
     expect(app.problems.get().some((entry) => entry.data?.['lastKnownMachine'] !== undefined)).toBe(false)
     expect(JSON.stringify(app.exportDocument(tab.id))).not.toContain('/stale/location')
