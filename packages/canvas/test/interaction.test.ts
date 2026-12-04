@@ -3148,7 +3148,9 @@ describe('small flow node wire gestures', () => {
     ['dinkster.utilities.or_else', 'values.2', 'EmptyImage', true],
     ['dinkster.utilities.only_if', 'condition', 'PrimitiveInt', false],
     ['dinkster.utilities.only_if', 'condition', 'PrimitiveBoolean', true],
-  ])('only offers and connects a compatible %s %s wire from %s', (type, target, producer, accepted) => {
+    ['dinkster.utilities.or_else', 'values.1', 'PrimitiveInt', true],
+    ['dinkster.utilities.or_else', 'values.1', 'PrimitiveInt', false, true],
+  ] as const)('only offers and connects a compatible %s %s wire from %s', (type, target, producer, accepted, sibling?: boolean) => {
     const loaded = loadDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'flow-wire', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Flow', nextOrdinal: 4, nodes: {
@@ -3157,6 +3159,7 @@ describe('small flow node wire gestures', () => {
         flow: { id: 'flow', type, values: {}, dynamic: { values: { members: ['1', '2'], seq: 2 } } },
       }, links: {
         first: { id: 'first', from: { node: 'image', port: 'out0' }, to: { node: 'flow', port: type.endsWith('or_else') ? 'values.1' : 'value' } },
+        ...(sibling ? { second: { id: 'second', from: { node: 'image', port: 'out0' }, to: { node: 'flow', port: 'values.2' } } } : {}),
       }, nets: {}, reroutes: {} } },
       view: { graphs: { g0: { nodes: {
         image: { position: { x: 0, y: 0 } }, candidate: { position: { x: 0, y: 300 } }, flow: { position: { x: 400, y: 100 } },
@@ -3182,7 +3185,14 @@ describe('small flow node wire gestures', () => {
       expect(Object.values(store.doc.graphs.g0!.links).map((link) => [link.from, link.to])).toContainEqual([
         { node: 'candidate', port: 'out0' }, { node: 'flow', port: target },
       ])
-      expect(store.doc.graphs.g0!.links.first).toEqual(before.graphs.g0!.links.first)
+      if (target === 'values.1') {
+        const swapped = store.doc.graphs.g0!.links
+        expect(Object.keys(swapped)).toHaveLength(1)
+        expect(store.undo()).toBe(true)
+        expect(store.doc.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+        expect(store.redo()).toBe(true)
+        expect(store.doc.graphs.g0!.links).toEqual(swapped)
+      } else expect(store.doc.graphs.g0!.links.first).toEqual(before.graphs.g0!.links.first)
     } else {
       expect(store.doc).toEqual(before)
     }

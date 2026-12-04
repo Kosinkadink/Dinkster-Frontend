@@ -254,7 +254,7 @@ it('chooses secrets on cards and in App View without storing credentials or acce
   const principal = createSignal(0)
   Object.defineProperty(backend.connection, 'principalGeneration', { value: principal })
   const presence = { name: 'original', set: true, source: 'account' as const, fallback: false, canManageDeployment: false }
-  vi.spyOn(backend.connection, 'fetchSecretNames').mockResolvedValue({ names: ['original', 'saved'], canManageDeployment: false })
+  const names = vi.spyOn(backend.connection, 'fetchSecretNames').mockResolvedValue({ names: ['original', 'saved'], canManageDeployment: false })
   vi.spyOn(backend.connection, 'fetchSecretPresence').mockResolvedValue(presence)
   const save = vi.spyOn(backend.connection, 'saveSecret').mockRejectedValue(new Error('Never display this server detail'))
   const input = { graphId: 'g0', nodeId: 'n0', inputId: 'credential' }
@@ -297,12 +297,24 @@ it('chooses secrets on cards and in App View without storing credentials or acce
       expect(dialog().textContent).not.toContain('typed-credential')
       expect(password.value).toBe('typed-credential')
       button('Cancel').click()
-      await open()
+      await Promise.resolve()
+      let finishNames!: (value: { names: readonly string[]; canManageDeployment: boolean }) => void
+      names.mockImplementationOnce(() => new Promise((resolve) => { finishNames = resolve }))
+      root.querySelector<HTMLButtonElement>('[data-testid="exposed-widget-editor"]')!.click()
+      expect(dialog().querySelector('input[type="password"]')).not.toBeNull()
       expect(dialog().querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe('')
       const name = dialog().querySelector<HTMLInputElement>('input[role="combobox"]')!
-      name.value = 'saved'
-      name.dispatchEvent(new Event('input', { bubbles: true }))
+      name.click()
+      const savedOption = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'saved')!
+      const keptOption = savedOption()
+      expect(keptOption).toBeDefined()
+      finishNames({ names: ['added', 'original', 'saved'], canManageDeployment: false })
+      await vi.waitFor(() => expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toContain('added'))
+      expect(savedOption()).toBe(keptOption)
+      savedOption().click()
       await vi.waitFor(() => expect(button('Use secret')?.disabled).toBe(false))
+      expect(dialog().querySelector('input[role="combobox"]')).toBe(name)
+      expect(dialog().textContent).not.toContain('Loading')
       button('Use secret').click()
       await vi.waitFor(() => expect(document.querySelector('dialog')).toBeNull())
       if (surface === 'board') {

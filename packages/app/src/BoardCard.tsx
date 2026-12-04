@@ -3,6 +3,7 @@ import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { CanvasSeedModeIcon, ProductBoardCard, ProductBoardPresence, ProductButton } from '@dinkster/ui'
 import { For, Show, batch, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { createStore, reconcile } from 'solid-js/store'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
 import { ExposedParameterInput, ExposedParameterRow, isBooleanParameter } from './AppView.js'
 import { ExposedAssetField } from './ExposedAssetField.js'
@@ -11,10 +12,11 @@ import { ExposedWidgetEditorField, exposedEditorField, exposedInlineEditor, type
 import { AppWidgetPreview } from './AppWidgetPreview.js'
 import { ControllerModeMenu } from './ControllerModeMenu.js'
 import { executionStatusLabel } from './ExecutionActivityCard.js'
-import { appViewWidgetPresentation, buildParamRows, comboOptions, fetchRemoteComboOptions, parameterValueEditable, type ParamRow } from './app-view-rows.js'
+import { appViewWidgetPresentation, buildParamRows, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { applyCardInputs, boardTakeValues, cardEditorWrites, cardInputAcceptsMedia, type BoardEntry } from './board-workspace.js'
 import { ProductNotice } from './ProductForm.js'
-import { ProductSelect } from './ProductSelect.js'
+import { ProductSelect, type ProductSelectOption } from './ProductSelect.js'
+import { createComboChoices } from './editors/ComboEditorImplementation.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
 import { actorLabel, type RemotePresence } from './collab-presence.js'
@@ -85,10 +87,12 @@ function BoardCardInput(props: {
       window.removeEventListener('resize', place)
     })
   })
-  const [remote, setRemote] = createSignal<readonly { value: Json; label: string }[]>()
-  let abort: AbortController | undefined
   let live = true
-  onCleanup(() => { live = false; abort?.abort() })
+  onCleanup(() => { live = false })
+  const choices = createMemo(() => props.row.spec && createComboChoices({
+    spec: props.row.spec, initial: undefined, tick: props.app.backendsTick,
+    client: () => props.backend.scopedClient, commitPending: () => false, loadOnMount: false,
+  }))
   const commit = async (value: Json, stillWanted: () => boolean = () => true): Promise<boolean> => {
     if (!live || !stillWanted()) return false
     const spec = props.row.spec!
@@ -96,23 +100,18 @@ function BoardCardInput(props: {
     setError(problem)
     return problem === undefined && props.commit(props.row, value)
   }
-  const loadOptions = () => {
-    const spec = props.row.spec?.remote
-    if (!spec) return
-    abort?.abort()
-    const request = new AbortController()
-    abort = request
-    const client = props.backend.scopedClient
-    const authority = client.remoteChoiceAuthority()
-    void fetchRemoteComboOptions(spec.route, (route, options) => client.remoteChoices(route, options), request.signal, spec)
-      .then((options) => {
-        if (live && !request.signal.aborted && client.remoteChoiceAuthority() === authority) { setRemote(options); setError(undefined) }
-      }).catch((reason) => {
-        if (live && !request.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason))
-      })
-  }
-  const options = () => remote() ?? comboOptions(props.row.spec!)
+  const options = () => choices()?.availableOptions() ?? []
   const selected = () => options().findIndex((option) => jsonSameValue(option.value, props.row.value))
+  const optionId = (value: Json) => `value:${JSON.stringify(value)}`
+  const [selectOptions, setSelectOptions] = createStore<ProductSelectOption<Json>[]>([])
+  createEffect(() => setSelectOptions(reconcile([
+    ...(selected() < 0 ? [{ id: 'stored', label: String(props.row.value ?? ''), value: props.row.value ?? null, disabled: true }] : []),
+    ...options().map((option) => ({ id: optionId(option.value), ...option })),
+  ], { key: 'id' })))
+  const readError = () => {
+    const state = choices()?.remote()
+    return state?.state === 'stale' || state?.state === 'unavailable' ? state.message : undefined
+  }
   const input = () => <ExposedParameterInput row={props.row} labelId={labelId} draftScopeId={labelId} onCommit={commit}
     onError={setError} onDraftActive={() => undefined}
     editor={<ExposedWidgetEditorField app={props.app} backend={props.backend} row={props.row} labelId={labelId} open={() => props.openEditor(props.row)} />}
@@ -128,11 +127,8 @@ function BoardCardInput(props: {
         const row = props.row
         return () => live && props.backend === backend && props.row === row && props.app.backends.get().includes(backend)
       }} onCommit={commit} />}
-    combo={<ProductSelect class="app-view-control" ariaLabelledBy={labelId} selectedId={selected() < 0 ? 'stored' : String(selected())}
-      options={[
-        ...(selected() < 0 ? [{ id: 'stored', label: String(props.row.value ?? ''), value: props.row.value ?? null, disabled: true }] : []),
-        ...options().map((option, index) => ({ id: String(index), ...option })),
-      ]} onFocus={loadOptions} onPointerDown={loadOptions}
+    combo={<ProductSelect class="app-view-control" ariaLabelledBy={labelId} selectedId={selected() < 0 ? 'stored' : optionId(props.row.value!)}
+      options={selectOptions} onFocus={() => choices()?.load()} onPointerDown={() => choices()?.load()}
       onSelectAsync={(option, current) => commit(option.value, current)} />} />
   return <ExposedParameterRow head={<>
       <Show when={isBooleanParameter(props.row)}>{input()}</Show>
@@ -152,7 +148,7 @@ function BoardCardInput(props: {
       </Show>
     </>}>
     <Show when={!isBooleanParameter(props.row)}><div data-board-input-key={exposedKey(props.row.entry)}>{input()}</div></Show>
-    <Show when={error()}>{(message) => <ProductNotice tone="error">{message()}</ProductNotice>}</Show>
+    <Show when={error() ?? readError()}>{(message) => <ProductNotice tone="error">{message()}</ProductNotice>}</Show>
   </ExposedParameterRow>
 }
 

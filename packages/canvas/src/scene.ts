@@ -81,6 +81,7 @@ import {
   type LookupCallSpec,
   type MaterializeFrame,
   type NodeData,
+  type NodeId,
   type NodeProgress,
   type NodeSchema,
   type OccurrenceLinkEndpoint,
@@ -136,6 +137,12 @@ interface PositionedSceneCacheEntry {
 
 const positionedSceneCache = new WeakMap<GraphDef, PositionedSceneCacheEntry>()
 const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, BuildSceneInput>()
+const replacementTypesByInterface = new WeakMap<ElaboratedInterface, (port: string) => TypeExpr | undefined>()
+
+/** The socket stays occupied, but its current driver does not constrain the replacement wire. */
+export function replacementInputType(node: SceneNode, port: string): TypeExpr | undefined {
+  return node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port)
+}
 
 const snapshotGraph = (graph: GraphDef): Readonly<Record<string, unknown>> => Object.fromEntries(
   Object.entries(graph).map(([key, value]) => [
@@ -1132,12 +1139,30 @@ export function buildScene(input: BuildSceneInput): Scene {
   const { constraints: parentConstraints, types: parentInputTypes, boundaryTypes } = effective === undefined
     ? { constraints: [], types: new Map<EffectiveLinkIdentity, TypeExpr>(), boundaryTypes: [] }
     : projectedParentTypes(input.document, input.resolve, effective, def.id, input.occurrence?.owner)
-  const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, {
-    resolveNode: (node) => resolveNode(input.graphId, node, sourcePath),
+  const solveOptions = {
+    resolveNode: (node: NodeData) => resolveNode(input.graphId, node, sourcePath),
     connectivityOf,
     projectedInputs: parentConstraints,
     boundaryTypes,
-  })
+  }
+  const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, solveOptions)
+  const replacementTypes = new Map<string, TypeExpr | undefined>()
+  const replacementInputType = (node: NodeId, port: string): TypeExpr | undefined => {
+    // A definition connect does not displace a driver projected from a parent.
+    if (!baseConnectivityOf(node).isInputConnected(port) || projectedInputs.get(node)?.has(port)) return undefined
+    const key = JSON.stringify([node, port])
+    if (!replacementTypes.has(key)) {
+      const displaced = (to: LinkEndpoint) => isPortEndpoint(to) && to.node === node && to.port === port
+      // The socket remains occupied in the proposed edit. Drop the old
+      // type constraint, not the connectivity that keeps the socket live.
+      const next = solveGraphTypes({ ...effectiveGraph,
+        links: Object.fromEntries(Object.entries(effectiveGraph.links).filter(([, link]) => !displaced(link.to))),
+        nets: Object.fromEntries(Object.entries(effectiveGraph.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter((sink) => !displaced(sink)) }])),
+      }, input.resolve, { ...solveOptions, unboundSlot: (id, key) => id === node && key === port })
+      replacementTypes.set(key, next.portTypeOf(node, 'input', port))
+    }
+    return replacementTypes.get(key)
+  }
   // Definition-owned identities (the shown body graph's own links and net
   // sinks) keep their ordinary scene ids so every selection/gesture seam
   // stays on the prior definition command paths; only occurrence-owned
@@ -1387,6 +1412,9 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(elaborated !== undefined ? { elaborated } : {}),
         }).rows.filter((row) => row.kind === 'widget')
       : undefined
+    if (elaborated && layout.pins.some((pin) => pin.direction === 'in' && (pin.matchVariable !== undefined || pin.dynamicSlot !== undefined))) {
+      replacementTypesByInterface.set(elaborated, (port) => replacementInputType(node.id, port))
+    }
     const previewOutputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
       .filter((item) => item.kept === undefined && item.wireable !== false && item.spec.preview === true)
       .map((item) => item.spec)

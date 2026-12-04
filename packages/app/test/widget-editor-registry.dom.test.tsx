@@ -3,7 +3,7 @@ import { createSignal as createSolidSignal } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createWidgetRegistry } from '@dinkster/widgets'
 import { asLinkId, asNodeId, asPortId, coreCommandRegistry, createSignal, DocumentStore, importLitegraph, inputsOf, parseDinksterSchema, type CompileArtifact, type Json } from '@dinkster/core'
-import type { ExecutionState } from '@dinkster/client'
+import type { ExecutionState, MountSettings } from '@dinkster/client'
 import type { AppState, Tab } from '../src/app-state.js'
 import { WidgetEditor, type WidgetEditorProps, type WidgetEditorState } from '../src/WidgetEditor.js'
 import { CurveSpace, SaveTargetSpace } from '../src/InNodeEditorSpaces.js'
@@ -473,17 +473,32 @@ it('chooses a usable folder directly, retains unavailable selections and retries
   const tab = { store } as unknown as Tab
   const registry = createWidgetRegistry()
   let fail = false
+  let hold = false
+  let inserted = false
+  const pending: (() => void)[] = []
+  const principalGeneration = createSignal(0)
+  let mountsChanged = () => {}
+  const connection = {
+    principalGeneration,
+    onMountsChanged: (read: () => void) => { mountsChanged = read; return () => { mountsChanged = () => {} } },
+    fetchModelSettings: async () => ({ locations: [] }),
+    fetchMountSettings: async (): Promise<MountSettings> => {
+      const settings = { activeOutputMount: 'archive', mountChangesAllowed: false, mounts: [
+        ...(inserted ? [{ id: 'new-folder', mode: 'readwrite' as const, state: 'ready' as const }] : []),
+        { id: 'archive', mode: 'readwrite' as const, state: 'ready' as const },
+        { id: 'reference', mode: 'read' as const, state: 'ready' as const },
+        { id: 'offline', mode: 'readwrite' as const, state: 'missing' as const },
+        { id: 'denied', mode: 'readwrite' as const, state: 'ready' as const, saveError: 'Cannot save here: Permission denied' },
+      ] }
+      if (hold) await new Promise<void>((resolve) => pending.push(resolve))
+      if (fail) throw new Error('/private/folder')
+      return settings
+    },
+  }
   const app = {
     widgetRegistry: registry,
     widgetRegistryForTab: () => registry,
-    backendForTab: () => ({ protocol: 'dinkster', connection: { onMountsChanged: () => () => {}, fetchModelSettings: async () => ({ locations: [] }), fetchMountSettings: async () => {
-      if (fail) throw new Error('Failed read')
-      return { outputMount: 'archive', mounts: [
-      { id: 'archive', mode: 'readwrite', state: 'ready' },
-      { id: 'reference', mode: 'read', state: 'ready' },
-      { id: 'offline', mode: 'readwrite', state: 'missing' },
-      { id: 'denied', mode: 'readwrite', state: 'ready', saveError: 'Cannot save here: Permission denied' },
-    ] } } } }),
+    backendForTab: () => ({ protocol: 'dinkster', connection }),
     dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command),
   } as unknown as AppState
   const root = document.createElement('div')
@@ -503,11 +518,39 @@ it('chooses a usable folder directly, retains unavailable selections and retries
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs.g0!.nodes.n1!.values.mount).toBeNull()
   dispose()
+  hold = true
+  dispose = open()
+  expect(options().map((option) => option.textContent)).toEqual(['Default output folder', 'archive'])
+  expect(root.textContent).not.toContain('Loading folders')
+  const kept = options()[1]!
+  pending.splice(0).forEach((resolve) => resolve())
+  inserted = true
+  mountsChanged()
+  pending.splice(0).forEach((resolve) => resolve())
+  await vi.waitFor(() => expect(options().map((option) => option.textContent)).toEqual(['Default output folder', 'new-folder', 'archive']))
+  expect(options()[2]).toBe(kept)
+  mountsChanged()
+  const retired = pending.splice(0)
+  principalGeneration.update((value) => value + 1)
+  expect(options()).toHaveLength(0)
+  retired.forEach((resolve) => resolve())
+  await Promise.resolve()
+  expect(options()).toHaveLength(0)
+  pending.splice(0).forEach((resolve) => resolve())
+  await vi.waitFor(() => expect(options()).toHaveLength(3))
+  dispose()
+  hold = false
+  inserted = false
   store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'mount', value: 'offline' } })
   fail = true
   dispose = open()
   await vi.waitFor(() => expect(root.textContent).toContain('Could not load folders'))
+  expect(options().some((option) => option.textContent === 'archive')).toBe(true)
+  expect(root.textContent).not.toContain('/private/folder')
+  dispose()
+  dispose = open()
   expect(options()).toHaveLength(0)
+  await vi.waitFor(() => expect(root.textContent).toContain('Could not load folders'))
   fail = false
   Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Try again')!.click()
   await vi.waitFor(() => expect(options()).toHaveLength(3))

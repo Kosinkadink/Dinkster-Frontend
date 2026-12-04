@@ -23,6 +23,7 @@
   "canvas.path.unnamed": "New Subgraph",
   "collab.guest": "Guest",
   "collab.guest.numbered": "Guest {number}",
+  "collab.loading": "Loading shared sessions",
   "common.clearSearch": "Clear search",
   "folders.choiceLoading": "Loading folder choice",
   "folders.choiceFailed": "Could not load folder choice",

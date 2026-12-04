@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, Index, onCleanup, onMount, Show, untrack } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
 import X from 'lucide-solid/icons/x'
 import Folder from 'lucide-solid/icons/folder'
@@ -7,6 +7,7 @@ import {
   ProductButton, ProductErrorBanner, ProductField, ProductFieldError, ProductIconButton, ProductPanel,
   ProductPathInput, ProductProjectHeader, ProductProjectSection, ProductSelect,
   ProductSwitch,
+  createPageLoad, retainedPageRead,
 } from '@dinkster/ui'
 import { requestFailure, requestFetch } from '@dinkster/client'
 import { createFolderChooser } from '../ChooseFolder.js'
@@ -36,30 +37,30 @@ function SourceFields(props: {
   const message = useAppMessage()
   const kind = createMemo(() => props.kind ?? sourceKind(props.value.location))
   const address = createMemo(() => props.value.location.trim())
-  const [refs, setRefs] = createSignal<readonly string[]>([])
-  const [lookupError, setLookupError] = createSignal<string>()
+  const refs = createPageLoad<{ readonly refs: readonly string[]; readonly defaultBranch: string | null } | undefined>()
+  const lookupError = () => refs.error() ? message('installations.development.refsFailed') : undefined
   let input!: HTMLInputElement
   onMount(() => { if (props.autofocus) input.focus() })
   createEffect(() => {
     const location = address()
-    setRefs([])
-    setLookupError(undefined)
-    if (kind() !== 'git' || !location) return
+    const sourceKind = kind()
     const controller = new AbortController()
-    const timer = setTimeout(async () => {
-      try {
+    onCleanup(() => controller.abort())
+    untrack(() => { void refs.load(retainedPageRead(fetch, JSON.stringify(['git-refs', sourceKind, location]), async () => {
+        if (sourceKind !== 'git' || !location) return undefined
+        await new Promise<void>((resolve) => setTimeout(resolve, 250))
+        controller.signal.throwIfAborted()
         const response = await fetchRequest(`/supervisor/installations/git-refs?${new URLSearchParams({ address: location })}`, { cache: 'no-store', signal: controller.signal })
         if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
         const result = await response.json() as { branches: string[]; tags: string[]; defaultBranch: string | null; refusal: unknown }
-        if (controller.signal.aborted) return
-        if (result.refusal) { setLookupError(message('installations.development.refsFailed')); return }
-        setRefs([...new Set([...result.branches, ...result.tags])])
-        if (!props.value.version && result.defaultBranch) props.onChange({ ...props.value, version: result.defaultBranch })
-      } catch {
-        if (!controller.signal.aborted) setLookupError(message('installations.development.refsFailed'))
-      }
-    }, 250)
-    onCleanup(() => { clearTimeout(timer); controller.abort() })
+        controller.signal.throwIfAborted()
+        if (result.refusal) throw new Error(message('installations.development.refsFailed'))
+        return { refs: [...new Set([...result.branches, ...result.tags])], defaultBranch: result.defaultBranch }
+      }), { loading: false }).then(() => {
+        const branch = refs.value()?.defaultBranch
+        if (!controller.signal.aborted && !props.value.version && branch) props.onChange({ ...props.value, version: branch })
+      })
+    })
   })
   const changeLocation = (location: string) => props.onChange({ ...props.value, location, version: '',
     live: sourceKind(location) === sourceKind(props.value.location) && props.value.live })
@@ -101,7 +102,7 @@ function SourceFields(props: {
     <Show when={kind() === 'git'}>
       <ProductField label={message('installations.version')} layout="responsive" error={props.errors[`${props.prefix}.version`] ?? lookupError() ?? ''}>{(attributes) =>
         <ProductSelect {...attributes} editable value={props.value.version} disabled={props.busy}
-          options={refs().map((value) => ({ value, label: value }))}
+          options={(refs.value()?.refs ?? []).map((value) => ({ value, label: value }))}
           onChange={(version) => props.onChange({ ...props.value, version })} />
       }</ProductField>
     </Show>

@@ -40,6 +40,7 @@ it('renders plan answers, selected filesystem capacity, and independent download
   const location = { id: 'opaque-folder', path: '/models/disabled', mode: 'read', visibility: 'opt-in' }
   const shared = { id: 'shared', path: '/models', mode: 'readwrite', visibility: 'opt-in' }
   const portable = { id: 'portable', path: '/portable', mode: 'readwrite', visibility: 'opt-in' }
+  let settingsGate: Promise<void> | undefined
   let releaseSettings!: () => void
   let settingsAnswer = new Promise<void>((resolve) => { releaseSettings = resolve })
   let settingsFailed = true
@@ -48,6 +49,7 @@ it('renders plan answers, selected filesystem capacity, and independent download
     fetchFn: async (url, init) => {
       const path = new URL(url, 'http://localhost').pathname
       if (path.endsWith('/settings')) {
+        await settingsGate
         await settingsAnswer
         if (settingsFailed) return Response.json({ detail: 'Settings unavailable' }, { status: 503 })
         return Response.json({
@@ -115,6 +117,16 @@ it('renders plan answers, selected filesystem capacity, and independent download
     await vi.waitFor(() => expect(root.textContent).toContain('Already in /models/disabled'))
     await vi.waitFor(() => expect(button('Download 2 models')).toBeDefined())
     expect(rows().map((row) => row.dataset['state'])).toEqual(['ready', 'available', 'available', ...Array(9).fill('needs')])
+    let releaseReopen!: () => void
+    settingsGate = new Promise((resolve) => { releaseReopen = resolve })
+    button('Close').click()
+    open()
+    expect(root.querySelector('.dinkster-model-download-destination')?.textContent).toContain('shared')
+    root.querySelector<HTMLButtonElement>('button[aria-label="Save to"]')!.click()
+    expect(root.querySelector('[role="menu"]')?.textContent).toContain('portable100 B free')
+    releaseReopen()
+    settingsGate = undefined
+    root.querySelector<HTMLButtonElement>('button[aria-label="Save to"]')!.click()
     expect(root.textContent).toContain('needs 11 models that are not ready on this computer.')
     expect(rows()[0]!.textContent).toContain('2 KB - Hugging Face')
     expect(rows()[0]!.textContent).toContain('an identical file was already here')
@@ -192,7 +204,7 @@ it('renders plan answers, selected filesystem capacity, and independent download
     expect(rows()[0]!.textContent).not.toContain('an identical file was already here')
     let answerReplacement!: (value: ModelSettingsState) => void
     const replacement = new Promise<ModelSettingsState>((resolve) => { answerReplacement = resolve })
-    slot.set({ ...slot.get()!, fetchModelSettings: () => replacement })
+    slot.set({ ...slot.get()!, modelSettingsConnection: { fetchModelSettings: () => replacement } })
     expect(destination().textContent).toContain('Reading')
     expect(destination().textContent).not.toContain('/models')
     expect(destination().querySelector('button')).toBeNull()

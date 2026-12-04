@@ -11,6 +11,7 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
 import type { ExecutionLogEntry, ExecutionState, LookupClient, PreviewData } from '@dinkster/client'
 import {
+  autoSpecialization,
   buildScene,
   groupItemGeometry,
   GROUP_HEADER_HEIGHT,
@@ -92,7 +93,8 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
   coreCommandRegistry,
@@ -218,7 +220,6 @@ import { catalogNodeKey, runSearchAction } from './universal-search.js'
 import { isNativeTextScopeTarget, shortcutSuppressed } from './settings.js'
 import { bookmarkJumpMode, bookmarkJumpPlan, bookmarkMarkerWorldPoint, bookmarkSaveMode, bookmarkViewFromViewport, bookmarkViewportForView, createCameraAnimator, viewportCenteredOnNode, type BookmarkJumpPlan } from './bookmark-camera.js'
 import { Icon } from './Icon.js'
-import { autoSpecialization } from './dynamic-slot.js'
 import { cornerMenuMaxHeight, setupMinimap, type MinimapMarker } from './minimap.js'
 import { CanvasCornerControls, CanvasGraphPath, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalette.js'
@@ -264,12 +265,12 @@ import { imageCompareFrames, IMAGE_COMPARE_SIDES, readImageCompareInput, type Im
 import { CropSpace, TrimSpace, type MediaPictureSource } from './InNodeMediaSpaces.js'
 import { ShapeSpace } from './InNodeShapeSpace.js'
 import { mediaBeforeRun, applyMediaEdits } from './media-before-run.js'
-import { readEditorCurve } from './in-node-editor-source.js'
+import { openEditorPicture, readEditorCurve } from './in-node-editor-source.js'
 import { openLoad3dSource } from './load3d-source.js'
 import { boundedVisibleOverlayKeys, mediaScreenRect, overlayClipStyle, retainActiveOverlayKeys, type EditorWorldRect } from './widget-editor-position.js'
 import { bindFocusedCanvasTestBridge } from './test-bridge.js'
 import { boundaryItems } from '@dinkster/core'
-import { fetchSavePlaces, placeLabel } from './storage-places.js'
+import { fetchSavePlaces, savePlacesRead, placeLabel } from './storage-places.js'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
 type WidgetLayoutRow = Extract<Hit, { kind: 'widget' }>['row']
@@ -2167,8 +2168,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [editor, setEditor] = createSolidSignal<WidgetEditorState | undefined>(undefined)
   const [widgetDraft, setWidgetDraft] = createSolidSignal<{ readonly editor: WidgetEditorState; readonly value: Json }>()
   const [secretEditor, setSecretEditor] = createSolidSignal<{
-    readonly tab: Tab; readonly backend: Backend; readonly principal: number; readonly name: string; readonly canManageDeployment: boolean
-    readonly names: readonly string[]; readonly chooseName: (name: string) => Promise<void>
+    readonly tab: Tab; readonly backend: Backend; readonly principal: number; readonly name: string
+    readonly chooseName: (name: string) => Promise<void>
   }>()
   const [secretRevision, setSecretRevision] = createSolidSignal(0)
   const [secretFacts, setSecretFacts] = createSolidSignal<Record<string, Json>>({})
@@ -3640,9 +3641,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const target = endpointPin(connectParams['to'], 'in')
       const slot = target?.dynamicSlot
       if (!producer || !slot) return invocation
-      const variant = autoSpecialization(producer.type, slot.variants, slot.selected)
-      if (variant === undefined) return invocation
       const to = connectParams['to'] as JsonObject
+      const occupied = renderer.getScene().links.some(({ to: sink, drivesValue }) => drivesValue !== false && sink.kind === 'port' && sink.node === to['node'] && sink.port === to['port'])
+      const variant = autoSpecialization(producer.type, slot.variants, occupied ? undefined : slot.selected)
+      if (variant === undefined || variant === slot.selected) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
         params: {
@@ -7369,27 +7371,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             hint.code === 'secret-rejected' && (hint.inputId === hit.row.inputId || hint.inputId === valueKey)
               ? [{ runtimeId, inputId: hint.inputId }] : [])
         })
-        void backend.connection.fetchSecretNames().then((available) => {
-          if (!isCurrent()) return
-          setSecretEditor({ tab, backend, principal, name: initialName, canManageDeployment: available.canManageDeployment,
-            names: available.names, chooseName: async (chosen) => {
-              const current = props.app.liveTabContinuing(tab.store)
-              if (!isCurrent() || current === undefined) throw new Error('Secret context changed')
-              if (chosen === initialName) return
-              const outcome = await props.app.dispatchEditTo(current,
-                withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
-                  command: 'node.setValue',
-                  params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: chosen },
-                }))
-              if (!outcome.ok) throw new Error('Cannot choose this secret')
-              if (execution !== undefined && isCurrent()) {
-                for (const input of refusedInputs) props.app.store.resolveSecretErrors(backend.id, initialName,
-                  { execution: execution.ref, ...input })
-              }
-            } })
-        }).catch(() => {
-          if (isCurrent()) showGestureRefusal([diag('error', 'command', 'secret.access.failed', 'Cannot access secret. Try again')])
-        })
+        setSecretEditor({ tab, backend, principal, name: initialName,
+          chooseName: async (chosen) => {
+            const current = props.app.liveTabContinuing(tab.store)
+            if (!isCurrent() || current === undefined) throw new Error('Secret context changed')
+            if (chosen === initialName) return
+            const outcome = await props.app.dispatchEditTo(current,
+              withMaterializeFrames(valueGraphId, valueNodeId, hit.row.materialize, {
+                command: 'node.setValue',
+                params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: chosen },
+              }))
+            if (!outcome.ok) throw new Error('Cannot choose this secret')
+            if (execution !== undefined && isCurrent()) {
+              for (const input of refusedInputs) props.app.store.resolveSecretErrors(backend.id, initialName,
+                { execution: execution.ref, ...input })
+            }
+          } })
         return
       }
       if (spec.widgetType === 'COMPOSITOR') return
@@ -9454,11 +9451,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const connection = saveTargetMounts()
           if (connection === undefined) return
           onCleanup(connection.onMountsChanged(() => setSaveTargetMountVersion((value) => value + 1)))
+          onCleanup(connection.principalGeneration.subscribe(() => setSaveTargetMountVersion((value) => value + 1)))
         })
         const fetchSaveTargetMounts = createMemo(() => {
           saveTargetMountVersion()
           const connection = saveTargetMounts()
-          return connection === undefined ? undefined : () => fetchSavePlaces(connection)
+          return connection === undefined ? undefined : savePlacesRead(connection)
         })
         const saveTarget = createMemo(() => {
           const at = valueTarget()
@@ -9596,7 +9594,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         let pictureKey: string | undefined
         let pictureIdentity: string | undefined
         let pictureRequest = 0
-        onCleanup(() => { pictureRequest++ })
+        let pictureAbort: AbortController | undefined
+        onCleanup(() => { pictureRequest++; pictureAbort?.abort() })
         const [cropRegions, setCropRegions] = createSolidSignal<readonly CanvasCropBox[]>()
         createEffect(() => {
           docTick(); executions()
@@ -9605,7 +9604,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!at || at.current.row.viewId !== 'core.crop') return
           const backend = props.app.backendForTab(at.tab)
           const execution = props.app.executionForTab(at.tab)
-          const compiled = props.app.compileTabCached(at.tab)
+          const compiled = execution?.artifact && props.app.compileTab(at.tab, execution.artifact.scope)
           const path = viewInstancePath(at.tab)
           const depth = at.tab.graphStack.get().lastIndexOf(at.target.graphId)
           if (backend.protocol !== 'dinkster' || execution?.status !== 'completed' || !execution.artifact || !compiled?.ok || !path || depth < 0
@@ -9619,10 +9618,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           onCleanup(() => controller.abort())
           const values = backend.connection.values()
           const query = { jobId: execution.ref.prompt, nodeId: runtimeId,
-            outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.['region'] ?? 'region' }
+            outputId: execution.artifact.provenance.outputAliases?.[runtimeId]?.['regions'] ?? 'regions' }
           void (async () => {
             const peek = await values.peek(query, { signal: controller.signal })
-            if (controller.signal.aborted || !peek.available || peek.descriptor.typeId !== 'BOUNDING_BOX') return
+            if (controller.signal.aborted || !peek.available || peek.descriptor.typeId !== 'REGION') return
             const info = peek.renditions.find((info) => info.kind === 'boxes' && info.mime === 'application/json')
             if (!info) return
             const regions = await values.read(query, peek.descriptor, async () => {
@@ -9644,7 +9643,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           })().catch(() => { /* An expired result leaves the picture explicitly unknown. */ })
         })
         createEffect(() => {
-          docTick()
+          docTick(); executions()
           const at = valueTarget()
           if (at === undefined || !['core.crop', 'core.trim', 'core.shape'].includes(at.current.row.viewId)) return
           const graph = at.tab.store.doc.graphs[at.target.graphId]
@@ -9654,14 +9653,25 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
           const owner = pictureOwner()!
-          const identity = JSON.stringify([owner, backend.id, source])
+          const runtime = !source && at.current.row.viewId === 'core.crop' ? props.app.executionForTab(at.tab) : undefined
+          const identity = JSON.stringify([owner, backend.id, source, runtime?.key, runtime?.status,
+            runtime ? at.tab.store.revision : undefined])
           const key = JSON.stringify([identity, backend.fileFacts.generation.get()])
           if (key === pictureKey) return
           pictureKey = key
           const request = ++pictureRequest
+          pictureAbort?.abort()
+          pictureAbort = new AbortController()
           if (identity !== pictureIdentity) setPictureSource(undefined)
           pictureIdentity = identity
-          if (!source) return
+          if (!source) {
+            if (at.current.row.viewId === 'core.crop') {
+              void openEditorPicture(props.app, at.tab, { ...at.target, inputId }, pictureAbort.signal).then((picture) => {
+                if (request === pictureRequest && picture) setPictureSource({ ...picture, owner })
+              }).catch(() => { /* An expired input leaves the picture unknown. */ })
+            }
+            return
+          }
           void backend.fileFacts.ensure(source.asset.digest).then(() => {
             if (request !== pictureRequest) return
             const facts = backend.fileFacts.read(source.asset.digest)
@@ -10472,8 +10482,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
 
       <Show when={secretEditor()} keyed>
-        {(target) => <ProductSecretDialog name={target.name} names={target.names} contextKey={`${target.tab.id}:${target.backend.id}:${target.principal}`}
-          canManageDeployment={target.canManageDeployment}
+        {(target) => <ProductSecretDialog name={target.name} readNames={secretNamesRead(target.backend.connection)} contextKey={`${target.tab.id}:${target.backend.id}:${target.principal}`}
           onRead={async (name) => {
             if (!secretContextIsCurrent(target.tab, target.backend, target.principal)) throw new Error('Secret context changed')
             return target.backend.connection.fetchSecretPresence(name)
