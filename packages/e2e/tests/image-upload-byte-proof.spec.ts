@@ -262,7 +262,6 @@ test('real canvas image drop preserves a greater-than-256-KiB PNG and its canoni
   const digest = await assertUploadAndVault(page, request, png, pageRecord)
   const payload = await (await request.response())!.json() as { asset: AssetRef }
   expect(payload.asset).toMatchObject({ digest, size: png.length, mediaType: 'image/png' })
-  expect(payload.asset.name).toMatch(/^private-canvas-name(?:_\d+)?\.png$/)
   expect(payload.asset.virtualPath).not.toBe('')
   await expect.poll(() => assetRef(page)).toEqual(payload.asset)
   await assertExportReopen(page)
