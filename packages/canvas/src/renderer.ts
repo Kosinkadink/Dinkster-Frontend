@@ -4991,7 +4991,10 @@ export class CanvasRenderer {
             if (row.input.ghost) ctx.globalAlpha = rowAlpha * GHOST_ALPHA
             if (row.input.inactive) ctx.globalAlpha = rowAlpha * canvasPaintTokens.widget.inactiveOpacity
             ctx.fillStyle = t.colors.label
-            paintPinLabel(ctx, t, panel === undefined ? row.input.label : fitText(ctx, row.input.label, t.nodeMinWidth), node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0), rowY + row.height / 2, 'left')
+            const mark = panel === undefined ? undefined : l.rows.find((candidate) =>
+              candidate.kind === 'widget' && candidate.repeatPin?.port === row.input!.portId)
+            const labelWidth = mark?.kind === 'widget' ? mark.inset - t.rowGeometry.portLabelInset - t.padX : t.nodeMinWidth
+            paintPinLabel(ctx, t, panel === undefined ? row.input.label : fitText(ctx, row.input.label, labelWidth), node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0), rowY + row.height / 2, 'left')
             ctx.globalAlpha = rowAlpha
           }
           if (row.output) {
@@ -5481,8 +5484,9 @@ export class CanvasRenderer {
     const t = this.tokens
     const l = node.layout
     const rowY = node.y + row.y
-    if (row.repeatPin !== undefined && node.frame !== undefined) {
-      const pin = node.layout.pins.find((pin) => pin.portId === row.repeatPin!.port && pin.direction === row.repeatPin!.side)!
+    if (row.repeatPin !== undefined) {
+      const direction = sceneNode.id === boundarySceneId('outputs') ? 'in' : row.repeatPin.side
+      const pin = node.layout.pins.find((pin) => pin.portId === row.repeatPin!.port && pin.direction === direction)!
       const paint = canvasPaintTokens.region
       const x = node.x + row.inset
       const width = row.width!
