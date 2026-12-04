@@ -1480,6 +1480,7 @@ export function App(props: {
     }
     return <RunRow entry={p.exec} name={runName(p.exec)} workflow={runName(p.exec)}
       statusInNote all={p.all} testId="execution-row" nodeTitle={runtimeNodeTitle}
+      unconfirmed={app.store.isUnconfirmed(p.exec.ref)}
       cancelling={cancelling().has(executionKey(p.exec.ref))}
       onCancel={() => { void app.cancelExecution(p.exec.ref) }}
       onOpen={() => { void app.openExecutionView(p.exec.ref) }}
