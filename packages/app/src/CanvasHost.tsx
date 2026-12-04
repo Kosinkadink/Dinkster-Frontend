@@ -10778,6 +10778,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <ContextMenu
             menu={m}
             closing={menuPresence.closing()}
+            onNavigate={() => {
+              if (menu() === m) refreshMenuScopes = undefined
+            }}
             onInvoke={(item) => menuInvoke(item)}
             onClose={(reason) => {
               if (menu() !== m) return
