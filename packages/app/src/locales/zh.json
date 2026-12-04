@@ -1042,6 +1042,8 @@
   "assets.place.search": "搜索图像",
   "assets.place.useAll": "使用全部 {count} 张图像",
   "assets.place.imageCount": "{count} 张图像",
+  "assets.place.emptyBatch": "此文件夹中没有图片。",
+  "assets.batch.tooManyItems": "请求 {count}，但批次只有 {size}。",
   "assets.place.loadFailed": "无法加载图像位置",
   "assets.place.countFailed": "无法统计图像数量",
   "assets.quickList.placeholder": "输入名称",
