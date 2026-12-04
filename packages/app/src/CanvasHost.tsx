@@ -9730,7 +9730,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
           const owner = pictureOwner()!
-          const runtime = !source && at.current.row.viewId === 'core.crop' ? props.app.executionForTab(at.tab) : undefined
+          const generated = at.current.row.viewId !== 'core.trim'
+          const runtime = !source && generated ? props.app.executionForTab(at.tab) : undefined
           const identity = JSON.stringify([owner, backend.id, source, runtime?.key, runtime?.status,
             runtime ? at.tab.store.revision : undefined])
           const key = JSON.stringify([identity, backend.fileFacts.generation.get()])
@@ -9742,7 +9743,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (identity !== pictureIdentity) setPictureSource(undefined)
           pictureIdentity = identity
           if (!source) {
-            if (at.current.row.viewId === 'core.crop') {
+            if (generated) {
               void openEditorPicture(props.app, at.tab, { ...at.target, inputId }, pictureAbort.signal).then((picture) => {
                 if (request === pictureRequest && picture) setPictureSource({ ...picture, owner })
               }).catch(() => { /* An expired input leaves the picture unknown. */ })

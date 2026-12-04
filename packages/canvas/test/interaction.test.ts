@@ -5707,6 +5707,42 @@ describe('subgraph wall pin creation and search', () => {
     expect(store.doc.graphs.body!.boundary).toBeUndefined()
   })
 
+  it('refuses an incompatible drop on an existing wall input as it does on the closed node', () => {
+    const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+    const mask: TypeExpr = { kind: 'concrete', name: 'MASK' }
+    const schema: NodeSchema = { type: 'Images', displayName: 'Images', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'image', type: image, optional: false }, { kind: 'output', id: 'mask', type: mask }] }
+    for (const open of [false, true]) {
+      const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-pin-refusal', root: 'root', graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+          source: { id: 'source', type: 'Images', values: {} }, use: { id: 'use', type: '#body', values: {} },
+        } },
+        body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+          nodes: { inner: { id: 'inner', type: 'Images', values: {} } }, boundary: { body: [
+            { kind: 'input', id: 'image', binds: { kind: 'port', node: 'inner', port: 'image' } },
+          ] } },
+      }, view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 350 } },
+        use: { position: { x: 300, y: 100 }, frame: { open: open, width: 500, height: 400 } },
+      } }, body: { nodes: { inner: { position: { x: 100, y: 100 } } } } } } }).document!
+      const store = new DocumentStore(document, coreCommandRegistry())
+      const before = store.doc
+      const scene = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema),
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+      const harness = interactionHarness(scene(), {
+        dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)) })
+      const source = scene().nodes.find((node) => node.id === 'source')!
+      const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+      const use = scene().nodes.find((node) => node.id === 'use')!
+      const input = use.layout.pins.find((pin) => pin.direction === 'in')!
+      harness.fire('pointerdown', source.x + source.layout.width, source.y + output.y)
+      harness.fire('pointermove', use.x, use.y + input.y)
+      harness.fire('pointerup', use.x, use.y + input.y)
+      expect(store.doc).toBe(before)
+      expect(store.undo()).toBe(false)
+      harness.controller.dispose()
+    }
+  })
+
   it('creates and connects a bare-wall input for one linked use, then undoes binding and creation', () => {
     const type: TypeExpr = { kind: 'concrete', name: 'INT' }
     const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
