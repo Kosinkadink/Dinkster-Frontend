@@ -1791,7 +1791,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   }
 
   const links: SceneLink[] = []
-  const connections: {
+  let connections: {
     id: string
     from: LinkEndpoint
     to: LinkEndpoint
@@ -1853,6 +1853,25 @@ export function buildScene(input: BuildSceneInput): Scene {
         })),
       ),
   ]
+  // An output span disconnect removes the source of its parent delivery,
+  // not the shared declaration. Do not leave that delivery as a hit target.
+  connections = connections.filter((connection) => {
+    if (sourcePath === undefined || !isPortEndpoint(connection.from)) return true
+    const owner = { instancePath: sourcePath, node: connection.from.node }
+    const topology = input.document.occurrenceTopologies?.[occurrenceKey(owner)]
+    if (topology === undefined) return true
+    const body = input.document.graphs[topology.bodyGraph]
+    return !topology.suppressedDeliveries?.some((entry) => {
+      if (entry.kind !== 'projectedLeg') return false
+      const delivery = entry.delivery
+      const leg = entry.route.at(-1)
+      return delivery.graph === def.id &&
+        (delivery.kind === 'link' ? connection.netId === undefined && delivery.linkId === connection.id
+          : delivery.netId === connection.netId && isPortEndpoint(connection.to) && samePortRef(delivery.to, connection.to)) &&
+        leg !== undefined && leg.graph === body?.id && boundaryItems(body?.boundary, 'outputs').some((item) =>
+          item.id === leg.boundaryId && boundaryBindingKey(item.binds) === boundaryBindingKey(leg.binding))
+    })
+  })
   const endpointKey = (end: LinkEndpoint): string => isRerouteRef(end)
     ? `reroute:${end.reroute}`
     : isPortEndpoint(end) ? `port:${portRefKey(end)}` : `tap:${end.node}:${end.tap}`
@@ -2635,7 +2654,12 @@ export function buildScene(input: BuildSceneInput): Scene {
       const sourceMuted = item.binds.kind === 'port' && tracedSourceMuted({ node: item.binds.node, port: item.binds.port })
       const projected = projectedAnchors('out', item, item.binds)
       const fallback = innerAnchor(item.binds, 'out')
-      const sources = projected.length > 0 ? projected : fallback === undefined ? [] : [{ anchor: fallback, identities: [] }]
+      const suppressed = input.occurrence !== undefined && input.document.occurrenceTopologies?.[occurrenceKey(input.occurrence.owner)]
+        ?.suppressedDeliveries?.some((delivery) => {
+          const leg = delivery.kind === 'projectedLeg' ? delivery.route.at(-1) : undefined
+          return leg?.graph === def.id && leg.boundaryId === item.id && boundaryBindingKey(leg.binding) === boundaryBindingKey(item.binds)
+        }) === true
+      const sources = projected.length > 0 ? projected : fallback === undefined || suppressed ? [] : [{ anchor: fallback, identities: [] }]
       sources.forEach(({ anchor: from, identities }, aliasIndex) => {
         links.push({
           id: `boundary:outputs:${item.id}${aliasIndex === 0 ? '' : `:${aliasIndex}`}`,
@@ -2839,6 +2863,22 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       if (y === undefined) continue
       const key = `in:${leg.boundaryId}`
       pinY.set(key, Math.min(pinY.get(key) ?? Infinity, y + offsetY - node.y))
+    }
+    // A disconnected span does not move the existing declared wall pin.
+    for (const item of boundaryItems(input.document.graphs[graphId]!.boundary, 'outputs')) {
+      const key = `out:${item.id}`
+      if (pinY.has(key)) continue
+      const binding = item.binds
+      const source = binding.kind === 'unbound' ? undefined : body.nodes.find((child) => child.id === binding.node)
+      const pin = source?.layout.pins.find((candidate) => binding.kind === 'widgetTap'
+        ? candidate.widgetTap === true && candidate.address.port === binding.tap
+        : binding.kind !== 'unbound' && candidate.direction === 'out' && candidate.widgetTap !== true && candidate.portId === binding.port)
+      const row = binding.kind === 'construct' ? source?.layout.rows.find((row) => row.kind === 'section'
+        ? row.sectionId === `group:${binding.port}` : row.kind === 'widget' && row.inputId === binding.port) : undefined
+      const reroute = binding.viaReroute === undefined ? undefined : body.reroutes.find((dot) => dot.id === binding.viaReroute)
+      const y = reroute?.y ?? (source === undefined ? undefined : pin !== undefined ? source.y + pin.y
+        : row === undefined ? undefined : source.y + row.y + row.height / 2)
+      if (y !== undefined) pinY.set(key, y + offsetY - node.y)
     }
     const carriedInputs = new Set(node.node.region?.kind === 'repeat'
       ? node.node.region.statePorts ?? [] : [])
