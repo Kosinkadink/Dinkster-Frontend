@@ -926,7 +926,7 @@ export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvoc
       const owner = row.familyOwner
       const option = choices.get(address(owner?.graphId ?? node.source?.graphId ?? scene.graphId,
         owner?.nodeId ?? node.source?.nodeId ?? node.id))?.get(owner?.valueKey ?? row.selector.construct)
-      return option === undefined ? row : { ...row, derivedValue: row.spec.widgetType === 'BOOLEAN' ? option === 'on' : option }
+      return option === undefined ? row : { ...row, derivedValue: row.viewId === 'core.toggle' ? option === 'on' : option }
     })
     return rows.some((row, index) => row !== node.layout.rows[index]) ? { ...node.layout, rows } : node.layout
   }

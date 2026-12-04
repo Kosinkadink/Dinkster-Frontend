@@ -6325,7 +6325,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               const option = doc.graphs[owner?.graphId ?? node.source?.graphId ?? graphId]
                 ?.nodes[owner?.nodeId ?? node.source?.nodeId ?? node.id]?.dynamic?.[owner?.valueKey ?? row.selector.construct]?.selected
               if (option == null) return row
-              const derivedValue = row.spec.widgetType === 'BOOLEAN' ? option === 'on' : option
+              const derivedValue = row.viewId === 'core.toggle' ? option === 'on' : option
               return derivedValue === row.derivedValue ? row : { ...row, derivedValue }
             })
             const layout = rows.some((row, index) => row !== node.layout.rows[index]) ? { ...node.layout, rows } : node.layout

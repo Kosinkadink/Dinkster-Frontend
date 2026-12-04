@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
 declare global {
   interface Window {
@@ -8,6 +8,7 @@ declare global {
 }
 
 test('select, context menu and drag release do not compile availability before the next frame', async ({ page }, info) => {
+  await mockProjectPacks(page)
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'e2e', schemaWire: 2 },
     packs: { demo: { displayName: 'Demo' } }, nodes: {
@@ -117,6 +118,7 @@ test('select, context menu and drag release do not compile availability before t
 })
 
 test('numeric increments paint without synchronous whole-workflow comparison', async ({ page }, info) => {
+  await mockProjectPacks(page)
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'numeric-counting', schemaWire: 2 },
     nodes: { 'demo.numeric': { displayName: 'Numeric node', unavailableReason: 'Comparison fixture', body: [
