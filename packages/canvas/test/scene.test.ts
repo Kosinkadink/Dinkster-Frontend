@@ -126,7 +126,6 @@ it('keeps inactive wall connections dimmed and warns only the wired use until Un
   expect(missing.nodes.find((node) => node.id === 'peer')!.layout.pins.some((pin) => pin.portId === 'result')).toBe(true)
   expect(missing.diagnostics.filter((diagnostic) => diagnostic.code === 'boundary.danglingNode')).toMatchObject([
     { severity: 'warning', anchor: { port: { node: 'wired', port: 'result' } } },
-    { severity: 'warning', anchor: { port: { node: 'peer', port: 'result' } } },
   ])
   const absent = compile({ document: store.doc, revision: 2, resolve: base, scope: { kind: 'full' },
     connection: asConnectionId('retained-wall-wire'), schemaHash: 'retained-wall-wire', graphFeatures: ['absentInput'] })

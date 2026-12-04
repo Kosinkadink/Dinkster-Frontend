@@ -1792,6 +1792,9 @@ export function buildScene(input: BuildSceneInput): Scene {
     for (const diagnostic of elaborated?.diagnostics ?? []) {
       const boundaryRef = diagnostic.refs?.find((ref) => ref.portId !== undefined && ref.direction !== undefined)
       if (diagnostic.code.startsWith('boundary.') && boundaryRef?.portId !== undefined) {
+        const connectivity = connectivityOf(node.id)
+        if (diagnostic.code === 'boundary.danglingNode' &&
+          !connectivity.isInputConnected(boundaryRef.portId) && !connectivity.isOutputConnected(boundaryRef.portId)) continue
         const anchored = { ...diagnostic, origin: 'compile' as const,
           anchor: { port: { node: asNodeId(node.id), port: asPortId(boundaryRef.portId) } },
           refs: [{ ...boundaryRef, graphId: input.graphId, nodeId: node.id }],
